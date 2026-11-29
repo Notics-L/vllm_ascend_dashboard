@@ -20,8 +20,14 @@ def render_merged_pr_section(body, pulls):
     lines = [SECTION_START, "## Merged PRs", ""]
     for number, title, url in pulls:
         title = html.escape(" ".join(title.split()), quote=False).replace("@", "@\u200b")
-        label = MARKDOWN_SPECIAL.sub(r"\\\1", title)
-        lines.append(f"- [#{number} {label}]({url})")
+        title = re.sub(r"#(?=[0-9])", "#\u200b", title)
+        label = f"PR {number} " + MARKDOWN_SPECIAL.sub(r"\\\1", title)
+        # GitHub's redirect host keeps the link clickable without creating a timeline backlink.
+        if url:
+            link = url.replace("https://github.com/", "https://redirect.github.com/", 1)
+            lines.append(f"- [{label}]({link})")
+        else:
+            lines.append(f"- {label}")
     lines.append(SECTION_END)
     section = "\n".join(lines)
     start, end = body.find(SECTION_START), body.find(SECTION_END)
