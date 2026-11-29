@@ -45,7 +45,10 @@ def parse_catalog(content: str) -> dict[tuple[str, str], str]:
             if not isinstance(groups, dict) or not any(key in groups for key in buckets):
                 raise ValueError(f"Invalid Nightly section: {hardware}/{section}")
             for bucket in buckets:
-                for case in case_list.validate_python(groups.get(bucket, [])):
+                entries = groups.get(bucket)
+                if entries is None:
+                    continue
+                for case in case_list.validate_python(entries):
                     definitions[(case.name, hardware)] = section
     return definitions
 
