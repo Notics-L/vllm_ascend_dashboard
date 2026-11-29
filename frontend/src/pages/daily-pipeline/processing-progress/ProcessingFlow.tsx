@@ -11,6 +11,7 @@ import VersionCompatibilityFlow from './VersionCompatibilityFlow'
 import './ProcessingProgress.css'
 
 const stageStatus = {
+  discarded: { label: '已废弃', color: '#8c8c8c' },
   ended: { label: '已结束', color: '#8c8c8c' },
   pending: { label: '未开始', color: '#8c8c8c' },
   reset: { label: '待重新处理', color: '#d48806' },

@@ -188,7 +188,7 @@ export interface DailyProcessingStage {
   status: 'pending' | 'waiting' | 'running' | 'completed' | 'failed' | 'ended' | 'reset'
   result: string | null
   updatedAt: string | null
-  records: { id: string; author: string; createdAt: string | null; content: string; source?: "auto" | "manual"; status?: DailyProcessingStage["status"]; resultData?: DailyProcessingStage["resultData"] }[]
+  records: { id: string; author: string; createdAt: string | null; content: string; source?: "auto" | "manual"; status?: DailyProcessingStage["status"] | "discarded"; resultData?: DailyProcessingStage["resultData"] }[]
 }
 
 export interface DailyFailedCaseDetail extends DailyFailedCase {
@@ -281,9 +281,9 @@ export interface DailyNotificationRecipientInput {
 }
 
 
-export type DailyNotificationConsumptionStatus = 'pending' | 'processing' | 'completed' | 'ended'
+export type DailyNotificationConsumptionStatus = 'pending' | 'processing' | 'completed' | 'ended' | 'discarded'
 
-export type DailyNotificationConsumptionResult = 'waiting' | 'sent' | 'failed' | 'unknown' | 'ended'
+export type DailyNotificationConsumptionResult = 'waiting' | 'sent' | 'failed' | 'unknown' | 'ended' | 'discarded'
 
 export interface DailyNotificationConsumptionRecord {
   id: string

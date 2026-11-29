@@ -86,6 +86,7 @@ class DailyNotificationOutboxRepository:
             ).correlate(Failure).exists()
         )
         return (
+            ~select(Issue.id).where(Issue.id == Failure.issue_id, Issue.state == "closed").correlate(Failure).exists(),
             Execution.status == "waiting",
             Execution.source == "auto",
             Execution.request_data["delivery_mode"].as_string() == "pull",
@@ -140,10 +141,11 @@ class DailyNotificationOutboxRepository:
     async def consumption_records(self, page, page_size, outcome=None, status=None):
         delivery_result = case(
             (Execution.status == "ended", "ended"),
+            (Execution.status == "discarded", func.coalesce(Execution.result_data["delivery_status"].as_string(), "discarded")),
             else_=func.coalesce(Execution.result_data["delivery_status"].as_string(), "waiting"),
         )
         consumption_status = case(
-            (Execution.status == "ended", "ended"),
+            (Execution.status.in_(("ended", "discarded")), Execution.status),
             (Execution.result_data["delivery_status"].as_string().in_(("sent", "failed")), "completed"),
             (Execution.request_data["delivery_started"].as_boolean().is_(True), "processing"),
             else_="pending",
