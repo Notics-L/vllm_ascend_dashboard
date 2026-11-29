@@ -150,6 +150,30 @@ async def transfer_shared_processing(db, owner):
     await db.flush()
 
 
+async def discard_closed_issue_notifications(db, issue_id=None):
+    """Expire outstanding deliveries, including those attached to already resolved failures."""
+    scope = Failure.issue_id == issue_id if issue_id is not None else Failure.issue_id.in_(
+        select(Issue.id).where(Issue.state == "closed")
+    )
+    # Older versions ended ordinary deliveries at the same instant as their failure.
+    # Include those checkpointed rows so reopening an old Issue cannot requeue them.
+    closed_delivery = select(Node.id).join(Failure, Failure.id == Node.failure_id).where(
+        Node.id == Execution.node_id, scope,
+        or_(Execution.status.in_(("waiting", "running")),
+            (Execution.status == "ended") & (Failure.end_reason == "issue_closed")
+            & (Execution.finished_at == Failure.ended_at)),
+    ).correlate(Execution).exists()
+    outcome = Execution.result_data["delivery_status"].as_string()
+    await db.execute(update(Execution).where(
+        Execution.status.in_(("waiting", "running", "ended")), Execution.source == "auto",
+        Execution.request_data["delivery_mode"].as_string() == "pull",
+        Execution.request_data["ready"].as_boolean().is_(True),
+        or_(outcome.is_(None), outcome.not_in(("sent", "failed"))),
+        closed_delivery,
+    ).values(status="discarded", finished_at=now(), message="Issue 已关闭，通知已废弃")
+      .execution_options(synchronize_session=False))
+
+
 async def end_failure(db, failure, reason, replacement=None):
     if reason == "superseded" and getattr(failure, "shared_flow_owner_id", None) and (
         failure.processing_status in ACTIVE or failure.end_reason == "issue_closed"
@@ -357,6 +381,11 @@ async def resume_issue_failures(db, issue):
                     source = await db.get(SourceNode, failure.node_id)
                     recipients = await failure_notification_recipients(db, for_update=True)
                     await prepare_failure_notifications(db, failure, node, source, issue.repository, issue, recipients)
+                if any(item.status == "discarded" for item in deliveries) and all(
+                    item.status in ("discarded", "completed", "failed") for item in deliveries
+                ):
+                    node.status = "failed" if any(item.status == "failed" for item in deliveries) else "completed"
+                    node.finished_at = node.updated_at
                 for execution in deliveries:
                     if execution.status != "ended" or execution_states.get(execution.id, {}).get("status") != "waiting":
                         continue
@@ -372,6 +401,10 @@ async def resume_issue_failures(db, issue):
             purpose = Execution.request_data["purpose"].as_string()
             execution = await db.scalar(select(Execution).where(Execution.node_id == node.id, purpose.is_(None))
                 .order_by(Execution.attempt_no.desc()).limit(1).execution_options(populate_existing=True))
+            if execution is not None and execution.status == "discarded" and node.stage_code == "problem_pr_notification":
+                # Legacy PR notices were themselves the workflow step.
+                node.status, node.finished_at = "completed", node.updated_at
+                continue
             if execution is None or execution.status != "ended":
                 continue
             data = execution.request_data or {}
@@ -416,7 +449,9 @@ async def save_issue(db, repository, run_id, payload, *, allow_reopen=False):
     await link_merged_prs_to_issue(db, repository, run_id, issue.id)
     await db.execute(update(Failure).where(Failure.node_id.in_(select(SourceNode.id).where(SourceNode.run_id == run_id)), Failure.issue_id.is_(None)).values(issue_id=issue.id))
     if issue.state == "closed":
-        failures = list(await db.scalars(select(Failure).where(Failure.issue_id == issue.id, Failure.processing_status.in_(ACTIVE)).with_for_update()))
+        failures = list(await db.scalars(select(Failure).where(Failure.issue_id == issue.id)
+            .order_by(Failure.id).with_for_update().execution_options(populate_existing=True)))
+        await discard_closed_issue_notifications(db, issue.id)
         for failure in failures:
             await end_failure(db, failure, "issue_closed")
     elif issue.state == "open":

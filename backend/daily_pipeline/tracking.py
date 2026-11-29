@@ -227,6 +227,8 @@ class DailyTrackingService:
                     "failed": "部分通知发送失败，可重试",
                     "completed": "通知已完成",
                 }.get(node.status, result_message)
+                if node.status == "completed" and any(record.status == "discarded" for record in records):
+                    result_message = "Issue 曾关闭，已跳过废弃的通知"
             (archived_stages if archived else stages).append(
                 {
                     "id": str(node.id),

@@ -714,8 +714,8 @@ async def notification_consumption_records(
     user: CurrentUser, service: NotificationConsumptionService,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 10,
-    result: Literal["waiting", "sent", "failed", "unknown", "ended"] | None = None,
-    status: Literal["pending", "processing", "completed", "ended"] | None = None,
+    result: Literal["waiting", "sent", "failed", "unknown", "ended", "discarded"] | None = None,
+    status: Literal["pending", "processing", "completed", "ended", "discarded"] | None = None,
 ):
     """展示待消费及已消费通知，可按消费状态及发送结果筛选，不返回任何凭据。"""
     return await service.records(page, page_size, result, status)

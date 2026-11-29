@@ -44,8 +44,8 @@ def is_ready(execution):
 
 
 def consumption_status(execution):
-    if execution.status == "ended":
-        return "ended"
+    if execution.status in ("ended", "discarded"):
+        return execution.status
     if (execution.result_data or {}).get("delivery_status") in ("sent", "failed"):
         return "completed"
     if (execution.request_data or {}).get("delivery_started"):
@@ -63,7 +63,9 @@ class DailyNotificationConsumptionService:
         items = []
         for row, stage_code in rows:
             data = row.request_data or {}
-            result = (row.result_data or {}).get("delivery_status", "waiting")
+            result = (row.result_data or {}).get("delivery_status") or (
+                "discarded" if row.status == "discarded" else "waiting"
+            )
             if row.status == "ended":
                 result = "ended"
             items.append({
@@ -103,7 +105,12 @@ class DailyNotificationConsumptionService:
                     node = current_node(nodes)
                     if node is not None and node.stage_code == "problem_pr_notification" and node.status == "waiting":
                         execution = await self.repository.latest_execution(node.id)
-            if execution is None or not is_ready(execution):
+            if execution is None:
+                continue
+            # Re-read the current delivery after acquiring the failure lock; the
+            # candidate query may have observed a snapshot from before Issue closure.
+            await self.db.refresh(execution, with_for_update=True)
+            if not is_ready(execution):
                 continue
             data = execution.request_data or {}
             receipt = secrets.token_urlsafe(32)
@@ -137,8 +144,8 @@ class DailyNotificationConsumptionService:
             raise LookupError("通知不存在")
         node = await self.repository.node(execution.node_id)
         failure = await self.repository.lock_failure(node.failure_id)
-        await self.db.refresh(node)
-        await self.db.refresh(execution)
+        await self.db.refresh(node, with_for_update=True)
+        await self.db.refresh(execution, with_for_update=True)
         data = execution.request_data or {}
         if (
             data.get("delivery_mode") != "pull"
@@ -150,10 +157,19 @@ class DailyNotificationConsumptionService:
         if outcome not in DELIVERY_MESSAGES:
             raise ValueError("通知结果无效")
         recorded = (execution.result_data or {}).get("delivery_status")
-        if execution.status in ("completed", "failed") and recorded in ("sent", "failed"):
+        if execution.status in ("completed", "failed", "discarded") and recorded in ("sent", "failed"):
             if recorded != outcome:
                 raise ValueError("通知结果已经确认，不能更改")
             return {"id": str(identity), "result": outcome, "alreadyProcessed": True}
+        if execution.status == "discarded":
+            # The consumer may have sent the message before seeing Issue closure.
+            # Keep the receipt and delivery outcome without advancing the closed flow.
+            execution.result_data = {
+                **(execution.result_data or {}), "delivery_mode": "pull",
+                "delivery_status": outcome, "confirmed_at": now().isoformat() + "Z",
+            }
+            await self.db.commit()
+            return {"id": str(identity), "result": outcome, "alreadyProcessed": False}
         if data.get("purpose") in STANDALONE_NOTICE_PURPOSES:
             if execution.status != "waiting" or execution.source != "auto":
                 raise ValueError("通知执行已结束，结果回传已失效")
@@ -201,7 +217,7 @@ class DailyNotificationConsumptionService:
         execution.finished_at = point
         execution.message = f"{execution.request_data['github_name']}：{DELIVERY_MESSAGES[outcome]}"
         node.updated_at = point
-        if all(delivery.status in ("completed", "failed") for delivery in deliveries):
-            node.status = "completed" if all(delivery.status == "completed" for delivery in deliveries) else "failed"
+        if all(delivery.status in ("completed", "failed", "discarded") for delivery in deliveries):
+            node.status = "failed" if any(delivery.status == "failed" for delivery in deliveries) else "completed"
             node.finished_at = point
         await self.db.commit()

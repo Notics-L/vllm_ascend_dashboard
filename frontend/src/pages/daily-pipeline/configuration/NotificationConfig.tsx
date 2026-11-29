@@ -13,12 +13,14 @@ import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import './NotificationRecords.css'
 
 const STATUSES: Record<DailyNotificationConsumptionStatus, { text: string; color: string }> = {
+  discarded: { text: '已废弃', color: '#8c8c8c' },
   pending: { text: '待消费', color: '#8c8c8c' },
   processing: { text: '消费中', color: '#1677ff' },
   completed: { text: '已消费', color: '#52c41a' },
   ended: { text: '已结束', color: '#8c8c8c' },
 }
 const RESULTS: Record<DailyNotificationConsumptionResult, { text: string; color: string }> = {
+  discarded: { text: '已废弃', color: '#8c8c8c' },
   waiting: { text: '未回传', color: '#8c8c8c' },
   sent: { text: '发送成功', color: '#52c41a' },
   failed: { text: '发送失败', color: '#ff4d4f' },
