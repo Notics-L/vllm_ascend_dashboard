@@ -146,6 +146,9 @@ function OverviewStats({
         的 tests 目录下所有 test_*.py 文件数；
         可迁移率 = CI 用例数（{ciTotal}）/ 总用例数；
         可迁移通过率 = CI 通过数（{ciPassed}）/ CI 用例数（{ciTotal}）。
+        {upstreamTests?.available &&
+          upstreamTests.commit_sha &&
+          ` 统计 commit：${upstreamTests.commit_sha.slice(0, 8)}。`}
         {upstreamTests && !upstreamTests.available && ` 总用例未统计成功：${upstreamTests.reason || '未知原因'}`}
         {upstreamTests?.truncated && ' 注意：仓库文件树过大被 API 截断，总用例数偏小。'}
       </Text>

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,14 +41,32 @@ class UpstreamTestService:
 
     # ---------------------------------------------------------------- 同步
 
+    async def _cached_ref(self) -> dict[str, Any] | None:
+        """取回「当前版本已解析过的 commit」这一份缓存。
+
+        缓存只有一份，取自最近一次成功快照的 ``upstream_tests``：版本号一变就
+        对不上，新版本重新解析后覆盖，旧缓存自然作废。这样每天同步只解析一次
+        tag，之后都按 commit sha 直接取树。
+        """
+        snapshot = await self._latest_snapshot()
+        if snapshot is None or not snapshot.version_name:
+            return None
+        info = cast(dict[str, Any], snapshot.upstream_tests or {})
+        if info.get("version") != snapshot.version_name or not info.get("commit_sha"):
+            return None
+        return {"version": snapshot.version_name, "commit_sha": info["commit_sha"]}
+
     async def sync(self) -> dict[str, Any]:
         """抓取上游仓库并写入一份新快照。失败也记录，便于页面提示。"""
         collector = UpstreamTestCollector()
+        # 缓存读取失败属于数据库问题，不该被当成"上游同步失败"
+        cached_ref = await self._cached_ref()
         try:
             payload = await collector.collect(
                 ci_owner=getattr(settings, "UPSTREAM_TEST_CI_OWNER", "vllm-project"),
                 ci_repo=getattr(settings, "UPSTREAM_TEST_CI_REPO", "vllm-ascend"),
                 ci_workflow_id=getattr(settings, "UPSTREAM_TEST_CI_WORKFLOW_ID", None) or None,
+                cached_ref=cached_ref,
             )
         except Exception as exc:  # noqa: BLE001 - 记录失败快照而非静默
             logger.error("Upstream test sync failed (%s)", type(exc).__name__)

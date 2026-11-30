@@ -34,6 +34,11 @@ export interface UpstreamTestsStat {
   available: boolean
   repo?: string
   ref?: string | null
+  // 统计时实际使用的 vLLM commit 与目录树（ref 解析一次后缓存复用）
+  version?: string | null
+  commit_sha?: string | null
+  tree_sha?: string | null
+  cache_hit?: boolean
   count?: number | null
   truncated?: boolean
   rule?: string
