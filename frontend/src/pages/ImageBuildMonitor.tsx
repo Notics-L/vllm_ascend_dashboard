@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   Col,
+  DatePicker,
   Descriptions,
   Drawer,
   Form,
@@ -29,8 +30,12 @@ import {
 } from 'antd'
 import {
   BellOutlined,
+  BulbOutlined,
+  CheckCircleOutlined,
+  CheckOutlined,
   DeleteOutlined,
   EditOutlined,
+  FireFilled,
   HistoryOutlined,
   InfoCircleOutlined,
   LinkOutlined,
@@ -38,6 +43,8 @@ import {
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SyncOutlined,
+  WarningFilled,
 } from '@ant-design/icons'
 
 import {
@@ -51,7 +58,9 @@ import {
   listAlerts,
   listCandidates,
   listTargets,
+  previewTestEmail,
   renotifyAlert,
+  refreshTargetRuns,
   resolveAlert,
   runCheck,
   sendTestEmail,
@@ -86,6 +95,24 @@ const STATUS_COLOR: Record<string, string> = {
   acknowledged: 'gold',
   resolved: 'green',
 }
+const SEVERITY_META: Record<
+  string,
+  { icon: ReactNode; color: string; label: string; desc: string }
+> = {
+  critical: {
+    icon: <FireFilled />,
+    color: '#cf1322',
+    label: '严重',
+    desc: '构建失败或定时未触发',
+  },
+  warning: {
+    icon: <WarningFilled />,
+    color: '#d46b08',
+    label: '警告',
+    desc: '构建长时间未完成（卡住）',
+  },
+}
+
 const RUN_STATUS_COLOR: Record<string, string> = {
   success: 'green',
   failure: 'red',
@@ -102,8 +129,7 @@ const RUN_STATUS_COLOR: Record<string, string> = {
   action_required: 'orange',
 }
 
-const RUN_STATUS_ZH: Record<string, string> = {
-  success: '成功',
+const RUN_STATUS_ZH: Record<string, string> = {  success: '成功',
   failure: '失败',
   cancelled: '已取消',
   timed_out: '超时',
@@ -198,9 +224,18 @@ export default function ImageBuildMonitor() {
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<MonitorTarget | null>(null)
   const [runTarget, setRunTarget] = useState<MonitorTarget | null>(null)
+  const [runBranch, setRunBranch] = useState<string | undefined>()
+  const [runPage, setRunPage] = useState(1)
+  const [runPageSize, setRunPageSize] = useState(20)
+  const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null)
   const [detailAlertId, setDetailAlertId] = useState<number | null>(null)
   const [alertStatus, setAlertStatus] = useState<string | undefined>('unresolved')
   const [alertType, setAlertType] = useState<string | undefined>()
+  const [alertPage, setAlertPage] = useState(1)
+  const [alertPageSize, setAlertPageSize] = useState(20)
+  const [alertDateRange, setAlertDateRange] = useState<
+    [dayjs.Dayjs | null, dayjs.Dayjs | null] | null
+  >(null)
   const [cronOpen, setCronOpen] = useState(false)
   const [emailOpen, setEmailOpen] = useState(false)
   const [form] = Form.useForm()
@@ -227,18 +262,25 @@ export default function ImageBuildMonitor() {
     queryFn: listCandidates,
   })
   const alertsQuery = useQuery({
-    queryKey: ['image-build-monitor-alerts', alertStatus, alertType, days],
+    queryKey: ['image-build-monitor-alerts', alertStatus, alertType, alertPage, alertPageSize, alertDateRange],
     queryFn: () =>
       listAlerts({
         status: alertStatus,
         alert_type: alertType,
-        page: 1,
-        page_size: 50,
+        start_time: alertDateRange?.[0]?.startOf('day').toISOString(),
+        end_time: alertDateRange?.[1]?.endOf('day').toISOString(),
+        page: alertPage,
+        page_size: alertPageSize,
       }),
   })
   const runsQuery = useQuery({
-    queryKey: ['image-build-monitor-runs', runTarget?.id],
-    queryFn: () => getTargetRuns(runTarget!.id, 20),
+    queryKey: ['image-build-monitor-runs', runTarget?.id, runBranch, runPage, runPageSize],
+    queryFn: () =>
+      getTargetRuns(runTarget!.id, {
+        branch: runBranch,
+        page: runPage,
+        page_size: runPageSize,
+      }),
     enabled: !!runTarget,
   })
   const alertDetailQuery = useQuery({
@@ -328,6 +370,30 @@ export default function ImageBuildMonitor() {
     onError: (e: Error) => message.error(`删除失败：${e.message}`),
   })
 
+  const refreshRunsMutation = useMutation({
+    mutationFn: () =>
+      refreshTargetRuns(runTarget!.id, {
+        branch: runBranch,
+        page: runPage,
+        page_size: runPageSize,
+      }),
+    onSuccess: (res) => {
+      queryClient.setQueryData(
+        ['image-build-monitor-runs', runTarget?.id, runBranch, runPage, runPageSize],
+        res,
+      )
+      message.success(`已同步 ${res.synced_runs} 条最新运行记录`)
+      refreshAll()
+    },
+    onError: (e: Error) => message.error(`刷新失败：${e.message}`),
+  })
+
+  const previewMutation = useMutation({
+    mutationFn: (targetId?: number) => previewTestEmail({ target_id: targetId }),
+    onSuccess: (res) => setPreview({ subject: res.subject, html: res.html }),
+    onError: (e: Error) => message.error(`预览生成失败：${e.message}`),
+  })
+
   const overview = overviewQuery.data
   const targets = targetsQuery.data ?? []
   const alerts = alertsQuery.data?.items ?? []
@@ -394,14 +460,22 @@ export default function ImageBuildMonitor() {
       notify_on_failure: true,
       notify_on_missing: true,
       notify_on_stuck: true,
+      notify_window_enabled: true,
+      notify_window_start: '20:00',
+      notify_window_end: '08:00',
       stuck_threshold_minutes: 180,
       cooldown_minutes: 60,
     })
     setModalOpen(true)
   }
 
-  const openEdit = (row: MonitorTarget) => {
-    setEditing(row)
+  const openRuns = (row: MonitorTarget) => {
+    setRunBranch(undefined)
+    setRunPage(1)
+    setRunTarget(row)
+  }
+
+  const openEdit = (row: MonitorTarget) => {    setEditing(row)
     form.setFieldsValue({
       release_workflow_id: row.release_workflow_id,
       enabled: row.enabled,
@@ -413,6 +487,9 @@ export default function ImageBuildMonitor() {
       notify_on_failure: row.notify_on_failure,
       notify_on_missing: row.notify_on_missing,
       notify_on_stuck: row.notify_on_stuck,
+      notify_window_enabled: row.notify_window_enabled,
+      notify_window_start: row.notify_window_start,
+      notify_window_end: row.notify_window_end,
       stuck_threshold_minutes: row.stuck_threshold_minutes,
       cooldown_minutes: row.cooldown_minutes,
     })
@@ -475,6 +552,9 @@ export default function ImageBuildMonitor() {
         <div>
           <Tag color={r.schedule_cron ? 'blue' : 'default'}>{r.schedule_cron || '未配置'}</Tag>
           <div style={{ fontSize: 12, color: '#999' }}>容忍 {r.grace_minutes} 分钟 · {r.timezone}</div>
+          <div style={{ fontSize: 12, color: '#999' }}>
+            监控窗口：{r.notify_window_enabled ? `${r.notify_window_start}-${r.notify_window_end}` : '全天'}
+          </div>
         </div>
       ),
     },
@@ -534,7 +614,7 @@ export default function ImageBuildMonitor() {
       key: 'actions',
       render: (_, r) => (
         <Space size={4}>
-          <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => setRunTarget(r)}>
+          <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => openRuns(r)}>
             运行
           </Button>
           <Button size="small" type="link" icon={<EditOutlined />} onClick={() => openEdit(r)}>
@@ -564,7 +644,22 @@ export default function ImageBuildMonitor() {
       title: '级别',
       dataIndex: 'severity',
       width: 80,
-      render: (v: string) => <Tag color={v === 'critical' ? 'red' : 'gold'}>{v}</Tag>,
+      align: 'center',
+      render: (v: string) => {
+        const meta = SEVERITY_META[v] ?? {
+          icon: <InfoCircleOutlined />,
+          color: '#8c8c8c',
+          label: v || '未知',
+          desc: '未识别的告警级别',
+        }
+        return (
+          <Tooltip title={`${meta.label}（${v || '-'}）：${meta.desc}`}>
+            <span className={`severity-icon severity-${SEVERITY_META[v] ? v : 'unknown'}`}>
+              {meta.icon}
+            </span>
+          </Tooltip>
+        )
+      },
     },
     {
       title: '状态',
@@ -647,29 +742,41 @@ export default function ImageBuildMonitor() {
     {
       title: '操作',
       key: 'actions',
-      width: 240,
+      width: 280,
       render: (_, r) => (
-        <Space size={2}>
+        <Space size={2} className="image-build-alert-actions">
           {r.run_url && (
-            <Button size="small" type="link" icon={<LinkOutlined />} href={r.run_url} target="_blank">
+            <Button
+              size="small"
+              type="link"
+              className="alert-action-run"
+              style={{ color: '#1677ff' }}
+              icon={<LinkOutlined />}
+              href={r.run_url}
+              target="_blank"
+            >
               Run
             </Button>
           )}
           {r.status === 'open' && (
-            <Tooltip title="标记为已知晓：停止重复邮件提醒，但告警仍保留在列表，需处理完后点击「恢复」">
-              <Button
-                size="small"
-                type="link"
-                onClick={() => actionMutation.mutate({ action: 'ack', id: r.id })}
-              >
-                已知晓
-              </Button>
-            </Tooltip>
+            <Button
+              size="small"
+              type="link"
+              className="alert-action-ack"
+              style={{ color: '#d48806' }}
+              icon={<CheckOutlined />}
+              onClick={() => actionMutation.mutate({ action: 'ack', id: r.id })}
+            >
+              已知晓
+            </Button>
           )}
           {r.status !== 'resolved' && (
             <Button
               size="small"
               type="link"
+              className="alert-action-resolve"
+              style={{ color: '#389e0d' }}
+              icon={<CheckCircleOutlined />}
               onClick={() => actionMutation.mutate({ action: 'resolve', id: r.id })}
             >
               恢复
@@ -678,6 +785,8 @@ export default function ImageBuildMonitor() {
           <Button
             size="small"
             type="link"
+            className="alert-action-renotify"
+            style={{ color: '#722ed1' }}
             icon={<BellOutlined />}
             onClick={() => actionMutation.mutate({ action: 'renotify', id: r.id })}
           >
@@ -690,6 +799,73 @@ export default function ImageBuildMonitor() {
 
   return (
     <div>
+      <style>{`
+        .help-tip-icon {
+          color: #faad14;
+          font-size: 15px;
+          cursor: help;
+          transition: color 0.2s ease, transform 0.2s ease, filter 0.2s ease;
+          filter: drop-shadow(0 1px 3px rgba(250, 173, 20, 0.35));
+        }
+        .help-tip-icon:hover {
+          color: #d48806;
+          transform: translateY(-1px) scale(1.12);
+          filter: drop-shadow(0 2px 6px rgba(250, 173, 20, 0.5));
+        }
+        .severity-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 16px;
+          line-height: 1;
+          cursor: help;
+          transition: transform 0.2s ease, filter 0.2s ease;
+        }
+        .severity-icon .anticon {
+          filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+        }
+        .severity-critical {
+          color: #e53935;
+          filter: drop-shadow(0 2px 5px rgba(207, 19, 34, 0.38));
+        }
+        .severity-warning {
+          color: #fa8c16;
+          filter: drop-shadow(0 2px 5px rgba(212, 107, 8, 0.34));
+        }
+        .severity-unknown {
+          color: #8c8c8c;
+          filter: drop-shadow(0 2px 5px rgba(140, 140, 140, 0.28));
+        }
+        .severity-icon:hover {
+          transform: translateY(-1px) scale(1.18);
+          filter: brightness(1.08) drop-shadow(0 3px 7px rgba(0, 0, 0, 0.26));
+        }
+        .image-build-alert-actions .ant-btn {
+          padding-inline: 6px;
+          border-radius: 6px;
+          transition: background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+        }
+        .image-build-alert-actions .ant-btn:hover {
+          text-decoration: none;
+          transform: translateY(-1px);
+        }
+        .image-build-alert-actions .alert-action-run:hover {
+          background: #e6f4ff;
+          box-shadow: 0 2px 6px rgba(22, 119, 255, 0.18);
+        }
+        .image-build-alert-actions .alert-action-ack:hover {
+          background: #fffbe6;
+          box-shadow: 0 2px 6px rgba(212, 136, 6, 0.2);
+        }
+        .image-build-alert-actions .alert-action-resolve:hover {
+          background: #f6ffed;
+          box-shadow: 0 2px 6px rgba(56, 158, 13, 0.2);
+        }
+        .image-build-alert-actions .alert-action-renotify:hover {
+          background: #f9f0ff;
+          box-shadow: 0 2px 6px rgba(114, 46, 209, 0.2);
+        }
+      `}</style>
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <Typography.Title level={4} style={{ margin: 0 }}>镜像构建监控</Typography.Title>
@@ -811,15 +987,57 @@ export default function ImageBuildMonitor() {
 
       <Card
         size="small"
-        title={`告警列表（${alertsQuery.data?.total ?? 0}）`}
+        title={
+          <Space size={6}>
+            <span>{`告警列表（${alertsQuery.data?.total ?? 0}）`}</span>
+            <Tooltip
+              placement="bottomLeft"
+              overlayStyle={{ maxWidth: 420 }}
+              title={
+                <div style={{ fontSize: 12, lineHeight: 1.7 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>告警操作说明</div>
+                  <div>
+                    <strong style={{ color: '#d48806' }}>已知晓</strong>
+                    ：停止重复邮件提醒，告警仍保留在列表；问题处理完成后请点击「恢复」关闭。
+                  </div>
+                  <div>
+                    <strong style={{ color: '#389e0d' }}>恢复</strong>
+                    ：确认问题已处理完成，关闭该告警。
+                  </div>
+                  <div>
+                    <strong style={{ color: '#722ed1' }}>重发</strong>
+                    ：重新发送该告警的邮件通知。
+                  </div>
+                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid rgba(0,0,0,0.08)' }}>
+                    <strong>级别</strong>：红色图标为严重（构建失败 / 定时未触发）；橙色图标为警告（构建长时间卡住）。
+                  </div>
+                </div>
+              }
+            >
+              <BulbOutlined className="help-tip-icon" />
+            </Tooltip>
+          </Space>
+        }
         extra={
-          <Space>
+          <Space wrap>
+            <DatePicker.RangePicker
+              value={alertDateRange}
+              onChange={(range) => {
+                setAlertDateRange(range as [dayjs.Dayjs | null, dayjs.Dayjs | null] | null)
+                setAlertPage(1)
+              }}
+              allowClear
+              placeholder={['开始日期', '结束日期']}
+            />
             <Select
               allowClear
               placeholder="告警类型"
               style={{ width: 140 }}
               value={alertType}
-              onChange={setAlertType}
+              onChange={(value) => {
+                setAlertType(value)
+                setAlertPage(1)
+              }}
               options={Object.entries(ALERT_TYPE_ZH).map(([value, label]) => ({ value, label }))}
             />
             <Select
@@ -827,7 +1045,10 @@ export default function ImageBuildMonitor() {
               placeholder="状态"
               style={{ width: 120 }}
               value={alertStatus}
-              onChange={setAlertStatus}
+              onChange={(value) => {
+                setAlertStatus(value)
+                setAlertPage(1)
+              }}
               options={Object.entries(STATUS_ZH).map(([value, label]) => ({ value, label }))}
             />
             <Button size="small" icon={<ReloadOutlined />} onClick={() => alertsQuery.refetch()}>刷新</Button>
@@ -840,8 +1061,19 @@ export default function ImageBuildMonitor() {
           loading={alertsQuery.isLoading}
           columns={alertColumns}
           dataSource={alerts}
-          pagination={false}
-          scroll={{ x: 1220 }}
+          pagination={{
+            current: alertPage,
+            pageSize: alertPageSize,
+            total: alertsQuery.data?.total ?? 0,
+            showSizeChanger: true,
+            pageSizeOptions: [10, 20, 50, 100],
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: (page, pageSize) => {
+              setAlertPage(page)
+              setAlertPageSize(pageSize)
+            },
+          }}
+          scroll={{ x: 1260 }}
         />
       </Card>
 
@@ -992,6 +1224,40 @@ export default function ImageBuildMonitor() {
               </div>
             </Col>
           </Row>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '18px 0 14px' }}>
+            <span style={{ width: 3, height: 14, borderRadius: 2, background: '#fa8c16' }} />
+            <Text strong>监控时间窗口</Text>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              仅统计窗口内启动的运行，默认晚 20:00 至次日 08:00
+            </Text>
+          </div>
+          <Row gutter={12} align="middle">
+            <Col span={8}>
+              <div style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '10px 12px', background: '#fafafa' }}>
+                <Form.Item name="notify_window_enabled" label="启用时间窗口" valuePropName="checked" style={{ marginBottom: 0 }}>
+                  <Switch />
+                </Form.Item>
+              </div>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                name="notify_window_start"
+                label="窗口开始"
+                rules={[{ pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式 HH:MM' }]}
+              >
+                <Input placeholder="20:00" />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                name="notify_window_end"
+                label="窗口结束"
+                rules={[{ pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式 HH:MM' }]}
+              >
+                <Input placeholder="08:00" />
+              </Form.Item>
+            </Col>
+          </Row>
           <Row gutter={16} style={{ marginTop: 16 }}>
             <Col span={12}>
               <Form.Item
@@ -1021,7 +1287,17 @@ export default function ImageBuildMonitor() {
         }
         open={!!runTarget}
         onClose={() => setRunTarget(null)}
-        width={920}
+        width="min(1440px, calc(100vw - 32px))"
+        extra={
+          <Button
+            size="small"
+            icon={<SyncOutlined />}
+            loading={refreshRunsMutation.isPending}
+            onClick={() => refreshRunsMutation.mutate()}
+          >
+            立即刷新
+          </Button>
+        }
       >
         {runTarget && (
           <Descriptions
@@ -1047,60 +1323,183 @@ export default function ImageBuildMonitor() {
             </Descriptions.Item>
           </Descriptions>
         )}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            marginBottom: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <Space>
+            <Text type="secondary">分支</Text>
+            <Select
+              allowClear
+              showSearch
+              placeholder="全部分支"
+              style={{ width: 260 }}
+              value={runBranch}
+              onChange={(value) => {
+                setRunBranch(value)
+                setRunPage(1)
+              }}
+              options={(runsQuery.data?.branches ?? []).map((b) => ({
+                value: b,
+                label: b,
+              }))}
+            />
+          </Space>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            共 {runsQuery.data?.total ?? 0} 条运行记录，按创建时间倒序
+          </Text>
+        </div>
         <Table
           rowKey="id"
           size="small"
           loading={runsQuery.isLoading}
-          dataSource={runsQuery.data ?? []}
-          pagination={false}
-          scroll={{ x: 860 }}
+          dataSource={runsQuery.data?.items ?? []}
+          onRow={(r) => ({
+            style:
+              r.status === 'failure' ||
+              r.status === 'timed_out' ||
+              r.status === 'startup_failure'
+                ? { background: '#fff1f0' }
+                : undefined,
+          })}
+          pagination={{
+            current: runPage,
+            pageSize: runPageSize,
+            total: runsQuery.data?.total ?? 0,
+            showSizeChanger: true,
+            pageSizeOptions: [10, 20, 50, 100],
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: (page, pageSize) => {
+              setRunPage(page)
+              setRunPageSize(pageSize)
+            },
+          }}
+          scroll={{ x: 1240 }}
           columns={[
             {
               title: 'Run',
               key: 'run',
-              width: 190,
+              width: 180,
               render: (_, r) => (
-                <Space size={4} style={{ whiteSpace: 'nowrap' }}>
-                  <Text strong>#{r.github_run_id}</Text>
-                  {r.url && (
-                    <Button size="small" type="link" icon={<LinkOutlined />} href={r.url} target="_blank">
-                      GitHub
-                    </Button>
+                <div style={{ whiteSpace: 'nowrap' }}>
+                  <Space size={4}>
+                    <Text strong>#{r.github_run_id}</Text>
+                    {r.url && (
+                      <Button
+                        size="small"
+                        type="link"
+                        icon={<LinkOutlined />}
+                        href={r.url}
+                        target="_blank"
+                      >
+                        GitHub
+                      </Button>
+                    )}
+                  </Space>
+                  {r.commit_sha && (
+                    <div style={{ fontSize: 11, color: '#999' }}>
+                      {r.commit_sha.slice(0, 8)}
+                    </div>
                   )}
-                </Space>
+                </div>
               ),
             },
             {
               title: '状态',
               dataIndex: 'status',
-              width: 100,
-              render: (v: string) => <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>{RUN_STATUS_ZH[v || ''] ?? v ?? '-'}</Tag>,
+              width: 90,
+              render: (v: string) => (
+                <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>
+                  {RUN_STATUS_ZH[v || ''] ?? v ?? '-'}
+                </Tag>
+              ),
             },
             {
-              title: 'Event',
+              title: '事件',
               dataIndex: 'event',
-              width: 140,
-              ellipsis: true,
-              render: (v: string) => <Text style={{ whiteSpace: 'nowrap' }}>{v || '-'}</Text>,
+              width: 150,
+              render: (v: string) => (
+                <Tag color={v === 'schedule' ? 'blue' : 'default'}>{v || '-'}</Tag>
+              ),
             },
             {
               title: '分支',
               dataIndex: 'branch',
-              width: 220,
+              width: 190,
               ellipsis: { showTitle: true },
-              render: (v: string) => <Text style={{ whiteSpace: 'nowrap' }}>{v || '-'}</Text>,
+              render: (v: string) => (
+                <Tooltip title={v || '-'}>
+                  <Tag color={(v || '').startsWith('releases/') ? 'purple' : 'geekblue'}>
+                    {v || '-'}
+                  </Tag>
+                </Tooltip>
+              ),
             },
             {
               title: '创建时间',
               dataIndex: 'created_at',
-              width: 160,
-              render: (v: string) => <Text style={{ whiteSpace: 'nowrap' }}>{fmtTime(v)}</Text>,
+              width: 140,
+              render: (v: string) => (
+                <Text style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{fmtTime(v)}</Text>
+              ),
+            },
+            {
+              title: '完成时间',
+              dataIndex: 'completed_at',
+              width: 140,
+              render: (v: string) => (
+                <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                  {fmtTime(v)}
+                </Text>
+              ),
+            },
+            {
+              title: 'Job 统计',
+              key: 'job_summary',
+              width: 260,
+              render: (_, r) => {
+                const s = r.job_summary ?? {}
+                const chip = (icon: string, value: number | undefined, color: string, label: string) => (
+                  <Tooltip title={label}>
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        padding: '0 5px',
+                        borderRadius: 4,
+                        background: `${color}14`,
+                        color,
+                        fontWeight: 600,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {icon} {value ?? 0}
+                    </span>
+                  </Tooltip>
+                )
+                return (
+                  <Space size={6} style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                    {chip('📦', s.total, '#595959', '总 Job')}
+                    {chip('✅', s.success, '#389e0d', '成功')}
+                    {chip('❌', s.failure, '#cf1322', '失败')}
+                    {chip('⏭', s.skipped, '#8c8c8c', '跳过')}
+                    {chip('➖', s.other, '#d46b08', '其他')}
+                  </Space>
+                )
+              },
             },
             {
               title: '耗时',
               dataIndex: 'wall_duration',
               width: 90,
-              render: (v: number) => <Text style={{ whiteSpace: 'nowrap' }}>{fmtDuration(v)}</Text>,
+              render: (v: number) => (
+                <Text style={{ whiteSpace: 'nowrap' }}>{fmtDuration(v)}</Text>
+              ),
             },
           ]}
         />
@@ -1365,6 +1764,41 @@ export default function ImageBuildMonitor() {
             />
           </Form.Item>
         </Form>
+        <Button
+          icon={<InfoCircleOutlined />}
+          loading={previewMutation.isPending}
+          onClick={() => previewMutation.mutate(emailForm.getFieldValue('target_id'))}
+        >
+          预览邮件样式（不发送）
+        </Button>
+      </Modal>
+
+      <Modal
+        title={preview?.subject || '邮件样式预览'}
+        open={!!preview}
+        onCancel={() => setPreview(null)}
+        footer={null}
+        width={1000}
+        destroyOnClose
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="以下为示例数据渲染的邮件正文，实际发送时会替换为当前告警数据。"
+        />
+        <iframe
+          title="email-preview"
+          srcDoc={preview?.html || ''}
+          style={{
+            width: '100%',
+            height: 620,
+            border: '1px solid #f0f0f0',
+            borderRadius: 8,
+            background: '#fafafa',
+          }}
+          sandbox=""
+        />
       </Modal>
     </div>
   )
