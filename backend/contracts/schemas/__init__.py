@@ -927,6 +927,15 @@ class FailureAnalysisResponse(BaseModel):
     agent_trace: list[dict] | None = None
     agent_steps: int | None = None
     error_message: str | None = None
+    error_category: str | None = None
+    error_phase: str | None = None
+    error_detail: str | None = None
+    attempts: int | None = None
+    next_retry_at: datetime | None = None
+    quality_status: str | None = None
+    quality_issues: list[str] | None = None
+    report_source: str | None = None
+    phase_durations: dict | None = None
     triggered_by: str | None = None
     share_token: str | None = None
     created_at: datetime | None = None

@@ -568,7 +568,14 @@ class CIDailyReportBuilder:
     async def _query_analyses(self, job_ids: set[int]) -> dict[int, JobFailureAnalysis]:
         if not job_ids:
             return {}
-        stmt = select(JobFailureAnalysis).where(JobFailureAnalysis.job_id.in_(list(job_ids)))
+        stmt = select(JobFailureAnalysis).where(
+            JobFailureAnalysis.job_id.in_(list(job_ids)),
+            JobFailureAnalysis.analysis_status.in_(("completed", "reused")),
+            or_(
+                JobFailureAnalysis.quality_status.is_(None),
+                JobFailureAnalysis.quality_status.in_(("ok", "degraded", "unknown")),
+            ),
+        )
         result = await self.db.execute(stmt)
         return {a.job_id: a for a in result.scalars().all() if a.job_id}
 

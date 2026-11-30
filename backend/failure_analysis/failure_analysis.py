@@ -14,6 +14,7 @@ import httpx
 from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from failure_analysis.failure_errors import classify_failure
 from infrastructure.clients.github_http import GitHubAsyncClient
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import (
@@ -412,6 +413,11 @@ class FailureAnalysisService:
             analysis = existing
             analysis.analysis_status = "analyzing"
             analysis.error_message = None
+            analysis.error_category = None
+            analysis.error_phase = None
+            analysis.error_detail = None
+            analysis.next_retry_at = None
+            analysis.attempts = int(existing.attempts or 0) + 1
             analysis.failure_fingerprint = fingerprint
             analysis.triggered_by = triggered_by
             # Clear legacy reused content before the real analysis starts.
@@ -646,6 +652,10 @@ class FailureAnalysisService:
 
             analysis.analysis_status = "completed"
             analysis.analysis_phase = "completed"
+            if not analysis.quality_status or analysis.quality_status == "unknown":
+                analysis.quality_status = "degraded" if missing_report_fields else "ok"
+                analysis.quality_issues = list(missing_report_fields) if missing_report_fields else []
+                analysis.report_source = analysis.report_source or "llm"
             # 鐢熸垚鍏紑鍒嗕韩 token
             if not analysis.share_token:
                 import secrets
@@ -683,9 +693,17 @@ class FailureAnalysisService:
         except Exception as e:
             await db.refresh(analysis)
             if analysis.analysis_status != "cancelled":
+                classified = classify_failure(
+                    e,
+                    analysis.analysis_phase or "unknown",
+                    cancelled=analysis.analysis_status == "cancelled",
+                )
                 analysis.analysis_status = "failed"
                 analysis.analysis_phase = "failed"
-                analysis.error_message = str(e)
+                analysis.error_category = classified.category.value
+                analysis.error_phase = classified.phase
+                analysis.error_message = classified.user_message[:500]
+                analysis.error_detail = classified.detail
             await db.commit()
             await db.refresh(analysis)
             logger.error(f"LLM analysis failed for job {job_id}: {e}")
@@ -799,6 +817,12 @@ class FailureAnalysisService:
             report_prompt,
             revision_prompt,
             verification_prompt,
+        )
+        from failure_analysis.report_quality import (
+            ReportQualityError,
+            build_deterministic_report,
+            summary_from_ledger,
+            validate_report,
         )
 
         # Reserve the configured max_steps for the worst case:
@@ -1157,13 +1181,15 @@ class FailureAnalysisService:
         analysis.agent_steps = len(trace)
         await db.commit()
 
+        reporter_system_prompt = (
+            "你是中文 CI 分析报告生成器。只能根据给定的已验证证据生成简体中文报告，"
+            "不得发明事实或增强任何结论。代码、路径、commit、PR、命令和日志引用保持原文。"
+            "你必须一次性输出完整报告并包含最终 JSON 摘要，禁止输出计划、思考或“现在开始撰写”之类的过程句。"
+        )
         reporter = await run_agent_with_heartbeat(AgentTask(
             prompt=report_prompt(ledger, validation, ledger.get("knowledge_graph_memory")),
             provider_config=provider_config,
-            system_prompt=(
-                "你是中文 CI 分析报告生成器。只能根据给定的已验证证据生成简体中文报告，"
-                "不得发明事实或增强任何结论。代码、路径、commit、PR、命令和日志引用保持原文。"
-            ),
+            system_prompt=reporter_system_prompt,
             max_steps=reporter_steps,
             timeout_seconds=reporter_timeout,
             tools_override=[],
@@ -1176,12 +1202,71 @@ class FailureAnalysisService:
         if analysis.analysis_status == "cancelled":
             raise RuntimeError("Analysis cancelled")
 
-        safe_report = enforce_validation_on_report(reporter.content, validation)
+        quality = validate_report(reporter.content, ledger, validation)
+        report_source = "llm"
+        if not quality.ok:
+            # One focused repair attempt: give the model the concrete defect
+            # instead of repeating the same long generation blindly.
+            repair = await run_agent_with_heartbeat(AgentTask(
+                prompt=(
+                    report_prompt(ledger, validation, ledger.get("knowledge_graph_memory"))
+                    + "\n\n上一次输出未通过质量校验，问题："
+                    + "、".join(quality.issues)
+                    + "。请一次性输出完整报告（含所有必需章节与最终 JSON 摘要），"
+                    "禁止输出计划、思考、过程说明或以“最终结论：”结尾的半截内容。"
+                ),
+                provider_config=provider_config,
+                system_prompt=reporter_system_prompt,
+                max_steps=max(2, min(reporter_steps, 4)),
+                timeout_seconds=reporter_timeout,
+                tools_override=[],
+                step_callback=callback_for("reporting"),
+                phase="reporting",
+            ), "reporting_repair")
+            if repair.exit_code == 0:
+                repaired_quality = validate_report(repair.content, ledger, validation)
+                if repaired_quality.ok:
+                    reporter = repair
+                    quality = repaired_quality
+                    report_source = "retried_llm"
+
+        if not quality.ok:
+            # Deterministic fallback: transcribe only ledger facts. This must
+            # never invent facts, and must never persist raw model reasoning.
+            deterministic = build_deterministic_report(ledger, validation, quality.issues)
+            det_check = validate_report(deterministic, ledger, validation)
+            if not det_check.ok and "missing_summary_json" not in det_check.issues:
+                raise ReportQualityError(
+                    "Report renderer produced an unusable report and the evidence "
+                    "ledger cannot form a fallback report: " + ", ".join(quality.issues)
+                )
+            summary = summary_from_ledger(ledger, validation)
+            deterministic = (
+                deterministic
+                + "\n\n```json\n"
+                + json.dumps(summary, ensure_ascii=False, indent=2)
+                + "\n```\n"
+            )
+            safe_report = deterministic
+            report_source = "deterministic"
+            quality_status = "degraded"
+        else:
+            safe_report = enforce_validation_on_report(quality.cleaned_report, validation)
+            quality_status = "ok" if quality.severity == "ok" else "degraded"
+
+        validation["report_quality"] = {
+            "status": quality_status,
+            "issues": list(quality.issues),
+            "source": report_source,
+        }
         analysis.analysis_phase = "completed"
         analysis.agent_trace = trace[-80:]
         analysis.agent_steps = len(trace)
         analysis.evidence_ledger = ledger
         analysis.validation_result = validation
+        analysis.quality_status = quality_status
+        analysis.quality_issues = list(quality.issues)
+        analysis.report_source = report_source
         await db.commit()
         return AgentResult(
             content=safe_report,
