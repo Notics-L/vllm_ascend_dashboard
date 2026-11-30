@@ -425,9 +425,10 @@ class CollectorWorker:
         """标记任务失败。可恢复错误按分类退避重试，否则标记为 dead。"""
         from datetime import UTC, datetime, timedelta
 
-        from failure_analysis.retry_policy import decide_retry
+        from failure_analysis.retry_policy import decide_retry, load_policy_from_db
 
         async with self._session_factory() as db:
+            policy = await load_policy_from_db(db)
             row = await db.execute(
                 text("""
                     SELECT failure_count, max_failures FROM collection_tasks
@@ -438,7 +439,7 @@ class CollectorWorker:
             current = row.fetchone()
             attempt = (int(current[0] or 0) + 1) if current else 1
             max_failures = int(current[1] or 3) if current and current[1] else 3
-            decision = decide_retry(category, attempt) if retry else None
+            decision = decide_retry(category, attempt, policy) if retry else None
             should_retry = bool(
                 decision
                 and decision.should_retry

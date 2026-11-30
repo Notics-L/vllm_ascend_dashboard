@@ -110,8 +110,8 @@ export const analyzeFailedJob = async (jobId: number, force: boolean = false): P
   return response.data
 }
 
-export const analyzeBatch = async (daysBack: number = 7): Promise<{ success: boolean; message: string; count: number }> => {
-  const response = await longTimeoutApiClient.post<{ success: boolean; message: string; count: number }>('/ci/failure-analysis/analyze-batch', null, {
+export const analyzeBatch = async (daysBack: number = 7): Promise<{ success: boolean; message: string; count: number; skipped?: number; failed?: Array<{ job_id: number; error: string }> }> => {
+  const response = await longTimeoutApiClient.post<{ success: boolean; message: string; count: number; skipped?: number; failed?: Array<{ job_id: number; error: string }> }>('/ci/failure-analysis/analyze-batch', null, {
     params: { days_back: daysBack },
   })
   return response.data

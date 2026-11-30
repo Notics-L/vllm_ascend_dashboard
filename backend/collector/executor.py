@@ -464,14 +464,17 @@ class CollectorRunner:
                 .limit(1)
             )
             if record is not None and record.analysis_status == "failed":
-                from failure_analysis.retry_policy import decide_retry
+                from failure_analysis.retry_policy import decide_retry, load_policy_from_db
 
+                policy = await load_policy_from_db(db)
                 row = await db.execute(
                     text("SELECT failure_count FROM collection_tasks WHERE id = :id"),
                     {"id": ctx.task_id},
                 )
                 failure_count = int(row.scalar_one_or_none() or 0)
-                decision = decide_retry(record.error_category or "unknown", failure_count + 1)
+                decision = decide_retry(
+                    record.error_category or "unknown", failure_count + 1, policy
+                )
                 if decision.should_retry and decision.retry_after_seconds is not None:
                     record.next_retry_at = (
                         datetime.now(UTC) + timedelta(seconds=decision.retry_after_seconds)

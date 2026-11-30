@@ -3307,6 +3307,14 @@ async def analyze_failed_job(
         placeholder.analysis_status = "analyzing"
         placeholder.analysis_phase = "queued"
         placeholder.error_message = None
+        placeholder.error_category = None
+        placeholder.error_phase = None
+        placeholder.error_detail = None
+        placeholder.next_retry_at = None
+        placeholder.quality_status = "unknown"
+        placeholder.quality_issues = None
+        placeholder.report_source = None
+        placeholder.phase_durations = None
         placeholder.failure_fingerprint = fingerprint
         placeholder.agent_trace = []
         placeholder.agent_steps = 0
@@ -3338,7 +3346,7 @@ async def analyze_failed_job(
     # enqueue duplicate analyses for the same GitHub job and race on one row.
     from infrastructure.tasks.task_manager import TaskManager
 
-    await TaskManager.create_task(
+    await TaskManager.requeue_or_create(
         db,
         "failure_analysis",
         {"job_id": job_id, "force": force, "triggered_by": "manual"},
@@ -3460,11 +3468,21 @@ async def analyze_batch(
     from failure_analysis.failure_analysis import FailureAnalysisService
     service = FailureAnalysisService()
     try:
-        queued_job_ids = await service.analyze_batch(days_back=days_back, db=db)
+        batch = await service.analyze_batch(days_back=days_back, db=db)
+        queued = int(batch.get("queued", 0))
+        skipped = int(batch.get("skipped_analysed", 0)) + int(batch.get("skipped_active", 0))
+        failed = batch.get("failed") or []
+        message = f"已排队 {queued} 个失败 Job"
+        if skipped:
+            message += f"，跳过 {skipped} 个（已完成或已在队列中）"
+        if failed:
+            message += f"，{len(failed)} 个入队失败"
         return {
             "success": True,
-            "message": f"已排队 {len(queued_job_ids)} 个失败 Job，后台最多同时分析 3 个",
-            "count": len(queued_job_ids),
+            "message": message,
+            "count": queued,
+            "skipped": skipped,
+            "failed": failed,
         }
     except Exception as e:
         logger.error(f"Failed to analyze batch: {e}")
@@ -3637,32 +3655,50 @@ async def update_failure_analysis_agent_config(
     current_user: CurrentAdminUser,
     db: DbSession,
 ):
-    """更新失败分析 Agent 运行限制。"""
+    """更新失败分析 Agent 运行限制与重试策略。"""
+    from failure_analysis.retry_policy import normalize_policy
     from infrastructure.persistence.models import ProjectDashboardConfig
-
-    try:
-        runtime = str(data.get("runtime", "claude_cli")).strip().lower()
-        max_turns = int(data.get("max_turns", 80))
-        timeout_seconds = int(data.get("timeout_seconds", 1800))
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail="轮次和超时必须是整数") from exc
-    if runtime not in {"claude_cli", "custom_agent"}:
-        raise HTTPException(status_code=422, detail="运行方式必须是 claude_cli 或 custom_agent")
-    if not 3 <= max_turns <= 1000:
-        raise HTTPException(status_code=422, detail="最大轮次必须在 3 到 1000 之间")
-    if not 60 <= timeout_seconds <= 7200:
-        raise HTTPException(status_code=422, detail="超时必须在 60 到 7200 秒之间")
-    config_value = {
-        "runtime": runtime,
-        "max_turns": max_turns,
-        "timeout_seconds": timeout_seconds,
-    }
 
     stmt = select(ProjectDashboardConfig).where(
         ProjectDashboardConfig.config_key == "failure_analysis_agent_config"
     )
     result = await db.execute(stmt)
     row = result.scalar_one_or_none()
+    existing_value = dict(row.config_value) if row and isinstance(row.config_value, dict) else {}
+
+    try:
+        runtime = str(data.get("runtime", existing_value.get("runtime", "claude_cli"))).strip().lower()
+        max_turns = int(data.get("max_turns", existing_value.get("max_turns", 80)))
+        timeout_seconds = int(data.get("timeout_seconds", existing_value.get("timeout_seconds", 1800)))
+        report_validation_retries = int(
+            data.get(
+                "report_validation_retries",
+                existing_value.get("report_validation_retries", 1),
+            )
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="轮次、超时和重试次数必须是整数") from exc
+    if runtime not in {"claude_cli", "custom_agent"}:
+        raise HTTPException(status_code=422, detail="运行方式必须是 claude_cli 或 custom_agent")
+    if not 3 <= max_turns <= 1000:
+        raise HTTPException(status_code=422, detail="最大轮次必须在 3 到 1000 之间")
+    if not 60 <= timeout_seconds <= 7200:
+        raise HTTPException(status_code=422, detail="超时必须在 60 到 7200 秒之间")
+    if not 0 <= report_validation_retries <= 3:
+        raise HTTPException(status_code=422, detail="报告重试次数必须在 0 到 3 之间")
+
+    config_value = {
+        **existing_value,
+        "runtime": runtime,
+        "max_turns": max_turns,
+        "timeout_seconds": timeout_seconds,
+        "report_validation_retries": report_validation_retries,
+    }
+    if "retry" in data:
+        config_value["retry"] = normalize_policy(
+            data.get("retry") if isinstance(data.get("retry"), dict) else {}
+        )
+
     if row:
         row.config_value = config_value
     else:

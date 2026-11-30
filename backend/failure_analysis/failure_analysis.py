@@ -418,6 +418,10 @@ class FailureAnalysisService:
             analysis.error_detail = None
             analysis.next_retry_at = None
             analysis.attempts = int(existing.attempts or 0) + 1
+            analysis.quality_status = "unknown"
+            analysis.quality_issues = None
+            analysis.report_source = None
+            analysis.phase_durations = None
             analysis.failure_fingerprint = fingerprint
             analysis.triggered_by = triggered_by
             # Clear legacy reused content before the real analysis starts.
@@ -487,6 +491,9 @@ class FailureAnalysisService:
                     db=db,
                     max_steps=max_turns_val,
                     timeout_seconds=timeout_val,
+                    report_validation_retries=int(
+                        agent_config.get("report_validation_retries", 1)
+                    ),
                 )
                 executed_steps = llm_result.steps
             else:
@@ -785,6 +792,7 @@ class FailureAnalysisService:
         db: AsyncSession,
         max_steps: int,
         timeout_seconds: int,
+        report_validation_retries: int = 1,
     ):
         """Run investigation -> independent verification -> report rendering."""
         import asyncio
@@ -1204,9 +1212,11 @@ class FailureAnalysisService:
 
         quality = validate_report(reporter.content, ledger, validation)
         report_source = "llm"
-        if not quality.ok:
-            # One focused repair attempt: give the model the concrete defect
-            # instead of repeating the same long generation blindly.
+        for _attempt in range(max(0, report_validation_retries)):
+            if quality.ok:
+                break
+            # Focused repair: give the model the concrete defect instead of
+            # repeating the same long generation blindly.
             repair = await run_agent_with_heartbeat(AgentTask(
                 prompt=(
                     report_prompt(ledger, validation, ledger.get("knowledge_graph_memory"))
@@ -1223,12 +1233,12 @@ class FailureAnalysisService:
                 step_callback=callback_for("reporting"),
                 phase="reporting",
             ), "reporting_repair")
-            if repair.exit_code == 0:
-                repaired_quality = validate_report(repair.content, ledger, validation)
-                if repaired_quality.ok:
-                    reporter = repair
-                    quality = repaired_quality
-                    report_source = "retried_llm"
+            if repair.exit_code != 0:
+                break
+            repaired_quality = validate_report(repair.content, ledger, validation)
+            reporter = repair
+            quality = repaired_quality
+            report_source = "retried_llm"
 
         if not quality.ok:
             # Deterministic fallback: transcribe only ledger facts. This must
@@ -1267,6 +1277,11 @@ class FailureAnalysisService:
         analysis.quality_status = quality_status
         analysis.quality_issues = list(quality.issues)
         analysis.report_source = report_source
+        analysis.phase_durations = {
+            "investigation": round(investigator.duration_seconds, 1),
+            "verification": round(verifier.duration_seconds, 1),
+            "reporting": round(reporter.duration_seconds, 1),
+        }
         await db.commit()
         return AgentResult(
             content=safe_report,
@@ -1299,8 +1314,12 @@ class FailureAnalysisService:
         analysed_ids = set(analysed_result.scalars().all())
 
         queued_job_ids = []
+        already_analysed = 0
+        already_queued = 0
+        failed_tasks: list[dict] = []
         for job in jobs:
             if job.job_id in analysed_ids:
+                already_analysed += 1
                 continue
             try:
                 task_id = await TaskManager.create_task(
@@ -1313,10 +1332,19 @@ class FailureAnalysisService:
                 )
                 if task_id is not None:
                     queued_job_ids.append(job.job_id)
+                else:
+                    already_queued += 1
             except Exception as e:
                 logger.error(f"Batch analysis queueing failed for job {job.job_id}: {e}")
+                failed_tasks.append({"job_id": job.job_id, "error": str(e)[:300]})
         await db.commit()
-        return queued_job_ids
+        return {
+            "queued_job_ids": queued_job_ids,
+            "queued": len(queued_job_ids),
+            "skipped_analysed": already_analysed,
+            "skipped_active": already_queued,
+            "failed": failed_tasks,
+        }
 
     async def _build_job_context(
         self,

@@ -114,3 +114,41 @@ def next_retry_at(now, decision: RetryDecision):
     from datetime import timedelta
 
     return now + timedelta(seconds=decision.retry_after_seconds)
+
+
+async def load_policy_from_db(db) -> dict:
+    """Load retry overrides from ``failure_analysis_agent_config``."""
+    try:
+        from sqlalchemy import select
+
+        from infrastructure.persistence.models import ProjectDashboardConfig
+
+        row = (
+            await db.execute(
+                select(ProjectDashboardConfig).where(
+                    ProjectDashboardConfig.config_key == "failure_analysis_agent_config"
+                )
+            )
+        ).scalar_one_or_none()
+        if row and isinstance(row.config_value, dict):
+            configured = row.config_value.get("retry")
+            if isinstance(configured, dict):
+                return normalize_policy(configured)
+            flat = {
+                key: row.config_value[key]
+                for key in (
+                    "enabled",
+                    "max_attempts",
+                    "base_seconds",
+                    "factor",
+                    "max_seconds",
+                    "jitter_ratio",
+                    "per_category_max",
+                )
+                if key in row.config_value
+            }
+            if flat:
+                return normalize_policy(flat)
+    except Exception:  # noqa: BLE001 - fall back rather than block retries
+        pass
+    return normalize_policy(None)
