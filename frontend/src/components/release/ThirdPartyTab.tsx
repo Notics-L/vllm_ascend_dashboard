@@ -27,15 +27,18 @@ import {
 import type { TabsProps } from 'antd'
 import {
   CheckCircleOutlined,
+  CloseCircleOutlined,
   DeleteOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
   DownloadOutlined,
+  DownOutlined,
   FolderOpenOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyOutlined,
   SwapOutlined,
+  SyncOutlined,
 } from '@ant-design/icons'
 
 import {
@@ -72,6 +75,24 @@ function BaselineStatusTag({ status }: { status?: string }) {
   }
   const info = map[status || ''] || map.no_baseline
   return <Tag color={info.color}>{info.label}</Tag>
+}
+
+/* ===================== 执行状态标签 ===================== */
+
+function RunStatusTag({ status }: { status?: string }) {
+  const map: Record<string, { color: string; label: string; icon?: React.ReactNode }> = {
+    success: { color: 'success', label: '成功', icon: <CheckCircleOutlined /> },
+    failure: { color: 'error', label: '失败', icon: <ExclamationCircleOutlined /> },
+    cancelled: { color: 'default', label: '已取消', icon: <CloseCircleOutlined /> },
+    skipped: { color: 'default', label: '已跳过' },
+    in_progress: { color: 'processing', label: '进行中', icon: <SyncOutlined spin /> },
+    queued: { color: 'warning', label: '排队中' },
+    timed_out: { color: 'error', label: '超时' },
+    startup_failure: { color: 'error', label: '启动失败' },
+    action_required: { color: 'warning', label: '待处理' },
+  }
+  const info = map[status || ''] || { color: 'default', label: status ? '未知' : '—' }
+  return <Tag color={info.color}>{info.icon} {info.label}</Tag>
 }
 
 /* ===================== 版本变化标签 ===================== */
@@ -153,10 +174,8 @@ function VersionHistoryDrawer({
           {
             title: '状态',
             dataIndex: 'status',
-            width: 90,
-            render: (v?: string) => v
-              ? <Tag color={v === 'success' ? 'green' : v === 'failure' ? 'red' : 'default'}>{v}</Tag>
-              : '—',
+            width: 100,
+            render: (v?: string) => <RunStatusTag status={v} />,
           },
           { title: '时间', dataIndex: 'used_at', width: 170, render: (v: string) => formatTimezone(v) },
         ]}
@@ -273,6 +292,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [runs, setRuns] = useState<ThirdPartyRunItem[]>([])
   const [runsLoading, setRunsLoading] = useState(false)
   const [selectedRunId, setSelectedRunId] = useState<number | undefined>()
+  const [runPickerOpen, setRunPickerOpen] = useState(false)
+  const [runSearch, setRunSearch] = useState('')
+  const [runStatusFilter, setRunStatusFilter] = useState('all')
 
   /* ─── 快照 & 差异 ─── */
   const [snapshot, setSnapshot] = useState<ThirdPartySnapshot | null>(null)
@@ -579,6 +601,21 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       : diff.diffs
   }, [diff, diffOnlyChanged])
 
+  const selectedRun = runs.find(r => r.id === selectedRunId)
+  const filteredRuns = useMemo(() => {
+    const keyword = runSearch.trim().toLowerCase()
+    return runs.filter((r) => {
+      if (runStatusFilter !== 'all' && r.status !== runStatusFilter) return false
+      if (!keyword) return true
+      return [
+        `#${r.github_run_id}`,
+        String(r.github_run_id),
+        r.branch || '',
+        r.commit_sha || '',
+      ].some(value => value.toLowerCase().includes(keyword))
+    })
+  }, [runs, runSearch, runStatusFilter])
+
   const handleRedetect = async () => {
     if (!selectedRunId) return
     setRedetecting(true)
@@ -597,15 +634,27 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const handleExport = () => {
     if (!snapshot || filteredComponents.length === 0) return
     const header = ['组件', '版本', '制品后缀', '分类', '基线状态', '变更类型']
+    const baselineLabels: Record<string, string> = {
+      compliant: '合规',
+      violation: '违规',
+      no_baseline: '无基线',
+    }
+    const changeLabels: Record<string, string> = {
+      unchanged: '不变',
+      changed: '变更',
+      added: '新增',
+      removed: '移除',
+    }
     const rows = filteredComponents.map((c) => {
       const d = diff?.diffs.find(dd => dd.component_name === c.component_name)
+      const changeType = d?.change_type || 'unchanged'
       return [
         c.component_name,
         c.component_version,
         c.artifact || '',
         c.component_category || '',
-        c.baseline_status,
-        d?.change_type || 'unchanged',
+        baselineLabels[c.baseline_status] || c.baseline_status,
+        changeLabels[changeType] || changeType,
       ]
     })
     const escape = (value: string) => `"${String(value).replace(/"/g, '""')}"`
@@ -636,19 +685,28 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           />
         </Col>
         <Col>
-          <Select
-            value={selectedRunId}
-            onChange={setSelectedRunId}
-            style={{ width: 320 }}
-            placeholder="选择构建执行"
+          <Button
+            icon={<DownOutlined />}
             loading={runsLoading}
-            showSearch
-            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-            options={runs.map(r => ({
-              label: `#${r.github_run_id} — ${r.branch || 'unknown'} (${r.commit_sha || ''}) [${r.component_count}个组件]`,
-              value: r.id,
-            }))}
-          />
+            disabled={!wfId}
+            onClick={() => setRunPickerOpen(true)}
+            style={{ width: 460, maxWidth: '100%', textAlign: 'left' }}
+          >
+            <span
+              style={{
+                display: 'inline-block',
+                maxWidth: 400,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                verticalAlign: 'middle',
+              }}
+            >
+              {selectedRun
+                ? `#${selectedRun.github_run_id} · ${selectedRun.branch || 'unknown'} · ${selectedRun.created_at ? formatTimezone(selectedRun.created_at) : '—'} · ${selectedRun.component_count} 个组件`
+                : '选择构建执行'}
+            </span>
+          </Button>
         </Col>
         <Col>
           <Button icon={<ReloadOutlined />} onClick={() => { if (selectedRunId) loadSnapshot(selectedRunId); if (wfId) loadRuns(wfId) }}>
@@ -738,11 +796,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           style={{ marginBottom: 16 }}
           items={[
             { key: '1', label: 'Run #', children: <Tag color="blue">#{snapshot.github_run_id}</Tag> },
-            { key: '2', label: '状态', children: (
-              <Tag color={snapshot.status === 'success' ? 'green' : snapshot.status === 'failure' ? 'red' : 'orange'}>
-                {snapshot.status}
-              </Tag>
-            )},
+            { key: '2', label: '状态', children: <RunStatusTag status={snapshot.status} /> },
             { key: '3', label: '分支', children: snapshot.branch || '—' },
             { key: '4', label: 'Commit', children: <code style={{ fontSize: 12 }}>{(snapshot.commit_sha || '').slice(0, 8)}</code> },
             { key: '5', label: '时间', children: snapshot.created_at ? formatTimezone(snapshot.created_at) : '—' },
@@ -973,6 +1027,118 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     <div>
       <Tabs items={tabItems} size="large" />
 
+      {/* 构建执行选择 Modal */}
+      <Modal
+        title={<span><SwapOutlined style={{ marginRight: 6, color: '#1890ff' }} />选择构建执行</span>}
+        open={runPickerOpen}
+        onCancel={() => setRunPickerOpen(false)}
+        footer={null}
+        width={980}
+        style={{ maxWidth: '95vw', top: 24 }}
+      >
+        <Space wrap style={{ marginBottom: 12 }}>
+          <Input
+            allowClear
+            value={runSearch}
+            onChange={(e) => setRunSearch(e.target.value)}
+            placeholder="搜索 Run ID / 分支 / Commit"
+            style={{ width: 280 }}
+          />
+          <Select
+            value={runStatusFilter}
+            onChange={setRunStatusFilter}
+            style={{ width: 150 }}
+            options={[
+              { label: '全部状态', value: 'all' },
+              { label: '成功', value: 'success' },
+              { label: '失败', value: 'failure' },
+              { label: '已取消', value: 'cancelled' },
+              { label: '进行中', value: 'in_progress' },
+              { label: '排队中', value: 'queued' },
+            ]}
+          />
+          <Text type="secondary">共 {filteredRuns.length} 次执行</Text>
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={runsLoading}
+            onClick={() => { if (wfId) loadRuns(wfId) }}
+          >
+            刷新
+          </Button>
+        </Space>
+        <Table
+          dataSource={filteredRuns}
+          rowKey="id"
+          size="small"
+          loading={runsLoading}
+          pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 次执行` }}
+          scroll={{ x: 'max-content', y: 420 }}
+          onRow={(record) => ({
+            onClick: () => { setSelectedRunId(record.id); setRunPickerOpen(false) },
+            style: { cursor: 'pointer' },
+          })}
+          rowClassName={(record) => record.id === selectedRunId ? 'run-picker-selected' : ''}
+          locale={{ emptyText: wfId ? '该工作流暂无可选构建执行' : '请先选择工作流' }}
+          columns={[
+            {
+              title: 'Run #',
+              dataIndex: 'github_run_id',
+              width: 130,
+              render: (v: number) => <Tag color="blue">#{v}</Tag>,
+            },
+            {
+              title: '执行时间',
+              dataIndex: 'created_at',
+              width: 180,
+              render: (v: string | null) => v ? formatTimezone(v) : '—',
+            },
+            {
+              title: '分支',
+              dataIndex: 'branch',
+              width: 180,
+              render: (v: string | null) => v ? <Tag>{v}</Tag> : '—',
+            },
+            {
+              title: 'Commit',
+              dataIndex: 'commit_sha',
+              width: 100,
+              render: (v: string) => v ? <code style={{ fontSize: 12 }}>{v}</code> : '—',
+            },
+            {
+              title: '组件数',
+              dataIndex: 'component_count',
+              width: 90,
+              render: (v: number) => <Tag>{v}</Tag>,
+            },
+            {
+              title: '状态',
+              dataIndex: 'status',
+              width: 110,
+              render: (v: string) => <RunStatusTag status={v} />,
+            },
+            {
+              title: '操作',
+              width: 90,
+              align: 'center' as const,
+              render: (_: unknown, record: ThirdPartyRunItem) => (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setSelectedRunId(record.id)
+                    setRunPickerOpen(false)
+                  }}
+                >
+                  {record.id === selectedRunId ? '已选择' : '选择'}
+                </Button>
+              ),
+            },
+          ]}
+        />
+      </Modal>
+
       {/* 版本历史 Modal */}
       <VersionHistoryDrawer
         open={historyDrawerOpen}
@@ -991,6 +1157,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {/* 差异行高亮样式 */}
       <style>{`
         .diff-row-changed td { background-color: #fff2f0 !important; }
+        .run-picker-selected td { background-color: #e6f4ff !important; }
       `}</style>
     </div>
   )
