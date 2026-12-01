@@ -12,6 +12,7 @@ import {
 import {
   PROBLEM_CATEGORY_MAP,
   ANALYSIS_STATUS_MAP,
+  ERROR_CATEGORY_MAP,
   type FailureAnalysis,
 } from '../services/failureAnalysis'
 import { FailureAnalysisKnowledgeGraph } from './FailureAnalysisKnowledgeGraph'
@@ -73,6 +74,10 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
 
   const categoryInfo = currentAnalysis?.problem_category
     ? PROBLEM_CATEGORY_MAP[currentAnalysis.problem_category] || { color: '#64748d', label: currentAnalysis.problem_category }
+    : null
+
+  const errorInfo = currentAnalysis?.error_category
+    ? ERROR_CATEGORY_MAP[currentAnalysis.error_category] || { color: '#64748d', label: currentAnalysis.error_category }
     : null
 
   const renderMarkdownContent = (content: string) => (
@@ -235,11 +240,66 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
             )}
             {currentAnalysis.error_message && (
               <Descriptions.Item label="错误信息" span={2}>
-                <Text type="danger">{currentAnalysis.error_message}</Text>
+                <Space direction="vertical" size={2}>
+                  <Space>
+                    {errorInfo && <Tag color={errorInfo.color}>{errorInfo.label}</Tag>}
+                    <Text type="danger">{currentAnalysis.error_message}</Text>
+                  </Space>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {currentAnalysis.error_phase ? `阶段：${currentAnalysis.error_phase}　` : ''}
+                    尝试次数：{currentAnalysis.attempts ?? '-'}
+                    {currentAnalysis.next_retry_at
+                      ? `　下次重试：${new Date(currentAnalysis.next_retry_at).toLocaleString()}`
+                      : ''}
+                  </Text>
+                  {currentAnalysis.error_detail && (
+                    <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                      详情：{currentAnalysis.error_detail}
+                    </Text>
+                  )}
+                </Space>
+              </Descriptions.Item>
+            )}
+            {currentAnalysis.quality_status && currentAnalysis.analysis_status === 'completed' && (
+              <Descriptions.Item label="报告质量" span={2}>
+                <Space>
+                  <Tag color={currentAnalysis.quality_status === 'ok' ? 'green' : 'orange'}>
+                    {currentAnalysis.quality_status === 'ok' ? '正常' : '降级生成'}
+                  </Tag>
+                  {currentAnalysis.report_source && (
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      来源：{currentAnalysis.report_source}
+                    </Text>
+                  )}
+                  {currentAnalysis.quality_issues?.length ? (
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      问题：{currentAnalysis.quality_issues.join('、')}
+                    </Text>
+                  ) : null}
+                </Space>
+              </Descriptions.Item>
+            )}
+            {currentAnalysis.phase_durations && (
+              <Descriptions.Item label="阶段耗时" span={2}>
+                <Space wrap>
+                  {Object.entries(currentAnalysis.phase_durations).map(([phase, seconds]) => (
+                    <Tag key={phase}>{phase}: {Number(seconds).toFixed(1)}s</Tag>
+                  ))}
+                </Space>
               </Descriptions.Item>
             )}
           </Descriptions>
 
+
+          {currentAnalysis.analysis_status === 'completed' && currentAnalysis.quality_status === 'degraded' && (
+            <Alert
+              message="报告为降级生成"
+              description="模型输出未通过完整性校验，本报告由证据账本确定性生成，结论仅作为候选，请结合日志核实。"
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+            />
+          )}
 
           {currentAnalysis.analysis_status === 'completed' && (
             <Tabs
@@ -308,8 +368,19 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
 
           {currentAnalysis.analysis_status === 'failed' && (
             <Alert
-              message="分析失败"
-              description={currentAnalysis.error_message || '请点击重新分析按钮重试'}
+              message={errorInfo ? `分析失败：${errorInfo.label}` : '分析失败'}
+              description={
+                <Space direction="vertical" size={2}>
+                  <span>{currentAnalysis.error_message || '请点击重新分析按钮重试'}</span>
+                  <span style={{ fontSize: 12 }}>
+                    {currentAnalysis.error_phase ? `失败阶段：${currentAnalysis.error_phase}　` : ''}
+                    尝试次数：{currentAnalysis.attempts ?? '-'}
+                    {currentAnalysis.next_retry_at
+                      ? `　计划重试：${new Date(currentAnalysis.next_retry_at).toLocaleString()}`
+                      : '　（不会自动重试或已达上限）'}
+                  </span>
+                </Space>
+              }
               type="error"
               showIcon
               action={

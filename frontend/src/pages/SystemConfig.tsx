@@ -86,36 +86,162 @@ function AgentAnalysisConfigTab() {
   const [form] = Form.useForm()
 
   useEffect(() => {
-    if (config) form.setFieldsValue(config)
+    if (!config) return
+    const runtime = ['claude_cli', 'custom_agent'].includes(config.runtime)
+      ? config.runtime
+      : 'claude_cli'
+    form.setFieldsValue({
+      report_validation_retries: 1,
+      retry: {
+        enabled: true,
+        max_attempts: 3,
+        base_seconds: 60,
+        factor: 3,
+        ...(config.retry || {}),
+      },
+      investigator_timeout_ratio: 0.55,
+      verifier_timeout_min: 300,
+      verifier_timeout_max: 600,
+      ...config,
+      runtime,
+      max_turns: Math.min(1000, Math.max(3, config.max_turns || 80)),
+      timeout_seconds: Math.min(7200, Math.max(60, config.timeout_seconds || 1800)),
+    })
   }, [config, form])
 
   if (isLoading) return <Spin />
 
+  const unknownRuntime = config?.runtime && !['claude_cli', 'custom_agent'].includes(config.runtime)
+  const timeoutSeconds = config?.timeout_seconds ?? 1800
+
   return (
     <Card title={<Space><CodeOutlined />Agent 分析配置</Space>} size="small">
-      <Form form={form} layout="inline" onFinish={(v) => mutation.mutate(v)}>
-        <Form.Item name="runtime" label="运行方式" rules={[{ required: true }]}>
-          <Select
-            style={{ width: 180 }}
-            options={[
-              { value: 'claude_cli', label: 'Claude Code CLI' },
-              { value: 'custom_agent', label: '自定义 Agent' },
-            ]}
-          />
-        </Form.Item>
-        <Form.Item name="max_turns" label="最大轮次" rules={[{ required: true }]}>
-          <InputNumber min={3} max={1000} style={{ width: 100 }} />
-        </Form.Item>
-        <Form.Item name="timeout_seconds" label="超时(秒)" rules={[{ required: true }]}>
-          <InputNumber min={60} max={7200} step={60} style={{ width: 120 }} />
-        </Form.Item>
-        <Form.Item>
-          <Button type="primary" htmlType="submit" loading={mutation.isPending}>保存</Button>
+      {unknownRuntime && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={`检测到未知运行方式“${config?.runtime}”，已回退为 Claude Code CLI，请重新选择后保存。`}
+        />
+      )}
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={(v) => mutation.mutate(v)}
+        style={{ maxWidth: 1040 }}
+      >
+        <Divider orientation="left" plain>基础配置</Divider>
+        <Row gutter={[24, 0]}>
+          <Col xs={24} md={8}>
+            <Form.Item
+              name="runtime"
+              label="运行方式"
+              rules={[{ required: true }]}
+              extra="Claude Code CLI 为默认稳定路径；自定义 Agent 使用结构化证据流水线。"
+            >
+              <Select
+                options={[
+                  { value: 'claude_cli', label: 'Claude Code CLI' },
+                  { value: 'custom_agent', label: '自定义 Agent' },
+                ]}
+              />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={8}>
+            <Form.Item name="max_turns" label="最大轮次" rules={[{ required: true }]}>
+              <InputNumber min={3} max={1000} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={8}>
+            <Form.Item name="timeout_seconds" label="总超时（秒）" rules={[{ required: true }]}>
+              <InputNumber min={60} max={7200} step={60} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+        </Row>
+
+        <Divider orientation="left" plain>报告质量</Divider>
+        <Row gutter={[24, 0]}>
+          <Col xs={24} md={8}>
+            <Form.Item
+              name="report_validation_retries"
+              label="报告生成重试次数"
+              extra="报告未通过完整性校验时，额外重试生成的最大次数（0~3）。"
+            >
+              <InputNumber min={0} max={3} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+        </Row>
+
+        <Divider orientation="left" plain>自动重试</Divider>
+        <Row gutter={[24, 0]}>
+          <Col xs={24} md={6}>
+            <Form.Item
+              name={['retry', 'enabled']}
+              label="启用自动重试"
+              valuePropName="checked"
+            >
+              <Switch checkedChildren="开" unCheckedChildren="关" />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={6}>
+            <Form.Item name={['retry', 'max_attempts']} label="最大尝试次数">
+              <InputNumber min={1} max={10} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={6}>
+            <Form.Item name={['retry', 'base_seconds']} label="首次退避（秒）">
+              <InputNumber min={10} max={3600} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={6}>
+            <Form.Item name={['retry', 'factor']} label="退避倍数">
+              <InputNumber min={1} max={10} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+        </Row>
+
+        <Divider orientation="left" plain>阶段预算</Divider>
+        <Row gutter={[24, 0]}>
+          <Col xs={24} md={8}>
+            <Form.Item
+              name="investigator_timeout_ratio"
+              label="调查阶段超时占比"
+              extra="调查阶段占“总超时”的比例（0.2~0.85）。"
+            >
+              <InputNumber min={0.2} max={0.85} step={0.05} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={8}>
+            <Form.Item name="verifier_timeout_min" label="验证最短超时（秒）">
+              <InputNumber min={60} max={3600} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={8}>
+            <Form.Item name="verifier_timeout_max" label="验证最长超时（秒）">
+              <InputNumber min={60} max={3600} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+        </Row>
+
+        <Form.Item style={{ marginTop: 8, marginBottom: 0 }}>
+          <Button type="primary" htmlType="submit" loading={mutation.isPending}>
+            保存配置
+          </Button>
         </Form.Item>
       </Form>
-      <div style={{ marginTop: 8, color: '#8c8c8c', fontSize: 12 }}>
-        修改后下次分析生效。当前运行方式：{config?.runtime === 'custom_agent' ? '自定义 Agent' : 'Claude Code CLI'}；最大 {config?.max_turns ?? 80} 轮，超时 {(config?.timeout_seconds ?? 1800) / 60} 分钟。升级后默认保持 Claude Code CLI，只有手动选择后才启用自定义 Agent。
-      </div>
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginTop: 16 }}
+        message="配置在下次分析时生效"
+        description={
+          <span>
+            当前运行方式：{config?.runtime === 'custom_agent' ? '自定义 Agent' : 'Claude Code CLI'}；
+            最大 {config?.max_turns ?? 80} 轮；总超时 {timeoutSeconds} 秒。
+            仅可恢复错误（网络/超时/限流/工具/报告解析）会按分类自动重试，配置错误与证据不足不会自动重试。
+          </span>
+        }
+      />
     </Card>
   )
 }

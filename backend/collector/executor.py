@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -453,6 +454,38 @@ class CollectorRunner:
                 force=force,
                 triggered_by=triggered_by,
             )
+            from failure_analysis.failure_errors import FailureAnalysisError, from_stored
+            from infrastructure.persistence.models import JobFailureAnalysis
+
+            record = await db.scalar(
+                select(JobFailureAnalysis)
+                .where(JobFailureAnalysis.job_id == job_id)
+                .order_by(JobFailureAnalysis.id.desc())
+                .limit(1)
+            )
+            if record is not None and record.analysis_status == "failed":
+                from failure_analysis.retry_policy import decide_retry, load_policy_from_db
+
+                policy = await load_policy_from_db(db)
+                row = await db.execute(
+                    text("SELECT failure_count FROM collection_tasks WHERE id = :id"),
+                    {"id": ctx.task_id},
+                )
+                failure_count = int(row.scalar_one_or_none() or 0)
+                decision = decide_retry(
+                    record.error_category or "unknown", failure_count + 1, policy
+                )
+                if decision.should_retry and decision.retry_after_seconds is not None:
+                    record.next_retry_at = (
+                        datetime.now(UTC) + timedelta(seconds=decision.retry_after_seconds)
+                    )
+                await db.commit()
+                raise FailureAnalysisError(from_stored(
+                    record.error_category,
+                    record.error_phase,
+                    record.error_message,
+                    record.error_detail,
+                ))
 
     async def _run_code_metrics_collect(self, ctx: TaskContext, task_params: dict):
         """Run local code-metrics tools only in the Collector execution role."""

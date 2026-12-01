@@ -55,6 +55,52 @@ class TaskManager:
         return task_id
 
     @staticmethod
+    async def requeue_or_create(
+        db: AsyncSession,
+        task_type: str,
+        task_params: dict,
+        dedupe_key: str,
+        required_capability: str | None = None,
+        priority: int = 0,
+    ) -> int | None:
+        """Create a task, or expedite an existing active one.
+
+        ``INSERT IGNORE`` returns None when a pending/running task already owns
+        the active dedupe key. For an explicit manual retry we want that task
+        to run now instead of waiting for its scheduled backoff.
+        """
+        task_id = await TaskManager.create_task(
+            db,
+            task_type,
+            task_params,
+            dedupe_key,
+            required_capability=required_capability,
+            priority=priority,
+        )
+        if task_id is not None:
+            return task_id
+        import json as _json
+
+        result = await db.execute(
+            text("""
+                UPDATE collection_tasks
+                SET task_params = :task_params,
+                    priority = GREATEST(priority, :priority),
+                    next_retry_at = NOW()
+                WHERE dedupe_key = :dedupe_key
+                  AND status IN ('pending', 'running')
+            """),
+            {
+                "task_params": _json.dumps(task_params),
+                "priority": priority,
+                "dedupe_key": dedupe_key,
+            },
+        )
+        if result.rowcount:
+            logger.info("Expedited active task for dedupe_key=%s", dedupe_key)
+        return None
+
+    @staticmethod
     async def start_task(db: AsyncSession, task_id: int, owner: str) -> bool:
         """Scheduler 直接执行时，标记任务开始（不经过租约竞争）。"""
         result = await db.execute(

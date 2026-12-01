@@ -94,6 +94,7 @@ from database.migrations.contributor_board_refactor import run as migrate_contri
 from database.migrations.release_analysis_task_columns import run as migrate_release_analysis_task_columns
 from database.migrations.release_build_groups_columns import run as migrate_release_build_groups_columns
 from database.migrations.release_third_party_repository_url import run as migrate_release_third_party_repository_url
+from database.migrations.failure_analysis_quality import run as migrate_failure_analysis_quality
 from database.migrations.workflow_actions import run as migrate_workflow_actions
 from database.migrations.workflow_action_schedules import run as migrate_workflow_action_schedules
 from infrastructure.db.base import SessionLocal, engine
@@ -159,6 +160,7 @@ async def migrate() -> None:
     release_task_result = await migrate_release_analysis_task_columns()
     release_groups_result = await migrate_release_build_groups_columns()
     release_tp_url_result = await migrate_release_third_party_repository_url()
+    await migrate_failure_analysis_quality()
     image_build_monitor_result = await migrate_image_build_monitor()
     await migrate_image_build_workflows()
     await migrate_image_build_schedules()
