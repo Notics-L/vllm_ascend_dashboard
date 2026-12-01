@@ -134,8 +134,28 @@ function VersionHistoryDrawer({
               <Tag style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', marginInlineEnd: 0 }}>{v}</Tag>
             ),
           },
+          {
+            title: '变化',
+            width: 90,
+            render: (_: unknown, r: ThirdPartyVersionHistory, index: number) => {
+              const older = history[index + 1]
+              if (!older) return <Text type="secondary">—</Text>
+              return older.version === r.version
+                ? <Tag>相同</Tag>
+                : <Tag color="orange">变更</Tag>
+            },
+          },
           { title: 'Run ID', dataIndex: 'run_id', width: 110 },
           { title: '分支', dataIndex: 'branch', width: 120 },
+          { title: 'Commit', dataIndex: 'commit_sha', width: 100, render: (v?: string) => v ? <code style={{ fontSize: 12 }}>{v}</code> : '—' },
+          {
+            title: '状态',
+            dataIndex: 'status',
+            width: 90,
+            render: (v?: string) => v
+              ? <Tag color={v === 'success' ? 'green' : v === 'failure' ? 'red' : 'default'}>{v}</Tag>
+              : '—',
+          },
           { title: '时间', dataIndex: 'used_at', width: 170, render: (v: string) => formatTimezone(v) },
         ]}
       />
@@ -257,6 +277,13 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [snapshotLoading, setSnapshotLoading] = useState(false)
   const [diff, setDiff] = useState<ThirdPartyRunDiff | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
+
+  /* ─── 快照筛选 ─── */
+  const [componentSearch, setComponentSearch] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState<string>('all')
+  const [baselineFilter, setBaselineFilter] = useState<string>('all')
+  const [onlyChanged, setOnlyChanged] = useState(false)
+  const [diffOnlyChanged, setDiffOnlyChanged] = useState(false)
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
@@ -503,6 +530,39 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     { title: '基线状态', dataIndex: 'baseline_status', width: 100, render: (status?: string) => <BaselineStatusTag status={status} /> },
   ]
 
+  /* ─── 快照筛选结果 ─── */
+  const filteredComponents = useMemo(() => {
+    if (!snapshot) return []
+    const keyword = componentSearch.trim().toLowerCase()
+    return snapshot.components.filter((c) => {
+      if (keyword && !c.component_name.toLowerCase().includes(keyword)) return false
+      if (categoryFilter !== 'all' && c.component_category !== categoryFilter) return false
+      if (baselineFilter !== 'all' && c.baseline_status !== baselineFilter) return false
+      if (onlyChanged) {
+        const d = diff?.diffs.find(dd => dd.component_name === c.component_name)
+        if (!d || d.change_type === 'unchanged') return false
+      }
+      return true
+    })
+  }, [snapshot, diff, componentSearch, categoryFilter, baselineFilter, onlyChanged])
+
+  const filteredByCategory = useMemo(() => {
+    const grouped: Record<string, ThirdPartySnapshot['components']> = {}
+    for (const c of filteredComponents) {
+      const cat = c.component_category || 'other'
+      if (!grouped[cat]) grouped[cat] = []
+      grouped[cat].push(c)
+    }
+    return grouped
+  }, [filteredComponents])
+
+  const filteredDiffItems = useMemo(() => {
+    if (!diff) return []
+    return diffOnlyChanged
+      ? diff.diffs.filter(d => d.change_type !== 'unchanged')
+      : diff.diffs
+  }, [diff, diffOnlyChanged])
+
   /* ─── Tab 1: 版本快照 ─── */
   const snapshotTab = (
     <Card bordered={false}>
@@ -541,6 +601,57 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         </Col>
       </Row>
 
+      {/* 组件筛选 */}
+      {snapshot && (
+        <Row gutter={[12, 12]} style={{ marginBottom: 16 }} align="middle">
+          <Col>
+            <Input
+              allowClear
+              value={componentSearch}
+              onChange={(e) => setComponentSearch(e.target.value)}
+              placeholder="搜索组件名称"
+              style={{ width: 200 }}
+            />
+          </Col>
+          <Col>
+            <Select
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              style={{ width: 160 }}
+              options={[
+                { label: '全部分类', value: 'all' },
+                ...(snapshot.category_order || []).map(cat => ({
+                  label: snapshot.category_labels?.[cat] || cat,
+                  value: cat,
+                })),
+              ]}
+            />
+          </Col>
+          <Col>
+            <Select
+              value={baselineFilter}
+              onChange={setBaselineFilter}
+              style={{ width: 150 }}
+              options={[
+                { label: '全部基线状态', value: 'all' },
+                { label: '合规', value: 'compliant' },
+                { label: '违规', value: 'violation' },
+                { label: '无基线', value: 'no_baseline' },
+              ]}
+            />
+          </Col>
+          <Col>
+            <Space>
+              <span>仅看变更</span>
+              <Switch size="small" checked={onlyChanged} onChange={setOnlyChanged} />
+            </Space>
+          </Col>
+          <Col>
+            <Text type="secondary">匹配 {filteredComponents.length} / {snapshot.total_components} 个组件</Text>
+          </Col>
+        </Row>
+      )}
+
       {/* 执行信息 */}
       {snapshot && (
         <Descriptions
@@ -566,12 +677,12 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {/* KPI 统计 */}
       {snapshot && diff && (
         <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-          <Col xs={12} md={6}>
+          <Col xs={12} md={8} xl={4}>
             <Card size="small" style={{ background: '#e6f4ff', border: '1px solid #91caff' }}>
               <Statistic title="组件总数" value={snapshot.total_components} valueStyle={{ color: '#1890ff' }} />
             </Card>
           </Col>
-          <Col xs={12} md={6}>
+          <Col xs={12} md={8} xl={4}>
             <Card size="small" style={{ background: '#fff2f0', border: '1px solid #ffccc7' }}>
               <Statistic
                 title="与上次对比 — 变更数"
@@ -581,7 +692,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               />
             </Card>
           </Col>
-          <Col xs={12} md={6}>
+          <Col xs={12} md={8} xl={4}>
             <Card size="small" style={{ background: '#f6ffed', border: '1px solid #b7eb8f' }}>
               <Statistic
                 title="基线合规"
@@ -591,13 +702,34 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               />
             </Card>
           </Col>
-          <Col xs={12} md={6}>
+          <Col xs={12} md={8} xl={4}>
             <Card size="small" style={{ background: '#fff2f0', border: '1px solid #ffccc7' }}>
               <Statistic
                 title="基线违规"
                 value={snapshot.components.filter(c => c.baseline_status === 'violation').length}
                 valueStyle={{ color: '#ff4d4f' }}
                 prefix={<ExclamationCircleOutlined />}
+              />
+            </Card>
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Card size="small" style={{ background: '#fafafa', border: '1px solid #d9d9d9' }}>
+              <Statistic
+                title="无基线"
+                value={snapshot.components.filter(c => c.baseline_status === 'no_baseline').length}
+                valueStyle={{ color: '#8c8c8c' }}
+              />
+            </Card>
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Card size="small" style={{ background: '#e6f4ff', border: '1px solid #91caff' }}>
+              <Statistic
+                title="基线覆盖率"
+                value={snapshot.total_components
+                  ? Math.round(snapshot.components.filter(c => c.baseline_status !== 'no_baseline').length / snapshot.total_components * 100)
+                  : 0}
+                suffix="%"
+                valueStyle={{ color: '#1890ff' }}
               />
             </Card>
           </Col>
@@ -608,11 +740,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {snapshotLoading ? (
         <div style={{ textAlign: 'center', padding: 60 }}><Spin size="large" /></div>
       ) : snapshot ? (
+        filteredComponents.length === 0 ? (
+          <Empty description="没有符合筛选条件的组件" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        ) : (
         <Collapse
           defaultActiveKey={snapshot.category_order || []}
           style={{ marginBottom: 16 }}
-          items={(snapshot.category_order || Object.keys(snapshot.components_by_category || {})).flatMap((cat) => {
-            const items = snapshot.components_by_category?.[cat] || []
+          items={(snapshot.category_order || Object.keys(filteredByCategory)).flatMap((cat) => {
+            const items = filteredByCategory[cat] || []
             if (items.length === 0) return []
             const label = snapshot.category_labels?.[cat] || cat
             const changedInCat = items.filter(c => {
@@ -642,6 +777,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             }]
           })}
         />
+        )
       ) : (
         <Empty description={wfId ? '请选择一次构建执行' : '请先选择工作流'} image={Empty.PRESENTED_IMAGE_SIMPLE} />
       )}
@@ -662,17 +798,25 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               )}
             </Space>
           }
+          extra={
+            <Space>
+              <span>仅看变更</span>
+              <Switch size="small" checked={diffOnlyChanged} onChange={setDiffOnlyChanged} />
+              <Text type="secondary">变更 {diff.changed_count} / 共 {diff.diffs.length}</Text>
+            </Space>
+          }
           size="small"
           style={{ marginTop: 16 }}
         >
           {diff.previous_run ? (
             <Table
-              dataSource={diff.diffs}
+              dataSource={filteredDiffItems}
               rowKey="component_name"
               size="small"
               pagination={{ pageSize: 15 }}
               scroll={{ x: 'max-content' }}
               columns={diffColumns}
+              locale={{ emptyText: '没有符合筛选条件的差异' }}
               rowClassName={(r) => r.change_type !== 'unchanged' ? 'diff-row-changed' : ''}
             />
           ) : (

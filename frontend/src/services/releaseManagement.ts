@@ -179,6 +179,8 @@ export interface ThirdPartyVersionHistory {
   raw_version?: string
   run_id: number
   branch: string | null
+  commit_sha?: string
+  status?: string
   used_at: string
 }
 

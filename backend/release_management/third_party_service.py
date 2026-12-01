@@ -316,6 +316,8 @@ class ThirdPartyService:
                 ReleaseBuildRun.created_at_remote,
                 ReleaseBuildRun.github_run_id,
                 ReleaseBuildRun.branch,
+                ReleaseBuildRun.commit_sha,
+                ReleaseBuildRun.status,
             )
             .join(ReleaseBuildRun, ReleaseBuildRun.id == ReleaseThirdPartyVersion.run_id)
             .where(
@@ -341,6 +343,8 @@ class ThirdPartyService:
                 "raw_version": r.component_version,
                 "run_id": r.github_run_id,
                 "branch": r.branch,
+                "commit_sha": (r.commit_sha or "")[:8],
+                "status": r.status,
                 "used_at": r.created_at_remote.isoformat() if r.created_at_remote else "",
             })
         return deduped
