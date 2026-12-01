@@ -382,6 +382,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             >
               {v}
             </Tag>
+            {r.version_conflict && (
+              <Tooltip title={`同一构建检测到多个版本：${(r.detected_versions || []).join(' / ')}`}>
+                <Tag color="orange" style={{ marginInlineEnd: 0 }}>多版本</Tag>
+              </Tooltip>
+            )}
+            {r.artifact && (
+              <Tooltip title={r.artifact}>
+                <Tag style={{ marginInlineEnd: 0, color: '#888' }}>制品</Tag>
+              </Tooltip>
+            )}
             {changed && changed.previous_version && (
               <Text
                 type="secondary"
