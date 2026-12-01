@@ -88,6 +88,41 @@ export const getFailureAnalysis = async (analysisId: number): Promise<FailureAna
   return response.data
 }
 
+export interface FailureAnalysisDiagnostics {
+  analysis_id: number
+  job_id: number
+  analysis_status: string
+  analysis_phase: string | null
+  error: {
+    category: string
+    phase: string
+    recoverable: boolean
+    user_message: string
+    detail: string
+    suggested_action: string
+  } | null
+  attempts: number | null
+  next_retry_at: string | null
+  quality_status: string | null
+  quality_issues: string[]
+  report_source: string | null
+  phase_durations: Record<string, number>
+  agent_steps: number | null
+  verdict: string | null
+  trace_summary: Array<{
+    phase?: string | null
+    step?: number | null
+    tool?: string | null
+    status?: string | null
+    error?: string | null
+  }>
+}
+
+export const getFailureAnalysisDiagnostics = async (analysisId: number): Promise<FailureAnalysisDiagnostics> => {
+  const response = await api.get<FailureAnalysisDiagnostics>(`/ci/failure-analysis/${analysisId}/diagnostics`)
+  return response.data
+}
+
 export const getFailureAnalysisReport = async (analysisId: number): Promise<{ content: string; analysis_id: number }> => {
   const response = await api.get<{ content: string; analysis_id: number }>(`/ci/failure-analysis/${analysisId}/report`)
   return response.data

@@ -266,7 +266,16 @@ function WorkflowDetail() {
                 <Tooltip
                   title={
                     analysisMap.get(record.job_id)?.analysis_status === 'failed'
-                      ? analysisMap.get(record.job_id)?.error_message || '点击查看失败原因'
+                      ? (
+                        <span>
+                          {analysisMap.get(record.job_id)?.error_message || '点击查看失败原因'}
+                          <br />
+                          尝试次数：{analysisMap.get(record.job_id)?.attempts ?? '-'}
+                          {analysisMap.get(record.job_id)?.next_retry_at
+                            ? `；下次重试：${new Date(analysisMap.get(record.job_id)?.next_retry_at).toLocaleString()}`
+                            : '；不会自动重试或已达上限'}
+                        </span>
+                      )
                       : ''
                   }
                 >

@@ -279,6 +279,15 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
                 </Space>
               </Descriptions.Item>
             )}
+            {currentAnalysis.phase_durations && (
+              <Descriptions.Item label="阶段耗时" span={2}>
+                <Space wrap>
+                  {Object.entries(currentAnalysis.phase_durations).map(([phase, seconds]) => (
+                    <Tag key={phase}>{phase}: {Number(seconds).toFixed(1)}s</Tag>
+                  ))}
+                </Space>
+              </Descriptions.Item>
+            )}
           </Descriptions>
 
 

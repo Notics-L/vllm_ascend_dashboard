@@ -3524,6 +3524,60 @@ async def get_failure_analysis(
     return analysis
 
 
+@router.get("/failure-analysis/{analysis_id}/diagnostics")
+async def get_failure_analysis_diagnostics(
+    analysis_id: int,
+    db: DbSession,
+):
+    """返回失败分类、可读原因、阶段耗时与最近 trace 摘要。"""
+    from failure_analysis.failure_errors import from_stored
+
+    stmt = select(JobFailureAnalysis).where(JobFailureAnalysis.id == analysis_id)
+    analysis = (await db.execute(stmt)).scalar_one_or_none()
+    if not analysis:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="分析记录不存在")
+
+    failure = None
+    if analysis.analysis_status == "failed":
+        failure = from_stored(
+            analysis.error_category,
+            analysis.error_phase,
+            analysis.error_message,
+            analysis.error_detail,
+        ).to_dict()
+
+    trace = analysis.agent_trace if isinstance(analysis.agent_trace, list) else []
+    trace_summary = []
+    for step in trace[-20:]:
+        if not isinstance(step, dict):
+            continue
+        trace_summary.append({
+            "phase": step.get("phase"),
+            "step": step.get("step"),
+            "tool": step.get("tool") or step.get("tool_name"),
+            "status": step.get("status"),
+            "error": str(step.get("error"))[:300] if step.get("error") else None,
+        })
+
+    validation = analysis.validation_result if isinstance(analysis.validation_result, dict) else {}
+    return {
+        "analysis_id": analysis.id,
+        "job_id": analysis.job_id,
+        "analysis_status": analysis.analysis_status,
+        "analysis_phase": analysis.analysis_phase,
+        "error": failure,
+        "attempts": analysis.attempts,
+        "next_retry_at": analysis.next_retry_at,
+        "quality_status": analysis.quality_status,
+        "quality_issues": analysis.quality_issues or [],
+        "report_source": analysis.report_source,
+        "phase_durations": analysis.phase_durations or {},
+        "agent_steps": analysis.agent_steps,
+        "verdict": validation.get("verdict"),
+        "trace_summary": trace_summary,
+    }
+
+
 @router.get("/failure-analysis/{analysis_id}/knowledge-graph", response_model=FailureAnalysisKnowledgeGraphResponse)
 async def get_failure_analysis_knowledge_graph(
     analysis_id: int,
