@@ -440,9 +440,16 @@ class ReleaseWorkflowCollector:
             return 0
 
     async def _detect_third_party_bg(self, run_record_id: int, jobs: list[dict]):
-        """后台执行三方件检测，不阻塞主流程"""
+        """后台执行三方件检测，不阻塞主流程。
+
+        使用独立 Session，避免与主请求共享 AsyncSession 造成并发事务风险。
+        """
+        from infrastructure.db.base import SessionLocal
+
         try:
-            await self._detect_third_party(run_record_id, jobs)
+            async with SessionLocal() as db:
+                collector = ReleaseWorkflowCollector(db, self.github)
+                await collector._detect_third_party(run_record_id, jobs)
         except Exception as e:
             logger.warning(f"Background third-party detection failed: {e}")
 
