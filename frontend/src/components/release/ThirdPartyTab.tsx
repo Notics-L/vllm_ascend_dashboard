@@ -116,20 +116,27 @@ function VersionHistoryDrawer({
       open={open}
       onCancel={onClose}
       footer={null}
-      width={560}
+      width={1100}
+      style={{ maxWidth: '95vw', top: 24 }}
     >
       <Table
         dataSource={history}
         rowKey={(r) => `${r.run_id}-${r.version}`}
         size="small"
         loading={loading}
-        scroll={{ y: 400 }}
+        scroll={{ x: 'max-content', y: 400 }}
         pagination={{ pageSize: 10 }}
         columns={[
-          { title: '版本', dataIndex: 'version', width: 120, render: (v: string) => <Tag>{v}</Tag> },
-          { title: 'Run ID', dataIndex: 'run_id', width: 80 },
-          { title: '分支', dataIndex: 'branch', ellipsis: true },
-          { title: '时间', dataIndex: 'used_at', width: 160, render: (v: string) => formatTimezone(v) },
+          {
+            title: '版本',
+            dataIndex: 'version',
+            render: (v: string) => (
+              <Tag style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', marginInlineEnd: 0 }}>{v}</Tag>
+            ),
+          },
+          { title: 'Run ID', dataIndex: 'run_id', width: 110 },
+          { title: '分支', dataIndex: 'branch', width: 120 },
+          { title: '时间', dataIndex: 'used_at', width: 170, render: (v: string) => formatTimezone(v) },
         ]}
       />
     </Modal>
@@ -364,15 +371,22 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       title: '版本',
       dataIndex: 'component_version',
-      width: 160,
       render: (v: string, r: ThirdPartySnapshot['components'][0]) => {
         const changed = diff?.diffs.find(d => d.component_name === r.component_name)
         const isChanged = changed && changed.change_type === 'changed'
         return (
-          <Space>
-            <Tag color={isChanged ? 'red' : 'blue'}>{v}</Tag>
+          <Space wrap={false}>
+            <Tag
+              color={isChanged ? 'red' : 'blue'}
+              style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', marginInlineEnd: 0 }}
+            >
+              {v}
+            </Tag>
             {changed && changed.previous_version && (
-              <Text type="secondary" style={{ fontSize: 11, textDecoration: 'line-through' }}>
+              <Text
+                type="secondary"
+                style={{ fontSize: 11, textDecoration: 'line-through', whiteSpace: 'nowrap', fontFamily: 'monospace' }}
+              >
                 {changed.previous_version}
               </Text>
             )}
@@ -403,14 +417,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       title: '上次版本',
       dataIndex: 'previous_version',
-      width: 140,
-      render: (v: string | null) => v ? <Tag>{v}</Tag> : <Text type="secondary">—</Text>,
+      render: (v: string | null) => v
+        ? <Tag style={{ whiteSpace: 'nowrap', fontFamily: 'monospace' }}>{v}</Tag>
+        : <Text type="secondary">—</Text>,
     },
     {
       title: '当前版本',
       dataIndex: 'current_version',
-      width: 140,
-      render: (v: string | null) => v ? <Tag color="blue">{v}</Tag> : <Text type="secondary">—</Text>,
+      render: (v: string | null) => v
+        ? <Tag color="blue" style={{ whiteSpace: 'nowrap', fontFamily: 'monospace' }}>{v}</Tag>
+        : <Text type="secondary">—</Text>,
     },
     {
       title: '变化',
@@ -608,7 +624,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                   rowKey={(r) => `${r.component_name}-${r.component_version}`}
                   size="small"
                   pagination={false}
-                  scroll={{ x: 800 }}
+                  scroll={{ x: 'max-content' }}
+                  tableLayout="auto"
                   columns={componentColumns}
                 />
               ),
@@ -644,6 +661,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               rowKey="component_name"
               size="small"
               pagination={{ pageSize: 15 }}
+              scroll={{ x: 'max-content' }}
               columns={diffColumns}
               rowClassName={(r) => r.change_type !== 'unchanged' ? 'diff-row-changed' : ''}
             />
