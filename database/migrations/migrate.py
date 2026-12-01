@@ -94,6 +94,9 @@ from database.migrations.contributor_board_refactor import run as migrate_contri
 from database.migrations.release_analysis_task_columns import run as migrate_release_analysis_task_columns
 from database.migrations.release_build_groups_columns import run as migrate_release_build_groups_columns
 from database.migrations.release_third_party_repository_url import run as migrate_release_third_party_repository_url
+from database.migrations.release_third_party_unique_version import (
+    run as migrate_release_third_party_unique_version,
+)
 from database.migrations.failure_analysis_quality import run as migrate_failure_analysis_quality
 from database.migrations.workflow_actions import run as migrate_workflow_actions
 from database.migrations.workflow_action_schedules import run as migrate_workflow_action_schedules
@@ -160,6 +163,7 @@ async def migrate() -> None:
     release_task_result = await migrate_release_analysis_task_columns()
     release_groups_result = await migrate_release_build_groups_columns()
     release_tp_url_result = await migrate_release_third_party_repository_url()
+    release_tp_unique_result = await migrate_release_third_party_unique_version()
     await migrate_failure_analysis_quality()
     image_build_monitor_result = await migrate_image_build_monitor()
     await migrate_image_build_workflows()
@@ -182,7 +186,7 @@ async def migrate() -> None:
             f"User count changed during migration: {users_before} -> {users_after}"
         )
     logger.info(
-        "Migration completed; users=%d model_fo=%s permissions=%s test_board=%s contributor_board=%s enhancements=%s settings=%s commit_count=%s pr_efficiency=%s repo_name=%s sync_checkpoint=%s sync_checkpoint_kind=%s sync_records=%s build_plan_reasoning=%s build_plan_files_changed=%s scoring_version=%s ai_report=%s contributor_refactor=%s release_task=%s release_groups=%s release_tp_url=%s image_build_monitor=%s upstream_test=%s notifications=%s",
+        "Migration completed; users=%d model_fo=%s permissions=%s test_board=%s contributor_board=%s enhancements=%s settings=%s commit_count=%s pr_efficiency=%s repo_name=%s sync_checkpoint=%s sync_checkpoint_kind=%s sync_records=%s build_plan_reasoning=%s build_plan_files_changed=%s scoring_version=%s ai_report=%s contributor_refactor=%s release_task=%s release_groups=%s release_tp_url=%s release_tp_unique=%s image_build_monitor=%s upstream_test=%s notifications=%s",
         users_after,
         model_fo_result,
         permission_result,
@@ -204,6 +208,7 @@ async def migrate() -> None:
         release_task_result,
         release_groups_result,
         release_tp_url_result,
+        release_tp_unique_result,
         image_build_monitor_result,
         upstream_test_result,
         notifications_result,

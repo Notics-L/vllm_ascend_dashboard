@@ -158,6 +158,7 @@ export interface ThirdPartyComponent {
   component_category: string
   versions: { version: string; usage_count: number }[]
   latest_version: string
+  latest_used_at?: string | null
   baseline_status?: 'compliant' | 'violation' | 'no_baseline'
 }
 
@@ -175,16 +176,21 @@ export interface ThirdPartyBaseline {
 
 export interface ThirdPartyVersionHistory {
   version: string
+  raw_version?: string
   run_id: number
   branch: string | null
+  commit_sha?: string
+  status?: string
   used_at: string
 }
 
 export interface ComplianceCheckResult {
   run_id: number
-  compliant: Array<{ component: string; version: string; status: string }>
-  violations: Array<{ component: string; version: string; expected: string[] | null; min_version: string | null; max_version: string | null }>
+  compliant: Array<{ component: string; version: string; normalized_version?: string; status: string }>
+  violations: Array<{ component: string; version: string; normalized_version?: string; expected: string[] | null; min_version: string | null; max_version: string | null }>
+  unknown?: Array<{ component: string; version: string; normalized_version?: string; status: string }>
   compliance_rate: number
+  baseline_coverage?: number
 }
 
 export interface ThirdPartyRunItem {
@@ -202,6 +208,10 @@ export interface ThirdPartyRunItem {
 export interface ThirdPartySnapshotComponent {
   component_name: string
   component_version: string
+  artifact?: string | null
+  normalized_version?: string
+  version_conflict?: boolean
+  detected_versions?: string[]
   component_category: string | null
   source_line: string | null
   repository_url: string | null
@@ -228,6 +238,8 @@ export interface ThirdPartyDiffItem {
   component_name: string
   previous_version: string | null
   current_version: string | null
+  raw_previous_version?: string | null
+  raw_current_version?: string | null
   change_type: 'unchanged' | 'added' | 'removed' | 'changed'
 }
 
@@ -536,6 +548,13 @@ export const getThirdPartyRunSnapshot = async (runId: number) => {
 
 export const getThirdPartyRunDiff = async (runId: number) => {
   const response = await api.get<ThirdPartyRunDiff>(`/release-management/third-party/run-diff/${runId}`)
+  return response.data
+}
+
+export const redetectThirdParty = async (runId: number) => {
+  const response = await api.post<{ run_id: number; detected: number }>(
+    `/release-management/third-party/redetect/${runId}`,
+  )
   return response.data
 }
 

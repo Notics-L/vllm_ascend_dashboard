@@ -142,6 +142,39 @@ CATEGORY_LABELS = {
     "library": "通用依赖",
 }
 
+_WHEEL_ARTIFACT_RE = re.compile(
+    r"^v?(\d+(?:\.\d+)*)-(cp\d+|py\d|pp\d+|abi3).*$",
+    re.IGNORECASE,
+)
+
+
+def split_artifact_version(raw: str) -> tuple[str, str | None]:
+    """将原始版本拆成 (主版本, 制品后缀)。
+
+    例如 "1.3.1-cp312-cp312-manylinux_2_26_x86_64.whl"
+    -> ("1.3.1", "cp312-cp312-manylinux_2_26_x86_64.whl")
+    普通预发布版本（如 1.0.0-rc1）保持完整。
+    """
+    value = (raw or "").strip()
+    if not value:
+        return "", None
+    # 只把 wheel 制品标签（cp312/py3/abi3...）当作后缀，避免误拆 rc/alpha 等版本
+    match = _WHEEL_ARTIFACT_RE.match(value)
+    if match:
+        return match.group(1), value[len(match.group(1)) + 1:]
+    return value, None
+
+
+def normalize_version(raw: str) -> str:
+    """归一化版本号，用于去重、基线比对和差异判断。"""
+    main, _ = split_artifact_version(raw)
+    return re.sub(r"^v", "", main or (raw or "").strip(), flags=re.IGNORECASE)
+
+
+def version_key(raw: str) -> tuple[int, ...]:
+    """提取数字版本序列，用于范围比较。"""
+    return tuple(int(x) for x in re.findall(r"\d+", normalize_version(raw)))
+
 
 class ThirdPartyService:
     """三方件版本管理服务"""
@@ -152,11 +185,16 @@ class ThirdPartyService:
     async def detect_from_logs(
         self, run_id: int, log_content: str
     ) -> list[dict[str, Any]]:
-        """从构建日志中检测三方件版本"""
+        """从单个构建日志中检测三方件版本"""
+        return await self.detect_from_logs_batch(run_id, [log_content])
+
+    async def detect_from_logs_batch(
+        self, run_id: int, log_contents: list[str]
+    ) -> list[dict[str, Any]]:
+        """合并多个构建 Job 日志进行三方件检测，统一去重后入库。"""
         from sqlalchemy import delete as sa_delete
 
         # Remove old detections for this run (same job may be re-synced)
-        # We keep the first detection per (run_id, component_name, component_version)
         await self.db.execute(
             sa_delete(ReleaseThirdPartyVersion).where(
                 ReleaseThirdPartyVersion.run_id == run_id
@@ -164,41 +202,60 @@ class ThirdPartyService:
         )
         await self.db.flush()
 
-        # De-duplicate within the same log
         seen: set[tuple[str, str]] = set()
         detected: list[dict[str, Any]] = []
 
+        for log_content in log_contents:
+            if not log_content:
+                continue
+            detected.extend(self._extract_from_log(log_content, seen))
+
+        for item in detected:
+            record = ReleaseThirdPartyVersion(
+                run_id=run_id,
+                component_name=item["component"],
+                component_version=item["version"],
+                component_category=item["category"],
+                source_type="build_log",
+                source_line=item["source"],
+                repository_url=item["repository_url"] or None,
+            )
+            self.db.add(record)
+
+        await self.db.commit()
+        return detected
+
+    def _extract_from_log(
+        self, log_content: str, seen: set[tuple[str, str]]
+    ) -> list[dict[str, Any]]:
+        detected: list[dict[str, Any]] = []
         for component, config in DETECTION_PATTERNS.items():
             pattern = config["pattern"]
             category = config.get("category", self._guess_category(component))
             repo_url = config.get("repo", "")
             matches = re.finditer(pattern, log_content, re.IGNORECASE)
             for match in matches:
-                version = match.group(1).strip()
-                if not version or version.lower() == "none":
+                raw_version = match.group(1).strip()
+                if not raw_version or raw_version.lower() == "none":
                     continue
-                key = (component, version)
+                version, artifact = split_artifact_version(raw_version)
+                if not version:
+                    continue
+                # 用归一化版本去重，避免 1.3.1 与 1.3.1-cp312...whl 重复入库
+                key = (component, normalize_version(version))
                 if key in seen:
                     continue
                 seen.add(key)
 
-                record = ReleaseThirdPartyVersion(
-                    run_id=run_id,
-                    component_name=component,
-                    component_version=version,
-                    component_category=category,
-                    source_type="build_log",
-                    source_line=match.group(0),
-                    repository_url=repo_url or None,
-                )
-                self.db.add(record)
                 detected.append({
                     "component": component,
                     "version": version,
+                    "artifact": artifact,
+                    "category": category,
+                    "repository_url": repo_url,
                     "source": match.group(0),
                 })
 
-        await self.db.commit()
         return detected
 
     async def get_compliance_check(
@@ -219,8 +276,13 @@ class ThirdPartyService:
 
         violations = []
         compliant = []
+        unknown = []
+        seen: set[str] = set()
 
         for v in versions:
+            if v.component_name in seen:
+                continue
+            seen.add(v.component_name)
             baseline = next(
                 (b for b in baselines if b.component_name == v.component_name),
                 None,
@@ -230,31 +292,37 @@ class ThirdPartyService:
                     compliant.append({
                         "component": v.component_name,
                         "version": v.component_version,
+                        "normalized_version": normalize_version(v.component_version),
                         "status": "compliant",
                     })
                 else:
                     violations.append({
                         "component": v.component_name,
                         "version": v.component_version,
+                        "normalized_version": normalize_version(v.component_version),
                         "expected": json.loads(baseline.approved_versions or "[]")
                             if baseline.approved_versions else None,
                         "min_version": baseline.min_version,
                         "max_version": baseline.max_version,
                     })
             else:
-                compliant.append({
+                # 无基线不等同于合规，单独归类，避免合规率虚高
+                unknown.append({
                     "component": v.component_name,
                     "version": v.component_version,
+                    "normalized_version": normalize_version(v.component_version),
                     "status": "no_baseline",
                 })
 
+        checked = len(compliant) + len(violations)
+        total = checked + len(unknown)
         return {
             "run_id": run_id,
             "compliant": compliant,
             "violations": violations,
-            "compliance_rate": round(
-                len(compliant) / max(len(compliant) + len(violations), 1) * 100, 1
-            ),
+            "unknown": unknown,
+            "compliance_rate": round(len(compliant) / checked * 100, 1) if checked else 0.0,
+            "baseline_coverage": round(checked / total * 100, 1) if total else 0.0,
         }
 
     async def get_version_history(
@@ -267,6 +335,8 @@ class ThirdPartyService:
                 ReleaseBuildRun.created_at_remote,
                 ReleaseBuildRun.github_run_id,
                 ReleaseBuildRun.branch,
+                ReleaseBuildRun.commit_sha,
+                ReleaseBuildRun.status,
             )
             .join(ReleaseBuildRun, ReleaseBuildRun.id == ReleaseThirdPartyVersion.run_id)
             .where(
@@ -277,15 +347,26 @@ class ThirdPartyService:
         )
         result = await self.db.execute(stmt)
         rows = result.all()
-        return [
-            {
-                "version": r.component_version,
+
+        # 同一 run 内归一化后相同的版本只保留一条，避免制品后缀造成重复
+        deduped: list[dict[str, Any]] = []
+        seen: set[tuple[int, str]] = set()
+        for r in rows:
+            normalized = normalize_version(r.component_version)
+            key = (r.github_run_id, normalized)
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append({
+                "version": normalized or r.component_version,
+                "raw_version": r.component_version,
                 "run_id": r.github_run_id,
                 "branch": r.branch,
+                "commit_sha": (r.commit_sha or "")[:8],
+                "status": r.status,
                 "used_at": r.created_at_remote.isoformat() if r.created_at_remote else "",
-            }
-            for r in rows
-        ]
+            })
+        return deduped
 
     async def get_components_overview(self, workflow_ids: list[int] | None = None) -> list[dict[str, Any]]:
         """获取组件版本总览"""
@@ -299,14 +380,17 @@ class ThirdPartyService:
                 ReleaseThirdPartyVersion.component_version,
                 ReleaseThirdPartyVersion.component_category,
                 func.count(ReleaseThirdPartyVersion.id).label("usage_count"),
+                func.max(ReleaseBuildRun.created_at_remote).label("last_used_at"),
             )
+            .join(ReleaseBuildRun, ReleaseBuildRun.id == ReleaseThirdPartyVersion.run_id)
             .where(*conditions)
             .group_by(
                 ReleaseThirdPartyVersion.component_name,
                 ReleaseThirdPartyVersion.component_version,
                 ReleaseThirdPartyVersion.component_category,
             )
-            .order_by(ReleaseThirdPartyVersion.component_name)
+            # 按最近使用时间倒序，保证每个组件第一次出现的就是最新版本
+            .order_by(func.max(ReleaseBuildRun.created_at_remote).desc())
         )
         result = await self.db.execute(stmt)
         rows = result.all()
@@ -318,28 +402,41 @@ class ThirdPartyService:
         baseline_map = {b.component_name: b for b in baselines_result.scalars().all()}
 
         component_map: dict[str, dict] = {}
+        version_seen: dict[str, set[str]] = {}
         for r in rows:
             name = r.component_name
+            normalized = normalize_version(r.component_version)
             if name not in component_map:
                 baseline = baseline_map.get(name)
                 status = "no_baseline"
                 if baseline:
-                    # Check if the latest version is compliant
-                    status = "compliant" if self._check_compliance(r.component_version, baseline) else "violation"
+                    # 基于最新版本判断基线状态
+                    status = "compliant" if self._check_compliance(normalized, baseline) else "violation"
 
                 component_map[name] = {
                     "component_name": name,
                     "component_category": r.component_category,
                     "versions": [],
-                    "latest_version": r.component_version,
+                    "latest_version": normalized or r.component_version,
+                    "latest_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
                     "baseline_status": status,
                 }
-            component_map[name]["versions"].append({
-                "version": r.component_version,
-                "usage_count": r.usage_count,
-            })
+                version_seen[name] = set()
 
-        return list(component_map.values())
+            if normalized in version_seen[name]:
+                # 同一归一化版本合并使用次数
+                for item in component_map[name]["versions"]:
+                    if item["version"] == normalized:
+                        item["usage_count"] += r.usage_count
+                        break
+            else:
+                version_seen[name].add(normalized)
+                component_map[name]["versions"].append({
+                    "version": normalized,
+                    "usage_count": r.usage_count,
+                })
+
+        return sorted(component_map.values(), key=lambda c: c["component_name"])
 
     async def list_baselines(self) -> list[dict[str, Any]]:
         result = await self.db.execute(
@@ -391,9 +488,21 @@ class ThirdPartyService:
 
     @staticmethod
     def _check_compliance(version: str, baseline) -> bool:
-        approved = json.loads(baseline.approved_versions or "[]")
-        if approved and version not in approved:
+        approved = [
+            normalize_version(v)
+            for v in json.loads(baseline.approved_versions or "[]")
+        ]
+        normalized = normalize_version(version)
+        if approved and normalized not in approved:
             return False
+
+        key = version_key(normalized)
+        if baseline.min_version:
+            if key < version_key(baseline.min_version):
+                return False
+        if baseline.max_version:
+            if key > version_key(baseline.max_version):
+                return False
         return True
 
     @staticmethod
@@ -510,30 +619,54 @@ class ThirdPartyService:
         )
         baseline_map = {b.component_name: b for b in baselines_result.scalars().all()}
 
-        components: list[dict[str, Any]] = []
-        seen: set[str] = set()
+        grouped: dict[str, list[ReleaseThirdPartyVersion]] = {}
         for v in versions:
-            key = f"{v.component_name}::{v.component_version}"
-            if key in seen:
-                continue
-            seen.add(key)
+            grouped.setdefault(v.component_name, []).append(v)
 
-            baseline = baseline_map.get(v.component_name)
+        components: list[dict[str, Any]] = []
+        for name, rows in grouped.items():
+            # 同一组件按归一化版本聚合，优先使用不带制品后缀的简洁版本展示
+            by_normalized: dict[str, ReleaseThirdPartyVersion] = {}
+            for row in rows:
+                normalized = normalize_version(row.component_version)
+                existing = by_normalized.get(normalized)
+                if existing is None or len(row.component_version) < len(existing.component_version):
+                    by_normalized[normalized] = row
+
+            detected_versions = sorted(by_normalized, key=version_key)
+            conflict = len(detected_versions) > 1
+            # 冲突时取版本号最高的一条作为主版本，并显式标记
+            chosen_key = max(detected_versions, key=version_key) if conflict else detected_versions[0]
+            chosen = by_normalized[chosen_key]
+            display_version = chosen_key or chosen.component_version
+            _, artifact = split_artifact_version(chosen.component_version)
+
+            baseline = baseline_map.get(name)
             baseline_status = "no_baseline"
             approved_versions: list[str] = []
             if baseline:
                 approved_versions = json.loads(baseline.approved_versions or "[]")
-                baseline_status = "compliant" if self._check_compliance(v.component_version, baseline) else "violation"
+                baseline_status = (
+                    "compliant"
+                    if self._check_compliance(display_version, baseline)
+                    else "violation"
+                )
 
             components.append({
-                "component_name": v.component_name,
-                "component_version": v.component_version,
-                "component_category": v.component_category,
-                "source_line": v.source_line,
-                "repository_url": v.repository_url,
+                "component_name": name,
+                "component_version": display_version,
+                "artifact": artifact,
+                "normalized_version": chosen_key,
+                "version_conflict": conflict,
+                "detected_versions": detected_versions if conflict else [],
+                "component_category": chosen.component_category,
+                "source_line": chosen.source_line,
+                "repository_url": chosen.repository_url,
                 "baseline_status": baseline_status,
                 "approved_versions": approved_versions,
             })
+
+        components.sort(key=lambda c: c["component_name"])
 
         # 按分类分组
         by_category: dict[str, list[dict[str, Any]]] = {}
@@ -555,7 +688,7 @@ class ThirdPartyService:
             "components_by_category": by_category,
             "category_order": CATEGORY_ORDER,
             "category_labels": CATEGORY_LABELS,
-            "total_components": len(seen),
+            "total_components": len(grouped),
         }
 
     async def get_run_diff(self, run_id: int) -> dict[str, Any] | None:
@@ -568,23 +701,28 @@ class ThirdPartyService:
         if not run:
             return None
 
-        # 查找上一次同 workflow 的执行（排除当前）
+        # 查找上一次同 workflow、同分支、成功的执行（排除当前），避免跨分支假差异
+        prev_conditions = [
+            ReleaseBuildRun.workflow_id == run.workflow_id,
+            ReleaseBuildRun.id != run_id,
+            ReleaseBuildRun.status == "success",
+            exists().where(
+                ReleaseThirdPartyVersion.run_id == ReleaseBuildRun.id
+            ),
+        ]
+        if run.branch:
+            prev_conditions.append(ReleaseBuildRun.branch == run.branch)
+
         prev_result = await self.db.execute(
             select(ReleaseBuildRun)
-            .where(
-                ReleaseBuildRun.workflow_id == run.workflow_id,
-                ReleaseBuildRun.id != run_id,
-                exists().where(
-                    ReleaseThirdPartyVersion.run_id == ReleaseBuildRun.id
-                ),
-            )
+            .where(*prev_conditions)
             .order_by(ReleaseBuildRun.created_at_remote.desc())
             .limit(1)
         )
         prev_run = prev_result.scalars().first()
         prev_snapshot = await self.get_run_snapshot(prev_run.id) if prev_run else None
 
-        # 构建对比
+        # 构建对比：使用归一化版本判断变化，避免制品后缀造成假变更
         prev_versions: dict[str, str] = {}
         if prev_snapshot:
             for c in prev_snapshot["components"]:
@@ -598,20 +736,24 @@ class ThirdPartyService:
 
         diffs: list[dict[str, Any]] = []
         for comp in all_components:
-            prev_v = prev_versions.get(comp)
-            cur_v = cur_versions.get(comp)
-            if prev_v == cur_v:
+            prev_raw = prev_versions.get(comp)
+            cur_raw = cur_versions.get(comp)
+            prev_norm = normalize_version(prev_raw) if prev_raw else None
+            cur_norm = normalize_version(cur_raw) if cur_raw else None
+            if prev_norm == cur_norm:
                 change_type = "unchanged"
-            elif prev_v is None:
+            elif prev_norm is None:
                 change_type = "added"
-            elif cur_v is None:
+            elif cur_norm is None:
                 change_type = "removed"
             else:
                 change_type = "changed"
             diffs.append({
                 "component_name": comp,
-                "previous_version": prev_v,
-                "current_version": cur_v,
+                "previous_version": prev_norm,
+                "current_version": cur_norm,
+                "raw_previous_version": prev_raw,
+                "raw_current_version": cur_raw,
                 "change_type": change_type,
             })
 

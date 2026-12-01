@@ -106,6 +106,12 @@ class ReleaseThirdPartyVersion(Base):
     detected_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
     __table_args__ = (
+        UniqueConstraint(
+            "run_id",
+            "component_name",
+            "component_version",
+            name="uq_release_tp_run_component_version",
+        ),
         Index("ix_release_tp_component_version", "component_name", "component_version"),
     )
 
