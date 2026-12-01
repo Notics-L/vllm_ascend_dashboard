@@ -914,6 +914,32 @@ async def get_third_party_run_diff(
     return diff
 
 
+@router.post("/release-management/third-party/redetect/{run_id}")
+async def redetect_third_party(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    """重新拉取指定构建的 Job 日志并补采三方件版本"""
+    run = await db.get(ReleaseBuildRun, run_id)
+    if not run:
+        raise HTTPException(404, f"构建记录 {run_id} 不存在")
+    workflow = await db.get(ReleaseWorkflow, run.workflow_id)
+    if not workflow:
+        raise HTTPException(404, f"工作流 {run.workflow_id} 不存在")
+
+    github = GitHubClient(owner=workflow.repo_owner, repo=workflow.repo_name)
+    try:
+        jobs = await github.get_job_list(run.github_run_id)
+        collector = ReleaseWorkflowCollector(db, github)
+        detected = await collector._detect_third_party(run.id, jobs)
+    except Exception as e:
+        logger.error(f"Failed to redetect third-party for run {run_id}: {e}")
+        raise HTTPException(500, f"补采失败: {e}")
+
+    return {"run_id": run_id, "detected": detected}
+
+
 # ==================== AI Evaluation ====================
 
 @router.post("/release-management/evaluate")

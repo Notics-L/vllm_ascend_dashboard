@@ -185,11 +185,16 @@ class ThirdPartyService:
     async def detect_from_logs(
         self, run_id: int, log_content: str
     ) -> list[dict[str, Any]]:
-        """从构建日志中检测三方件版本"""
+        """从单个构建日志中检测三方件版本"""
+        return await self.detect_from_logs_batch(run_id, [log_content])
+
+    async def detect_from_logs_batch(
+        self, run_id: int, log_contents: list[str]
+    ) -> list[dict[str, Any]]:
+        """合并多个构建 Job 日志进行三方件检测，统一去重后入库。"""
         from sqlalchemy import delete as sa_delete
 
         # Remove old detections for this run (same job may be re-synced)
-        # We keep the first detection per (run_id, component_name, component_version)
         await self.db.execute(
             sa_delete(ReleaseThirdPartyVersion).where(
                 ReleaseThirdPartyVersion.run_id == run_id
@@ -197,10 +202,33 @@ class ThirdPartyService:
         )
         await self.db.flush()
 
-        # De-duplicate within the same log
         seen: set[tuple[str, str]] = set()
         detected: list[dict[str, Any]] = []
 
+        for log_content in log_contents:
+            if not log_content:
+                continue
+            detected.extend(self._extract_from_log(log_content, seen))
+
+        for item in detected:
+            record = ReleaseThirdPartyVersion(
+                run_id=run_id,
+                component_name=item["component"],
+                component_version=item["version"],
+                component_category=item["category"],
+                source_type="build_log",
+                source_line=item["source"],
+                repository_url=item["repository_url"] or None,
+            )
+            self.db.add(record)
+
+        await self.db.commit()
+        return detected
+
+    def _extract_from_log(
+        self, log_content: str, seen: set[tuple[str, str]]
+    ) -> list[dict[str, Any]]:
+        detected: list[dict[str, Any]] = []
         for component, config in DETECTION_PATTERNS.items():
             pattern = config["pattern"]
             category = config.get("category", self._guess_category(component))
@@ -219,24 +247,15 @@ class ThirdPartyService:
                     continue
                 seen.add(key)
 
-                record = ReleaseThirdPartyVersion(
-                    run_id=run_id,
-                    component_name=component,
-                    component_version=version,
-                    component_category=category,
-                    source_type="build_log",
-                    source_line=match.group(0),
-                    repository_url=repo_url or None,
-                )
-                self.db.add(record)
                 detected.append({
                     "component": component,
                     "version": version,
                     "artifact": artifact,
+                    "category": category,
+                    "repository_url": repo_url,
                     "source": match.group(0),
                 })
 
-        await self.db.commit()
         return detected
 
     async def get_compliance_check(

@@ -551,6 +551,13 @@ export const getThirdPartyRunDiff = async (runId: number) => {
   return response.data
 }
 
+export const redetectThirdParty = async (runId: number) => {
+  const response = await api.post<{ run_id: number; detected: number }>(
+    `/release-management/third-party/redetect/${runId}`,
+  )
+  return response.data
+}
+
 export const triggerEvaluation = async (
   workflowId: number,
   evaluationType = 'trustworthiness',

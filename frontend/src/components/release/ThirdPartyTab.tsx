@@ -30,6 +30,7 @@ import {
   DeleteOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
+  DownloadOutlined,
   FolderOpenOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -46,6 +47,7 @@ import {
   getThirdPartyRuns,
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
+  redetectThirdParty,
   type ThirdPartyComponent,
   type ThirdPartyBaseline,
   type ThirdPartyVersionHistory,
@@ -284,6 +286,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [baselineFilter, setBaselineFilter] = useState<string>('all')
   const [onlyChanged, setOnlyChanged] = useState(false)
   const [diffOnlyChanged, setDiffOnlyChanged] = useState(false)
+  const [redetecting, setRedetecting] = useState(false)
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
@@ -403,20 +406,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         const isChanged = changed && changed.change_type === 'changed'
         return (
           <Space wrap={false}>
-            <Tag
-              color={isChanged ? 'red' : 'blue'}
-              style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', marginInlineEnd: 0 }}
-            >
-              {v}
-            </Tag>
+            <Text copyable={{ text: v }} style={{ fontFamily: 'monospace' }}>
+              <Tag
+                color={isChanged ? 'red' : 'blue'}
+                style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', marginInlineEnd: 0 }}
+              >
+                {v}
+              </Tag>
+            </Text>
             {r.version_conflict && (
               <Tooltip title={`同一构建检测到多个版本：${(r.detected_versions || []).join(' / ')}`}>
                 <Tag color="orange" style={{ marginInlineEnd: 0 }}>多版本</Tag>
-              </Tooltip>
-            )}
-            {r.artifact && (
-              <Tooltip title={r.artifact}>
-                <Tag style={{ marginInlineEnd: 0, color: '#888' }}>制品</Tag>
               </Tooltip>
             )}
             {changed && changed.previous_version && (
@@ -430,6 +430,22 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </Space>
         )
       },
+    },
+    {
+      title: '制品后缀',
+      dataIndex: 'artifact',
+      render: (artifact?: string | null) => artifact ? (
+        <Tooltip title={artifact}>
+          <Text
+            type="secondary"
+            copyable={{ text: artifact }}
+            style={{ fontSize: 11, fontFamily: 'monospace', maxWidth: 220, display: 'inline-block' }}
+            ellipsis
+          >
+            {artifact}
+          </Text>
+        </Tooltip>
+      ) : <Text type="secondary">—</Text>,
     },
     {
       title: '基线',
@@ -563,6 +579,46 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       : diff.diffs
   }, [diff, diffOnlyChanged])
 
+  const handleRedetect = async () => {
+    if (!selectedRunId) return
+    setRedetecting(true)
+    try {
+      const result = await redetectThirdParty(selectedRunId)
+      message.success(`补采完成，检测到 ${result.detected} 个组件`)
+      await loadSnapshot(selectedRunId)
+      if (wfId) loadRuns(wfId)
+    } catch {
+      message.error('补采失败')
+    } finally {
+      setRedetecting(false)
+    }
+  }
+
+  const handleExport = () => {
+    if (!snapshot || filteredComponents.length === 0) return
+    const header = ['组件', '版本', '制品后缀', '分类', '基线状态', '变更类型']
+    const rows = filteredComponents.map((c) => {
+      const d = diff?.diffs.find(dd => dd.component_name === c.component_name)
+      return [
+        c.component_name,
+        c.component_version,
+        c.artifact || '',
+        c.component_category || '',
+        c.baseline_status,
+        d?.change_type || 'unchanged',
+      ]
+    })
+    const escape = (value: string) => `"${String(value).replace(/"/g, '""')}"`
+    const csv = [header, ...rows].map(row => row.map(escape).join(',')).join('\n')
+    const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `third-party-${snapshot.github_run_id}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   /* ─── Tab 1: 版本快照 ─── */
   const snapshotTab = (
     <Card bordered={false}>
@@ -648,6 +704,27 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </Col>
           <Col>
             <Text type="secondary">匹配 {filteredComponents.length} / {snapshot.total_components} 个组件</Text>
+          </Col>
+          <Col flex="auto" style={{ textAlign: 'right' }}>
+            <Space>
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                loading={redetecting}
+                onClick={handleRedetect}
+                disabled={!selectedRunId}
+              >
+                重新检测
+              </Button>
+              <Button
+                size="small"
+                icon={<DownloadOutlined />}
+                onClick={handleExport}
+                disabled={filteredComponents.length === 0}
+              >
+                导出 CSV
+              </Button>
+            </Space>
           </Col>
         </Row>
       )}
