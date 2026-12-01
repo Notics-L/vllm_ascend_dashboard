@@ -732,6 +732,15 @@ class JobFailureAnalysis(Base):
     agent_trace = Column(JSON)
     agent_steps = Column(Integer, default=0)
     error_message = Column(String(500))
+    error_category = Column(String(30), index=True)
+    error_phase = Column(String(30))
+    error_detail = Column(Text)
+    attempts = Column(Integer, default=1)
+    next_retry_at = Column(TIMESTAMP)
+    quality_status = Column(String(20), default="unknown")
+    quality_issues = Column(JSON)
+    report_source = Column(String(20))
+    phase_durations = Column(JSON)
     triggered_by = Column(String(20), default="manual")  # "manual" | "scheduler"
     share_token = Column(String(64), unique=True)  # 公开分享 token
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))

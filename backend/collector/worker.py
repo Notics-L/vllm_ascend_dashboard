@@ -136,17 +136,30 @@ class CollectorWorker:
             raise
         except Exception as exc:
             try:
+                from failure_analysis.failure_errors import (
+                    FailureAnalysisError,
+                    classify_failure,
+                )
                 from infrastructure.clients.github_client import GitHubAuthenticationError
 
+                is_analysis_failure = isinstance(exc, FailureAnalysisError)
+                classified = (
+                    exc.classified
+                    if is_analysis_failure
+                    else classify_failure(exc, "worker")
+                )
                 await self._fail_task(
                     task_ctx.task_id,
                     task_ctx.lease_token,
-                    str(exc)[:1000],
-                    # A rejected credential cannot succeed on a retry.  Move
-                    # it through the dead-letter path so the UI reports the
-                    # real configuration failure instead of staying in
-                    # "syncing" forever.
-                    retry=not isinstance(exc, GitHubAuthenticationError),
+                    classified.detail[:1000],
+                    # Non-analysis tasks keep the previous retry semantics.
+                    # A rejected credential can never succeed on retry.
+                    retry=(
+                        not isinstance(exc, GitHubAuthenticationError)
+                        and (classified.recoverable if is_analysis_failure else True)
+                    ),
+                    category=classified.category.value,
+                    phase=classified.phase,
                 )
             except Exception:
                 logger.exception("Failed to persist failure for task %d", task_ctx.task_id)
@@ -400,33 +413,66 @@ class CollectorWorker:
 
     # ── 失败处理 ──
 
-    async def _fail_task(self, task_id: int, lease_token: str, error: str, retry: bool):
-        """标记任务失败。retry=True 时重置为 pending，否则标记为 dead。"""
+    async def _fail_task(
+        self,
+        task_id: int,
+        lease_token: str,
+        error: str,
+        retry: bool,
+        category: str = "unknown",
+        phase: str = "",
+    ):
+        """标记任务失败。可恢复错误按分类退避重试，否则标记为 dead。"""
+        from datetime import UTC, datetime, timedelta
+
+        from failure_analysis.retry_policy import decide_retry, load_policy_from_db
+
         async with self._session_factory() as db:
+            policy = await load_policy_from_db(db)
+            row = await db.execute(
+                text("""
+                    SELECT failure_count, max_failures FROM collection_tasks
+                    WHERE id = :task_id
+                """),
+                {"task_id": task_id},
+            )
+            current = row.fetchone()
+            attempt = (int(current[0] or 0) + 1) if current else 1
+            max_failures = int(current[1] or 3) if current and current[1] else 3
+            decision = decide_retry(category, attempt, policy) if retry else None
+            should_retry = bool(
+                decision
+                and decision.should_retry
+                and attempt <= max_failures
+            )
+            next_retry_at = (
+                datetime.now(UTC) + timedelta(seconds=decision.retry_after_seconds)
+                if should_retry and decision and decision.retry_after_seconds is not None
+                else None
+            )
             await db.execute(
                 text("""
                     UPDATE collection_tasks
-                    SET status = CASE
-                            WHEN :retry AND failure_count < max_failures THEN 'pending'
-                            ELSE 'dead'
-                        END,
-                        failure_count = failure_count + 1,
+                    SET status = :status,
+                        failure_count = :failure_count,
                         lease_owner = NULL,
                         lease_token = NULL,
                         lease_expiry = NULL,
-                        next_retry_at = CASE
-                            WHEN :retry AND failure_count < max_failures
-                            THEN NOW() + INTERVAL 1 MINUTE
-                            ELSE NULL
-                        END,
-                        last_error = :error
+                        next_retry_at = :next_retry_at,
+                        last_error = :error,
+                        error_category = :category,
+                        last_phase = :phase
                     WHERE id = :task_id
                       AND lease_owner = :owner
                       AND lease_token = :token
                 """),
                 {
-                    "retry": retry,
+                    "status": "pending" if should_retry else "dead",
+                    "failure_count": attempt,
+                    "next_retry_at": next_retry_at,
                     "error": error,
+                    "category": category,
+                    "phase": phase or None,
                     "task_id": task_id,
                     "owner": self.node_id,
                     "token": lease_token,

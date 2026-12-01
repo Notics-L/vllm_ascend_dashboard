@@ -14,6 +14,7 @@ import httpx
 from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from failure_analysis.failure_errors import classify_failure
 from infrastructure.clients.github_http import GitHubAsyncClient
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import (
@@ -412,6 +413,15 @@ class FailureAnalysisService:
             analysis = existing
             analysis.analysis_status = "analyzing"
             analysis.error_message = None
+            analysis.error_category = None
+            analysis.error_phase = None
+            analysis.error_detail = None
+            analysis.next_retry_at = None
+            analysis.attempts = int(existing.attempts or 0) + 1
+            analysis.quality_status = "unknown"
+            analysis.quality_issues = None
+            analysis.report_source = None
+            analysis.phase_durations = None
             analysis.failure_fingerprint = fingerprint
             analysis.triggered_by = triggered_by
             # Clear legacy reused content before the real analysis starts.
@@ -481,6 +491,10 @@ class FailureAnalysisService:
                     db=db,
                     max_steps=max_turns_val,
                     timeout_seconds=timeout_val,
+                    report_validation_retries=int(
+                        agent_config.get("report_validation_retries", 1)
+                    ),
+                    stage_config=agent_config,
                 )
                 executed_steps = llm_result.steps
             else:
@@ -646,6 +660,10 @@ class FailureAnalysisService:
 
             analysis.analysis_status = "completed"
             analysis.analysis_phase = "completed"
+            if not analysis.quality_status or analysis.quality_status == "unknown":
+                analysis.quality_status = "degraded" if missing_report_fields else "ok"
+                analysis.quality_issues = list(missing_report_fields) if missing_report_fields else []
+                analysis.report_source = analysis.report_source or "llm"
             # 鐢熸垚鍏紑鍒嗕韩 token
             if not analysis.share_token:
                 import secrets
@@ -683,9 +701,17 @@ class FailureAnalysisService:
         except Exception as e:
             await db.refresh(analysis)
             if analysis.analysis_status != "cancelled":
+                classified = classify_failure(
+                    e,
+                    analysis.analysis_phase or "unknown",
+                    cancelled=analysis.analysis_status == "cancelled",
+                )
                 analysis.analysis_status = "failed"
                 analysis.analysis_phase = "failed"
-                analysis.error_message = str(e)
+                analysis.error_category = classified.category.value
+                analysis.error_phase = classified.phase
+                analysis.error_message = classified.user_message[:500]
+                analysis.error_detail = classified.detail
             await db.commit()
             await db.refresh(analysis)
             logger.error(f"LLM analysis failed for job {job_id}: {e}")
@@ -767,6 +793,8 @@ class FailureAnalysisService:
         db: AsyncSession,
         max_steps: int,
         timeout_seconds: int,
+        report_validation_retries: int = 1,
+        stage_config: dict | None = None,
     ):
         """Run investigation -> independent verification -> report rendering."""
         import asyncio
@@ -800,16 +828,39 @@ class FailureAnalysisService:
             revision_prompt,
             verification_prompt,
         )
+        from failure_analysis.report_quality import (
+            ReportQualityError,
+            build_deterministic_report,
+            summary_from_ledger,
+            validate_report,
+        )
 
-        # Reserve the configured max_steps for the worst case:
-        # investigation + verification + one revision + second verification + reporting.
-        # If verifier passes on the first round, the reserved revision budget is simply unused.
-        verifier_steps = min(12, max(6, int(max_steps * 0.14)))
-        revision_steps = min(14, max(6, int(max_steps * 0.16)))
-        reporter_steps = max(3, int(max_steps * 0.08))
+        # Stage budgets are configurable so operators can tune latency without
+        # changing code. Defaults keep the worst-case path bounded.
+        cfg = stage_config if isinstance(stage_config, dict) else {}
+
+        def _ratio(key: str, default: float, minimum: float, maximum: float) -> float:
+            try:
+                value = float(cfg.get(key, default))
+            except (TypeError, ValueError):
+                value = default
+            return min(maximum, max(minimum, value))
+
+        verifier_ratio = _ratio("verifier_steps_ratio", 0.14, 0.05, 0.25)
+        revision_ratio = _ratio("revision_steps_ratio", 0.16, 0.05, 0.25)
+        reporter_ratio = _ratio("reporter_steps_ratio", 0.08, 0.03, 0.20)
+        verifier_steps = min(12, max(4, int(max_steps * verifier_ratio)))
+        revision_steps = min(14, max(4, int(max_steps * revision_ratio)))
+        reporter_steps = max(3, int(max_steps * reporter_ratio))
         investigator_steps = max(1, max_steps - (verifier_steps * 2) - revision_steps - reporter_steps)
-        investigator_timeout = max(30, int(timeout_seconds * 0.60))
-        verifier_timeout = min(900, max(600, int(timeout_seconds * 0.25)))
+        investigator_ratio = _ratio("investigator_timeout_ratio", 0.55, 0.20, 0.85)
+        verifier_min = max(60, int(cfg.get("verifier_timeout_min", 300) or 300))
+        verifier_max = max(verifier_min, int(cfg.get("verifier_timeout_max", 600) or 600))
+        investigator_timeout = max(30, int(timeout_seconds * investigator_ratio))
+        verifier_timeout = min(
+            verifier_max,
+            max(verifier_min, int(timeout_seconds * 0.25)),
+        )
         reporter_timeout = max(30, timeout_seconds - investigator_timeout - verifier_timeout)
         verifier_tools = [
             read_log_file,
@@ -1157,13 +1208,15 @@ class FailureAnalysisService:
         analysis.agent_steps = len(trace)
         await db.commit()
 
+        reporter_system_prompt = (
+            "你是中文 CI 分析报告生成器。只能根据给定的已验证证据生成简体中文报告，"
+            "不得发明事实或增强任何结论。代码、路径、commit、PR、命令和日志引用保持原文。"
+            "你必须一次性输出完整报告并包含最终 JSON 摘要，禁止输出计划、思考或“现在开始撰写”之类的过程句。"
+        )
         reporter = await run_agent_with_heartbeat(AgentTask(
             prompt=report_prompt(ledger, validation, ledger.get("knowledge_graph_memory")),
             provider_config=provider_config,
-            system_prompt=(
-                "你是中文 CI 分析报告生成器。只能根据给定的已验证证据生成简体中文报告，"
-                "不得发明事实或增强任何结论。代码、路径、commit、PR、命令和日志引用保持原文。"
-            ),
+            system_prompt=reporter_system_prompt,
             max_steps=reporter_steps,
             timeout_seconds=reporter_timeout,
             tools_override=[],
@@ -1176,12 +1229,78 @@ class FailureAnalysisService:
         if analysis.analysis_status == "cancelled":
             raise RuntimeError("Analysis cancelled")
 
-        safe_report = enforce_validation_on_report(reporter.content, validation)
+        quality = validate_report(reporter.content, ledger, validation)
+        report_source = "llm"
+        for _attempt in range(max(0, report_validation_retries)):
+            if quality.ok:
+                break
+            # Focused repair: give the model the concrete defect instead of
+            # repeating the same long generation blindly.
+            repair = await run_agent_with_heartbeat(AgentTask(
+                prompt=(
+                    report_prompt(ledger, validation, ledger.get("knowledge_graph_memory"))
+                    + "\n\n上一次输出未通过质量校验，问题："
+                    + "、".join(quality.issues)
+                    + "。请一次性输出完整报告（含所有必需章节与最终 JSON 摘要），"
+                    "禁止输出计划、思考、过程说明或以“最终结论：”结尾的半截内容。"
+                ),
+                provider_config=provider_config,
+                system_prompt=reporter_system_prompt,
+                max_steps=max(2, min(reporter_steps, 4)),
+                timeout_seconds=reporter_timeout,
+                tools_override=[],
+                step_callback=callback_for("reporting"),
+                phase="reporting",
+            ), "reporting_repair")
+            if repair.exit_code != 0:
+                break
+            repaired_quality = validate_report(repair.content, ledger, validation)
+            reporter = repair
+            quality = repaired_quality
+            report_source = "retried_llm"
+
+        if not quality.ok:
+            # Deterministic fallback: transcribe only ledger facts. This must
+            # never invent facts, and must never persist raw model reasoning.
+            deterministic = build_deterministic_report(ledger, validation, quality.issues)
+            det_check = validate_report(deterministic, ledger, validation)
+            if not det_check.ok and "missing_summary_json" not in det_check.issues:
+                raise ReportQualityError(
+                    "Report renderer produced an unusable report and the evidence "
+                    "ledger cannot form a fallback report: " + ", ".join(quality.issues)
+                )
+            summary = summary_from_ledger(ledger, validation)
+            deterministic = (
+                deterministic
+                + "\n\n```json\n"
+                + json.dumps(summary, ensure_ascii=False, indent=2)
+                + "\n```\n"
+            )
+            safe_report = deterministic
+            report_source = "deterministic"
+            quality_status = "degraded"
+        else:
+            safe_report = enforce_validation_on_report(quality.cleaned_report, validation)
+            quality_status = "ok" if quality.severity == "ok" else "degraded"
+
+        validation["report_quality"] = {
+            "status": quality_status,
+            "issues": list(quality.issues),
+            "source": report_source,
+        }
         analysis.analysis_phase = "completed"
         analysis.agent_trace = trace[-80:]
         analysis.agent_steps = len(trace)
         analysis.evidence_ledger = ledger
         analysis.validation_result = validation
+        analysis.quality_status = quality_status
+        analysis.quality_issues = list(quality.issues)
+        analysis.report_source = report_source
+        analysis.phase_durations = {
+            "investigation": round(investigator.duration_seconds, 1),
+            "verification": round(verifier.duration_seconds, 1),
+            "reporting": round(reporter.duration_seconds, 1),
+        }
         await db.commit()
         return AgentResult(
             content=safe_report,
@@ -1214,8 +1333,12 @@ class FailureAnalysisService:
         analysed_ids = set(analysed_result.scalars().all())
 
         queued_job_ids = []
+        already_analysed = 0
+        already_queued = 0
+        failed_tasks: list[dict] = []
         for job in jobs:
             if job.job_id in analysed_ids:
+                already_analysed += 1
                 continue
             try:
                 task_id = await TaskManager.create_task(
@@ -1228,10 +1351,19 @@ class FailureAnalysisService:
                 )
                 if task_id is not None:
                     queued_job_ids.append(job.job_id)
+                else:
+                    already_queued += 1
             except Exception as e:
                 logger.error(f"Batch analysis queueing failed for job {job.job_id}: {e}")
+                failed_tasks.append({"job_id": job.job_id, "error": str(e)[:300]})
         await db.commit()
-        return queued_job_ids
+        return {
+            "queued_job_ids": queued_job_ids,
+            "queued": len(queued_job_ids),
+            "skipped_analysed": already_analysed,
+            "skipped_active": already_queued,
+            "failed": failed_tasks,
+        }
 
     async def _build_job_context(
         self,
@@ -1429,31 +1561,44 @@ class FailureAnalysisService:
             source_repositories_ready = ascend_cache._is_repo_cloned()
             source_warning = f"源码镜像当前不可用，已降级为日志分析：{exc}"
 
-        if tested_commit and source_repositories_ready:
-            branch_hint = tested_branch or (ci_result.branch if ci_result else None)
-            target_ready = await asyncio.to_thread(
+        branch_hint = tested_branch or (ci_result.branch if ci_result else None)
+        good_commit = comparison.get("good_commit")
+        # The failed and last-good commits are independent; resolve both in
+        # parallel so a missing ref does not add its latency to the other.
+        target_task = (
+            asyncio.to_thread(
                 get_github_cache().ensure_ref,
                 tested_commit,
                 branch=branch_hint,
             )
-            if not target_ready:
-                source_warning = (
-                    f"本地镜像缺少被测提交 {tested_commit}，且定向补充失败；"
-                    "本次仅使用日志、步骤和 Artifact 证据。"
-                )
-        good_commit = comparison.get("good_commit")
-        if good_commit and source_repositories_ready:
-            good_ready = await asyncio.to_thread(
+            if tested_commit and source_repositories_ready
+            else None
+        )
+        good_task = (
+            asyncio.to_thread(
                 get_github_cache().ensure_ref,
                 good_commit,
                 branch=comparison.get("good_branch"),
             )
-            if not good_ready:
-                warning = (
-                    f"本地镜像缺少 last-good 提交 {good_commit}，无法完成双端代码比较；"
-                    "必须在报告中保留该证据缺口。"
-                )
-                source_warning = f"{source_warning} {warning}".strip()
+            if good_commit and source_repositories_ready
+            else None
+        )
+        pending = [task for task in (target_task, good_task) if task is not None]
+        results = await asyncio.gather(*pending) if pending else []
+        next_result = iter(results)
+        target_ready = next(next_result) if target_task else True
+        good_ready = next(next_result) if good_task else True
+        if target_task and not target_ready:
+            source_warning = (
+                f"本地镜像缺少被测提交 {tested_commit}，且定向补充失败；"
+                "本次仅使用日志、步骤和 Artifact 证据。"
+            )
+        if good_task and not good_ready:
+            warning = (
+                f"本地镜像缺少 last-good 提交 {good_commit}，无法完成双端代码比较；"
+                "必须在报告中保留该证据缺口。"
+            )
+            source_warning = f"{source_warning} {warning}".strip()
         ref_value = tested_commit or (ci_result.head_sha if ci_result and ci_result.head_sha else "main")
 
         # 棰勬媺鍙栨墍鏈夊彲鐢ㄦ棩蹇楀埌鏈湴锛孋LI 鍙鏈湴鏂囦欢涓?curl

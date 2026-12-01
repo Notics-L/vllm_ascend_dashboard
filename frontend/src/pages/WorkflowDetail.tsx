@@ -16,7 +16,7 @@ import { useJobsByRun, useRuns } from '../hooks/useCI'
 import { useJobOwners } from '../hooks/useJobOwners'
 import { useFailureAnalysisList, useAnalyzeFailedJob } from '../hooks/useFailureAnalysis'
 import { useCurrentUser } from '../hooks/useCurrentUser'
-import { PROBLEM_CATEGORY_MAP } from '../services/failureAnalysis'
+import { PROBLEM_CATEGORY_MAP, ERROR_CATEGORY_MAP } from '../services/failureAnalysis'
 import { FailureAnalysisDetailModal } from '../components/FailureAnalysisDetailModal'
 import dayjs from 'dayjs'
 import duration from 'dayjs/plugin/duration'
@@ -263,19 +263,38 @@ function WorkflowDetail() {
             </Button>
             {isFailed && (
               analysisMap.get(record.job_id) ? (
-                <Button
-                  type="link"
-                  danger={analysisMap.get(record.job_id)?.analysis_status === 'failed'}
-                  icon={<FileSearchOutlined />}
-                  onClick={() => handleViewAnalysis(record.job_id)}
-                  style={{ padding: 0 }}
+                <Tooltip
+                  title={
+                    analysisMap.get(record.job_id)?.analysis_status === 'failed'
+                      ? (
+                        <span>
+                          {analysisMap.get(record.job_id)?.error_message || '点击查看失败原因'}
+                          <br />
+                          尝试次数：{analysisMap.get(record.job_id)?.attempts ?? '-'}
+                          {analysisMap.get(record.job_id)?.next_retry_at
+                            ? `；下次重试：${new Date(analysisMap.get(record.job_id)?.next_retry_at).toLocaleString()}`
+                            : '；不会自动重试或已达上限'}
+                        </span>
+                      )
+                      : ''
+                  }
                 >
-                  {analysisMap.get(record.job_id)?.analysis_status === 'failed'
-                    ? '分析失败'
-                    : analysisMap.get(record.job_id)?.analysis_status === 'analyzing'
-                      ? '分析中'
-                      : '分析报告'}
-                </Button>
+                  <Button
+                    type="link"
+                    danger={analysisMap.get(record.job_id)?.analysis_status === 'failed'}
+                    icon={<FileSearchOutlined />}
+                    onClick={() => handleViewAnalysis(record.job_id)}
+                    style={{ padding: 0 }}
+                  >
+                    {analysisMap.get(record.job_id)?.analysis_status === 'failed'
+                      ? `分析失败${analysisMap.get(record.job_id)?.error_category
+                        ? `·${ERROR_CATEGORY_MAP[analysisMap.get(record.job_id)?.error_category]?.label || analysisMap.get(record.job_id)?.error_category}`
+                        : ''}`
+                      : analysisMap.get(record.job_id)?.analysis_status === 'analyzing'
+                        ? '分析中'
+                        : '分析报告'}
+                  </Button>
+                </Tooltip>
               ) : (
                 <Button
                   type="link"

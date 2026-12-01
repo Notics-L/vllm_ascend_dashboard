@@ -77,6 +77,9 @@ function CIBoard() {
         analyzeBatchMutation.mutate({ daysBack: 7 }, {
           onSuccess: (data) => {
             message.success(data.message || '批量分析完成')
+            if (data.failed?.length) {
+              message.warning(`${data.failed.length} 个 Job 入队失败，可在失败分析列表中查看原因`)
+            }
           },
           onError: (error: unknown) => {
             const detail = (error as { response?: { data?: { detail?: string } } })
