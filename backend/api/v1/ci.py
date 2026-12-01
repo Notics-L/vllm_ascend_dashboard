@@ -3698,6 +3698,19 @@ async def update_failure_analysis_agent_config(
         config_value["retry"] = normalize_policy(
             data.get("retry") if isinstance(data.get("retry"), dict) else {}
         )
+    for key in (
+        "investigator_timeout_ratio",
+        "verifier_timeout_min",
+        "verifier_timeout_max",
+        "verifier_steps_ratio",
+        "revision_steps_ratio",
+        "reporter_steps_ratio",
+    ):
+        if key in data:
+            try:
+                config_value[key] = float(data[key])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=f"{key} 必须是数字") from exc
 
     if row:
         row.config_value = config_value

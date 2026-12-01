@@ -494,6 +494,7 @@ class FailureAnalysisService:
                     report_validation_retries=int(
                         agent_config.get("report_validation_retries", 1)
                     ),
+                    stage_config=agent_config,
                 )
                 executed_steps = llm_result.steps
             else:
@@ -793,6 +794,7 @@ class FailureAnalysisService:
         max_steps: int,
         timeout_seconds: int,
         report_validation_retries: int = 1,
+        stage_config: dict | None = None,
     ):
         """Run investigation -> independent verification -> report rendering."""
         import asyncio
@@ -833,15 +835,32 @@ class FailureAnalysisService:
             validate_report,
         )
 
-        # Reserve the configured max_steps for the worst case:
-        # investigation + verification + one revision + second verification + reporting.
-        # If verifier passes on the first round, the reserved revision budget is simply unused.
-        verifier_steps = min(12, max(6, int(max_steps * 0.14)))
-        revision_steps = min(14, max(6, int(max_steps * 0.16)))
-        reporter_steps = max(3, int(max_steps * 0.08))
+        # Stage budgets are configurable so operators can tune latency without
+        # changing code. Defaults keep the worst-case path bounded.
+        cfg = stage_config if isinstance(stage_config, dict) else {}
+
+        def _ratio(key: str, default: float, minimum: float, maximum: float) -> float:
+            try:
+                value = float(cfg.get(key, default))
+            except (TypeError, ValueError):
+                value = default
+            return min(maximum, max(minimum, value))
+
+        verifier_ratio = _ratio("verifier_steps_ratio", 0.14, 0.05, 0.25)
+        revision_ratio = _ratio("revision_steps_ratio", 0.16, 0.05, 0.25)
+        reporter_ratio = _ratio("reporter_steps_ratio", 0.08, 0.03, 0.20)
+        verifier_steps = min(12, max(4, int(max_steps * verifier_ratio)))
+        revision_steps = min(14, max(4, int(max_steps * revision_ratio)))
+        reporter_steps = max(3, int(max_steps * reporter_ratio))
         investigator_steps = max(1, max_steps - (verifier_steps * 2) - revision_steps - reporter_steps)
-        investigator_timeout = max(30, int(timeout_seconds * 0.60))
-        verifier_timeout = min(900, max(600, int(timeout_seconds * 0.25)))
+        investigator_ratio = _ratio("investigator_timeout_ratio", 0.55, 0.20, 0.85)
+        verifier_min = max(60, int(cfg.get("verifier_timeout_min", 300) or 300))
+        verifier_max = max(verifier_min, int(cfg.get("verifier_timeout_max", 600) or 600))
+        investigator_timeout = max(30, int(timeout_seconds * investigator_ratio))
+        verifier_timeout = min(
+            verifier_max,
+            max(verifier_min, int(timeout_seconds * 0.25)),
+        )
         reporter_timeout = max(30, timeout_seconds - investigator_timeout - verifier_timeout)
         verifier_tools = [
             read_log_file,
@@ -1542,31 +1561,44 @@ class FailureAnalysisService:
             source_repositories_ready = ascend_cache._is_repo_cloned()
             source_warning = f"源码镜像当前不可用，已降级为日志分析：{exc}"
 
-        if tested_commit and source_repositories_ready:
-            branch_hint = tested_branch or (ci_result.branch if ci_result else None)
-            target_ready = await asyncio.to_thread(
+        branch_hint = tested_branch or (ci_result.branch if ci_result else None)
+        good_commit = comparison.get("good_commit")
+        # The failed and last-good commits are independent; resolve both in
+        # parallel so a missing ref does not add its latency to the other.
+        target_task = (
+            asyncio.to_thread(
                 get_github_cache().ensure_ref,
                 tested_commit,
                 branch=branch_hint,
             )
-            if not target_ready:
-                source_warning = (
-                    f"本地镜像缺少被测提交 {tested_commit}，且定向补充失败；"
-                    "本次仅使用日志、步骤和 Artifact 证据。"
-                )
-        good_commit = comparison.get("good_commit")
-        if good_commit and source_repositories_ready:
-            good_ready = await asyncio.to_thread(
+            if tested_commit and source_repositories_ready
+            else None
+        )
+        good_task = (
+            asyncio.to_thread(
                 get_github_cache().ensure_ref,
                 good_commit,
                 branch=comparison.get("good_branch"),
             )
-            if not good_ready:
-                warning = (
-                    f"本地镜像缺少 last-good 提交 {good_commit}，无法完成双端代码比较；"
-                    "必须在报告中保留该证据缺口。"
-                )
-                source_warning = f"{source_warning} {warning}".strip()
+            if good_commit and source_repositories_ready
+            else None
+        )
+        pending = [task for task in (target_task, good_task) if task is not None]
+        results = await asyncio.gather(*pending) if pending else []
+        next_result = iter(results)
+        target_ready = next(next_result) if target_task else True
+        good_ready = next(next_result) if good_task else True
+        if target_task and not target_ready:
+            source_warning = (
+                f"本地镜像缺少被测提交 {tested_commit}，且定向补充失败；"
+                "本次仅使用日志、步骤和 Artifact 证据。"
+            )
+        if good_task and not good_ready:
+            warning = (
+                f"本地镜像缺少 last-good 提交 {good_commit}，无法完成双端代码比较；"
+                "必须在报告中保留该证据缺口。"
+            )
+            source_warning = f"{source_warning} {warning}".strip()
         ref_value = tested_commit or (ci_result.head_sha if ci_result and ci_result.head_sha else "main")
 
         # 棰勬媺鍙栨墍鏈夊彲鐢ㄦ棩蹇楀埌鏈湴锛孋LI 鍙鏈湴鏂囦欢涓?curl
