@@ -288,7 +288,7 @@ class TrustworthinessEvaluator:
             result = await llm.generate(
                 provider=active_provider.provider,
                 model=active_model,
-                api_key=active_provider.api_key,
+                api_key=active_provider.decrypted_api_key,
                 api_base=active_provider.api_base_url,
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,

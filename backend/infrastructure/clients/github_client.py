@@ -88,6 +88,11 @@ class GitHubClient:
 
         logger.info(f"GitHubClient initialized for {self.owner}/{self.repo}")
 
+    @property
+    def authenticated(self) -> bool:
+        """当前客户端是否携带可用的 GitHub 凭据。"""
+        return bool(self._credential)
+
     def _create_http_client(self) -> httpx.AsyncClient:
         return GitHubAsyncClient(
             audit_source="github_client",

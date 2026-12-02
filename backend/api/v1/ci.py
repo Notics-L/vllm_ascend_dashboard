@@ -2459,11 +2459,16 @@ async def create_job_log_root_cause(
         excerpt = _build_log_root_cause_context(log_text)
 
         config_result = await db.execute(
-            select(LLMProviderConfig).where(LLMProviderConfig.is_active).limit(1)
+            select(LLMProviderConfig).where(
+                LLMProviderConfig.is_active,
+                LLMProviderConfig.enabled,
+                LLMProviderConfig.api_key.isnot(None),
+                LLMProviderConfig.api_key != "",
+            ).limit(1)
         )
         config = config_result.scalar_one_or_none()
         if not config:
-            raise RuntimeError("没有已激活的模型提供商")
+            raise RuntimeError("没有可用的已激活模型提供商（需启用并配置 API Key）")
 
         step_stage = _failure_stage(_json_list(job.steps_data))
         llm_result = await LLMClient().generate(

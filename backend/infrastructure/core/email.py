@@ -85,8 +85,14 @@ async def send_email(
         msg = MIMEMultipart("alternative")
         msg.attach(MIMEText(html_content, "html", "utf-8"))
 
+    # 部分 SMTP 服务会接受没有有效发件人的邮件但随后静默丢弃，
+    # 未单独配置 from_email 时回退到登录账号，避免“提示成功但收不到”。
+    resolved_from = (from_email or smtp_username or "").strip()
+    if not resolved_from:
+        return {"success": False, "error": "发件人邮箱未配置"}
+
     msg["Subject"] = subject
-    msg["From"] = from_email
+    msg["From"] = resolved_from
     msg["To"] = ", ".join(recipients)
     if cc_recipients:
         msg["Cc"] = ", ".join(cc_recipients)
