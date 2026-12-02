@@ -1493,6 +1493,10 @@ class ContributorAIReport(Base):
     recommendations = Column(JSON, nullable=True)
     confidence_overall = Column(Float, nullable=True)
     report_content = Column(Text, nullable=True)
+    quality_status = Column(String(20), default="unknown")
+    quality_issues = Column(JSON, nullable=True)
+    report_source = Column(String(20), nullable=True)
+    attempts = Column(Integer, default=1)
     # 结构化 5 维 + Top N + risk_level 的聚合 JSON，避免多次加列 migration
     # 形如 {"team_health": {...}, "core_contributors": {...}, "new_contributors": {...},
     #       "improvement_areas": {...}, "top_contributors": [...], "risk_level": "..."}

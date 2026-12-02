@@ -90,6 +90,7 @@ from database.migrations.image_build_plans_files_changed import run as migrate_i
 from database.migrations.test_board_data import run as migrate_test_board_data
 from database.migrations.contributor_scoring_version import run as migrate_contributor_scoring_version
 from database.migrations.contributor_ai_report import run as migrate_contributor_ai_report
+from database.migrations.contributor_ai_report_quality import run as migrate_contributor_ai_report_quality
 from database.migrations.contributor_board_refactor import run as migrate_contributor_board_refactor
 from database.migrations.release_analysis_task_columns import run as migrate_release_analysis_task_columns
 from database.migrations.release_build_groups_columns import run as migrate_release_build_groups_columns
@@ -159,6 +160,7 @@ async def migrate() -> None:
     build_plan_files_changed_result = await migrate_image_build_plans_files_changed()
     scoring_version_result = await migrate_contributor_scoring_version()
     ai_report_result = await migrate_contributor_ai_report()
+    await migrate_contributor_ai_report_quality()
     contributor_refactor_result = await migrate_contributor_board_refactor()
     release_task_result = await migrate_release_analysis_task_columns()
     release_groups_result = await migrate_release_build_groups_columns()

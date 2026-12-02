@@ -110,6 +110,10 @@ class AIReportResponse(BaseModel):
     confidence_overall: float | None = None
     repo_name: str | None = None
     created_at: datetime | None = None
+    quality_status: str | None = None
+    quality_issues: list[str] | None = None
+    report_source: str | None = None
+    attempts: int | None = None
 
 
 class AIReportDetailResponse(BaseModel):
@@ -146,6 +150,10 @@ class AIReportDetailResponse(BaseModel):
     individual_evaluations: list[dict] | None = None
     confidence_overall: float | None = None
     report_content: str | None = None
+    quality_status: str | None = None
+    quality_issues: list[str] | None = None
+    report_source: str | None = None
+    attempts: int | None = None
     report_file_url: str | None = None
     schedule_cron: str | None = None
     enabled: bool = True
