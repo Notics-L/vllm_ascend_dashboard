@@ -166,7 +166,9 @@ class DailyCollectionClient:
         newer_names: set[str] = set()
         for number in range(attempt, 0, -1):
             batch = await self.jobs(run_id, number)
-            jobs.extend(job for job in batch if job["name"] not in newer_names)
+            jobs.extend(
+                {**job, "run_attempt": number} for job in batch if job["name"] not in newer_names
+            )
             newer_names.update(job["name"] for job in batch)
         return jobs
 
