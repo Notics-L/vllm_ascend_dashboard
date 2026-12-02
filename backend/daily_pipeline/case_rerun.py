@@ -1,4 +1,4 @@
-"""Rerun an environment-classified Daily test job in its original workflow."""
+"""Rerun a test job classified as an environment failure in its original workflow."""
 import logging
 
 from sqlalchemy import select, update
@@ -27,7 +27,6 @@ def can_rerun_case(failure: Failure, node: Node, run: Run) -> bool:
         and failure.processing_status in (*ACTIVE, "resolved")
         and failure.replaced_by_id is None
         and node.node_type == "test_job"
-        and node.case_type == "Daily"
         and node.result == "failure"
         and node.is_current
         and bool(node.source_id and node.source_run_id and run.repository)
@@ -56,7 +55,7 @@ async def rerun_daily_case(db: AsyncSession, failure_id: int):
             raise LookupError("失败记录不存在")
         failure, node, run = row
         if not can_rerun_case(failure, node, run):
-            raise ValueError("只能重跑已分类为环境问题的当前 Daily 失败用例")
+            raise ValueError("只能重跑已分类为环境问题的当前失败用例")
         repository, source_run_id, job_id = run.repository, node.source_run_id, node.source_id
         pending = dict(run.pending_reruns or {})
         if str(source_run_id) in pending:
