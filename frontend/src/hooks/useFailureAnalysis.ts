@@ -93,6 +93,7 @@ export const useAnalyzeFailedJob = () => {
       queryClient.invalidateQueries({ queryKey: ['job-failure-analysis'] })
       queryClient.invalidateQueries({ queryKey: ['failure-analysis'] })
       queryClient.invalidateQueries({ queryKey: ['failure-analysis-report'] })
+      queryClient.invalidateQueries({ queryKey: ['ci-comprehensive-report'] })
     },
   })
 }
@@ -119,6 +120,7 @@ export const useAnalyzeBatch = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['failure-analysis-list'] })
       queryClient.invalidateQueries({ queryKey: ['job-failure-analysis'] })
+      queryClient.invalidateQueries({ queryKey: ['ci-comprehensive-report'] })
     },
   })
 }
