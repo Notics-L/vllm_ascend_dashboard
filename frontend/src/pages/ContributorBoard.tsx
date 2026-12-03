@@ -143,6 +143,20 @@ import MarkdownRenderer from '../components/MarkdownRenderer'
 
 const { Title, Text, Paragraph } = Typography
 
+const LEGACY_WEIGHT_LABELS: Record<string, string> = {
+  bugfix_weight: '缺陷修复',
+  feature_weight: '功能开发',
+  review_weight: '代码评审',
+  approval_weight: '审批',
+  code_review_weight: '代码检视',
+  merged_pr_weight: 'PR 合并',
+  core_module_weight: '核心模块',
+  revert_rate_weight: '回滚率',
+  files_changed_weight: '文件变更',
+  active_duration_weight: '活跃时长',
+  code_line_weight: '代码行数',
+}
+
 /* ------------------------------------------------------------------ */
 /*                             颜色映射                                 */
 /* ------------------------------------------------------------------ */
@@ -1943,9 +1957,9 @@ function ContributorBoardSettingsPage() {
       <Tabs activeKey={activeSubTab} onChange={setActiveSubTab}>
         {/* Tab 1: 当前权重 */}
         <Tabs.TabPane tab="当前权重" key="current">
-          <Row gutter={[20, 16]}>
+          <Row gutter={[20, 16]} align="stretch">
             <Col xs={24} md={12}>
-              <Card title="生效版本信息" size="small">
+              <Card title="生效版本信息" size="small" style={{ height: '100%' }}>
                 {activeVersion ? (
                   <Descriptions column={1} size="small" bordered>
                     <Descriptions.Item label="版本">{activeVersion.version}</Descriptions.Item>
@@ -1956,12 +1970,13 @@ function ContributorBoardSettingsPage() {
                     </Descriptions.Item>
                     <Descriptions.Item label="置信度">
                       {activeVersion.confidence_score ? (
-                        <Progress percent={Math.round(activeVersion.confidence_score * 100)} size="small" />
-                      ) : <Text type="secondary">N/A</Text>}
+                        <Progress percent={Math.round(activeVersion.confidence_score * 100)} size="small"
+                          strokeColor="#9d7bea" trailColor="#f0f0f0" />
+                      ) : <Text type="secondary">暂无</Text>}
                     </Descriptions.Item>
-                    <Descriptions.Item label="操作人">{activeVersion.activated_by || 'N/A'}</Descriptions.Item>
+                    <Descriptions.Item label="操作人">{activeVersion.activated_by || '暂无'}</Descriptions.Item>
                     <Descriptions.Item label="生效时间">{formatTimezone(activeVersion.activated_at)}</Descriptions.Item>
-                    <Descriptions.Item label="说明">{activeVersion.description || '-'}</Descriptions.Item>
+                    <Descriptions.Item label="说明">{activeVersion.description || '暂无'}</Descriptions.Item>
                   </Descriptions>
                 ) : (
                   <Empty description="暂无生效版本" />
@@ -1969,19 +1984,24 @@ function ContributorBoardSettingsPage() {
               </Card>
              </Col>
               <Col xs={24} md={12}>
-               <Card title="权重配置" size="small">
+               <Card title="权重配置" size="small" style={{ height: '100%' }}
+                 styles={{ body: { height: 'calc(100% - 39px)', overflowY: 'auto' } }}>
                  {activeVersion ? (() => {
                     const entries = Object.entries(activeVersion.weights)
-                    const maxVal = Math.max(...entries.map(([, v]) => Math.abs(v as number)))
+                      .map(([k, v]) => [k, v as number] as [string, number])
+                      .sort((a, b) => b[1] - a[1])
+                    const maxVal = Math.max(...entries.map(([, v]) => Math.abs(v)), 0)
                     return (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                         {entries.map(([key, value]) => (
-                          <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <Text style={{ width: 72, flexShrink: 0, fontSize: 12 }}>{WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || key}</Text>
-                            <div style={{ flex: 1, background: '#f0f0f0', borderRadius: 4, height: 16, overflow: 'hidden' }}>
-                              <div style={{ width: `${maxVal > 0 ? (Math.abs(value as number) / maxVal) * 100 : 0}%`, background: `linear-gradient(90deg, #722ed1, #b745d3)`, height: '100%', borderRadius: 4, minWidth: 2 }} />
+                          <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <Text style={{ width: 84, flexShrink: 0, fontSize: 13, color: '#595959' }}>
+                              {WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}
+                            </Text>
+                            <div style={{ flex: 1, background: '#f5f5f5', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+                              <div style={{ width: `${maxVal > 0 ? (Math.abs(value) / maxVal) * 100 : 0}%`, background: '#b39ddb', height: '100%', borderRadius: 4 }} />
                             </div>
-                            <Text strong style={{ width: 56, textAlign: 'right', flexShrink: 0, fontSize: 12 }}>
+                            <Text style={{ width: 56, textAlign: 'right', flexShrink: 0, fontSize: 13, fontWeight: 500, color: '#262626' }}>
                               {typeof value === 'number' ? `${(value * 100).toFixed(1)}%` : value}
                             </Text>
                           </div>

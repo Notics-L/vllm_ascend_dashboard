@@ -615,7 +615,7 @@ export const WEIGHT_DIMENSIONS: WeightDimensionConfig[] = [
   { key: 'doc_files', label: '文档文件', min: 0, max: 50, step: 1 },
   { key: 'pr_merged_rate', label: 'PR 合并率', min: 0, max: 50, step: 1 },
   { key: 'pr_total', label: 'PR 总量', min: 0, max: 50, step: 1 },
-  { key: 'active_days_90', label: '活跃天数(90d)', min: 0, max: 50, step: 1 },
+  { key: 'active_days_90', label: '活跃天数（近90天）', min: 0, max: 50, step: 1 },
   { key: 'span_days', label: '贡献持续期', min: 0, max: 50, step: 1 },
 ]
 
