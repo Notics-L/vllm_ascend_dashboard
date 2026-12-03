@@ -72,7 +72,11 @@ class ScoreUpdateAuditResponse(BaseModel):
     version_id: int | None = None
     snapshot_id: int | None = None
     repo_name: str | None = None
+    summary: str | None = None
+    weight_diff: dict | None = None
+    max_weight_shift: float | None = None
     created_at: datetime | None = None
+    created_by: str | None = None
 
 
 class CalculateAutoWeightsResponse(BaseModel):

@@ -2178,17 +2178,21 @@ function ContributorBoardSettingsPage() {
 
         {/* Tab 2: 版本历史 */}
         <Tabs.TabPane tab="版本历史" key="versions">
-          <div style={{ marginBottom: 12 }}>
-            <Select value={selectedForCompare} placeholder="选择基准版本" allowClear style={{ width: 180, marginRight: 8 }}
-              onChange={v => setSelectedForCompare(v)}>
-              {versions.map(v => <Select.Option key={v.id} value={v.id}>{v.version} ({v.method})</Select.Option>)}
-            </Select>
-            <Select value={comparingVersion} placeholder="选择对比版本" allowClear style={{ width: 180, marginRight: 8 }}
-              onChange={v => setComparingVersion(v)}>
-              {versions.map(v => <Select.Option key={v.id} value={v.id}>{v.version} ({v.method})</Select.Option>)}
-            </Select>
-            <Button onClick={handleCompare}>对比</Button>
-          </div>
+          <Card size="small" style={{ marginBottom: 16 }} styles={{ body: { padding: '12px 16px' } }}>
+            <Space wrap>
+              <Text type="secondary">基准版本</Text>
+              <Select value={selectedForCompare} placeholder="请选择基准版本" allowClear style={{ width: 200 }}
+                onChange={v => setSelectedForCompare(v)}>
+                {versions.map(v => <Select.Option key={v.id} value={v.id}>{v.version}（{METHOD_CONFIG[v.method]?.label || v.method}）</Select.Option>)}
+              </Select>
+              <Text type="secondary" style={{ marginLeft: 8 }}>对比版本</Text>
+              <Select value={comparingVersion} placeholder="请选择对比版本" allowClear style={{ width: 200 }}
+                onChange={v => setComparingVersion(v)}>
+                {versions.map(v => <Select.Option key={v.id} value={v.id}>{v.version}（{METHOD_CONFIG[v.method]?.label || v.method}）</Select.Option>)}
+              </Select>
+              <Button type="primary" onClick={handleCompare}>开始对比</Button>
+            </Space>
+          </Card>
 
           {compareResult && (
             <Card title={`对比: ${compareResult.version_a.version} vs ${compareResult.version_b.version}`} size="small" style={{ marginBottom: 16 }}
@@ -2213,107 +2217,149 @@ function ContributorBoardSettingsPage() {
             </Card>
           )}
 
-          <Timeline
-            items={versions.map(v => ({
-              color: v.status === 'active' ? 'green' : 'gray',
-              children: (
-                <div>
-                  <Space>
-                    <Text strong>{v.version}</Text>
-                    <Tag color={v.status === 'active' ? 'green' : v.status === 'draft' ? 'orange' : 'default'}>{v.status}</Tag>
-                     <Tag color={METHOD_CONFIG[v.method]?.color || 'default'}>
-                       {METHOD_CONFIG[v.method]?.emoji || ''} {METHOD_CONFIG[v.method]?.label || v.method}
-                    </Tag>
-                    {v.confidence_score != null && <Text type="secondary">置信度: {v.confidence_score.toFixed(2)}</Text>}
-                  </Space>
-                  <div style={{ marginTop: 4, marginBottom: 4 }}>
-                    <Text type="secondary">{v.created_by}</Text>
-                    <Text type="secondary" style={{ marginLeft: 8 }}>{formatTimezone(v.created_at)}</Text>
-                    {v.description && <Text style={{ marginLeft: 8 }}>{v.description}</Text>}
-                  </div>
-                  <Space size="small" style={{ marginBottom: 8 }}>
-                    {v.status !== 'active' && (
-                      <Button size="small" onClick={() => handleRollback(v.id)} loading={applying === v.id}>
-                        {v.status === 'draft' ? '应用' : '回滚'}
-                      </Button>
-                    )}
-                     <Button size="small" type="link" onClick={() => handleExportByVersion(v.id, 'pdf')}>导出 PDF</Button>
-                    <Button size="small" type="link" onClick={() => generateScoreSnapshot(v.id).then(r => { if (r) { message.success('快照生成成功'); loadAll(); } })}>生成快照</Button>
-                  </Space>
-                  {v.ai_response ? (() => {
-                    const isMarkdown = /\n|^- |###|\*\*/.test(v.ai_response)
-                    const preview = v.ai_response.slice(0, 80)
-                    const hasMore = v.ai_response.length > 80
-                    return (
-                      <div style={{ marginTop: 8, padding: '8px 12px', background: '#f5f5f5', borderRadius: 4, fontSize: 12 }}>
-                        <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-                          <Text strong style={{ fontSize: 12 }}>AI 分析</Text>
-                          <Button
-                            type="link"
-                            size="small"
-                            style={{ padding: 0, fontSize: 12 }}
-                            onClick={() => {
-                              Modal.info({
-                                title: `AI 分析 — ${v.version}`,
-                                width: 720,
-                                content: (
-                                  <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
-                                    {isMarkdown ? (
-                                      <MarkdownRenderer content={v.ai_response!} />
-                                    ) : (
-                                      <Paragraph style={{ whiteSpace: 'pre-wrap', fontSize: 13, marginBottom: 0 }}>{v.ai_response}</Paragraph>
-                                    )}
-                                  </div>
-                                ),
-                                footer: null,
-                                closable: true,
-                              })
-                            }}
-                          >
-                            查看详情 →
+          {versions.length === 0 ? (
+            <Empty description="暂无版本记录" />
+          ) : (
+            <>
+            <style>{`
+              .cb-version-actions .ant-btn { transition: all .18s ease; }
+              .cb-version-actions .cb-apply-btn:hover {
+                color: #4f3bdb !important;
+                background: #e9e3ff !important;
+                border-color: #b7a6f7 !important;
+                transform: translateY(-1px);
+                box-shadow: 0 4px 10px rgba(91, 70, 245, .16);
+              }
+              .cb-version-actions .cb-apply-btn:active {
+                transform: translateY(0) scale(.98);
+                box-shadow: none;
+              }
+              .cb-version-actions .ant-btn-link {
+                border-radius: 6px !important;
+                padding-inline: 6px;
+                background: transparent;
+              }
+              .cb-version-actions .ant-btn-link:hover,
+              .cb-version-actions .ant-btn-link:focus {
+                color: #5b46f5 !important;
+                background: rgba(91, 70, 245, .08) !important;
+                border-color: transparent !important;
+              }
+              .cb-version-actions .ant-btn-link:active { transform: scale(.96); }
+            `}</style>
+            <Timeline
+              style={{ maxWidth: '100%', paddingTop: 4 }}
+              items={versions.map(v => ({
+                color: v.status === 'active' ? 'green' : 'gray',
+                children: (
+                  <Card size="small" style={{ width: '100%' }} styles={{ body: { padding: '14px 18px' } }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+                      <Space wrap size={8}>
+                        <Text strong style={{ fontSize: 15 }}>{v.version}</Text>
+                        <Tag color={v.status === 'active' ? 'green' : v.status === 'draft' ? 'orange' : 'default'}>
+                          {v.status === 'active' ? '生效中' : v.status === 'draft' ? '草稿' : '已归档'}
+                        </Tag>
+                        <Tag color={METHOD_CONFIG[v.method]?.color || 'default'}>
+                          {METHOD_CONFIG[v.method]?.emoji || ''} {METHOD_CONFIG[v.method]?.label || v.method}
+                        </Tag>
+                        {v.confidence_score != null && <Text type="secondary">置信度 {v.confidence_score.toFixed(2)}</Text>}
+                      </Space>
+                      <Space size="small" className="cb-version-actions">
+                        {v.status !== 'active' && (
+                          <Button size="small" className="cb-apply-btn" onClick={() => handleRollback(v.id)} loading={applying === v.id}
+                            style={{ color: '#5b46f5', background: '#f4f1ff', borderColor: '#d9cffb', fontWeight: 500 }}>
+                            {v.status === 'draft' ? '应用' : '回滚'}
                           </Button>
-                        </Space>
-                        <div style={{ marginTop: 4, color: '#555', lineHeight: 1.6 }}>
-                          {preview}{hasMore ? '…' : ''}
+                        )}
+                        <Button size="small" type="link" onClick={() => handleExportByVersion(v.id, 'pdf')}>导出 PDF</Button>
+                        <Button size="small" type="link" onClick={() => generateScoreSnapshot(v.id).then(r => { if (r) { message.success('快照生成成功'); loadAll(); } })}>生成快照</Button>
+                      </Space>
+                    </div>
+                    <div style={{ marginTop: 8, color: '#8c8c8c', fontSize: 13 }}>
+                      创建人：{v.created_by || '系统'}
+                      <span style={{ margin: '0 8px' }}>·</span>
+                      创建时间：{formatTimezone(v.created_at) || '暂无'}
+                      {v.description && (
+                        <>
+                          <span style={{ margin: '0 8px' }}>·</span>
+                          说明：{v.description}
+                        </>
+                      )}
+                    </div>
+                    {v.ai_response ? (() => {
+                      const isMarkdown = /\n|^- |###|\*\*/.test(v.ai_response)
+                      const preview = v.ai_response.slice(0, 80)
+                      const hasMore = v.ai_response.length > 80
+                      return (
+                        <div style={{ marginTop: 10, padding: '10px 14px', background: '#faf9fe', border: '1px solid #f0ecfb', borderRadius: 6, fontSize: 12 }}>
+                          <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                            <Text strong style={{ fontSize: 12 }}>AI 分析</Text>
+                            <Button
+                              type="link"
+                              size="small"
+                              style={{ padding: 0, fontSize: 12 }}
+                              onClick={() => {
+                                Modal.info({
+                                  title: `AI 分析 — ${v.version}`,
+                                  width: 720,
+                                  content: (
+                                    <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
+                                      {isMarkdown ? (
+                                        <MarkdownRenderer content={v.ai_response!} />
+                                      ) : (
+                                        <Paragraph style={{ whiteSpace: 'pre-wrap', fontSize: 13, marginBottom: 0 }}>{v.ai_response}</Paragraph>
+                                      )}
+                                    </div>
+                                  ),
+                                  footer: null,
+                                  closable: true,
+                                })
+                              }}
+                            >
+                              查看详情 →
+                            </Button>
+                          </Space>
+                          <div style={{ marginTop: 4, color: '#595959', lineHeight: 1.6 }}>
+                            {preview}{hasMore ? '…' : ''}
+                          </div>
                         </div>
-                      </div>
-                    )
-                  })() : null}
-                </div>
-              ),
-            }))}
-          />
+                      )
+                    })() : null}
+                  </Card>
+                ),
+              }))}
+            />
+            </>
+          )}
         </Tabs.TabPane>
 
         {/* Tab 3: 分数快照 */}
         <Tabs.TabPane tab="分数快照" key="snapshots">
-          <div style={{ marginBottom: 12 }}>
-            <Space>
-              <Button size="small" onClick={() => activeVersion && handleExportByVersion(activeVersion.id, 'pdf')} loading={exporting}>
-                导出 PDF (当前版本)
-              </Button>
-            </Space>
-          </div>
-          <Table
-            dataSource={snapshots}
-            rowKey="id"
-            size="small"
-            pagination={{ pageSize: 10, showSizeChanger: true }}
-            columns={[
-              { title: 'ID', dataIndex: 'id', width: 60 },
-              { title: '日期', width: 180, render: (r: ScoreSnapshot) => formatTimezone(r.created_at) || (r.snapshot_date || '-') },
-              { title: '贡献者数', dataIndex: 'contributor_count', width: 100 },
-              { title: '均值', render: (r: ScoreSnapshot) => r.statistics?.score_mean?.toFixed?.(1) || '-', width: 80 },
-              { title: '操作人', dataIndex: 'created_by', width: 100 },
-              {
-                title: '操作',
-                width: 80,
-                render: (r: ScoreSnapshot) => (
-                  <Button size="small" onClick={() => setSelectedSnapshot(r)}>查看</Button>
-                ),
-              },
-            ]}
-          />
+          <Card size="small" title="快照记录"
+            extra={<Button size="small" onClick={() => activeVersion && handleExportByVersion(activeVersion.id, 'pdf')} loading={exporting}>导出 PDF（当前版本）</Button>}
+            styles={{ body: { paddingTop: 8 } }}>
+            <Table
+              dataSource={snapshots}
+              rowKey="id"
+              size="middle"
+              locale={{ emptyText: <Empty description="暂无快照记录" /> }}
+              pagination={{ pageSize: 10, showSizeChanger: true, showTotal: t => `共 ${t} 条` }}
+              columns={[
+                { title: '快照时间', width: 190, render: (r: ScoreSnapshot) => formatTimezone(r.created_at) || r.snapshot_date || '暂无' },
+                { title: '所属版本', width: 120, render: (r: ScoreSnapshot) => versions.find(v => v.id === r.version_id)?.version || '暂无' },
+                { title: '贡献者数', dataIndex: 'contributor_count', width: 110, render: (v: number) => <Text strong>{v ?? 0}</Text> },
+                { title: '分数均值', width: 110, render: (r: ScoreSnapshot) => r.statistics?.score_mean != null ? <Text strong>{r.statistics.score_mean.toFixed(1)}</Text> : <Text type="secondary">暂无</Text> },
+                { title: '操作人', dataIndex: 'created_by', width: 120, render: (v: string | null) => v || <Text type="secondary">系统</Text> },
+                {
+                  title: '操作',
+                  width: 90,
+                  render: (r: ScoreSnapshot) => (
+                    <Button size="small" type="link" onClick={() => setSelectedSnapshot(r)}>查看详情</Button>
+                  ),
+                },
+              ]}
+            />
+          </Card>
           {selectedSnapshot && (
             <Card title={`快照 ${selectedSnapshot.snapshot_date}`} size="small" style={{ marginTop: 16 }}
               extra={<Button size="small" onClick={() => setSelectedSnapshot(null)}>关闭</Button>}>
@@ -2351,36 +2397,74 @@ function ContributorBoardSettingsPage() {
 
         {/* Tab 4: 审计日志 */}
         <Tabs.TabPane tab="审计日志" key="audit">
-          <Table
-            dataSource={audits}
-            rowKey="id"
-            size="small"
-            pagination={{ pageSize: 10, showSizeChanger: true }}
-            columns={[
-              { title: 'ID', dataIndex: 'id', width: 60 },
-              { title: '操作', dataIndex: 'action', width: 180, render: (a: string) => {
-                  const map: Record<string, {color: string, label: string}> = {
-                    'create_version': {color: 'blue', label: '创建版本'},
-                    'apply_version': {color: 'green', label: '应用版本'},
-                    'rollback_version': {color: 'orange', label: '回滚版本'},
-                    'generate_snapshot': {color: 'purple', label: '生成快照'},
-                  }
-                  const info = map[a] || {color: 'default', label: a}
-                  return <Tag color={info.color}>{info.label}</Tag>
-                }},
-              { title: '操作人', dataIndex: 'created_by', width: 100 },
-              { title: '详情', dataIndex: 'summary', ellipsis: true },
-              {
-                title: '最大变动',
-                dataIndex: 'max_weight_shift',
-                width: 100,
-                render: (v: number | null) => v != null
-                  ? <Tag color={v > 30 ? 'red' : v > 15 ? 'orange' : 'green'}>{v.toFixed(1)}%</Tag>
-                  : '-',
-              },
-              { title: '时间', dataIndex: 'created_at', render: (v: string) => formatTimezone(v), width: 180 },
-            ]}
-          />
+          <Card size="small" title="操作审计" styles={{ body: { paddingTop: 8 } }}>
+            <Table
+              dataSource={audits}
+              rowKey="id"
+              size="middle"
+              locale={{ emptyText: <Empty description="暂无审计记录" /> }}
+              pagination={{ pageSize: 10, showSizeChanger: true, showTotal: t => `共 ${t} 条` }}
+              expandable={{
+                rowExpandable: (r: ScoreUpdateAudit) => !!(r.weight_diff && Object.keys(r.weight_diff).length),
+                expandedRowRender: (r: ScoreUpdateAudit) => {
+                  const entries = Object.entries(r.weight_diff || {})
+                  return (
+                    <div style={{ background: '#fafafa', border: '1px solid #f0f0f0', borderRadius: 8, padding: '14px 16px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                        <Text strong style={{ fontSize: 13 }}>权重变动明细</Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>共 {entries.length} 个维度</Text>
+                      </div>
+                      <Row gutter={[12, 10]}>
+                        {entries.map(([key, d]: [string, any]) => {
+                          const change = Number(d.change) * 100
+                          const up = change > 0.001
+                          const down = change < -0.001
+                          return (
+                            <Col xs={24} sm={12} key={key}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: '#fff', border: '1px solid #f0f0f0', borderRadius: 6, padding: '8px 12px' }}>
+                                <Text style={{ color: '#595959', fontSize: 13 }}>{WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}</Text>
+                                <Space size={8}>
+                                  <Text type="secondary" style={{ fontSize: 12 }}>{Number(d.from).toFixed(1)}%</Text>
+                                  <span style={{ color: '#bfbfbf' }}>→</span>
+                                  <Text style={{ fontSize: 12 }}>{Number(d.to).toFixed(1)}%</Text>
+                                  <Tag color={up ? 'red' : down ? 'green' : 'default'} style={{ marginInlineEnd: 0, minWidth: 58, textAlign: 'center' }}>
+                                    {up ? '+' : ''}{change.toFixed(1)}%
+                                  </Tag>
+                                </Space>
+                              </div>
+                            </Col>
+                          )
+                        })}
+                      </Row>
+                    </div>
+                  )
+                },
+              }}
+              columns={[
+                { title: '操作', dataIndex: 'action', width: 130, render: (a: string) => {
+                    const map: Record<string, {color: string, label: string}> = {
+                      'create_version': {color: 'blue', label: '创建版本'},
+                      'apply_version': {color: 'green', label: '应用版本'},
+                      'rollback_version': {color: 'orange', label: '回滚版本'},
+                      'generate_snapshot': {color: 'purple', label: '生成快照'},
+                    }
+                    const info = map[a] || {color: 'default', label: a}
+                    return <Tag color={info.color}>{info.label}</Tag>
+                  }},
+                { title: '操作人', dataIndex: 'created_by', width: 120, render: (v: string | null) => v || <Text type="secondary">系统</Text> },
+                { title: '详情', dataIndex: 'summary', ellipsis: true, render: (v: string | null, r: ScoreUpdateAudit) => v || <Text type="secondary">版本 {versions.find(x => x.id === r.version_id)?.version || r.version_id || '暂无'} 的操作记录</Text> },
+                {
+                  title: '最大变动',
+                  dataIndex: 'max_weight_shift',
+                  width: 110,
+                  render: (v: number | null) => v != null
+                    ? <Tag color={v > 30 ? 'red' : v > 15 ? 'orange' : 'green'}>{v.toFixed(1)}%</Tag>
+                    : <Text type="secondary">暂无</Text>,
+                },
+                { title: '时间', dataIndex: 'created_at', render: (v: string) => formatTimezone(v) || '暂无', width: 180 },
+              ]}
+            />
+          </Card>
         </Tabs.TabPane>
 
         {/* Tab 5: AI 综合报告 */}
