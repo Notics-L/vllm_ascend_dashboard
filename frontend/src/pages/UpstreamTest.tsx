@@ -275,7 +275,15 @@ export default function UpstreamTest() {
       </Card>
 
       {/* 总览：最新分析版本的规模与两个核心比率 */}
-      <Card title="总览" size="small">
+      <Card
+        title="总览"
+        size="small"
+        extra={
+          <Button type="link" size="small" onClick={() => navigate('/upstream-test/landscape')}>
+            上游用例全景 <ArrowRightOutlined />
+          </Button>
+        }
+      >
         <OverviewStats
           versionName={version?.name || null}
           ciTotal={weekly?.summary?.total || 0}

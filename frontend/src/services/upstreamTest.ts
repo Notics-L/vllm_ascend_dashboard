@@ -147,6 +147,39 @@ export interface IssueQuery {
   page_size?: number
 }
 
+export interface UpstreamLandscapeArea {
+  area: string
+  label: string
+  files: number
+  bytes: number
+  avg_bytes: number
+}
+
+export interface UpstreamSubArea {
+  name: string
+  files: number
+  bytes: number
+  avg_bytes: number
+}
+
+export interface UpstreamLandscape {
+  available: boolean
+  cached?: boolean
+  message?: string
+  reason?: string
+  version?: string | null
+  commit_sha?: string | null
+  tree_sha?: string | null
+  source_repo?: string
+  generated_at?: string
+  truncated?: boolean
+  schema?: number
+  totals?: { files: number; bytes: number; avg_bytes: number; areas: number }
+  areas?: UpstreamLandscapeArea[]
+  // 重点目录（v1 / models）按二级子目录的拆解
+  sub_areas?: Record<string, UpstreamSubArea[]>
+}
+
 export async function getUpstreamOverview(): Promise<UpstreamOverview> {
   const { data } = await api.get<UpstreamOverview>('/upstream-test/overview')
   return data
@@ -164,6 +197,72 @@ export async function listUpstreamIssues(params: IssueQuery): Promise<Paged<Issu
 
 export async function syncUpstreamTest(): Promise<Record<string, unknown>> {
   const { data } = await api.post<Record<string, unknown>>('/upstream-test/sync')
+  return data
+}
+
+export async function getUpstreamLandscape(): Promise<UpstreamLandscape> {
+  const { data } = await api.get<UpstreamLandscape>('/upstream-test/landscape')
+  return data
+}
+
+export interface FeatureReviewStatus {
+  status: string | null
+  category: string | null
+  analysis: string | null
+  snippet: string | null
+}
+
+export interface FeatureReviewIssue {
+  number: number | null
+  title: string | null
+  state: string | null
+  url: string | null
+}
+
+export interface FeatureReviewCase {
+  path: string
+  involvement: string
+  weekly: FeatureReviewStatus | null
+  version: FeatureReviewStatus | null
+  issues: FeatureReviewIssue[]
+}
+
+export interface FeatureReviewProblem {
+  title: string
+  detail: string
+  severity: string
+}
+
+export interface FeatureReview {
+  available: boolean
+  reason?: string
+  feature?: string
+  version?: string | null
+  commit_sha?: string | null
+  provider?: string
+  model?: string
+  generated_at?: string
+  interpretation?: string
+  confidence?: string
+  summary?: string
+  conclusion?: string
+  matched_total?: number
+  // 模型识别出的相关用例总数（可能超过展示上限）
+  reported_total?: number
+  truncated?: boolean
+  cases?: FeatureReviewCase[]
+  problems?: FeatureReviewProblem[]
+  gaps?: string[]
+  report_error?: string
+}
+
+export async function getHotFeatures(): Promise<{ features: string[] }> {
+  const { data } = await api.get<{ features: string[] }>('/upstream-test/feature-review/hot')
+  return data
+}
+
+export async function reviewFeature(feature: string): Promise<FeatureReview> {
+  const { data } = await api.post<FeatureReview>('/upstream-test/feature-review', { feature })
   return data
 }
 

@@ -325,6 +325,27 @@ class UpstreamTestCollector:
         sha = payload.get("sha")
         return str(sha) if sha else None
 
+    async def fetch_test_tree(
+        self,
+        *,
+        commit_sha: str,
+        owner: str = UPSTREAM_TEST_OWNER,
+        repo: str = UPSTREAM_TEST_REPO,
+    ) -> dict[str, Any]:
+        """读取某个 commit 的完整文件树（含 blob 大小），用于全量用例全景。
+
+        与 ``count_upstream_tests`` 读的是同一个接口，但这里把整棵树交给调用方
+        聚合；因为结果按版本缓存，正常每个版本只会调用一次。
+        """
+        async with self._client(global_github_credential()) as client:
+            response = await client.get(
+                f"/repos/{owner}/{repo}/git/trees/{commit_sha}",
+                params={"recursive": "1"},
+            )
+            response.raise_for_status()
+            payload = response.json() or {}
+            return payload
+
     async def count_upstream_tests(
         self,
         client: httpx.AsyncClient,

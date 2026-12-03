@@ -124,6 +124,21 @@ async def run() -> dict[str, int]:
             created["upstream_test_issues"] = 1
             logger.info("Created upstream_test_issues")
 
+        if not await _table_exists(db, "upstream_test_landscape_cache"):
+            await db.execute(text("""
+                CREATE TABLE upstream_test_landscape_cache (
+                    id INT NOT NULL PRIMARY KEY,
+                    version VARCHAR(64) NOT NULL,
+                    commit_sha VARCHAR(64) DEFAULT NULL,
+                    payload JSON DEFAULT NULL,
+                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    KEY ix_upstream_landscape_version (version)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                  COMMENT='上游全量用例全景缓存（按版本只保留一份）'
+            """))
+            created["upstream_test_landscape_cache"] = 1
+            logger.info("Created upstream_test_landscape_cache")
+
         if await _table_exists(db, "upstream_test_snapshots"):
             for column, ddl in (
                 ("warnings", "JSON DEFAULT NULL"),

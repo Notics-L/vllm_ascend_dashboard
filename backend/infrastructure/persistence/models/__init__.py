@@ -106,6 +106,7 @@ from infrastructure.persistence.models.release_management import (
 from infrastructure.persistence.models.upstream_test import (
     UpstreamTestCaseResult,
     UpstreamTestIssue,
+    UpstreamTestLandscapeCache,
     UpstreamTestSnapshot,
 )
 from infrastructure.persistence.models.workflow_actions import (
