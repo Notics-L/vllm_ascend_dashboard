@@ -10,6 +10,10 @@ from . import AnalysisError, AnalysisRequest, DailyFailureAgent, HarnessOptions
 from .agent import DEFAULT_MODEL, DEFAULT_PROVIDER
 
 
+def print_trace(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("failure_url", help="GitHub Actions failed Run or Job URL")
@@ -46,6 +50,8 @@ def main() -> int:
             provider=args.provider,
             model=args.model,
             patches=tuple(args.harness_patch),
+            tool_trace=print_trace,
+            stage_trace=print_trace,
         )
         result = DailyFailureAgent(options).analyze(request)
     except (AnalysisError, OSError, ValueError) as exc:

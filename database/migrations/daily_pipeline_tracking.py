@@ -1,6 +1,7 @@
 """Create tracking tables without changing existing users or collection data."""
 from sqlalchemy import inspect, text
 
+from database.migrations.daily_pipeline_analysis import run as migrate_analysis
 from database.migrations.daily_pipeline_version_flow import run as migrate_version_flow
 from infrastructure.db.base import engine
 from infrastructure.persistence.models import (
@@ -38,3 +39,4 @@ async def run():
         if any(column["name"] == "deadline_at" for column in columns):
             await conn.execute(text("ALTER TABLE daily_pipeline_failures DROP COLUMN deadline_at"))
     await migrate_version_flow()
+    await migrate_analysis()

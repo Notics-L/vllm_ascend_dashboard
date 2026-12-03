@@ -21,7 +21,7 @@ function DailyPipelineProcessingProgress() {
     <Spin spinning={isFetching} wrapperClassName="daily-processing-loading">
       {!failureId ? <Alert type="error" showIcon message="失败用例不存在" /> : data ? <>
         <FailureInformation failure={data} />
-        <ProcessingFlow flow={data.processingFlow} allowManual loading={isFetching} />
+        <ProcessingFlow failureId={data.id} flow={data.processingFlow} allowManual loading={isFetching} />
       </> : isError ? <Alert type="error" showIcon message="失败信息加载失败" action={
         <Button size="small" loading={isFetching} onClick={() => void refetch()}>重试</Button>
       } /> : isLoading ? <div className="daily-processing-loading-placeholder" /> : null}
