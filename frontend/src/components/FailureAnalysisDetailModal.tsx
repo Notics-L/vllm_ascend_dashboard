@@ -246,10 +246,10 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
                     <Text type="danger">{currentAnalysis.error_message}</Text>
                   </Space>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    {currentAnalysis.error_phase ? `阶段：${currentAnalysis.error_phase}　` : ''}
+                    {currentAnalysis.error_phase ? `阶段：${currentAnalysis.error_phase}\u3000` : ''}
                     尝试次数：{currentAnalysis.attempts ?? '-'}
                     {currentAnalysis.next_retry_at
-                      ? `　下次重试：${new Date(currentAnalysis.next_retry_at).toLocaleString()}`
+                      ? `\u3000下次重试：${new Date(currentAnalysis.next_retry_at).toLocaleString()}`
                       : ''}
                   </Text>
                   {currentAnalysis.error_detail && (
@@ -373,11 +373,11 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
                 <Space direction="vertical" size={2}>
                   <span>{currentAnalysis.error_message || '请点击重新分析按钮重试'}</span>
                   <span style={{ fontSize: 12 }}>
-                    {currentAnalysis.error_phase ? `失败阶段：${currentAnalysis.error_phase}　` : ''}
+                    {currentAnalysis.error_phase ? `失败阶段：${currentAnalysis.error_phase}\u3000` : ''}
                     尝试次数：{currentAnalysis.attempts ?? '-'}
                     {currentAnalysis.next_retry_at
-                      ? `　计划重试：${new Date(currentAnalysis.next_retry_at).toLocaleString()}`
-                      : '　（不会自动重试或已达上限）'}
+                      ? `\u3000计划重试：${new Date(currentAnalysis.next_retry_at).toLocaleString()}`
+                      : '\u3000（不会自动重试或已达上限）'}
                   </span>
                 </Space>
               }
