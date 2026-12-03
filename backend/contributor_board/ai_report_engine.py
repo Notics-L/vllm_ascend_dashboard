@@ -256,26 +256,73 @@ async def generate_ai_report(
     if not llm_config:
         raise RuntimeError("没有可用的 LLM 配置")
 
+    import asyncio
+
+    from failure_analysis.failure_errors import classify_failure
+    from failure_analysis.retry_policy import (
+        decide_retry,
+        load_policy_from_db,
+        normalize_policy,
+    )
     from infrastructure.clients.llm_client import LLMClient, LLMError
 
-    client = LLMClient()
-    try:
-        result = await client.generate(
-            provider=llm_config.provider,
-            model=llm_config.default_model,
-            api_key=llm_config.decrypted_api_key,
-            api_base=llm_config.api_base_url or None,
-            system_prompt="",
-            user_prompt=prompt,
-            temperature=0.3,
-            max_tokens=4096,
-        )
-    except LLMError as exc:
-        raise RuntimeError(f"LLM 调用失败: {exc}") from exc
+    from .ai_report_quality import (
+        build_fallback_report,
+        clean_raw_text,
+        repair_prompt,
+        validate_contributor_report,
+    )
 
-    report = _parse_response(result.content)
+    policy = await load_policy_from_db(db, "contributor_ai_report_config")
+    max_attempts = max(1, int(normalize_policy(policy).get("max_attempts", 3)))
+    client = LLMClient()
     model_used = llm_config.default_model
-    return report, model_used
+    original_prompt = prompt
+    quality_issues: list[str] = []
+    attempts = 0
+
+    while attempts < max_attempts:
+        attempts += 1
+        try:
+            result = await client.generate(
+                provider=llm_config.provider,
+                model=llm_config.default_model,
+                api_key=llm_config.decrypted_api_key,
+                api_base=llm_config.api_base_url or None,
+                system_prompt="",
+                user_prompt=prompt,
+                temperature=0.3,
+                max_tokens=4096,
+            )
+        except LLMError as exc:
+            classified = classify_failure(exc, "contributor_ai_report")
+            decision = decide_retry(classified.category, attempts, policy)
+            if decision.should_retry and decision.retry_after_seconds is not None:
+                await asyncio.sleep(min(decision.retry_after_seconds, 5))
+                continue
+            raise RuntimeError(
+                f"[{classified.category.value}] {classified.user_message}: {exc}"
+            ) from exc
+
+        raw = clean_raw_text(result.content)
+        report = _parse_response(raw)
+        quality = validate_contributor_report(report, raw)
+        quality_issues = quality.issues
+        if quality.ok:
+            report.update({
+                "quality_status": "degraded" if quality.severity == "degraded" else "ok",
+                "quality_issues": quality.issues,
+                "report_source": "retried_llm" if attempts > 1 else "llm",
+                "attempts": attempts,
+            })
+            return report, model_used
+
+        if attempts < max_attempts:
+            prompt = repair_prompt(original_prompt, quality.issues)
+
+    fallback = build_fallback_report(context, snapshot_data, quality_issues)
+    fallback["attempts"] = attempts
+    return fallback, model_used
 
 
 

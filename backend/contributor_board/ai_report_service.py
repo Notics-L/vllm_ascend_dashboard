@@ -200,6 +200,10 @@ class AIReportService:
                 or report_data.get("executive_summary", ""),
             structured_analysis=structured,
             repo_name=repo_name,
+            quality_status=report_data.get("quality_status", "ok"),
+            quality_issues=report_data.get("quality_issues") or [],
+            report_source=report_data.get("report_source", "llm"),
+            attempts=int(report_data.get("attempts", 1) or 1),
         )
         db.add(report)
         await db.flush()

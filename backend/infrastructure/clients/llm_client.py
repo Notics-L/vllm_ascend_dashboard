@@ -266,8 +266,14 @@ class QwenClient(BaseLLMClient):
                 generation_time=generation_time,
             )
         except Exception as e:
-            logger.error(f"LLM API call failed: {type(e).__name__}")
-            raise LLMError("LLM API 调用失败")
+            logger.error(f"LLM API call failed: {type(e).__name__}: {e}")
+            detail = str(e).lower()
+            if any(token in detail for token in ("forbidden", "permission", "unauthorized", "401", "403")):
+                raise LLMError(
+                    "模型服务拒绝访问，请检查已激活 LLM 的 API Key、API Base URL "
+                    f"以及账号是否有该模型权限（{type(e).__name__}: {e}）"
+                ) from e
+            raise LLMError(f"LLM API 调用失败（{type(e).__name__}: {e}）") from e
 
     async def generate_stream(
         self,

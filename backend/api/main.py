@@ -132,7 +132,10 @@ async def _warmup_claude_code_cli():
 
         async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         async with async_session() as db:
-            stmt = select(LLMProviderConfig).where(LLMProviderConfig.is_active).limit(1)
+            stmt = select(LLMProviderConfig).where(
+                LLMProviderConfig.is_active,
+                LLMProviderConfig.enabled,
+            ).limit(1)
             result = await db.execute(stmt)
             config = result.scalar_one_or_none()
 
@@ -143,7 +146,7 @@ async def _warmup_claude_code_cli():
         cli = ClaudeCodeCLI()
         ok = await cli.ensure_initialized({
             "provider": config.provider,
-            "api_key": config.api_key,
+            "api_key": config.decrypted_api_key,
             "api_base_url": config.api_base_url or "",
             "default_model": config.default_model,
         })

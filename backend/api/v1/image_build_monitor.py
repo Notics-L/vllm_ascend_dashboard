@@ -92,14 +92,14 @@ async def get_github_status(_: CurrentUser) -> dict[str, Any]:
         core = (data.get("resources") or {}).get("core") or {}
         return {
             "ok": True,
-            "mode": "anonymous" if not client.token else "authenticated",
+            "mode": "authenticated" if client.authenticated else "anonymous",
             "remaining": core.get("remaining"),
             "message": "GitHub 可正常访问",
         }
     except Exception as exc:  # noqa: BLE001
         return {
             "ok": False,
-            "mode": "anonymous" if not client.token else "token_invalid",
+            "mode": "token_invalid" if client.authenticated else "anonymous",
             "message": str(exc),
         }
     finally:

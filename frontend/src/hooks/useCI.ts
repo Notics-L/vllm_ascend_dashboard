@@ -315,6 +315,10 @@ export const useComprehensiveReport = (params?: {
     queryFn: () => ciApi.getComprehensiveReport(params),
     enabled,
     staleTime: 60 * 1000,
+    refetchInterval: (query) => {
+      const data = query.state.data as { failures?: Array<{ analysis_status?: string }> } | undefined
+      return data?.failures?.some(f => f.analysis_status === 'analyzing') ? 5000 : false
+    },
   })
 }
 

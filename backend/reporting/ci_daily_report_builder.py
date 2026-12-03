@@ -570,11 +570,6 @@ class CIDailyReportBuilder:
             return {}
         stmt = select(JobFailureAnalysis).where(
             JobFailureAnalysis.job_id.in_(list(job_ids)),
-            JobFailureAnalysis.analysis_status.in_(("completed", "reused")),
-            or_(
-                JobFailureAnalysis.quality_status.is_(None),
-                JobFailureAnalysis.quality_status.in_(("ok", "degraded", "unknown")),
-            ),
         )
         result = await self.db.execute(stmt)
         return {a.job_id: a for a in result.scalars().all() if a.job_id}
@@ -1031,6 +1026,15 @@ class CIDailyReportBuilder:
             )
         error_line = kwargs.get("error_line")
         analysis = kwargs.get("analysis")
+        # Status must reflect in-flight/failed analyses, but only a completed
+        # (or degraded) report may contribute AI conclusions to the report.
+        reportable = (
+            analysis
+            if analysis is not None
+            and (analysis.analysis_status or "") in ("completed", "reused")
+            and (analysis.quality_status or "unknown") in ("ok", "degraded", "unknown")
+            else None
+        )
         ledger = (
             analysis.evidence_ledger
             if analysis is not None and isinstance(analysis.evidence_ledger, dict)
@@ -1099,11 +1103,11 @@ class CIDailyReportBuilder:
             "analysis_phase": analysis.analysis_phase if analysis else None,
             "analysis_share_token": analysis.share_token if analysis else None,
             "root_cause_summary": (
-                f"{analysis.root_cause_summary}（降级报告，结论为候选）"
-                if analysis and analysis.quality_status == "degraded" and analysis.root_cause_summary
-                else (analysis.root_cause_summary if analysis else None)
+                f"{reportable.root_cause_summary}（降级报告，结论为候选）"
+                if reportable and reportable.quality_status == "degraded" and reportable.root_cause_summary
+                else (reportable.root_cause_summary if reportable else None)
             ),
-            "improvement_measures": analysis.improvement_measures_summary if analysis else None,
+            "improvement_measures": reportable.improvement_measures_summary if reportable else None,
             "analysis_quality_status": analysis.quality_status if analysis else None,
             "analysis_report_source": analysis.report_source if analysis else None,
             "related_pr": kwargs.get("related_pr"),

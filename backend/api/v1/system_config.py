@@ -772,6 +772,7 @@ async def get_daily_summary_config(
                 "enabled": llm.enabled,
                 "is_active": llm.is_active,
                 "display_order": llm.display_order,
+                "api_base_url": llm.api_base_url or "",
                 "api_key_configured": bool(llm.api_key),
             })
 

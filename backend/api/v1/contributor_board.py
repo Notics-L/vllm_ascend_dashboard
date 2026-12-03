@@ -955,7 +955,24 @@ async def generate_ai_report(
 ):
     """生成 AI 综合分析报告"""
     svc = _get_ai_report_service()
-    return await svc.generate_report(db, request, created_by=_access.username)
+    try:
+        return await svc.generate_report(db, request, created_by=_access.username)
+    except Exception as exc:  # noqa: BLE001
+        from fastapi import HTTPException
+
+        from failure_analysis.failure_errors import classify_failure
+
+        failure = classify_failure(exc, "contributor_ai_report")
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": failure.user_message,
+                "category": failure.category.value,
+                "recoverable": failure.recoverable,
+                "suggested_action": failure.suggested_action,
+                "detail": failure.detail[:1000],
+            },
+        ) from exc
 
 
 @router.post("/settings/reports/comprehensive-pdf")

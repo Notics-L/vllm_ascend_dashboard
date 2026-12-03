@@ -1787,8 +1787,14 @@ function ContributorBoardSettingsPage() {
       message.success(`AI 综合分析报告生成成功 (报告: ${report.report_name})`)
       await loadAll()
     } catch (e: any) {
-      const msg = e.response?.data?.detail || 'AI 报告生成失败，请检查 LLM 配置'
+      const detail = e.response?.data?.detail
+      const msg = typeof detail === 'string'
+        ? detail
+        : detail?.message || detail?.detail || 'AI 报告生成失败，请检查 LLM 配置'
       message.error(msg)
+      if (detail?.suggested_action) {
+        message.warning(`建议：${detail.suggested_action}`)
+      }
     } finally {
       setAiReporting(false)
     }
@@ -2385,6 +2391,21 @@ function ContributorBoardSettingsPage() {
                 <Button size="small" onClick={() => setSelectedReport(null)} style={{ marginBottom: 12 }}>
                   ← 返回列表
                 </Button>
+
+                {selectedReport.quality_status === 'degraded' && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    style={{ marginBottom: 12 }}
+                    message="报告为降级生成"
+                    description={
+                      `模型输出未通过完整性校验，本报告由统计快照确定性生成，结论仅作参考。` +
+                      (selectedReport.quality_issues?.length
+                        ? ` 质量问题：${selectedReport.quality_issues.join('、')}`
+                        : '')
+                    }
+                  />
+                )}
 
                 <Descriptions bordered column={3} size="small" style={{ marginBottom: 16 }}>
                   <Descriptions.Item label="报告名称">

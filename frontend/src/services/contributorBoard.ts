@@ -1080,6 +1080,10 @@ export interface AIReportDetail {
   recommendations?: Array<Record<string, any> | string> | null
   confidence_overall?: number | null
   report_content?: string | null
+  quality_status?: string | null
+  quality_issues?: string[] | null
+  report_source?: string | null
+  attempts?: number | null
   report_file_url?: string | null
   schedule_cron?: string | null
   enabled: boolean

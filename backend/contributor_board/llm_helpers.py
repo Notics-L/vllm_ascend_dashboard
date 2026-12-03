@@ -27,8 +27,13 @@ async def get_active_llm_config(db: Any, model: str | None = None, provider: str
         if config:
             return config
 
-    # 优先查找 is_active=True 的 provider
-    stmt = sa_select(LLMProviderConfig).where(LLMProviderConfig.is_active == True)  # noqa: E712
+    # 优先查找已启用且配置了 API Key 的激活 provider
+    stmt = sa_select(LLMProviderConfig).where(
+        LLMProviderConfig.is_active == True,  # noqa: E712
+        LLMProviderConfig.enabled == True,  # noqa: E712
+        LLMProviderConfig.api_key.isnot(None),
+        LLMProviderConfig.api_key != "",
+    )
     if model:
         stmt = stmt.where(LLMProviderConfig.default_model == model)
     stmt = stmt.limit(1)

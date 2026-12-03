@@ -694,7 +694,8 @@ class ImageBuildMonitorService:
             first_detected_at=now,
             last_detected_at=now,
         )
-        await self._send_alerts_email(target, wf, [sample])
+        # 测试邮件必须走邮件通道，避免短信/语音渠道成功后被误判为“邮件已发送”
+        await self._send_alerts_email(target, wf, [sample], force_email=True)
         return {
             "success": bool(sample.notification_success),
             "recipients": recipients,
@@ -1307,7 +1308,6 @@ class ImageBuildMonitorService:
             f"[vLLM Ascend 镜像构建告警] {wf.repo_name}/{wf.workflow_name} - "
             + "/".join(sorted({type_zh.get(a.alert_type, a.alert_type) for a in alerts}))
         )
-        type_color = {"failure": "#cf1322", "missing": "#c41d7f", "stuck": "#d46b08"}
         window_label = _window_label(target)
 
         rows_data: list[dict[str, Any]] = []
@@ -1493,6 +1493,8 @@ class ImageBuildMonitorService:
         target: ImageBuildMonitorTarget,
         wf: ReleaseWorkflow,
         alerts: list[ImageBuildAlert],
+        *,
+        force_email: bool = False,
     ) -> int:
         if not alerts:
             return 0
@@ -1531,7 +1533,7 @@ class ImageBuildMonitorService:
                 email_recipients=recipients,
                 config=smtp_config,
                 sms_text=sms_text,
-                channels=await dispatcher.resolve_channels(severity),
+                channels=["email"] if force_email else await dispatcher.resolve_channels(severity),
                 source="image_build_monitor",
                 event_type="/".join(sorted({a.alert_type for a in alerts})),
                 severity=severity,
