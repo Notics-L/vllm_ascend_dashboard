@@ -40,6 +40,8 @@ dependencies = [
     "litellm>=1.96.2,<2.0.0",
     "chompjs>=1.3.0",
     "coverage>=7.15.2,<8",
+    "deepseek-harness-sdk==0.2.2rc2",
+    "mcp==1.30.0",
 ]
 
 [dependency-groups]

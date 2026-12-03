@@ -171,7 +171,7 @@ function getSelectedNavigation(pathname: string) {
 
 // Refetch only the active data queries for a reselected Daily submenu.
 const dailyMenuQueries: Record<string, readonly string[]> = {
-  '/daily-pipeline/configuration': ['trigger-config', 'cases', 'schedule-preview', 'failure-notification-config', 'notification-records'],
+  '/daily-pipeline/configuration': ['trigger-config', 'cases', 'schedule-preview', 'failure-notification-config', 'notification-records', 'analysis-model'],
   '/daily-pipeline/cases': ['cases'],
   '/daily-pipeline/collection': ['collection-runs'],
   '/daily-pipeline/issue-tracking': ['failed-cases', 'issues'],

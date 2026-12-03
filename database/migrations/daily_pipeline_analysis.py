@@ -1,0 +1,28 @@
+"""Create the durable Daily advisory queue and conversation history."""
+
+from sqlalchemy import inspect, text
+
+from infrastructure.db.base import engine
+from infrastructure.persistence.models.daily_pipeline_tracking import DailyAnalysisTurn
+
+
+async def run():
+    async with engine.begin() as conn:
+        table = DailyAnalysisTurn.__table__
+        await conn.run_sync(table.create, checkfirst=True)
+        if conn.dialect.name == "mysql":
+            columns = await conn.run_sync(lambda c: inspect(c).get_columns(table.name))
+            if any(c["name"] == "answer" and str(c["type"]).upper() == "TEXT" for c in columns):
+                await conn.execute(text("ALTER TABLE daily_pipeline_analysis_turns MODIFY answer MEDIUMTEXT NULL"))
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    async def main():
+        try:
+            await run()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(main())

@@ -165,12 +165,96 @@
   }
 }
 
+.daily-processing-recommendation,
 .daily-processing-manual-action,
 .daily-processing-rerun-action,
 .daily-processing-execution-records {
   margin-top: 24px;
   padding-top: 16px;
   border-top: 1px solid #f0f0f0;
+}
+
+.daily-recommendation-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.daily-agent-activity {
+  margin-block: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e4e9f1;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.daily-agent-activity-header,
+.daily-agent-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.daily-agent-activity-header { justify-content: space-between; flex-wrap: wrap; }
+.daily-agent-activity-header > span,
+.daily-agent-last-event, .daily-agent-steps time, .daily-agent-steps small { color: #637087; font-size: 12px; }
+.daily-agent-activity-status { margin-top: 6px; }
+.daily-agent-activity-status.is-running > .anticon,
+.daily-agent-steps .is-working > .anticon { color: #1677ff; }
+.daily-agent-activity-status.is-completed > .anticon,
+.daily-agent-steps .is-done > .anticon { color: #389e0d; }
+.daily-agent-activity-status.is-failed > .anticon,
+.daily-agent-steps .is-failed > .anticon { color: #cf1322; }
+.daily-agent-steps .is-retry > .anticon { color: #ad6800; }
+.daily-agent-steps {
+  list-style: none;
+  max-height: 18rem;
+  overflow-y: auto;
+  padding: 8px 0 0;
+  margin: 10px 0 0;
+  border-top: 1px solid #edf0f5;
+}
+.daily-agent-steps li { padding-block: 4px; }
+.daily-agent-steps li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.daily-agent-steps small { display: block; }
+.daily-agent-steps time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.daily-agent-activity > .ant-btn-link { padding-inline: 0; margin-top: 6px; }
+.daily-agent-conclusion > strong { display: block; margin-block: 12px 8px; }
+
+.daily-classification-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.daily-classification-finding > .ant-tag {
+  align-self: flex-start;
+  margin-inline-end: 0;
+}
+
+.daily-classification-finding > p {
+  margin: 0;
+}
+
+.daily-analysis-list {
+  margin: 0;
+  padding-inline-start: 1.35em;
+  list-style: disc outside;
+  overflow-wrap: anywhere;
+}
+
+.daily-analysis-list > li + li {
+  margin-block-start: 6px;
+}
+
+.daily-classification-missing {
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  border-inline-start: 2px solid #d9e0eb;
+  background: #f7f9fc;
 }
 
 .daily-processing-manual-action .ant-form {
