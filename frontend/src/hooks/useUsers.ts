@@ -1,3 +1,4 @@
+import type { User } from '../services/users'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as usersApi from '../services/users'
 import type { UserCreate, UserUpdate } from '../services/users'
@@ -62,7 +63,7 @@ export const useDeleteUser = () => {
     mutationFn: (userId: number) => usersApi.deleteUser(userId),
     onSuccess: (_data, userId) => {
       // 乐观更新：立即从缓存中移除该用户，避免等待 refetch
-      queryClient.setQueryData(['users'], (oldData: any[] = []) => {
+      queryClient.setQueryData(['users'], (oldData: User[] = []) => {
         return oldData.filter((user) => user.id !== userId)
       })
     },

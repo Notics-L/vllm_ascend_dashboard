@@ -95,18 +95,18 @@ export const updateReport = async (
   reportId: number,
   data: {
     pass_fail?: string
-    auto_pass_fail?: string
+    auto_pass_fail?: string | null
     manual_override?: boolean
-    metrics_json?: Record<string, any>
+    metrics_json?: Record<string, unknown>
     vllm_version?: string
     vllm_ascend_version?: string
     hardware?: string
-    report_json?: Record<string, any>
+    report_json?: ModelReport['report_json']
     dtype?: string
     features?: string[]
-    serve_cmd?: Record<string, any>
-    environment?: Record<string, any>
-    tasks?: Record<string, any>[]
+    serve_cmd?: ModelReport['serve_cmd']
+    environment?: ModelReport['environment']
+    tasks?: ModelReport['tasks']
   }
 ): Promise<ModelReport> => {
   const response = await api.put<ModelReport>(`/models/${modelId}/reports/${reportId}`, data)

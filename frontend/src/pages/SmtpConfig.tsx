@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../utils/requestError'
 import { useEffect, useState } from 'react'
 import {
   Alert, Button, Card, Form, Input, InputNumber, Modal, Space, Spin, Switch, Tabs, Tag,
@@ -68,8 +69,8 @@ function SmtpConfigPage() {
       await updateConfig.mutateAsync(update)
       Modal.success({ title: '保存成功', content: 'SMTP 配置已更新' })
       form.setFieldValue('smtp_password', '')
-    } catch (e: any) {
-      const msg = e?.response?.data?.detail || e?.message || '未知错误'
+    } catch (e) {
+      const msg = responseErrorText(e) || errorText(e) || '未知错误'
       Modal.error({ title: '保存失败', content: msg })
     } finally {
       setSaving(false)

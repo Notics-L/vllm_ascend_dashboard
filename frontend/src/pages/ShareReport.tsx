@@ -1,3 +1,4 @@
+import { errorText } from '../utils/requestError'
 import { useEffect, useState, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
 import { Spin, Alert, Typography, Button, Space, Tag, Divider, Descriptions } from 'antd'
@@ -11,7 +12,7 @@ export default function ShareReport() {
   const { token } = useParams<{ token: string }>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [analysis, setAnalysis] = useState<any>(null)
+  const [analysis, setAnalysis] = useState<import('../services/failureAnalysis').FailureAnalysis | null>(null)
   const [report, setReport] = useState('')
 
   const load = useCallback(async () => {
@@ -29,8 +30,8 @@ export default function ShareReport() {
           setReport(rd.content || '')
         }
       }
-    } catch (e: any) {
-      setError(e.message)
+    } catch (e) {
+      setError(errorText(e) || '加载分享报告失败')
     } finally {
       setLoading(false)
     }
@@ -38,9 +39,6 @@ export default function ShareReport() {
 
   useEffect(() => { load() }, [load])
 
-  const handlePrint = () => {
-    window.print()
-  }
 
   if (loading) return <div style={{ textAlign: 'center', padding: 100 }}><Spin size="large" tip="加载中..." /></div>
   if (error) return <Alert message="错误" description={error} type="error" showIcon style={{ margin: 40 }} />
@@ -94,15 +92,15 @@ export default function ShareReport() {
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{
-              table: ({ node: _node, ...props }: any) => (
+              table: ({ node: _node, ...props }) => (
                 <div style={{ overflowX: 'auto', marginBottom: 16 }}>
                   <table style={{ borderCollapse: 'collapse', width: '100%' }} {...props} />
                 </div>
               ),
-              th: ({ node: _node, ...props }: any) => (
+              th: ({ node: _node, ...props }) => (
                 <th style={{ border: '1px solid #d9d9d9', padding: '8px 12px', background: '#f5f5f5', textAlign: 'left' }} {...props} />
               ),
-              td: ({ node: _node, ...props }: any) => (
+              td: ({ node: _node, ...props }) => (
                 <td style={{ border: '1px solid #d9d9d9', padding: '8px 12px', verticalAlign: 'top' }} {...props} />
               ),
             }}

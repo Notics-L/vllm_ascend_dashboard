@@ -24,7 +24,7 @@ interface ScheduleItem {
 const cronToText = (expr: string) => {
   const parts = expr.split(' ')
   if (parts.length !== 5) return expr
-  const [min, hour, day, _month, dow] = parts
+  const [min, hour, day, , dow] = parts
   if (dow !== '*') {
     const dayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
     const days = dow.split(',').map(n => parseInt(n)).map(n => dayNames[n] || n).join('、')
@@ -500,7 +500,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
                 render: (v: string) => <Tag color="purple" style={{ fontSize: 12 }}>{cronToText(v)}</Tag>,
               },
               {
-                title: '范围', width: 100, render: (_: any, r: ScheduleItem) => {
+                title: '范围', width: 100, render: (_: unknown, r: ScheduleItem) => {
                   if (r.sync_mode === 'full') return <Text style={{ fontSize: 12 }}>全部历史</Text>
                   return <Text style={{ fontSize: 12 }}>{r.recent_days}天</Text>
                 },
@@ -511,7 +511,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
               },
               {
                 title: '操作', key: 'action', width: 120,
-                render: (_: any, r: ScheduleItem) => (
+                render: (_: unknown, r: ScheduleItem) => (
                   <Space size="middle">
                     <Button
                       type="link" size="middle"

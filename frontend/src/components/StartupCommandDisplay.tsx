@@ -1,3 +1,4 @@
+import type { CollapseProps } from 'antd'
 import { useState } from 'react'
 import { Card, Collapse, Typography, Space, Tag, Button, message } from 'antd'
 import {
@@ -38,7 +39,6 @@ const HARDWARE_LABELS: Record<string, string> = {
  */
 export function StartupCommandDisplay({
   commands,
-  editable = false,
 }: StartupCommandDisplayProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
@@ -60,7 +60,7 @@ export function StartupCommandDisplay({
 
   // 渲染配置项
   const renderItems = () => {
-    const items: any[] = []
+    const items: NonNullable<CollapseProps['items']> = []
     const processedPdKeys = new Set<string>()
 
     Object.entries(commands).forEach(([version, scenarios]) => {
@@ -79,7 +79,7 @@ export function StartupCommandDisplay({
       if (Object.keys(pdNodes).length > 0 && !processedPdKeys.has(pdKey)) {
         processedPdKeys.add(pdKey)
         
-        const pdChildren: any[] = []
+        const pdChildren: NonNullable<CollapseProps['items']> = []
         Object.entries(pdNodes).forEach(([nodeType, hardwareConfigs]) => {
           Object.entries(hardwareConfigs).forEach(([hardware, command]) => {
             const key = `${version}:pd-disaggregation:${nodeType}:${hardware}`

@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Checkbox, Collapse, Empty, Modal, Segmented, Space, Spin, Table, Tag, Typography, message } from 'antd'
@@ -344,7 +345,7 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
       if (data.status === 'completed') message.success('日志根因摘要已生成并永久保存')
       else message.error(data.error_message || '摘要生成失败')
     },
-    onError: (error: any) => message.error(error?.response?.data?.detail || '摘要生成失败'),
+    onError: (error) => message.error(responseErrorText(error) || '摘要生成失败'),
   })
   const canonicalWorkflowName = workflowName || job.workflow_name
   const { data = [], isLoading, isError } = useQuery<CIJob[]>({

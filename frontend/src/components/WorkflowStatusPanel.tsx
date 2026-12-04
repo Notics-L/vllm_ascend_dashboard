@@ -131,13 +131,14 @@ export default function WorkflowStatusPanel() {
     window.localStorage.setItem(REFRESH_INTERVAL_STORAGE_KEY, String(refreshInterval))
   }, [refreshInterval])
 
+  const refetchRuns = runsQuery.refetch
   useEffect(() => {
     if (!autoRefresh) return undefined
     const timer = window.setInterval(() => {
-      void runsQuery.refetch()
+      void refetchRuns()
     }, refreshInterval * 1000)
     return () => window.clearInterval(timer)
-  }, [autoRefresh, refreshInterval, runsQuery.refetch])
+  }, [autoRefresh, refreshInterval, refetchRuns])
 
   const visibleRuns = useMemo(() => {
     return (runsQuery.data || []).filter((run) => categories.includes(run.category))
@@ -299,7 +300,7 @@ export default function WorkflowStatusPanel() {
           <Button
             icon={<ReloadOutlined />}
             loading={runsQuery.isFetching}
-            onClick={() => void runsQuery.refetch()}
+            onClick={() => void refetchRuns()}
           >
             Refresh
           </Button>

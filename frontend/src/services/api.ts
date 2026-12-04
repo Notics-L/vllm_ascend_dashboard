@@ -3,7 +3,7 @@ import { appUrl } from '../utils/basePath'
 
 // 获取 API 基础 URL - 使用简单的方式避免 TypeScript 错误
 const API_BASE_URL = (typeof import.meta !== 'undefined' &&
-  (import.meta as any).env?.VITE_API_BASE_URL) || '/api/v1'
+  import.meta.env?.VITE_API_BASE_URL) || '/api/v1'
 
 // 创建 axios 实例
 const apiClient = axios.create({
@@ -84,9 +84,9 @@ export function serviceUnavailable(error: unknown): boolean {
 apiClient.interceptors.response.use(
   (response: AxiosResponse) => response,
   async (error: AxiosError<{ detail?: string }>) => {
-    const originalRequest = error.config as any
+    const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       // 如果是重复刷新 token 的请求，或者没有 refresh token，跳转登录
       if (originalRequest.url?.includes('/auth/refresh')) {
         localStorage.removeItem('access_token')

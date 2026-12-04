@@ -6,24 +6,33 @@ export interface ModelConfig {
   series?: string | null  // Qwen, Llama, DeepSeek, Other
   config_yaml?: string | null
   status: string  // active, inactive
-  key_metrics_config?: Record<string, any> | null
-  pass_threshold?: Record<string, any> | null
-  startup_commands?: Record<string, string> | null
+  key_metrics_config?: Record<string, unknown> | null
+  pass_threshold?: Record<string, unknown> | null
+  startup_commands?: StartupCommands | null
   official_doc_url?: string | null  // 官方文档链接
   created_at: string
   updated_at: string
+}
+
+export interface ModelReportMetadata extends Record<string, unknown> {
+  vllm_ascend_version?: string
+  dtype?: string
+  feature?: string[]
+  serve_cmd?: ModelReport['serve_cmd']
+  environment?: ModelReport['environment']
+  tasks?: TaskReport[]
 }
 
 export interface ModelReport {
   id: number
   model_config_id: number
   workflow_run_id?: number | null
-  report_json?: Record<string, any> | null
+  report_json?: ModelReportMetadata | null
   report_markdown?: string | null
   pass_fail?: string | null  // pass, fail
   auto_pass_fail?: string | null
   manual_override: boolean
-  metrics_json?: Record<string, any> | null
+  metrics_json?: Record<string, unknown> | null
   vllm_version?: string | null
   hardware?: string | null
   created_at: string
@@ -31,16 +40,16 @@ export interface ModelReport {
   // 新模板字段
   dtype?: string | null  // 权重类型：w8a8, fp16 等
   features?: string[] | null  // 特性列表
-  serve_cmd?: Record<string, any> | null  // 启动命令：{mix: "..."} 或 {pd: {...}}
-  environment?: Record<string, any> | null  // 环境变量
+  serve_cmd?: { mix?: string; pd?: Record<string, string> } | null  // 启动命令：{mix: "..."} 或 {pd: {...}}
+  environment?: Record<string, string> | null  // 环境变量
   tasks?: TaskReport[] | null  // 完整的 tasks 数组
 }
 
 export interface TaskReport {
   name: string
-  metrics: Record<string, any>
-  test_input?: Record<string, any>
-  target?: Record<string, any>
+  metrics: Record<string, unknown>
+  test_input?: Record<string, unknown>
+  target?: Record<string, unknown>
   pass_fail?: string | null
 }
 
@@ -49,12 +58,12 @@ export interface ModelTrendData {
   datetime?: string
   report_id: number
   pass_fail?: string | null
-  metrics: Record<string, any>
+  metrics: Record<string, unknown>
   vllm_version?: string | null
   hardware?: string | null
   tasks?: Array<{  // 新增：task 数据
     name: string
-    metrics: Record<string, any>
+    metrics: Record<string, unknown>
   }>
 }
 
@@ -65,7 +74,7 @@ export interface ModelComparisonData {
   date: string
   pass_fail?: string | null
   auto_pass_fail?: string | null
-  metrics: Record<string, any>
+  metrics: Record<string, unknown>
   vllm_version?: string | null
   hardware?: string | null
   workflow_run_id?: number | null
@@ -73,30 +82,30 @@ export interface ModelComparisonData {
 
 export interface ModelComparisonResponse {
   reports: ModelReport[]
-  metrics_comparison: Record<string, Record<string, any>>
+  metrics_comparison: Record<string, Record<string, unknown>>
   changes: Record<string, {
-    baseline: any
-    current: any
+    baseline: unknown
+    current: unknown
     absolute_change: number | null
     percent_change: number | null
   }>
   tasks_comparison?: Array<{
     name: string
     baseline: {
-      metrics: Record<string, any>
-      test_input?: Record<string, any>
-      target?: Record<string, any>
+      metrics: Record<string, unknown>
+      test_input?: Record<string, unknown>
+      target?: Record<string, unknown>
       pass_fail?: string
     }
     current: {
-      metrics: Record<string, any>
-      test_input?: Record<string, any>
-      target?: Record<string, any>
+      metrics: Record<string, unknown>
+      test_input?: Record<string, unknown>
+      target?: Record<string, unknown>
       pass_fail?: string
     }
     changes: Record<string, {
-      baseline: any
-      current: any
+      baseline: unknown
+      current: unknown
       absolute_change: number | null
       percent_change: number | null
     }>
@@ -240,8 +249,8 @@ export interface SyncStatus {
   success?: boolean | null
   dry_run?: boolean
   models_synced?: number
-  new_models?: any[]
-  updated_models?: any[]
+  new_models?: unknown[]
+  updated_models?: unknown[]
   features_synced?: number
   compat_pairs_synced?: number
   error?: string | null
@@ -251,8 +260,8 @@ export interface SyncResult {
   success: boolean
   dry_run?: boolean
   models_synced?: number
-  new_models?: any[]
-  updated_models?: any[]
+  new_models?: unknown[]
+  updated_models?: unknown[]
   features_synced?: number
   compat_pairs_synced?: number
   error?: string

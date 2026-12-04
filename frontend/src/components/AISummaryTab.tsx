@@ -1,8 +1,9 @@
+import { errorText, responseErrorText } from '../utils/requestError'
 /**
  * AI 总结 Tab 组件
  */
 import React, { useEffect } from 'react'
-import { Empty, Button, Spin, Alert, Space, Tag, Typography, message } from 'antd'
+import { Empty, Button, Spin, Alert, Space, Tag, message } from 'antd'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { RobotOutlined, ReloadOutlined, DownloadOutlined } from '@ant-design/icons'
@@ -16,7 +17,6 @@ dayjs.extend(timezone)
 
 const BEIJING_TIMEZONE = 'Asia/Shanghai'
 
-const { Text } = Typography
 
 interface AISummaryTabProps {
   project: string | undefined
@@ -81,12 +81,12 @@ ${data.summary_markdown}
       // 自动刷新数据
       refetch()
     }
-  }, [regenerateMutation.isSuccess])
+  }, [regenerateMutation.isSuccess, refetch])
 
   useEffect(() => {
     if (regenerateMutation.isError) {
-      const errorMsg = (regenerateMutation.error as any)?.response?.data?.detail || 
-                       (regenerateMutation.error as any)?.message || 
+      const errorMsg = responseErrorText(regenerateMutation.error) ||
+                       errorText(regenerateMutation.error) ||
                        '生成失败，请稍后重试'
       message.error(errorMsg)
     }
@@ -113,7 +113,7 @@ ${data.summary_markdown}
 
   if (error) {
     // 判断是否是 404 错误（总结未生成）
-    const errorMsg = (error as any).response?.data?.detail || (error as any).message
+    const errorMsg = responseErrorText(error) || errorText(error)
     if (errorMsg?.includes('未找到') || errorMsg?.includes('404')) {
       return (
         <Empty

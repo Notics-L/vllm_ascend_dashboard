@@ -1,7 +1,6 @@
 import { Component, ErrorInfo, ReactNode } from 'react'
-import { Result, Button, Typography } from 'antd'
+import { Result, Button } from 'antd'
 
-const { Text } = Typography
 
 interface Props {
   children: ReactNode

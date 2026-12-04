@@ -271,14 +271,35 @@ function PodTable({ data }: { data: ResourcePodInfo[] }) {
   )
 }
 
-function NpuTrendTooltipContent({ active, payload, label }: any) {
+interface TrendPoint {
+  collected_at: string
+  timeLabel: string
+  [key: `cluster_name_${string}`]: string
+  [key: `top_pods_${string}`]: TopPodInfo[]
+  [key: `npu_${string}` | `npu_utilization_${string}` | `executing_pods_count_${string}` | `pr_count_${string}` | `cpu_${string}` | `pods_${string}`]: number | null
+}
+
+interface TrendEntry {
+  dataKey: string
+  color?: string
+  value: number
+  payload?: TrendPoint
+}
+
+interface TrendTooltipProps {
+  active?: boolean
+  payload?: TrendEntry[]
+  label?: string
+}
+
+function NpuTrendTooltipContent({ active, payload, label }: TrendTooltipProps) {
   if (!active || !payload || payload.length === 0) return null
 
-  const clusterEntries: any[] = []
+  const clusterEntries: { clusterId: string; clusterName?: string; entries: TrendEntry[] }[] = []
   for (const p of payload) {
     const clusterId = p.dataKey?.replace(/^(npu_utilization|executing_pods_count|pr_count)_/, '')
     if (!clusterId) continue
-    const existing = clusterEntries.find((e: any) => e.clusterId === clusterId)
+    const existing = clusterEntries.find((e) => e.clusterId === clusterId)
     if (!existing) {
       clusterEntries.push({ clusterId, clusterName: p.payload?.[`cluster_name_${clusterId}`], entries: [p] })
     } else {
@@ -289,10 +310,10 @@ function NpuTrendTooltipContent({ active, payload, label }: any) {
   return (
     <div style={{ background: '#fff', border: '1px solid #eee', padding: 12, borderRadius: 4, maxWidth: 500 }}>
       <Text strong>{dayjs(label).format('YYYY-MM-DD HH:mm')}</Text>
-      {clusterEntries.map(({ clusterId, clusterName, entries }: any) => {
-        const utilEntry = entries.find((e: any) => e.dataKey.startsWith('npu_utilization_'))
-        const podsEntry = entries.find((e: any) => e.dataKey.startsWith('executing_pods_count_'))
-        const prEntry = entries.find((e: any) => e.dataKey.startsWith('pr_count_'))
+      {clusterEntries.map(({ clusterId, clusterName, entries }) => {
+        const utilEntry = entries.find((e) => e.dataKey.startsWith('npu_utilization_'))
+        const podsEntry = entries.find((e) => e.dataKey.startsWith('executing_pods_count_'))
+        const prEntry = entries.find((e) => e.dataKey.startsWith('pr_count_'))
         const topPods: TopPodInfo[] = utilEntry?.payload?.[`top_pods_${clusterId}`] || []
 
         return (
@@ -347,21 +368,22 @@ interface ClusterSummary {
 }
 
 function buildNodeChartData(nodes: { node_name: string; metrics: NodeMetricPoint[] }[], timeRange: string) {
-  const allPoints: Record<string, any>[] = []
+  const allPoints: TrendPoint[] = []
   for (const node of nodes) {
     for (const point of node.metrics) {
-      allPoints.push({
+      const row: TrendPoint = {
         collected_at: point.collected_at,
         timeLabel: dayjs(point.collected_at).format(
           timeRange === '1h' ? 'HH:mm' : timeRange === '24h' ? 'HH:mm' : timeRange === '7d' ? 'MM-DD HH:mm' : 'MM-DD'
         ),
-        [`npu_${node.node_name}`]: point.npu_utilization,
-        [`cpu_${node.node_name}`]: point.cpu_utilization,
-        [`pods_${node.node_name}`]: point.executing_pods_count,
-      })
+      }
+      row[`npu_${node.node_name}`] = point.npu_utilization
+      row[`cpu_${node.node_name}`] = point.cpu_utilization
+      row[`pods_${node.node_name}`] = point.executing_pods_count
+      allPoints.push(row)
     }
   }
-  const timeMap = new Map<string, Record<string, any>>()
+  const timeMap = new Map<string, TrendPoint>()
   for (const point of allPoints) {
     const key = point.collected_at
     if (!timeMap.has(key)) {
@@ -385,12 +407,12 @@ function mergeNodeTrendClusters(data: NodeMetricsResponse | undefined): NodeMetr
 
 }
 
-function NodeTrendTooltipContent({ active, payload, label }: any) {
+function NodeTrendTooltipContent({ active, payload, label }: TrendTooltipProps) {
   if (!active || !payload || payload.length === 0) return null
   return (
     <div style={{ background: '#fff', border: '1px solid #eee', padding: 12, borderRadius: 4, maxWidth: 400 }}>
       <Text strong>{dayjs(label).format('YYYY-MM-DD HH:mm')}</Text>
-      {payload.map((p: any) => {
+      {payload.map((p) => {
         const nodeName = p.dataKey?.replace(/^npu_/, '')
         if (!nodeName) return null
         const cpuVal = p.payload?.[`cpu_${nodeName}`]
@@ -457,7 +479,7 @@ function NpuTrendTab() {
     })
   }
 
-  const renderLegend = (value: string, entry: any) => {
+  const renderLegend = (value: string, entry: { dataKey?: unknown }) => {
     const dataKey = String(entry?.dataKey ?? '')
     const isHidden = dataKey ? hiddenLines.has(dataKey) : false
     return (
@@ -556,21 +578,22 @@ function NpuTrendTab() {
 
   const chartData = useMemo(() => {
     if (!trendMetricsData?.clusters) return []
-    const allPoints: any[] = []
+    const allPoints: TrendPoint[] = []
     for (const cluster of trendMetricsData.clusters) {
       for (const point of cluster.metrics) {
-        allPoints.push({
+        const row: TrendPoint = {
           collected_at: point.collected_at,
           timeLabel: dayjs(point.collected_at).format(timeRange === '1h' ? 'HH:mm' : timeRange === '24h' ? 'HH:mm' : timeRange === '7d' ? 'MM-DD HH:mm' : 'MM-DD'),
-          [`npu_utilization_${cluster.cluster_id}`]: point.npu_utilization,
-          [`executing_pods_count_${cluster.cluster_id}`]: point.executing_pods_count,
-          [`pr_count_${cluster.cluster_id}`]: point.pr_count,
-          [`cluster_name_${cluster.cluster_id}`]: cluster.cluster_name,
-          [`top_pods_${cluster.cluster_id}`]: point.top_pods,
-        })
+        }
+        row[`npu_utilization_${cluster.cluster_id}`] = point.npu_utilization
+        row[`executing_pods_count_${cluster.cluster_id}`] = point.executing_pods_count
+        row[`pr_count_${cluster.cluster_id}`] = point.pr_count
+        row[`cluster_name_${cluster.cluster_id}`] = cluster.cluster_name
+        row[`top_pods_${cluster.cluster_id}`] = point.top_pods
+        allPoints.push(row)
       }
     }
-    const timeMap = new Map<string, any>()
+    const timeMap = new Map<string, TrendPoint>()
     for (const point of allPoints) {
       const key = point.collected_at
       if (!timeMap.has(key)) {

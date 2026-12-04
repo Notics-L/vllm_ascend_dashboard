@@ -11,7 +11,6 @@ import {
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import { formatTimezone, fromTimezoneNow } from '@/utils/timezone'
-import { useNavigate } from 'react-router-dom'
 import {
   getSyncTasks, getSyncTask, getSyncSummary, retrySync as retrySyncApi,
   cancelSync, exportSyncExcel, exportSyncPdf, archiveSyncTask,
@@ -37,7 +36,6 @@ function StatBlock({ label, value, color, icon }: { label: string; value: string
 }
 
 export default function SyncHistoryTab() {
-  const navigate = useNavigate()
   const [retryingId, setRetryingId] = useState<number | null>(null)
   const [tasks, setTasks] = useState<SyncTask[]>([])
   const [total, setTotal] = useState(0)
@@ -48,7 +46,7 @@ export default function SyncHistoryTab() {
   const [workflowOptions, setWorkflowOptions] = useState<{id: number, name: string}[]>([])
   const [detailTask, setDetailTask] = useState<SyncTask | null>(null)
   const [summary, setSummary] = useState<SyncSummary | null>(null)
-  const [archivingTask, setArchivingTask] = useState<number | null>(null)
+  const [, setArchivingTask] = useState<number | null>(null)
   const [errorDetailOpen, setErrorDetailOpen] = useState(false)
   const [errorTask, setErrorTask] = useState<SyncTask | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -84,7 +82,7 @@ export default function SyncHistoryTab() {
     } finally {
       setLoading(false)
     }
-  }, [pagination.current, pagination.pageSize, filterWorkflow, filterStatus])
+  }, [pagination, filterWorkflow, filterStatus])
 
   const loadSummary = useCallback(async () => {
     try {
@@ -96,19 +94,20 @@ export default function SyncHistoryTab() {
   useEffect(() => {
     loadTasks()
     loadSummary()
-  }, [filterWorkflow, filterStatus, pagination.current, pagination.pageSize, loadTasks, loadSummary])
+  }, [loadTasks, loadSummary])
+
+  const runningId = tasks.find((task) => task.status === 'running' || task.status === 'pending')?.id
 
   // Auto-poll running tasks
   useEffect(() => {
     if (pollTimerRef.current) clearInterval(pollTimerRef.current)
 
-    const running = tasks.find((t) => t.status === 'running' || t.status === 'pending')
-    if (!running) return
+    if (runningId == null) return
 
     pollTimerRef.current = setInterval(async () => {
       try {
-        const task = await getSyncTask(running.id)
-        setTasks((prev) => prev.map((t) => t.id === running.id ? task : t))
+        const task = await getSyncTask(runningId)
+        setTasks((prev) => prev.map((t) => t.id === runningId ? task : t))
 
         // Update active sync task in parent via event
         const evt = new CustomEvent('release-sync-task-update', { detail: task })
@@ -129,7 +128,7 @@ export default function SyncHistoryTab() {
     return () => {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current)
     }
-  }, [tasks.map((t) => t.id).join(','), loadTasks, loadSummary])
+  }, [runningId, loadTasks, loadSummary])
 
   const handleRetry = async (task: SyncTask) => {
     if (retryingId) return

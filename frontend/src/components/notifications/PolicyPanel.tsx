@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../../utils/requestError'
 import { useEffect } from 'react'
 import {
   Alert, Button, Card, Form, InputNumber, Select, Switch, TimePicker, message,
@@ -40,8 +41,8 @@ export default function PolicyPanel() {
       await updatePolicy.mutateAsync(payload)
       message.success('通知策略已保存')
       await refetch()
-    } catch (e: any) {
-      message.error(e?.response?.data?.detail || e?.message || '保存失败')
+    } catch (e) {
+      message.error(responseErrorText(e) || errorText(e) || '保存失败')
     }
   }
 

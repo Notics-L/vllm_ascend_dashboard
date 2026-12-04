@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import {
   Table,
@@ -149,7 +150,7 @@ function JobConfig() {
   }
 
   // 提交表单（新建/更新责任人）
-  const handleSubmit = async (values: any) => {
+  const handleSubmit = async (values: Omit<import('../services/jobOwners').JobOwnerCreate, 'owner' | 'workflow_name' | 'job_name'> & { owner: string | string[]; workflow_job: [string, string] }) => {
     try {
       const [workflow_name, job_name] = values.workflow_job
       
@@ -194,8 +195,8 @@ function JobConfig() {
       setIsEditMode(false)
       form.resetFields()
       refetch()
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '操作失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '操作失败')
     }
   }
 
@@ -212,8 +213,8 @@ function JobConfig() {
           is_hidden: newIsHidden,
         })
         message.success('状态已更新')
-      } catch (error: any) {
-        message.error(error.response?.data?.detail || '操作失败')
+      } catch (error) {
+        message.error(responseErrorText(error) || '操作失败')
       }
     } else {
       // 未配置责任人的，创建新的 JobOwner 记录并设置 is_hidden
@@ -224,8 +225,8 @@ function JobConfig() {
           is_hidden: newIsHidden,
         })
         message.success('状态已更新')
-      } catch (error: any) {
-        message.error(error.response?.data?.detail || '操作失败')
+      } catch (error) {
+        message.error(responseErrorText(error) || '操作失败')
       }
     }
   }
@@ -242,7 +243,7 @@ function JobConfig() {
         value: wf,
       })),
       filteredValue: workflowFilter,
-      onFilter: (value: any, record: JobConfigItem) => record.workflow_name === value,
+      onFilter: (value: boolean | React.Key, record: JobConfigItem) => record.workflow_name === value,
       render: (text: string) => <Tag color="blue">{text}</Tag>,
     },
     {
@@ -278,7 +279,7 @@ function JobConfig() {
       title: '责任人',
       key: 'owner',
       width: 200,
-      render: (_: any, record: JobConfigItem) => {
+      render: (_: unknown, record: JobConfigItem) => {
         if (!record.owner) {
           return (
             <Tag color="default">未配置</Tag>
@@ -300,7 +301,7 @@ function JobConfig() {
       title: '显示状态',
       key: 'is_hidden',
       width: 100,
-      render: (_: any, record: JobConfigItem) => (
+      render: (_: unknown, record: JobConfigItem) => (
         <Space size="small">
           <Switch
             checkedChildren="显示"
@@ -326,7 +327,7 @@ function JobConfig() {
       title: '操作',
       key: 'action',
       width: 100,
-      render: (_: any, record: JobConfigItem) => (
+      render: (_: unknown, record: JobConfigItem) => (
         <Button
           type="link"
           size="small"

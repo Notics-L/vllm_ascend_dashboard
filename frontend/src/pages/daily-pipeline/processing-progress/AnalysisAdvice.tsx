@@ -1,4 +1,5 @@
-import AnalysisActivity, { retryLabel } from './AnalysisActivity'
+import AnalysisActivity from './AnalysisActivity'
+import { retryLabel } from './analysisRetryLabel'
 import { useState } from 'react'
 import { Button, Card, Collapse, Empty, Input, Space, Spin, Tabs, Tag, Typography, message } from 'antd'
 import { useMutation, useQuery } from '@tanstack/react-query'

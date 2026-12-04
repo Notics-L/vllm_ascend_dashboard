@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../utils/requestError'
 import React, { useEffect, useState } from 'react'
 import { Modal, Spin, Alert, Space, Tag, Descriptions, Button, Typography, message, Tabs } from 'antd'
 import ReactMarkdown from 'react-markdown'
@@ -34,7 +35,7 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
 }) => {
   const [analysisId, setAnalysisId] = useState<number | null>(existingAnalysis?.id || null)
 
-  const { data: analysis, isLoading: analysisLoading } = useFailureAnalysis(analysisId)
+  const { data: analysis } = useFailureAnalysis(analysisId)
   const { data: reportData, isLoading: reportLoading } = useFailureAnalysisReport(
     analysis?.analysis_status === 'completed' ? analysisId : null
   )
@@ -57,8 +58,8 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
 
   useEffect(() => {
     if (analyzeMutation.isError) {
-      const errorMsg = (analyzeMutation.error as any)?.response?.data?.detail ||
-        (analyzeMutation.error as any)?.message || '分析失败，请稍后重试'
+      const errorMsg = responseErrorText(analyzeMutation.error) ||
+        errorText(analyzeMutation.error) || '分析失败，请稍后重试'
       message.error(errorMsg)
     }
   }, [analyzeMutation.isError, analyzeMutation.error])
@@ -164,7 +165,7 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
               if (!jobId) return
               cancelMutation.mutate(jobId, {
                 onSuccess: () => message.success('已取消分析'),
-                onError: (err: any) => message.error(err?.response?.data?.detail || '取消失败'),
+                onError: (err) => message.error(responseErrorText(err) || '取消失败'),
               })
             }}
           >
@@ -342,7 +343,7 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
                   if (!jobId) return
                   cancelMutation.mutate(jobId, {
                     onSuccess: () => message.success('已取消分析'),
-                    onError: (err: any) => message.error(err?.response?.data?.detail || '取消失败'),
+                    onError: (err) => message.error(responseErrorText(err) || '取消失败'),
                   })
                 }}
                 style={{ marginTop: 16 }}

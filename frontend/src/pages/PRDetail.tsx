@@ -1,6 +1,7 @@
+import { errorText } from '../utils/requestError'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Card, Descriptions, Tag, Spin, Typography, Space, Button, Row, Col, Statistic, Timeline, Badge, Avatar } from 'antd'
-import { ArrowLeftOutlined, GithubOutlined, CheckCircleOutlined, ClockCircleOutlined, ExclamationCircleOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, GithubOutlined, ExclamationCircleOutlined } from '@ant-design/icons'
 import { usePRDetail } from '../hooks/usePRPipeline'
 import dayjs from 'dayjs'
 
@@ -86,17 +87,6 @@ const reviewerStateLabelMap: Record<string, string> = {
   COMMENTED: '已评论',
 }
 
-const stageIconMap: Record<string, typeof CheckCircleOutlined> = {
-  submitted: ClockCircleOutlined,
-  reviewing: ClockCircleOutlined,
-  approved: CheckCircleOutlined,
-  ci_running: ClockCircleOutlined,
-  ci_passed: CheckCircleOutlined,
-  ci_failed: ExclamationCircleOutlined,
-  merging: ClockCircleOutlined,
-  merged: CheckCircleOutlined,
-  closed: ExclamationCircleOutlined,
-}
 
 const PRDetail = () => {
   const { prNumber } = useParams<{ prNumber: string }>()
@@ -128,7 +118,7 @@ const PRDetail = () => {
           <Space direction="vertical" align="center">
             <ExclamationCircleOutlined style={{ fontSize: 48, color: '#ff4d4f' }} />
             <Title level={4}>加载失败</Title>
-            <Text>{(error as any)?.message || '无法获取 PR 详情'}</Text>
+            <Text>{errorText(error) || '无法获取 PR 详情'}</Text>
             <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
               返回 PR 流水线
             </Button>

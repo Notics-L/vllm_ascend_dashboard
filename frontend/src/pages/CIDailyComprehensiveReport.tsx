@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 import {
   Alert,
@@ -54,7 +54,7 @@ import {
   triggerSync,
 } from '../services/ci'
 
-export const CONCLUSION_ZH: Record<string, string> = {
+const CONCLUSION_ZH: Record<string, string> = {
   success: '成功',
   failure: '失败',
   cancelled: '已取消',
@@ -153,7 +153,7 @@ function CIDailyComprehensiveReport() {
   const [detailDrawerRow, setDetailDrawerRow] = useState<ComprehensiveReportFailure | null>(null)
 
   const { data: modalAnalysis } = useJobFailureAnalysis(analysisModalJobId)
-  const reanalyzeMutation = useAnalyzeFailedJob()
+  const { mutateAsync: reanalyzeJob } = useAnalyzeFailedJob()
   const [reanalyzingJobId, setReanalyzingJobId] = useState<number | null>(null)
 
   const { data: report, isLoading, isError, error, refetch } = useComprehensiveReport(applied)
@@ -240,14 +240,14 @@ function CIDailyComprehensiveReport() {
     }
   }
 
-  const handleReanalyze = async (row: ComprehensiveReportFailure) => {
+  const handleReanalyze = useCallback(async (row: ComprehensiveReportFailure) => {
     if (!row.job_id) {
       message.warning('该失败项缺少 job_id，无法重新分析')
       return
     }
     setReanalyzingJobId(row.job_id)
     try {
-      await reanalyzeMutation.mutateAsync({ jobId: row.job_id, force: true })
+      await reanalyzeJob({ jobId: row.job_id, force: true })
       message.success('已重新触发 AI 分析（后台执行），稍后刷新查看结果')
       setTimeout(() => {
         refetch()
@@ -258,7 +258,7 @@ function CIDailyComprehensiveReport() {
     } finally {
       setReanalyzingJobId(null)
     }
-  }
+  }, [reanalyzeJob, refetch])
 
   const handleCollectRawLogs = async () => {
     const targets = (activeReport?.failures ?? []).filter(
@@ -610,7 +610,7 @@ function CIDailyComprehensiveReport() {
         ),
       },
     ],
-    [reanalyzingJobId, reanalyzeMutation],
+    [reanalyzingJobId, handleReanalyze],
   )
 
   const charts = (activeReport?.charts ?? {}) as Record<string, string>
@@ -871,7 +871,7 @@ function CIDailyComprehensiveReport() {
             `}</style>
             <Table<ComprehensiveReportFailure>
               className="cmp-fail-table"
-              rowKey={(r) => (r as any)._key || String(r.run_id)}
+              rowKey={(r) => ('_key' in r && typeof r._key === 'string' && r._key) || String(r.run_id)}
               size="small"
               columns={failureColumns}
               dataSource={sortedFailures as ComprehensiveReportFailure[]}
@@ -914,7 +914,7 @@ function CIDailyComprehensiveReport() {
                             <RechartsTooltip
                               formatter={(v: number, _n, entry) => [
                                 `${v} 次 (${total ? ((Number(v) / total) * 100).toFixed(1) : 0}%)`,
-                                (entry?.payload as any)?.name || '',
+                                entry?.payload?.name || '',
                               ]}
                               labelFormatter={() => ''}
                             />
@@ -972,7 +972,7 @@ function CIDailyComprehensiveReport() {
                       <RechartsTooltip
                         formatter={(v: number, _n, entry) => [
                           `${v} 次 (${total ? ((Number(v) / total) * 100).toFixed(1) : 0}%)`,
-                          (entry?.payload as any)?.fullName || '',
+                          entry?.payload?.fullName || '',
                         ]}
                         labelFormatter={() => ''}
                       />

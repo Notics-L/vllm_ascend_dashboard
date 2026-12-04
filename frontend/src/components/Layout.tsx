@@ -201,7 +201,7 @@ function Layout() {
             return {
               ...item,
               children: [
-                ...item.children as any[],
+                ...(item.children ?? []),
                 { key: '/contributor-board', icon: <CodeOutlined />, label: '贡献者分析' },
               ],
             }

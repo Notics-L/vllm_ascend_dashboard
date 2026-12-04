@@ -328,6 +328,12 @@ export const getContributorTrend = async (
   return response.data
 }
 
+interface AnalysisDataSummary extends Record<string, unknown> {
+  ai_model?: string
+  ai_prompt?: string
+  ai_analysis?: string
+}
+
 export interface SyncRecord {
   id: number
   repo_name: string | null
@@ -820,7 +826,7 @@ export interface ScoringVersion {
   weights: Record<string, number>
   method: 'manual' | 'auto' | 'ai'
   status: 'draft' | 'active' | 'archived'
-  data_summary: Record<string, any> | null
+  data_summary: AnalysisDataSummary | null
   ai_prompt: string | null
   ai_response: string | null
   ai_model: string | null
@@ -860,9 +866,9 @@ export interface ScoreUpdateAudit {
   version_id: number | null
   snapshot_id: number | null
   repo_name: string | null
-  details: Record<string, any> | null
+  details: Record<string, unknown> | null
   summary: string | null
-  weight_diff: Record<string, any> | null
+  weight_diff: VersionCompareResult['weight_diff'] | null
   max_weight_shift: number | null
   created_at: string
   created_by: string | null
@@ -899,7 +905,7 @@ export const getScoringVersion = async (versionId: number) => {
 export const createScoringVersion = async (body: {
   method: string
   weights: Record<string, number>
-  data_summary?: Record<string, any> | null
+  data_summary?: AnalysisDataSummary | null
   confidence_score?: number | null
   ai_prompt?: string | null
   ai_response?: string | null
@@ -959,7 +965,7 @@ export const exportPdfByVersion = async (versionId: number) => {
 export interface AutoWeightsResult {
   weights: Record<string, number>
   confidence: number
-  data_summary: Record<string, any>
+  data_summary: AnalysisDataSummary
   version_id?: number | null
 }
 
@@ -1041,7 +1047,7 @@ export interface AIReportListResponse {
 
 /** 结构化分析维度：量化指标 + markdown/纯文本正文 */
 export interface AIAnalysisDimension {
-  metrics: Record<string, any>
+  metrics: Record<string, unknown>
   content: string
 }
 
@@ -1075,9 +1081,9 @@ export interface AIReportDetail {
   top_contributors?: AITopContributor[] | null
   risk_level?: 'low' | 'medium' | 'high' | string | null
   // ===== 兼容字段（旧前端） =====
-  quadrant_analysis?: Record<string, any> | null
-  individual_evaluations?: Array<Record<string, any>> | null
-  recommendations?: Array<Record<string, any> | string> | null
+  quadrant_analysis?: { summary?: string; quadrants?: Record<string, number>; total?: number; trends?: { period: string; distribution: Record<string, number> }[] } | null
+  individual_evaluations?: Array<Record<string, unknown>> | null
+  recommendations?: Array<{ description?: string; title?: string } | string> | null
   confidence_overall?: number | null
   report_content?: string | null
   quality_status?: string | null

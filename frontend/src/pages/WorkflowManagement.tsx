@@ -178,7 +178,7 @@ function WorkflowManagement() {
       title: '状态',
       key: 'enabled',
       width: 100,
-      render: (_: any, record: Workflow) => (
+      render: (_: unknown, record: Workflow) => (
         <Switch
           checked={record.enabled}
           onChange={() => handleToggleEnabled(record)}
@@ -191,7 +191,7 @@ function WorkflowManagement() {
       title: '操作',
       key: 'action',
       width: 150,
-      render: (_: any, record: Workflow) => (
+      render: (_: unknown, record: Workflow) => (
         <Space>
           <Button
             type="link"
