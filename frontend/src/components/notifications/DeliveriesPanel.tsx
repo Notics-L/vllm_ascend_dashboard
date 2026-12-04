@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../../utils/requestError'
 import { useState } from 'react'
 import { Button, Card, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { ReloadOutlined, SendOutlined } from '@ant-design/icons'
@@ -51,8 +52,8 @@ export default function DeliveriesPanel() {
     try {
       await retry.mutateAsync(row.id)
       message.success('已重新发送')
-    } catch (e: any) {
-      message.error(e?.response?.data?.detail || e?.message || '重试失败')
+    } catch (e) {
+      message.error(responseErrorText(e) || errorText(e) || '重试失败')
     }
   }
 

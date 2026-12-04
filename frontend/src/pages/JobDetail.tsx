@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../utils/requestError'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Card, Button, Space, Typography, Tag, Descriptions, Timeline, Empty, Alert, message, Spin } from 'antd'
 import {
@@ -48,8 +49,8 @@ function JobDetail() {
 
   const { data: job, isLoading, refetch } = useJobDetail(jobIdNum)
   const { data: jobOwners } = useJobOwners()
-  const { data: analysis, isLoading: analysisLoading } = useJobFailureAnalysis(jobIdNum)
-  const { data: reportData, isLoading: reportLoading } = useFailureAnalysisReport(
+  const { data: analysis } = useJobFailureAnalysis(jobIdNum)
+  const { data: reportData } = useFailureAnalysisReport(
     analysis?.analysis_status === 'completed' ? analysis?.id : null
   )
   const analyzeMutation = useAnalyzeFailedJob()
@@ -72,8 +73,8 @@ function JobDetail() {
 
   useEffect(() => {
     if (analyzeMutation.isError) {
-      const errorMsg = (analyzeMutation.error as any)?.response?.data?.detail ||
-        (analyzeMutation.error as any)?.message || '分析失败，请稍后重试'
+      const errorMsg = responseErrorText(analyzeMutation.error) ||
+        errorText(analyzeMutation.error) || '分析失败，请稍后重试'
       message.error(errorMsg)
     }
   }, [analyzeMutation.isError, analyzeMutation.error])
@@ -373,7 +374,7 @@ function JobDetail() {
       <Card title="Steps 详情" style={{ marginBottom: 24 }}>
         {job.steps_data && job.steps_data.length > 0 ? (
           <Timeline
-            items={job.steps_data.map((step: any, index: number) => {
+            items={job.steps_data.map((step, index: number) => {
               const isFailure = step.conclusion === 'failure'
               
               return {

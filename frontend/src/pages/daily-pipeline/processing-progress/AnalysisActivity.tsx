@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button } from 'antd'
 import { CheckCircleOutlined, ClockCircleOutlined, CloseCircleOutlined, LoadingOutlined, RedoOutlined } from '@ant-design/icons'
 import type { AdviceTurn } from '../../../services/dailyAnalysis'
+import { retryLabel } from './analysisRetryLabel'
 
 type Event = AdviceTurn['events'][number]
 type ActivityState = 'done' | 'working' | 'retry' | 'failed' | 'recorded'
@@ -17,10 +18,6 @@ const icons = {
   failed: CloseCircleOutlined, recorded: ClockCircleOutlined,
 }
 const visibleCount = 4
-
-export function retryLabel(event: Event) {
-  return event.retry != null ? `模型重试（${event.retry}${event.maxRetries ? '/' + event.maxRetries : ''}）` : '模型重试'
-}
 
 function collectActivities(events: Event[], active: boolean) {
   const rows: Activity[] = []

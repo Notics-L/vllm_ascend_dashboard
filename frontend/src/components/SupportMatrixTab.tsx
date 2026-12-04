@@ -81,7 +81,7 @@ export default function SupportMatrixTab() {
       }
       setSyncing(false)
     },
-    onError: (err: any) => {
+    onError: (err) => {
       message.error(`同步出错: ${err?.message || '未知错误'}`)
       setSyncing(false)
     },
@@ -159,7 +159,7 @@ export default function SupportMatrixTab() {
       key: col.key,
       width: 70,
       align: 'center' as const,
-      render: (_: any, record: SupportMatrixModel) =>
+      render: (_: unknown, record: SupportMatrixModel) =>
         renderFeatureCell(record.features[col.key], record.verified_features[col.key]),
     })),
   ]

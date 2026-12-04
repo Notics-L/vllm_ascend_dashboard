@@ -23,7 +23,7 @@ interface ModelTrendChartProps {
  * 计算 Y 轴的合理范围
  */
 const calculateYAxisDomain = (values: (number | string)[]) => {
-  const numericValues = values.filter(v => typeof v === 'number' && !isNaN(v)) as number[]
+  const numericValues = values.filter((v): v is number => typeof v === 'number' && !isNaN(v)) as number[]
   if (numericValues.length === 0) return [0, 100]
   
   const minValue = Math.min(...numericValues)
@@ -39,9 +39,6 @@ const calculateYAxisDomain = (values: (number | string)[]) => {
 /**
  * 判断是否需要百分比格式化
  */
-const isPercentage = (values: (number | string)[]) => {
-  return values.every(v => typeof v === 'number' && v >= 0 && v <= 1)
-}
 
 /**
  * 单个 Task 的趋势图组件（多个指标用不同折线表示）
@@ -56,7 +53,7 @@ function TaskTrendChart({
 }: {
   taskName: string
   metrics: string[]
-  data: any[]
+  data: Record<string, unknown>[]
   height: number
   colorIndex: number
 }) {
@@ -71,7 +68,7 @@ function TaskTrendChart({
     data.map(d => {
       const key = `${taskName}.${metricKey}`
       return d[key]
-    }).filter(v => typeof v === 'number' && !isNaN(v))
+    }).filter((v): v is number => typeof v === 'number' && !isNaN(v))
   )
   const yAxisDomain = calculateYAxisDomain(allValues)
 
@@ -155,7 +152,7 @@ function TaskTrendChart({
             }}
           />
           <Tooltip
-            formatter={(value: any, name: string) => {
+            formatter={(value, name) => {
               if (typeof value === 'number') {
                 if (value >= 1000000) return [(value / 1000000).toFixed(2) + 'M', name]
                 if (value >= 1000) return [(value / 1000).toFixed(2) + 'K', name]
@@ -167,13 +164,13 @@ function TaskTrendChart({
           />
           <Legend
             // 使用自定义图例渲染来完全控制点击行为
-            content={({ payload }: any) => {
+            content={({ payload }) => {
               if (!payload || !Array.isArray(payload)) {
                 return null
               }
               return (
                 <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                  {payload.map((entry: any, index: number) => {
+                  {payload.map((entry, index: number) => {
                     // entry.dataKey 是完整的 taskName.metricKey 格式
                     const fullKey = entry.dataKey as string
                     // 提取原始的 metricKey（去掉 taskName 前缀）
@@ -251,22 +248,18 @@ export function ModelTrendChart({
   }
 
   // 提取所有 task 和指标
-  const taskMetricsMap = new Map<string, Map<string, any[]>>()
+  const taskMetricsMap = new Map<string, Set<string>>()
   
   data.forEach(item => {
     // 处理 tasks 中的指标
     if (item.tasks && Array.isArray(item.tasks)) {
-      item.tasks.forEach((task: any) => {
+      item.tasks.forEach((task) => {
         if (task.name && task.metrics) {
           if (!taskMetricsMap.has(task.name)) {
-            taskMetricsMap.set(task.name, new Map())
+            taskMetricsMap.set(task.name, new Set())
           }
           const taskMap = taskMetricsMap.get(task.name)!
-          Object.entries(task.metrics).forEach(([key, value]) => {
-            if (!taskMap.has(key)) {
-              taskMap.set(key, [])
-            }
-          })
+          Object.keys(task.metrics).forEach(key => taskMap.add(key))
         }
       })
     }
@@ -274,7 +267,7 @@ export function ModelTrendChart({
 
   // 转换数据格式
   const chartData = data.map((item) => {
-    const point: any = {
+    const point: Record<string, unknown> = {
       date: item.date,
       pass_fail: item.pass_fail,
     }
@@ -288,7 +281,7 @@ export function ModelTrendChart({
     
     // Task 指标：taskName.metricKey
     if (item.tasks && Array.isArray(item.tasks)) {
-      item.tasks.forEach((task: any) => {
+      item.tasks.forEach((task) => {
         if (task.name && task.metrics) {
           Object.entries(task.metrics).forEach(([key, value]) => {
             const taskMetricKey = `${task.name}.${key}`

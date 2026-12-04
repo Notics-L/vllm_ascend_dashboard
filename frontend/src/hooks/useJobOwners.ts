@@ -57,7 +57,7 @@ export const useUpdateJobOwner = () => {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: ({ ownerId, data }: { ownerId: number; data: any }) =>
+    mutationFn: ({ ownerId, data }: { ownerId: number; data: Parameters<typeof jobOwnersApi.updateJobOwner>[1] }) =>
       jobOwnersApi.updateJobOwner(ownerId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['job-owners'] })

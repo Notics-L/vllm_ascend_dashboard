@@ -61,7 +61,7 @@ export interface AlertHistory {
   cluster_id: number | null
   cluster_name: string | null
   node_name: string | null
-  condition_details: any
+  condition_details: unknown
   triggered_at: string
   notification_sent: boolean
   notification_error: string | null

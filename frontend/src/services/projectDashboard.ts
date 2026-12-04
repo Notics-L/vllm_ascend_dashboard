@@ -17,6 +17,7 @@ export interface VllmVersionInfo {
 }
 
 export interface ModelSupportEntry {
+  [key: string]: string | number | boolean | null | undefined
   model_name: string
   series: string
   support: 'supported' | 'experimental' | 'not_supported' | 'untested'
@@ -101,7 +102,7 @@ export interface TagComparisonResult {
 export interface ProjectDashboardConfig {
   id: number
   config_key: string
-  config_value: Record<string, any>
+  config_value: Partial<ModelSupportMatrix> & Record<string, unknown>
   description: string | null
   created_at: string
   updated_at: string
@@ -234,7 +235,7 @@ export const getDashboardConfig = async () => {
  */
 export const updateDashboardConfig = async (
   configKey: string,
-  configValue: Record<string, any>,
+  configValue: Record<string, unknown>,
   description?: string
 ) => {
   const response = await api.put<{ success: boolean; message: string; config: ProjectDashboardConfig }>(

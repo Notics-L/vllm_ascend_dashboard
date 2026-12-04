@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Card, Tabs, Statistic, Row, Col, Table, Tag, Space, Button, message, Spin, Typography, Avatar, Tooltip, Badge, Select, Input } from 'antd'
@@ -745,8 +746,8 @@ const MetricsTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: 
           <BarChart data={percentileChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-            <YAxis tickFormatter={(v: any) => formatHours(Number(v))} tick={{ fontSize: 12 }} />
-            <RechartsTooltip formatter={(v: any) => formatHours(Number(v))} />
+            <YAxis tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12 }} />
+            <RechartsTooltip formatter={(v) => formatHours(Number(v))} />
             <Legend />
             <Bar dataKey="P50" fill="#1677ff" radius={[3, 3, 0, 0]} />
             <Bar dataKey="P90" fill="#faad14" radius={[3, 3, 0, 0]} />
@@ -780,9 +781,9 @@ const MetricsTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: 
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="day" tickFormatter={(d: any) => `${d}d`} tick={{ fontSize: 12 }} />
-              <YAxis domain={[0, 100]} tickFormatter={(v: any) => `${v}%`} tick={{ fontSize: 12 }} />
-              <RechartsTooltip formatter={(v: any) => `${Math.round(Number(v))}%`} labelFormatter={(d: any) => `${d} 天内`} />
+              <XAxis dataKey="day" tickFormatter={(d) => `${d}d`} tick={{ fontSize: 12 }} />
+              <YAxis domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12 }} />
+              <RechartsTooltip formatter={(v) => `${Math.round(Number(v))}%`} labelFormatter={(d) => `${d} 天内`} />
               <Area type="monotone" dataKey="percent" stroke="#1677ff" fill="url(#survivalGrad)" name="累计合并率" />
               {p50Day !== null && <ReferenceLine x={p50Day} stroke="#52c41a" strokeDasharray="4 4" label={{ value: `P50 ${p50Day}d`, position: 'top', fill: '#52c41a', fontSize: 11 }} />}
               {p90Day !== null && <ReferenceLine x={p90Day} stroke="#faad14" strokeDasharray="4 4" label={{ value: `P90 ${p90Day}d`, position: 'top', fill: '#faad14', fontSize: 11 }} />}
@@ -796,9 +797,9 @@ const MetricsTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: 
           <ResponsiveContainer width="100%" height={Math.max(260, slowestChartData.length * 34)}>
             <BarChart data={slowestChartData} layout="vertical" margin={{ top: 8, right: 24, left: 8, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-              <XAxis type="number" tickFormatter={(v: any) => formatHours(Number(v))} tick={{ fontSize: 12 }} />
+              <XAxis type="number" tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12 }} />
               <YAxis type="category" dataKey="name" width={240} tick={{ fontSize: 11 }} />
-              <RechartsTooltip formatter={(v: any) => formatHours(Number(v))} />
+              <RechartsTooltip formatter={(v) => formatHours(Number(v))} />
               <Bar dataKey="hours" name="合并耗时" radius={[0, 3, 3, 0]}>
                 {slowestChartData.map((entry, i) => (
                   <Cell key={i} fill={entry.hours >= 72 ? '#ff4d4f' : entry.hours >= 24 ? '#faad14' : '#52c41a'} />
@@ -819,10 +820,10 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
   const [reviewerPage, setReviewerPage] = useState(1)
   const pageSize = 20
 
-  const { data: authorData, isLoading: authorLoading, isFetching: authorFetching } = hooks.usePRPipelineContributors(
+  const { data: authorData, isFetching: authorFetching } = hooks.usePRPipelineContributors(
     period, 'author', (authorPage - 1) * pageSize, pageSize, authorCompany,
   )
-  const { data: reviewerData, isLoading: reviewerLoading, isFetching: reviewerFetching } = hooks.usePRPipelineContributors(
+  const { data: reviewerData, isFetching: reviewerFetching } = hooks.usePRPipelineContributors(
     period, 'reviewer', (reviewerPage - 1) * pageSize, pageSize, reviewerCompany,
   )
 
@@ -1004,8 +1005,8 @@ const SyncButton = ({ daysBack }: { daysBack: number }) => {
           message.success(data?.message || '同步已开始')
         }
       },
-      onError: (error: any) => {
-        message.error(error?.response?.data?.detail || '同步失败')
+      onError: (error) => {
+        message.error(responseErrorText(error) || '同步失败')
       },
     })
   }

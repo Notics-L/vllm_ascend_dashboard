@@ -105,7 +105,7 @@ function GaugeChart({ score, size = 'normal' }: { score: number | null; size?: '
       window.removeEventListener('resize', onResize)
       chart.dispose()
     }
-  }, [score, size])
+  }, [score, size, color, dim.axisW, dim.pointerW])
 
   return (
     <div style={{ width: '100%', textAlign: 'center' }}>
@@ -123,7 +123,7 @@ function GaugeChart({ score, size = 'normal' }: { score: number | null; size?: '
 interface TriggerFormValues {
   workflow_id: number | undefined
   evaluation_type: string
-  date_range: any[] | null
+  date_range: [Dayjs | null, Dayjs | null] | null
   model_name: string | undefined
 }
 
@@ -600,7 +600,7 @@ function HistoryTable({
       title: '操作',
       key: 'action',
       width: 140,
-      render: (_: any, record: AIEvaluationSummary) => (
+      render: (_: unknown, record: AIEvaluationSummary) => (
         <Space size="small">
           <Button
             type="link"

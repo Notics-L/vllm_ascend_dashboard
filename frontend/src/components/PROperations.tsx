@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import { Card, Input, Button, Space, message, Descriptions, Tag, Spin, Modal, Alert, Typography } from 'antd'
 import { ReloadOutlined, MergeOutlined } from '@ant-design/icons'
@@ -11,7 +12,7 @@ interface PROperationsProps {
 }
 
 export default function PROperations({ isAdmin }: PROperationsProps) {
-  const { data: currentUser } = useCurrentUser()
+  useCurrentUser()
   const isLoggedIn = !!localStorage.getItem('access_token')
 
   const [ciStatusPrNumber, setCiStatusPrNumber] = useState<number | null>(null)
@@ -45,9 +46,9 @@ export default function PROperations({ isAdmin }: PROperationsProps) {
         summary: data.summary,
       })
       setCiStatusPrNumber(prNumber)
-    } catch (error: any) {
+    } catch (error) {
       console.error('[PR CI Status] Error:', error)
-      message.error('加载 CI 状态失败：' + (error.response?.data?.detail || error.message))
+      message.error('加载 CI 状态失败：' + (responseErrorText(error) || errorText(error)))
       setCiStatus(null)
       setCiStatusPrNumber(null)
     } finally {
@@ -74,9 +75,9 @@ export default function PROperations({ isAdmin }: PROperationsProps) {
       })
       // 重新加载 CI 状态
       await loadCIStatus(ciStatusPrNumber)
-    } catch (error: any) {
+    } catch (error) {
       message.error({
-        content: '操作失败：' + (error.response?.data?.detail || error.message),
+        content: '操作失败：' + (responseErrorText(error) || errorText(error)),
         key: 'pr-action',
         duration: 5
       })
@@ -105,9 +106,9 @@ export default function PROperations({ isAdmin }: PROperationsProps) {
       setPrActionModalVisible(false)
       // 重新加载 CI 状态
       await loadCIStatus(ciStatusPrNumber)
-    } catch (error: any) {
+    } catch (error) {
       message.error({
-        content: '操作失败：' + (error.response?.data?.detail || error.message),
+        content: '操作失败：' + (responseErrorText(error) || errorText(error)),
         key: 'pr-action',
         duration: 5
       })

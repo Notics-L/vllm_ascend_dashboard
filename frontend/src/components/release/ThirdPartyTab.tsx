@@ -63,7 +63,6 @@ import { formatTimezone } from '@/utils/timezone'
 import type { Workflow } from '@/services/releaseManagement'
 
 const { Text } = Typography
-const { Option } = Select
 
 /* ===================== 基线状态标签 ===================== */
 
@@ -300,7 +299,6 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [snapshot, setSnapshot] = useState<ThirdPartySnapshot | null>(null)
   const [snapshotLoading, setSnapshotLoading] = useState(false)
   const [diff, setDiff] = useState<ThirdPartyRunDiff | null>(null)
-  const [diffLoading, setDiffLoading] = useState(false)
 
   /* ─── 快照筛选 ─── */
   const [componentSearch, setComponentSearch] = useState('')
@@ -386,9 +384,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     loadOverview()
     if (selectedIds && selectedIds.length > 0) {
       setWfId(selectedIds[0])
-      loadRuns(selectedIds[0])
     }
-  }, [])
+  }, [loadBaselines, loadOverview, selectedIds])
 
   /* ─── 工作流切换 ─── */
   useEffect(() => {

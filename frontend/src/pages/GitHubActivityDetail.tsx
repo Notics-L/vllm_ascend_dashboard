@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Card, Table, Space, Tag, Typography, Button, Tooltip, Alert, message, Tabs, Empty, DatePicker, Modal, Segmented } from 'antd'
@@ -85,7 +86,7 @@ function GitHubActivityDetail() {
   // 获取每日数据
   const { data, isLoading, refetch } = useDailyData(project || '', selectedDate)
 
-  const { data: llmProviders } = useLLMProviders()
+  useLLMProviders()
 
   const { data: trendData, isLoading: isTrendLoading } = useTrendData(project || '', trendDays)
 
@@ -123,8 +124,8 @@ function GitHubActivityDetail() {
       refetch()
       queryClient.invalidateQueries({ queryKey: ['daily-data', project, selectedDate] })
       queryClient.invalidateQueries({ queryKey: ['available-dates', project] })
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '采集失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '采集失败')
     } finally {
       setIsFetching(false)
       setIsConfirmVisible(false)
@@ -143,8 +144,8 @@ function GitHubActivityDetail() {
       // 刷新数据
       refetch()
       queryClient.invalidateQueries({ queryKey: ['daily-data', project, selectedDate] })
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '刷新失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '刷新失败')
     } finally {
       setIsFetching(false)
     }
@@ -351,7 +352,7 @@ function GitHubActivityDetail() {
       key: 'assignee',
       width: 120,
       filters: (commitAnalysisData?.filters.assignees || []).map((assignee) => ({ text: assignee, value: assignee })),
-      onFilter: (value: any, record: CommitTableItem) => (record.analysis?.assignee || '') === value,
+      onFilter: (value: boolean | React.Key, record: CommitTableItem) => (record.analysis?.assignee || '') === value,
       render: (_: unknown, record: CommitTableItem) => record.analysis?.assignee ? <Tag>{record.analysis.assignee}</Tag> : '-',
     },
     {
@@ -359,7 +360,7 @@ function GitHubActivityDetail() {
       key: 'change_type',
       width: 120,
       filters: CHANGE_TYPES.map((type) => ({ text: type, value: type })),
-      onFilter: (value: any, record: CommitTableItem) => record.analysis?.change_type === value,
+      onFilter: (value: boolean | React.Key, record: CommitTableItem) => record.analysis?.change_type === value,
       render: (_: unknown, record: CommitTableItem) => record.analysis?.change_type ? (
         <Tag color={getChangeTypeColor(record.analysis.change_type)}>{record.analysis.change_type}</Tag>
       ) : '-',
@@ -369,7 +370,7 @@ function GitHubActivityDetail() {
       key: 'analysis_status',
       width: 110,
       filters: ANALYSIS_STATUSES.map((status) => ({ text: status, value: status })),
-      onFilter: (value: any, record: CommitTableItem) => (record.analysis?.status || '未分析') === value,
+      onFilter: (value: boolean | React.Key, record: CommitTableItem) => (record.analysis?.status || '未分析') === value,
       render: (_: unknown, record: CommitTableItem) => {
         const status = record.analysis?.status || '未分析'
         return <Tag color={getStatusColor(status)}>{status}</Tag>
@@ -584,13 +585,13 @@ function GitHubActivityDetail() {
                           }}
                         />
                         <Line type="monotone" dataKey="pr_count" stroke="#1890ff" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
-                          label={({ x, y, value, index }: any) => value > 0 ? <text key={`pr-${index}`} x={x} y={y - 12} fill="#1890ff" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`pr-empty-${index}`} />}
+                          label={({ x, y, value, index }) => value > 0 ? <text key={`pr-${index}`} x={x} y={y - 12} fill="#1890ff" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`pr-empty-${index}`} />}
                         />
                         <Line type="monotone" dataKey="issue_count" stroke="#fa8c16" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
-                          label={({ x, y, value, index }: any) => value > 0 ? <text key={`issue-${index}`} x={x} y={y - 12} fill="#fa8c16" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`issue-empty-${index}`} />}
+                          label={({ x, y, value, index }) => value > 0 ? <text key={`issue-${index}`} x={x} y={y - 12} fill="#fa8c16" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`issue-empty-${index}`} />}
                         />
                         <Line type="monotone" dataKey="commit_count" stroke="#52c41a" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
-                          label={({ x, y, value, index }: any) => value > 0 ? <text key={`commit-${index}`} x={x} y={y - 12} fill="#52c41a" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`commit-empty-${index}`} />}
+                          label={({ x, y, value, index }) => value > 0 ? <text key={`commit-${index}`} x={x} y={y - 12} fill="#52c41a" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`commit-empty-${index}`} />}
                         />
                       </LineChart>
                     </ResponsiveContainer>

@@ -4,7 +4,7 @@ import { getFeatureCompatibility } from '../services/models'
 import type { FeatureCompatEntry } from '../types/models'
 import dayjs from 'dayjs'
 
-const { Text, Title } = Typography
+const { Text } = Typography
 
 const COMPAT_COLORS: Record<string, string> = {
   full: '#52c41a',

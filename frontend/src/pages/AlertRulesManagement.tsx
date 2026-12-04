@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import {
   Button, Card, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space,
@@ -43,12 +44,12 @@ function AlertRulesManagement() {
   const createMutation = useMutation({
     mutationFn: createAlertRule,
     onSuccess: () => { message.success('已创建'); setModalOpen(false); form.resetFields(); setGroups([{ logic: 'AND', conditions: [newCondition()] }]) },
-    onError: (e: any) => message.error(e?.response?.data?.detail || '创建失败'),
+    onError: (e) => message.error(responseErrorText(e) || '创建失败'),
   })
   const updateMutation = useMutation({
     mutationFn: ({ id, data }: { id: number; data: AlertRuleUpdate }) => updateAlertRule(id, data),
     onSuccess: () => { message.success('已更新'); setModalOpen(false); setEditingRule(null); form.resetFields() },
-    onError: (e: any) => message.error(e?.response?.data?.detail || '更新失败'),
+    onError: (e) => message.error(responseErrorText(e) || '更新失败'),
   })
   const deleteMutation = useMutation({
     mutationFn: deleteAlertRule,

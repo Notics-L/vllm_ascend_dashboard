@@ -263,7 +263,7 @@ function Dashboard() {
               {progress?.workflow_details && Object.keys(progress.workflow_details).length > 0 && (
                 <Card title="Workflow 详情" size="small" className="stripe-sub-card">
                   <Timeline
-                    items={Object.entries(progress.workflow_details).map(([name, detail]: [string, any]) => ({
+                    items={Object.entries(progress.workflow_details).map(([name, detail]) => ({
                       color: detail.status === 'completed' ? '#15be53' : detail.status === 'failed' ? '#ff4d4f' : '#533afd',
                       children: (
                         <Space direction="vertical" size={0} className="stripe-timeline-item">

@@ -1,3 +1,4 @@
+import type { FailureAnalysis } from '../services/failureAnalysis'
 import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Card, Table, Space, Tag, Typography, Button, Descriptions, Alert, Select, Tooltip } from 'antd'
@@ -44,7 +45,7 @@ function JobRuns() {
   const [daysFilter, setDaysFilter] = useState<number | 'all'>(7)
   const [modalOpen, setModalOpen] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null)
-  const [selectedAnalysis, setSelectedAnalysis] = useState<any>(null)
+  const [selectedAnalysis, setSelectedAnalysis] = useState<FailureAnalysis | null>(null)
 
   const { data: jobRuns, isLoading: runsLoading, refetch } = useQuery<JobRun[]>({
     queryKey: ['job-runs', workflowName, jobName, daysFilter],
@@ -84,7 +85,7 @@ function JobRuns() {
     (jo) => jo.workflow_name === workflowName && jo.job_name === jobName
   )
 
-  const analysisMap = new Map<number, any>()
+  const analysisMap = new Map<number, FailureAnalysis>()
   if (analysisData?.items) {
     for (const item of analysisData.items) {
       if (item.job_name === jobName) {
@@ -145,7 +146,7 @@ function JobRuns() {
         { text: '其他', value: 'other' },
       ],
       filteredValue: conclusionFilter,
-      onFilter: (value: any, record: JobRun) => {
+      onFilter: (value: boolean | React.Key, record: JobRun) => {
         if (value === 'other') {
           return record.conclusion !== 'success' && record.conclusion !== 'failure' && record.conclusion !== 'cancelled'
         }
@@ -187,7 +188,7 @@ function JobRuns() {
       title: '操作',
       key: 'action',
       width: 160,
-      render: (_: any, record: JobRun) => (
+      render: (_: unknown, record: JobRun) => (
         <Space>
           <Button
             type="link"
@@ -225,7 +226,7 @@ function JobRuns() {
       title: '问题分类',
       key: 'problem_category',
       width: 100,
-      render: (_: any, record: JobRun) => {
+      render: (_: unknown, record: JobRun) => {
         const analysis = analysisMap.get(record.job_id)
         if (!analysis || !analysis.problem_category) return '-'
         const catInfo = PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: '#64748d', label: analysis.problem_category }
@@ -237,7 +238,7 @@ function JobRuns() {
       key: 'root_cause_summary',
       width: 200,
       ellipsis: true,
-      render: (_: any, record: JobRun) => {
+      render: (_: unknown, record: JobRun) => {
         const analysis = analysisMap.get(record.job_id)
         if (!analysis?.root_cause_summary) return '-'
         return (
@@ -252,7 +253,7 @@ function JobRuns() {
       key: 'improvement_measures_summary',
       width: 200,
       ellipsis: true,
-      render: (_: any, record: JobRun) => {
+      render: (_: unknown, record: JobRun) => {
         const analysis = analysisMap.get(record.job_id)
         if (!analysis?.improvement_measures_summary) return '-'
         return (

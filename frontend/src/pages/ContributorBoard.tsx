@@ -1,4 +1,6 @@
-﻿import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+﻿import { isAxiosError } from 'axios'
+import { responseErrorText } from '../utils/requestError'
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import * as echarts from 'echarts'
 import {useNavigate, useParams} from 'react-router-dom'
 
@@ -69,75 +71,7 @@ import {
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { formatTimezone, fromTimezoneNow } from '@/utils/timezone'
-import {
-  type ContributorDetail,
-  ExtendedTrend,
-  getExtendedTrend,
-  getContributorDetail,
-  getContributorDistribution,
-  getContributorHeatmap,
-  getContributorPolicy,
-  getContributorTimeline,
-  type ContributorHeatmap as HeatmapType,
-  type ContributorDistribution as DistributionType,
-  type ContributorTimeline as TimelineType,
-  getQuadrantData,
-  getRanking,
-  getReposList,
-  getRoleStats,
-  PolicyResult,
-  type QuadrantData,
-  type RankingItem,
-  type RoleStats,
-  getContributorBoardSettings,
-  type ContributorBoardSettings as SettingsType,
-  type ScoringWeightsConfig,
-  updateQuadrantConfig,
-  updateScoringWeights,
-  updateRoleThresholds,
-  recalculateScores,
-  getActiveScoringVersion,
-  listScoringVersions,
-  listScoreSnapshots,
-  listScoreAuditLogs,
-  createScoringVersion,
-  applyScoringVersion,
-  rollbackScoringVersion,
-  compareScoringVersions,
-  calculateAutoWeights,
-  aiAnalyzeWeights,
-  exportPdfByVersion,
-  generateAIReport,
-  listAIReports,
-  getAIReportDetail,
-  exportComprehensivePdf,
-  generateScoreSnapshot,
-  type AIReportListItem,
-  type AIReportDetail as AIReportDetailType,
-  type AIAnalysisDimension,
-  type AITopContributor,
-  type ScoringVersion,
-  type VersionCompareResult,
-  type ScoreSnapshot,
-  type ScoreUpdateAudit,
-  WEIGHT_DIMENSIONS,
-  WEIGHT_LABELS,
-  METHOD_CONFIG,
-  normalizeWeights,
-   type AutoWeightsResult,
-  getSyncSchedule,
-  updateSyncSchedule,
-  type ContributorSyncScheduleConfig,
-     syncContributors,
-     type SyncRecord,
-     type SyncSummary,
-      getSyncStatus,
-      getSyncHistory,
-       getSyncSummary,
-       cancelSync,
-       clearSyncData,
-       triggerDailyBackfill,
-} from '../services/contributorBoard'
+import { type ContributorDetail, ExtendedTrend, getExtendedTrend, getContributorDetail, getContributorDistribution, getContributorHeatmap, getContributorPolicy, getContributorTimeline, type ContributorHeatmap as HeatmapType, type ContributorDistribution as DistributionType, type ContributorTimeline as TimelineType, getQuadrantData, getRanking, getReposList, getRoleStats, PolicyResult, type QuadrantData, type RankingItem, type RoleStats, getContributorBoardSettings, type ContributorBoardSettings as SettingsType, recalculateScores, getActiveScoringVersion, listScoringVersions, listScoreSnapshots, listScoreAuditLogs, createScoringVersion, rollbackScoringVersion, compareScoringVersions, calculateAutoWeights, aiAnalyzeWeights, exportPdfByVersion, generateAIReport, listAIReports, getAIReportDetail, exportComprehensivePdf, generateScoreSnapshot, type AIReportListItem, type AIReportDetail as AIReportDetailType, type AIAnalysisDimension, type AITopContributor, type ScoringVersion, type VersionCompareResult, type ScoreSnapshot, type ScoreUpdateAudit, WEIGHT_DIMENSIONS, WEIGHT_LABELS, METHOD_CONFIG, normalizeWeights, type AutoWeightsResult, getSyncSchedule, updateSyncSchedule, type ContributorSyncScheduleConfig, syncContributors, type SyncRecord, type SyncSummary, getSyncStatus, getSyncHistory, getSyncSummary, cancelSync, clearSyncData, triggerDailyBackfill } from '../services/contributorBoard'
 import { getLLMProviders, type LLMProvider } from '../services/dailySummary'
 import MarkdownRenderer from '../components/MarkdownRenderer'
 
@@ -276,7 +210,7 @@ function SingleChart({
   const navigate = useNavigate()
   const disabledQuadsRef = useRef(new Set<string>())
 
-  const buildOption = useCallback((disabled: Set<string>) => {
+  const buildOption = useCallback((disabled: Set<string>): echarts.EChartsOption | null => {
     let filtered = data
     if (highlightedLogins.size > 0) {
       filtered = filtered.filter(p => highlightedLogins.has(p.login))
@@ -291,7 +225,7 @@ function SingleChart({
     const xMax = Math.ceil((fXMax + 1) * 1.15)
     const yMax = Math.max(15, Math.ceil((fYMax + 1) * 1.15))
 
-    const series: any[] = []
+    const series: echarts.SeriesOption[] = []
     const allQuads = ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
     for (const q of allQuads) {
       const qData = filtered.filter(p => p.quadrant === q)
@@ -317,9 +251,9 @@ function SingleChart({
     return {
       tooltip: {
         trigger: 'item',
-        formatter: (params: any) => {
-          const raw = params.data
-          if (!raw || !raw.value) return ''
+        formatter: (params) => {
+          const raw = (Array.isArray(params) ? params[0] : params).data
+          if (!isScatterDatum(raw)) return ''
           const [xVal, yVal, zVal] = raw.value
           const login = raw.login
           const quadrant = raw.quadrant
@@ -395,15 +329,16 @@ function SingleChart({
     const opt = buildOption(disabledQuadsRef.current)
     if (opt) inst.setOption(opt, true)
 
-    inst.on('click', (params: any) => {
-      if (params.data?.login) navigateToDetail(navigate, params.data.login, sourceTab, undefined)
+    inst.on('click', (params) => {
+      if (isScatterDatum(params.data) && params.data.login) navigateToDetail(navigate, params.data.login, sourceTab, undefined)
     })
 
-    inst.on('legendselectchanged', (params: any) => {
-      const selected = params.selected
+    inst.on('legendselectchanged', (params) => {
+      if (!params || typeof params !== 'object' || !('selected' in params) || !params.selected || typeof params.selected !== 'object') return
+      const selected = new Map(Object.entries(params.selected))
       const newDisabled = new Set<string>()
       for (const q of ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']) {
-        if (!selected[quadrantLabels[q]]) {
+        if (!selected.get(quadrantLabels[q])) {
           newDisabled.add(q)
         }
       }
@@ -419,7 +354,7 @@ function SingleChart({
       window.removeEventListener('resize', onResize)
       inst.dispose()
     }
-  }, [buildOption, navigate])
+  }, [buildOption, navigate, sourceTab])
 
   return <div ref={containerRef} style={{ height, width: '100%' }} />
 }
@@ -431,7 +366,7 @@ function QuadSubChart({
   count,
   height = 350,
 }: {
-  option: any;
+  option: echarts.EChartsOption | null;
   title: string;
   color: string;
   count: number;
@@ -447,8 +382,8 @@ function QuadSubChart({
     const inst = echarts.init(el)
     if (option) inst.setOption(option, true)
 
-    inst.on('click', (params: any) => {
-      if (params.data?.login) navigateToDetail(navigate, params.data.login, title.toLowerCase(), undefined)
+    inst.on('click', (params) => {
+      if (isScatterDatum(params.data) && params.data.login) navigateToDetail(navigate, params.data.login, title.toLowerCase(), undefined)
     })
 
     const onResize = () => inst.resize()
@@ -458,7 +393,7 @@ function QuadSubChart({
       window.removeEventListener('resize', onResize)
       inst.dispose()
     }
-  }, [option, navigate])
+  }, [option, navigate, title])
 
   return (
     <Card
@@ -486,6 +421,16 @@ function QuadSubChart({
   )
 }
 
+const quadOrder = ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
+
+function isScatterDatum(data: unknown): data is { value: number[]; login: string; quadrant: string } {
+  return typeof data === 'object' && data !== null
+    && 'value' in data && Array.isArray(data.value) && data.value.length >= 3
+    && data.value.every((value) => typeof value === 'number')
+    && 'login' in data && typeof data.login === 'string'
+    && 'quadrant' in data && typeof data.quadrant === 'string'
+}
+
 function buildScatterOption(
   data: ScatterDataPoint[],
   yLabel: string,
@@ -495,7 +440,7 @@ function buildScatterOption(
   quadFilter?: string,
   isSearchMode?: boolean,
   showXAxisName?: boolean,
-): any {
+): echarts.EChartsOption | null {
   let filtered = quadFilter ? data.filter(p => p.quadrant === quadFilter) : data
 
   if (isSearchMode && filtered.length > 0) {
@@ -512,7 +457,7 @@ function buildScatterOption(
   const xMax = Math.ceil((fXMax + 1) * 1.15)
   const yMax = Math.max(15, Math.ceil((fYMax + 1) * 1.15))
 
-  const series: any[] = []
+  const series: echarts.SeriesOption[] = []
   const quadsToShow = quadFilter ? [quadFilter] : ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
 
   for (const q of quadsToShow) {
@@ -541,9 +486,9 @@ function buildScatterOption(
   return {
     tooltip: {
       trigger: 'item',
-      formatter: (params: any) => {
-        const raw = params.data
-        if (!raw || !raw.value) return ''
+      formatter: (params) => {
+        const raw = (Array.isArray(params) ? params[0] : params).data
+        if (!isScatterDatum(raw)) return ''
         const [xVal, yVal, zVal] = raw.value
         const login = raw.login
         const quadrant = raw.quadrant
@@ -686,7 +631,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
   const quadX = quadrantData?.quad_x ?? 0
   const quadY = quadrantData?.quad_y ?? 0
 
-  const quadOrder = ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
+
 
   const quadOptions = useMemo(() => {
     return quadOrder.map(q =>
@@ -800,7 +745,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
   const [roleStats, setRoleStats] = useState<RoleStats | null>(null)
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 })
   const [rankingDays, setRankingDays] = useState(30)
-  const [hasLoadedOnce, setHasLoadedOnce] = useState(false)
+  const [, setHasLoadedOnce] = useState(false)
   // 排行榜象限 Y 轴已固定为 error_score，无需手动切换（四象限看板的维度选择保留）
 
   const [searchText, setSearchText] = useState('')
@@ -834,14 +779,14 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
   // 立即加载排行榜数据（不等待 settings/stats）
   useEffect(() => {
     fetchRanking(pagination.current, pagination.pageSize)
-  }, [fetchRanking, pagination.current, pagination.pageSize])
+  }, [fetchRanking, pagination])
 
   // 异步加载 stats 和 settings（不阻塞排行榜表格）
   useEffect(() => {
     let cancelled = false
     const loadStats = async () => {
       try {
-        const [_roleStats, _settings] = await Promise.all([
+        const [_roleStats] = await Promise.all([
           getRoleStats({ repo_name: selectedRepo || undefined, days: rankingDays }),
           getContributorBoardSettings().catch(() => null),
         ])
@@ -1239,7 +1184,7 @@ function CronModal({ open, cron, onChange, onClose }: {
   const cronToText = (expr: string) => {
     const parts = expr.split(' ')
     if (parts.length !== 5) return expr
-    const [min, hour, day, _month, dow] = parts
+    const [min, hour, day, , dow] = parts
     if (dow !== '*') {
       const dayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
       const days = dow.split(',').map(n => parseInt(n)).map(n => dayNames[n] || n).join('、')
@@ -1453,177 +1398,6 @@ function CronModal({ open, cron, onChange, onClose }: {
   )
 }
 
-function SettingsTab() {
-  const [form] = Form.useForm()
-  const [settings, setSettings] = useState<SettingsType | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [recalculating, setRecalculating] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      setLoading(true)
-      try {
-        const settingsData = await getContributorBoardSettings()
-        if (!cancelled) {
-          setSettings(settingsData)
-          form.setFieldValue('y_axis_type', settingsData.quadrant_config.y_axis_type)
-          for (const dw of WEIGHT_DIMENSIONS) {
-            form.setFieldValue(dw.key, (settingsData.scoring_weights as unknown as Record<string, number>)[dw.key] ?? 0)
-          }
-          form.setFieldValue('star_threshold', settingsData.role_thresholds.star_threshold)
-          form.setFieldValue('active_threshold', settingsData.role_thresholds.active_threshold)
-          form.setFieldValue('max_error_score', settingsData.role_thresholds.max_error_score)
-        }
-      } catch { /* ignore */ } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    load()
-    return () => { cancelled = true }
-  }, [form])
-
-  const handleSave = async () => {
-    try {
-        const values = await form.validateFields()
-        setSaving(true)
-        const weightsPayload: Record<string, number> = {}
-        for (const dw of WEIGHT_DIMENSIONS) {
-          weightsPayload[dw.key] = values[dw.key] ?? 0
-        }
-        await Promise.all([
-          updateQuadrantConfig(values.y_axis_type),
-          updateScoringWeights(weightsPayload as unknown as ScoringWeightsConfig),
-        updateRoleThresholds({
-          star_threshold: values.star_threshold,
-          active_threshold: values.active_threshold,
-          max_error_score: values.max_error_score,
-        }),
-      ])
-      message.success('设置已保存')
-      window.dispatchEvent(new CustomEvent('settings-updated'))
-      const data = await getContributorBoardSettings()
-      setSettings(data)
-    } catch (err) {
-      message.error('保存失败')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleRecalculate = async () => {
-    try {
-      setRecalculating(true)
-      const result = await recalculateScores()
-      message.success(`重算完成，共更新 ${result?.recalculated_count ?? 0} 位贡献者的分数`)
-      window.dispatchEvent(new CustomEvent('settings-updated'))
-    } catch {
-      message.error('重算失败')
-    } finally {
-      setRecalculating(false)
-    }
-  }
-
-  const cardStyle = {
-    background: '#fff',
-    borderRadius: 12,
-    boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
-    border: '1px solid #f0f0f0',
-  }
-
-  const sliderFormItemStyle = {
-    marginBottom: '8px',
-  }
-
-  return (
-    <Spin spinning={loading}>
-      {/* 顶部操作栏 */}
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 20,
-      }}>
-        <div>
-          <Title level={4} style={{ margin: 0 }}>
-            <SettingOutlined style={{ marginRight: 8, color: '#5b46f5' }} />
-            贡献者分析设置
-          </Title>
-          <Text type="secondary" style={{ fontSize: 13 }}>
-            以下配置将同时影响「四象限看板」和「排行榜中的象限标识」。修改保存后，点击"重算分数"使新权重生效。
-          </Text>
-        </div>
-        <Space>
-          <Button type="primary" loading={saving} onClick={handleSave}>
-            保存设置
-          </Button>
-          <Button danger loading={recalculating} onClick={handleRecalculate}>
-            重算分数
-          </Button>
-        </Space>
-      </div>
-
-      {/* 卡片布局 */}
-      <Row gutter={[20, 20]}>
-        {/* 第一排：Y轴 + 阈值 */}
-        <Col xs={24} md={12}>
-          <Card title={<><FlagOutlined style={{ marginRight: 6, color: '#1890ff' }} />Y 轴指标</>}
-            size="small" style={cardStyle} bodyStyle={{ padding: '20px 24px 24px' }}>
-            <Form form={form}>
-              <Form.Item name="y_axis_type">
-                <Radio.Group buttonStyle="solid" size="middle">
-                  <Radio.Button value="review_count">检视次数</Radio.Button>
-                  <Radio.Button value="error_score">出错评分</Radio.Button>
-                  <Radio.Button value="merged_pr_count">PR合并数</Radio.Button>
-                  <Radio.Button value="code_additions">代码行数</Radio.Button>
-                </Radio.Group>
-              </Form.Item>
-            </Form>
-          </Card>
-        </Col>
-        <Col xs={24} md={12}>
-          <Card title={<><StarOutlined style={{ marginRight: 6, color: '#faad14' }} />角色标签阈值</>}
-            size="small" style={cardStyle} bodyStyle={{ padding: '20px 24px 24px' }}>
-            <Form form={form}>
-              <Form.Item label="明星分数阈值" name="star_threshold" style={sliderFormItemStyle}>
-                <Slider min={0} max={100} step={5}
-                  marks={{ 0: '0', 50: '50', 100: '100' }}
-                  tooltip={{ formatter: (v) => (v ?? 0).toFixed(0) }} />
-              </Form.Item>
-              <Form.Item label="活跃分数阈值" name="active_threshold" style={sliderFormItemStyle}>
-                <Slider min={0} max={50} step={5}
-                  marks={{ 0: '0', 25: '25', 50: '50' }}
-                  tooltip={{ formatter: (v) => (v ?? 0).toFixed(0) }} />
-              </Form.Item>
-              <Form.Item label="最大容错分数" name="max_error_score" style={{ marginBottom: 0 }}>
-                <Slider min={0} max={10} step={0.5}
-                  marks={{ 0: '0', 5: '5', 10: '10' }}
-                  tooltip={{ formatter: (v) => (v ?? 0).toFixed(1) }} />
-              </Form.Item>
-            </Form>
-          </Card>
-        </Col>
-
-        {/* 第二排：7维权重（全宽，标签有足够空间） */}
-        <Col xs={24}>
-          <Card title={<><TrophyOutlined style={{ marginRight: 6, color: '#fa8c16' }} />贡献分数权重（7维，合计建议 ≈ 100）</>}
-            size="small" style={cardStyle} bodyStyle={{ padding: '16px 24px 16px' }}>
-            <Form form={form} layout="inline">
-              {WEIGHT_DIMENSIONS.map((dw, _idx) => (
-                <Form.Item key={dw.key} label={dw.label} name={dw.key}
-                  style={{ marginBottom: 6, display: 'flex', width: '100%', alignItems: 'center' }}>
-                  <Slider style={{ flex: 1, margin: '0 8px' }} min={dw.min} max={dw.max} step={dw.step}
-                    tooltip={{ formatter: (v) => (v ?? 0).toFixed(0) }} />
-                </Form.Item>
-              ))}
-            </Form>
-          </Card>
-        </Col>
-      </Row>
-    </Spin>
-  )
-}
 
 /* ------------------------------------------------------------------ */
 /*                     分析设置 — 权重版本管理                        */
@@ -1633,11 +1407,11 @@ function ContributorBoardSettingsPage() {
   const [activeSubTab, setActiveSubTab] = useState('current')
   const [activeVersion, setActiveVersion] = useState<ScoringVersion | null>(null)
   const [versions, setVersions] = useState<ScoringVersion[]>([])
-  const [versionsTotal, setVersionsTotal] = useState(0)
+  const [, setVersionsTotal] = useState(0)
   const [snapshots, setSnapshots] = useState<ScoreSnapshot[]>([])
-  const [snapshotsTotal, setSnapshotsTotal] = useState(0)
+  const [, setSnapshotsTotal] = useState(0)
   const [audits, setAudits] = useState<ScoreUpdateAudit[]>([])
-  const [auditsTotal, setAuditsTotal] = useState(0)
+  const [, setAuditsTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [calculating, setCalculating] = useState(false)
   const [aiCalculating, setAiCalculating] = useState(false)
@@ -1649,11 +1423,9 @@ function ContributorBoardSettingsPage() {
   const [compareResult, setCompareResult] = useState<VersionCompareResult | null>(null)
   const [selectedSnapshot, setSelectedSnapshot] = useState<ScoreSnapshot | null>(null)
   const [aiReporting, setAiReporting] = useState(false)
-  const [aiReport, setAiReport] = useState<any>(null)
   const [reportLoading, setReportLoading] = useState(false)
   const [aiReports, setAiReports] = useState<AIReportListItem[]>([])
   const [selectedReport, setSelectedReport] = useState<AIReportDetailType | null>(null)
-  const [reportsPage, setReportsPage] = useState(1)
   const [manualWeights, setManualWeights] = useState<Record<string, number>>({})
   const [applyMode, setApplyMode] = useState<'draft' | 'apply' | null>(null)
   const [savingWeights, setSavingWeights] = useState(false)
@@ -1771,16 +1543,16 @@ function ContributorBoardSettingsPage() {
         weights: result.weights as Record<string, number>,
         data_summary: result.data_summary,
         confidence_score: result.confidence,
-        ai_prompt: result.data_summary?.ai_prompt as any,
-        ai_response: aiAnalysis as any,
-        ai_model: aiModel as any,
+        ai_prompt: result.data_summary?.ai_prompt,
+        ai_response: aiAnalysis,
+        ai_model: aiModel,
         description: `AI 评权 (模型: ${aiModel}, 置信度: ${result.confidence.toFixed(2)})`,
         apply_immediately: false,
       })
       message.success(`AI 评权完成 (置信度: ${result.confidence.toFixed(2)}, 模型: ${aiModel})，已创建新版本（草稿）`)
       await loadAll()
-    } catch (e: any) {
-      const msg = e.response?.data?.msg || 'AI 评权失败，请检查 LLM 配置'
+    } catch (e) {
+      const msg = responseErrorText(e, 'msg') || 'AI 评权失败，请检查 LLM 配置'
       message.error(msg)
     } finally {
        setAiCalculating(false)
@@ -1796,17 +1568,16 @@ function ContributorBoardSettingsPage() {
   const handleGenerateAIReport = async (model: string | null, provider?: string | null) => {
     try {
       setAiReporting(true)
-      setAiReport(null)
       const report = await generateAIReport({ report_type: 'adhoc', model, provider }) as AIReportListItem
       message.success(`AI 综合分析报告生成成功 (报告: ${report.report_name})`)
       await loadAll()
-    } catch (e: any) {
-      const detail = e.response?.data?.detail
-      const msg = typeof detail === 'string'
-        ? detail
-        : detail?.message || detail?.detail || 'AI 报告生成失败，请检查 LLM 配置'
-      message.error(msg)
-      if (detail?.suggested_action) {
+    } catch (error) {
+      const detail = isAxiosError<{ detail?: string | { message?: string; detail?: string; suggested_action?: string } }>(error)
+        ? error.response?.data?.detail
+        : undefined
+      const msg = typeof detail === 'string' ? detail : detail?.message || detail?.detail
+      message.error(msg || 'AI 报告生成失败，请检查 LLM 配置')
+      if (typeof detail === 'object' && detail?.suggested_action) {
         message.warning(`建议：${detail.suggested_action}`)
       }
     } finally {
@@ -1870,18 +1641,6 @@ function ContributorBoardSettingsPage() {
     }
   }
 
-  const handleApply = async (versionId: number) => {
-    try {
-      setApplying(versionId)
-      await applyScoringVersion(versionId)
-      message.success('版本应用成功，已重新计算所有分数')
-      await loadAll()
-    } catch {
-      message.error('应用失败')
-    } finally {
-      setApplying(null)
-    }
-  }
 
   const handleRollback = async (versionId: number) => {
     try {
@@ -2208,7 +1967,7 @@ function ContributorBoardSettingsPage() {
                 <div style={{ marginTop: 8 }}>
                   <Text strong>象限变动 ({compareResult.score_impact.quadrant_changes.length} 人):</Text>
                   <div style={{ marginTop: 4 }}>
-                    {compareResult.score_impact.quadrant_changes.map((c: any, i: number) => (
+                    {compareResult.score_impact.quadrant_changes.map((c, i: number) => (
                       <Tag key={i}>{c.login}: {c.from} → {c.to}</Tag>
                     ))}
                   </div>
@@ -2386,7 +2145,7 @@ function ContributorBoardSettingsPage() {
                 pagination={{ pageSize: 10 }}
                 columns={[
                   { title: '用户', dataIndex: 'login', width: 180 },
-                  { title: '分数', dataIndex: 'score', width: 100, sorter: (a: any, b: any) => a.score - b.score, render: (v: number) => Number(v).toFixed(2) },
+                  { title: '分数', dataIndex: 'score', width: 100, sorter: (a, b) => a.score - b.score, render: (v: number) => Number(v).toFixed(2) },
                   { title: '错误分', dataIndex: 'error_score', width: 100 },
                   { title: '象限', dataIndex: 'quadrant', width: 100, render: (q: string) => <Tag color={quadrantColors[q]}>{quadrantLabels[q] || q}</Tag> },
                 ]}
@@ -2415,7 +2174,7 @@ function ContributorBoardSettingsPage() {
                         <Text type="secondary" style={{ fontSize: 12 }}>共 {entries.length} 个维度</Text>
                       </div>
                       <Row gutter={[12, 10]}>
-                        {entries.map(([key, d]: [string, any]) => {
+                        {entries.map(([key, d]) => {
                           const change = Number(d.change) * 100
                           const up = change > 0.001
                           const down = change < -0.001
@@ -2626,7 +2385,7 @@ function ContributorBoardSettingsPage() {
 
                 {/* 四象限分析（兼容旧数据 / LLM 额外返回） */}
                 {selectedReport.quadrant_analysis && (() => {
-                  const qa = selectedReport.quadrant_analysis as Record<string, any>
+                  const qa = selectedReport.quadrant_analysis
                   const rows = qa.quadrants ? Object.entries(qa.quadrants).map(([k, v]) => (
                     { key: k, quadrant: quadrantLabels[k] || k, count: v as number, pct: qa.total ? `${((v as number) / qa.total * 100).toFixed(1)}%` : '-' }
                   )) : []
@@ -2676,7 +2435,7 @@ function ContributorBoardSettingsPage() {
                 {/* 决策建议 */}
                 {selectedReport.recommendations && selectedReport.recommendations.length > 0 && (
                   <Card title="决策建议" size="small">
-                    {selectedReport.recommendations.map((rec: Record<string, any> | string, i: number) => {
+                    {selectedReport.recommendations.map((rec, i) => {
                       const text = typeof rec === 'string' ? rec : (rec?.description || rec?.title || JSON.stringify(rec))
                       const isMarkdown = /\n|^- |\*\*|###/.test(text)
                       return (
@@ -2812,15 +2571,7 @@ function ContributorDetailPage() {
   const [distLoading, setDistLoading] = useState(false)
   const [timelineLoading, setTimelineLoading] = useState(false)
 
-  useEffect(() => {
-    try {
-      setReferrerTab(sessionStorage.getItem('cb_last_tab'))
-      setReferrerRepo(sessionStorage.getItem('cb_last_repo'))
-    } catch { /* ignore */ }
-    loadAll()
-  }, [login])
-
-  const loadAll = async () => {
+  const loadAll = useCallback(async () => {
     if (!login) return
     setLoading(true)
     try {
@@ -2843,7 +2594,15 @@ function ContributorDetailPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [login])
+
+  useEffect(() => {
+    try {
+      setReferrerTab(sessionStorage.getItem('cb_last_tab'))
+      setReferrerRepo(sessionStorage.getItem('cb_last_repo'))
+    } catch { /* ignore */ }
+    loadAll()
+  }, [loadAll])
 
   const loadHeatmap = async () => {
     if (!login) return
@@ -3294,7 +3053,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
   const [targetRepo, setTargetRepo] = useState<string | undefined>(selectedRepo)
   const [syncLoading, setSyncLoading] = useState(false)
-  const [currentRecord, setCurrentRecord] = useState<SyncRecord | null>(null)
+  const [currentRecord, setCurrentRecord] = useState<Pick<SyncRecord, 'id' | 'status' | 'contributors_synced' | 'commits_classified'> | null>(null)
   const [syncProgress, setSyncProgress] = useState(0)
   const [syncProgressMsg, setSyncProgressMsg] = useState('')
   const [repos, setRepos] = useState<string[]>([])
@@ -3506,7 +3265,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
           })
           message.success(`日度明细补录已启动，任务 ID: ${res.record_id}`)
           setSyncLoading(true)
-          setCurrentRecord({ id: res.record_id, status: 'running', progress_percent: 5, progress_message: '日度明细补录中...' } as any)
+          setCurrentRecord({ id: res.record_id, status: 'running', contributors_synced: 0, commits_classified: 0 })
           startPollSync(res.record_id)
         } catch (err: unknown) {
           const msg = typeof err === 'object' && err && 'detail' in err ? (err as { detail: string }).detail : '启动补录失败'
@@ -3704,7 +3463,7 @@ function SyncHistoryTab() {
     init()
   }, [])
 
-  const loadHistory = async () => {
+  const loadHistory = useCallback(async () => {
     setLoading(true)
     try {
       const offset = (pagination.current - 1) * pagination.pageSize
@@ -3719,14 +3478,14 @@ function SyncHistoryTab() {
     } catch { /* ignore */ } finally {
       setLoading(false)
     }
-  }
+  }, [filterRepo, filterStatus, pagination])
 
-  const loadSummary = async () => {
+  const loadSummary = useCallback(async () => {
     try {
       const data = await getSyncSummary({ repo_name: filterRepo })
       setSummary(data)
     } catch { /* ignore */ }
-  }
+  }, [filterRepo])
 
   const handleCancel = async (recordId: number) => {
     if (cancellingId) return
@@ -3780,7 +3539,7 @@ function SyncHistoryTab() {
   useEffect(() => {
     loadHistory()
     loadSummary()
-  }, [filterRepo, filterStatus, pagination.current, pagination.pageSize, refreshTrigger])
+  }, [loadHistory, loadSummary, refreshTrigger])
 
   useEffect(() => {
     const handler = () => {
@@ -4200,7 +3959,7 @@ function ScheduleSettingsPanel() {
   const cronToText = (expr: string) => {
     const p = expr.split(' ')
     if (p.length !== 5) return expr
-    const [min, hour, day, _month, dow] = p
+    const [min, hour, day, , dow] = p
     if (dow !== '*') {
       const dayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
       const days = dow.split(',').map(n => parseInt(n)).map(n => dayNames[n] || n).join('、')
@@ -4322,7 +4081,7 @@ function ContributorBoard() {
    const navigate = useNavigate()
    const searchParams = new URLSearchParams(window.location.search)
     const [activeTab, setActiveTab] = useState<'quadrant' | 'ranking' | 'sync' | 'settings'>(
-     (searchParams.get('tab') as any) || 'quadrant'
+     () => { const tab = searchParams.get('tab'); return tab === 'ranking' || tab === 'sync' || tab === 'settings' ? tab : 'quadrant' }
     )
    const [selectedRepo, setSelectedRepo] = useState<string | undefined>(
      searchParams.get('repo') || undefined
@@ -4353,17 +4112,16 @@ function ContributorBoard() {
     loadRepos()
    }, [])
 
-    const updateUrlState = (tab: string, repo: string | undefined) => {
-     const params = new URLSearchParams()
-     if (tab && tab !== 'quadrant') params.set('tab', tab)
-     if (repo) params.set('repo', repo)
-     const query = params.toString()
-     navigate(`/contributor-board${query ? '?' + query : ''}`, { replace: true })
-    }
-
    useEffect(() => {
-    updateUrlState(activeTab, selectedRepo)
-   }, [selectedRepo])
+     const params = new URLSearchParams()
+     if (activeTab !== 'quadrant') params.set('tab', activeTab)
+     if (selectedRepo) params.set('repo', selectedRepo)
+     const query = params.toString()
+     const search = query ? '?' + query : ''
+     if (window.location.search !== search) {
+       navigate(`/contributor-board${search}`, { replace: true })
+     }
+   }, [activeTab, selectedRepo, navigate])
 
     const tabItems = [
     {
@@ -4405,7 +4163,7 @@ function ContributorBoard() {
             status="warning"
             title="暂无贡献者数据"
             subTitle="首次使用请先执行全量数据同步，采集 GitHub PR/提交数据后即可使用分析功能"
-            extra={<Button type="primary" onClick={() => { setActiveTab('sync'); updateUrlState('sync', undefined) }}>前往数据同步</Button>}
+            extra={<Button type="primary" onClick={() => { setActiveTab('sync'); setSelectedRepo(undefined) }}>前往数据同步</Button>}
             style={{ padding: '40px 0' }}
           />
       )}
@@ -4430,7 +4188,6 @@ function ContributorBoard() {
         destroyInactiveTabPane
         onChange={(key) => {
           setActiveTab(key as typeof activeTab)
-          updateUrlState(key, selectedRepo)
         }}
        />
       </div>

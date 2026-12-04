@@ -35,7 +35,7 @@ export function ModelCompareModal({
   const { reports, changes, tasks_comparison } = comparisonData
 
   // 智能格式化数值（不强制百分比）
-  const formatValue = (value: any) => {
+  const formatValue = (value: unknown) => {
     if (value === null || value === undefined) return '-'
     if (typeof value !== 'number') return String(value)
     // 大数值使用 K/M 单位
@@ -49,7 +49,7 @@ export function ModelCompareModal({
 
   // 准备雷达图数据
   const radarData = Object.entries(changes).map(([key, change]) => {
-    const point: any = { metric: key }
+    const point: { metric: string; baseline?: unknown; current?: unknown } = { metric: key }
     if (change.baseline !== null && change.baseline !== undefined) {
       point.baseline = typeof change.baseline === 'number' ? change.baseline * 100 : change.baseline
     }
@@ -60,7 +60,7 @@ export function ModelCompareModal({
   })
 
   // 对比表格列
-  const columns: TableColumnsType<{ key: string; baseline: any; current: any; absolute_change: number | null; percent_change: number | null }> = [
+  const columns: TableColumnsType<{ key: string; baseline: unknown; current: unknown; absolute_change: number | null; percent_change: number | null }> = [
     {
       title: '指标名称',
       dataIndex: 'key',
@@ -74,21 +74,21 @@ export function ModelCompareModal({
       dataIndex: 'baseline',
       key: 'baseline',
       width: 120,
-      render: (value: any) => formatValue(value),
+      render: (value: unknown) => formatValue(value),
     },
     {
       title: '当前值',
       dataIndex: 'current',
       key: 'current',
       width: 120,
-      render: (value: any) => formatValue(value),
+      render: (value: unknown) => formatValue(value),
     },
     {
       title: '绝对变化',
       dataIndex: 'absolute_change',
       key: 'absolute_change',
       width: 120,
-      render: (value: any) => {
+      render: (value: number | null) => {
         if (value === null || value === undefined) return '-'
         const color = value >= 0 ? '#3f8600' : '#cf1322'
         return (
@@ -103,7 +103,7 @@ export function ModelCompareModal({
       dataIndex: 'percent_change',
       key: 'percent_change',
       width: 120,
-      render: (value: any) => {
+      render: (value: number | null) => {
         if (value === null || value === undefined) return '-'
         const color = value >= 0 ? '#3f8600' : '#cf1322'
         return (
@@ -335,21 +335,21 @@ export function ModelCompareModal({
                             dataIndex: 'baseline',
                             key: 'baseline',
                             width: 100,
-                            render: (value: any) => formatValue(value),
+                            render: (value: unknown) => formatValue(value),
                           },
                           {
                             title: '当前值',
                             dataIndex: 'current',
                             key: 'current',
                             width: 100,
-                            render: (value: any) => formatValue(value),
+                            render: (value: unknown) => formatValue(value),
                           },
                           {
                             title: '绝对变化',
                             dataIndex: 'absolute_change',
                             key: 'absolute_change',
                             width: 100,
-                            render: (value: any) => {
+                            render: (value: number | null) => {
                               if (value === null || value === undefined) return '-'
                               const color = value >= 0 ? '#3f8600' : '#cf1322'
                               return (

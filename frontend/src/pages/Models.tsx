@@ -39,7 +39,7 @@ function Models() {
   const [activeTab, setActiveTab] = useState('overview')
   const [searchText, setSearchText] = useState('')
   const [seriesFilter, setSeriesFilter] = useState<string[]>([])
-  const [statusFilter, setStatusFilter] = useState<string[]>([])
+  const [statusFilter] = useState<string[]>([])
 
   // 获取模型列表
   const { data: models = [], isLoading } = useQuery({
@@ -80,7 +80,7 @@ function Models() {
       title: '官方文档',
       key: 'official_doc_url',
       width: 150,
-      render: (_: any, record: ModelConfig) => {
+      render: (_: unknown, record: ModelConfig) => {
         if (!record.official_doc_url) return <span className="stripe-empty-text">-</span>;
         return (
           <a

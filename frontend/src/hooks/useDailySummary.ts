@@ -39,7 +39,7 @@ export const useGenerateDailySummary = () => {
       queryClient.invalidateQueries({ queryKey: ['daily-summary'] })
       queryClient.invalidateQueries({ queryKey: ['daily-summary-list'] })
     },
-    onError: (error: any) => {
+    onError: (error) => {
       console.error('Failed to generate daily summary:', error)
     },
   })
@@ -89,7 +89,7 @@ export const useRegenerateDailySummary = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['daily-summary'] })
     },
-    onError: (error: any) => {
+    onError: (error) => {
       console.error('Failed to regenerate daily summary:', error)
     },
   })

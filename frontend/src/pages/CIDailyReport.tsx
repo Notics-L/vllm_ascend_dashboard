@@ -67,10 +67,9 @@ function CIDailyReport() {
   const navigate = useNavigate()
   const [selectedDate, setSelectedDate] = useState(dayjs(date || dayjs().format('YYYY-MM-DD')))
   const [drawerVisible, setDrawerVisible] = useState(false)
-  const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(null)
 
   // 获取每日报告
-  const { data: report, isLoading, refetch } = useQuery<CIDailyReport>({
+  const { data: report, isLoading } = useQuery<CIDailyReport>({
     queryKey: ['ci-daily-report', selectedDate.format('YYYY-MM-DD')],
     queryFn: async () => {
       const response = await api.get<CIDailyReport>(`/ci/reports/daily/${selectedDate.format('YYYY-MM-DD')}`)
@@ -98,17 +97,8 @@ function CIDailyReport() {
   }
 
   // 打开失败 Job 抽屉
-  const handleOpenDrawer = (workflowName: string) => {
-    setSelectedWorkflow(workflowName)
-    setDrawerVisible(true)
-  }
 
   // 获取指定 workflow 的失败 job
-  const getFailedJobsForWorkflow = (workflowName: string) => {
-    if (!report) return []
-    const workflow = report.workflow_results.find(wf => wf.workflow_name === workflowName)
-    return workflow?.failed_jobs || []
-  }
 
   // 构建树形数据
   const buildFailedJobsTree = () => {
@@ -179,7 +169,7 @@ function CIDailyReport() {
       dataIndex: 'workflow_name',
       key: 'workflow_name',
       width: 200,
-      render: (text: string, record: any) => (
+      render: (text: string, record: CIDailyReport['workflow_results'][number]) => (
         <Space>
           <Text strong>{text}</Text>
           {record.hardware && record.hardware !== 'unknown' && (
@@ -199,7 +189,7 @@ function CIDailyReport() {
       title: '成功/失败',
       key: 'success_failure',
       width: 150,
-      render: (_: any, record: any) => (
+      render: (_: unknown, record: CIDailyReport['workflow_results'][number]) => (
         <Space>
           <Tag color="success">{record.success_runs}</Tag>
           <span>/</span>
@@ -212,7 +202,7 @@ function CIDailyReport() {
       key: 'job_success_rate',
       width: 120,
       align: 'center' as const,
-      render: (_: any, record: any) => {
+      render: (_: unknown, record: CIDailyReport['workflow_results'][number]) => {
         const rate = record.total_jobs > 0 ? (record.passed_jobs / record.total_jobs * 100) : 0
         const color = rate >= 90 ? '#3f8600' : rate >= 70 ? '#1890ff' : '#cf1322'
         return (
@@ -240,7 +230,7 @@ function CIDailyReport() {
       title: '最新运行',
       key: 'latest_run',
       width: 180,
-      render: (_: any, record: any) => {
+      render: (_: unknown, record: CIDailyReport['workflow_results'][number]) => {
         if (!record.latest_run) return '-'
         const startTime = record.latest_run.started_at
         // 后端已返回北京时间，直接显示
@@ -382,8 +372,8 @@ function CIDailyReport() {
                   h2: ({node: _node, ...props}) => <h2 style={{ color: '#1890ff', marginTop: '24px', marginBottom: '12px' }} {...props} />,
                   h3: ({node: _node, ...props}) => <h3 style={{ color: '#096dd9', marginTop: '16px', marginBottom: '8px' }} {...props} />,
                   strong: ({node: _node, ...props}) => <strong style={{ color: '#262626' }} {...props} />,
-                  code: ({node: _node, inline, ...props}: any) => (
-                    inline ?
+                  code: ({node: _node, ...props}) => (
+                    !props.className && !String(props.children).includes('\n') ?
                     <code style={{ background: '#f5f5f5', padding: '2px 6px', borderRadius: '3px', fontSize: '0.9em' }} {...props} /> :
                     <pre style={{ background: '#f5f5f5', padding: '16px', borderRadius: '4px', overflow: 'auto' }}><code {...props} /></pre>
                   ),

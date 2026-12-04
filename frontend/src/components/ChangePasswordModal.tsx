@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import React from 'react'
 import { Modal, Form, Input, message } from 'antd'
 import { changePassword } from '../services/auth'
@@ -29,8 +30,8 @@ const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ open, onClose
       form.resetFields()
       onSuccess()
       onClose()
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '修改密码失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '修改密码失败')
     } finally {
       setLoading(false)
     }

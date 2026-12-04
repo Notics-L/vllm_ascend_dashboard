@@ -72,9 +72,6 @@ import ScheduleSettingsPanel from './ScheduleSettingsPanel'
 const { Title, Text } = Typography
 const { Option } = Select
 
-function renderMissingCount(omitted: readonly any[]) {
-  return <span>+{omitted.length} more</span>
-}
 
 interface KPIProps {
   label: string
@@ -108,22 +105,14 @@ function KPICard({ label, value, color, sub }: KPIProps) {
  * Renders chart only after the DOM element is actually visible.
  * Uses ResizeObserver + setTimeout to ensure correct size after re-init.
  */
-function EChartBox({ option, height = 300 }: { option: any; height?: number }) {
+function EChartBox({ option, height = 300 }: { option: echarts.EChartsOption; height?: number }) {
   const domRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
-
-  // Stable option identity — only rebuild when JSON changes
-  const optionRef = useRef(option)
-  const needUpdate = JSON.stringify(option) !== JSON.stringify(optionRef.current)
-  if (needUpdate) optionRef.current = option
 
   useEffect(() => {
     if (!domRef.current) return
     chartRef.current?.dispose()
     chartRef.current = echarts.init(domRef.current)
-    if (chartRef.current && option) {
-      chartRef.current.setOption(option)
-    }
 
     const chart = chartRef.current
     const resize = () => chart?.resize()
@@ -155,8 +144,11 @@ function EChartBox({ option, height = 300 }: { option: any; height?: number }) {
       chart?.dispose()
       chartRef.current = null
     }
-    // Rebuild when the option actually changes
-  }, [JSON.stringify(option)])
+  }, [])
+
+  useEffect(() => {
+    chartRef.current?.setOption(option, true)
+  }, [option])
 
   return <div ref={domRef} style={{ width: '100%', height }} />
 }
@@ -169,13 +161,11 @@ export default function ReleaseManagement() {
   const [syncMode, setSyncMode] = useState<'full' | 'incremental' | 'range'>('incremental')
   const [singleDate, setSingleDate] = useState<dayjs.Dayjs | null>(null)
   const [statusFilter, setStatusFilter] = useState<string | null>(null)
-  const [overview, setOverview] = useState<OverviewData | null>(null)
   const [loading, setLoading] = useState(false)
   const [configCheck, setConfigCheck] = useState<ConfigCheckResult | null>(null)
   const [activeSyncTask, setActiveSyncTask] = useState<SyncTask | null>(null)
   const [syncTasks, setSyncTasks] = useState<SyncTask[]>([])
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const [runsData, setRunsData] = useState<{ runs: BuildRun[]; total: number }>({ runs: [], total: 0 })
   const [analysisData, setAnalysisData] = useState<{ workflow_id: number; workflow_name: string | null; overview: OverviewData; runs: BuildRun[]; total_runs: number } | null>(null)
   const [runDetailOpen, setRunDetailOpen] = useState(false)
   const [runDetailData, setRunDetailData] = useState<{ run: BuildRun; groups: BuildGroup[] } | null>(null)
@@ -223,69 +213,6 @@ export default function ReleaseManagement() {
     }
   }, [])
 
-  // Poll helper defined early so useEffect can reference it
-  const startPollSync = (taskId: number) => {
-    if (pollTimerRef.current) clearInterval(pollTimerRef.current)
-    pollTimerRef.current = setInterval(async () => {
-      try {
-        const task = await getSyncTask(taskId)
-        setActiveSyncTask(task)
-        if (['completed', 'failed', 'cancelled'].includes(task.status)) {
-          if (pollTimerRef.current) clearInterval(pollTimerRef.current)
-          pollTimerRef.current = null
-          // Don't clear immediately — keep showing the final state briefly
-          if (task.status === 'completed') {
-            message.success('同步完成')
-            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
-            loadAnalysisFromSync()
-            /* Notify child tabs that sync data is fresh */
-            window.dispatchEvent(new Event('release-sync-completed'))
-          } else if (task.status === 'cancelled') {
-            message.info('同步任务已终止')
-            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
-          } else {
-            message.error(`同步失败: ${task.error_message || '未知错误'}`)
-            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
-          }
-          // Clear active task after a delay so UI shows final state
-          setTimeout(() => setActiveSyncTask(null), 3000)
-        }
-      } catch { /* polling error */ }
-    }, 2000)
-  }
-
-  // Load config check + workflows + sync tasks
-  useEffect(() => {
-    getConfigCheck().then((r) => setConfigCheck(r)).catch(() => {})
-    const loadAll = async () => {
-      try {
-        const w = await listWorkflows(false)
-        setWorkflows(w)
-      } catch { /* ignore */ }
-      try {
-        const tasksResult = await getSyncTasks(null, null, 20, 0)
-        setSyncTasks(tasksResult.tasks)
-        // Restore running/pending task so progress bar survives page refresh
-        const running = tasksResult.tasks.find((t: SyncTask) => t.status === 'running' || t.status === 'pending')
-        if (running) {
-          setActiveSyncTask(running)
-          startPollSync(running.id)
-        }
-      } catch { /* ignore */ }
-    }
-    loadAll()
-  }, [])
-
-  // Auto-select first enabled workflow on initial load only
-  const initialSelectDone = useRef(false)
-  useEffect(() => {
-    if (workflows.length > 0 && !initialSelectDone.current) {
-      initialSelectDone.current = true
-      const firstEnabled = workflows.find((w) => w.enabled)
-      if (firstEnabled) setSelectedWfId(firstEnabled.id)
-    }
-  }, [workflows])
-
   // NO auto-load: data only shows after sync completes or "查看构建分析" is used
   // When sync completes, load data from API:
   const loadAnalysisFromSync = useCallback(() => {
@@ -311,6 +238,72 @@ export default function ReleaseManagement() {
       .catch(() => message.error('加载数据失败'))
       .finally(() => setLoading(false))
   }, [selectedWfId, daysBack, statusFilter, workflows])
+
+  const refreshAnalysis = useRef(loadAnalysisFromSync)
+  useEffect(() => { refreshAnalysis.current = loadAnalysisFromSync }, [loadAnalysisFromSync])
+
+  // Poll helper defined early so useEffect can reference it
+  const startPollSync = useCallback((taskId: number) => {
+    if (pollTimerRef.current) clearInterval(pollTimerRef.current)
+    pollTimerRef.current = setInterval(async () => {
+      try {
+        const task = await getSyncTask(taskId)
+        setActiveSyncTask(task)
+        if (['completed', 'failed', 'cancelled'].includes(task.status)) {
+          if (pollTimerRef.current) clearInterval(pollTimerRef.current)
+          pollTimerRef.current = null
+          // Don't clear immediately — keep showing the final state briefly
+          if (task.status === 'completed') {
+            message.success('同步完成')
+            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
+            refreshAnalysis.current()
+            /* Notify child tabs that sync data is fresh */
+            window.dispatchEvent(new Event('release-sync-completed'))
+          } else if (task.status === 'cancelled') {
+            message.info('同步任务已终止')
+            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
+          } else {
+            message.error(`同步失败: ${task.error_message || '未知错误'}`)
+            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
+          }
+          // Clear active task after a delay so UI shows final state
+          setTimeout(() => setActiveSyncTask(null), 3000)
+        }
+      } catch { /* polling error */ }
+    }, 2000)
+  }, [])
+
+  // Load config check + workflows + sync tasks
+  useEffect(() => {
+    getConfigCheck().then((r) => setConfigCheck(r)).catch(() => {})
+    const loadAll = async () => {
+      try {
+        const w = await listWorkflows(false)
+        setWorkflows(w)
+      } catch { /* ignore */ }
+      try {
+        const tasksResult = await getSyncTasks(null, null, 20, 0)
+        setSyncTasks(tasksResult.tasks)
+        // Restore running/pending task so progress bar survives page refresh
+        const running = tasksResult.tasks.find((t: SyncTask) => t.status === 'running' || t.status === 'pending')
+        if (running) {
+          setActiveSyncTask(running)
+          startPollSync(running.id)
+        }
+      } catch { /* ignore */ }
+    }
+    loadAll()
+  }, [startPollSync])
+
+  // Auto-select first enabled workflow on initial load only
+  const initialSelectDone = useRef(false)
+  useEffect(() => {
+    if (workflows.length > 0 && !initialSelectDone.current) {
+      initialSelectDone.current = true
+      const firstEnabled = workflows.find((w) => w.enabled)
+      if (firstEnabled) setSelectedWfId(firstEnabled.id)
+    }
+  }, [workflows])
 
   const hasActiveTask = syncTasks.some((t: SyncTask) =>
     t.workflow_id === selectedWfId && (t.status === 'running' || t.status === 'pending')
@@ -737,7 +730,7 @@ export default function ReleaseManagement() {
                             <EChartBox
                               height={400}
                               option={{
-                                tooltip: { trigger: 'axis', formatter: (p: any[]) => { const item = p[0]; const idx = parseInt(item.dataIndex); return `${item.name}<br/>排队 ${fmtDuration(displayOverview.timeline[idx].wait)}<br/>执行 ${fmtDuration(displayOverview.timeline[idx].exec)}<br/>合计 ${fmtDuration(displayOverview.timeline[idx].wall)}`; } },
+                                tooltip: { trigger: 'axis', formatter: (params) => { const item = Array.isArray(params) ? params[0] : params; const idx = item.dataIndex; return `${item.name}<br/>排队 ${fmtDuration(displayOverview.timeline[idx].wait)}<br/>执行 ${fmtDuration(displayOverview.timeline[idx].exec)}<br/>合计 ${fmtDuration(displayOverview.timeline[idx].wall)}`; } },
                                 legend: { data: ['排队等待', '实际执行'], top: 0, textStyle: { fontSize: 11 } },
                                 grid: { left: 50, right: 16, top: 36, bottom: 40 },
                                 xAxis: { type: 'category', data: displayOverview.timeline.map((d) => `${d.date_full || d.date} #${String(d.run_id).slice(-4)}`), axisLabel: { fontSize: 9, interval: Math.max(0, Math.floor(displayOverview.timeline!.length / 15) - 1), rotate: 30 } },
@@ -760,7 +753,7 @@ export default function ReleaseManagement() {
                               <EChartBox
                                 height={200}
                                 option={{
-                                  tooltip: { formatter: (p: any) => { const pd = displayOverview.phase_data.find((d) => d.name === p.name); const totalAll = displayOverview.phase_data.reduce((s, d) => s + d.total, 0); return `${p.name}<br/>总耗时: ${fmtDuration(p.value)}<br/>占比: ${(p.value / totalAll * 100).toFixed(1)}%<br/>次数: ${pd?.count || 0}<br/>平均: ${fmtDuration(pd?.avg || 0)}<br/>最长: ${fmtDuration(pd?.max || 0)}`; } },
+                                  tooltip: { formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; const pd = displayOverview.phase_data.find((d) => d.name === p.name); const totalAll = displayOverview.phase_data.reduce((s, d) => s + d.total, 0); return `${p.name}<br/>总耗时: ${fmtDuration(Number(p.value))}<br/>占比: ${(Number(p.value) / totalAll * 100).toFixed(1)}%<br/>次数: ${pd?.count || 0}<br/>平均: ${fmtDuration(pd?.avg || 0)}<br/>最长: ${fmtDuration(pd?.max || 0)}`; } },
                                   series: [{ type: 'pie', radius: ['40%', '70%'], center: ['50%', '55%'], data: displayOverview.phase_data.map((d, i) => ({ name: d.name, value: d.total, itemStyle: { color: ['#5b8ff9', '#5ada7a', '#fd9a31', '#e06024', '#9f7aea', '#17a2b8'][i % 6] } })), label: { formatter: '{b} {d}%', fontSize: 11 } }],
                                 }}
                               />
@@ -787,7 +780,7 @@ export default function ReleaseManagement() {
                             <EChartBox
                               height={280}
                               option={{
-                                tooltip: { formatter: (p: any) => `${p.name}: 总耗时 ${fmtDuration(p.data.value)}` },
+                                tooltip: { formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; return `${p.name}: 总耗时 ${fmtDuration(Number(p.value))}` } },
                                 grid: { left: 60, right: 20, top: 20, bottom: 30 },
                                 xAxis: { type: 'category', data: displayOverview.arch_data.map((d) => d.name) },
                                 yAxis: { type: 'value', name: '秒' },
@@ -805,7 +798,7 @@ export default function ReleaseManagement() {
                             <EChartBox
                               height={280}
                               option={{
-                                tooltip: { formatter: (p: any) => `${p.data.name}: 平均 ${fmtDuration(p.data.value)}, 共 ${p.data.count} 次` },
+                                tooltip: { formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; const step = displayOverview.step_data[p.dataIndex]; return `${step.name}: 平均 ${fmtDuration(step.avg)}, 共 ${step.count} 次` } },
                                 grid: { left: 160, right: 60, top: 10, bottom: 20 },
                                 xAxis: { type: 'value', name: '秒' },
                                 yAxis: { type: 'category', data: displayOverview.step_data.slice(0, 15).map((d) => d.name), axisLabel: { fontSize: 10 } },

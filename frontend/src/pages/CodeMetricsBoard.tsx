@@ -234,7 +234,7 @@ function LocBreakdownView({
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis type="number" />
                 <YAxis type="category" dataKey="name" width={70} />
-                <RechartsTooltip formatter={(v: any) => `${Number(v).toLocaleString()} 行`} />
+                <RechartsTooltip formatter={(v) => `${Number(v).toLocaleString()} 行`} />
                 <Bar dataKey="value" name="代码行数" fill="#1677ff" />
               </BarChart>
             </ResponsiveContainer>
@@ -262,7 +262,7 @@ function LocBreakdownView({
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis type="number" />
                 <YAxis type="category" dataKey="name" width={90} />
-                <RechartsTooltip formatter={(v: any) => `${Number(v).toLocaleString()} 行`} />
+                <RechartsTooltip formatter={(v) => `${Number(v).toLocaleString()} 行`} />
                 <Bar dataKey="value" name="代码行数" fill="#52c41a" />
               </BarChart>
             </ResponsiveContainer>
@@ -807,7 +807,7 @@ function CodeMetricsBoard() {
   const [detailModal, setDetailModal] = useState<{ visible: boolean; title: string; content: ReactNode }>({ visible: false, title: '', content: null })
   const [drillState, setDrillState] = useState<DrillState>(initialDrill)
   const [expandedFile, setExpandedFile] = useState<string | null>(null)
-  const [fileFunctions, setFileFunctions] = useState<any[]>([])
+  const [fileFunctions, setFileFunctions] = useState<Awaited<ReturnType<typeof getFileComplexity>>['items']>([])
 
   const openDrill = (title: string, view: DrillView) => setDrillState({ open: true, title, stack: [view] })
 
@@ -824,18 +824,18 @@ function CodeMetricsBoard() {
     return duplication
   }
 
-  const loadOverview = async (d: number) => {
-    setLoading(true)
-    try { setOverview(await getOverview(d)) } catch (e) { console.error('Overview failed:', e); message.error('加载数据失败') }
-    finally { setLoading(false) }
-    getDerivedMetrics(period).then(r => setDerived(r)).catch(() => {})
-  }
 
   useEffect(() => {
     getAlerts().then(r => setAlerts(r.alerts)).catch(() => {})
   }, [])
 
   useEffect(() => {
+    const loadOverview = async (d: number) => {
+      setLoading(true)
+      try { setOverview(await getOverview(d)) } catch (e) { console.error('Overview failed:', e); message.error('加载数据失败') }
+      finally { setLoading(false) }
+      getDerivedMetrics(period).then(r => setDerived(r)).catch(() => {})
+    }
     if (activeTab === 'overview') loadOverview(period)
     else if (activeTab === 'complexity') {
       setTabLoading(true)
@@ -981,8 +981,8 @@ function CodeMetricsBoard() {
                           cx="50%"
                           cy="50%"
                           outerRadius={80}
-                          label={(e: any) => e.name}
-                          onClick={(e: any) => {
+                          label={(e) => e.name}
+                          onClick={(e) => {
                             if (e && e.name) openDrill(`语言下钻: ${e.name}`, { kind: 'drilldown', language: e.name })
                           }}
                         >
@@ -1004,8 +1004,8 @@ function CodeMetricsBoard() {
                           cx="50%"
                           cy="50%"
                           outerRadius={80}
-                          label={(e: any) => e.name}
-                          onClick={(e: any) => {
+                          label={(e) => e.name}
+                          onClick={(e) => {
                             if (e && e.name) openDrill(`模块下钻: ${e.name}`, { kind: 'drilldown', module: e.name })
                           }}
                         >
@@ -1223,7 +1223,7 @@ function CodeMetricsBoard() {
           ]} style={{ marginBottom: 16 }} />
           <Card title="代码规模趋势" size="small" style={{ marginBottom: 16 }}>
             <ResponsiveContainer width="100%" height={250}>
-              <LineChart data={trends} onClick={(e: any) => {
+              <LineChart data={trends} onClick={(e) => {
                 if (e && e.activePayload && e.activePayload[0]) {
                   const data = e.activePayload[0].payload
                   setDetailModal({
@@ -1255,7 +1255,7 @@ function CodeMetricsBoard() {
           </Card>
           <Card title="质量趋势" size="small">
             <ResponsiveContainer width="100%" height={250}>
-              <LineChart data={trends} onClick={(e: any) => {
+              <LineChart data={trends} onClick={(e) => {
                 if (e && e.activePayload && e.activePayload[0]) {
                   const data = e.activePayload[0].payload
                   setDetailModal({

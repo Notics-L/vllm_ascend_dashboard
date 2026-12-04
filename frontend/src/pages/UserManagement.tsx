@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useMemo, useState } from 'react'
 import {
   Table,
@@ -97,9 +98,9 @@ function UserManagement() {
       onSuccess: (_data) => {
         message.success('用户已删除')
       },
-      onError: (error: any) => {
+      onError: (error) => {
         console.error('Delete error:', error)
-        const errorMsg = error.response?.data?.detail || error.message || '删除失败'
+        const errorMsg = responseErrorText(error) || error.message || '删除失败'
         message.error(errorMsg)
       },
     })
@@ -123,8 +124,8 @@ function UserManagement() {
             setIsModalOpen(false)
             form.resetFields()
           },
-          onError: (error: any) => {
-            message.error(error.response?.data?.detail || '更新失败')
+          onError: (error) => {
+            message.error(responseErrorText(error) || '更新失败')
           },
         }
       )
@@ -142,8 +143,8 @@ function UserManagement() {
           setIsModalOpen(false)
           form.resetFields()
         },
-        onError: (error: any) => {
-          message.error(error.response?.data?.detail || '创建失败')
+        onError: (error) => {
+          message.error(responseErrorText(error) || '创建失败')
         },
       })
     }

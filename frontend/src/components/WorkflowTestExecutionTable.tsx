@@ -23,13 +23,13 @@ import {
   renderStatusTag,
 } from '../utils/ciRenderers'
 import { formatTimezone, fromTimezoneNow } from '../utils/timezone'
+import { WorkflowDateFilter } from './WorkflowDateFilter'
 import {
-  WorkflowDateFilter,
   getDateRangeForMode,
   getInitialCustomDateRange,
   getInitialDateFilterMode,
   type DateFilterMode,
-} from './WorkflowDateFilter'
+} from './workflowDateRanges'
 
 const { Text } = Typography
 
@@ -158,7 +158,7 @@ function WorkflowTestExecutionTable({ enabled }: WorkflowTestExecutionTableProps
 
   const workflowsQuery = useWorkflows()
   const runsQuery = useRuns({ workflow_name: selectedWorkflow, limit: 500 }, enabled)
-  const runs = runsQuery.data || []
+  const runs = useMemo(() => runsQuery.data ?? [], [runsQuery.data])
 
   const workflowOptions = useMemo(() => (
     Array.from(new Set([...(workflowsQuery.data || []), ...runs.map((run) => run.workflow_name)].filter(Boolean)))

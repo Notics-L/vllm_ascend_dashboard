@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Alert, Button, Card, DatePicker, Descriptions, Empty, Form, Input, message, Modal, Radio, Select, Space, Spin, Tag, Typography } from 'antd'
@@ -127,8 +128,8 @@ function CommitAnalysisDetail() {
     try {
       await claimMutation.mutateAsync({ project, sha })
       message.success('认领成功')
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '认领失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '认领失败')
     }
   }
 
@@ -139,8 +140,8 @@ function CommitAnalysisDetail() {
       await assignMutation.mutateAsync({ project, sha, assignee: values.assignee })
       message.success('分配成功')
       setIsAssignModalOpen(false)
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '分配失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '分配失败')
     }
   }
 
@@ -162,8 +163,8 @@ function CommitAnalysisDetail() {
         },
       })
       message.success('保存成功')
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '保存失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '保存失败')
     }
   }
 
@@ -172,8 +173,8 @@ function CommitAnalysisDetail() {
     try {
       await regenerateAISummaryMutation.mutateAsync({ project, sha, date })
       message.success('AI 总结生成成功')
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || 'AI 总结生成失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || 'AI 总结生成失败')
     }
   }
 

@@ -15,7 +15,7 @@ import {
 
 const { Option } = Select
 
-function EChartBox({ option, height = 300 }: { option: any; height?: number }) {
+function EChartBox({ option, height = 300 }: { option: echarts.EChartsOption; height?: number }) {
   const domRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
 
@@ -220,7 +220,7 @@ export default function ComparisonTab() {
                       value: c.stats.success_rate,
                       itemStyle: { color: chartColors[i % chartColors.length] },
                     })),
-                    label: { show: true, position: 'top', formatter: (p: any) => `${p.value}%` },
+                    label: { show: true, position: 'top', formatter: (p) => `${p.value}%` },
                   }],
                 }} />
               </Card>
@@ -228,7 +228,7 @@ export default function ComparisonTab() {
             <Col span={12}>
               <Card bordered={false} title="执行耗时对比（秒）">
                 <EChartBox height={280} option={{
-                  tooltip: { trigger: 'axis', formatter: (p: any) => `${p[0].name}\n平均 ${fmtDuration(p[0].data.value)}` },
+                  tooltip: { trigger: 'axis', formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; return `${p.name}\n平均 ${fmtDuration(Number(p.value))}` } },
                   grid: { left: 60, right: 20, top: 20, bottom: 60 },
                   xAxis: { type: 'category', data: comparison.map((c) => c.workflow_name.length > 15 ? c.workflow_name.slice(0, 13) + '...' : c.workflow_name), axisLabel: { rotate: 30 } },
                   yAxis: { type: 'value', name: '秒' },
@@ -238,7 +238,7 @@ export default function ComparisonTab() {
                       value: c.stats.avg_exec,
                       itemStyle: { color: chartColors[i % chartColors.length] },
                     })),
-                    label: { show: true, position: 'top', formatter: (p: any) => fmtDuration(p.value) },
+                    label: { show: true, position: 'top', formatter: (p) => fmtDuration(Number(p.value)) },
                   }],
                 }} />
               </Card>
@@ -260,7 +260,7 @@ export default function ComparisonTab() {
                       value: c.stats.cv_exec,
                       itemStyle: { color: c.stats.cv_exec > 50 ? '#ff4d4f' : c.stats.cv_exec > 30 ? '#faad14' : '#52c41a' },
                     })),
-                    label: { show: true, position: 'top', formatter: (p: any) => `${p.value}%` },
+                    label: { show: true, position: 'top', formatter: (p) => `${p.value}%` },
                   }],
                 }} />
               </Card>
@@ -293,24 +293,24 @@ export default function ComparisonTab() {
               pagination={false}
               columns={[
                 { title: '工作流', dataIndex: 'workflow_name', width: 200, fixed: 'left' as const },
-                { title: '总次数', dataIndex: 'total', width: 80, align: 'right' as const, sorter: (a: any, b: any) => a.total - b.total },
+                { title: '总次数', dataIndex: 'total', width: 80, align: 'right' as const, sorter: (a, b) => a.total - b.total },
                 { title: '成功', dataIndex: 'successful', width: 80, align: 'right' as const, render: (v: number) => <Tag color="green">{v}</Tag> },
                 { title: '失败', dataIndex: 'failed', width: 80, align: 'right' as const, render: (v: number) => <Tag color="red">{v}</Tag> },
                 { title: '取消', dataIndex: 'cancelled', width: 80, align: 'right' as const, render: (v: number) => <Tag color="default">{v}</Tag> },
                 {
                   title: '成功率', dataIndex: 'success_rate', width: 100, align: 'right' as const,
-                  sorter: (a: any, b: any) => a.success_rate - b.success_rate,
+                  sorter: (a, b) => a.success_rate - b.success_rate,
                   render: (v: number) => {
                     const icon = v >= 90 ? <ArrowUpOutlined /> : v >= 70 ? <MinusOutlined /> : <ArrowDownOutlined />
                     const color = v >= 90 ? '#52c41a' : v >= 70 ? '#faad14' : '#ff4d4f'
                     return <span style={{ color }}>{icon} {v}%</span>
                   },
                 },
-                { title: '平均执行', dataIndex: 'avg_exec', width: 100, align: 'right' as const, sorter: (a: any, b: any) => a.avg_exec - b.avg_exec, render: (v: number) => fmtDuration(v) },
+                { title: '平均执行', dataIndex: 'avg_exec', width: 100, align: 'right' as const, sorter: (a, b) => a.avg_exec - b.avg_exec, render: (v: number) => fmtDuration(v) },
                 { title: '最短执行', dataIndex: 'min_exec', width: 100, align: 'right' as const, render: (v: number) => fmtDuration(v) },
                 { title: '最长执行', dataIndex: 'max_exec', width: 100, align: 'right' as const, render: (v: number) => fmtDuration(v) },
-                { title: '波动系数', dataIndex: 'cv_exec', width: 100, align: 'right' as const, sorter: (a: any, b: any) => a.cv_exec - b.cv_exec, render: (v: number) => `${v}%` },
-                { title: '平均排队', dataIndex: 'avg_wait', width: 100, align: 'right' as const, sorter: (a: any, b: any) => a.avg_wait - b.avg_wait, render: (v: number) => fmtDuration(v) },
+                { title: '波动系数', dataIndex: 'cv_exec', width: 100, align: 'right' as const, sorter: (a, b) => a.cv_exec - b.cv_exec, render: (v: number) => `${v}%` },
+                { title: '平均排队', dataIndex: 'avg_wait', width: 100, align: 'right' as const, sorter: (a, b) => a.avg_wait - b.avg_wait, render: (v: number) => fmtDuration(v) },
                 { title: '异常慢构建', dataIndex: 'abnormal_count', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
               ]}
             />
