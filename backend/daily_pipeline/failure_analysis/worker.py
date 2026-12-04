@@ -3,6 +3,8 @@
 import asyncio
 import json
 import logging
+import os
+import stat
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -150,6 +152,38 @@ async def inputs(db, turn):
     return config, request, context
 
 
+def _private_harness_home() -> Path:
+    home = Path(settings.DATA_DIR).resolve() / "daily_pipeline" / "analysis-harness"
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "posix":
+        # Repair existing volumes from releases that recursively applied 0755.
+        # Work as the application user; never read credentials or follow a file symlink.
+        directory = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if stat.S_IMODE(os.fstat(directory).st_mode) != 0o700:
+                os.fchmod(directory, 0o700)
+            try:
+                fd = os.open(
+                    ".credentials.yaml",
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=directory,
+                )
+            except FileNotFoundError:
+                pass  # Fresh volume: Harness creates its own credential file.
+            else:
+                try:
+                    info = os.fstat(fd)
+                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+                        raise AnalysisError("Harness 凭据不是当前用户拥有的普通文件")
+                    if stat.S_IMODE(info.st_mode) != 0o600:
+                        os.fchmod(fd, 0o600)
+                finally:
+                    os.close(fd)
+        finally:
+            os.close(directory)
+    return home
+
+
 def run_model(config, request, context, question, event, kind="analysis"):
     with TemporaryDirectory(prefix="daily-advice-") as tmp:
         patch = Path(tmp, "daily-model.yml")
@@ -166,7 +200,7 @@ def run_model(config, request, context, question, event, kind="analysis"):
             encoding="utf-8",
         )
         options = HarnessOptions(
-            harness_home=Path(settings.DATA_DIR).resolve() / "daily_pipeline" / "analysis-harness",
+            harness_home=_private_harness_home(),
             provider=config["provider"],
             model=config["model"],
             patches=(TOOL_DIR / "dashboard.patch.yml", patch),
