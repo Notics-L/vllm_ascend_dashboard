@@ -59,6 +59,8 @@ import UpstreamTest from './pages/UpstreamTest'
 import UpstreamVersionDetail from './pages/upstream-test/VersionDetail'
 import UpstreamCiDetail from './pages/upstream-test/CiDetail'
 import UpstreamIssueDetail from './pages/upstream-test/IssueDetail'
+import UpstreamLandscape from './pages/upstream-test/Landscape'
+import UpstreamFeatureReview from './pages/upstream-test/FeatureReview'
 import { useCurrentUser } from './hooks/useCurrentUser'
 import { credentialsRejected, serviceUnavailable } from './services/api'
 import { appBasePath } from './utils/basePath'
@@ -269,6 +271,8 @@ function App() {
               <Route path="upstream-test/version" element={<UpstreamVersionDetail />} />
               <Route path="upstream-test/ci" element={<UpstreamCiDetail />} />
               <Route path="upstream-test/issues" element={<UpstreamIssueDetail />} />
+              <Route path="upstream-test/landscape" element={<UpstreamLandscape />} />
+              <Route path="upstream-test/feature-review" element={<UpstreamFeatureReview />} />
               <Route path="resources" element={<ResourceDashboard />} />
               {/* 模型每日报告页面 */}
               <Route path="models/reports/:date" element={<ModelDailyReport />} />
