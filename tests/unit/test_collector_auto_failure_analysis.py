@@ -122,10 +122,16 @@ async def test_scheduler_analysis_rechecks_persisted_workflow_before_execution(m
     await runner._run_failure_analysis(ctx, {"job_id": 123, "triggered_by": "scheduler"})
     analyze.assert_not_awaited()
 
-    db.scalar.return_value = 123
+    # Eligible workflow is found, then no failed analysis row needs a retry.
+    db.scalar.side_effect = [123, None]
     await runner._run_failure_analysis(ctx, {"job_id": 123, "triggered_by": "scheduler"})
     analyze.assert_awaited_once()
 
+    analyze.reset_mock()
     db.scalar.reset_mock()
+    # Manual runs skip the workflow eligibility probe and only load the
+    # persisted analysis row after analysis completes.
+    db.scalar.side_effect = [None]
     await runner._run_failure_analysis(ctx, {"job_id": 456, "triggered_by": "manual"})
-    db.scalar.assert_not_awaited()
+    analyze.assert_awaited_once()
+    db.scalar.assert_awaited_once()

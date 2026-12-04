@@ -156,7 +156,7 @@ class ScoringVersionService:
         ScoringVersionService._create_audit(
             db, "create_version", version.id, snapshot_id, repo_name,
             {"method": request.method, "description": request.description},
-            f"Create {version.version} ({request.method})", created_by,
+            f"创建版本 {version.version}（{request.method}）", created_by,
         )
 
         await db.commit()
@@ -198,7 +198,7 @@ class ScoringVersionService:
         ScoringVersionService._create_audit(
             db, "apply_version", version.id, snapshot_id, version.repo_name,
             {"weight_diff": weight_diff, "max_weight_shift": max_shift},
-            f"Apply {version.version}, max weight shift: {max_shift:.1f}%", created_by,
+            f"应用版本 {version.version}，最大权重变动 {max_shift:.1f}%", created_by,
             weight_diff, max_shift,
         )
 
@@ -310,7 +310,7 @@ class ScoringVersionService:
         )
         ScoringVersionService._create_audit(
             db, "generate_snapshot", version_id, snapshot_id, version.repo_name,
-            {}, f"Generate score snapshot for {version.version}", created_by,
+            {}, f"为 {version.version} 生成分数快照", created_by,
         )
         await db.commit()
         if snapshot_id:

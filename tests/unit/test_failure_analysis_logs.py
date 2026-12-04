@@ -435,6 +435,7 @@ async def test_log_preparation_failure_marks_existing_analysis_failed():
         error_message=None,
         failure_fingerprint=None,
         triggered_by="manual",
+        attempts=0,
     )
 
     class Result:
@@ -470,7 +471,9 @@ async def test_log_preparation_failure_marks_existing_analysis_failed():
     result = await service.analyze_failed_job(123, db, force=True)
 
     assert result is analysis
+    assert analysis.attempts == 1
     assert analysis.analysis_status == "failed"
     assert analysis.analysis_phase == "failed"
-    assert "Required GitHub job log unavailable" in analysis.error_message
+    assert analysis.error_category == "unknown"
+    assert "Required GitHub job log unavailable" in analysis.error_detail
     db.commit.assert_awaited_once()
