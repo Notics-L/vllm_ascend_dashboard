@@ -102,6 +102,16 @@ def _to_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC).replace(tzinfo=None)
 
 
+def _within_window(ts: datetime | None, start_utc: datetime, end_utc: datetime) -> bool:
+    """Return True when ``ts`` falls inside the [start, end) UTC window."""
+    if ts is None:
+        return False
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+    ts_utc_naive = ts.astimezone(UTC).replace(tzinfo=None)
+    return start_utc <= ts_utc_naive < end_utc
+
+
 def compute_default_window() -> tuple[datetime, datetime]:
     """Default window: yesterday 20:00 -> today 09:00 (Beijing) as UTC."""
     now_s = _now_shanghai()
@@ -540,11 +550,14 @@ class CIDailyReportBuilder:
         def _in_window(rec) -> bool:
             ts = rec.started_at or rec.completed_at
             if ts is None:
-                return True
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=UTC)
-            ts_utc_naive = ts.astimezone(UTC).replace(tzinfo=None)
-            return start_utc <= ts_utc_naive < end_utc
+                # 无时间戳时按失败日期兜底，避免把窗口前/后的日期带进来
+                rd = rec.report_date
+                if isinstance(rd, datetime):
+                    rd = rd.date()
+                start_date_bj = start_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
+                end_date_bj = end_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
+                return rd is not None and start_date_bj <= rd <= end_date_bj
+            return _within_window(ts, start_utc, end_utc)
 
         result = []
         for rec in records:
@@ -891,6 +904,13 @@ class CIDailyReportBuilder:
                     or case_detail.get((rerun_job.run_id, -1))
                 )
 
+            # 重跑可能把有效时间替换成窗口外的时间，必须再次校验窗口。
+            effective_ts = effective_started_at or effective_completed_at
+            if effective_ts is not None and not _within_window(
+                effective_ts, request.start_utc, request.end_utc
+            ):
+                continue
+
             branch = rec.source_branch or (run.branch if run else None) or "main"
             # hardware: rec.hardware 为空时 fallback 到 CIResult.hardware（workflow 级），再 fallback 到 CIJob
             hw = rec.hardware or (run.hardware if run else None) or (job.hardware if job else None) or "未知"
@@ -958,6 +978,11 @@ class CIDailyReportBuilder:
             if job.job_id and (job.run_id, job.job_id) in seen_run_job:
                 continue
             run = run_by_id.get(job.run_id)
+            job_ts = job.started_at or job.completed_at or (run.started_at if run else None)
+            if not _within_window(job_ts, request.start_utc, request.end_utc):
+                # rerun_map 会加载窗口前 2 天的作业用于重跑感知，
+                # 这些旧作业不能直接进入报告。
+                continue
             branch = (run.branch if run else "main") or "main"
             if rerun_map:
                 newer = self._latest_rerun_for_job(job, branch, rerun_map)
