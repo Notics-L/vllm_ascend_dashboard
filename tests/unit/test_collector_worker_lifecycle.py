@@ -49,8 +49,10 @@ async def test_executor_failure_requeues_task_and_preserves_exception() -> None:
     worker._fail_task.assert_awaited_once_with(
         42,
         "lease-token",
-        "collector unavailable",
+        "RuntimeError: collector unavailable",
         retry=True,
+        category="unknown",
+        phase="worker",
     )
 
 
