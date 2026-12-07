@@ -70,7 +70,7 @@ function DailyPipelineCollection() {
           dataSource={runs.data ?? []}
           cardProps={false}
           headerTitle={<div className="daily-cases-actions"><Button danger size="small" icon={<DeleteOutlined />} onClick={handleDelete} disabled={!selectedRunIds.length || deleteRuns.isPending} loading={deleteRuns.isPending}>删除</Button></div>}
-          {...dailyTableRefresh(runs.refetch, loading || deleteRuns.isPending, { current: currentPage, onChange: setCurrentPage, defaultPageSize: 5, pageSizeOptions: ['5', '10', '20'], showSizeChanger: true })}
+          {...dailyTableRefresh(runs.refetch, loading || deleteRuns.isPending, { current: currentPage, onChange: setCurrentPage, defaultPageSize: 10, pageSizeOptions: ['5', '10', '20'], showSizeChanger: true })}
           tableAlertRender={false}
           rowSelection={{
             columnWidth: 48,
@@ -79,7 +79,7 @@ function DailyPipelineCollection() {
             onChange: (keys) => setSelectedRunIds(keys.map(Number)),
             getCheckboxProps: () => ({ disabled: deleteRuns.isPending }),
           }}
-          search={false} scroll={{ x: 1199 }}
+          search={false} scroll={{ x: 1199, y: 'var(--daily-collection-body-height)' }}
            />
     </div>
     <DailyTriggerHistory open={Boolean(historyId)} focusId={historyId} onClose={() => setHistoryId(null)} />
