@@ -22,6 +22,7 @@ from daily_pipeline.failure_analysis.agent import (
 )
 from daily_pipeline.failure_analysis.dashboard import model_config, utcnow
 from daily_pipeline.github_links import github_run_url
+from daily_pipeline.recommendation_events import note_analysis_completed
 from infrastructure.core.config import settings
 from infrastructure.core.security import decrypt_api_key
 from infrastructure.db.base import SessionLocal
@@ -232,8 +233,11 @@ async def persist(turn, **values):
         result = await db.execute(
             update(Turn).where(Turn.id == turn.id, Turn.claim == turn.claim).values(**values)
         )
+        updated = result.rowcount == 1
+        if updated and values.get("status") == "completed" and turn.kind == "analysis" and turn.operator is None:
+            note_analysis_completed(db)
         await db.commit()
-        return result.rowcount == 1
+        return updated
 
 
 async def process_turn(turn):

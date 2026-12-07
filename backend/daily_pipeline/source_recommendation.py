@@ -9,13 +9,14 @@ import re
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from daily_pipeline.pull_requests import located_pull_request
 from infrastructure.clients.daily_pipeline_collection import (
     PAGE_SIZE,
     CollectionSourceError,
@@ -31,6 +32,7 @@ from infrastructure.persistence.models import DailyPipelineIssue as Issue
 from infrastructure.persistence.models import DailyPipelineProcessNode as ProcessNode
 from infrastructure.persistence.models import DailyPipelineProcessNodeExecution as Execution
 from infrastructure.persistence.models import DailyPipelineTriggerHistory as History
+from infrastructure.persistence.models.daily_pipeline_tracking import DailyAnalysisTurn
 
 logger = logging.getLogger(__name__)
 BASELINE_KEY = "last_daily_trigger_commit_sha"
@@ -40,6 +42,7 @@ _LOOKUP_TIMEOUT = 30
 _PR_LOOKUP_BATCH_SIZE = 6
 _PR_METADATA_TIMEOUT = 5
 _MAINLINE_SOURCE = "daily_branch_commits"
+ProblemPRSource = Literal["agent", "confirmed"]
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ class SourceRecommendation:
     problem_pr_number: int | None
     repository: str | None = None
     committed_at: str | None = None
+    problem_pr_source: ProblemPRSource | None = None
 
 
 def _utc(value: str | datetime) -> datetime:
@@ -142,7 +146,30 @@ async def _checkpoints(db: AsyncSession) -> dict[str, dict[str, Any]]:
     return {key: _config_value(raw) for key, raw in rows}
 
 
-async def _active_problem_prs(db: AsyncSession, run_id: int, repository: str) -> set[int]:
+def _suggested_problem_pr(analysis: Any, repository: str) -> int | None:
+    if not isinstance(analysis, dict) or analysis.get("localization_error"):
+        return None
+    classification = analysis.get("classification")
+    localization = analysis.get("localization")
+    if (
+        not isinstance(classification, dict)
+        or classification.get("category") != "code"
+        or not isinstance(localization, dict)
+    ):
+        return None
+    candidates = localization.get("candidate_prs")
+    if not isinstance(candidates, list) or len(candidates) != 1:
+        return None
+    candidate = candidates[0]
+    if not isinstance(candidate, dict) or candidate.get("basis") != "diff_match":
+        return None
+    try:
+        return located_pull_request({"pr_url": candidate.get("url")}, repository)["pr_number"]
+    except ValueError:
+        return None
+
+
+async def _active_problem_prs(db: AsyncSession, run_id: int, repository: str) -> dict[int, ProblemPRSource]:
     replacement = aliased(Failure)
     replacement_node = aliased(CollectionNode)
     superseded_by_other_run = (
@@ -153,14 +180,19 @@ async def _active_problem_prs(db: AsyncSession, run_id: int, repository: str) ->
     )
     issue_closed = select(Issue.id).where(Issue.id == Failure.issue_id, Issue.state == "closed").exists()
     rows = await db.execute(
-        select(Failure.id, Execution.result_data)
+        select(Failure.id, ProcessNode.id, Execution.result_data)
         .select_from(Failure)
         .join(CollectionNode, CollectionNode.id == Failure.node_id)
-        .join(ProcessNode, ProcessNode.failure_id == func.coalesce(Failure.shared_flow_owner_id, Failure.id))
-        .join(Execution, Execution.node_id == ProcessNode.id)
+        .outerjoin(ProcessNode, and_(
+            ProcessNode.failure_id == func.coalesce(Failure.shared_flow_owner_id, Failure.id),
+            ProcessNode.stage_code == "locating",
+            ProcessNode.status == "completed",
+        ))
+        .outerjoin(Execution, and_(Execution.node_id == ProcessNode.id, Execution.status == "completed"))
         .where(
             CollectionNode.run_id == run_id,
-            Failure.problem_category == "code",
+            ~issue_closed,
+            or_(Failure.problem_category.is_(None), Failure.problem_category == "code"),
             or_(
                 Failure.processing_status.in_(ACTIVE),
                 # A different Run collecting the same case can supersede ordinary tracking.
@@ -168,23 +200,41 @@ async def _active_problem_prs(db: AsyncSession, run_id: int, repository: str) ->
                     Failure.end_reason == "superseded",
                     Failure.processing_status == "ended",
                     superseded_by_other_run,
-                    ~issue_closed,
                 ),
             ),
-            ProcessNode.stage_code == "locating",
-            ProcessNode.status == "completed",
-            Execution.status == "completed",
         )
         .order_by(Failure.id, Execution.attempt_no.desc())
     )
     latest = {}
-    for failure_id, result in rows:
-        latest.setdefault(failure_id, result if isinstance(result, dict) else {})
-    return {
-        result["pr_number"] for result in latest.values()
-        if str(result.get("pr_repository", "")).casefold() == repository.casefold()
-        and type(result.get("pr_number")) is int and result["pr_number"] > 0
-    }
+    for failure_id, locating_node_id, result in rows:
+        latest.setdefault(failure_id, (locating_node_id, result))
+
+    sources: dict[int, ProblemPRSource] = {}
+    awaiting_location = []
+    for failure_id, (locating_node_id, result) in latest.items():
+        if locating_node_id is None:
+            awaiting_location.append(failure_id)
+        elif isinstance(result, dict) and str(result.get("pr_repository", "")).casefold() == repository.casefold():
+            number = result.get("pr_number")
+            if type(number) is int and number > 0:
+                sources[number] = "confirmed"
+
+    if awaiting_location:
+        # Automatic full analyses have no operator. Chat and manual runs are advisory only.
+        latest_turns = select(func.max(DailyAnalysisTurn.id)).where(
+            DailyAnalysisTurn.failure_id.in_(awaiting_location),
+            DailyAnalysisTurn.kind == "analysis",
+            DailyAnalysisTurn.operator.is_(None),
+            DailyAnalysisTurn.status == "completed",
+        ).group_by(DailyAnalysisTurn.failure_id)
+        analyses = await db.execute(
+            select(DailyAnalysisTurn.analysis).where(DailyAnalysisTurn.id.in_(latest_turns))
+        )
+        for (analysis,) in analyses:
+            number = _suggested_problem_pr(analysis, repository)
+            if number is not None:
+                sources.setdefault(number, "agent")
+    return sources
 
 
 def _commit_sha(value: Any) -> str:
@@ -363,7 +413,7 @@ async def refresh_source_recommendation(db: AsyncSession) -> bool:
         and value.get("trigger_history_id") == history.id
     }
     complete = _has_sha(_config_value(baseline_row.config_value))
-    for number in sorted(active | previous_prs.keys()):
+    for number in sorted(active.keys() | previous_prs.keys()):
         previous = previous_prs.get(number, {})
         point = candidates.get(number)
         if not previous and number not in active:
@@ -405,6 +455,9 @@ async def get_source_recommendation(
         if item.get("trigger_history_id") == history_id and item.get("ineligible"):
             continue
         if item.get("trigger_history_id") != history_id or item.get("outdate") or not _has_sha(item):
+            # An unverified suggestion must not suppress a usable, verified recommendation.
+            if active[number] == "agent":
+                continue
             return None
         valid.append((item.get("mainline_position", 0), number, item))
     problem_pr = None
@@ -420,5 +473,6 @@ async def get_source_recommendation(
         branch=point["branch"],
         trigger_history_id=history_id,
         problem_pr_number=problem_pr,
+        problem_pr_source=active.get(problem_pr) if problem_pr is not None else None,
         repository=history.repository,
     )

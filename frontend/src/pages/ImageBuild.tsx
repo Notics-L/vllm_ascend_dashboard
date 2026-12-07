@@ -8,6 +8,7 @@ import { ArrowLeftOutlined, DeleteOutlined, EditOutlined, HistoryOutlined, PlayC
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import { getDailySourceRecommendation } from '../services/dailyPipeline'
 import { formatTimezone } from '../utils/timezone'
+import type { DailySourceRecommendation } from '../types/dailyPipeline'
 import {
   deleteImageBuildTriggerTasks,
   getImageBuildTriggerRecord,
@@ -28,6 +29,14 @@ import { ImageBuildCollection } from './ImageBuildCollection'
 import { dailyTableRefresh } from './daily-pipeline/shared/dailyTableRefresh'
 import './daily-pipeline/shared/DailyStableTabs.css'
 import { renderWorkflowInput } from '../components/WorkflowInputControl'
+
+function problemPrDetails(recommendation: Pick<DailySourceRecommendation, 'problem_pr_number' | 'problem_pr_source'>) {
+  if (recommendation.problem_pr_number == null) return []
+  const source = recommendation.problem_pr_source
+  const label = source === 'agent' ? 'Agent 建议，待人工确认' : source === 'confirmed' ? '流程已确认' : ''
+  const pr = `#${recommendation.problem_pr_number}`
+  return [{ key: 'problemPr', label: '问题 PR', children: label ? `${pr}（${label}）` : pr }]
+}
 
 const triggerTasksQueryKey = ['image-build-trigger-tasks']
 const triggerRecordsQueryKey = ['image-build-trigger-records']
@@ -390,9 +399,7 @@ function BuildTriggerForm({
                         label: '推荐来源 PR',
                         children: recommendation.pr_number == null ? '—' : `#${recommendation.pr_number}`,
                       },
-                      ...(recommendation.problem_pr_number == null ? [] : [{
-                        key: 'problemPr', label: '问题 PR', children: `#${recommendation.problem_pr_number}`,
-                      }]),
+                      ...problemPrDetails(recommendation),
                     ]} />
                   ) : (
                     <Typography.Text type="secondary">该源码分支暂无可用的 Daily 推荐</Typography.Text>
@@ -502,6 +509,7 @@ function TriggerRecordDetail({ id, onClose }: { id: number; onClose: () => void 
               ] : []),
               ...(snapshot.source_recommendation ? [
                 { key: 'dailyHistory', label: 'Daily 触发 ID', children: snapshot.source_recommendation.trigger_history_id },
+                ...problemPrDetails(snapshot.source_recommendation),
                 {
                   key: 'dailySourcePR',
                   label: '推荐来源 PR',
