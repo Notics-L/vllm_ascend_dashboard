@@ -118,7 +118,17 @@ export interface DailyCollectionNode {
   vllmVersion?: 'main' | 'release' | null
 }
 
+export interface CollectedWorkflowRun {
+  runId: string
+  workflow: string
+  githubUrl: string | null
+  result: DailyExecutionResult
+  canRerun: boolean
+  rerunPending: boolean
+}
+
 export interface DailyCollectionDetail extends DailyCollectionRun {
+  workflowRuns: CollectedWorkflowRun[]
   nodes?: DailyCollectionNode[]
   jobs: {
     id: string
