@@ -1,6 +1,13 @@
 .daily-collection-page {
+  --daily-collection-body-height: max(156px, calc(100dvh - 350px));
   width: 100%;
   min-width: 0;
+}
+
+.daily-collection-table .ant-table-body {
+  height: var(--daily-collection-body-height);
+  overflow-y: auto !important;
+  scrollbar-gutter: stable;
 }
 
 .daily-collection-table .ant-table,
