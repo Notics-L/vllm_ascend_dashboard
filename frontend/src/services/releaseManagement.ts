@@ -269,6 +269,32 @@ export interface ThirdPartyRunDiff {
   unchanged_count: number
 }
 
+export interface ThirdPartyDependencyNode {
+  id?: number
+  name: string
+  version: string | null
+  version_constraint: string | null
+  parent_name: string | null
+  parent_path: string | null
+  path: string
+  depth: number
+  is_root: boolean
+  status: 'resolved' | 'unresolved' | string
+  extras: string[]
+  requires_python: string | null
+  summary: string | null
+  children: ThirdPartyDependencyNode[]
+}
+
+export interface ThirdPartyDependencyTree {
+  run_id: number
+  resolved_at: string | null
+  node_count: number
+  max_depth: number
+  roots: ThirdPartyDependencyNode[]
+  nodes: ThirdPartyDependencyNode[]
+}
+
 export interface AIEvaluationSummary {
   id: number
   workflow_id: number
@@ -559,6 +585,26 @@ export const getThirdPartyRunDiff = async (runId: number) => {
 export const redetectThirdParty = async (runId: number) => {
   const response = await api.post<{ run_id: number; detected: number }>(
     `/release-management/third-party/redetect/${runId}`,
+  )
+  return response.data
+}
+
+export const getDependencyTree = async (runId: number) => {
+  const response = await api.get<ThirdPartyDependencyTree>(
+    `/release-management/third-party/dependency-tree/${runId}`,
+  )
+  return response.data
+}
+
+export const resolveDependencyTree = async (
+  runId: number,
+  maxDepth = 3,
+  maxNodes = 250,
+) => {
+  const response = await api.post<ThirdPartyDependencyTree>(
+    `/release-management/third-party/dependency-tree/${runId}/resolve`,
+    null,
+    { params: { max_depth: maxDepth, max_nodes: maxNodes } },
   )
   return response.data
 }

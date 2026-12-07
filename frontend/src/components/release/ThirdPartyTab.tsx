@@ -22,6 +22,7 @@ import {
   Tabs,
   Tag,
   Tooltip,
+  Tree,
   Typography,
 } from 'antd'
 import type { TabsProps } from 'antd'
@@ -51,6 +52,8 @@ import {
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
   redetectThirdParty,
+  getDependencyTree,
+  resolveDependencyTree,
   type ThirdPartyComponent,
   type ThirdPartyBaseline,
   type ThirdPartyVersionHistory,
@@ -58,6 +61,8 @@ import {
   type ThirdPartySnapshot,
   type ThirdPartyRunDiff,
   type ThirdPartyDiffItem,
+  type ThirdPartyDependencyTree,
+  type ThirdPartyDependencyNode,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
 import type { Workflow } from '@/services/releaseManagement'
@@ -310,6 +315,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [diffOnlyChanged, setDiffOnlyChanged] = useState(false)
   const [redetecting, setRedetecting] = useState(false)
 
+  /* ─── 依赖树 ─── */
+  const [depTree, setDepTree] = useState<ThirdPartyDependencyTree | null>(null)
+  const [depTreeLoading, setDepTreeLoading] = useState(false)
+  const [depTreeResolving, setDepTreeResolving] = useState(false)
+
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
@@ -395,10 +405,61 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     if (wfId) loadRuns(wfId)
   }, [wfId, loadRuns])
 
+  const loadDepTree = useCallback(async (runId: number) => {
+    setDepTreeLoading(true)
+    try {
+      setDepTree(await getDependencyTree(runId))
+    } catch {
+      setDepTree(null)
+    } finally {
+      setDepTreeLoading(false)
+    }
+  }, [])
+
   /* ─── 执行切换 ─── */
   useEffect(() => {
-    if (selectedRunId) loadSnapshot(selectedRunId)
-  }, [selectedRunId, loadSnapshot])
+    if (selectedRunId) {
+      loadSnapshot(selectedRunId)
+      loadDepTree(selectedRunId)
+    } else {
+      setDepTree(null)
+    }
+  }, [selectedRunId, loadSnapshot, loadDepTree])
+
+  const handleResolveDepTree = async () => {
+    if (!selectedRunId) return
+    setDepTreeResolving(true)
+    try {
+      const tree = await resolveDependencyTree(selectedRunId)
+      setDepTree(tree)
+      message.success(`依赖树解析完成，共 ${tree.node_count} 个节点`)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '依赖树解析失败')
+    } finally {
+      setDepTreeResolving(false)
+    }
+  }
+
+  const depTreeData = useMemo(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const toNode = (n: ThirdPartyDependencyNode): any => ({
+      key: n.path,
+      title: (
+        <Space size={4} wrap>
+          <Text strong={n.is_root}>{n.name}</Text>
+          {n.version && <Tag color={n.status === 'unresolved' ? 'default' : 'blue'} style={{ fontFamily: 'monospace' }}>{n.version}</Tag>}
+          {n.version_constraint && n.version_constraint !== `==${n.version}` && (
+            <Text type="secondary" style={{ fontSize: 11 }}>{n.version_constraint}</Text>
+          )}
+          {n.status === 'unresolved' && <Tag color="red">未解析</Tag>}
+        </Space>
+      ),
+      children: n.children.map(toNode),
+    })
+    return (depTree?.roots || []).map(toNode)
+  }, [depTree])
+
 
   /* ─── 组件列 ─── */
   const componentColumns = [
@@ -984,6 +1045,54 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             />
           ) : (
             <Alert message="这是该工作流首次检测到三方件数据的构建执行，无历史对比数据。" type="info" showIcon />
+          )}
+        </Card>
+      )}
+
+      {/* 依赖树 */}
+      {snapshot && (
+        <Card
+          title={
+            <Space>
+              <FolderOpenOutlined />
+              依赖树（传递依赖穿透）
+              {depTree && (
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  节点 {depTree.node_count} · 深度 {depTree.max_depth}
+                  {depTree.resolved_at ? ` · 解析于 ${formatTimezone(depTree.resolved_at)}` : ''}
+                </Text>
+              )}
+            </Space>
+          }
+          extra={
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              loading={depTreeResolving}
+              onClick={handleResolveDepTree}
+              disabled={!selectedRunId}
+            >
+              {depTree ? '重新解析' : '解析依赖树'}
+            </Button>
+          }
+          size="small"
+          style={{ marginTop: 16 }}
+        >
+          {depTreeLoading ? (
+            <div style={{ textAlign: 'center', padding: 40 }}><Spin /></div>
+          ) : depTree && depTree.roots.length > 0 ? (
+            <Tree
+              treeData={depTreeData}
+              defaultExpandAll={false}
+              height={480}
+              virtual
+              showLine
+            />
+          ) : (
+            <Empty
+              description="尚未解析依赖树。点击右上角「解析依赖树」，将基于 PyPI metadata 展开传递依赖。"
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+            />
           )}
         </Card>
       )}
