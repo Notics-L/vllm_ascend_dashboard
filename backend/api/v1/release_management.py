@@ -269,9 +269,13 @@ async def trigger_sync(
         raise HTTPException(400, "GitHub Token 未配置")
 
     # 检查是否有 running/pending 任务
-    active_stmt = select(ReleaseAnalysisTask).where(
-        ReleaseAnalysisTask.workflow_id == workflow_id,
-        ReleaseAnalysisTask.status.in_(["running", "pending"]),
+    active_stmt = (
+        select(ReleaseAnalysisTask)
+        .where(
+            ReleaseAnalysisTask.workflow_id == workflow_id,
+            ReleaseAnalysisTask.status.in_(["running", "pending"]),
+        )
+        .limit(1)
     )
     active_result = await db.execute(active_stmt)
     if active_result.scalar_one_or_none():
@@ -322,9 +326,13 @@ async def retry_sync(
     workflow_id = old_task.workflow_id
 
     # 检查是否有 running/pending 任务
-    active_stmt = select(ReleaseAnalysisTask).where(
-        ReleaseAnalysisTask.workflow_id == workflow_id,
-        ReleaseAnalysisTask.status.in_(["running", "pending"]),
+    active_stmt = (
+        select(ReleaseAnalysisTask)
+        .where(
+            ReleaseAnalysisTask.workflow_id == workflow_id,
+            ReleaseAnalysisTask.status.in_(["running", "pending"]),
+        )
+        .limit(1)
     )
     active_result = await db.execute(active_stmt)
     if active_result.scalar_one_or_none():
