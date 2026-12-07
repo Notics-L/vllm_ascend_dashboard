@@ -77,20 +77,44 @@ def _build_prompt(snapshot_data: list[dict[str, Any]], context: dict[str, Any]) 
         lines.append(f"  离开贡献者: {left_count} 人")
         if shifted:
             lines.append("  象限变动:")
-            for s in shifted[:10]:
+            for s in shifted[:20]:
                 lines.append(f"    {s.get('login', '?')}: "
                             f"{QUADRANT_LABELS.get(s.get('from', ''), '?')} -> "
                             f"{QUADRANT_LABELS.get(s.get('to', ''), '?')}")
+        if changes.get("top_gainers"):
+            lines.append("  进步最明显（分数/排名上升）:")
+            for item in changes["top_gainers"][:10]:
+                lines.append(
+                    f"    {item['login']}: {item['previous_score']} -> {item['current_score']} "
+                    f"({item['score_change']:+.2f}分, 排名变化 {item['rank_change']:+d})"
+                )
+        if changes.get("top_decliners"):
+            lines.append("  退步最明显（分数/排名下降）:")
+            for item in changes["top_decliners"][:10]:
+                lines.append(
+                    f"    {item['login']}: {item['previous_score']} -> {item['current_score']} "
+                    f"({item['score_change']:+.2f}分, 排名变化 {item['rank_change']:+d})"
+                )
+        if changes.get("new_contributor_logins"):
+            lines.append(f"  新增人员示例: {', '.join(changes['new_contributor_logins'][:10])}")
+        if changes.get("left_contributor_logins"):
+            lines.append(f"  离开人员示例: {', '.join(changes['left_contributor_logins'][:10])}")
         lines.append("")
 
     # 分析要求 — 严格结构化 JSON，每维 = metrics(量化指标) + content(markdown)
     lines.extend([
-        "请从以下 5 个维度进行详细分析，每个维度的 content 至少 4-6 句：",
-        "1. team_health 团队健康度：四象限分布是否合理、各区域人数变化趋势、与上期对比的显著变化",
-        "2. core_contributors 核心贡献者稳定性：排行榜前列人员稳定性、头部贡献度集中度",
-        "3. new_contributors 新增贡献者融入：新贡献者数量、表现、融入速度",
-        "4. improvement_areas 改进区与置换区：需关注人员、具体改进方向或关注措施",
-        "5. recommendations 决策建议：基于数据给管理团队的 3-5 条具体可执行建议",
+        "请从以下 5 个维度进行详细分析，每个维度的 content 至少 6-10 句，必须引用具体人名和数字：",
+        "1. team_health 团队健康度：四象限分布是否合理、各区域人数变化趋势、与上期对比的显著变化、组织风险信号",
+        "2. core_contributors 核心贡献者稳定性：排行榜前列人员稳定性、头部贡献度集中度、关键人员流失或波动风险",
+        "3. new_contributors 新增贡献者融入：新贡献者数量、表现、融入速度，并点名表现突出的新人",
+        "4. improvement_areas 改进区与置换区：必须点名进步最明显和退步最明显的人员，解释其分数/排名/象限变化，并给出差异化关注措施",
+        "5. recommendations 决策建议：给出 5-8 条具体可执行建议，每条包含动作、对象/范围、预期效果，避免空泛表述",
+        "",
+        "【个人变化分析要求】必须基于“人员变动”中的进步/退步/象限变动数据，明确指出：",
+        "- 哪些人显著进步（分数、排名或象限上升），可能原因是什么",
+        "- 哪些人显著退步或存在流失风险，需要什么干预",
+        "- 哪些新人值得重点培养，哪些长期停留在置换区",
+        "禁止只描述整体分布而不点名具体人员。",
         "",
         "【量化指标要求】每个维度的 metrics 字段必须从数据中真实引用以下数字（不存在则填 0 或 null）：",
         "- team_health.metrics: total_contributors, quadrant_distribution{INCENTIVE, ENCOURAGE, IMPROVE, REPLACE}",
@@ -99,8 +123,8 @@ def _build_prompt(snapshot_data: list[dict[str, Any]], context: dict[str, Any]) 
         "- improvement_areas.metrics: improve_count, replace_count, focus_logins[]（最多5个需关注用户）",
         "- recommendations 不需要 metrics",
         "",
-        "【top_contributors 字段】对排行榜前 10 名逐一点评，每条含 {login, score, quadrant, pr_merged, commit_count, evaluation(30字内客观评价)}",
-        "（pr_merged/commit_count 如数据未提供可填 null）。evaluation 必须客观，避免吹捧，可指出短板。",
+        "【top_contributors 字段】对排行榜前 10 名逐一点评，每条含 {login, score, quadrant, pr_merged, commit_count, score_change, rank_change, evaluation(50-80字客观评价)}",
+        "（pr_merged/commit_count/score_change/rank_change 如数据未提供可填 null）。evaluation 必须结合其分数、排名和象限变化，客观指出亮点、短板和可执行改进建议，避免模板化吹捧。",
         "",
         "【重要输出格式要求 — 严格遵守】",
         "1. 以 JSON 格式回答，不要包含任何其他内容、不要 markdown 代码块（```）、不要注释",
@@ -116,7 +140,7 @@ def _build_prompt(snapshot_data: list[dict[str, Any]], context: dict[str, Any]) 
         '  "core_contributors": {"metrics": {"top10_score_sum":0, "top10_contribution_pct":0, "top1_score":0}, "content": "纯文本分析"},',
         '  "new_contributors": {"metrics": {"new_contributors_count":0, "left_contributors_count":0, "quadrant_shifts_count":0}, "content": "纯文本分析"},',
         '  "improvement_areas": {"metrics": {"improve_count":0, "replace_count":0, "focus_logins":[]}, "content": "纯文本分析"},',
-        '  "top_contributors": [{"login":"", "score":0.0, "quadrant":"INCENTIVE", "pr_merged":0, "commit_count":0, "evaluation":"30字内客观评价"}, ...共10条...],',
+        '  "top_contributors": [{"login":"", "score":0.0, "quadrant":"INCENTIVE", "pr_merged":0, "commit_count":0, "score_change":0.0, "rank_change":0, "evaluation":"50-80字客观评价，结合变化趋势"}, ...共10条...],',
         '  "quadrant_analysis": {"summary": "纯文本", "quadrants": {"INCENTIVE":0,"ENCOURAGE":0,"IMPROVE":0,"REPLACE":0}, "total": 0},',
         '  "recommendations": ["建议1(可执行)", "建议2", "建议3"],',
         '  "risk_level": "low",',
@@ -292,7 +316,7 @@ async def generate_ai_report(
                 system_prompt="",
                 user_prompt=prompt,
                 temperature=0.3,
-                max_tokens=4096,
+                max_tokens=8192,
             )
         except LLMError as exc:
             classified = classify_failure(exc, "contributor_ai_report")
@@ -480,12 +504,15 @@ async def build_report_context(db: Any, repo_name: str | None = None) -> dict[st
     snap_result = await db.execute(snap_stmt)
     hist_snaps = snap_result.scalars().all()
 
-    prev_scores_map: dict[str, str] = {}
+    prev_scores_map: dict[str, dict[str, Any]] = {}
     if len(hist_snaps) >= 1:
         prev_snap = hist_snaps[0]
         prev_scores = prev_snap.scores or []
         for ps in prev_scores:
-            prev_scores_map[ps.get("login", "")] = ps.get("quadrant", "unknown")
+            prev_scores_map[ps.get("login", "")] = {
+                "quadrant": ps.get("quadrant", "unknown"),
+                "score": float(ps.get("score") or 0),
+            }
 
     curr_logins = {s["login"] for s in cur_scores}
     prev_logins = set(prev_scores_map.keys())
@@ -494,19 +521,60 @@ async def build_report_context(db: Any, repo_name: str | None = None) -> dict[st
     left_c = prev_logins - curr_logins
 
     shifts = []
+    score_changes = []
     curr_quad_map = {s["login"]: s["quadrant"] for s in cur_scores}
+    curr_score_map = {s["login"]: float(s["score"] or 0) for s in cur_scores}
+    prev_rank_map = {
+        login: index
+        for index, (login, _score) in enumerate(
+            sorted(
+                ((login, info["score"]) for login, info in prev_scores_map.items()),
+                key=lambda item: item[1],
+                reverse=True,
+            ),
+            start=1,
+        )
+    }
+    curr_rank_map = {
+        login: index
+        for index, (login, _score) in enumerate(
+            sorted(curr_score_map.items(), key=lambda item: item[1], reverse=True),
+            start=1,
+        )
+    }
     for login in curr_logins & prev_logins:
-        if prev_scores_map.get(login) != curr_quad_map.get(login):
+        prev_info = prev_scores_map.get(login, {})
+        prev_q = prev_info.get("quadrant", "unknown")
+        if prev_q != curr_quad_map.get(login):
             shifts.append({
                 "login": login,
-                "from": prev_scores_map.get(login, "unknown"),
+                "from": prev_q,
                 "to": curr_quad_map.get(login, "unknown"),
             })
+        delta = round(curr_score_map.get(login, 0) - float(prev_info.get("score", 0)), 2)
+        rank_delta = prev_rank_map.get(login, 0) - curr_rank_map.get(login, 0)
+        if abs(delta) >= 0.1 or rank_delta != 0:
+            score_changes.append({
+                "login": login,
+                "current_score": round(curr_score_map.get(login, 0), 2),
+                "previous_score": round(float(prev_info.get("score", 0)), 2),
+                "score_change": delta,
+                "rank_change": rank_delta,
+                "from": prev_q,
+                "to": curr_quad_map.get(login, "unknown"),
+            })
+
+    top_gainers = sorted(score_changes, key=lambda item: item["score_change"], reverse=True)[:10]
+    top_decliners = sorted(score_changes, key=lambda item: item["score_change"])[:10]
 
     context["contributor_changes"] = {
         "new_contributors": len(new_c),
         "left_contributors": len(left_c),
-        "quadrant_shifts": shifts[:10],
+        "quadrant_shifts": shifts[:20],
+        "top_gainers": [item for item in top_gainers if item["score_change"] > 0],
+        "top_decliners": [item for item in top_decliners if item["score_change"] < 0],
+        "new_contributor_logins": sorted(new_c)[:20],
+        "left_contributor_logins": sorted(left_c)[:20],
     }
 
     return context

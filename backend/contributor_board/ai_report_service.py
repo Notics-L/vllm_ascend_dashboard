@@ -1,6 +1,8 @@
 """AI 综合分析报告 Service"""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 from typing import Any
 
@@ -12,9 +14,30 @@ from contributor_board.scoring_version_schemas import (
     AIReportGenerateRequest,
     AIReportResponse,
 )
+from infrastructure.core.config import settings
 from infrastructure.persistence.models import ContributorAIReport
 
 logger = logging.getLogger(__name__)
+
+
+def make_report_share_token(report_id: int) -> str:
+    """生成不可枚举的报告分享 token。"""
+    message = f"contributor-report:{report_id}".encode()
+    signature = hmac.new(settings.JWT_SECRET.encode(), message, hashlib.sha256).hexdigest()[:24]
+    return f"{report_id}-{signature}"
+
+
+def parse_report_share_token(token: str) -> int | None:
+    """校验分享 token，返回报告 ID；非法时返回 None。"""
+    try:
+        report_id_str, _signature = token.split("-", 1)
+        report_id = int(report_id_str)
+    except (ValueError, AttributeError):
+        return None
+    expected = make_report_share_token(report_id)
+    if not hmac.compare_digest(token, expected):
+        return None
+    return report_id
 
 
 async def _paginated_list(
@@ -118,6 +141,7 @@ class AIReportService:
             schedule_cron=r.schedule_cron,
             enabled=r.enabled if r.enabled is not None else True,
             repo_name=r.repo_name,
+            share_token=make_report_share_token(r.id),
             created_at=r.created_at,
             updated_at=r.updated_at,
             # 拆自 structured_analysis
@@ -128,6 +152,26 @@ class AIReportService:
             top_contributors=structured.get("top_contributors"),
             risk_level=structured.get("risk_level"),
         )
+
+    @staticmethod
+    async def get_report_by_share_token(db, token: str) -> AIReportDetailResponse | None:
+        report_id = parse_report_share_token(token)
+        if report_id is None:
+            return None
+        report = await AIReportService.get_report(db, report_id)
+        if report is None:
+            return None
+        report.share_token = token
+        return report
+
+    @staticmethod
+    async def export_report_pdf(db, report_id: int) -> tuple[bytes, str] | None:
+        from contributor_board.comprehensive_report_exporter import export_report_pdf
+
+        report = await db.get(ContributorAIReport, report_id)
+        if not report:
+            return None
+        return await export_report_pdf(report)
 
     @staticmethod
     async def generate_report(

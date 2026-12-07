@@ -1,9 +1,15 @@
-"""综合 PDF 报告导出 — 含封面、统计卡、四象限分布、Top N 明细 + AI 逐人评价、整体分析建议"""
+"""贡献者报告 PDF 导出。
+
+使用 ReportLab + 内置中文 CID 字体生成 PDF，避免服务器缺少 CJK 字体时
+出现中文全部丢失、排版错乱的问题。
+"""
 from __future__ import annotations
 
 import logging
 from datetime import datetime
+from io import BytesIO
 from typing import Any
+from xml.sax.saxutils import escape
 
 from contributor_board.constants import QUADRANT_LABELS
 
@@ -21,6 +27,114 @@ TOP_N_DIMENSIONS_SHOW = [
     ("approval_count", "审批数"),
 ]
 
+_FONT_NAME = "STSong-Light"
+_font_registered = False
+
+_FONT_CANDIDATES = [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "C:/Windows/Fonts/msyh.ttc",
+]
+
+
+def _ensure_font() -> str:
+    global _FONT_NAME, _font_registered
+    if not _font_registered:
+        import os
+
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+        from reportlab.pdfbase.ttfonts import TTFont
+
+        for path in _FONT_CANDIDATES:
+            if not os.path.exists(path):
+                continue
+            try:
+                pdfmetrics.registerFont(TTFont("ReportCJK", path, subfontIndex=0))
+                _FONT_NAME = "ReportCJK"
+                break
+            except Exception:  # noqa: BLE001
+                continue
+        else:
+            pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+            _FONT_NAME = "STSong-Light"
+        _font_registered = True
+    return _FONT_NAME
+
+
+def _styles():
+    from reportlab.lib.styles import ParagraphStyle
+
+    font = _ensure_font()
+    base = ParagraphStyle(
+        "base", fontName=font, fontSize=9.5, leading=15, textColor="#333333",
+    )
+    return {
+        "title": ParagraphStyle("title", fontName=font, fontSize=22, leading=30, alignment=1, textColor="#1a1a2e"),
+        "subtitle": ParagraphStyle("subtitle", fontName=font, fontSize=12, leading=20, alignment=1, textColor="#666666"),
+        "h2": ParagraphStyle("h2", parent=base, fontSize=14, leading=21, textColor="#722ed1", spaceBefore=12, spaceAfter=6),
+        "h3": ParagraphStyle("h3", parent=base, fontSize=11, leading=17, textColor="#333333", spaceBefore=8, spaceAfter=4),
+        "body": base,
+        "small": ParagraphStyle("small", parent=base, fontSize=8, leading=12, textColor="#666666"),
+        "cell": ParagraphStyle("cell", parent=base, fontSize=7.2, leading=10),
+        "cell_center": ParagraphStyle("cell_center", parent=base, fontSize=7.2, leading=10, alignment=1),
+        "eval": ParagraphStyle("eval", parent=base, fontSize=9, leading=14, textColor="#444444"),
+    }
+
+
+def _p(text: Any, style) -> Any:
+    from reportlab.platypus import Paragraph
+
+    if text is None:
+        text = ""
+    value = escape(str(text)).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br/>")
+    return Paragraph(value, style)
+
+
+def _table(data: list[list[Any]], col_widths: list[float] | None = None, header_bg: str = "#722ed1") -> Any:
+    from reportlab.lib import colors
+    from reportlab.platypus import Table
+
+    table = Table(data, colWidths=col_widths, repeatRows=1)
+    table.setStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(header_bg)),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#e0e0e0")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#faf9fd")]),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ])
+    return table
+
+
+def _risk_label(risk: str | None) -> str:
+    if not risk:
+        return "N/A"
+    return {"low": "低", "medium": "中", "high": "高"}.get(risk, risk)
+
+
+def _pdf_from_story(story: list[Any]) -> bytes:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import SimpleDocTemplate
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=16 * 2.54,
+        rightMargin=16 * 2.54,
+        topMargin=14 * 2.54,
+        bottomMargin=14 * 2.54,
+        title="vLLM Ascend 贡献者分析报告",
+    )
+    doc.build(story)
+    return buffer.getvalue()
+
 
 async def export_comprehensive_pdf(
     db: Any,
@@ -33,241 +147,191 @@ async def export_comprehensive_pdf(
     confidence_overall: float | None = None,
     repo_name: str | None = None,
 ) -> tuple[bytes, str]:
-    """
-    生成 PDF 综合分析报告。
+    """生成综合 PDF 报告（含统计、象限、Top N、逐人评价和决策建议）。"""
+    from reportlab.lib.units import mm
+    from reportlab.platypus import PageBreak, Spacer
 
-    Args:
-        db: AsyncSession (用于获取 LLM 配置，可选)
-        top_n_list: Top N 贡献者数据，每项需包含 login/score/tier/role 等
-        period_desc: 时间范围文本
-        statistics: 统计 dict，含 total_contributors / score_avg / score_max /
-            quadrant_distribution / dimension_averages
-        ai_evaluations: {login: evaluation_text} 可选 AI 逐人评价
-        recommendations: AI 决策建议列表
-        risk_level: risk_level 可选
-        confidence_overall: confidence_overall 可选
-        repo_name: 仓库名
-
-    Returns: (pdf_bytes, filename)
-    """
-    from jinja2 import Template
-    from weasyprint import HTML
-
-    template = Template(COMPREHENSIVE_PDF_TEMPLATE, autoescape=True)
+    styles = _styles()
     quadrant_dist = statistics.get("quadrant_distribution", {})
     dim_averages = statistics.get("dimension_averages", {})
+    generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    html_content = template.render(
-        title="vLLM Ascend 贡献者综合分析报告",
-        generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        period_desc=period_desc,
-        repo_name=repo_name or "",
-        risk_level=_risk_label(risk_level),
-        risk_color=_risk_color(risk_level),
-        confidence_overall=(round(confidence_overall * 100, 0) if confidence_overall else None),
-        total=statistics.get("total_contributors", len(top_n_list)),
-        score_avg=statistics.get("score_avg", 0),
-        score_max=statistics.get("score_max", 0),
-        score_min=statistics.get("score_min", 0),
-        top_n=top_n_list,
-        quadrant_dist=quadrant_dist,
-        quadrant_labels=QUADRANT_LABELS,
-        dim_averages=dim_averages,
-        ai_evaluations=ai_evaluations or {},
-        recommendations=recommendations or [],
-        dimension_items=TOP_N_DIMENSIONS_SHOW,
-    )
+    story: list[Any] = []
+    story.append(Spacer(1, 55 * mm))
+    story.append(_p("vLLM Ascend 贡献者综合分析报告", styles["title"]))
+    story.append(Spacer(1, 6 * mm))
+    story.append(_p(f"仓库：{repo_name or '全部'}", styles["subtitle"]))
+    story.append(_p(f"时间范围：{period_desc}", styles["subtitle"]))
+    story.append(_p(f"生成时间：{generated_at}", styles["subtitle"]))
+    if risk_level or confidence_overall is not None:
+        extra = f"风险等级：{_risk_label(risk_level)}"
+        if confidence_overall is not None:
+            extra += f"    置信度：{round(confidence_overall * 100)}%"
+        story.append(Spacer(1, 4 * mm))
+        story.append(_p(extra, styles["subtitle"]))
+    story.append(PageBreak())
 
-    pdf_bytes = HTML(string=html_content).write_pdf()
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"comprehensive_report_{ts}.pdf"
+    story.append(_p("统计摘要", styles["h2"]))
+    stats_data = [
+        [_p("贡献者总数", styles["cell_center"]), _p("平均分", styles["cell_center"]),
+         _p("最高分", styles["cell_center"]), _p("最低分", styles["cell_center"])],
+        [_p(statistics.get("total_contributors", len(top_n_list)), styles["cell_center"]),
+         _p(f"{float(statistics.get('score_avg', 0) or 0):.1f}", styles["cell_center"]),
+         _p(f"{float(statistics.get('score_max', 0) or 0):.1f}", styles["cell_center"]),
+         _p(f"{float(statistics.get('score_min', 0) or 0):.1f}", styles["cell_center"])],
+    ]
+    story.append(_table(stats_data))
+
+    if dim_averages:
+        story.append(_p("核心指标平均值", styles["h3"]))
+        dim_rows = [[_p(label, styles["cell_center"]) for _, label in TOP_N_DIMENSIONS_SHOW]]
+        values = []
+        for key, _label in TOP_N_DIMENSIONS_SHOW:
+            value = dim_averages.get(key, 0)
+            values.append(_p(f"{value:.1f}" if isinstance(value, (int, float)) else value, styles["cell_center"]))
+        dim_rows.append(values)
+        story.append(_table(dim_rows))
+
+    story.append(_p("四象限分布", styles["h2"]))
+    total_q = sum(quadrant_dist.values()) or 1
+    quad_rows = [[_p("象限", styles["cell_center"]), _p("人数", styles["cell_center"]), _p("占比", styles["cell_center"])]]
+    for key in ["INCENTIVE", "ENCOURAGE", "IMPROVE", "REPLACE"]:
+        count = quadrant_dist.get(key, 0)
+        quad_rows.append([
+            _p(QUADRANT_LABELS.get(key, key), styles["cell_center"]),
+            _p(count, styles["cell_center"]),
+            _p(f"{count / total_q * 100:.1f}%", styles["cell_center"]),
+        ])
+    story.append(_table(quad_rows))
+    story.append(PageBreak())
+
+    story.append(_p(f"Top {len(top_n_list)} 贡献者明细", styles["h2"]))
+    headers = ["排名", "用户", "分数", "角色", "象限", "提交", "代码文件", "PR(合/总)", "活跃(90d)", "持续期", "检视"]
+    rows = [[_p(h, styles["cell_center"]) for h in headers]]
+    for index, person in enumerate(top_n_list, start=1):
+        rows.append([
+            _p(index, styles["cell_center"]),
+            _p(person.get("login", ""), styles["cell"]),
+            _p(f"{float(person.get('score', 0) or 0):.1f}", styles["cell_center"]),
+            _p(person.get("role") or "developer", styles["cell_center"]),
+            _p(QUADRANT_LABELS.get(person.get("tier"), "未知"), styles["cell_center"]),
+            _p(person.get("commit_count", 0), styles["cell_center"]),
+            _p(person.get("code_files", 0), styles["cell_center"]),
+            _p(f"{person.get('pr_merged', 0)}/{person.get('pr_total', 0)}", styles["cell_center"]),
+            _p(person.get("active_days_90", 0), styles["cell_center"]),
+            _p(person.get("span_days", 0), styles["cell_center"]),
+            _p(person.get("review_count", 0), styles["cell_center"]),
+        ])
+    story.append(_table(rows, col_widths=[10 * mm, 24 * mm, 13 * mm, 15 * mm, 14 * mm, 11 * mm, 14 * mm, 17 * mm, 15 * mm, 13 * mm, 11 * mm]))
+
+    story.append(_p("AI 逐人客观评价", styles["h2"]))
+    if ai_evaluations:
+        for index, person in enumerate(top_n_list, start=1):
+            evaluation = ai_evaluations.get(person.get("login", ""))
+            if not evaluation:
+                continue
+            story.append(_p(f"{index}. {person.get('login', '')}（{float(person.get('score', 0) or 0):.1f} 分）", styles["h3"]))
+            story.append(_p(evaluation, styles["eval"]))
+            story.append(Spacer(1, 2 * mm))
+    else:
+        story.append(_p("（未启用 AI 评价）", styles["small"]))
+
+    story.append(PageBreak())
+    story.append(_p("决策建议", styles["h2"]))
+    if recommendations:
+        for index, rec in enumerate(recommendations, start=1):
+            story.append(_p(f"{index}. {rec}", styles["body"]))
+            story.append(Spacer(1, 1.5 * mm))
+    else:
+        story.append(_p("（暂无决策建议）", styles["small"]))
+
+    story.append(Spacer(1, 8 * mm))
+    story.append(_p("本报告由 vLLM Ascend Dashboard 自动生成 | 数据来源：GitHub API", styles["small"]))
+
+    pdf_bytes = _pdf_from_story(story)
+    filename = f"comprehensive_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
     return pdf_bytes, filename
 
 
-def _risk_label(risk: str | None) -> str:
-    if not risk:
-        return "N/A"
-    return {"low": "低", "medium": "中", "high": "高"}.get(risk, risk)
+async def export_report_pdf(report: Any) -> tuple[bytes, str]:
+    """将数据库中已生成的 AI 综合报告导出为 PDF。"""
+    from reportlab.lib.units import mm
+    from reportlab.platypus import PageBreak, Spacer
 
+    styles = _styles()
+    structured = getattr(report, "structured_analysis", None) or {}
+    top_contributors = structured.get("top_contributors") or []
+    risk_level = structured.get("risk_level")
+    recommendations = getattr(report, "recommendations", None) or []
 
-def _risk_color(risk: str | None) -> str:
-    if not risk:
-        return "#999"
-    return {"low": "#52c41a", "medium": "#faad14", "high": "#ff4d4f"}.get(risk, "#999")
+    story: list[Any] = [_p(report.report_name, styles["title"]), Spacer(1, 4 * mm)]
+    period = "全量"
+    if report.period_start and report.period_end:
+        period = f"{report.period_start} ~ {report.period_end}"
+    generated_at = report.generated_at.strftime("%Y-%m-%d %H:%M:%S") if report.generated_at else "N/A"
+    story.append(_p(f"报告类型：{report.report_type or 'adhoc'}    模型：{report.llm_model or 'N/A'}", styles["subtitle"]))
+    story.append(_p(f"时间范围：{period}    生成时间：{generated_at}", styles["subtitle"]))
+    story.append(_p(f"操作人：{report.generated_by or 'N/A'}    风险等级：{_risk_label(risk_level)}    置信度：{round((report.confidence_overall or 0) * 100)}%", styles["subtitle"]))
+    story.append(Spacer(1, 6 * mm))
 
+    if report.executive_summary:
+        story.append(_p("Executive Summary", styles["h2"]))
+        story.append(_p(report.executive_summary, styles["body"]))
+        story.append(Spacer(1, 3 * mm))
 
-COMPREHENSIVE_PDF_TEMPLATE = r"""<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-  @page {
-    size: A4;
-    margin: 2cm;
-    @bottom-center { content: "vLLM Ascend Dashboard — Page " counter(page) " of " counter(pages); font-size: 9px; color: #999; }
-    @top-right { content: "comprehensive report"; font-size: 8px; color: #bbb; }
-  }
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif; font-size: 11px; color: #333; }
-  .cover { page-break-after: always; text-align: center; padding-top: 40mm; }
-  .cover h1 { font-size: 28px; color: #1a1a2e; border-bottom: 4px solid #722ed1; padding-bottom: 14px; }
-  .cover .meta { margin-top: 18px; color: #666; font-size: 13px; line-height: 2; }
-  .cover .meta strong { color: #722ed1; }
-  .cover .badge { display: inline-block; padding: 4px 14px; border-radius: 12px; font-size: 12px; margin-top: 10px; color: white; }
-  h2 { font-size: 15px; margin: 20px 0 10px; color: #1a1a2e; border-left: 4px solid #722ed1; padding-left: 10px; }
-  h3 { font-size: 13px; margin: 14px 0 8px; color: #444; }
-  .stats-grid { display: flex; gap: 12px; margin: 14px 0; flex-wrap: wrap; }
-  .stat-card { flex: 1; min-width: 120px; background: linear-gradient(135deg, #f5f0ff 0%, #ebe4ff 100%); border-radius: 8px; padding: 14px; text-align: center; border: 1px solid #e0d8f5; }
-  .stat-card .num { font-size: 26px; font-weight: bold; color: #722ed1; }
-  .stat-card .label { font-size: 11px; color: #666; margin-top: 4px; }
-  .stat-card .subval { font-size: 10px; color: #999; margin-top: 2px; }
-  table { width: 100%; border-collapse: collapse; margin: 10px 0 16px; font-size: 10px; }
-  th { background: #722ed1; color: white; padding: 6px 5px; text-align: center; font-weight: bold; }
-  td { padding: 5px 4px; border: 1px solid #e8e8e8; text-align: center; }
-  td.left { text-align: left; padding-left: 8px; }
-  tr:nth-child(even) { background: #faf9fd; }
-  .tag { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 9px; color: white; font-weight: bold; }
-  .tag-INCENTIVE { background: #52c41a; }
-  .tag-IMPROVE { background: #faad14; }
-  .tag-ENCOURAGE { background: #1890ff; }
-  .tag-REPLACE { background: #ff4d4f; }
-  .tag-unknown { background: #999; }
-  .quadrant-row { display: flex; gap: 8px; margin: 10px 0; }
-  .quadrant-bar { flex: 1; background: #f5f5f5; border-radius: 4px; height: 28px; position: relative; overflow: hidden; }
-  .quadrant-bar-fill { position: absolute; top: 0; left: 0; height: 100%; transition: width 0.3s; }
-  .quadrant-bar-label { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 10px; font-weight: bold; color: white; text-shadow: 0 1px 2px rgba(0,0,0,0.5); }
-  .eval-card { border: 1px solid #e8e8e8; border-radius: 6px; padding: 10px; margin: 8px 0; background: #fcfcfc; }
-  .eval-card .eval-header { font-weight: bold; font-size: 12px; color: #333; margin-bottom: 4px; }
-  .eval-card .eval-body { font-size: 11px; color: #555; line-height: 1.6; }
-  .rec-item { display: flex; gap: 10px; align-items: flex-start; padding: 10px; background: #f5f0ff; border-radius: 6px; margin: 8px 0; }
-  .rec-num { width: 24px; height: 24px; border-radius: 50%; background: linear-gradient(135deg, #722ed1, #b745d3); color: white; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; flex-shrink: 0; }
-  .rec-text { flex: 1; font-size: 11px; line-height: 1.6; }
-  .footer { margin-top: 24px; text-align: center; color: #999; font-size: 9px; border-top: 1px solid #eee; padding-top: 8px; }
-  .page-break { page-break-before: always; }
-</style>
-</head>
-<body>
-<!-- 封面 -->
-<div class="cover">
-  <h1>{{ title }}</h1>
-  <div class="meta">
-    仓库: <strong>{{ repo_name or '全部' }}</strong><br/>
-    时间范围: <strong>{{ period_desc }}</strong><br/>
-    生成时间: {{ generated_at }}
-  </div>
-  {% if risk_color %}
-  <div>
-    <span class="badge" style="background: {{ risk_color }};">风险等级: {{ risk_level }}</span>
-    {% if confidence_overall %}
-    <span class="badge" style="background: #722ed1; margin-left: 8px;">置信度: {{ confidence_overall }}%</span>
-    {% endif %}
-  </div>
-  {% endif %}
-</div>
+    dimension_titles = [
+        ("team_health", "团队健康度"),
+        ("core_contributors", "核心贡献者"),
+        ("new_contributors", "新晋贡献者"),
+        ("improvement_areas", "改进方向"),
+    ]
+    for key, title in dimension_titles:
+        dimension = structured.get(key) or {}
+        content = dimension.get("content") if isinstance(dimension, dict) else None
+        if not content:
+            continue
+        story.append(_p(title, styles["h2"]))
+        metrics = dimension.get("metrics") if isinstance(dimension, dict) else None
+        if metrics:
+            metric_rows = [[_p(k, styles["cell"]), _p(v, styles["cell"])] for k, v in metrics.items()]
+            story.append(_table(metric_rows))
+        story.append(_p(content, styles["body"]))
+        story.append(Spacer(1, 2 * mm))
 
-<!-- 第 2 页: 统计摘要 + 四象限分布 -->
-<h2>统计摘要</h2>
-<div class="stats-grid">
-  <div class="stat-card"><div class="num">{{ total }}</div><div class="label">贡献者总数</div></div>
-  <div class="stat-card"><div class="num">{{ "%.1f"|format(score_avg|default(0)) }}</div><div class="label">平均分</div><div class="subval">最高 {{ "%.1f"|format(score_max|default(0)) }} / 最低 {{ "%.1f"|format(score_min|default(0)) }}</div></div>
-  {% set qd = quadrant_dist %}
-  {% for q in ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE'] %}
-    {% if qd.get(q) %}
-    <div class="stat-card"><div class="num">{{ qd[q] }}</div><div class="label">{{ quadrant_labels.get(q, q) }}</div></div>
-    {% endif %}
-  {% endfor %}
-</div>
+    if top_contributors:
+        story.append(PageBreak())
+        story.append(_p(f"Top {len(top_contributors)} 贡献者明细", styles["h2"]))
+        headers = ["排名", "用户", "分数", "象限", "评价"]
+        rows = [[_p(h, styles["cell_center"]) for h in headers]]
+        for index, person in enumerate(top_contributors, start=1):
+            rows.append([
+                _p(index, styles["cell_center"]),
+                _p(person.get("login", ""), styles["cell"]),
+                _p(f"{float(person.get('score', 0) or 0):.1f}", styles["cell_center"]),
+                _p(QUADRANT_LABELS.get(person.get("tier"), "未知"), styles["cell_center"]),
+                _p(person.get("evaluation", ""), styles["cell"]),
+            ])
+        story.append(_table(rows, col_widths=[10 * mm, 26 * mm, 14 * mm, 18 * mm, 110 * mm]))
 
-{% if dim_averages %}
-<h3>7 维平均指标（全体贡献者）</h3>
-<div class="stats-grid">
-  {% for (key, label) in dimension_items %}
-    {% if dim_averages.get(key) is not none %}
-    <div class="stat-card">
-      <div class="num" style="font-size:18px;">{{ "%.1f"|format(dim_averages[key]) if dim_averages[key] is number else dim_averages[key] }}</div>
-      <div class="label">{{ label }}</div>
-    </div>
-    {% endif %}
-  {% endfor %}
-</div>
-{% endif %}
+    if recommendations:
+        story.append(_p("决策建议", styles["h2"]))
+        for index, rec in enumerate(recommendations, start=1):
+            text = rec if isinstance(rec, str) else rec.get("content") or rec.get("text") or str(rec)
+            story.append(_p(f"{index}. {text}", styles["body"]))
+            story.append(Spacer(1, 1.5 * mm))
 
-<h2>四象限分布</h2>
-{% set qd = quadrant_dist %}
-{% set total_q = qd.values()|list|sum or 1 %}
-<div class="quadrant-row">
-  {% for q in ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE'] %}
-  {% set c = qd.get(q, 0) %}
-  <div class="quadrant-bar" style="flex: {{ (c or 1) }};">
-    <div class="quadrant-bar-fill" style="width: {{ (c / total_q * 100)|int }}%; background: {% if q == 'INCENTIVE' %}#52c41a{% elif q == 'ENCOURAGE' %}#1890ff{% elif q == 'IMPROVE' %}#faad14{% else %}#ff4d4f{% endif %};"></div>
-    <div class="quadrant-bar-label">{{ quadrant_labels.get(q, q) }}: {{ c }}人</div>
-  </div>
-  {% endfor %}
-</div>
+    if report.report_content:
+        story.append(PageBreak())
+        story.append(_p("完整报告正文", styles["h2"]))
+        for paragraph in str(report.report_content).splitlines():
+            if paragraph.strip():
+                story.append(_p(paragraph.strip(), styles["body"]))
+            else:
+                story.append(Spacer(1, 1.5 * mm))
 
-<!-- 第 3 页: Top N 明细 + AI 逐人评价 -->
-<div class="page-break"></div>
-<h2>Top {{ top_n|length }} 贡献者明细</h2>
-<table>
-  <thead>
-    <tr>
-      <th>排名</th><th>用户</th><th>分数</th><th>角色</th><th>象限</th>
-      <th>提交</th><th>代码文件</th><th>PR</th>
-      <th>活跃(90d)</th><th>持续期</th><th>检视</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for p in top_n %}
-    <tr>
-      <td style="font-weight: bold; {% if loop.index <= 3 %}color:#fa8c16;{% endif %}">
-        #{{ loop.index }}
-      </td>
-      <td class="left">{{ p.login }}</td>
-      <td style="font-weight: bold;">{{ "%.1f"|format(p.score|default(0)) }}</td>
-      <td>{{ p.role|default('developer') }}</td>
-      <td><span class="tag tag-{{ p.tier|default('unknown') }}">{{ quadrant_labels.get(p.tier, '未知') }}</span></td>
-      <td>{{ p.commit_count|default(0) }}</td>
-      <td>{{ p.code_files|default(0) }}</td>
-      <td>{{ p.pr_merged|default(0) }}/{{ p.pr_total|default(0) }}</td>
-      <td>{{ p.active_days_90|default(0) }}</td>
-      <td>{{ p.span_days|default(0) }}</td>
-      <td>{{ p.review_count|default(0) }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+    story.append(Spacer(1, 8 * mm))
+    story.append(_p("本报告由 vLLM Ascend Dashboard 自动生成 | 数据来源：GitHub API", styles["small"]))
 
-<h2>AI 逐人客观评价</h2>
-{% if ai_evaluations %}
-  {% for p in top_n %}
-    {% if ai_evaluations.get(p.login) %}
-    <div class="eval-card">
-      <div class="eval-header">{{ loop.index }}. {{ p.login }} ({{ "%.1f"|format(p.score|default(0)) }} 分)</div>
-      <div class="eval-body">{{ ai_evaluations[p.login] }}</div>
-    </div>
-    {% endif %}
-  {% endfor %}
-{% else %}
-  <p style="color:#999;font-size:11px;">（未启用 AI 评价）</p>
-{% endif %}
-
-<!-- 第 4 页: 决策建议 -->
-<div class="page-break"></div>
-<h2>决策建议</h2>
-{% if recommendations %}
-  {% for rec in recommendations %}
-  <div class="rec-item">
-    <div class="rec-num">{{ loop.index }}</div>
-    <div class="rec-text">{{ rec }}</div>
-  </div>
-  {% endfor %}
-{% else %}
-  <p style="color:#999;font-size:11px;">（暂无决策建议）</p>
-{% endif %}
-
-<div class="footer">
-  本报告由 vLLM Ascend Dashboard 自动生成 | 数据来源: GitHub API | 评分模型: 7 维熵权 + LLM 辅助
-</div>
-</body>
-</html>
-"""
+    pdf_bytes = _pdf_from_story(story)
+    safe_name = "".join(ch for ch in (report.report_name or "report") if ch not in '\\/:*?"<>|')[:80]
+    return pdf_bytes, f"{safe_name}_{datetime.now().strftime('%Y%m%d')}.pdf"
