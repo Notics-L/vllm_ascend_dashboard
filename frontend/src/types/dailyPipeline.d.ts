@@ -85,6 +85,7 @@ export interface DailySourceRecommendation {
   repository: string | null
   pr_number: number | null
   problem_pr_number: number | null
+  problem_pr_source?: 'agent' | 'confirmed' | null
   trigger_history_id: number
 }
 

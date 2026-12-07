@@ -13,7 +13,6 @@ from daily_pipeline.source_recommendation import (
     refresh_source_recommendation,
 )
 from infrastructure.db.base import SessionLocal
-from infrastructure.persistence.daily_pipeline_tracking import ACTIVE
 from infrastructure.persistence.models import (
     DailyPipelineFailure,
     DailyPipelineIssue,
@@ -32,25 +31,18 @@ def note_recommendation_round(db: AsyncSession, history: DailyPipelineTriggerHis
     db.info[_REQUESTED_ROUND] = (history.triggered_at, history.id)
 
 
+def note_analysis_completed(db: AsyncSession) -> None:
+    """The worker persists the analysis by conditional UPDATE, outside ORM flush tracking."""
+    db.info[_RECOMMENDATION_CHANGED] = True
+
+
 def _changed_recommendation_input(session) -> bool:
     for row in session.dirty:
         if isinstance(row, DailyPipelineFailure):
-            state = inspect(row)
-            attrs, values = state.attrs, state.dict
-            status = attrs.processing_status.history
-            category = attrs.problem_category.history
-            current_status, current_category = values.get("processing_status"), values.get("problem_category")
-            previous_status = status.deleted[0] if status.deleted else current_status
-            previous_category = category.deleted[0] if category.deleted else current_category
-            previously_active = previous_category == "code" and previous_status in ACTIVE
-            currently_active = current_category == "code" and current_status in ACTIVE
-            if previously_active != currently_active:
-                return True
-            if status.has_changes() and (
-                "problem_category" not in values or (current_category == "code" and not status.deleted)
-            ):
-                return True
-            if currently_active and attrs.shared_flow_owner_id.history.has_changes():
+            attrs = inspect(row).attrs
+            if any(attrs[key].history.has_changes() for key in (
+                "problem_category", "processing_status", "issue_id", "shared_flow_owner_id", "replaced_by_id", "end_reason",
+            )):
                 return True
         elif isinstance(row, DailyPipelineIssue):
             state = inspect(row).attrs.state.history
