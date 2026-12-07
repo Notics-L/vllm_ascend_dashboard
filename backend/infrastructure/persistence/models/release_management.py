@@ -102,6 +102,8 @@ class ReleaseThirdPartyVersion(Base):
     component_category = Column(String(50))
     source_type = Column(String(50))
     source_line = Column(Text)
+    source_file = Column(String(500))
+    version_constraint = Column(String(255))
     repository_url = Column(String(500))
     detected_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
@@ -129,6 +131,33 @@ class ReleaseThirdPartyBaseline(Base):
     notes = Column(Text)
     is_active = Column(Boolean, default=True)
     updated_at = Column(DateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+
+class ReleaseThirdPartyDependency(Base):
+    """三方件依赖树节点表（P1 传递依赖）"""
+    __tablename__ = "release_third_party_dependencies"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=False, index=True)
+    name = Column(String(255), nullable=False, index=True)
+    version = Column(String(100))
+    version_constraint = Column(String(255))
+    parent_name = Column(String(255))
+    parent_path = Column(String(700))
+    path = Column(String(700), nullable=False)
+    depth = Column(Integer, default=0)
+    is_root = Column(Boolean, default=False)
+    status = Column(String(50), default="resolved")
+    extras = Column(String(255))
+    requires_python = Column(String(100))
+    summary = Column(Text)
+    source_type = Column(String(50), default="pypi")
+    resolved_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint("run_id", "path", name="uq_release_tp_dependency_run_path"),
+        Index("ix_release_tp_dependency_run_parent", "run_id", "parent_path"),
+    )
 
 
 class ReleaseAIEvaluation(Base):

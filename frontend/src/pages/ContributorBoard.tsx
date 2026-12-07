@@ -62,6 +62,7 @@ import {
   RocketOutlined,
   SearchOutlined,
   SettingOutlined,
+  ShareAltOutlined,
   SortAscendingOutlined,
   StarOutlined,
   StopOutlined,
@@ -71,7 +72,71 @@ import {
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { formatTimezone, fromTimezoneNow } from '@/utils/timezone'
-import { type ContributorDetail, ExtendedTrend, getExtendedTrend, getContributorDetail, getContributorDistribution, getContributorHeatmap, getContributorPolicy, getContributorTimeline, type ContributorHeatmap as HeatmapType, type ContributorDistribution as DistributionType, type ContributorTimeline as TimelineType, getQuadrantData, getRanking, getReposList, getRoleStats, PolicyResult, type QuadrantData, type RankingItem, type RoleStats, getContributorBoardSettings, type ContributorBoardSettings as SettingsType, recalculateScores, getActiveScoringVersion, listScoringVersions, listScoreSnapshots, listScoreAuditLogs, createScoringVersion, rollbackScoringVersion, compareScoringVersions, calculateAutoWeights, aiAnalyzeWeights, exportPdfByVersion, generateAIReport, listAIReports, getAIReportDetail, exportComprehensivePdf, generateScoreSnapshot, type AIReportListItem, type AIReportDetail as AIReportDetailType, type AIAnalysisDimension, type AITopContributor, type ScoringVersion, type VersionCompareResult, type ScoreSnapshot, type ScoreUpdateAudit, WEIGHT_DIMENSIONS, WEIGHT_LABELS, METHOD_CONFIG, normalizeWeights, type AutoWeightsResult, getSyncSchedule, updateSyncSchedule, type ContributorSyncScheduleConfig, syncContributors, type SyncRecord, type SyncSummary, getSyncStatus, getSyncHistory, getSyncSummary, cancelSync, clearSyncData, triggerDailyBackfill } from '../services/contributorBoard'
+import {
+  type ContributorDetail,
+  ExtendedTrend,
+  getExtendedTrend,
+  getContributorDetail,
+  getContributorDistribution,
+  getContributorHeatmap,
+  getContributorPolicy,
+  getContributorTimeline,
+  type ContributorHeatmap as HeatmapType,
+  type ContributorDistribution as DistributionType,
+  type ContributorTimeline as TimelineType,
+  getQuadrantData,
+  getRanking,
+  getReposList,
+  getRoleStats,
+  PolicyResult,
+  type QuadrantData,
+  type RankingItem,
+  type RoleStats,
+  getContributorBoardSettings,
+  type ContributorBoardSettings as SettingsType,
+  recalculateScores,
+  getActiveScoringVersion,
+  listScoringVersions,
+  listScoreSnapshots,
+  listScoreAuditLogs,
+  createScoringVersion,
+  rollbackScoringVersion,
+  compareScoringVersions,
+  calculateAutoWeights,
+  aiAnalyzeWeights,
+  exportPdfByVersion,
+  generateAIReport,
+  listAIReports,
+  getAIReportDetail,
+  exportAIReportPdf,
+  exportComprehensivePdf,
+  generateScoreSnapshot,
+  type AIReportListItem,
+  type AIReportDetail as AIReportDetailType,
+  type AIAnalysisDimension,
+  type AITopContributor,
+  type ScoringVersion,
+  type VersionCompareResult,
+  type ScoreSnapshot,
+  type ScoreUpdateAudit,
+  WEIGHT_DIMENSIONS,
+  WEIGHT_LABELS,
+  METHOD_CONFIG,
+  normalizeWeights,
+  type AutoWeightsResult,
+  getSyncSchedule,
+  updateSyncSchedule,
+  type ContributorSyncScheduleConfig,
+  syncContributors,
+  type SyncRecord,
+  type SyncSummary,
+  getSyncStatus,
+  getSyncHistory,
+  getSyncSummary,
+  cancelSync,
+  clearSyncData,
+  triggerDailyBackfill,
+} from '../services/contributorBoard'
 import { getLLMProviders, type LLMProvider } from '../services/dailySummary'
 import MarkdownRenderer from '../components/MarkdownRenderer'
 
@@ -1641,6 +1706,40 @@ function ContributorBoardSettingsPage() {
     }
   }
 
+  const handleExportReportPdf = async (reportId: number) => {
+    try {
+      const blob = await exportAIReportPdf(reportId)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `contributor_report_${reportId}_${new Date().toISOString().slice(0, 10)}.pdf`
+      a.click()
+      URL.revokeObjectURL(url)
+      message.success('报告 PDF 导出成功')
+    } catch {
+      message.error('报告 PDF 导出失败')
+    }
+  }
+
+  const handleShareReport = async (reportId: number, shareToken?: string | null) => {
+    try {
+      let token = shareToken
+      if (!token) {
+        const detail = await getAIReportDetail(reportId)
+        token = detail.share_token
+      }
+      if (!token) {
+        message.error('无法生成分享链接')
+        return
+      }
+      const url = `${window.location.origin}/share/contributor/${token}`
+      await navigator.clipboard.writeText(url)
+      message.success('分享链接已复制')
+    } catch {
+      message.error('分享链接生成失败')
+    }
+  }
+
 
   const handleRollback = async (versionId: number) => {
     try {
@@ -2251,9 +2350,19 @@ function ContributorBoardSettingsPage() {
           <Spin spinning={reportLoading}>
             {selectedReport ? (
               <div>
-                <Button size="small" onClick={() => setSelectedReport(null)} style={{ marginBottom: 12 }}>
-                  ← 返回列表
-                </Button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <Button size="small" onClick={() => setSelectedReport(null)}>
+                    ← 返回列表
+                  </Button>
+                  <Space>
+                    <Button size="small" icon={<FilePdfOutlined />} onClick={() => handleExportReportPdf(selectedReport.id)}>
+                      导出 PDF
+                    </Button>
+                    <Button size="small" icon={<ShareAltOutlined />} onClick={() => handleShareReport(selectedReport.id, selectedReport.share_token)}>
+                      复制分享链接
+                    </Button>
+                  </Space>
+                </div>
 
                 {selectedReport.quality_status === 'degraded' && (
                   <Alert
@@ -2370,6 +2479,25 @@ function ContributorBoardSettingsPage() {
                         {
                           title: '分数', dataIndex: 'score', width: 80,
                           render: (v: number) => <Text strong style={{ color: v >= 70 ? '#52c41a' : v >= 40 ? '#1890ff' : '#faad14' }}>{v}</Text>,
+                        },
+                        {
+                          title: '较上期', dataIndex: 'score_change', width: 110,
+                          render: (v: number | null, r: AITopContributor) => {
+                            if (v == null) return <Text type="secondary">-</Text>
+                            const rank = (r as AITopContributor & { rank_change?: number | null }).rank_change
+                            return (
+                              <Space direction="vertical" size={0}>
+                                <Text style={{ color: v > 0 ? '#52c41a' : v < 0 ? '#ff4d4f' : '#999', fontSize: 12 }}>
+                                  {v > 0 ? '+' : ''}{v.toFixed(2)} 分
+                                </Text>
+                                {rank != null && rank !== 0 && (
+                                  <Text type="secondary" style={{ fontSize: 11 }}>
+                                    排名 {rank > 0 ? `↑${rank}` : `↓${Math.abs(rank)}`}
+                                  </Text>
+                                )}
+                              </Space>
+                            )
+                          },
                         },
                         {
                           title: '象限', dataIndex: 'quadrant', width: 100,
@@ -2489,11 +2617,13 @@ function ContributorBoardSettingsPage() {
                   {
                     title: '操作',
                     render: (_: unknown, r: AIReportListItem) => (
-                      <Space>
+                      <Space size={4}>
                         <Button size="small" type="link" onClick={() => handleLoadReportDetail(r.id)}>查看</Button>
+                        <Button size="small" type="link" onClick={() => handleExportReportPdf(r.id)}>导出 PDF</Button>
+                        <Button size="small" type="link" onClick={() => handleShareReport(r.id)}>分享</Button>
                       </Space>
                     ),
-                    width: 120,
+                    width: 220,
                   },
                 ]}
               />

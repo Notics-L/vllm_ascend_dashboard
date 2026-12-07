@@ -98,6 +98,7 @@ from infrastructure.persistence.models.release_management import (
     ReleaseBuildRun,
     ReleaseSyncSchedule,
     ReleaseThirdPartyBaseline,
+    ReleaseThirdPartyDependency,
     ReleaseThirdPartyVersion,
     ReleaseWorkflow,
 )

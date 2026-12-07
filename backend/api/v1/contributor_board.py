@@ -947,6 +947,67 @@ async def get_ai_report_detail(
     return await svc.get_report(db, report_id)
 
 
+@router.get("/settings/reports/ai/{report_id}/pdf")
+async def export_ai_report_pdf(
+    report_id: int,
+    db: DbSession,
+    _access: CurrentSuperAdminUser,
+):
+    """导出单份 AI 综合报告 PDF。"""
+    from fastapi import HTTPException
+    from fastapi.responses import StreamingResponse
+
+    svc = _get_ai_report_service()
+    result = await svc.export_report_pdf(db, report_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    pdf_bytes, filename = result
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@router.get("/public/contributor-reports/{token}", response_model=AIReportDetailResponse)
+async def get_public_contributor_report(
+    token: str,
+    db: DbSession,
+):
+    """通过分享链接查看贡献者 AI 综合报告（无需登录）。"""
+    from fastapi import HTTPException
+
+    svc = _get_ai_report_service()
+    report = await svc.get_report_by_share_token(db, token)
+    if not report:
+        raise HTTPException(status_code=404, detail="分享链接不存在或已失效")
+    return report
+
+
+@router.get("/public/contributor-reports/{token}/pdf")
+async def export_public_contributor_report_pdf(
+    token: str,
+    db: DbSession,
+):
+    """通过分享链接下载贡献者报告 PDF（无需登录）。"""
+    from fastapi import HTTPException
+    from fastapi.responses import StreamingResponse
+
+    svc = _get_ai_report_service()
+    report = await svc.get_report_by_share_token(db, token)
+    if not report:
+        raise HTTPException(status_code=404, detail="分享链接不存在或已失效")
+    result = await svc.export_report_pdf(db, report.id)
+    if not result:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    pdf_bytes, filename = result
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
 @router.post("/settings/reports/ai/generate", response_model=AIReportResponse)
 async def generate_ai_report(
     request: AIReportGenerateRequest,

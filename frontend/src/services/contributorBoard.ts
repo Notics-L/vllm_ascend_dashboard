@@ -1094,6 +1094,7 @@ export interface AIReportDetail {
   schedule_cron?: string | null
   enabled: boolean
   repo_name: string | null
+  share_token?: string | null
   created_at: string
   updated_at?: string | null
 }
@@ -1121,6 +1122,13 @@ export const listAIReports = async (params?: {
 
 export const getAIReportDetail = async (reportId: number) => {
   const response = await api.get<AIReportDetail>(`/contributor-board/settings/reports/ai/${reportId}`)
+  return response.data
+}
+
+export const exportAIReportPdf = async (reportId: number) => {
+  const response = await api.get(`/contributor-board/settings/reports/ai/${reportId}/pdf`, {
+    responseType: 'blob',
+  })
   return response.data
 }
 

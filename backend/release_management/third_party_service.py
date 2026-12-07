@@ -218,12 +218,102 @@ class ThirdPartyService:
                 component_category=item["category"],
                 source_type="build_log",
                 source_line=item["source"],
+                source_file=item.get("source_file"),
+                version_constraint=item.get("constraint"),
                 repository_url=item["repository_url"] or None,
             )
             self.db.add(record)
 
         await self.db.commit()
         return detected
+
+    async def detect_from_repository(
+        self, run_id: int, repo_files: dict[str, str]
+    ) -> list[dict[str, Any]]:
+        """从 requirements/pyproject/Dockerfile 等仓库文件补采三方件。
+
+        不删除已有日志检测结果，而是按归一化版本合并来源信息。
+        """
+        from release_management.dependency_parser import parse_repository_files
+
+        items = parse_repository_files(repo_files)
+        if not items:
+            return []
+
+        existing_rows = (await self.db.execute(
+            select(ReleaseThirdPartyVersion).where(
+                ReleaseThirdPartyVersion.run_id == run_id
+            )
+        )).scalars().all()
+        existing_map: dict[tuple[str, str], ReleaseThirdPartyVersion] = {
+            (row.component_name, normalize_version(row.component_version)): row
+            for row in existing_rows
+        }
+        by_component: dict[str, list[ReleaseThirdPartyVersion]] = {}
+        for row in existing_rows:
+            by_component.setdefault(row.component_name, []).append(row)
+
+        def _enrich(row: ReleaseThirdPartyVersion, item: dict[str, Any]) -> None:
+            row.source_type = self._merge_text(
+                row.source_type, item.get("source_type"), limit=100
+            ) or row.source_type
+            row.source_file = self._merge_text(row.source_file, item.get("source_file"))
+            row.version_constraint = row.version_constraint or item.get("constraint")
+            if not row.repository_url and item.get("repository_url"):
+                row.repository_url = item["repository_url"]
+
+        merged: list[dict[str, Any]] = []
+        for item in items:
+            version = item["version"] or ""
+            is_pinned = bool(version) and version[0].isdigit()
+            key = (item["component"], normalize_version(version))
+            row = existing_map.get(key)
+            # 非精确版本（范围/未固定）优先合并到同组件已存在的版本上，避免制造假冲突
+            if row is None and not is_pinned:
+                candidates = by_component.get(item["component"])
+                if candidates:
+                    row = next(
+                        (r for r in candidates if (r.component_version or "")[:1].isdigit()),
+                        candidates[0],
+                    )
+            if row is not None:
+                _enrich(row, item)
+                merged.append(item)
+                continue
+
+            row = ReleaseThirdPartyVersion(
+                run_id=run_id,
+                component_name=item["component"],
+                component_version=item["version"],
+                component_category=item["category"],
+                source_type=item.get("source_type") or "repository",
+                source_line=item.get("source"),
+                source_file=item.get("source_file"),
+                version_constraint=item.get("constraint"),
+                repository_url=item.get("repository_url") or None,
+            )
+            self.db.add(row)
+            existing_map[key] = row
+            by_component.setdefault(item["component"], []).append(row)
+            merged.append(item)
+
+        await self.db.commit()
+        return merged
+
+    @staticmethod
+    def _merge_text(
+        existing: str | None, new: str | None, limit: int = 500
+    ) -> str | None:
+        if not new:
+            return existing
+        if not existing:
+            return new[:limit]
+        parts = [p.strip() for p in existing.split(",") if p.strip()]
+        for candidate in new.split(","):
+            candidate = candidate.strip()
+            if candidate and candidate not in parts:
+                parts.append(candidate)
+        return ",".join(parts)[:limit]
 
     def _extract_from_log(
         self, log_content: str, seen: set[tuple[str, str]]
@@ -661,6 +751,9 @@ class ThirdPartyService:
                 "detected_versions": detected_versions if conflict else [],
                 "component_category": chosen.component_category,
                 "source_line": chosen.source_line,
+                "source_type": chosen.source_type,
+                "source_file": chosen.source_file,
+                "version_constraint": chosen.version_constraint,
                 "repository_url": chosen.repository_url,
                 "baseline_status": baseline_status,
                 "approved_versions": approved_versions,
@@ -686,6 +779,18 @@ class ThirdPartyService:
             "created_at": run.created_at_remote.isoformat() if run.created_at_remote else None,
             "components": components,
             "components_by_category": by_category,
+            "source_files": sorted({
+                f.strip()
+                for c in components
+                for f in (c.get("source_file") or "").split(",")
+                if f.strip()
+            }),
+            "source_types": sorted({
+                t.strip()
+                for c in components
+                for t in (c.get("source_type") or "").split(",")
+                if t.strip()
+            }),
             "category_order": CATEGORY_ORDER,
             "category_labels": CATEGORY_LABELS,
             "total_components": len(grouped),

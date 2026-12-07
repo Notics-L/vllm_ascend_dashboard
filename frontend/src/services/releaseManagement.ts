@@ -214,6 +214,9 @@ export interface ThirdPartySnapshotComponent {
   detected_versions?: string[]
   component_category: string | null
   source_line: string | null
+  source_type?: string | null
+  source_file?: string | null
+  version_constraint?: string | null
   repository_url: string | null
   baseline_status: 'compliant' | 'violation' | 'no_baseline'
   approved_versions: string[]
@@ -229,6 +232,8 @@ export interface ThirdPartySnapshot {
   created_at: string | null
   components: ThirdPartySnapshotComponent[]
   components_by_category: Record<string, ThirdPartySnapshotComponent[]>
+  source_files?: string[]
+  source_types?: string[]
   category_order: string[]
   category_labels: Record<string, string>
   total_components: number
@@ -262,6 +267,64 @@ export interface ThirdPartyRunDiff {
   diffs: ThirdPartyDiffItem[]
   changed_count: number
   unchanged_count: number
+}
+
+export interface ThirdPartyDependencyNode {
+  id?: number
+  name: string
+  version: string | null
+  version_constraint: string | null
+  parent_name: string | null
+  parent_path: string | null
+  path: string
+  depth: number
+  is_root: boolean
+  status: 'resolved' | 'unresolved' | string
+  extras: string[]
+  requires_python: string | null
+  summary: string | null
+  children: ThirdPartyDependencyNode[]
+}
+
+export interface ThirdPartyDependencyTree {
+  run_id: number
+  resolved_at: string | null
+  node_count: number
+  max_depth: number
+  roots: ThirdPartyDependencyNode[]
+  nodes: ThirdPartyDependencyNode[]
+}
+
+export interface ThirdPartyDependencyDiffItem {
+  path: string
+  name: string
+  depth: number
+  parent_path: string | null
+  previous_version: string | null
+  current_version: string | null
+  previous_constraint: string | null
+  current_constraint: string | null
+  change_type: 'unchanged' | 'added' | 'removed' | 'changed'
+}
+
+export interface ThirdPartyDependencyTreeDiff {
+  current_run: { run_id: number; resolved_at: string | null; node_count: number }
+  previous_run: {
+    run_id: number
+    github_run_id: number
+    branch: string | null
+    commit_sha: string
+    resolved_at: string | null
+    node_count: number | null
+    available: boolean
+  } | null
+  diffs: ThirdPartyDependencyDiffItem[]
+  changed_count: number
+  unchanged_count: number
+  added_count: number
+  removed_count: number
+  changed_versions_count: number
+  has_previous: boolean
 }
 
 export interface AIEvaluationSummary {
@@ -554,6 +617,34 @@ export const getThirdPartyRunDiff = async (runId: number) => {
 export const redetectThirdParty = async (runId: number) => {
   const response = await api.post<{ run_id: number; detected: number }>(
     `/release-management/third-party/redetect/${runId}`,
+  )
+  return response.data
+}
+
+export const getDependencyTree = async (runId: number) => {
+  const response = await api.get<ThirdPartyDependencyTree>(
+    `/release-management/third-party/dependency-tree/${runId}`,
+  )
+  return response.data
+}
+
+export const resolveDependencyTree = async (
+  runId: number,
+  maxDepth = 3,
+  maxNodes = 250,
+) => {
+  const response = await api.post<ThirdPartyDependencyTree>(
+    `/release-management/third-party/dependency-tree/${runId}/resolve`,
+    null,
+    { params: { max_depth: maxDepth, max_nodes: maxNodes } },
+  )
+  return response.data
+}
+
+export const getDependencyTreeDiff = async (runId: number, resolvePrevious = true) => {
+  const response = await api.get<ThirdPartyDependencyTreeDiff>(
+    `/release-management/third-party/dependency-tree/${runId}/diff`,
+    { params: { resolve_previous: resolvePrevious } },
   )
   return response.data
 }

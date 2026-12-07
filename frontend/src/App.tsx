@@ -50,6 +50,7 @@ import UserStats from './pages/UserStats'
 import TestObservabilityDashboard from './pages/TestObservabilityDashboard'
 import LogCenter from './pages/LogCenter'
 import ShareReport from './pages/ShareReport'
+import ShareContributorReport from './pages/ShareContributorReport'
 import ReleaseManagement from './components/release/ReleaseManagement'
 import BuildRunDetail from './pages/BuildRunDetail'
 import ImageBuild from './pages/ImageBuild'
@@ -219,6 +220,7 @@ function App() {
         <BrowserRouter basename={appBasePath}>
           <Routes>
             {/* 公开分享页面 */}
+            <Route path="/share/contributor/:token" element={<ShareContributorReport />} />
             <Route path="/share/:token" element={<ShareReport />} />
             {/* 登录页面 */}
             <Route path="/login" element={<Login />} />

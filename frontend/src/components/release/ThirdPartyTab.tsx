@@ -22,6 +22,7 @@ import {
   Tabs,
   Tag,
   Tooltip,
+  Tree,
   Typography,
 } from 'antd'
 import type { TabsProps } from 'antd'
@@ -51,6 +52,9 @@ import {
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
   redetectThirdParty,
+  getDependencyTree,
+  resolveDependencyTree,
+  getDependencyTreeDiff,
   type ThirdPartyComponent,
   type ThirdPartyBaseline,
   type ThirdPartyVersionHistory,
@@ -58,6 +62,10 @@ import {
   type ThirdPartySnapshot,
   type ThirdPartyRunDiff,
   type ThirdPartyDiffItem,
+  type ThirdPartyDependencyTree,
+  type ThirdPartyDependencyNode,
+  type ThirdPartyDependencyTreeDiff,
+  type ThirdPartyDependencyDiffItem,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
 import type { Workflow } from '@/services/releaseManagement'
@@ -153,7 +161,7 @@ function VersionHistoryDrawer({
             title: '版本',
             dataIndex: 'version',
             render: (v: string) => (
-              <Tag style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', marginInlineEnd: 0 }}>{v}</Tag>
+              <Tag style={{ whiteSpace: 'nowrap', fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>{v}</Tag>
             ),
           },
           {
@@ -169,7 +177,7 @@ function VersionHistoryDrawer({
           },
           { title: 'Run ID', dataIndex: 'run_id', width: 110 },
           { title: '分支', dataIndex: 'branch', width: 120 },
-          { title: 'Commit', dataIndex: 'commit_sha', width: 100, render: (v?: string) => v ? <code style={{ fontSize: 12 }}>{v}</code> : '—' },
+          { title: 'Commit', dataIndex: 'commit_sha', width: 100, render: (v?: string) => v ? <code style={{ fontSize: 13 }}>{v}</code> : '—' },
           {
             title: '状态',
             dataIndex: 'status',
@@ -308,6 +316,15 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [diffOnlyChanged, setDiffOnlyChanged] = useState(false)
   const [redetecting, setRedetecting] = useState(false)
 
+  /* ─── 依赖树 ─── */
+  const [depTree, setDepTree] = useState<ThirdPartyDependencyTree | null>(null)
+  const [depTreeLoading, setDepTreeLoading] = useState(false)
+  const [depTreeResolving, setDepTreeResolving] = useState(false)
+  const [depDiff, setDepDiff] = useState<ThirdPartyDependencyTreeDiff | null>(null)
+  const [depDiffOpen, setDepDiffOpen] = useState(false)
+  const [depDiffLoading, setDepDiffLoading] = useState(false)
+  const [depDiffOnlyChanged, setDepDiffOnlyChanged] = useState(true)
+
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
@@ -392,27 +409,145 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     if (wfId) loadRuns(wfId)
   }, [wfId, loadRuns])
 
+  const loadDepTree = useCallback(async (runId: number) => {
+    setDepTreeLoading(true)
+    try {
+      setDepTree(await getDependencyTree(runId))
+    } catch {
+      setDepTree(null)
+    } finally {
+      setDepTreeLoading(false)
+    }
+  }, [])
+
   /* ─── 执行切换 ─── */
   useEffect(() => {
-    if (selectedRunId) loadSnapshot(selectedRunId)
-  }, [selectedRunId, loadSnapshot])
+    if (selectedRunId) {
+      loadSnapshot(selectedRunId)
+      loadDepTree(selectedRunId)
+    } else {
+      setDepTree(null)
+      setDepDiff(null)
+    }
+  }, [selectedRunId, loadSnapshot, loadDepTree])
+
+  const handleResolveDepTree = async () => {
+    if (!selectedRunId) return
+    setDepTreeResolving(true)
+    try {
+      const tree = await resolveDependencyTree(selectedRunId)
+      setDepTree(tree)
+      message.success(`依赖树解析完成，共 ${tree.node_count} 个节点`)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '依赖树解析失败')
+    } finally {
+      setDepTreeResolving(false)
+    }
+  }
+
+  const handleDiffDepTree = async () => {
+    if (!selectedRunId) return
+    setDepDiffLoading(true)
+    try {
+      const result = await getDependencyTreeDiff(selectedRunId, true)
+      setDepDiff(result)
+      setDepDiffOpen(true)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '依赖树对比失败，请先解析当前依赖树')
+    } finally {
+      setDepDiffLoading(false)
+    }
+  }
+
+  const depDiffColumns = [
+    {
+      title: '变化',
+      dataIndex: 'change_type',
+      width: 90,
+      render: (type: string) => <ChangeTypeTag type={type as ThirdPartyDiffItem['change_type']} />,
+    },
+    {
+      title: '依赖路径',
+      dataIndex: 'path',
+      width: 400,
+      ellipsis: true,
+      render: (v: string, r: ThirdPartyDependencyDiffItem) => (
+        <Tooltip title={v}>
+          <Text style={{ fontFamily: 'var(--font-mono)', fontSize: 13, paddingLeft: r.depth * 12 }} ellipsis>
+            {v.split('>').pop()}
+          </Text>
+        </Tooltip>
+      ),
+    },
+    {
+      title: '上次版本',
+      dataIndex: 'previous_version',
+      width: 150,
+      ellipsis: true,
+      render: (v: string | null) => v
+        ? <Tag style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>{v}</Tag>
+        : <Text type="secondary">—</Text>,
+    },
+    {
+      title: '当前版本',
+      dataIndex: 'current_version',
+      width: 150,
+      ellipsis: true,
+      render: (v: string | null) => v
+        ? <Tag color="blue" style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>{v}</Tag>
+        : <Text type="secondary">—</Text>,
+    },
+  ]
+
+  const depTreeData = useMemo(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const toNode = (n: ThirdPartyDependencyNode): any => ({
+      key: n.path,
+      title: (
+        <Space size={4} wrap>
+          <Text strong={n.is_root}>{n.name}</Text>
+          {n.version && <Tag color={n.status === 'unresolved' ? 'default' : 'blue'} style={{ fontFamily: 'var(--font-mono)' }}>{n.version}</Tag>}
+          {n.version_constraint && n.version_constraint !== `==${n.version}` && (
+            <Text type="secondary" style={{ fontSize: 13 }}>{n.version_constraint}</Text>
+          )}
+          {n.status === 'unresolved' && <Tag color="red">未解析</Tag>}
+        </Space>
+      ),
+      children: n.children.map(toNode),
+    })
+    return (depTree?.roots || []).map(toNode)
+  }, [depTree])
+
 
   /* ─── 组件列 ─── */
+  const monoStyle = { fontFamily: 'var(--font-mono)', fontSize: 13 } as const
+  const subtleStyle = { fontSize: 13 } as const
+
   const componentColumns = [
     {
       title: '组件',
       dataIndex: 'component_name',
-      width: 200,
+      width: 180,
+      ellipsis: true,
       render: (name: string, r: ThirdPartySnapshot['components'][0]) => (
-        <Space>
+        <Space size={4}>
           <a onClick={() => { setHistoryComponent(name); setHistoryDrawerOpen(true); }}>
             <SafetyOutlined style={{ marginRight: 4, color: '#1890ff' }} />
             {name}
           </a>
           {r.repository_url && (
-            <a href={r.repository_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11, color: '#999' }}>
-              仓库 →
-            </a>
+            <Tooltip title="打开仓库">
+              <a
+                href={r.repository_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ fontSize: 13, color: '#999' }}
+              >
+                仓库
+              </a>
+            </Tooltip>
           )}
         </Space>
       ),
@@ -420,28 +555,37 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       title: '版本',
       dataIndex: 'component_version',
+      width: 220,
+      ellipsis: true,
       render: (v: string, r: ThirdPartySnapshot['components'][0]) => {
         const changed = diff?.diffs.find(d => d.component_name === r.component_name)
         const isChanged = changed && changed.change_type === 'changed'
         return (
-          <Space wrap={false}>
-            <Text copyable={{ text: v }} style={{ fontFamily: 'monospace' }}>
+          <Space size={4} wrap={false} style={{ fontSize: 13 }}>
+            <Text copyable={{ text: v }} style={monoStyle}>
               <Tag
                 color={isChanged ? 'red' : 'blue'}
-                style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', marginInlineEnd: 0 }}
+                style={{ ...monoStyle, whiteSpace: 'nowrap', marginInlineEnd: 0 }}
               >
                 {v}
               </Tag>
             </Text>
+            {r.artifact && (
+              <Tooltip title={r.artifact}>
+                <Text style={{ ...monoStyle, maxWidth: 80 }} ellipsis>
+                  {r.artifact}
+                </Text>
+              </Tooltip>
+            )}
             {r.version_conflict && (
               <Tooltip title={`同一构建检测到多个版本：${(r.detected_versions || []).join(' / ')}`}>
-                <Tag color="orange" style={{ marginInlineEnd: 0 }}>多版本</Tag>
+                <Tag color="orange" style={{ ...subtleStyle, marginInlineEnd: 0 }}>多版本</Tag>
               </Tooltip>
             )}
             {changed && changed.previous_version && (
               <Text
                 type="secondary"
-                style={{ fontSize: 11, textDecoration: 'line-through', whiteSpace: 'nowrap', fontFamily: 'monospace' }}
+                style={{ ...monoStyle, textDecoration: 'line-through', whiteSpace: 'nowrap' }}
               >
                 {changed.previous_version}
               </Text>
@@ -451,35 +595,82 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       },
     },
     {
-      title: '制品后缀',
-      dataIndex: 'artifact',
-      render: (artifact?: string | null) => artifact ? (
-        <Tooltip title={artifact}>
-          <Text
-            type="secondary"
-            copyable={{ text: artifact }}
-            style={{ fontSize: 11, fontFamily: 'monospace', maxWidth: 220, display: 'inline-block' }}
-            ellipsis
-          >
-            {artifact}
-          </Text>
-        </Tooltip>
-      ) : <Text type="secondary">—</Text>,
+      title: '来源',
+      dataIndex: 'source_file',
+      width: 260,
+      ellipsis: false,
+      render: (file: string | null | undefined, r: ThirdPartySnapshot['components'][0]) => {
+        const types = (r.source_type || '').split(',').map(t => t.trim()).filter(Boolean)
+        const typeColor: Record<string, string> = {
+          build_log: 'geekblue',
+          requirements: 'green',
+          pyproject: 'purple',
+          dockerfile: 'volcano',
+        }
+        const typeLabel: Record<string, string> = {
+          build_log: '日志',
+          requirements: 'req',
+          pyproject: 'pyproject',
+          dockerfile: 'docker',
+        }
+        const names = (file || r.source_line || '—')
+          .split(',')
+          .map(f => f.split('/').pop())
+          .join(', ')
+        return (
+          <Space size={4} wrap style={{ fontSize: 13 }}>
+            {types.map(t => (
+              <Tag key={t} color={typeColor[t] || 'default'} style={{ ...subtleStyle, marginInlineEnd: 0 }}>
+                {typeLabel[t] || t}
+              </Tag>
+            ))}
+            <Tooltip title={file || r.source_line || '-'}>
+              <Text style={{ ...monoStyle, whiteSpace: 'normal', wordBreak: 'break-all' }}>
+                {names}
+              </Text>
+            </Tooltip>
+          </Space>
+        )
+      },
+    },
+    {
+      title: '版本约束',
+      dataIndex: 'version_constraint',
+      width: 150,
+      ellipsis: true,
+      render: (c?: string | null) => c
+        ? (
+          <Tooltip title={c}>
+            <Text code style={{ ...monoStyle, maxWidth: 130 }} ellipsis>{c}</Text>
+          </Tooltip>
+        )
+        : <Text type="secondary">—</Text>,
     },
     {
       title: '基线',
       dataIndex: 'baseline_status',
-      width: 80,
+      width: 90,
       render: (status: string) => <BaselineStatusTag status={status} />,
     },
     {
       title: '批准版本',
       dataIndex: 'approved_versions',
-      render: (v: string[]) => v.length > 0 ? (
-        <Space wrap size={4}>
-          {v.map(ver => <Tag key={ver} color="green" style={{ fontSize: 11 }}>{ver}</Tag>)}
-        </Space>
-      ) : <Text type="secondary">—</Text>,
+      width: 160,
+      ellipsis: true,
+      render: (v: string[]) => {
+        if (!v || v.length === 0) return <Text type="secondary">—</Text>
+        const shown = v.slice(0, 2)
+        return (
+          <Space size={4} wrap={false}>
+            {shown.map(ver => <Tag key={ver} color="green" style={subtleStyle}>{ver}</Tag>)}
+            {v.length > shown.length && (
+              <Tooltip title={v.slice(shown.length).join(', ')}>
+                <Tag style={subtleStyle}>+{v.length - shown.length}</Tag>
+              </Tooltip>
+            )}
+          </Space>
+        )
+      },
     },
   ]
 
@@ -489,15 +680,19 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       title: '上次版本',
       dataIndex: 'previous_version',
+      width: 170,
+      ellipsis: true,
       render: (v: string | null) => v
-        ? <Tag style={{ whiteSpace: 'nowrap', fontFamily: 'monospace' }}>{v}</Tag>
+        ? <Tag style={{ ...monoStyle, whiteSpace: 'nowrap' }}>{v}</Tag>
         : <Text type="secondary">—</Text>,
     },
     {
       title: '当前版本',
       dataIndex: 'current_version',
+      width: 170,
+      ellipsis: true,
       render: (v: string | null) => v
-        ? <Tag color="blue" style={{ whiteSpace: 'nowrap', fontFamily: 'monospace' }}>{v}</Tag>
+        ? <Tag color="blue" style={{ ...monoStyle, whiteSpace: 'nowrap' }}>{v}</Tag>
         : <Text type="secondary">—</Text>,
     },
     {
@@ -795,7 +990,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             { key: '1', label: 'Run #', children: <Tag color="blue">#{snapshot.github_run_id}</Tag> },
             { key: '2', label: '状态', children: <RunStatusTag status={snapshot.status} /> },
             { key: '3', label: '分支', children: snapshot.branch || '—' },
-            { key: '4', label: 'Commit', children: <code style={{ fontSize: 12 }}>{(snapshot.commit_sha || '').slice(0, 8)}</code> },
+            { key: '4', label: 'Commit', children: <code style={{ fontSize: 13 }}>{(snapshot.commit_sha || '').slice(0, 8)}</code> },
             { key: '5', label: '时间', children: snapshot.created_at ? formatTimezone(snapshot.created_at) : '—' },
             { key: '6', label: '组件数', children: <Tag>{snapshot.total_components}</Tag> },
           ]}
@@ -897,8 +1092,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                   rowKey={(r) => `${r.component_name}-${r.component_version}`}
                   size="small"
                   pagination={false}
-                  scroll={{ x: 'max-content' }}
-                  tableLayout="auto"
+                  scroll={{ x: 1100 }}
+                  tableLayout="fixed"
                   columns={componentColumns}
                 />
               ),
@@ -918,11 +1113,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               <SwapOutlined />
               版本差异对比
               {diff.previous_run ? (
-                <Text type="secondary" style={{ fontSize: 12 }}>
+                <Text type="secondary" style={{ fontSize: 13 }}>
                   上次: #{diff.previous_run.github_run_id} ({diff.previous_run.branch || '-'}) {diff.previous_run.created_at ? formatTimezone(diff.previous_run.created_at) : ''}
                 </Text>
               ) : (
-                <Text type="secondary" style={{ fontSize: 12 }}>首次检测，无历史对比</Text>
+                <Text type="secondary" style={{ fontSize: 13 }}>首次检测，无历史对比</Text>
               )}
             </Space>
           }
@@ -942,7 +1137,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               rowKey="component_name"
               size="small"
               pagination={{ pageSize: 15 }}
-              scroll={{ x: 'max-content' }}
+              scroll={{ x: 620 }}
+              tableLayout="fixed"
               columns={diffColumns}
               locale={{ emptyText: '没有符合筛选条件的差异' }}
               rowClassName={(r) => r.change_type !== 'unchanged' ? 'diff-row-changed' : ''}
@@ -952,6 +1148,116 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           )}
         </Card>
       )}
+
+      {/* 依赖树 */}
+      {snapshot && (
+        <Card
+          title={
+            <Space>
+              <FolderOpenOutlined />
+              依赖树（传递依赖穿透）
+              {depTree && (
+                <Text type="secondary" style={{ fontSize: 13 }}>
+                  节点 {depTree.node_count} · 深度 {depTree.max_depth}
+                  {depTree.resolved_at ? ` · 解析于 ${formatTimezone(depTree.resolved_at)}` : ''}
+                </Text>
+              )}
+            </Space>
+          }
+          extra={
+            <Space>
+              <Button
+                size="small"
+                icon={<SwapOutlined />}
+                loading={depDiffLoading}
+                onClick={handleDiffDepTree}
+                disabled={!selectedRunId || !depTree}
+              >
+                对比上次
+              </Button>
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                loading={depTreeResolving}
+                onClick={handleResolveDepTree}
+                disabled={!selectedRunId}
+              >
+                {depTree ? '重新解析' : '解析依赖树'}
+              </Button>
+            </Space>
+          }
+          size="small"
+          style={{ marginTop: 16 }}
+        >
+          {depTreeLoading ? (
+            <div style={{ textAlign: 'center', padding: 40 }}><Spin /></div>
+          ) : depTree && depTree.roots.length > 0 ? (
+            <Tree
+              treeData={depTreeData}
+              defaultExpandAll={false}
+              height={480}
+              virtual
+              showLine
+            />
+          ) : (
+            <Empty
+              description="尚未解析依赖树。点击右上角「解析依赖树」，将基于 PyPI metadata 展开传递依赖。"
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+            />
+          )}
+        </Card>
+      )}
+
+      <Modal
+        open={depDiffOpen}
+        onCancel={() => setDepDiffOpen(false)}
+        footer={null}
+        width={900}
+        title={
+          <Space>
+            <SwapOutlined />
+            依赖树对比
+            {depDiff?.previous_run ? (
+              <Text type="secondary" style={{ fontSize: 13, fontWeight: 'normal' }}>
+                上次: #{depDiff.previous_run.github_run_id}（{depDiff.previous_run.branch || '-'}）
+                {depDiff.previous_run.available ? '' : ' · 未解析'}
+              </Text>
+            ) : (
+              <Text type="secondary" style={{ fontSize: 13, fontWeight: 'normal' }}>无历史执行</Text>
+            )}
+          </Space>
+        }
+      >
+        {depDiff && (
+          <Space direction="vertical" style={{ width: '100%' }}>
+            <Space>
+              <Tag color="green">新增 {depDiff.added_count}</Tag>
+              <Tag color="red">移除 {depDiff.removed_count}</Tag>
+              <Tag color="orange">版本变化 {depDiff.changed_versions_count}</Tag>
+              <Tag>未变 {depDiff.unchanged_count}</Tag>
+              <span style={{ marginLeft: 8 }}>仅看变更</span>
+              <Switch size="small" checked={depDiffOnlyChanged} onChange={setDepDiffOnlyChanged} />
+            </Space>
+            {depDiff.previous_run && !depDiff.previous_run.available && (
+              <Alert
+                type="info"
+                showIcon
+                message="上次执行尚未解析依赖树，本次仅能列出新增节点。可先切换到上次执行并解析后再对比。"
+              />
+            )}
+            <Table
+              size="small"
+              rowKey="path"
+              dataSource={depDiffOnlyChanged ? depDiff.diffs.filter(d => d.change_type !== 'unchanged') : depDiff.diffs}
+              columns={depDiffColumns}
+              pagination={{ pageSize: 20 }}
+              scroll={{ x: 800, y: 420 }}
+              tableLayout="fixed"
+              rowClassName={(r) => r.change_type !== 'unchanged' ? 'diff-row-changed' : ''}
+            />
+          </Space>
+        )}
+      </Modal>
     </Card>
   )
 
@@ -1100,7 +1406,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               title: 'Commit',
               dataIndex: 'commit_sha',
               width: 100,
-              render: (v: string) => v ? <code style={{ fontSize: 12 }}>{v}</code> : '—',
+              render: (v: string) => v ? <code style={{ fontSize: 13 }}>{v}</code> : '—',
             },
             {
               title: '组件数',

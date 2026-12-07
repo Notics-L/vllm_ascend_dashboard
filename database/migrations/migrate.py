@@ -98,6 +98,12 @@ from database.migrations.release_third_party_repository_url import run as migrat
 from database.migrations.release_third_party_unique_version import (
     run as migrate_release_third_party_unique_version,
 )
+from database.migrations.release_third_party_source_metadata import (
+    run as migrate_release_third_party_source_metadata,
+)
+from database.migrations.release_third_party_dependency_tree import (
+    run as migrate_release_third_party_dependency_tree,
+)
 from database.migrations.failure_analysis_quality import run as migrate_failure_analysis_quality
 from database.migrations.workflow_actions import run as migrate_workflow_actions
 from database.migrations.workflow_action_schedules import run as migrate_workflow_action_schedules
@@ -166,6 +172,8 @@ async def migrate() -> None:
     release_groups_result = await migrate_release_build_groups_columns()
     release_tp_url_result = await migrate_release_third_party_repository_url()
     release_tp_unique_result = await migrate_release_third_party_unique_version()
+    await migrate_release_third_party_source_metadata()
+    await migrate_release_third_party_dependency_tree()
     await migrate_failure_analysis_quality()
     image_build_monitor_result = await migrate_image_build_monitor()
     await migrate_image_build_workflows()

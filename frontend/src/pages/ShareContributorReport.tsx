@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { Alert, Button, Card, Col, Descriptions, Divider, Progress, Row, Space, Spin, Table, Tag, Typography } from 'antd'
+import { DownloadOutlined, ShareAltOutlined } from '@ant-design/icons'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+
+import type { AIReportDetail } from '@/services/contributorBoard'
+
+const { Title, Text } = Typography
+
+const DIMENSIONS = [
+  { key: 'team_health', title: '团队健康度', color: '#1890ff' },
+  { key: 'core_contributors', title: '核心贡献者', color: '#52c41a' },
+  { key: 'new_contributors', title: '新晋贡献者', color: '#722ed1' },
+  { key: 'improvement_areas', title: '改进方向', color: '#faad14' },
+] as const
+
+export default function ShareContributorReport() {
+  const { token } = useParams<{ token: string }>()
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [report, setReport] = useState<AIReportDetail | null>(null)
+
+  const load = useCallback(async () => {
+    if (!token) return
+    setLoading(true)
+    try {
+      const resp = await fetch(`/api/v1/contributor-board/public/contributor-reports/${token}`)
+      if (!resp.ok) throw new Error('分享链接不存在或已失效')
+      setReport(await resp.json())
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [token])
+
+  useEffect(() => { void load() }, [load])
+
+  if (loading) return <div style={{ textAlign: 'center', padding: 100 }}><Spin size="large" /></div>
+  if (error) return <Alert message="无法查看报告" description={error} type="error" showIcon style={{ margin: 40 }} />
+  if (!report) return null
+
+  const recommendations = (report.recommendations || []).map((rec) => (
+    typeof rec === 'string' ? rec : (rec.content || rec.text || JSON.stringify(rec))
+  ))
+
+  return (
+    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '40px 20px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <Space direction="vertical" size={4}>
+          <Title level={3} style={{ margin: 0 }}>{report.report_name}</Title>
+          <Text type="secondary">vLLM Ascend 贡献者 AI 综合分析报告</Text>
+        </Space>
+        <Space>
+          <Button icon={<DownloadOutlined />} onClick={() => { window.location.href = `/api/v1/contributor-board/public/contributor-reports/${token}/pdf` }}>
+            下载 PDF
+          </Button>
+          <Button icon={<ShareAltOutlined />} onClick={() => void navigator.clipboard.writeText(window.location.href)}>
+            复制链接
+          </Button>
+        </Space>
+      </div>
+
+      <Descriptions bordered column={3} size="small" style={{ marginTop: 20 }}>
+        <Descriptions.Item label="类型">{report.report_type || 'adhoc'}</Descriptions.Item>
+        <Descriptions.Item label="模型">{report.llm_model || 'N/A'}</Descriptions.Item>
+        <Descriptions.Item label="操作人">{report.generated_by || 'N/A'}</Descriptions.Item>
+        <Descriptions.Item label="生成时间">{report.generated_at ? new Date(report.generated_at).toLocaleString() : 'N/A'}</Descriptions.Item>
+        <Descriptions.Item label="置信度">
+          {report.confidence_overall != null ? <Progress percent={Math.round(report.confidence_overall * 100)} size="small" /> : 'N/A'}
+        </Descriptions.Item>
+        <Descriptions.Item label="风险等级">
+          <Tag color={report.risk_level === 'low' ? 'green' : report.risk_level === 'high' ? 'red' : 'orange'}>
+            {report.risk_level === 'low' ? '低' : report.risk_level === 'high' ? '高' : '中'}
+          </Tag>
+        </Descriptions.Item>
+      </Descriptions>
+
+      {report.executive_summary && (
+        <Card title="Executive Summary" size="small" style={{ marginTop: 16 }}>
+          <Text style={{ lineHeight: 1.8 }}>{report.executive_summary}</Text>
+        </Card>
+      )}
+
+      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+        {DIMENSIONS.map(({ key, title, color }) => {
+          const dimension = report[key]
+          if (!dimension?.content) return null
+          return (
+            <Col xs={24} xl={12} key={key}>
+              <Card title={<span style={{ color }}>{title}</span>} size="small" style={{ height: '100%' }}>
+                {dimension.metrics && Object.keys(dimension.metrics).length > 0 && (
+                  <Space wrap size={[6, 6]} style={{ marginBottom: 10 }}>
+                    {Object.entries(dimension.metrics).map(([metricKey, value]) => (
+                      <Tag key={metricKey}>{metricKey}: {String(value)}</Tag>
+                    ))}
+                  </Space>
+                )}
+                <div style={{ lineHeight: 1.8, color: '#444' }}>{dimension.content}</div>
+              </Card>
+            </Col>
+          )
+        })}
+      </Row>
+
+      {report.top_contributors && report.top_contributors.length > 0 && (
+        <Card title={`Top ${report.top_contributors.length} 贡献者明细`} size="small" style={{ marginTop: 16 }}>
+          <Table
+            dataSource={report.top_contributors}
+            rowKey={(r) => String(r.login)}
+            size="small"
+            pagination={false}
+            scroll={{ x: 'max-content' }}
+            columns={[
+              { title: '排名', width: 60, render: (_v, _r, i) => i + 1 },
+              { title: '用户', dataIndex: 'login' },
+              { title: '分数', dataIndex: 'score', width: 80 },
+              { title: '象限', dataIndex: 'tier', width: 100 },
+              { title: '客观评价', dataIndex: 'evaluation' },
+            ]}
+          />
+        </Card>
+      )}
+
+      {recommendations.length > 0 && (
+        <Card title="决策建议" size="small" style={{ marginTop: 16 }}>
+          <ol style={{ paddingLeft: 20, lineHeight: 1.9, margin: 0 }}>
+            {recommendations.map((rec, index) => <li key={index}>{rec}</li>)}
+          </ol>
+        </Card>
+      )}
+
+      {report.report_content && (
+        <Card title="完整报告正文" size="small" style={{ marginTop: 16 }}>
+          <div style={{ padding: 16, background: '#fafafa', borderRadius: 8, lineHeight: 1.8 }}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.report_content}</ReactMarkdown>
+          </div>
+        </Card>
+      )}
+
+      <Divider />
+      <Text type="secondary" style={{ display: 'block', textAlign: 'center', fontSize: 12 }}>
+        本报告由 vLLM Ascend Dashboard 自动生成
+      </Text>
+    </div>
+  )
+}

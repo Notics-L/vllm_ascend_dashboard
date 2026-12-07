@@ -23,6 +23,7 @@ from infrastructure.persistence.models import (
 )
 from release_management.ai_evaluator import TrustworthinessEvaluator
 from release_management.collector import ReleaseWorkflowCollector
+from release_management.dependency_tree_service import DependencyTreeService
 from release_management.report_generator import ReportGenerator
 from release_management.service import ReleaseManagementService
 from release_management.third_party_service import ThirdPartyService
@@ -269,9 +270,13 @@ async def trigger_sync(
         raise HTTPException(400, "GitHub Token 未配置")
 
     # 检查是否有 running/pending 任务
-    active_stmt = select(ReleaseAnalysisTask).where(
-        ReleaseAnalysisTask.workflow_id == workflow_id,
-        ReleaseAnalysisTask.status.in_(["running", "pending"]),
+    active_stmt = (
+        select(ReleaseAnalysisTask)
+        .where(
+            ReleaseAnalysisTask.workflow_id == workflow_id,
+            ReleaseAnalysisTask.status.in_(["running", "pending"]),
+        )
+        .limit(1)
     )
     active_result = await db.execute(active_stmt)
     if active_result.scalar_one_or_none():
@@ -322,9 +327,13 @@ async def retry_sync(
     workflow_id = old_task.workflow_id
 
     # 检查是否有 running/pending 任务
-    active_stmt = select(ReleaseAnalysisTask).where(
-        ReleaseAnalysisTask.workflow_id == workflow_id,
-        ReleaseAnalysisTask.status.in_(["running", "pending"]),
+    active_stmt = (
+        select(ReleaseAnalysisTask)
+        .where(
+            ReleaseAnalysisTask.workflow_id == workflow_id,
+            ReleaseAnalysisTask.status.in_(["running", "pending"]),
+        )
+        .limit(1)
     )
     active_result = await db.execute(active_stmt)
     if active_result.scalar_one_or_none():
@@ -938,6 +947,57 @@ async def redetect_third_party(
         raise HTTPException(500, f"补采失败: {e}")
 
     return {"run_id": run_id, "detected": detected}
+
+
+@router.get("/release-management/third-party/dependency-tree/{run_id}")
+async def get_dependency_tree(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    """获取已解析的三方件依赖树"""
+    service = DependencyTreeService(db)
+    tree = await service.get_tree(run_id)
+    if not tree:
+        raise HTTPException(404, f"构建记录 {run_id} 尚未解析依赖树")
+    return tree
+
+
+@router.post("/release-management/third-party/dependency-tree/{run_id}/resolve")
+async def resolve_dependency_tree(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+    max_depth: int = Query(3, ge=1, le=6),
+    max_nodes: int = Query(250, ge=10, le=1000),
+):
+    """基于 PyPI metadata 解析并持久化三方件依赖树"""
+    run = await db.get(ReleaseBuildRun, run_id)
+    if not run:
+        raise HTTPException(404, f"构建记录 {run_id} 不存在")
+    service = DependencyTreeService(db)
+    try:
+        return await service.resolve_tree(
+            run_id, max_depth=max_depth, max_nodes=max_nodes
+        )
+    except Exception as e:
+        logger.error(f"Failed to resolve dependency tree for run {run_id}: {e}")
+        raise HTTPException(500, f"依赖树解析失败: {e}")
+
+
+@router.get("/release-management/third-party/dependency-tree/{run_id}/diff")
+async def get_dependency_tree_diff(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+    resolve_previous: bool = Query(False),
+):
+    """对比当前与上一次执行的依赖树（节点级：新增/移除/版本变化）"""
+    service = DependencyTreeService(db)
+    diff = await service.get_tree_diff(run_id, resolve_previous=resolve_previous)
+    if diff is None:
+        raise HTTPException(404, f"构建记录 {run_id} 尚未解析依赖树")
+    return diff
 
 
 # ==================== AI Evaluation ====================
