@@ -4,11 +4,24 @@ LLM Client - 大模型调用客户端
 API Key 从数据库配置中获取，不再依赖环境变量
 """
 import logging
+import os
 import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
+
+# glm-5.2 等推理模型的最大输出 token 上限为 4096；调用方为生成长报告可能传入更大的
+# max_tokens（如 16384/8192），直接透传会触发上游 400 "max_tokens above maximum" 错误。
+# 在统一入口裁剪，切换到输出上限更高的模型时可通过环境变量 LLM_MAX_OUTPUT_TOKENS 覆盖。
+DEFAULT_MAX_OUTPUT_TOKENS = int(os.environ.get("LLM_MAX_OUTPUT_TOKENS", "4096"))
+
+
+def _clamp_max_tokens(max_tokens: int) -> int:
+    """Clamp max_tokens to the model output limit; non-positive falls back to default."""
+    if max_tokens <= 0:
+        return DEFAULT_MAX_OUTPUT_TOKENS
+    return min(max_tokens, DEFAULT_MAX_OUTPUT_TOKENS)
 
 
 class LLMResult:
@@ -373,6 +386,7 @@ class LLMClient:
         Returns:
             LLMResult 对象
         """
+        max_tokens = _clamp_max_tokens(max_tokens)
         if not api_key:
             raise LLMError(f"API Key not configured for provider: {provider}")
 
@@ -402,6 +416,7 @@ class LLMClient:
         max_tokens: int = 4096,
         messages: list[dict] | None = None,
     ):
+        max_tokens = _clamp_max_tokens(max_tokens)
         if not api_key:
             raise LLMError(f"API Key not configured for provider: {provider}")
 
