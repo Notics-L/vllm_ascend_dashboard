@@ -392,52 +392,102 @@ class ReleaseWorkflowCollector:
         return run_record.id
 
     async def _detect_third_party(self, run_record_id: int, jobs: list[dict]) -> int:
-        """从多个 build/install 相关 Job 日志中合并检测三方件版本。"""
-        if not jobs:
-            return 0
+        """从多个 build/install 相关 Job 日志合并检测三方件版本。
 
-        keywords = ["build", "install", "compile", "dependency", "wheel", "package"]
-        scored_jobs: list[tuple[int, dict]] = []
-        for job in jobs:
-            name_lower = (job.get("name") or "").lower()
-            score = sum(1 for kw in keywords if kw in name_lower)
-            if score > 0:
-                scored_jobs.append((score, job))
-        scored_jobs.sort(key=lambda x: -x[0])
-
-        # 合并前若干个相关 Job，避免只采到单架构/单阶段的信息
-        targets = [job for _, job in scored_jobs[:3]] or jobs[:1]
-        log_contents: list[str] = []
+        除日志外，还会拉取该 commit 下的 requirements/pyproject/Dockerfile，
+        补充声明与约束信息（P0 多源采集）。
+        """
+        detected: list[dict] = []
         job_names: list[str] = []
-        for job in targets:
-            job_id = job.get("id")
-            if not job_id:
-                continue
+        if jobs:
+            keywords = ["build", "install", "compile", "dependency", "wheel", "package"]
+            scored_jobs: list[tuple[int, dict]] = []
+            for job in jobs:
+                name_lower = (job.get("name") or "").lower()
+                score = sum(1 for kw in keywords if kw in name_lower)
+                if score > 0:
+                    scored_jobs.append((score, job))
+            scored_jobs.sort(key=lambda x: -x[0])
+
+            # 合并前若干个相关 Job，避免只采到单架构/单阶段的信息
+            targets = [job for _, job in scored_jobs[:3]] or jobs[:1]
+            log_contents: list[str] = []
+            for job in targets:
+                job_id = job.get("id")
+                if not job_id:
+                    continue
+                try:
+                    log_content = await self.github.get_job_logs(job_id)
+                    if log_content:
+                        log_contents.append(log_content)
+                        job_names.append(job.get("name") or str(job_id))
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to fetch third-party log from job {job.get('name')}: {e}"
+                    )
+
+            if log_contents:
+                tp_service = ThirdPartyService(self.db)
+                try:
+                    detected = await tp_service.detect_from_logs_batch(
+                        run_record_id, log_contents
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to detect third-party logs for run {run_record_id}: {e}")
+
+        repo_files = await self._collect_repository_files(run_record_id)
+        repo_items: list[dict] = []
+        if repo_files:
             try:
-                log_content = await self.github.get_job_logs(job_id)
-                if log_content:
-                    log_contents.append(log_content)
-                    job_names.append(job.get("name") or str(job_id))
+                repo_items = await ThirdPartyService(self.db).detect_from_repository(
+                    run_record_id, repo_files
+                )
             except Exception as e:
                 logger.warning(
-                    f"Failed to fetch third-party log from job {job.get('name')}: {e}"
+                    f"Failed to detect third-party repository files for run {run_record_id}: {e}"
                 )
 
-        if not log_contents:
-            return 0
+        total = len(detected) + len(repo_items)
+        if total:
+            logger.info(
+                f"Detected {total} third-party components from run {run_record_id} "
+                f"jobs {job_names} files {list(repo_files)}"
+            )
+        return total
 
-        tp_service = ThirdPartyService(self.db)
+    async def _collect_repository_files(self, run_record_id: int) -> dict[str, str]:
+        """拉取该 commit 下与三方件相关的仓库文件内容。"""
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or not run.commit_sha:
+            return {}
         try:
-            detected = await tp_service.detect_from_logs_batch(run_record_id, log_contents)
-            if detected:
-                logger.info(
-                    f"Detected {len(detected)} third-party components "
-                    f"from run {run_record_id} jobs {job_names}"
-                )
-            return len(detected)
+            paths = await self.github.list_repository_tree(run.commit_sha)
         except Exception as e:
-            logger.warning(f"Failed to detect third-party for run {run_record_id}: {e}")
-            return 0
+            logger.warning(f"Failed to list repository tree for run {run_record_id}: {e}")
+            return {}
+
+        selected: list[str] = []
+        for path in paths:
+            basename = path.rsplit("/", 1)[-1]
+            if (
+                (basename.startswith("requirements") and basename.endswith(".txt"))
+                or basename == "pyproject.toml"
+                or basename.startswith("Dockerfile")
+            ):
+                selected.append(path)
+        # 根目录优先，限制数量控制 API 调用
+        selected.sort(key=lambda p: (p.count("/"), p))
+        selected = selected[:20]
+
+        files: dict[str, str] = {}
+        for path in selected:
+            try:
+                files[path] = await self.github.get_repository_file_content(
+                    path, run.commit_sha
+                )
+            except Exception as e:
+                logger.debug(f"Skip repository file {path}: {e}")
+        return files
 
     async def _detect_third_party_bg(self, run_record_id: int, jobs: list[dict]):
         """后台执行三方件检测，不阻塞主流程。

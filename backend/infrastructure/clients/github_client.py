@@ -619,6 +619,19 @@ class GitHubClient:
             if entry.get("type") == "blob" and entry.get("path", "").endswith(f"/{filename}")
         ]
 
+    async def list_repository_tree(self, ref: str) -> list[str]:
+        """Return all blob paths in the repository tree for a commit ref."""
+        result = await self._request(
+            "GET",
+            f"/repos/{self.owner}/{self.repo}/git/trees/{ref}",
+            params={"recursive": "1"},
+        )
+        return [
+            entry["path"]
+            for entry in result.get("tree", [])
+            if entry.get("type") == "blob"
+        ]
+
     async def get_rate_limit_status(self) -> dict[str, Any]:
         """
         获取当前速率限制状态

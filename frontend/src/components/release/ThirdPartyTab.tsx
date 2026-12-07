@@ -470,6 +470,38 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       ) : <Text type="secondary">—</Text>,
     },
     {
+      title: '来源',
+      dataIndex: 'source_file',
+      render: (file: string | null | undefined, r: ThirdPartySnapshot['components'][0]) => {
+        const types = (r.source_type || '').split(',').map(t => t.trim()).filter(Boolean)
+        const typeColor: Record<string, string> = {
+          build_log: 'geekblue',
+          requirements: 'green',
+          pyproject: 'purple',
+          dockerfile: 'volcano',
+        }
+        return (
+          <Space size={4} wrap>
+            <Tooltip title={file || r.source_line || '-'}>
+              <Text type="secondary" style={{ fontSize: 11, fontFamily: 'monospace' }} ellipsis>
+                {(file || r.source_line || '—').split(',').map(f => f.split('/').pop()).join(', ')}
+              </Text>
+            </Tooltip>
+            {types.map(t => (
+              <Tag key={t} color={typeColor[t] || 'default'} style={{ fontSize: 10, marginInlineEnd: 0 }}>{t}</Tag>
+            ))}
+          </Space>
+        )
+      },
+    },
+    {
+      title: '版本约束',
+      dataIndex: 'version_constraint',
+      render: (c?: string | null) => c
+        ? <Text code style={{ fontSize: 11 }}>{c}</Text>
+        : <Text type="secondary">—</Text>,
+    },
+    {
       title: '基线',
       dataIndex: 'baseline_status',
       width: 80,

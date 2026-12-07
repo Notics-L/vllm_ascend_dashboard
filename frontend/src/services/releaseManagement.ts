@@ -214,6 +214,9 @@ export interface ThirdPartySnapshotComponent {
   detected_versions?: string[]
   component_category: string | null
   source_line: string | null
+  source_type?: string | null
+  source_file?: string | null
+  version_constraint?: string | null
   repository_url: string | null
   baseline_status: 'compliant' | 'violation' | 'no_baseline'
   approved_versions: string[]
@@ -229,6 +232,8 @@ export interface ThirdPartySnapshot {
   created_at: string | null
   components: ThirdPartySnapshotComponent[]
   components_by_category: Record<string, ThirdPartySnapshotComponent[]>
+  source_files?: string[]
+  source_types?: string[]
   category_order: string[]
   category_labels: Record<string, string>
   total_components: number

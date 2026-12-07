@@ -102,6 +102,8 @@ class ReleaseThirdPartyVersion(Base):
     component_category = Column(String(50))
     source_type = Column(String(50))
     source_line = Column(Text)
+    source_file = Column(String(500))
+    version_constraint = Column(String(255))
     repository_url = Column(String(500))
     detected_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
