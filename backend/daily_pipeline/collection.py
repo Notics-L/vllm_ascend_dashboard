@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from daily_pipeline.collection_source import CollectionSourceError, DailyCollectionSource
 from daily_pipeline.github_links import github_run_url
 from daily_pipeline.merged_pr import DailyMergedPRService
+from daily_pipeline.workflow_rerun import workflow_runs
 from infrastructure.clients.daily_pipeline_collection import DailyCollectionClient
 from infrastructure.clients.daily_pipeline_scheduler import start_collection
 from infrastructure.core.github_credentials import daily_github_credential
@@ -87,6 +88,9 @@ class DailyCollectionService:
         github_urls = {row.id: node_github_url(row, repository, nodes_by_id) for row in nodes}
         return {
             **run_view(root, history.id if history else None, history_repository),
+            "workflowRuns": [
+                {**row, "result": RESULT_LABELS.get(row["result"], "未获取")} for row in workflow_runs(tree)
+            ],
             "nodes": [node_view(row, github_urls[row.id]) for row in nodes],
             "jobs": [
                 {"id": str(row.id), "name": row.name, "githubUrl": github_urls[row.id],

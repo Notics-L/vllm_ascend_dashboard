@@ -59,3 +59,36 @@
   font-size: 13px;
   font-weight: 400;
 }
+
+.daily-workflow-list {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  width: fit-content;
+  max-width: 100%;
+  gap: 6px 12px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.daily-workflow-list > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  justify-items: start;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.daily-workflow-list .ant-tag {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .daily-workflow-list > li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+}

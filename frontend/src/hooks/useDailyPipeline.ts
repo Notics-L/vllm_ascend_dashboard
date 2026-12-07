@@ -1,7 +1,7 @@
 import type { DailyNotificationConsumptionResult, DailyNotificationConsumptionStatus } from '../types/dailyPipeline'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { syncDailyTriggerWorkflow, rerunDailyFailedCase, rollbackDailyProcessing, shareDailyProcessingFlow, unshareDailyProcessingFlow, updateDailyVersionFlow } from '../services/dailyPipeline'
+import { syncDailyTriggerWorkflow, rerunDailyWorkflow, rollbackDailyProcessing, shareDailyProcessingFlow, unshareDailyProcessingFlow, updateDailyVersionFlow } from '../services/dailyPipeline'
 import { getDailyFailureNotificationConfig, saveDailyFailureNotificationConfig, getDailyNotificationRecipients, saveDailyNotificationRecipient, deleteDailyNotificationRecipient, getDailyNotificationRecords, retryDailyProcessing, manuallyCompleteDailyNode, getDailyOverview, closeDailyIssues, deleteDailyIssues, addDailyCasesFromNightly, deleteDailyCases, deleteDailyTriggerHistory, deleteDailyCollectionRuns, getDailyCases, getDailySchedule, getDailyCollectionRuns, getDailyCollectionDetail, getDailyFailedCases, getDailyFailedCase, getDailyIssueDetail, getDailyIssues, recollectDailyRun, getDailyTriggerConfig, getDailyTriggerHistory, getDailyTriggerHistoryDetail, previewDailySchedule, saveDailyTriggerConfig, testDailyTriggerConnection, triggerDailyPipeline, saveDailySchedule, saveDailyCaseSelection, updateDailyCase, updateDailyCaseStatuses } from '../services/dailyPipeline'
 
 const DAILY_CASES_QUERY_KEY = ['daily-pipeline', 'cases']
@@ -147,6 +147,7 @@ export const useDailyCollectionRuns = () => useQuery({
 export const useDailyCollectionDetail = (id: string | null) => useQuery({
   queryKey: ['daily-pipeline', 'collection-detail', id],
   queryFn: () => getDailyCollectionDetail(id!), enabled: Boolean(id),
+  refetchInterval: (query) => query.state.data?.workflowRuns?.some((run) => run.rerunPending) ? 10_000 : false,
   retry: false,
 })
 
@@ -253,12 +254,12 @@ export const useRollbackDailyProcessing = () => {
   })
 }
 
-export const useRerunDailyFailedCase = () => {
+export const useRerunDailyWorkflow = () => {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: rerunDailyFailedCase,
-    onSuccess: (_, failureId) => Promise.all([
-      client.invalidateQueries({ queryKey: ['daily-pipeline', 'failed-case-detail', failureId] }),
+    mutationFn: rerunDailyWorkflow,
+    onSettled: (_, _error, { runId }) => Promise.all([
+      client.invalidateQueries({ queryKey: ['daily-pipeline', 'collection-detail', runId] }),
       client.invalidateQueries({ queryKey: ['daily-pipeline', 'collection-runs'] }),
     ]),
   })

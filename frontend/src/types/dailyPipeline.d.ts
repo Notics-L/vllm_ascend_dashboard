@@ -118,7 +118,17 @@ export interface DailyCollectionNode {
   vllmVersion?: 'main' | 'release' | null
 }
 
+export interface CollectedWorkflowRun {
+  runId: string
+  workflow: string
+  githubUrl: string | null
+  result: DailyExecutionResult
+  canRerun: boolean
+  rerunPending: boolean
+}
+
 export interface DailyCollectionDetail extends DailyCollectionRun {
+  workflowRuns: CollectedWorkflowRun[]
   nodes?: DailyCollectionNode[]
   jobs: {
     id: string
@@ -222,11 +232,11 @@ export interface DailyVersionFlow {
     merged_pr?: { pr_url: string; pr_number: number }
     merged_kind?: 'repair' | 'revert'
   }
-  build: { url?: string; run_id?: number; conclusion?: string | null }
+  build: { url?: string; run_id?: number; conclusion?: string | null; confirmed_by?: string }
 }
 
 export interface DailyVersionFlowInput {
-  action: 'external_recovered' | 'track_pr' | 'track_build'
+  action: 'external_recovered' | 'track_pr' | 'track_build' | 'complete_build'
   repair_url?: string
   revert_url?: string
   build_url?: string

@@ -192,8 +192,8 @@ export async function rollbackDailyProcessing(input: DailyProcessingRollback) {
   }
 }
 
-export async function rerunDailyFailedCase(failureId: string) {
-  const url = `/daily-pipeline/failed-cases/${encodeURIComponent(failureId)}/rerun`
+export async function rerunDailyWorkflow({ runId, sourceRunId }: { runId: string; sourceRunId: string }) {
+  const url = `/daily-pipeline/collection/runs/${encodeURIComponent(runId)}/workflows/${encodeURIComponent(sourceRunId)}/rerun-failed`
   return (await api.post<{ collectionQueued: boolean }>(url, {})).data
 }
 

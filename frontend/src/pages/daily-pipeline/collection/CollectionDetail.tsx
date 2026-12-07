@@ -6,6 +6,7 @@ import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
 import { useDailyCollectionDetail } from '../../../hooks/useDailyPipeline'
 import type { DailyCollectionDetail } from '../../../types/dailyPipeline'
+import CollectionWorkflowRuns from './CollectionWorkflowRuns'
 import CollectionDuration from './CollectionDuration'
 import CollectionIssueLink from './CollectionIssueLink'
 import TriggerHistoryDetail from '../trigger/TriggerHistoryDetail'
@@ -57,7 +58,7 @@ function CollectionDetail({ id }: { id: string | null }) {
   return <section className="daily-collection-detail">
     <Spin spinning={isLoading}>
       <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
-        { key: 'workflow', label: '主流水线', children: 'schedule_daily_test.yaml' },
+        { key: 'workflow', label: '主流水线', children: data?.workflowRuns?.[0]?.workflow ?? '—' },
         { key: 'result', label: '流水线结果', children: data ? executionResult(data.result) : '—' },
         { key: 'started', label: '开始时间', children: formatCollectionTime(data?.startedAt ?? null) },
         { key: 'ended', label: '结束时间', children: formatCollectionTime(data?.endedAt ?? null) },
@@ -67,6 +68,7 @@ function CollectionDetail({ id }: { id: string | null }) {
         { key: 'issue', label: '社区 Issue', children: <CollectionIssueLink issue={data?.issue ?? null} /> },
         { key: 'trigger-log', children: <Button type="link" className="daily-collection-link daily-collection-history-link" disabled={!data?.triggerHistoryId} onClick={() => setTriggerLogOpen(true)}>触发日志</Button> },
       ]} />
+      {data && !!data.workflowRuns?.length && <CollectionWorkflowRuns runId={data.id} runs={data.workflowRuns} />}
       <div className="daily-collection-execution-title">执行结果：</div>
       <Tabs size="small" animated={false} items={[
         { key: 'daily', label: 'Daily 用例', children: <ProTable<CollectedCase> search={false} headerTitle={false} toolBarRender={false} cardProps={false} {...dailyTableRefresh(refetch, isFetching, { pageSize: 5, hideOnSinglePage: true, showSizeChanger: false })} size="small" loading={isFetching} rowKey="id" columns={caseColumns.filter((column) => column.key !== 'group')} dataSource={data?.cases.filter((item) => item.group === 'Daily') ?? []}
