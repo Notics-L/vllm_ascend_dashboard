@@ -600,8 +600,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       title: '来源',
       dataIndex: 'source_file',
-      width: 190,
-      ellipsis: true,
+      width: 260,
+      ellipsis: false,
       render: (file: string | null | undefined, r: ThirdPartySnapshot['components'][0]) => {
         const types = (r.source_type || '').split(',').map(t => t.trim()).filter(Boolean)
         const typeColor: Record<string, string> = {
@@ -621,14 +621,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           .map(f => f.split('/').pop())
           .join(', ')
         return (
-          <Space size={4} wrap={false} style={{ fontSize: 13 }}>
+          <Space size={4} wrap style={{ fontSize: 13 }}>
             {types.map(t => (
               <Tag key={t} color={typeColor[t] || 'default'} style={{ ...subtleStyle, marginInlineEnd: 0 }}>
                 {typeLabel[t] || t}
               </Tag>
             ))}
             <Tooltip title={file || r.source_line || '-'}>
-              <Text style={{ ...monoStyle, maxWidth: 120 }} ellipsis>
+              <Text style={{ ...monoStyle, whiteSpace: 'normal', wordBreak: 'break-all' }}>
                 {names}
               </Text>
             </Tooltip>
@@ -1095,7 +1095,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                   rowKey={(r) => `${r.component_name}-${r.component_version}`}
                   size="small"
                   pagination={false}
-                  scroll={{ x: 1000 }}
+                  scroll={{ x: 1100 }}
                   tableLayout="fixed"
                   columns={componentColumns}
                 />
