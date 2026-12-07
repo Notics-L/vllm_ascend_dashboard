@@ -295,6 +295,38 @@ export interface ThirdPartyDependencyTree {
   nodes: ThirdPartyDependencyNode[]
 }
 
+export interface ThirdPartyDependencyDiffItem {
+  path: string
+  name: string
+  depth: number
+  parent_path: string | null
+  previous_version: string | null
+  current_version: string | null
+  previous_constraint: string | null
+  current_constraint: string | null
+  change_type: 'unchanged' | 'added' | 'removed' | 'changed'
+}
+
+export interface ThirdPartyDependencyTreeDiff {
+  current_run: { run_id: number; resolved_at: string | null; node_count: number }
+  previous_run: {
+    run_id: number
+    github_run_id: number
+    branch: string | null
+    commit_sha: string
+    resolved_at: string | null
+    node_count: number | null
+    available: boolean
+  } | null
+  diffs: ThirdPartyDependencyDiffItem[]
+  changed_count: number
+  unchanged_count: number
+  added_count: number
+  removed_count: number
+  changed_versions_count: number
+  has_previous: boolean
+}
+
 export interface AIEvaluationSummary {
   id: number
   workflow_id: number
@@ -605,6 +637,14 @@ export const resolveDependencyTree = async (
     `/release-management/third-party/dependency-tree/${runId}/resolve`,
     null,
     { params: { max_depth: maxDepth, max_nodes: maxNodes } },
+  )
+  return response.data
+}
+
+export const getDependencyTreeDiff = async (runId: number, resolvePrevious = true) => {
+  const response = await api.get<ThirdPartyDependencyTreeDiff>(
+    `/release-management/third-party/dependency-tree/${runId}/diff`,
+    { params: { resolve_previous: resolvePrevious } },
   )
   return response.data
 }

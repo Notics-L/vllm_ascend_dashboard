@@ -54,6 +54,7 @@ import {
   redetectThirdParty,
   getDependencyTree,
   resolveDependencyTree,
+  getDependencyTreeDiff,
   type ThirdPartyComponent,
   type ThirdPartyBaseline,
   type ThirdPartyVersionHistory,
@@ -63,6 +64,8 @@ import {
   type ThirdPartyDiffItem,
   type ThirdPartyDependencyTree,
   type ThirdPartyDependencyNode,
+  type ThirdPartyDependencyTreeDiff,
+  type ThirdPartyDependencyDiffItem,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
 import type { Workflow } from '@/services/releaseManagement'
@@ -319,6 +322,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [depTree, setDepTree] = useState<ThirdPartyDependencyTree | null>(null)
   const [depTreeLoading, setDepTreeLoading] = useState(false)
   const [depTreeResolving, setDepTreeResolving] = useState(false)
+  const [depDiff, setDepDiff] = useState<ThirdPartyDependencyTreeDiff | null>(null)
+  const [depDiffOpen, setDepDiffOpen] = useState(false)
+  const [depDiffLoading, setDepDiffLoading] = useState(false)
+  const [depDiffOnlyChanged, setDepDiffOnlyChanged] = useState(true)
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
@@ -423,6 +430,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       loadDepTree(selectedRunId)
     } else {
       setDepTree(null)
+      setDepDiff(null)
     }
   }, [selectedRunId, loadSnapshot, loadDepTree])
 
@@ -440,6 +448,53 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       setDepTreeResolving(false)
     }
   }
+
+  const handleDiffDepTree = async () => {
+    if (!selectedRunId) return
+    setDepDiffLoading(true)
+    try {
+      const result = await getDependencyTreeDiff(selectedRunId, true)
+      setDepDiff(result)
+      setDepDiffOpen(true)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '依赖树对比失败，请先解析当前依赖树')
+    } finally {
+      setDepDiffLoading(false)
+    }
+  }
+
+  const depDiffColumns = [
+    {
+      title: '变化',
+      dataIndex: 'change_type',
+      width: 90,
+      render: (type: string) => <ChangeTypeTag type={type as ThirdPartyDiffItem['change_type']} />,
+    },
+    {
+      title: '依赖路径',
+      dataIndex: 'path',
+      render: (v: string, r: ThirdPartyDependencyDiffItem) => (
+        <Text style={{ fontFamily: 'monospace', fontSize: 12, paddingLeft: r.depth * 12 }}>
+          {v.split('>').pop()}
+        </Text>
+      ),
+    },
+    {
+      title: '上次版本',
+      dataIndex: 'previous_version',
+      render: (v: string | null) => v
+        ? <Tag style={{ fontFamily: 'monospace' }}>{v}</Tag>
+        : <Text type="secondary">—</Text>,
+    },
+    {
+      title: '当前版本',
+      dataIndex: 'current_version',
+      render: (v: string | null) => v
+        ? <Tag color="blue" style={{ fontFamily: 'monospace' }}>{v}</Tag>
+        : <Text type="secondary">—</Text>,
+    },
+  ]
 
   const depTreeData = useMemo(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1065,15 +1120,26 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             </Space>
           }
           extra={
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              loading={depTreeResolving}
-              onClick={handleResolveDepTree}
-              disabled={!selectedRunId}
-            >
-              {depTree ? '重新解析' : '解析依赖树'}
-            </Button>
+            <Space>
+              <Button
+                size="small"
+                icon={<SwapOutlined />}
+                loading={depDiffLoading}
+                onClick={handleDiffDepTree}
+                disabled={!selectedRunId || !depTree}
+              >
+                对比上次
+              </Button>
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                loading={depTreeResolving}
+                onClick={handleResolveDepTree}
+                disabled={!selectedRunId}
+              >
+                {depTree ? '重新解析' : '解析依赖树'}
+              </Button>
+            </Space>
           }
           size="small"
           style={{ marginTop: 16 }}
@@ -1096,6 +1162,56 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           )}
         </Card>
       )}
+
+      <Modal
+        open={depDiffOpen}
+        onCancel={() => setDepDiffOpen(false)}
+        footer={null}
+        width={900}
+        title={
+          <Space>
+            <SwapOutlined />
+            依赖树对比
+            {depDiff?.previous_run ? (
+              <Text type="secondary" style={{ fontSize: 12, fontWeight: 'normal' }}>
+                上次: #{depDiff.previous_run.github_run_id}（{depDiff.previous_run.branch || '-'}）
+                {depDiff.previous_run.available ? '' : ' · 未解析'}
+              </Text>
+            ) : (
+              <Text type="secondary" style={{ fontSize: 12, fontWeight: 'normal' }}>无历史执行</Text>
+            )}
+          </Space>
+        }
+      >
+        {depDiff && (
+          <Space direction="vertical" style={{ width: '100%' }}>
+            <Space>
+              <Tag color="green">新增 {depDiff.added_count}</Tag>
+              <Tag color="red">移除 {depDiff.removed_count}</Tag>
+              <Tag color="orange">版本变化 {depDiff.changed_versions_count}</Tag>
+              <Tag>未变 {depDiff.unchanged_count}</Tag>
+              <span style={{ marginLeft: 8 }}>仅看变更</span>
+              <Switch size="small" checked={depDiffOnlyChanged} onChange={setDepDiffOnlyChanged} />
+            </Space>
+            {depDiff.previous_run && !depDiff.previous_run.available && (
+              <Alert
+                type="info"
+                showIcon
+                message="上次执行尚未解析依赖树，本次仅能列出新增节点。可先切换到上次执行并解析后再对比。"
+              />
+            )}
+            <Table
+              size="small"
+              rowKey="path"
+              dataSource={depDiffOnlyChanged ? depDiff.diffs.filter(d => d.change_type !== 'unchanged') : depDiff.diffs}
+              columns={depDiffColumns}
+              pagination={{ pageSize: 20 }}
+              scroll={{ x: 'max-content', y: 420 }}
+              rowClassName={(r) => r.change_type !== 'unchanged' ? 'diff-row-changed' : ''}
+            />
+          </Space>
+        )}
+      </Modal>
     </Card>
   )
 

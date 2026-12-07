@@ -985,6 +985,21 @@ async def resolve_dependency_tree(
         raise HTTPException(500, f"依赖树解析失败: {e}")
 
 
+@router.get("/release-management/third-party/dependency-tree/{run_id}/diff")
+async def get_dependency_tree_diff(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+    resolve_previous: bool = Query(False),
+):
+    """对比当前与上一次执行的依赖树（节点级：新增/移除/版本变化）"""
+    service = DependencyTreeService(db)
+    diff = await service.get_tree_diff(run_id, resolve_previous=resolve_previous)
+    if diff is None:
+        raise HTTPException(404, f"构建记录 {run_id} 尚未解析依赖树")
+    return diff
+
+
 # ==================== AI Evaluation ====================
 
 @router.post("/release-management/evaluate")

@@ -5,10 +5,11 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
+    ReleaseBuildRun,
     ReleaseThirdPartyDependency,
     ReleaseThirdPartyVersion,
 )
@@ -129,6 +130,102 @@ class DependencyTreeService:
             "max_depth": max_depth,
             "roots": roots,
             "nodes": nodes,
+        }
+
+    async def get_tree_diff(
+        self, run_id: int, *, resolve_previous: bool = False
+    ) -> dict[str, Any] | None:
+        current = await self.get_tree(run_id)
+        if not current:
+            return None
+
+        run = await self.db.get(ReleaseBuildRun, run_id)
+        if not run:
+            return None
+
+
+        prev_conditions = [
+            ReleaseBuildRun.workflow_id == run.workflow_id,
+            ReleaseBuildRun.id != run_id,
+            ReleaseBuildRun.status == "success",
+            exists().where(ReleaseThirdPartyVersion.run_id == ReleaseBuildRun.id),
+        ]
+        if run.branch:
+            prev_conditions.append(ReleaseBuildRun.branch == run.branch)
+        prev_run = (await self.db.execute(
+            select(ReleaseBuildRun)
+            .where(*prev_conditions)
+            .order_by(ReleaseBuildRun.created_at_remote.desc())
+            .limit(1)
+        )).scalars().first()
+
+        previous = None
+        if prev_run is not None:
+            previous = await self.get_tree(prev_run.id)
+            if previous is None and resolve_previous:
+                try:
+                    await self.resolve_tree(prev_run.id)
+                    previous = await self.get_tree(prev_run.id)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "Failed to resolve previous tree %s: %s", prev_run.id, exc
+                    )
+
+        prev_nodes = {n["path"]: n for n in (previous or {}).get("nodes", [])}
+        cur_nodes = {n["path"]: n for n in current.get("nodes", [])}
+
+        diffs: list[dict[str, Any]] = []
+        for path in sorted(set(prev_nodes) | set(cur_nodes)):
+            prev_node = prev_nodes.get(path)
+            cur_node = cur_nodes.get(path)
+            prev_version = prev_node.get("version") if prev_node else None
+            cur_version = cur_node.get("version") if cur_node else None
+            if prev_node is None:
+                change_type = "added"
+            elif cur_node is None:
+                change_type = "removed"
+            elif (prev_version or "") != (cur_version or ""):
+                change_type = "changed"
+            else:
+                change_type = "unchanged"
+            ref = cur_node or prev_node or {}
+            diffs.append({
+                "path": path,
+                "name": ref.get("name"),
+                "depth": ref.get("depth", 0),
+                "parent_path": ref.get("parent_path"),
+                "previous_version": prev_version,
+                "current_version": cur_version,
+                "previous_constraint": prev_node.get("version_constraint") if prev_node else None,
+                "current_constraint": cur_node.get("version_constraint") if cur_node else None,
+                "change_type": change_type,
+            })
+
+        changed = [d for d in diffs if d["change_type"] != "unchanged"]
+        return {
+            "current_run": {
+                "run_id": current["run_id"],
+                "resolved_at": current.get("resolved_at"),
+                "node_count": current.get("node_count"),
+            },
+            "previous_run": {
+                "run_id": prev_run.id,
+                "github_run_id": prev_run.github_run_id,
+                "branch": prev_run.branch,
+                "commit_sha": (prev_run.commit_sha or "")[:8],
+                "resolved_at": (previous or {}).get("resolved_at"),
+                "node_count": (previous or {}).get("node_count"),
+                "available": previous is not None,
+            } if prev_run else None,
+            "diffs": diffs,
+            "changed_count": len(changed),
+            "unchanged_count": len(diffs) - len(changed),
+            "added_count": sum(1 for d in diffs if d["change_type"] == "added"),
+            "removed_count": sum(1 for d in diffs if d["change_type"] == "removed"),
+            "changed_versions_count": sum(
+                1 for d in diffs if d["change_type"] == "changed"
+            ),
+            "has_previous": previous is not None,
         }
 
     @staticmethod
