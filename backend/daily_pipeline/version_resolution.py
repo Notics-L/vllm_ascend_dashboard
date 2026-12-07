@@ -1,5 +1,6 @@
 """Version compatibility resolution, with explicitly shared failures and manual builds."""
 
+import logging
 import re
 from urllib.parse import urlsplit
 
@@ -28,16 +29,24 @@ from infrastructure.persistence.models import DailyPipelineProcessNode as Node
 from infrastructure.persistence.models import DailyPipelineProcessNodeExecution as Execution
 from infrastructure.persistence.models import DailyPipelineVersionFlow as VersionFlow
 
+logger = logging.getLogger(__name__)
+
 NIGHTLY_BUILD_JOB = re.compile(r"^Build nightly-(a2|a3|a5|310p)(?:[ -]|$)", re.I)
 BUILD_RUN_PATH = re.compile(r"/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([1-9][0-9]*)/?")
 FLOW_MESSAGES = {
     "waiting_resolution": "等待登记修复或回退 PR，或人工确认外部配套已恢复",
     "waiting_pr": "等待修复或回退 PR 合入",
-    "waiting_build": "等待登记镜像构建 Run 链接",
+    "waiting_build": "等待登记构建链接或人工确认镜像构建完成",
     "building": "跟踪镜像构建结果",
-    "build_failed": "镜像构建未成功，可以重新构建并登记新的链接",
+    "build_failed": "镜像构建未成功，可登记新的构建链接或人工确认完成",
     "resolved": "镜像构建成功",
 }
+
+
+def waiting_build_message(resolution):
+    merged = {"repair": "修复 PR", "revert": "回退 PR"}.get(resolution.get("merged_kind"))
+    prefix = f"{merged} 已合入，" if merged else ""
+    return prefix + FLOW_MESSAGES["waiting_build"]
 
 
 def new_flow(db):
@@ -116,7 +125,9 @@ async def flow_view(db, failure, run, issue):
     return {
         "failureId": str(failure.id),
         "status": status,
-        "message": (flow.message if flow else None) or FLOW_MESSAGES[status],
+        "message": waiting_build_message(resolution) if status == "waiting_build" else (
+            (flow.message if flow else None) or FLOW_MESSAGES[status]
+        ),
         "triggerUrl": target.get("trigger_url"),
         "sourceBranch": run.source_branch,
         "resolution": resolution,
@@ -248,14 +259,18 @@ async def submit_version_action(tracking, failure_id, action, actor, data):
         verify_build_run(remote, target)
         flow.build = {"run_id": run_id, "url": url, "registered_by": actor}
         flow.status = "building"
+    elif action == "complete_build" and flow.status in ("waiting_build", "building", "build_failed"):
+        flow.build = {**(flow.build or {}), "confirmed_by": actor, "confirmed_at": point.isoformat() + "Z"}
+        flow.status = "resolved"
     else:
         raise ValueError("当前流程状态不接受该操作，请刷新后重试")
-    flow.message, flow.updated_at = FLOW_MESSAGES[flow.status], point
+    flow.message = "已人工确认镜像构建完成" if action == "complete_build" else FLOW_MESSAGES[flow.status]
+    flow.updated_at = point
     if flow.status == "waiting_build":
         await enqueue_build_notice(db, flow)
-    await update_member_status(db, flow)
-    await db.commit()
-    return {"status": flow.status}
+    status = flow.status
+    await save_version_progress(tracking, flow, issue)
+    return {"status": status}
 
 
 def verify_build_run(remote, target):
@@ -299,14 +314,14 @@ async def enqueue_build_notice(db, flow, *, shared_update=False):
         (
             f"Daily Run #{run.run_id} 的版本配套流程已合并。如已触发构建，登记该 Run 即可。"
             if shared_update
-            else f"Daily Run #{run.run_id} 的版本配套已具备构建条件，请登记对应的镜像构建 Run。"
+            else f"Daily Run #{run.run_id} 的版本配套已具备构建条件，请安排镜像构建。"
         ),
         f"构建入口：{target['trigger_url']}",
         f"待构建分支：{run.source_branch or '以合入或恢复的目标分支为准'}",
-        "请在「问题跟踪 → 失败用例 → 处理进展」登记实际构建 Run 链接。",
+        "请在「问题跟踪 → 失败用例 → 处理进展」登记构建 Run 链接以跟踪结果，也可在确认构建完成后选择「处理完成」。",
     ]
     if len(members) > 1:
-        content.append(f"本次有 {len(members)} 条失败用例共用版本配套流程，只需构建和登记一次。")
+        content.append(f"本次有 {len(members)} 条失败用例共用版本配套流程，只需处理一次。")
     if flow.build and flow.build.get("url"):
         content.append(f"正在跟踪的构建：{flow.build['url']}")
     if issue:
@@ -369,9 +384,7 @@ async def advance_version_flow(tracking, flow_id):
                 "waiting_build",
                 utc_datetime(remote.get("merged_at")) or point,
             )
-            flow.message = (
-                "修复 PR" if kind == "repair" else "回退 PR"
-            ) + " 已合入，等待登记镜像构建链接"
+            flow.message = waiting_build_message(flow.resolution)
             break
         else:
             return
@@ -398,11 +411,19 @@ async def advance_version_flow(tracking, flow_id):
         flow.status = "resolved" if conclusion == "success" and not build_error else "build_failed"
         flow.message = build_error or FLOW_MESSAGES[flow.status]
     flow.updated_at = point
+    await save_version_progress(tracking, flow, issue)
+
+
+async def save_version_progress(tracking, flow, issue):
+    db = tracking.db
     await update_member_status(db, flow)
     issue_ref = (issue.id, issue.run_id) if issue and flow.status == "resolved" else None
     await db.commit()
     if issue_ref:
-        await tracking.close_resolved_issue(*issue_ref)
+        try:
+            await tracking.close_resolved_issue(*issue_ref)
+        except Exception:
+            logger.exception("Automatic Issue close failed; will retry during Issue sync issue_id=%s", issue_ref[0])
 
 
 def missing_nightly_images(jobs, sources):

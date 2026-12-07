@@ -384,7 +384,7 @@ async def share_failed_case_version_flow(body: ProcessingFlowShareInput, user: C
 
 class VersionFlowActionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["external_recovered", "track_pr", "track_build"]
+    action: Literal["external_recovered", "track_pr", "track_build", "complete_build"]
     repair_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
     revert_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
     build_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
