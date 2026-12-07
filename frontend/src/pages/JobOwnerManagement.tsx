@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import {
   Table,
@@ -76,13 +77,13 @@ function JobOwnerManagement() {
     try {
       await deleteMutation.mutateAsync(ownerId)
       message.success('删除成功')
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '删除失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '删除失败')
     }
   }
 
   // 提交表单
-  const handleSubmit = async (values: any) => {
+  const handleSubmit = async (values: {workflow_job: [string, string]; owner: string; email?: string; notes?: string}) => {
     try {
       const [workflow_name, job_name] = values.workflow_job
       if (editingOwner) {
@@ -110,8 +111,8 @@ function JobOwnerManagement() {
       setIsModalOpen(false)
       form.resetFields()
       refetch()
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || (editingOwner ? '更新失败' : '创建失败'))
+    } catch (error) {
+      message.error(responseErrorText(error) || (editingOwner ? '更新失败' : '创建失败'))
     }
   }
 
@@ -126,7 +127,7 @@ function JobOwnerManagement() {
         value: wf,
       })),
       filteredValue: workflowFilter,
-      onFilter: (value: any, record: JobOwner) => record.workflow_name === value,
+      onFilter: (value: boolean | React.Key, record: JobOwner) => record.workflow_name === value,
       render: (text: string) => <Tag color="blue">{text}</Tag>,
     },
     {
@@ -158,7 +159,7 @@ function JobOwnerManagement() {
       title: '操作',
       key: 'action',
       width: 150,
-      render: (_: any, record: JobOwner) => (
+      render: (_: unknown, record: JobOwner) => (
         <Space size="small">
           <Button
             type="link"

@@ -388,7 +388,7 @@ export interface SyncTask {
   max_runs: number
   duration_seconds: number
   error_message: string | null
-  errors_json: any
+  errors_json: unknown
   started_at: string | null
   completed_at: string | null
   created_at: string | null

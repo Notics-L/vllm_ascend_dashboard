@@ -4,11 +4,17 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
+from upstream_test.feature_review import HOT_FEATURES
 from upstream_test.service import UpstreamTestService
 
 router = APIRouter()
+
+
+class FeatureReviewRequest(BaseModel):
+    feature: str = Field(min_length=1, max_length=120, description="要视察的特性，如 v1/messages")
 
 
 @router.get("/overview")
@@ -85,6 +91,29 @@ async def get_ci_detail(
     return await UpstreamTestService(db).get_ci_detail(
         status=status, keyword=keyword, page=page, page_size=page_size
     )
+
+
+@router.get("/landscape")
+async def get_landscape(db: DbSession, _: CurrentUser) -> dict[str, Any]:
+    """上游全量用例全景：当前分析版本 tag 下全部 test_*.py 的分布与覆盖。
+
+    只在版本切换后计算一次并缓存，之后的同步/刷新都直接复用同一份结果。
+    """
+    return await UpstreamTestService(db).get_landscape()
+
+
+@router.get("/feature-review/hot")
+async def get_hot_features(_: CurrentUser) -> dict[str, Any]:
+    """热门特性按钮（目前只有一个，后续可扩充）。"""
+    return {"features": list(HOT_FEATURES)}
+
+
+@router.post("/feature-review")
+async def feature_review(
+    body: FeatureReviewRequest, db: DbSession, _: CurrentUser
+) -> dict[str, Any]:
+    """特性覆盖视察：大模型挑出相关用例，并总结执行情况、相关 issue 与问题。"""
+    return await UpstreamTestService(db).get_feature_review(body.feature)
 
 
 @router.post("/sync")

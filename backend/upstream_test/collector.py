@@ -42,7 +42,6 @@ DEFAULT_CI_WORKFLOW_FILE = "e2e-upstream.yaml"
 # vLLM 主社区仓库：用于统计上游 tests 目录下的用例规模（可迁移率的分母）
 UPSTREAM_TEST_OWNER = "vllm-project"
 UPSTREAM_TEST_REPO = "vllm"
-UPSTREAM_TEST_DEFAULT_REF = "main"
 
 WEEKLY_PREFIX = "upstream_cases_"
 VERSION_RE = re.compile(r"^v\d+(?:\.\d+)*$", re.IGNORECASE)
@@ -235,6 +234,19 @@ def _request_error(exc: Exception) -> str:
     return "无法处理 GitHub 数据"
 
 
+def _cached_commit(version: str | None, cached_ref: dict[str, Any] | None) -> str | None:
+    """版本号一致时才复用缓存里的 commit sha。
+
+    缓存只有一份（藏在最近一次成功快照的 ``upstream_tests`` 里）：版本一变
+    就对不上，新版本重新解析后自然覆盖旧缓存，不需要额外的失效逻辑。
+    """
+    if not version or not cached_ref:
+        return None
+    if cached_ref.get("version") != version:
+        return None
+    return cached_ref.get("commit_sha") or None
+
+
 class UpstreamTestCollector:
     """从 upstream-test 仓库抓取并汇总上游测试结果。"""
 
@@ -298,11 +310,48 @@ class UpstreamTestCollector:
         response = await self._get(client, f"{RAW_BASE}/{path}")
         return response.text
 
+    async def _resolve_commit(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        ref: str,
+        owner: str,
+        repo: str,
+    ) -> str | None:
+        """把版本 tag 解析成 commit sha（每个版本只做一次，结果由调用方缓存）。"""
+        response = await client.get(f"/repos/{owner}/{repo}/commits/{ref}")
+        response.raise_for_status()
+        payload = response.json() or {}
+        sha = payload.get("sha")
+        return str(sha) if sha else None
+
+    async def fetch_test_tree(
+        self,
+        *,
+        commit_sha: str,
+        owner: str = UPSTREAM_TEST_OWNER,
+        repo: str = UPSTREAM_TEST_REPO,
+    ) -> dict[str, Any]:
+        """读取某个 commit 的完整文件树（含 blob 大小），用于全量用例全景。
+
+        与 ``count_upstream_tests`` 读的是同一个接口，但这里把整棵树交给调用方
+        聚合；因为结果按版本缓存，正常每个版本只会调用一次。
+        """
+        async with self._client(global_github_credential()) as client:
+            response = await client.get(
+                f"/repos/{owner}/{repo}/git/trees/{commit_sha}",
+                params={"recursive": "1"},
+            )
+            response.raise_for_status()
+            payload = response.json() or {}
+            return payload
+
     async def count_upstream_tests(
         self,
         client: httpx.AsyncClient,
         *,
         version: str | None,
+        cached_commit_sha: str | None = None,
         owner: str = UPSTREAM_TEST_OWNER,
         repo: str = UPSTREAM_TEST_REPO,
     ) -> dict[str, Any]:
@@ -312,50 +361,84 @@ class UpstreamTestCollector:
         - 仓库：``vllm-project/vllm``（vLLM 主社区仓库）
         - 路径：``tests/`` 目录及其所有子目录
         - 文件名：以 ``test_`` 开头、``.py`` 结尾的文件（Git blob 计数，不做任何去重）
-        - 版本：优先用当前分析版本对应的 tag（如 ``v0.33.0``），拿不到则退回默认分支
+        - 版本：按当前分析版本对应的 tag 解析出 commit，再按 commit 取树；
+          解析结果由 service 缓存，同一版本后续同步直接命中，不再解析 tag
 
-        用 Git Trees API 一次性递归取全量文件列表（v0.33.0 约 9600 个条目，未截断），
-        比逐个目录遍历省请求。该接口消耗 API 额度，失败只降级为"未统计"。
+        拿不到就返回 ``available=False``，**不回退到默认分支**：回退会让
+        「v0.34.0 的分母」在 2049 和 main 的 2268 之间来回漂移，比报错更误导人。
         """
-        refs = [ref for ref in (version, UPSTREAM_TEST_DEFAULT_REF) if ref]
-        last_error: str | None = None
-        for ref in refs:
-            try:
-                response = await client.get(
-                    f"/repos/{owner}/{repo}/git/trees/{ref}",
-                    params={"recursive": "1"},
-                )
-                response.raise_for_status()
-                payload = response.json()
-            except Exception as exc:  # noqa: BLE001 - 总用例数是辅助指标
-                last_error = _request_error(exc)
-                logger.warning("Failed to count upstream tests: %s", last_error)
-                continue
+        repo_name = f"{owner}/{repo}"
+        base: dict[str, Any] = {"repo": repo_name, "version": version, "ref": version}
 
-            tree = payload.get("tree") or []
-            count = sum(
-                1
-                for item in tree
-                if item.get("type") == "blob"
-                and item.get("path", "").startswith("tests/")
-                and item["path"].endswith(".py")
-                and item["path"].rsplit("/", 1)[-1].startswith("test_")
-            )
+        if not version:
             return {
-                "available": True,
-                "repo": f"{owner}/{repo}",
-                "ref": ref,
-                "count": count,
-                "truncated": bool(payload.get("truncated")),
-                "rule": "tests/**/test_*.py（Git 树中 blob 文件计数）",
+                **base,
+                "available": False,
+                "commit_sha": None,
+                "count": None,
+                "reason": "未找到上游版本文件，无法确定统计 ref",
             }
 
+        commit_sha = cached_commit_sha
+        if commit_sha:
+            base["cache_hit"] = True
+        else:
+            try:
+                commit_sha = await self._resolve_commit(client, ref=version, owner=owner, repo=repo)
+            except Exception as exc:  # noqa: BLE001 - 解析失败必须显式失败，不做任何顶替
+                reason = _request_error(exc)
+                logger.warning("Failed to resolve upstream test ref %s: %s", version, reason)
+                return {
+                    **base,
+                    "available": False,
+                    "commit_sha": None,
+                    "count": None,
+                    "reason": f"无法解析 {version} 对应的 commit：{reason}",
+                }
+            if not commit_sha:
+                return {
+                    **base,
+                    "available": False,
+                    "commit_sha": None,
+                    "count": None,
+                    "reason": f"{version} 未解析出 commit sha",
+                }
+
+        try:
+            response = await client.get(
+                f"/repos/{owner}/{repo}/git/trees/{commit_sha}",
+                params={"recursive": "1"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except Exception as exc:  # noqa: BLE001 - 总用例数是辅助指标，但失败必须可见
+            reason = _request_error(exc)
+            logger.warning("Failed to read vLLM tree for %s: %s", version, reason)
+            return {
+                **base,
+                "available": False,
+                "commit_sha": commit_sha,
+                "count": None,
+                "reason": f"无法读取 {version} 的 tests 目录树：{reason}",
+            }
+
+        tree = payload.get("tree") or []
+        count = sum(
+            1
+            for item in tree
+            if item.get("type") == "blob"
+            and item.get("path", "").startswith("tests/")
+            and item["path"].endswith(".py")
+            and item["path"].rsplit("/", 1)[-1].startswith("test_")
+        )
         return {
-            "available": False,
-            "repo": f"{owner}/{repo}",
-            "ref": version,
-            "count": None,
-            "reason": last_error or "未获取到仓库文件树",
+            **base,
+            "available": True,
+            "commit_sha": commit_sha,
+            "tree_sha": payload.get("sha"),
+            "count": count,
+            "truncated": bool(payload.get("truncated")),
+            "rule": "tests/**/test_*.py（Git 树中 blob 文件计数）",
         }
 
     async def fetch_ci_summary(
@@ -511,11 +594,15 @@ class UpstreamTestCollector:
         ci_owner: str = DEFAULT_CI_OWNER,
         ci_repo: str = DEFAULT_CI_REPO,
         ci_workflow_id: int | None = None,
+        cached_ref: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """抓取一次完整结果。
 
         每个数据源独立降级：某份 CSV 或 CI 接口失败时记录 warning，其余数据照常
         入库，避免一次瞬断导致整天的数据缺失。全部数据源都失败才上抛。
+
+        ``cached_ref`` 是上次成功同步留下的 ``{"version": ..., "commit_sha": ...}``：
+        版本号一致就直接按 commit 取树，跳过 tag 解析。
         """
         warnings: list[str] = []
 
@@ -535,6 +622,7 @@ class UpstreamTestCollector:
             weekly_file = _pick_latest_weekly(weekly_names)
             version_file = _pick_latest_version(local_names)
             previous_version_file = _pick_previous_version(local_names, version_file)
+            version_name = version_file[:-4] if version_file else None
 
             weekly_cases: list[dict[str, Any]] = []
             if weekly_file:
@@ -582,14 +670,15 @@ class UpstreamTestCollector:
                 {"available": False, "reason": "获取失败"},
             )
 
-            upstream_tests = await safe(
-                self.count_upstream_tests(
-                    client,
-                    version=version_file[:-4] if version_file else None,
-                ),
-                "上游总用例数",
-                {"available": False, "count": None, "reason": "获取失败"},
+            upstream_tests = await self.count_upstream_tests(
+                client,
+                version=version_name,
+                cached_commit_sha=_cached_commit(version_name, cached_ref),
             )
+            if not upstream_tests.get("available"):
+                # 总用例数失败必须显式提示：静默缺失会让页面上的可迁移率
+                # 显示 "-"，而顶替成别的 ref 又会让分母悄悄变化。
+                warnings.append(f"上游总用例数: {upstream_tests.get('reason')}")
 
         if not weekly_cases and not version_cases and not issues:
             raise UpstreamTestUnavailable(
@@ -630,7 +719,7 @@ class UpstreamTestCollector:
             "weekly_cases": weekly_cases,
             "weekly_summary": _summary(weekly_cases),
             "weekly_failure_reasons": weekly_failure_reasons,
-            "version_name": version_file[:-4] if version_file else None,
+            "version_name": version_name,
             "version_file": version_file,
             "previous_version_name": previous_version_file[:-4] if previous_version_file else None,
             "version_cases": version_cases,

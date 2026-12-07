@@ -102,8 +102,8 @@ export interface SecurityItem {
 }
 
 export interface CompareResult {
-  a: Record<string, any> | null
-  b: Record<string, any> | null
+  a: (Record<string, number | string | null> & { tag?: string }) | null
+  b: (Record<string, number | string | null> & { tag?: string }) | null
   deltas: Record<string, number>
   error?: string
 }
@@ -123,7 +123,9 @@ export async function compareVersions(tagA: string, tagB: string): Promise<Compa
   return data
 }
 
-export async function exportMetrics(format?: string, days?: number): Promise<Blob | any> {
+export function exportMetrics(format: 'csv', days?: number): Promise<Blob>
+export function exportMetrics(format?: string, days?: number): Promise<unknown>
+export async function exportMetrics(format?: string, days?: number): Promise<unknown> {
   const { data } = await api.get('/code-metrics/export', { params: { format, days }, responseType: format === 'csv' ? 'blob' : 'json' })
   return data
 }
@@ -172,7 +174,7 @@ export async function triggerCollection(branch?: string, tag?: string): Promise<
   return data
 }
 
-export async function getSnapshotDetail(snapshotId: number): Promise<Record<string, any>> {
+export async function getSnapshotDetail(snapshotId: number): Promise<Record<string, unknown>> {
   const { data } = await api.get(`/code-metrics/snapshot/${snapshotId}`)
   return data
 }
@@ -182,7 +184,7 @@ export async function getFileComplexity(filePath: string): Promise<{ file_path: 
   return data
 }
 
-export async function getFileHeatmapDetail(filePath: string): Promise<Record<string, any>> {
+export async function getFileHeatmapDetail(filePath: string): Promise<{ change_count: number; bug_fix_count: number; last_changed: string | null }> {
   const { data } = await api.get('/code-metrics/heatmap/file', { params: { file_path: filePath } })
   return data
 }

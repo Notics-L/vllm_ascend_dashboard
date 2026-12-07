@@ -17,6 +17,7 @@ from daily_pipeline.code_resolution import process_code_issue, ready_code_merge
 from daily_pipeline.collection_scheduler import DailyRunCollector
 from daily_pipeline.cron import schedule_trigger
 from daily_pipeline.dispatch import trigger_daily_pipeline
+from daily_pipeline.failure_analysis.worker import drain_analysis_queue
 from daily_pipeline.logging import setup_daily_file_logging
 from daily_pipeline.processing_scheduler import DailyProcessRunner
 from daily_pipeline.recommendation_events import watch_daily_recommendations
@@ -46,6 +47,7 @@ from infrastructure.persistence.models import DailyPipelineProcessNode as Node
 logger = logging.getLogger("daily_pipeline.scheduler")
 CATALOG_TASK = "sync_nightly_cases"
 ISSUE_SYNC_TASK = "sync_daily_issues"
+ANALYSIS_WORKERS = 3
 MISFIRE_GRACE_SECONDS = 60
 EVENT_NAMES = {
     events.EVENT_SCHEDULER_STARTED: "scheduler_started",
@@ -260,6 +262,12 @@ def create_control_app() -> FastAPI:
         setup_db_logging(level=logging.INFO, logger_prefixes=("daily_pipeline.",))
         scheduler = AsyncIOScheduler(timezone="Asia/Shanghai")
         scheduler.add_listener(log_scheduler_event, events.EVENT_ALL)
+        # An idle worker can claim newly queued turns while the others are still analyzing.
+        for worker_id in range(1, ANALYSIS_WORKERS + 1):
+            scheduler.add_job(
+                drain_analysis_queue, "interval", seconds=10, id=f"daily_analysis_queue_{worker_id}",
+                max_instances=1, coalesce=True,
+            )
         app.state.scheduler = scheduler
         app.state.schedule_lock = asyncio.Lock()
         app.state.collector = DailyRunCollector(scheduler)

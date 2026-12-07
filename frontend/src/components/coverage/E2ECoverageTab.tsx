@@ -95,7 +95,7 @@ export default function E2ECoverageTab() {
   const [explorerDims, setExplorerDims] = useState<DimKey[]>(['arch', 'quantization', 'graph_mode'])
   const [comboFilter, setComboFilter] = useState<Record<string, string> | null>(null)
 
-  const tests = data?.tests ?? []
+  const tests = useMemo(() => data?.tests ?? [], [data?.tests])
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase()
     return tests.filter((test) => {

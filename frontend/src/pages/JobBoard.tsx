@@ -107,7 +107,7 @@ function JobBoard() {
         value: wf,
       })),
       filteredValue: workflowFilter,
-      onFilter: (value: any, record: JobStats) => record.workflow_name === value,
+      onFilter: (value: boolean | React.Key, record: JobStats) => record.workflow_name === value,
       render: (text: string) => <Tag color="blue">{text}</Tag>,
     },
     {
@@ -149,7 +149,7 @@ function JobBoard() {
         value: owner,
       })),
       filteredValue: ownerFilter,
-      onFilter: (value: any, record: JobStats) => (record.owner || '未配置') === value,
+      onFilter: (value: boolean | React.Key, record: JobStats) => (record.owner || '未配置') === value,
       render: (owner: string | null, record: JobStats) => {
         if (!owner) return <Text type="secondary">未配置</Text>
         return (
@@ -176,7 +176,7 @@ function JobBoard() {
       title: '成功/失败',
       key: 'success_failure',
       width: 140,
-      render: (_: any, record: JobStats) => (
+      render: (_: unknown, record: JobStats) => (
         <Space size="small">
           <Tag color="success" icon={<CheckCircleOutlined />}>
             {record.success_runs}
@@ -216,7 +216,7 @@ function JobBoard() {
       title: '最小/最大时长',
       key: 'duration_range',
       width: 130,
-      render: (_: any, record: JobStats) => (
+      render: (_: unknown, record: JobStats) => (
         <Space size="small">
           <Text type="secondary" style={{ fontSize: 12 }}>
             {formatDuration(record.min_duration_seconds)} / {formatDuration(record.max_duration_seconds)}
@@ -254,14 +254,14 @@ function JobBoard() {
         { text: '其他', value: 'other' },
       ],
       filteredValue: conclusionFilter,
-      onFilter: (value: any, record: JobStats) => {
+      onFilter: (value: boolean | React.Key, record: JobStats) => {
         if (!record.last_conclusion) return value === 'other'
         if (value === 'other') {
           return record.last_conclusion !== 'success' && record.last_conclusion !== 'failure' && record.last_conclusion !== 'cancelled'
         }
         return record.last_conclusion === value
       },
-      render: (_: any, record: JobStats) => {
+      render: (_: unknown, record: JobStats) => {
         if (!record.last_conclusion) return '-'
         return renderConclusionTag(record.last_conclusion)
       },
@@ -270,7 +270,7 @@ function JobBoard() {
       title: '问题分类',
       key: 'problem_category',
       width: 100,
-      render: (_: any, record: JobStats) => {
+      render: (_: unknown, record: JobStats) => {
         const key = `${record.workflow_name}-${record.job_name}`
         const category = categoryMap.get(key)
         if (!category) return '-'

@@ -1,3 +1,4 @@
+import type { TabsProps } from 'antd'
 import { Tabs } from 'antd'
 import { useHasAdminRole, useHasSuperAdminRole } from '../hooks/useRoles'
 import UserManagement from './UserManagement'
@@ -41,7 +42,7 @@ function Admin() {
   }
 
   // 构建 Tab 列表
-  const tabItems: any[] = []
+  const tabItems: NonNullable<TabsProps['items']> = []
 
   // 只有超级管理员才能访问系统配置
   if (hasSuperAdminRole) {

@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useMemo, useState } from 'react'
 import type { Key } from 'react'
 import {
@@ -156,8 +157,8 @@ function ImportUsersModal({ open, onClose, onSuccess }: Props) {
         }),
       })
       setPreview(data)
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '预览失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '预览失败')
     } finally {
       setPreviewing(false)
     }
@@ -179,8 +180,8 @@ function ImportUsersModal({ open, onClose, onSuccess }: Props) {
       setUsernameColumn(guessUsername)
       setEmailColumn(guessEmail)
       message.success(`已解析 ${result.total} 条数据`)
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '文件解析失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '文件解析失败')
     } finally {
       setParsing(false)
     }
@@ -225,8 +226,8 @@ function ImportUsersModal({ open, onClose, onSuccess }: Props) {
       }
       onSuccess?.()
       handleClose()
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '导入失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '导入失败')
     } finally {
       setImporting(false)
     }

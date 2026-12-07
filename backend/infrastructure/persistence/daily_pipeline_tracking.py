@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import or_, select, update
 
+from daily_pipeline.failure_analysis.dashboard import model_config, new_turn
 from infrastructure.persistence.daily_pipeline_merged_pr import link_merged_prs_to_issue
 from infrastructure.persistence.models import DailyPipelineCollectionNode as SourceNode
 from infrastructure.persistence.models import DailyPipelineCollectionRun as CollectionRun
@@ -472,6 +473,7 @@ async def ingest_snapshot(db, run_id, snapshot, resolved):
     issue = None
     if root.get("issue_number"):
         issue = await save_issue(db, repository, run_id, {"number": root["issue_number"], "state": root["issue_state"], "title": root.get("issue_title"), "closed_at": root.get("issue_closed_at")})
+    automatic_analysis = None
     for item in snapshot["nodes"]:
         if item["node_type"] != "test_job" or item["result"] != "failure":
             continue
@@ -504,6 +506,10 @@ async def ingest_snapshot(db, run_id, snapshot, resolved):
         if issue and issue.state == "closed":
             await end_failure(db, failure, "issue_closed")
         else:
+            if automatic_analysis is None:
+                automatic_analysis = (await model_config(db)).get("automatic") is True
+            if automatic_analysis:
+                db.add(new_turn(failure.id, "analysis"))
             await prepare_failure_notifications(db, failure, notification, source, repository, issue, recipients)
 
     await reconcile_case_availability(db)

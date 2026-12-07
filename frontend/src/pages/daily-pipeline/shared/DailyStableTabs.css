@@ -14,3 +14,12 @@
   visibility: hidden;
   pointer-events: none;
 }
+
+/* The config panels have different heights. Reserve scrollbar width independently. */
+html:has(.daily-configuration-tabs) {
+  scrollbar-gutter: stable;
+}
+
+.daily-configuration-tabs > .ant-tabs-content-holder > .ant-tabs-content > [aria-hidden="true"] {
+  display: none;
+}

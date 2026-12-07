@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import React from 'react'
 import { Modal, Form, Input, message } from 'antd'
 import { resetUserPassword } from '../services/users'
@@ -36,8 +37,8 @@ const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
       form.resetFields()
       onSuccess()
       onClose()
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '重置密码失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '重置密码失败')
     } finally {
       setLoading(false)
     }

@@ -13,6 +13,7 @@ import {
 import { ArrowLeftOutlined } from '@ant-design/icons'
 import { useEffect, useState } from 'react'
 import {
+  type StepData,
   BuildGroup,
   BuildRun,
   fmtDuration,
@@ -106,7 +107,7 @@ function RunHeader({ run }: { run: BuildRun }) {
 /*  Step table inside each expanded Job panel                        */
 /* ------------------------------------------------------------------ */
 
-const stepColumns = [
+const stepColumns: import('antd').TableColumnsType<StepData> = [
   {
     title: '步骤名称',
     dataIndex: 'name',
@@ -208,7 +209,7 @@ export default function BuildRunDetail() {
         rowKey="number"
         size="small"
         dataSource={g.steps}
-        columns={stepColumns as any}
+        columns={stepColumns}
         pagination={false}
         scroll={{ y: 320 }}
       />

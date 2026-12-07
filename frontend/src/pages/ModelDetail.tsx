@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
@@ -85,7 +86,7 @@ function ModelDetail() {
       const report = await getReport(modelId, reportId)
       setSelectedReport(report)
       setIsReportModalVisible(true)
-    } catch (error: any) {
+    } catch (error) {
       message.error('获取报告详情失败')
     }
   }
@@ -100,8 +101,8 @@ function ModelDetail() {
       const data = await compareReports(modelId, compareReportIds)
       setComparisonData(data)
       setIsCompareModalVisible(true)
-    } catch (error: any) {
-      message.error('对比失败：' + (error.response?.data?.detail || '未知错误'))
+    } catch (error) {
+      message.error('对比失败：' + (responseErrorText(error) || '未知错误'))
     }
   }
 
@@ -114,7 +115,7 @@ function ModelDetail() {
       title: '',
       key: 'compare',
       width: 50,
-      render: (_: any, record: ModelReport) => (
+      render: (_: unknown, record: ModelReport) => (
         <input
           type="checkbox"
           checked={compareReportIds.includes(record.id)}
@@ -139,7 +140,7 @@ function ModelDetail() {
       dataIndex: 'created_at',
       key: 'created_at',
       width: 180,
-      sorter: (a: any, b: any) =>
+      sorter: (a: ModelReport, b: ModelReport) =>
         new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
       render: (date: string) => dayjs(date).add(8, 'hour').format('YYYY-MM-DD HH:mm:ss'),
     },
@@ -147,7 +148,7 @@ function ModelDetail() {
       title: '状态',
       key: 'status',
       width: 100,
-      render: (_: any, record: ModelReport) => (
+      render: (_: unknown, record: ModelReport) => (
         <Space>
           <Tag color={record.pass_fail === 'pass' ? 'green' : 'red'}>
             {record.pass_fail === 'pass' ? '通过' : '未通过'}
@@ -170,7 +171,7 @@ function ModelDetail() {
       dataIndex: 'report_json',
       key: 'vllm_ascend_version',
       width: 140,
-      render: (reportJson?: Record<string, any>) =>
+      render: (reportJson?: ModelReport['report_json']) =>
         reportJson?.['vllm_ascend_version'] || '-',
     },
     {

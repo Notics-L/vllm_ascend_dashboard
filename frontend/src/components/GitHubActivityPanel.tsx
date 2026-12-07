@@ -13,7 +13,7 @@ import 'dayjs/locale/zh-cn'
 import { useNavigate } from 'react-router-dom'
 import './GitHubActivityPanel.css'
 
-const { Text, Title } = Typography
+const { Text } = Typography
 
 dayjs.locale('zh-cn')
 

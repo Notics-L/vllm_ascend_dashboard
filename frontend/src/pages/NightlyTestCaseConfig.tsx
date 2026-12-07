@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState, useMemo, useRef } from 'react'
 import {
   Card,
@@ -127,9 +128,9 @@ function NightlyTestCaseConfig() {
         message.success('已新增')
       }
       setModalOpen(false)
-    } catch (error: any) {
-      if (error?.response?.data?.detail) {
-        message.error(error.response.data.detail)
+    } catch (error) {
+      if (responseErrorText(error)) {
+        message.error(responseErrorText(error))
       }
     }
   }
@@ -145,8 +146,8 @@ function NightlyTestCaseConfig() {
         try {
           await deleteMutation.mutateAsync(record.id)
           message.success('已删除')
-        } catch (error: any) {
-          message.error(error?.response?.data?.detail || '删除失败')
+        } catch (error) {
+          message.error(responseErrorText(error) || '删除失败')
         }
       },
     })
@@ -188,8 +189,8 @@ function NightlyTestCaseConfig() {
       setSelectedFile(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
       refetch()
-    } catch (error: any) {
-      message.error(error?.response?.data?.detail || '导入失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '导入失败')
     }
   }
 
@@ -210,14 +211,14 @@ function NightlyTestCaseConfig() {
       link.remove()
       URL.revokeObjectURL(url)
       message.success('运行明细已导出')
-    } catch (error: any) {
-      message.error(error?.response?.data?.detail || '导出运行明细失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '导出运行明细失败')
     } finally {
       setExportingRuns(false)
     }
   }
 
-  const columns = [
+  const columns: import('antd').TableColumnsType<ModelFoMaster> = [
     {
       title: 'Suite',
       dataIndex: 'suite',
@@ -287,7 +288,7 @@ function NightlyTestCaseConfig() {
       key: 'actions',
       width: 100,
       fixed: 'right',
-      render: (_: any, record: ModelFoMaster) => (
+      render: (_: unknown, record: ModelFoMaster) => (
         <Space size={0}>
           <Button type="link" size="small" icon={<EditOutlined />} onClick={() => handleEdit(record)}>
             编辑
@@ -438,7 +439,7 @@ function NightlyTestCaseConfig() {
         </div>
         <div style={{ flex: 1, overflow: 'auto' }}>
           <Table
-            columns={columns as any}
+            columns={columns}
             dataSource={filtered}
             loading={isLoading}
             rowKey="id"

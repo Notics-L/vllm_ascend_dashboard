@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState, useEffect } from 'react'
 import {
   Modal, Input, Select, Button, Space, message, Typography,
@@ -60,15 +61,15 @@ export function ReportEditModal({
 
   // 更新报告
   const updateMutation = useMutation({
-    mutationFn: (data: any) => updateReport(modelId, report!.id, data),
+    mutationFn: (data: Parameters<typeof updateReport>[2]) => updateReport(modelId, report!.id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['model-reports', modelId] })
       message.success('报告已更新')
       onSuccess()
       onClose()
     },
-    onError: (error: any) => {
-      message.error('更新失败：' + (error.response?.data?.detail || '未知错误'))
+    onError: (error) => {
+      message.error('更新失败：' + (responseErrorText(error) || '未知错误'))
     },
   })
 
@@ -414,7 +415,7 @@ export function ReportEditModal({
                   dataIndex: 'key',
                   key: 'key',
                   width: 200,
-                  render: (text: string, record: any) => (
+                  render: (text: string, record) => (
                     <Input
                       value={text}
                       onChange={(e) => updateEnv(record._index, 'key', e.target.value)}
@@ -426,7 +427,7 @@ export function ReportEditModal({
                   title: '变量值 (Value)',
                   dataIndex: 'value',
                   key: 'value',
-                  render: (text: string, record: any) => (
+                  render: (text: string, record) => (
                     <Input
                       value={text}
                       onChange={(e) => updateEnv(record._index, 'value', e.target.value)}
@@ -439,7 +440,7 @@ export function ReportEditModal({
                   title: '操作',
                   key: 'action',
                   width: 80,
-                  render: (_: any, record: any) => (
+                  render: (_: unknown, record) => (
                     <Button
                       type="link"
                       danger
@@ -521,7 +522,7 @@ export function ReportEditModal({
                             dataIndex: '_key',
                             key: '_key',
                             width: 200,
-                            render: (text: string, record: any) => (
+                            render: (text: string, record) => (
                               <Input
                                 value={text}
                                 onChange={(e) => {
@@ -541,7 +542,7 @@ export function ReportEditModal({
                             dataIndex: '_value',
                             key: '_value',
                             width: 150,
-                            render: (value: any, record: any) => (
+                            render: (value: number, record) => (
                               <InputNumber
                                 value={value as number}
                                 onChange={(val) => {
@@ -560,7 +561,7 @@ export function ReportEditModal({
                             title: '操作',
                             key: 'action',
                             width: 80,
-                            render: (_: any, record: any) => (
+                            render: (_: unknown, record) => (
                               <Button
                                 type="link"
                                 danger
@@ -615,7 +616,7 @@ export function ReportEditModal({
                             dataIndex: '_key',
                             key: '_key',
                             width: 200,
-                            render: (text: string, record: any) => (
+                            render: (text: string, record) => (
                               <Input
                                 value={text}
                                 onChange={(e) => {
@@ -635,7 +636,7 @@ export function ReportEditModal({
                             dataIndex: '_value',
                             key: '_value',
                             width: 150,
-                            render: (value: any, record: any) => (
+                            render: (value: number, record) => (
                               <InputNumber
                                 value={value as number}
                                 onChange={(val) => {
@@ -655,7 +656,7 @@ export function ReportEditModal({
                             title: '操作',
                             key: 'action',
                             width: 80,
-                            render: (_: any, record: any) => (
+                            render: (_: unknown, record) => (
                               <Button
                                 type="link"
                                 danger
@@ -710,7 +711,7 @@ export function ReportEditModal({
                             dataIndex: '_key',
                             key: '_key',
                             width: 250,
-                            render: (text: string, record: any) => (
+                            render: (text: string, record) => (
                               <Input
                                 value={text}
                                 onChange={(e) => {
@@ -729,7 +730,7 @@ export function ReportEditModal({
                             title: '指标值',
                             dataIndex: '_value',
                             key: '_value',
-                            render: (value: any, record: any) => (
+                            render: (value: number, record) => (
                               <InputNumber
                                 value={value as number}
                                 onChange={(val) => {
@@ -749,7 +750,7 @@ export function ReportEditModal({
                             title: '操作',
                             key: 'action',
                             width: 80,
-                            render: (_: any, record: any) => (
+                            render: (_: unknown, record) => (
                               <Button
                                 type="link"
                                 danger

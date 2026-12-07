@@ -119,7 +119,7 @@ async def test_refreshed_baseline_and_culprit_predecessor_come_from_mainline(mon
         saved_candidates[key] = daily._config_value(raw)
     monkeypatch.setattr(daily, "_recommendation_history", AsyncMock(return_value=history))
     monkeypatch.setattr(daily, "_checkpoints", checkpoints)
-    active = set() if missing_pr == "baseline" else {425}
+    active = {} if missing_pr == "baseline" else {425: "agent"}
     monkeypatch.setattr(daily, "_active_problem_prs", AsyncMock(return_value=active))
     monkeypatch.setattr(daily, "_lock_baseline", AsyncMock(return_value=baseline))
     monkeypatch.setattr(daily, "read_settings", AsyncMock(return_value={"github_token": "dummy"}))
@@ -165,6 +165,7 @@ async def test_refreshed_baseline_and_culprit_predecessor_come_from_mainline(mon
     assert result.committed_at == candidate["committed_at"]
     assert result.pr_number == candidate["pr_number"]
     assert result.problem_pr_number == 425
+    assert result.problem_pr_source == "agent"
 
 
 @pytest.mark.asyncio
@@ -181,7 +182,7 @@ async def test_daily_recommendation_uses_its_own_repository(monkeypatch):
             "pr_number": 425, "committed_at": "2026-11-23T06:20:45+00:00", "sha_source": daily._MAINLINE_SOURCE,
         },
     }))
-    active = AsyncMock(return_value=set())
+    active = AsyncMock(return_value={})
     monkeypatch.setattr(daily, "_active_problem_prs", active)
 
     result = await daily.get_source_recommendation(db, branch)
@@ -210,12 +211,13 @@ async def test_selects_earliest_mainline_candidate_without_pr_metadata(monkeypat
             "committed_at": date, "mainline_position": 2,
         },
     }))
-    monkeypatch.setattr(daily, "_active_problem_prs", AsyncMock(return_value={425, 426}))
+    monkeypatch.setattr(daily, "_active_problem_prs", AsyncMock(return_value={425: "agent", 426: "confirmed", 999: "agent"}))
 
     result = await daily.get_source_recommendation(db, branch)
 
     assert result.commit_sha == "b" * 40
     assert result.problem_pr_number == 426
+    assert result.problem_pr_source == "confirmed"
     assert result.pr_number is None
 
 
@@ -227,7 +229,7 @@ async def test_pending_recommendation_round_does_not_use_previous_sha(monkeypatc
     monkeypatch.setattr(daily, "_checkpoints", AsyncMock(return_value={
         daily.BASELINE_KEY: {"trigger_history_id": 6, "branch": "main", "commit_sha": None},
     }))
-    monkeypatch.setattr(daily, "_active_problem_prs", AsyncMock(return_value=set()))
+    monkeypatch.setattr(daily, "_active_problem_prs", AsyncMock(return_value={}))
 
     assert await daily.get_source_recommendation(db, "main") is None
 
@@ -474,3 +476,67 @@ async def test_opt_out_run_preserves_recommendation_when_the_same_case_fails_aga
         recommendation = await daily.get_source_recommendation(db, "main", repository=repository)
         assert recommendation.commit_sha == "a" * 40
         assert recommendation.problem_pr_number is None
+
+
+@pytest.mark.asyncio
+async def test_manual_decision_replaces_only_its_own_failure_suggestion():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.connection.driver_connection.create_collation("utf8mb4_bin", lambda a, b: (a > b) - (a < b))
+        for model in (
+            DailyPipelineCollectionNode, DailyPipelineIssue, DailyPipelineFailure,
+            DailyPipelineProcessNode, DailyPipelineProcessNodeExecution, daily.DailyAnalysisTurn,
+        ):
+            model.__table__.create(connection)
+
+    repository = "example/project"
+    point = datetime(2026, 12, 7, 8)
+
+    def turn(identity, failure, *numbers, operator=None):
+        return daily.DailyAnalysisTurn(
+            id=identity, failure_id=failure, kind="analysis", status="completed", created_at=point, operator=operator,
+            analysis={"classification": {"category": "code"}, "localization": {"candidate_prs": [
+                {"basis": "diff_match", "url": f"https://github.com/{repository}/pull/{number}"} for number in numbers
+            ]}},
+        )
+
+    with Session(engine) as session:
+        db = SimpleNamespace(execute=AsyncMock(side_effect=session.execute))
+
+        async def active():
+            session.commit()
+            return await daily._active_problem_prs(db, 12, repository)
+
+        first, second = [
+            DailyPipelineFailure(id=i, node_id=i, issue_id=1, processing_status="running", discovered_at=point)
+            for i in (1, 2)
+        ]
+        issue = DailyPipelineIssue(id=1, run_id=12, repository=repository, number=5, title="Daily", state="open")
+        session.add_all([issue, first, second, turn(1, 1, 100), turn(2, 2, 100), turn(3, 2, 999, operator="user")])
+        session.add_all([
+            DailyPipelineCollectionNode(id=i, run_id=12, node_type="test_job", name=f"case-{i}", result="failure")
+            for i in (1, 2)
+        ])
+        assert await active() == {100: "agent"}
+
+        first.problem_category = "code"
+        assert await active() == {100: "agent"}
+        session.add_all([
+            DailyPipelineProcessNode(id=1, failure_id=1, stage_code="locating", status="completed", updated_at=point),
+            DailyPipelineProcessNodeExecution(
+                id=1, node_id=1, attempt_no=1, started_at=point, status="completed",
+                result_data={"pr_repository": repository, "pr_number": 105},
+            ),
+        ])
+        assert await active() == {105: "confirmed", 100: "agent"}
+        second.problem_category = "environment"
+        assert await active() == {105: "confirmed"}
+        second.problem_category = None
+        session.add(turn(4, 2, 100, 101))
+        assert await active() == {105: "confirmed"}
+        session.add(turn(5, 2, 105))
+        assert await active() == {105: "confirmed"}
+        first.processing_status = "resolved"
+        assert await active() == {105: "agent"}
+        issue.state = "closed"
+        assert await active() == {}

@@ -1,5 +1,6 @@
+import type { FeatureColumn } from '../services/projectDashboard'
+import { errorText, responseErrorText } from '../utils/requestError'
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   Card,
   Table,
@@ -58,7 +59,7 @@ import PROperations from '../components/PROperations'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import './ProjectBoard.css'
 
-const { Text, Title, Paragraph } = Typography
+const { Text, Title } = Typography
 const { Search } = Input
 
 interface ModelSupportEntryWithKey extends ModelSupportEntry {
@@ -66,9 +67,7 @@ interface ModelSupportEntryWithKey extends ModelSupportEntry {
 }
 
 function ProjectBoard() {
-  const navigate = useNavigate()
   const { data: currentUser } = useCurrentUser()
-  const isLoggedIn = !!localStorage.getItem('access_token')
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
 
   // 发布版本状态
@@ -81,14 +80,13 @@ function ProjectBoard() {
 
   // 模型支持矩阵状态
   const [modelMatrix, setModelMatrix] = useState<ModelSupportEntryWithKey[]>([])
-  const [featureColumns, setFeatureColumns] = useState<any[]>([])
+  const [featureColumns, setFeatureColumns] = useState<FeatureColumn[]>([])
   const [matrixLoading, setMatrixLoading] = useState(false)
   const [modelSearchText, setModelSearchText] = useState('')
   const [modelSeriesFilter, setModelSeriesFilter] = useState<string[]>([])
-  const [modelStatusFilter, setStatusFilter] = useState<string[]>([])
+  const [, setStatusFilter] = useState<string[]>([])
 
   // Tag 对比状态
-  const [compareModalVisible, setCompareModalVisible] = useState(false)
   const [compareForm] = Form.useForm()
   const [compareLoading, setCompareLoading] = useState(false)
   const [compareResult, setCompareResult] = useState<TagComparisonResult | null>(null)
@@ -124,14 +122,14 @@ function ProjectBoard() {
         if (allTags.length === 0 && isAdmin) {
           message.warning('未找到任何 release tags，请管理员在"项目看板配置"中更新本地 Git 仓库缓存')
         }
-      } catch (error: any) {
-        message.error('加载发布版本失败：' + (error.response?.data?.detail || error.message))
+      } catch (error) {
+        message.error('加载发布版本失败：' + (responseErrorText(error) || errorText(error)))
       } finally {
         setReleasesLoading(false)
       }
     }
     loadReleases()
-  }, [])
+  }, [isAdmin])
 
   // 加载主分支版本
   useEffect(() => {
@@ -140,8 +138,8 @@ function ProjectBoard() {
       try {
         const data = await getMainVersions()
         setMainVersions(data)
-      } catch (error: any) {
-        message.error('加载版本信息失败：' + (error.response?.data?.detail || error.message))
+      } catch (error) {
+        message.error('加载版本信息失败：' + (responseErrorText(error) || errorText(error)))
       } finally {
         setVersionsLoading(false)
       }
@@ -164,8 +162,8 @@ function ProjectBoard() {
           const entriesWithKey = data.entries.map((e: ModelSupportEntry, idx: number) => ({ ...e, key: `${idx}-${e.model_name}` }))
           setModelMatrix(entriesWithKey)
         }
-      } catch (error: any) {
-        message.error('加载模型矩阵失败：' + (error.response?.data?.detail || error.message))
+      } catch (error) {
+        message.error('加载模型矩阵失败：' + (responseErrorText(error) || errorText(error)))
       } finally {
         setMatrixLoading(false)
       }
@@ -193,8 +191,8 @@ function ProjectBoard() {
       setTimeout(() => {
         document.getElementById('compare-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }, 100)
-    } catch (error: any) {
-      message.error('对比 Tag 失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('对比 Tag 失败：' + (responseErrorText(error) || errorText(error)))
     } finally {
       setCompareLoading(false)
     }
@@ -216,8 +214,8 @@ function ProjectBoard() {
       message.success('版本质量评估报告生成成功！')
       // 自动打开预览
       await handlePreviewReport(result.report.report_id)
-    } catch (error: any) {
-      message.error('生成报告失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('生成报告失败：' + (responseErrorText(error) || errorText(error)))
     } finally {
       setReportGenerating(false)
     }
@@ -229,8 +227,8 @@ function ProjectBoard() {
     try {
       const data = await listVersionQualityReports()
       setReportList(data.reports)
-    } catch (error: any) {
-      message.error('加载报告列表失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('加载报告列表失败：' + (responseErrorText(error) || errorText(error)))
     } finally {
       setReportListLoading(false)
     }
@@ -244,8 +242,8 @@ function ProjectBoard() {
       const data = await getVersionQualityReportHtml(reportId)
       setReportPreviewHtml(data.html)
       setReportPreviewMeta(data.meta)
-    } catch (error: any) {
-      message.error('加载报告失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('加载报告失败：' + (responseErrorText(error) || errorText(error)))
       setReportPreviewVisible(false)
     } finally {
       setReportPreviewLoading(false)
@@ -259,8 +257,8 @@ function ProjectBoard() {
       await deleteVersionQualityReport(reportId)
       message.success('报告已删除')
       await handleLoadReportList()
-    } catch (error: any) {
-      message.error('删除失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('删除失败：' + (responseErrorText(error) || errorText(error)))
     } finally {
       setReportDeleting(null)
     }
@@ -303,9 +301,9 @@ function ProjectBoard() {
       dataIndex: 'model_name',
       key: 'model_name',
       width: 200,
-      sorter: (a: any, b: any) => a.model_name.localeCompare(b.model_name),
+      sorter: (a: ModelSupportEntryWithKey, b: ModelSupportEntryWithKey) => a.model_name.localeCompare(b.model_name),
       filteredValue: modelSeriesFilter.length > 0 ? modelSeriesFilter : null,
-      onFilter: (value: any, record: any) => record.series === value,
+      onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.series === value,
     },
     {
       title: '系列',
@@ -313,7 +311,7 @@ function ProjectBoard() {
       key: 'series',
       width: 150,
       filters: Array.from(new Set(modelMatrix.map(m => m.series))).map(s => ({ text: s, value: s })),
-      onFilter: (value: any, record: any) => record.series === value,
+      onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.series === value,
     },
     {
       title: '支持状态',
@@ -326,7 +324,7 @@ function ProjectBoard() {
         { text: '❌ 不支持', value: 'not_supported' },
         { text: '🟡 未测试', value: 'untested' },
       ],
-      onFilter: (value: any, record: any) => record.support === value,
+      onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.support === value,
       render: (support: string) => {
         const statusConfig: Record<string, { color: string; text: string; icon: string }> = {
           supported: { color: 'green', text: '支持', icon: '✅' },
@@ -377,7 +375,7 @@ function ProjectBoard() {
       dataIndex: col.key,
       key: col.key,
       width: col.width,
-      render: (value: any) => {
+      render: (value: unknown) => {
         if (col.type === 'toggle') {
           return value ? '✅' : value === false ? '❌' : '-'
         } else if (col.type === 'multiSelect') {
@@ -433,7 +431,7 @@ function ProjectBoard() {
       dataIndex: 'version',
       key: 'version',
       width: 250,
-      sorter: (a: any, b: any) => a.version.localeCompare(b.version),
+      sorter: (a: ReleaseInfo, b: ReleaseInfo) => a.version.localeCompare(b.version),
       render: (version: string, record: ReleaseInfo) => (
         <Space>
           <Text strong>{version}</Text>
@@ -447,13 +445,13 @@ function ProjectBoard() {
       dataIndex: 'published_at',
       key: 'published_at',
       width: 180,
-      sorter: (a: any, b: any) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime(),
+      sorter: (a: ReleaseInfo, b: ReleaseInfo) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime(),
       render: (date: string) => dayjs(date).format('YYYY-MM-DD HH:mm'),
     },
     {
       title: 'Docker 拉取命令',
       key: 'docker_commands',
-      render: (_: any, record: ReleaseInfo) => (
+      render: (_: unknown, record: ReleaseInfo) => (
         <Space direction="vertical" size="small" style={{ width: '100%' }}>
           {Object.entries(record.docker_commands).map(([mirror, cmd]) => (
             <Space key={mirror} style={{ width: '100%' }}>
@@ -1094,7 +1092,7 @@ function ProjectBoard() {
             {
               title: '版本对比',
               key: 'tags',
-              render: (_: any, record: VersionQualityReportMeta) => (
+              render: (_: unknown, record: VersionQualityReportMeta) => (
                 <Text strong style={{ fontSize: 12 }}>
                   {record.base_tag} → {record.head_tag}
                 </Text>
@@ -1111,7 +1109,7 @@ function ProjectBoard() {
               title: '关键指标',
               key: 'metrics',
               width: 220,
-              render: (_: any, record: VersionQualityReportMeta) => (
+              render: (_: unknown, record: VersionQualityReportMeta) => (
                 <Space size={4} wrap>
                   <Tag color="blue">提交 {record.total_commits}</Tag>
                   <Tag color="red">Bug {record.open_bugs}</Tag>
@@ -1131,7 +1129,7 @@ function ProjectBoard() {
               title: '操作',
               key: 'action',
               width: 180,
-              render: (_: any, record: VersionQualityReportMeta) => (
+              render: (_: unknown, record: VersionQualityReportMeta) => (
                 <Space size="small">
                   <Button
                     type="link"

@@ -1,4 +1,5 @@
 import api from './api'
+import type { DailySourceRecommendation } from '../types/dailyPipeline'
 import type { WorkflowInputDefinition } from '../types/workflowInputs'
 
 export type ImageBuildWorkflowInput = WorkflowInputDefinition
@@ -85,7 +86,7 @@ export interface ImageBuildTriggerRecordDetail extends ImageBuildTriggerRecord {
     repository: string
     workflow_path: string
     source_ref_mode: ImageBuildSourceRefMode | null
-    source_recommendation: { trigger_history_id: number; pr_number: number | null; problem_pr_number: number | null } | null
+    source_recommendation: Pick<DailySourceRecommendation, 'trigger_history_id' | 'pr_number' | 'problem_pr_number' | 'problem_pr_source'> | null
     inputs: Record<string, ImageBuildWorkflowInput['default']>
   } | null
   github_status_code: number | null

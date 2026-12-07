@@ -4,7 +4,7 @@ import dayjs from 'dayjs'
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import CIBuildTimeRange, { type CIBuildTimeRangeValue } from '../components/CIBuildTimeRange'
-import { type OccupancyRun, type OccupancyView, getOccupancyAnalysis, getOccupancyDetails, getOccupancyOptions, getOccupancyTrend, refreshOccupancySnapshot } from '../services/npuOccupancy'
+import { type OccupancyTrendPoint, type OccupancyRun, type OccupancyView, getOccupancyAnalysis, getOccupancyDetails, getOccupancyOptions, getOccupancyTrend, refreshOccupancySnapshot } from '../services/npuOccupancy'
 
 const { Text } = Typography
 
@@ -59,7 +59,7 @@ function RunJobs({ run }: { run: OccupancyRun }) {
   return <span title={jobs.join(', ')}>{jobs.join(', ') || '-'}</span>
 }
 
-function OccupancyTooltip({ active, payload }: any) {
+function OccupancyTooltip({ active, payload }: { active?: boolean; payload?: { payload: OccupancyTrendPoint }[] }) {
   if (!active || !payload?.length) return null
   const point = payload[0].payload
   return <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 12px' }}>
@@ -250,7 +250,7 @@ export default function NpuOccupancyTrend() {
         <Col xs={24} sm={12} lg={6}><Card size="small"><Statistic title="容量基线" value={capacity ?? '-'} suffix={capacity ? '卡' : ''} /><Text type="secondary">{capacity ? `仅所选已配置资源池 · 峰值占比 ${Math.round((trend?.metrics.peak ?? 0) / capacity * 100)}%` : '合计范围含未配置资源池，不显示容量线'}</Text></Card></Col>
       </Row>
       <Card title="NPU 卡占用存量趋势" extra={<Text type="secondary">点击曲线中的时刻查看占用明细</Text>}>
-        {chartData.length === 0 ? <Empty description="当前范围暂无 NPU 占用记录" /> : <ResponsiveContainer width="100%" height={370}><LineChart data={chartData} onClick={(state: any) => state?.activePayload?.[0]?.payload?.timestamp && setDrillTime(state.activePayload[0].payload.timestamp)}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="label" minTickGap={48} tick={{ fontSize: 12 }} /><YAxis label={{ value: '占用卡数', angle: -90, position: 'insideLeft' }} allowDecimals={false} /><Tooltip content={<OccupancyTooltip />} />{capacity ? <ReferenceLine y={capacity} stroke="#fa8c16" strokeDasharray="6 4" label={{ value: `已配置容量 ${capacity} 卡`, position: 'insideTopRight', fill: '#ad6800', fontSize: 12 }} /> : null}<Line type="monotone" dataKey="occupied_cards" name="合计占用" stroke="#1677ff" strokeWidth={3} dot={false} activeDot={{ r: 5 }} /></LineChart></ResponsiveContainer>}
+        {chartData.length === 0 ? <Empty description="当前范围暂无 NPU 占用记录" /> : <ResponsiveContainer width="100%" height={370}><LineChart data={chartData} onClick={(state) => state?.activePayload?.[0]?.payload?.timestamp && setDrillTime(state.activePayload[0].payload.timestamp)}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="label" minTickGap={48} tick={{ fontSize: 12 }} /><YAxis label={{ value: '占用卡数', angle: -90, position: 'insideLeft' }} allowDecimals={false} /><Tooltip content={<OccupancyTooltip />} />{capacity ? <ReferenceLine y={capacity} stroke="#fa8c16" strokeDasharray="6 4" label={{ value: `已配置容量 ${capacity} 卡`, position: 'insideTopRight', fill: '#ad6800', fontSize: 12 }} /> : null}<Line type="monotone" dataKey="occupied_cards" name="合计占用" stroke="#1677ff" strokeWidth={3} dot={false} activeDot={{ r: 5 }} /></LineChart></ResponsiveContainer>}
       </Card>
       <Card title="占用分析" size="small" className="npu-occupancy-analysis-card">
         <div className="npu-occupancy-analysis-toolbar">

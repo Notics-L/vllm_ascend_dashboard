@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../../utils/requestError'
 import { useState } from 'react'
 import {
   Alert, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message,
@@ -109,8 +110,8 @@ export default function ContactsPanel() {
       await saveContact.mutateAsync({ id: editingContact?.id, data: payload })
       message.success(editingContact ? '联系人已更新' : '联系人已创建')
       setContactOpen(false)
-    } catch (e: any) {
-      message.error(e?.response?.data?.detail || e?.message || '保存失败')
+    } catch (e) {
+      message.error(responseErrorText(e) || errorText(e) || '保存失败')
     }
   }
 
@@ -130,8 +131,8 @@ export default function ContactsPanel() {
       await saveGroup.mutateAsync({ id: editingGroup?.id, data: payload })
       message.success(editingGroup ? '联系人组已更新' : '联系人组已创建')
       setGroupOpen(false)
-    } catch (e: any) {
-      message.error(e?.response?.data?.detail || e?.message || '保存失败')
+    } catch (e) {
+      message.error(responseErrorText(e) || errorText(e) || '保存失败')
     }
   }
 

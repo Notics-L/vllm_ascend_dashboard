@@ -1,3 +1,6 @@
+import type { FormInstance } from 'antd'
+import type { CollapseProps } from 'antd'
+import { errorText, responseErrorText } from '../utils/requestError'
 import { useState, useEffect } from 'react'
 import {
   Card,
@@ -37,10 +40,8 @@ import type { ColumnsType } from 'antd/es/table'
 import { useSystemConfig } from '../hooks/useSystemConfig'
 import {
   getSyncConfigs,
-  deleteSyncConfig,
   createSyncConfig,
   updateSyncConfig,
-  triggerSync,
   getModels,
   deleteModel,
   createModel,
@@ -65,14 +66,13 @@ const { Title, Text } = Typography
 const { TextArea } = Input
 
 interface StartupCommandsEditorProps {
-  form: any
+  form: FormInstance
 }
 
 // 启动命令配置结构：version -> scenario -> hardware -> command
 type StartupCommandConfig = Record<string, Record<string, Record<string, string>>>
 
 // 预定义选项
-const VLLM_VERSIONS = ['default', 'v0.16.0', 'v0.17.0', 'v0.18.0', 'v0.19.0']
 const PD_NODE_TYPES = [
   { value: 'p', label: 'P 节点' },
   { value: 'd', label: 'D 节点' },
@@ -126,7 +126,7 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
     if (currentValues) {
       setCommands(currentValues)
     }
-  }, [])
+  }, [form])
 
   // 打开添加配置弹窗
   const handleAdd = () => {
@@ -237,8 +237,8 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
         setIsYamlModalVisible(false)
         message.success('配置导入成功')
       }
-    } catch (error: any) {
-      message.error('解析失败：' + error.message)
+    } catch (error) {
+      message.error('解析失败：' + errorText(error))
     }
   }
 
@@ -255,7 +255,7 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
 
   // 渲染配置项
   const renderConfigItems = () => {
-    const items: any[] = []
+    const items: NonNullable<CollapseProps['items']> = []
     const processedPdScenarios = new Set<string>()
     
     Object.entries(commands).forEach(([version, scenarios]) => {
@@ -302,7 +302,7 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
           const pdNodesData = pdNodes[pdKey]
           
           if (pdNodesData) {
-            const pdChildren: any[] = []
+            const pdChildren: NonNullable<CollapseProps['items']> = []
             Object.entries(pdNodesData).forEach(([nt, hConfigs]) => {
               Object.entries(hConfigs).forEach(([hardware, command]) => {
                 const key = `${version}:pd-disaggregation:${nt}:${hardware}`
@@ -862,7 +862,7 @@ function parseYamlOrJsonContent(content: string): StartupCommandConfig {
 
   try {
     // 尝试使用 js-yaml 库（如果可用）
-    const yaml = (window as any).jsyaml
+    const yaml = (window as Window & { jsyaml?: { load(source: string): Record<string, unknown> } }).jsyaml
     if (yaml) {
       const parsed = yaml.load(content)
       if (typeof parsed === 'object' && parsed !== null) {
@@ -879,7 +879,7 @@ function parseYamlOrJsonContent(content: string): StartupCommandConfig {
   let currentScenario = ''
   let currentNodeType = ''
   let currentHardware = ''
-  let currentConfig: Record<string, any> = {}
+  let currentConfig: Record<string, unknown> = {}
 
   for (const line of lines) {
     const trimmed = line.trim()
@@ -937,11 +937,9 @@ function parseYamlOrJsonContent(content: string): StartupCommandConfig {
       if (!result[currentVersion]) result[currentVersion] = {}
       if (currentScenario === 'pd-disaggregation' && currentNodeType) {
         // PD 分离：version -> scenario -> node_type -> hardware
-        const scenarioObj = result[currentVersion][currentScenario] || {}
-        result[currentVersion][currentScenario] = scenarioObj
-        const nodeTypeObj = (scenarioObj as any)[currentNodeType] || {}
-        ;(scenarioObj as any)[currentNodeType] = nodeTypeObj
-        nodeTypeObj[currentHardware] = configToCommand(currentConfig)
+        const scenarioKey = `${currentScenario}-${currentNodeType}`
+        const commands = result[currentVersion][scenarioKey] ??= {}
+        commands[currentHardware] = configToCommand(currentConfig)
       } else {
         // 标准：version -> scenario -> hardware
         if (!result[currentVersion][currentScenario]) result[currentVersion][currentScenario] = {}
@@ -950,7 +948,7 @@ function parseYamlOrJsonContent(content: string): StartupCommandConfig {
     }
   }
 
-  function parseConfigLine(trimmed: string, config: Record<string, any>) {
+  function parseConfigLine(trimmed: string, config: Record<string, unknown>) {
     const [key, ...valueParts] = trimmed.split(':')
     let value = valueParts.join(':').trim()
     value = value.replace(/^["']|["']$/g, '')
@@ -974,7 +972,7 @@ function parseYamlOrJsonContent(content: string): StartupCommandConfig {
  * 解析配置对象（从 JSON 或 YAML 解析后的对象）
  * 支持四维结构：version -> scenario -> node_type -> hardware -> config
  */
-function parseConfigObject(parsed: any): StartupCommandConfig {
+function parseConfigObject(parsed: Record<string, unknown>): StartupCommandConfig {
   const result: StartupCommandConfig = {}
   
   for (const [version, scenarios] of Object.entries(parsed)) {
@@ -994,7 +992,7 @@ function parseConfigObject(parsed: any): StartupCommandConfig {
                 result[version][scenarioKey] = {}
                 for (const [hardware, config] of Object.entries(hardwareConfigs)) {
                   if (typeof config === 'object' && config !== null) {
-                    result[version][scenarioKey][hardware] = configToCommand(config as Record<string, any>)
+                    result[version][scenarioKey][hardware] = configToCommand(config as Record<string, unknown>)
                   } else if (typeof config === 'string') {
                     result[version][scenarioKey][hardware] = config
                   }
@@ -1006,7 +1004,7 @@ function parseConfigObject(parsed: any): StartupCommandConfig {
             result[version][scenario] = {}
             for (const [hardware, config] of Object.entries(nodeTypesOrHardware)) {
               if (typeof config === 'object' && config !== null) {
-                result[version][scenario][hardware] = configToCommand(config as Record<string, any>)
+                result[version][scenario][hardware] = configToCommand(config as Record<string, unknown>)
               } else if (typeof config === 'string') {
                 result[version][scenario][hardware] = config
               }
@@ -1023,7 +1021,7 @@ function parseConfigObject(parsed: any): StartupCommandConfig {
 /**
  * 将配置字典转换为命令字符串
  */
-function configToCommand(config: Record<string, any>): string {
+function configToCommand(config: Record<string, unknown>): string {
   const parts: string[] = ['vllm serve']
 
   // 参数映射
@@ -1077,7 +1075,7 @@ function ModelBoardConfig() {
   // 同步配置状态
   const [isGlobalSyncConfigModalOpen, setIsGlobalSyncConfigModalOpen] = useState(false)
   const [globalSyncConfigForm] = Form.useForm()
-  const [globalSyncConfig, setGlobalSyncConfig] = useState<{
+  const [, setGlobalSyncConfig] = useState<{
     sync_interval_minutes: number
     days_back: number
   } | null>(null)
@@ -1099,14 +1097,14 @@ function ModelBoardConfig() {
   const [selectedModelId, setSelectedModelId] = useState<number | null>(null)
   const [isUploadModalVisible, setIsUploadModalVisible] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [syncing, setSyncing] = useState(false)
+  const [, setSyncing] = useState(false)
   const [reportContent, setReportContent] = useState('')
   const [deletingReportId, setDeletingReportId] = useState<number | null>(null)
 
   // ============ 模型同步配置 ============
 
   // 获取同步配置列表
-  const { data: configs = [], isLoading: configsLoading } = useQuery({
+  useQuery({
     queryKey: ['model-sync-configs'],
     queryFn: () => getSyncConfigs(),
   })
@@ -1150,22 +1148,11 @@ function ModelBoardConfig() {
       setIsGlobalSyncConfigModalOpen(false)
       queryClient.invalidateQueries({ queryKey: ['system-config'] })
     },
-    onError: (error: any) => {
+    onError: (error) => {
       message.error(error.message || '更新失败')
     },
   })
 
-  // 删除同步配置
-  const deleteSyncMutation = useMutation({
-    mutationFn: deleteSyncConfig,
-    onSuccess: () => {
-      message.success('配置已删除')
-      queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
-    },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '删除失败')
-    },
-  })
 
   // 创建/更新同步配置
   const createSyncMutation = useMutation({
@@ -1176,8 +1163,8 @@ function ModelBoardConfig() {
       syncForm.resetFields()
       queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '创建失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '创建失败')
     },
   })
 
@@ -1191,25 +1178,14 @@ function ModelBoardConfig() {
       setEditingSyncConfig(null)
       queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '更新失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '更新失败')
     },
   })
 
-  // 触发同步配置同步
-  const syncConfigMutation = useMutation({
-    mutationFn: triggerSync,
-    onSuccess: (data, _configId) => {
-      message.success(data.message || '同步已触发')
-      queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
-    },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '同步失败')
-    },
-  })
 
   // 处理同步配置创建/更新
-  const handleSyncFinish = (values: any) => {
+  const handleSyncFinish = (values: Omit<ModelSyncConfigCreate, 'file_patterns'> & {file_patterns?: string}) => {
     const data: ModelSyncConfigCreate = {
       workflow_name: values.workflow_name,
       workflow_file: values.workflow_file,
@@ -1227,35 +1203,11 @@ function ModelBoardConfig() {
   }
 
   // 打开同步配置弹窗
-  const openSyncModal = (config?: ModelSyncConfig) => {
-    if (config) {
-      setEditingSyncConfig(config)
-      syncForm.setFieldsValue({
-        workflow_name: config.workflow_name,
-        workflow_file: config.workflow_file,
-        artifacts_pattern: config.artifacts_pattern,
-        file_patterns: config.file_patterns?.join('\n'),
-        enabled: config.enabled,
-        branch: config.branch || 'main',
-      })
-    } else {
-      setEditingSyncConfig(null)
-      syncForm.resetFields()
-    }
-    setIsSyncModalVisible(true)
-  }
 
   // 打开同步配置编辑弹窗
-  const handleOpenGlobalSyncConfig = () => {
-    globalSyncConfigForm.setFieldsValue({
-      model_sync_interval_minutes: globalSyncConfig?.sync_interval_minutes || 60,
-      model_sync_days_back: globalSyncConfig?.days_back || 3,
-    })
-    setIsGlobalSyncConfigModalOpen(true)
-  }
 
   // 更新同步配置
-  const handleUpdateGlobalSyncConfig = (values: any) => {
+  const handleUpdateGlobalSyncConfig = (values: { model_sync_interval_minutes: number; model_sync_days_back: number }) => {
     updateGlobalSyncConfigMutation.mutate({
       model_sync_interval_minutes: values.model_sync_interval_minutes,
       model_sync_days_back: values.model_sync_days_back,
@@ -1283,8 +1235,8 @@ function ModelBoardConfig() {
       message.success('模型已删除')
       queryClient.invalidateQueries({ queryKey: ['admin-models'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '删除失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '删除失败')
     },
   })
 
@@ -1297,8 +1249,8 @@ function ModelBoardConfig() {
       modelForm.resetFields()
       queryClient.invalidateQueries({ queryKey: ['admin-models'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '创建失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '创建失败')
     },
   })
 
@@ -1312,13 +1264,13 @@ function ModelBoardConfig() {
       setEditingModel(null)
       queryClient.invalidateQueries({ queryKey: ['admin-models'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '更新失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '更新失败')
     },
   })
 
   // 处理模型创建/更新
-  const handleModelFinish = (values: any) => {
+  const handleModelFinish = (values: Partial<ModelConfig> & {model_name: string}) => {
     const data = { ...values }
     // 将 series 数组转换为字符串（取第一个值）
     if (Array.isArray(data.series) && data.series.length > 0) {
@@ -1416,8 +1368,8 @@ function ModelBoardConfig() {
         refetchReports()
       }
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '上传失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '上传失败')
     },
     onSettled: () => {
       setUploading(false)
@@ -1436,8 +1388,8 @@ function ModelBoardConfig() {
         refetchReports()
       }
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '同步失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '同步失败')
     },
     onSettled: () => {
       setSyncing(false)
@@ -1460,9 +1412,9 @@ function ModelBoardConfig() {
         refetchReports()
       }
     },
-    onError: (error: any) => {
+    onError: (error) => {
       console.error('删除失败:', error)
-      message.error(error.response?.data?.detail || '删除失败')
+      message.error(responseErrorText(error) || '删除失败')
       setDeletingReportId(null)
     },
   })
@@ -1506,109 +1458,6 @@ function ModelBoardConfig() {
 
   // ============ 同步配置表格列 ============
 
-  const syncColumns: ColumnsType<ModelSyncConfig> = [
-    {
-      title: 'Workflow 名称',
-      dataIndex: 'workflow_name',
-      key: 'workflow_name',
-      width: 200,
-      render: (text: string) => <Text strong>{text}</Text>,
-    },
-    {
-      title: 'Workflow 文件',
-      dataIndex: 'workflow_file',
-      key: 'workflow_file',
-      width: 250,
-      render: (text: string) => <Text code>{text}</Text>,
-    },
-    {
-      title: 'Artifacts 规则',
-      dataIndex: 'artifacts_pattern',
-      key: 'artifacts_pattern',
-      width: 150,
-      render: (pattern?: string) => pattern || '-',
-    },
-    {
-      title: '文件模式',
-      key: 'file_patterns',
-      width: 150,
-      render: (record: ModelSyncConfig) => {
-        if (!record.file_patterns || record.file_patterns.length === 0) return '-'
-        return (
-          <Space direction="vertical" size={0}>
-            {record.file_patterns.slice(0, 3).map((p, i) => (
-              <Text key={i} code style={{ fontSize: 12 }}>
-                {p}
-              </Text>
-            ))}
-            {record.file_patterns.length > 3 && (
-              <Text type="secondary">+{record.file_patterns.length - 3} more</Text>
-            )}
-          </Space>
-        )
-      },
-    },
-    {
-      title: '上次同步',
-      dataIndex: 'last_sync_at',
-      key: 'last_sync_at',
-      width: 180,
-      render: (date?: string) =>
-        date ? dayjs(date).format('YYYY-MM-DD HH:mm') : '未同步',
-    },
-    {
-      title: '状态',
-      key: 'enabled',
-      width: 80,
-      render: (_: any, record: ModelSyncConfig) => (
-        <Tag color={record.enabled ? 'green' : 'default'}>
-          {record.enabled ? '启用' : '禁用'}
-        </Tag>
-      ),
-    },
-    {
-      title: '操作',
-      key: 'action',
-      width: 200,
-      fixed: 'right',
-      render: (_: any, record: ModelSyncConfig) => (
-        <Space>
-          <Button
-            type="link"
-            size="small"
-            icon={<SyncOutlined />}
-            onClick={() => syncConfigMutation.mutate(record.id)}
-            loading={syncConfigMutation.isPending && syncConfigMutation.variables === record.id}
-          >
-            同步
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => openSyncModal(record)}
-          >
-            编辑
-          </Button>
-          <Popconfirm
-            title="确定要删除此配置吗？"
-            onConfirm={() => deleteSyncMutation.mutate(record.id)}
-            okText="确定"
-            cancelText="取消"
-          >
-            <Button
-              type="link"
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-            >
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ]
 
   // ============ 模型管理表格列 ============
 
@@ -1651,7 +1500,7 @@ function ModelBoardConfig() {
       key: 'action',
       width: 180,
       fixed: 'right',
-      render: (_: any, record: ModelConfig) => (
+      render: (_: unknown, record: ModelConfig) => (
         <Space>
           <Button
             type="link"
@@ -1849,7 +1698,7 @@ function ModelBoardConfig() {
                           dataIndex: 'created_at',
                           key: 'created_at',
                           width: 180,
-                          sorter: (a: any, b: any) =>
+                          sorter: (a: ModelReport, b: ModelReport) =>
                             new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
                           render: (date: string) => dayjs(date).add(8, 'hour').format('YYYY-MM-DD HH:mm:ss'),
                         },
@@ -1857,7 +1706,7 @@ function ModelBoardConfig() {
                           title: '状态',
                           key: 'status',
                           width: 100,
-                          render: (_: any, record: ModelReport) => (
+                          render: (_: unknown, record: ModelReport) => (
                             <Tag color={record.pass_fail === 'pass' ? 'green' : 'red'}>
                               {record.pass_fail === 'pass' ? '通过' : '未通过'}
                             </Tag>
@@ -1875,7 +1724,7 @@ function ModelBoardConfig() {
                           dataIndex: 'report_json',
                           key: 'vllm_ascend_version',
                           width: 140,
-                          render: (reportJson?: Record<string, any>) =>
+                          render: (reportJson?: Record<string, unknown>) =>
                             reportJson?.['vllm_ascend_version'] || '-',
                         },
                         {
@@ -1916,7 +1765,7 @@ function ModelBoardConfig() {
                           key: 'action',
                           width: 150,
                           fixed: 'right',
-                          render: (_: any, record: ModelReport) => (
+                          render: (_: unknown, record: ModelReport) => (
                             <Space>
                               <Button
                                 type="link"
@@ -2665,7 +2514,7 @@ function ModelBoardConfig() {
               <Card size="small" title="启动命令配置">
                 <StartupCommandDisplay
                   modelId={viewingModel.id}
-                  commands={viewingModel.startup_commands as any}
+                  commands={viewingModel.startup_commands || {}}
                   editable={false}
                 />
               </Card>

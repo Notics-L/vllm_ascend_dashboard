@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState, useMemo, useEffect } from 'react'
 import {
   Card,
@@ -35,13 +36,13 @@ import {
 } from '../hooks/useCI'
 import { renderConclusionTag } from '../utils/ciRenderers'
 import { formatTimezone } from '../utils/timezone'
+import { WorkflowDateFilter } from '../components/WorkflowDateFilter'
 import {
-  WorkflowDateFilter,
   getDateRangeForMode,
   getInitialCustomDateRange,
   getInitialDateFilterMode,
   type DateFilterMode,
-} from '../components/WorkflowDateFilter'
+} from '../components/workflowDateRanges'
 import {
   exportDailyFailures,
   type DailyFailureBatchUpdateRequest,
@@ -54,7 +55,7 @@ const { Search } = Input
 const { Text, Title } = Typography
 const { TextArea } = Input
 
-function FailureChartTooltip({ active, payload }: any) {
+function FailureChartTooltip({ active, payload }: { active?: boolean; payload?: { name?: string; value?: number; payload?: { name?: string } }[] }) {
   if (!active || !payload?.length) return null
   const item = payload[0]
   const name = item?.payload?.name || item?.name || '-'
@@ -186,7 +187,7 @@ const jobColumns = [
     title: '处理状态',
     key: 'processing_status',
     width: 90,
-    render: (_: any, record: DailyFailureJob) => {
+    render: (_: unknown, record: DailyFailureJob) => {
       const config = STATUS_CONFIG[record.processing_status] || STATUS_CONFIG['未处理']
       return (
         <Tooltip title={`${record.updated_by || '-'} · ${record.status_updated_at ? formatTimezone(record.status_updated_at, 'MM-DD HH:mm') : '-'}`}>
@@ -214,12 +215,12 @@ const jobColumns = [
     title: '操作',
     key: 'actions',
     width: 100,
-    render: (_: any, record: DailyFailureJob) => (
+    render: (_: unknown, record: DailyFailureJob) => (
       <Space size={4}>
         <Button type="link" size="small" icon={<EditOutlined />}
           onClick={(e) => {
             e.stopPropagation()
-            ;(window as any).__openEditDailyFailure?.(record)
+            ;(window as Window & { __openEditDailyFailure?: (job: DailyFailureJob) => void }).__openEditDailyFailure?.(record)
           }}>
           更新
         </Button>
@@ -233,7 +234,7 @@ const jobColumns = [
   },
 ]
 
-const failureTimingColumns: any[] = [
+const failureTimingColumns: import('antd').TableColumnsType<DailyFailureJob> = [
   {
     title: '处理时间',
     dataIndex: 'processing_time',
@@ -397,13 +398,13 @@ function DailyFailureTracking() {
       message.success(`已更新 ${result.count} 条记录`)
       setBatchEditing(false)
       setSelectedRowKeys([])
-    } catch (error: any) {
-      message.error(error?.response?.data?.detail || '批量更新失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '批量更新失败')
     }
   }
 
   // Expose edit handler to column renderers
-  ;(window as any).__openEditDailyFailure = (job: DailyFailureJob) => {
+  ;(window as Window & { __openEditDailyFailure?: (job: DailyFailureJob) => void }).__openEditDailyFailure = (job: DailyFailureJob) => {
     setEditingJob(job)
     setEditStatus(job.processing_status)
     setEditOwner(job.owner || '')
@@ -430,8 +431,8 @@ function DailyFailureTracking() {
       })
       message.success('失败记录已更新')
       setEditingJob(null)
-    } catch (error: any) {
-      message.error(error?.response?.data?.detail || '更新失败')
+    } catch (error) {
+      message.error(responseErrorText(error) || '更新失败')
     }
   }
 
@@ -627,7 +628,7 @@ function DailyFailureTracking() {
                   <LineChart
                     data={chartData.trend}
                     margin={{ top: 20, right: 20, left: 0, bottom: 0 }}
-                    onClick={(event: any) => {
+                    onClick={(event) => {
                       const point = event?.activePayload?.[0]?.payload
                       if (point?.isoDate && point.dataStatus !== 'no-data') openChartDetail(`${point.isoDate} · 失败详情`, undefined, undefined, point.isoDate)
                     }}
@@ -647,7 +648,7 @@ function DailyFailureTracking() {
             <Col xs={24} lg={10}>
               <Card size="small" title="处理状态分布">
                 <ResponsiveContainer width="100%" height={300}>
-                  <PieChart><Pie data={chartData.status} dataKey="value" nameKey="name" innerRadius={65} outerRadius={100} paddingAngle={0} stroke="none" labelLine={false} onClick={(entry: any) => {
+                  <PieChart><Pie data={chartData.status} dataKey="value" nameKey="name" innerRadius={65} outerRadius={100} paddingAngle={0} stroke="none" labelLine={false} onClick={(entry) => {
                     const status = entry?.name || entry?.payload?.name
                     if (status) openChartDetail(`${status} · 失败详情`, 'processing_status', status)
                   }}>
@@ -664,7 +665,7 @@ function DailyFailureTracking() {
                     <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} />
                     <YAxis dataKey="name" type="category" width={88} tickLine={false} axisLine={false} />
                     <ChartTooltip content={<FailureChartTooltip />} cursor={false} />
-                    <Bar dataKey="value" name="失败数量" fill="#3788e8" radius={[0, 3, 3, 0]} barSize={12} activeBar={{ opacity: 0.72 }} cursor="pointer" onClick={(entry: any) => {
+                    <Bar dataKey="value" name="失败数量" fill="#3788e8" radius={[0, 3, 3, 0]} barSize={12} activeBar={{ opacity: 0.72 }} cursor="pointer" onClick={(entry) => {
                       const value = entry?.payload?.name || entry?.name
                       if (value) openChartDetail(`${value} · 失败详情`, breakdownField, value)
                     }} />
@@ -675,9 +676,9 @@ function DailyFailureTracking() {
             <Col xs={24} lg={12}>
               <Card size="small" title="问题分类分布">
                 <ResponsiveContainer width="100%" height={230}>
-                  <BarChart data={chartData.categories} barCategoryGap="42%" margin={{ left: 8, right: 18, top: 8, bottom: 8 }} onClick={(event: any) => openCategoryDetail(event?.activeLabel || event?.activePayload?.[0]?.payload?.name)}>
+                  <BarChart data={chartData.categories} barCategoryGap="42%" margin={{ left: 8, right: 18, top: 8, bottom: 8 }} onClick={(event) => openCategoryDetail(event?.activeLabel || event?.activePayload?.[0]?.payload?.name)}>
                     <CartesianGrid vertical={false} stroke="#eef2f7" /><XAxis dataKey="name" tickLine={false} axisLine={false} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} /><ChartTooltip content={<FailureChartTooltip />} cursor={false} />
-                    <Bar dataKey="value" name="失败数量" fill="#f59e0b" radius={[3, 3, 0, 0]} barSize={16} cursor="pointer" activeBar={{ opacity: 0.72 }} onClick={(entry: any) => openCategoryDetail(entry?.payload?.name || entry?.name)} />
+                    <Bar dataKey="value" name="失败数量" fill="#f59e0b" radius={[3, 3, 0, 0]} barSize={16} cursor="pointer" activeBar={{ opacity: 0.72 }} onClick={(entry) => openCategoryDetail(entry?.payload?.name || entry?.name)} />
                   </BarChart>
                 </ResponsiveContainer>
               </Card>
@@ -739,7 +740,8 @@ function DailyFailureTracking() {
             { title: '失败用例', dataIndex: 'display_name', render: (value: string | null, record: DailyFailureJob) => value || record.job_name },
             { title: '结果', dataIndex: 'conclusion', render: renderConclusionTag },
             { title: '负责人', dataIndex: 'owner', render: (value: string | null) => value || '-' },
-          ].concat(failureTimingColumns)}
+            ...failureTimingColumns,
+          ]}
           scroll={{ x: 760 }}
           size="small"
         />

@@ -178,7 +178,7 @@ function IssueDiagnosis() {
     {
       title: '问题标识',
       key: 'target',
-      render: (_: any, record: DiagnosisHistoryItem) => (
+      render: (_: unknown, record: DiagnosisHistoryItem) => (
         <span>{record.target_label || record.target_id}</span>
       ),
     },
@@ -217,7 +217,7 @@ function IssueDiagnosis() {
       title: '点赞',
       key: 'like',
       width: 100,
-      render: (_: any, record: DiagnosisHistoryItem) => (
+      render: (_: unknown, record: DiagnosisHistoryItem) => (
         <Space>
           <Button
             type="text"
@@ -233,7 +233,7 @@ function IssueDiagnosis() {
       title: '操作',
       key: 'action',
       width: 120,
-      render: (_: any, record: DiagnosisHistoryItem) => (
+      render: (_: unknown, record: DiagnosisHistoryItem) => (
         <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => handleViewReport(record)}>
           查看报告
         </Button>

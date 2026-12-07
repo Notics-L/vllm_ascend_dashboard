@@ -6,6 +6,7 @@ from fastapi import Path as ApiPath
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
+from api.v1.daily_analysis import router as analysis_router
 from daily_pipeline.case_rerun import rerun_daily_case
 from daily_pipeline.cases import CatalogSourceError, DailyCaseService
 from daily_pipeline.collection import DailyCollectionService
@@ -51,6 +52,7 @@ from infrastructure.persistence.daily_pipeline_schedules import read_schedule
 from tooling.parsers.workflow_dispatch import WorkflowInputValue
 
 router = APIRouter(prefix="/daily-pipeline", tags=["Daily 流水线"])
+router.include_router(analysis_router)
 
 
 @router.get("/overview")

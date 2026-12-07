@@ -9,7 +9,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.mysql import DATETIME, JSON
+from sqlalchemy.dialects.mysql import DATETIME, JSON, MEDIUMTEXT
 
 from . import Base
 
@@ -59,6 +59,26 @@ class DailyPipelineFailure(Base):
     discovered_at = Column(DATETIME(fsp=6), nullable=False)
     ended_at = Column(DATETIME(fsp=6))
     resume_state = Column(JSON)
+
+
+class DailyAnalysisTurn(Base):
+    """One advisory analysis or conversation turn. Workflow state is owned by the executor."""
+    __tablename__ = "daily_pipeline_analysis_turns"
+    __table_args__ = (Index("ix_daily_analysis_queue", "status", "lease_until", "id"),)
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    failure_id = Column(BigInteger, ForeignKey("daily_pipeline_failures.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False)
+    question = Column(Text)
+    operator = Column(String(255))
+    model = Column(String(255))
+    answer = Column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    analysis = Column(JSON)
+    events = Column(JSON)
+    error = Column(Text)
+    created_at = Column(DATETIME(fsp=6), nullable=False)
+    lease_until = Column(DATETIME(fsp=6))
+    claim = Column(String(32))
 
 
 class DailyPipelineProcessNode(Base):

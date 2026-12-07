@@ -3,9 +3,10 @@ set -e
 
 echo "Starting vLLM Ascend Dashboard backend..."
 
-# Fix permissions on mounted volumes before dropping privileges.
+# Preserve the modes of files in these shared volumes. Other roles may be
+# running a Harness session (its credentials must remain owner-only).
 chown -R appuser:appuser /app/data /app/logs
-chmod -R 755 /app/data /app/logs
+chmod 755 /app/data /app/logs
 # A single-file bind mount must remain writable by the application user.
 [ -f /app/litellm_config.yaml ] && chmod 666 /app/litellm_config.yaml
 

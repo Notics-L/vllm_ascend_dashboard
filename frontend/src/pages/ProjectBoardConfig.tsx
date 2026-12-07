@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../utils/requestError'
 import { useState, useEffect } from 'react'
 import {
   Card,
@@ -30,22 +31,12 @@ import {
   ClockCircleOutlined,
   PlusOutlined
 } from '@ant-design/icons'
-import {
-  getDashboardConfig,
-  updateModelSupportMatrix,
-  updateLocalCache,
-  rebuildLocalCache,
-  fixLocalCache,
-  getForceMergeRecords,
-  type ModelSupportEntry,
-  type ProjectDashboardConfig,
-} from '../services/projectDashboard'
-import { getGitCacheStatus, syncGitCache, type GitCacheStatus } from '../services/systemConfig'
+import { getDashboardConfig, updateModelSupportMatrix, getForceMergeRecords, type ModelSupportEntry, type ProjectDashboardConfig } from '../services/projectDashboard'
+import { getGitCacheStatus, type GitCacheStatus } from '../services/systemConfig'
 import dayjs from 'dayjs'
 import type { ColumnsType } from 'antd/es/table'
 
 const { Text, Title } = Typography
-const { TextArea } = Input
 
 interface ModelSupportEntryWithKey extends ModelSupportEntry {
   key: string
@@ -79,21 +70,6 @@ const DEFAULT_FEATURE_COLUMNS: FeatureColumn[] = [
 ]
 
 // 预定义的特性选项
-const PREDEFINED_FEATURES: Record<string, { title: string; type: 'toggle' | 'multiSelect' | 'input'; options?: string[] }> = {
-  chunked_prefill: { title: 'Chunked Prefill', type: 'toggle' },
-  automatic_prefix_cache: { title: 'APC', type: 'toggle' },
-  lora: { title: 'LoRA', type: 'toggle' },
-  speculative_decoding: { title: 'Spec Dec', type: 'toggle' },
-  async_scheduling: { title: 'Async Sched', type: 'toggle' },
-  tensor_parallel: { title: 'TP', type: 'toggle' },
-  pipeline_parallel: { title: 'PP', type: 'toggle' },
-  expert_parallel: { title: 'EP', type: 'toggle' },
-  data_parallel: { title: 'DP', type: 'toggle' },
-  prefilled_decode_disaggregation: { title: 'PD 分离', type: 'toggle' },
-  piecewise_aclgraph: { title: 'Piecewise Graph', type: 'toggle' },
-  fullgraph_aclgraph: { title: 'Full Graph', type: 'toggle' },
-  mlp_weight_prefetch: { title: 'MLP Prefetch', type: 'toggle' },
-}
 
 // 支持状态选项
 const SUPPORT_OPTIONS = [
@@ -113,12 +89,10 @@ interface ForceMergeRecord {
 }
 
 function ProjectBoardConfig() {
-  const [modelForm] = Form.useForm()
 
   const [configs, setConfigs] = useState<ProjectDashboardConfig[]>([])
-  const [configsLoading, setConfigsLoading] = useState(false)
+  const [, setConfigsLoading] = useState(false)
 
-  const [isCacheUpdating, setIsCacheUpdating] = useState(false)
 
   const [modelEntries, setModelEntries] = useState<ModelSupportEntryWithKey[]>([])
   const [featureColumns, setFeatureColumns] = useState<FeatureColumn[]>(DEFAULT_FEATURE_COLUMNS)
@@ -137,11 +111,11 @@ function ProjectBoardConfig() {
   const [activeTabKey, setActiveTabKey] = useState('model')
   const [cacheDirForm] = Form.useForm()
   const [isCacheDirModalOpen, setIsCacheDirModalOpen] = useState(false)
-  const [githubCacheDir, setGithubCacheDir] = useState<string>('')
-  const [projectDashboardCacheInterval, setProjectDashboardCacheInterval] = useState<number>(60)
-  const [modelMatrixLoaded, setModelMatrixLoaded] = useState(false)
-  const [gitCacheStatus, setGitCacheStatus] = useState<GitCacheStatus | null>(null)
-  const [gitCacheStatusLoading, setGitCacheStatusLoading] = useState(false)
+  const [, setGithubCacheDir] = useState<string>('')
+  const [, setProjectDashboardCacheInterval] = useState<number>(60)
+  const [, setModelMatrixLoaded] = useState(false)
+  const [, setGitCacheStatus] = useState<GitCacheStatus | null>(null)
+  const [, setGitCacheStatusLoading] = useState(false)
 
   // 加载配置
   useEffect(() => {
@@ -156,8 +130,8 @@ function ProjectBoardConfig() {
     try {
       const data = await getDashboardConfig()
       setConfigs(data.configs)
-    } catch (error: any) {
-      message.error('加载配置失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('加载配置失败：' + (responseErrorText(error) || errorText(error)))
     } finally {
       setConfigsLoading(false)
     }
@@ -168,8 +142,8 @@ function ProjectBoardConfig() {
     try {
       const data = await getForceMergeRecords()
       setForceMergeRecords(data.records)
-    } catch (error: any) {
-      message.error('加载合入记录失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('加载合入记录失败：' + (responseErrorText(error) || errorText(error)))
     } finally {
       setForceMergeRecordsLoading(false)
     }
@@ -181,7 +155,7 @@ function ProjectBoardConfig() {
       const data = await getSystemConfig()
       setGithubCacheDir(data.sync_config.github_cache_dir || '')
       setProjectDashboardCacheInterval(data.sync_config.project_dashboard_cache_interval_minutes || 1440)
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to load GitHub cache dir:', error)
     }
   }
@@ -192,7 +166,7 @@ function ProjectBoardConfig() {
     try {
       const data = await getGitCacheStatus()
       setGitCacheStatus(data)
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to load git cache status:', error)
     } finally {
       setGitCacheStatusLoading(false)
@@ -200,7 +174,10 @@ function ProjectBoardConfig() {
   }
 
   // 加载模型矩阵
-  const loadModelMatrix = async () => {
+
+  // 当切换到模型 tab 或配置更新时加载模型矩阵
+  useEffect(() => {
+    if (activeTabKey !== 'model' || !configs.length) return
     const matrixConfig = configs.find(c => c.config_key === 'model_support_matrix')
     if (matrixConfig && matrixConfig.config_value) {
       // 从数据库配置加载特性列
@@ -210,7 +187,7 @@ function ProjectBoardConfig() {
       }
       // 从数据库配置加载模型数据
       if (matrixConfig.config_value.entries) {
-        const entries = matrixConfig.config_value.entries.map((e: any, idx: number) => ({
+        const entries = matrixConfig.config_value.entries.map((e, idx: number) => ({
           ...e,
           key: `${idx}-${e.model_name}`,
         }))
@@ -224,13 +201,6 @@ function ProjectBoardConfig() {
       setOriginalModelEntries([])
       setModelMatrixLoaded(true)
     }
-  }
-
-  // 当切换到模型 tab 或配置更新时加载模型矩阵
-  useEffect(() => {
-    if (activeTabKey === 'model' && configs.length > 0) {
-      loadModelMatrix()
-    }
   }, [activeTabKey, configs])
 
   // 检测数据变化
@@ -243,96 +213,14 @@ function ProjectBoardConfig() {
   }, [modelEntries, featureColumns, originalModelEntries, originalFeatureColumns])
 
   // 更新缓存
-  const handleUpdateCache = async () => {
-    setIsCacheUpdating(true)
-    try {
-      await updateLocalCache()
-      message.success('本地缓存已更新')
-      // 刷新 Git 缓存状态
-      await loadGitCacheStatus()
-    } catch (error: any) {
-      message.error('更新缓存失败：' + (error.response?.data?.detail || error.message))
-    } finally {
-      setIsCacheUpdating(false)
-    }
-  }
 
   // 重建缓存
-  const handleRebuildCache = async () => {
-    Modal.confirm({
-      title: '确认重建缓存？',
-      content: '这将删除现有的 git 仓库缓存并重新克隆完整历史和 tags。首次克隆可能需要 5-10 分钟，请耐心等待。确定要继续吗？',
-      okText: '确认',
-      cancelText: '取消',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        setIsCacheUpdating(true)
-        try {
-          await rebuildLocalCache()
-          message.success('本地缓存已重建，正在获取 git 历史和 tags，这可能需要几分钟...')
-          // 刷新 Git 缓存状态
-          await loadGitCacheStatus()
-        } catch (error: any) {
-          message.error('重建缓存失败：' + (error.response?.data?.detail || error.message))
-        } finally {
-          setIsCacheUpdating(false)
-        }
-      },
-    })
-  }
 
   // 修复缓存
-  const handleFixCache = async () => {
-    Modal.confirm({
-      title: '确认修复缓存？',
-      content: '这将清理 git 锁文件、重置本地修改并获取最新状态。比重建缓存更快，推荐首先尝试此操作。',
-      okText: '确认',
-      cancelText: '取消',
-      onOk: async () => {
-        setIsCacheUpdating(true)
-        try {
-          await fixLocalCache()
-          message.success('本地缓存已修复')
-          // 刷新 Git 缓存状态
-          await loadGitCacheStatus()
-        } catch (error: any) {
-          message.error('修复缓存失败：' + (error.response?.data?.detail || error.message))
-        } finally {
-          setIsCacheUpdating(false)
-        }
-      },
-    })
-  }
 
   // 打开缓存配置编辑
-  const handleOpenCacheDir = () => {
-    cacheDirForm.setFieldsValue({
-      github_cache_dir: githubCacheDir,
-      project_dashboard_cache_interval_minutes: projectDashboardCacheInterval,
-    })
-    setIsCacheDirModalOpen(true)
-  }
 
   // 同步 Git 缓存（支持多仓库）
-  const handleSyncGitCache = async (repoType: 'ascend' | 'vllm' | 'all') => {
-    setIsCacheUpdating(true)
-    try {
-      const result = await syncGitCache(repoType)
-      if (result.success) {
-        const messages = result.results.map(r => `${r.repo}: ${r.message}`).join('; ')
-        message.success(`同步成功: ${messages}`)
-      } else {
-        const failed = result.results.filter(r => !r.success).map(r => `${r.repo}: ${r.message}`).join('; ')
-        message.error(`部分同步失败: ${failed}`)
-      }
-      // 刷新 Git 缓存状态
-      await loadGitCacheStatus()
-    } catch (error: any) {
-      message.error('同步失败：' + (error.response?.data?.detail || error.message))
-    } finally {
-      setIsCacheUpdating(false)
-    }
-  }
 
   // 更新缓存目录
   const handleUpdateCacheDir = async (values: Record<string, string | null | undefined>) => {
@@ -344,8 +232,8 @@ function ProjectBoardConfig() {
       message.success('缓存目录已更新')
       setIsCacheDirModalOpen(false)
       loadGitHubCacheDir()
-    } catch (error: any) {
-      message.error('更新失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('更新失败：' + (responseErrorText(error) || errorText(error)))
     }
   }
 
@@ -359,8 +247,8 @@ function ProjectBoardConfig() {
       }
       await updateSyncConfig(updateData)
       message.success('缓存更新间隔已更新')
-    } catch (error: any) {
-      message.error('更新失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('更新失败：' + (responseErrorText(error) || errorText(error)))
     }
   }
 
@@ -380,8 +268,8 @@ function ProjectBoardConfig() {
       setModelMatrixLoaded(false)
       // 重新加载配置
       await loadConfigs()
-    } catch (error: any) {
-      message.error('保存失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('保存失败：' + (responseErrorText(error) || errorText(error)))
     }
   }
 
@@ -416,10 +304,6 @@ function ProjectBoardConfig() {
   }
 
   // 编辑模型条目（用于打开详情弹窗，如果需要）
-  const handleEditModelEntry = (entry: ModelSupportEntryWithKey) => {
-    // 内联编辑模式下，这个函数可以保留用于未来扩展
-    message.info(`编辑模型：${entry.model_name}`)
-  }
 
   // 删除模型条目
   const handleDeleteModelEntry = (key: string) => {
@@ -466,7 +350,7 @@ function ProjectBoardConfig() {
         setFeatureColumns(featureColumns.filter(f => f.key !== key))
         // 同时从所有条目中删除该字段
         setModelEntries(modelEntries.map(entry => {
-          const newEntry: any = { ...entry }
+          const newEntry = { ...entry }
           delete newEntry[key]
           return newEntry
         }))
@@ -476,7 +360,7 @@ function ProjectBoardConfig() {
   }
 
   // 保存特性列
-  const handleSaveFeature = (values: any) => {
+  const handleSaveFeature = (values: Omit<FeatureColumn, 'options'> & { options?: string }) => {
     // 处理选项字段：将逗号分隔的字符串转换为数组
     let options: string[] | undefined
     if (values.options && typeof values.options === 'string') {
@@ -496,7 +380,7 @@ function ProjectBoardConfig() {
       if (editingFeature.key !== values.key) {
         // key 改变了，需要迁移数据
         setModelEntries(modelEntries.map(entry => {
-          const newEntry: any = { ...entry }
+          const newEntry = { ...entry }
           newEntry[values.key] = newEntry[editingFeature.key]
           delete newEntry[editingFeature.key]
           return newEntry
@@ -594,7 +478,6 @@ function ProjectBoardConfig() {
       key: 'support',
       width: 110,
       render: (support: string, record: ModelSupportEntryWithKey) => {
-        const option = SUPPORT_OPTIONS.find(o => o.value === support) || SUPPORT_OPTIONS[0]
         return (
           <Select
             value={support}
@@ -709,8 +592,8 @@ function ProjectBoardConfig() {
       dataIndex: col.key,
       key: col.key,
       width: col.width,
-      render: (_: any, record: ModelSupportEntryWithKey) => {
-        const value = (record as any)[col.key]
+      render: (_: unknown, record: ModelSupportEntryWithKey) => {
+        const value = record[col.key]
         
         if (col.type === 'multiSelect') {
           // 将存储的字符串转换为数组
@@ -737,7 +620,7 @@ function ProjectBoardConfig() {
         } else if (col.type === 'input') {
           return (
             <Input
-              value={value || ''}
+              value={typeof value === 'boolean' ? String(value) : value || ''}
               onChange={(e) => handleUpdateEntryField(record.key, col.key, e.target.value)}
               placeholder={col.placeholder || ''}
               size="small"
@@ -783,7 +666,7 @@ function ProjectBoardConfig() {
       key: 'actions',
       width: 80,
       fixed: 'right',
-      render: (_: any, record: ModelSupportEntryWithKey) => (
+      render: (_: unknown, record: ModelSupportEntryWithKey) => (
         <Popconfirm
           title="确定要删除此模型吗？"
           onConfirm={() => handleDeleteModelEntry(record.key)}
@@ -797,7 +680,7 @@ function ProjectBoardConfig() {
   ]
 
   // 更新条目字段
-  const handleUpdateEntryField = (key: string, field: string, value: any) => {
+  const handleUpdateEntryField = (key: string, field: string, value: ModelSupportEntry[string]) => {
     setModelEntries(modelEntries.map(entry => {
       if (entry.key === key) {
         return { ...entry, [field]: value }
@@ -807,11 +690,6 @@ function ProjectBoardConfig() {
   }
 
   // 渲染特性值（支持/不支持/空）
-  const renderFeatureValue = (value: boolean | null | undefined) => {
-    if (value === true) return <span style={{ color: '#52c41a' }}>✅</span>
-    if (value === false) return <span style={{ color: '#ff4d4f' }}>❌</span>
-    return <span style={{ color: '#d9d9d9' }}>-</span>
-  }
 
   // Tab 内容
 
@@ -1054,7 +932,7 @@ function ProjectBoardConfig() {
             {
               title: '操作',
               key: 'action',
-              render: (_: any, record: FeatureColumn) => (
+              render: (_: unknown, record: FeatureColumn) => (
                 <Space>
                   <Button size="small" onClick={() => handleEditFeature(record)}>编辑</Button>
                   <Button size="small" danger onClick={() => handleDeleteFeature(record.key)}>删除</Button>

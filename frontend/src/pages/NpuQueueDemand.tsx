@@ -191,10 +191,7 @@ export default function NpuQueueDemand() {
       getNodeUtilizationHeatmap(sectionPool === "all" ? undefined : sectionPool),
     enabled: poolMode === "machines",
   });
-  const currentMachineEnd = useMemo(
-    () => dayjs().startOf("minute"),
-    [sectionPool, poolMode],
-  );
+  const [currentMachineEnd, setCurrentMachineEnd] = useState(() => dayjs().startOf("minute"));
   const currentMachineQuery = useQuery({
     queryKey: ["npu-node-utilization-current", sectionPool, currentMachineEnd.toISOString()],
     queryFn: () =>
@@ -233,10 +230,6 @@ export default function NpuQueueDemand() {
   }, [queueQuery.data]);
   const pools = useMemo(() => data?.pools ?? [], [data?.pools]);
   const todayQueueSamples = data?.dailyQueue[data.dailyQueue.length - 1]?.samples ?? 0;
-  const prCostByBranch = useMemo(
-    () => new Map((data?.prCosts ?? []).map((item) => [item.branch, item])),
-    [data?.prCosts],
-  );
   const trend = useMemo(
     () =>
       [...(trendQuery.data?.points ?? [])]
@@ -930,6 +923,7 @@ export default function NpuQueueDemand() {
               value={sectionPool}
               style={{ minWidth: 180 }}
               onChange={(value) => {
+                setCurrentMachineEnd(dayjs().startOf("minute"));
                 setSectionPool(value);
                 setExpandedPoolKeys([]);
               }}
@@ -947,6 +941,7 @@ export default function NpuQueueDemand() {
                 const modes = ["current", "usage", "machines"]
                 const next = value as "current" | "usage" | "machines"
                 setPoolModeDirection(modes.indexOf(next) < modes.indexOf(poolMode) ? "backward" : "forward")
+                setCurrentMachineEnd(dayjs().startOf("minute"));
                 setPoolMode(next)
               }}
               options={[
@@ -1601,7 +1596,7 @@ export default function NpuQueueDemand() {
                     ) : text;
                   }}
                 />
-                <Tooltip content={({ active, payload }: any) => {
+                <Tooltip content={({ active, payload }) => {
                   const record = payload?.[0]?.payload;
                   if (!active || !record) return null;
                   return <div className="npu-demand-tooltip">

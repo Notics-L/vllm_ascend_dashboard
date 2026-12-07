@@ -1,3 +1,4 @@
+import { errorText, responseErrorText } from '../utils/requestError'
 import { useState, useEffect } from 'react'
 import {
   Card,
@@ -61,11 +62,7 @@ import { formatTimezone } from '../utils/timezone'
 import { useSyncProgress } from '../hooks/useCI'
 import { getGitCacheStatus, syncGitCache, type GitCacheStatus } from '../services/systemConfig'
 import { listSkills, getSkillDetail, refreshSkills, type SkillInfo, type SkillDetail } from '../services/skills'
-import {
-  updateLocalCache,
-  rebuildLocalCache,
-  fixLocalCache
-} from '../services/projectDashboard'
+import { rebuildLocalCache, fixLocalCache } from '../services/projectDashboard'
 import { getAgentAnalysisConfig, updateAgentAnalysisConfig } from '../services/systemConfig'
 
 // Failure analysis agent config tab
@@ -339,9 +336,8 @@ function SystemConfig() {
   const [isSyncConfigModalOpen, setIsSyncConfigModalOpen] = useState(false)
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false)
   const [isSyncing, setIsSyncing] = useState(false)
-  const [ciSyncForm] = Form.useForm()
   const [elapsedTime, setElapsedTime] = useState(0)
-  const [systemStatus, setSystemStatus] = useState<any>(null)
+  const [systemStatus, setSystemStatus] = useState<{scheduler?: {running?: boolean; tasks?: {ci_sync?: {next_sync?: string}}}} | null>(null)
   const { data: progress, error: progressError } = useSyncProgress(isSyncing)
   
   // 模型同步配置
@@ -355,7 +351,6 @@ function SystemConfig() {
     days_back: number
   } | null>(null)
 
-  const [forceMergeRecords, setForceMergeRecords] = useState<any[]>([])
 
   const { data: config, isLoading: configLoading } = useSystemConfig()
   const { data: ciSyncConfig, isLoading: ciSyncConfigLoading } = useQuery({
@@ -382,7 +377,7 @@ function SystemConfig() {
   const deleteLLMProviderMutation = useDeleteLLMProvider()
 
   // 系统提示词配置 hooks
-  const { data: systemPromptConfig, isLoading: systemPromptConfigLoading } = useSystemPromptConfig()
+  const { data: systemPromptConfig } = useSystemPromptConfig()
   const { data: commitAnalysisPromptConfig } = useSystemPromptConfig('commit_analysis')
   const { data: ciFailureAnalysisPromptConfig } = useSystemPromptConfig('ci_failure_analysis')
   const updateSystemPromptMutation = useUpdateSystemPromptConfig()
@@ -444,7 +439,7 @@ function SystemConfig() {
     updateCISyncMutation.mutate(updateData)
   }
 
-  const handleTriggerCISync = (values: any) => {
+  const handleTriggerCISync = (values: {days_back?: number; max_runs_per_workflow?: number; force_full_refresh?: boolean}) => {
     Modal.confirm({
       title: '确认同步',
       content: `确定要执行数据同步吗？\n\n采集范围：最近 ${values.days_back || 7} 天\n每个 Workflow 最多：${values.max_runs_per_workflow || 100} 条记录\n模式：${values.force_full_refresh ? '强制全量覆盖' : '增量刷新'}`,
@@ -466,8 +461,8 @@ function SystemConfig() {
       message.success('缓存目录已更新')
       setIsCacheDirModalOpen(false)
       loadGitHubCacheDir()
-    } catch (error: any) {
-      message.error('更新失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('更新失败：' + (responseErrorText(error) || errorText(error)))
     }
   }
 
@@ -480,13 +475,13 @@ function SystemConfig() {
       }
       await updateSyncConfig(updateData)
       message.success('缓存更新间隔已更新')
-    } catch (error: any) {
-      message.error('更新失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('更新失败：' + (responseErrorText(error) || errorText(error)))
     }
   }
 
   // 模型同步 Handler
-  const handleModelSyncFinish = (values: any) => {
+  const handleModelSyncFinish = (values: Omit<ModelSyncConfigCreate, 'file_patterns'> & {file_patterns?: string}) => {
     const data: ModelSyncConfigCreate = {
       workflow_name: values.workflow_name,
       workflow_file: values.workflow_file,
@@ -503,7 +498,7 @@ function SystemConfig() {
     }
   }
 
-  const handleUpdateGlobalModelSyncConfig = (values: any) => {
+  const handleUpdateGlobalModelSyncConfig = (values: {model_sync_interval_minutes: number; model_sync_days_back: number}) => {
     updateGlobalModelSyncMutation.mutate({
       model_sync_interval_minutes: values.model_sync_interval_minutes,
       model_sync_days_back: values.model_sync_days_back,
@@ -529,13 +524,13 @@ function SystemConfig() {
       syncConfigForm.resetFields()
       queryClient.invalidateQueries({ queryKey: ['ci-sync-config'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '更新失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '更新失败')
     },
   })
 
   const triggerCISyncMutation = useMutation({
-    mutationFn: (values: any) => {
+    mutationFn: (values: {days_back?: number; max_runs_per_workflow?: number; force_full_refresh?: boolean}) => {
       setIsSyncing(true)
       return api.post('/ci/sync', null, {
         params: {
@@ -545,8 +540,8 @@ function SystemConfig() {
         },
       })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '同步失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '同步失败')
       setIsSyncing(false)
     },
   })
@@ -581,7 +576,7 @@ function SystemConfig() {
       setIsGlobalModelSyncConfigModalOpen(false)
       queryClient.invalidateQueries({ queryKey: ['system-config'] })
     },
-    onError: (error: any) => {
+    onError: (error) => {
       message.error(error.message || '更新失败')
     },
   })
@@ -592,8 +587,8 @@ function SystemConfig() {
       message.success('配置已删除')
       queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '删除失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '删除失败')
     },
   })
 
@@ -605,8 +600,8 @@ function SystemConfig() {
       modelSyncForm.resetFields()
       queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '创建失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '创建失败')
     },
   })
 
@@ -620,8 +615,8 @@ function SystemConfig() {
       setEditingModelSyncConfig(null)
       queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '更新失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '更新失败')
     },
   })
 
@@ -631,8 +626,8 @@ function SystemConfig() {
       message.success(data.message || '同步已触发')
       queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '同步失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '同步失败')
     },
   })
 
@@ -642,23 +637,11 @@ function SystemConfig() {
       const data = await getSystemConfig()
       setGithubCacheDir(data.sync_config.github_cache_dir || '')
       setProjectDashboardCacheInterval(data.sync_config.project_dashboard_cache_interval_minutes || 1440)
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to load GitHub cache dir:', error)
     }
   }
 
-  const handleUpdateCache = async () => {
-    setIsCacheUpdating(true)
-    try {
-      await updateLocalCache()
-      message.success('本地缓存已更新')
-      await loadGitCacheStatus()
-    } catch (error: any) {
-      message.error('更新缓存失败：' + (error.response?.data?.detail || error.message))
-    } finally {
-      setIsCacheUpdating(false)
-    }
-  }
 
   const handleRebuildCache = async () => {
     Modal.confirm({
@@ -673,8 +656,8 @@ function SystemConfig() {
           await rebuildLocalCache()
           message.success('本地缓存已重建，正在获取 git 历史和 tags，这可能需要几分钟...')
           await loadGitCacheStatus()
-        } catch (error: any) {
-          message.error('重建缓存失败：' + (error.response?.data?.detail || error.message))
+        } catch (error) {
+          message.error('重建缓存失败：' + (responseErrorText(error) || errorText(error)))
         } finally {
           setIsCacheUpdating(false)
         }
@@ -694,8 +677,8 @@ function SystemConfig() {
           await fixLocalCache()
           message.success('本地缓存已修复')
           await loadGitCacheStatus()
-        } catch (error: any) {
-          message.error('修复缓存失败：' + (error.response?.data?.detail || error.message))
+        } catch (error) {
+          message.error('修复缓存失败：' + (responseErrorText(error) || errorText(error)))
         } finally {
           setIsCacheUpdating(false)
         }
@@ -715,8 +698,8 @@ function SystemConfig() {
         message.error(`部分同步失败：${failed}`)
       }
       await loadGitCacheStatus()
-    } catch (error: any) {
-      message.error('同步失败：' + (error.response?.data?.detail || error.message))
+    } catch (error) {
+      message.error('同步失败：' + (responseErrorText(error) || errorText(error)))
     } finally {
       setIsCacheUpdating(false)
     }
@@ -727,7 +710,7 @@ function SystemConfig() {
     try {
       const data = await getGitCacheStatus()
       setGitCacheStatus(data)
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to load git cache status:', error)
     } finally {
       setGitCacheStatusLoading(false)
@@ -802,8 +785,8 @@ function SystemConfig() {
         message.success(data.message)
         setIsAppConfigModalOpen(false)
       },
-      onError: (error: any) => {
-        message.error(error.response?.data?.detail || '更新失败')
+      onError: (error) => {
+        message.error(responseErrorText(error) || '更新失败')
       },
     })
   }
@@ -820,8 +803,8 @@ function SystemConfig() {
         setIsGitHubConfigModalOpen(false)
         queryClient.invalidateQueries({ queryKey: ['system-config'] })
       },
-      onError: (error: any) => {
-        message.error(error.response?.data?.detail || '更新失败')
+      onError: (error) => {
+        message.error(responseErrorText(error) || '更新失败')
       },
     })
   }
@@ -834,8 +817,8 @@ function SystemConfig() {
         setIsGitHubConfigModalOpen(false)
         queryClient.invalidateQueries({ queryKey: ['system-config'] })
       },
-      onError: (error: any) => {
-        message.error(error.response?.data?.detail || '清除失败')
+      onError: (error) => {
+        message.error(responseErrorText(error) || '清除失败')
       },
     })
   }
@@ -1243,11 +1226,11 @@ function SystemConfig() {
           <Tag>{dailySummaryConfig?.timezone || 'Asia/Shanghai'}</Tag>
         </Descriptions.Item>
         <Descriptions.Item label="已配置 LLM 数量">
-          <Tag color="cyan">{llmProviders?.filter((p: any) => p.api_key_configured).length || 0} / {llmProviders?.length || 0}</Tag>
+          <Tag color="cyan">{llmProviders?.filter((p) => p.api_key_configured).length || 0} / {llmProviders?.length || 0}</Tag>
         </Descriptions.Item>
         <Descriptions.Item label="已配置项目" span={2}>
           <Space wrap>
-            {dailySummaryConfig?.projects?.map((p: any) => (
+            {dailySummaryConfig?.projects?.map((p) => (
               <Tag key={p.id} color={p.enabled ? 'green' : 'default'}>
                 {p.name} {p.enabled ? '已启用' : '已禁用'}
               </Tag>
@@ -1336,7 +1319,7 @@ function SystemConfig() {
               {
                 title: '操作',
                 key: 'action',
-                render: (_, record: any) => (
+                render: (_, record) => (
                   isSuperAdmin && (
                     <Space size="small">
                       <Button
@@ -1999,7 +1982,7 @@ function SystemConfig() {
         title: '状态',
         key: 'enabled',
         width: 80,
-        render: (_: any, record: ModelSyncConfig) => (
+        render: (_: unknown, record: ModelSyncConfig) => (
           <Tag color={record.enabled ? 'green' : 'default'}>
             {record.enabled ? '启用' : '禁用'}
           </Tag>
@@ -2010,7 +1993,7 @@ function SystemConfig() {
         key: 'action',
         width: 200,
         fixed: 'right',
-        render: (_: any, record: ModelSyncConfig) => (
+        render: (_: unknown, record: ModelSyncConfig) => (
           <Space>
             <Button
               type="link"
@@ -2332,8 +2315,8 @@ function SystemConfig() {
                 message.success('配置已更新')
                 setIsDailySummaryConfigModalOpen(false)
               },
-              onError: (error: any) => {
-                message.error(error.response?.data?.detail || '更新失败')
+              onError: (error) => {
+                message.error(responseErrorText(error) || '更新失败')
               },
             })
           }}
@@ -2410,28 +2393,26 @@ function SystemConfig() {
             onFinish={(values) => {
               if (isCreatingLLMProvider) {
                 createLLMProviderMutation.mutate(values, {
-                  onSuccess: (data: any) => {
+                  onSuccess: (data) => {
                     message.success(data?.message || '创建成功')
                     setIsLLMProviderModalOpen(false)
                     setIsCreatingLLMProvider(false)
                     setSelectedLLMProvider(null)
                     llmProviderForm.resetFields()
                   },
-                  onError: (error: any) => {
-                    message.error(error.response?.data?.detail || '创建失败')
+                  onError: (error) => {
+                    message.error(responseErrorText(error) || '创建失败')
                   },
                 })
                 return
               }
 
-              const config: any = {
+              const config = {
                 is_active: values.is_active,
                 default_model: values.default_model,
                 display_name: values.display_name,
                 api_base_url: values.api_base_url,
-              }
-              if (values.api_key && values.api_key.trim() !== '') {
-                config.api_key = values.api_key
+                ...(values.api_key?.trim() ? { api_key: values.api_key } : {}),
               }
               updateLLMProviderMutation.mutate({
                 provider: selectedLLMProvider!,
@@ -2442,8 +2423,8 @@ function SystemConfig() {
                   setIsLLMProviderModalOpen(false)
                   setSelectedLLMProvider(null)
                 },
-                onError: (error: any) => {
-                  message.error(error.response?.data?.detail || '更新失败')
+                onError: (error) => {
+                  message.error(responseErrorText(error) || '更新失败')
                 },
               })
             }}
@@ -2487,7 +2468,7 @@ function SystemConfig() {
               extra={
                 <Space direction="vertical" size={0}>
                   <span>留空表示不修改，输入新的 API Key 将覆盖原有配置。</span>
-                  {llmProviders?.find((p: any) => p.provider === selectedLLMProvider)?.api_key_configured && (
+                  {llmProviders?.find((p) => p.provider === selectedLLMProvider)?.api_key_configured && (
                     <span style={{ color: '#52c41a', fontWeight: 500 }}>
                       已配置
                     </span>
@@ -2567,8 +2548,8 @@ function SystemConfig() {
                 message.success('系统提示词已更新')
                 setIsSystemPromptModalOpen(false)
               },
-              onError: (error: any) => {
-                message.error(error.response?.data?.detail || '更新失败')
+              onError: (error) => {
+                message.error(responseErrorText(error) || '更新失败')
               },
             })
           }}
@@ -2646,8 +2627,8 @@ function SystemConfig() {
                 message.success('Commit 分析系统提示词已更新')
                 setIsCommitAnalysisPromptModalOpen(false)
               },
-              onError: (error: any) => {
-                message.error(error.response?.data?.detail || '更新失败')
+              onError: (error) => {
+                message.error(responseErrorText(error) || '更新失败')
               },
             })
           }}
@@ -2724,8 +2705,8 @@ function SystemConfig() {
                 message.success('CI 失败分析系统提示词已更新')
                 setIsCIFailureAnalysisPromptModalOpen(false)
               },
-              onError: (error: any) => {
-                message.error(error.response?.data?.detail || '更新失败')
+              onError: (error) => {
+                message.error(responseErrorText(error) || '更新失败')
               },
             })
           }}

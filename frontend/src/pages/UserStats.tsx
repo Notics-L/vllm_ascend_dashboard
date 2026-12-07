@@ -54,7 +54,7 @@ function UserStats() {
                 <div style={{ marginTop: 16 }}>
                   <Title level={5}>活跃用户排行</Title>
                   <Table dataSource={loginStats.top_users_by_login_count} rowKey="user_id" size="small" pagination={false}
-                    columns={[{ title: '用户名', dataIndex: 'username' }, { title: '活跃次数', dataIndex: 'login_count', sorter: (a: any, b: any) => a.login_count - b.login_count }]} />
+                    columns={[{ title: '用户名', dataIndex: 'username' }, { title: '活跃次数', dataIndex: 'login_count', sorter: (a, b) => a.login_count - b.login_count }]} />
                 </div>
               </>
             ) : null}
@@ -69,12 +69,12 @@ function UserStats() {
                   <Col span={12}>
                     <Title level={5}>功能使用排行</Title>
                     <Table dataSource={usageStats.feature_ranking} rowKey="feature_name" size="small" pagination={false}
-                      columns={[{ title: '功能', dataIndex: 'feature_name', render: (n: string) => <Tag color="purple">{n}</Tag> }, { title: '次数', dataIndex: 'count', sorter: (a: any, b: any) => a.count - b.count }]} />
+                      columns={[{ title: '功能', dataIndex: 'feature_name', render: (n: string) => <Tag color="purple">{n}</Tag> }, { title: '次数', dataIndex: 'count', sorter: (a, b) => a.count - b.count }]} />
                   </Col>
                   <Col span={12}>
                     <Title level={5}>用户活跃排行</Title>
                     <Table dataSource={usageStats.user_activity_ranking} rowKey="user_id" size="small" pagination={false}
-                      columns={[{ title: '用户名', dataIndex: 'username' }, { title: '操作次数', dataIndex: 'count', sorter: (a: any, b: any) => a.count - b.count }]} />
+                      columns={[{ title: '用户名', dataIndex: 'username' }, { title: '操作次数', dataIndex: 'count', sorter: (a, b) => a.count - b.count }]} />
                   </Col>
                 </Row>
                 <div style={{ marginTop: 16 }}>

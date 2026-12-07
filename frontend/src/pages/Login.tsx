@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import { Button, Card, Form, Input, message } from 'antd'
 import {
@@ -43,8 +44,8 @@ function Login() {
 
       message.success('欢迎回来')
       navigate('/')
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '登录失败，请检查用户名和密码')
+    } catch (error) {
+      message.error(responseErrorText(error) || '登录失败，请检查用户名和密码')
     } finally {
       setLoading(false)
     }

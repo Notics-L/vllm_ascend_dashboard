@@ -47,7 +47,10 @@ def localization_response(**candidate_changes):
                 "url": PR,
                 "basis": "diff_match",
                 "detail": "Changed the call signature.",
-                "evidence": [{"kind": "pr", "url": f"{PR}/files", "detail": "Updated function."}],
+                "evidence": [
+                    {"kind": "pr", "url": f"{PR}/files", "detail": "Added a required argument."},
+                    {"kind": "log", "url": JOB, "detail": "TypeError: missing required argument."},
+                ],
                 **candidate_changes,
             }
         ],
@@ -140,12 +143,12 @@ def test_classify_accepts_requested_attempt(make_agent):
 
 
 def test_locate_is_callable_with_serialized_classification(make_agent):
-    agent, run = make_agent(localization_response(basis="timing_only"))
+    agent, run = make_agent(localization_response())
     classification = Classification.model_validate_json(json.dumps(classification_response()))
 
     result = agent.locate(AnalysisRequest(failure_url=JOB, success_url=SUCCESS), classification)
 
-    assert result.candidate_prs[0].basis == "timing_only"
+    assert result.candidate_prs[0].basis == "diff_match"
     assert run.call_count == 1
 
 
@@ -168,13 +171,18 @@ def test_locate_rejects_wrong_category_and_job_before_invoking_agent(make_agent)
         "invalid JSON",
         localization_response(url=f"{RUN}/job/456"),
         localization_response(evidence=[]),
+        localization_response(basis="timing_only"),
+        localization_response(
+            evidence=[{"kind": "pr", "url": f"{PR}/files", "detail": "Added test."}]
+        ),
         localization_response(
             evidence=[
+                {"kind": "log", "url": JOB, "detail": "TypeError"},
                 {
                     "kind": "pr",
                     "url": "https://github.com/org/repo/pull/99/files",
                     "detail": "Another PR",
-                }
+                },
             ]
         ),
     ],

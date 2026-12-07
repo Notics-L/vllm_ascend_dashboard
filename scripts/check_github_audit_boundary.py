@@ -44,6 +44,13 @@ PUBLIC_GIT_CLIENTS = {
 }
 STANDALONE_DAILY = "daily_pipeline.failure_analysis"
 STANDALONE_DAILY_PATH = "backend/daily_pipeline/failure_analysis/"
+# Only these dashboard entry points may call the database-backed analysis service.
+# The standalone CLI and its direct GitHub tools stay isolated.
+DAILY_DASHBOARD_IMPORTS = {
+    "backend/api/v1/daily_analysis.py": f"{STANDALONE_DAILY}.dashboard",
+    "backend/infrastructure/persistence/daily_pipeline_tracking.py": f"{STANDALONE_DAILY}.dashboard",
+    "backend/daily_pipeline/scheduler.py": f"{STANDALONE_DAILY}.worker",
+}
 SOURCE_ROOTS = ("backend", "operations", "frontend/src", "deploy", "scripts")
 SOURCE_SUFFIXES = {".py", ".sh", ".ps1", ".js", ".jsx", ".ts", ".tsx", ".yml", ".yaml"}
 CONFIG_SUFFIXES = {".env", ".example", ".json", ".md", ".toml"}
@@ -113,6 +120,11 @@ def check_python(path: str, source: str) -> list[tuple[int, str]]:
             if isinstance(node, ast.ImportFrom) and node.module:
                 imports.extend(f"{node.module}.{item.name}" for item in node.names)
                 imports.append(node.module)
+            dashboard_entry = (
+                isinstance(node, ast.ImportFrom) and node.level == 0
+                and node.module == DAILY_DASHBOARD_IMPORTS.get(path)
+                and node.module is not None
+            )
             for name in imports:
                 if name.split(".")[0] in {"github", "github3", "ghapi"}:
                     problems.add((node.lineno, "Use the audited GitHub clients instead of a third-party GitHub SDK"))
@@ -120,7 +132,9 @@ def check_python(path: str, source: str) -> list[tuple[int, str]]:
                     isinstance(node, ast.ImportFrom) and node.level == 1
                     and path.startswith("backend/daily_pipeline/") and name == "failure_analysis"
                 )
-                if (STANDALONE_DAILY in name or relative_daily) and not path.startswith(STANDALONE_DAILY_PATH):
+                if (STANDALONE_DAILY in name or relative_daily) and not (
+                    path.startswith(STANDALONE_DAILY_PATH) or dashboard_entry
+                ):
                     problems.add((node.lineno, "Keep the standalone Daily analysis CLI out of dashboard services"))
         if isinstance(node, ast.Attribute):
             if node.attr in forbidden_env_keys and path not in ENV_STORAGE:

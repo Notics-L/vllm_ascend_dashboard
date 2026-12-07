@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { errorText, responseErrorText } from '../../utils/requestError'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Alert, Button, Card, Form, Input, Modal, Select, Switch, Tag, Typography, message,
 } from 'antd'
@@ -41,7 +42,7 @@ export default function SmsPanel() {
   const [testPhones, setTestPhones] = useState('')
   const [testResult, setTestResult] = useState<string | null>(null)
 
-  const applyProviderToForm = (p: SmsProvider) => {
+  const applyProviderToForm = useCallback((p: SmsProvider) => {
     form.setFieldsValue({
       name: p.name,
       provider: p.provider,
@@ -52,7 +53,7 @@ export default function SmsPanel() {
       region_id: p.region_id,
       access_key_secret: '',
     })
-  }
+  }, [form])
 
   useEffect(() => {
     if (!data) return
@@ -69,7 +70,7 @@ export default function SmsPanel() {
       test_phones_text: (data.test_phones || []).join(', '),
     })
     applyProviderToForm(current)
-  }, [data, form])
+  }, [data, form, applyProviderToForm])
 
   const persistCurrentProvider = (): SmsProvider[] => {
     const values = form.getFieldsValue()
@@ -144,8 +145,8 @@ export default function SmsPanel() {
       await updateConfig.mutateAsync(payload)
       message.success('短信配置已保存')
       await refetch()
-    } catch (e: any) {
-      message.error(e?.response?.data?.detail || e?.message || '保存失败')
+    } catch (e) {
+      message.error(responseErrorText(e) || errorText(e) || '保存失败')
     }
   }
 
@@ -159,8 +160,8 @@ export default function SmsPanel() {
     try {
       const result = await testSms.mutateAsync({ phones, text: 'vLLM Ascend 通知服务短信测试' })
       setTestResult(result.success ? '测试短信发送成功' : `测试失败：${result.error || '未知错误'}`)
-    } catch (e: any) {
-      setTestResult(`测试失败：${e?.response?.data?.detail || e?.message || '未知错误'}`)
+    } catch (e) {
+      setTestResult(`测试失败：${responseErrorText(e) || errorText(e) || '未知错误'}`)
     }
   }
 

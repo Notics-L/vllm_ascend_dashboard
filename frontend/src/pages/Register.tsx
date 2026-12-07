@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import { Form, Input, Button, Card, message } from 'antd'
 import { ArrowLeftOutlined, ArrowRightOutlined, LockOutlined, MailOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons'
@@ -16,8 +17,8 @@ function Register() {
       await register(values)
       message.success('注册成功，请登录')
       navigate('/login')
-    } catch (error: any) {
-      message.error(error.response?.data?.detail || '注册失败，请重试')
+    } catch (error) {
+      message.error(responseErrorText(error) || '注册失败，请重试')
     } finally {
       setLoading(false)
     }

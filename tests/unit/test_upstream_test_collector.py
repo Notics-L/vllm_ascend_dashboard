@@ -10,6 +10,7 @@ from infrastructure.core.config import settings
 from upstream_test.collector import (
     DEFAULT_CI_WORKFLOW_FILE,
     UpstreamTestCollector,
+    _cached_commit,
     _failure_reasons,
     _pick_latest_version,
     _pick_latest_weekly,
@@ -19,6 +20,18 @@ from upstream_test.collector import (
     parse_case_csv,
     parse_issue_csv,
 )
+
+VLLM_TREE = {
+    "sha": "tree-sha-1",
+    "tree": [
+        {"type": "blob", "path": "tests/test_a.py"},
+        {"type": "blob", "path": "tests/v1/test_b.py"},
+        {"type": "blob", "path": "tests/v1/utils.py"},
+        {"type": "tree", "path": "tests/models"},
+        {"type": "blob", "path": "vllm/test_c.py"},
+    ],
+    "truncated": False,
+}
 
 CASE_CSV = """\ufefftest_path,status,关键片段,分析,原因分类,版本,是否已删除
 tests/a.py,passed,,,,,
@@ -216,18 +229,216 @@ async def test_collection_authenticates_and_audits_github_api_only(
             if fail_runs:
                 raise httpx.ReadTimeout(f"raw transport error with {token}", request=request)
             return httpx.Response(200, json={"workflow_runs": []})
-        assert "/git/trees/" in path
-        return httpx.Response(200, json={"tree": []})
+        if path.endswith("/commits/v0.33.0"):
+            return httpx.Response(200, json={"sha": "commit-33"})
+        assert "/git/trees/commit-33" in path
+        return httpx.Response(200, json=VLLM_TREE)
 
     result = await UpstreamTestCollector(transport=httpx.MockTransport(respond)).collect()
 
     assert result["upstream_tests"]["available"]
+    assert result["upstream_tests"]["commit_sha"] == "commit-33"
+    assert result["upstream_tests"]["count"] == 2
     assert result["ci_summary"]["available"] is not fail_runs
-    assert len(operations) == 3
+    # workflows / runs / commits / trees（总用例数在 CI 信息之后统计）
+    assert len(operations) == 4
     assert {record["source"] for record in operations} == {"upstream_test"}
     assert {record["credential_source"] for record in operations} == {"global"}
     assert [record["result"] for record in operations] == [
-        "success", "failed" if fail_runs else "success", "success",
+        "success", "failed" if fail_runs else "success", "success", "success",
     ]
     assert token not in repr(result)
     assert token not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# 总用例数：ref 解析失败必须显式失败，且同一版本复用缓存里的 commit sha
+# ---------------------------------------------------------------------------
+
+def test_cached_commit_only_matches_the_same_version() -> None:
+    assert _cached_commit("v0.34.0", {"version": "v0.34.0", "commit_sha": "abc"}) == "abc"
+    # 版本一变就不命中，新版本要重新解析
+    assert _cached_commit("v0.35.0", {"version": "v0.34.0", "commit_sha": "abc"}) is None
+    assert _cached_commit("v0.34.0", {"version": "v0.34.0"}) is None
+    assert _cached_commit(None, {"version": "v0.34.0", "commit_sha": "abc"}) is None
+    assert _cached_commit("v0.34.0", None) is None
+
+
+def _tree_response() -> httpx.Response:
+    return httpx.Response(200, json=VLLM_TREE)
+
+
+@pytest.mark.asyncio
+async def test_count_upstream_tests_resolves_commit_then_reads_that_tree() -> None:
+    paths: list[str] = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        if request.url.path.endswith("/commits/v0.34.0"):
+            return httpx.Response(200, json={"sha": "commit-34"})
+        return _tree_response()
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="https://api.github.com"
+    ) as client:
+        result = await UpstreamTestCollector().count_upstream_tests(client, version="v0.34.0")
+
+    assert result["available"] is True
+    assert result["count"] == 2
+    assert result["commit_sha"] == "commit-34"
+    assert result["tree_sha"] == VLLM_TREE["sha"]
+    assert result["ref"] == "v0.34.0"
+    assert "cache_hit" not in result
+    assert any(path.endswith("/commits/v0.34.0") for path in paths)
+
+
+@pytest.mark.asyncio
+async def test_count_upstream_tests_uses_cached_commit_without_resolving() -> None:
+    def respond(request):
+        assert "/commits/" not in request.url.path, "命中缓存后不应再解析 tag"
+        assert request.url.path.endswith("/git/trees/commit-34")
+        return _tree_response()
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="https://api.github.com"
+    ) as client:
+        result = await UpstreamTestCollector().count_upstream_tests(
+            client, version="v0.34.0", cached_commit_sha="commit-34"
+        )
+
+    assert result["available"] is True
+    assert result["cache_hit"] is True
+    assert result["commit_sha"] == "commit-34"
+    assert result["count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_count_upstream_tests_fails_instead_of_falling_back_to_main() -> None:
+    paths: list[str] = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        if "/commits/" in request.url.path:
+            return httpx.Response(404, json={"message": "Not Found"})
+        return _tree_response()
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="https://api.github.com"
+    ) as client:
+        result = await UpstreamTestCollector().count_upstream_tests(client, version="v0.34.0")
+
+    assert result["available"] is False
+    assert "无法解析 v0.34.0" in result["reason"]
+    assert result["count"] is None
+    # 关键：不能悄悄改去数 main
+    assert not any(path.endswith("/git/trees/main") for path in paths)
+
+
+@pytest.mark.asyncio
+async def test_count_upstream_tests_requires_a_version() -> None:
+    def respond(request):  # pragma: no cover - 不应被调用
+        raise AssertionError("版本缺失时不应发起任何请求")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="https://api.github.com"
+    ) as client:
+        result = await UpstreamTestCollector().count_upstream_tests(client, version=None)
+
+    assert result["available"] is False
+    assert result["reason"] == "未找到上游版本文件，无法确定统计 ref"
+
+
+@pytest.mark.asyncio
+async def test_count_upstream_tests_marks_failure_when_tree_unavailable() -> None:
+    def respond(request):
+        if "/commits/" in request.url.path:
+            return httpx.Response(200, json={"sha": "commit-34"})
+        return httpx.Response(500, json={"message": "boom"})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="https://api.github.com"
+    ) as client:
+        result = await UpstreamTestCollector().count_upstream_tests(client, version="v0.34.0")
+
+    assert result["available"] is False
+    assert "tests 目录树" in result["reason"]
+    # 解析出来的 sha 仍要保留，便于排查到底是哪棵树读不到
+    assert result["commit_sha"] == "commit-34"
+
+
+def _upstream_transport(calls: list[str], *, resolve_ok: bool = True):
+    """collect() 的完整 mock：CSV 走 raw，其余走 API。"""
+
+    def respond(request):
+        path = request.url.path
+        calls.append(path)
+        if request.url.host == "raw.githubusercontent.com":
+            return httpx.Response(200, text=ISSUE_CSV)
+        if path.endswith("/contents/weekly"):
+            return httpx.Response(
+                200, json=[{"type": "file", "name": "upstream_cases_20261123082035.csv"}]
+            )
+        if path.endswith("/contents/local"):
+            return httpx.Response(200, json=[{"type": "file", "name": "v0.34.0.csv"}])
+        if "/commits/" in path:
+            if not resolve_ok:
+                return httpx.Response(404, json={"message": "Not Found"})
+            return httpx.Response(200, json={"sha": "commit-34"})
+        if path.endswith("/workflows"):
+            return httpx.Response(
+                200, json={"workflows": [{"id": 5, "path": DEFAULT_CI_WORKFLOW_FILE}]}
+            )
+        if path.endswith("/runs"):
+            return httpx.Response(200, json={"workflow_runs": []})
+        if "/git/trees/" in path:
+            return _tree_response()
+        raise AssertionError(f"unexpected path: {path}")
+
+    return respond
+
+
+@pytest.mark.asyncio
+async def test_collection_reuses_cached_commit_for_same_version(github_audit_records) -> None:
+    calls: list[str] = []
+    collector = UpstreamTestCollector(transport=httpx.MockTransport(_upstream_transport(calls)))
+
+    result = await collector.collect(
+        cached_ref={"version": "v0.34.0", "commit_sha": "cached-commit"}
+    )
+
+    assert result["upstream_tests"]["available"] is True
+    assert result["upstream_tests"]["cache_hit"] is True
+    assert result["upstream_tests"]["commit_sha"] == "cached-commit"
+    assert not any("/commits/" in path for path in calls), "命中缓存不应再解析 tag"
+    assert any(path.endswith("/git/trees/cached-commit") for path in calls)
+
+
+@pytest.mark.asyncio
+async def test_collection_resolves_again_when_version_changes(github_audit_records) -> None:
+    calls: list[str] = []
+    collector = UpstreamTestCollector(transport=httpx.MockTransport(_upstream_transport(calls)))
+
+    result = await collector.collect(
+        cached_ref={"version": "v0.33.0", "commit_sha": "stale-commit"}
+    )
+
+    assert result["upstream_tests"]["available"] is True
+    assert "cache_hit" not in result["upstream_tests"]
+    assert result["upstream_tests"]["commit_sha"] == "commit-34"
+    assert any(path.endswith("/commits/v0.34.0") for path in calls)
+    assert not any(path.endswith("/git/trees/stale-commit") for path in calls)
+
+
+@pytest.mark.asyncio
+async def test_collection_marks_total_unavailable_without_fallback(github_audit_records) -> None:
+    calls: list[str] = []
+    collector = UpstreamTestCollector(
+        transport=httpx.MockTransport(_upstream_transport(calls, resolve_ok=False))
+    )
+
+    result = await collector.collect()
+
+    assert result["upstream_tests"]["available"] is False
+    assert "无法解析 v0.34.0" in result["upstream_tests"]["reason"]
+    assert any("上游总用例数" in warning for warning in result["warnings"])
+    assert not any(path.endswith("/git/trees/main") for path in calls)

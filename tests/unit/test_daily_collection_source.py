@@ -10,6 +10,7 @@ from daily_pipeline.collection_source import (
     main_job_nodes,
     matches_case,
 )
+from infrastructure.clients.daily_pipeline_collection import DailyCollectionClient
 
 
 def job(identity, name, result="success", steps=()):
@@ -104,6 +105,41 @@ async def test_child_workflow_is_sibling_of_dispatch_with_only_test_leaves():
     assert snapshot["run"]["issue_number"] == 7
     assert snapshot["run"]["result"] == "failure"
     assert set(snapshot) == {"run", "nodes", "complete"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing_dispatch_log", [False, True])
+async def test_partial_main_rerun_preserves_unrelated_jobs_and_nightly_child(missing_dispatch_log):
+    class PartialRerunClient(FakeClient):
+        latest_jobs = DailyCollectionClient.latest_jobs
+
+        async def jobs(self, identity, attempt):
+            if identity == 100 and attempt == 2:
+                return [job(102, self.root_jobs[1]["name"])]
+            return await super().jobs(identity, attempt)
+
+        async def workflow_runs(self, workflow, branch, since):
+            assert since == "2026-11-16T08:01:00Z"
+            return [self.child]
+
+        async def concurrency_groups(self, identity):
+            assert identity == 200
+            return [{"group_name": "a3-560t-daily-100-1"}]
+
+    client = PartialRerunClient(missing_child=missing_dispatch_log)
+    client.root.update(run_attempt=2, run_started_at="2026-11-17T08:00:00Z")
+    client.root_jobs[0]["started_at"] = "2026-11-16T08:01:00Z"
+    client.root_jobs.append(job(4, "run-all-tests (abcdef123) / a3-8 card-(part 1-1)", "failure"))
+
+    snapshot = await DailyCollectionSource("test/repo", "unused")._collect(client, HISTORY, [])
+    nodes = {node["ref"]: node for node in snapshot["nodes"]}
+
+    assert snapshot["complete"]
+    assert "job:2" not in nodes
+    assert nodes["job:102"]["case_type"] == "UT" and nodes["job:102"]["result"] == "success"
+    assert nodes["job:4"]["case_type"] == "E2E" and nodes["job:4"]["result"] == "failure"
+    assert nodes["workflow:200"]["node_type"] == "workflow_run"
+    assert nodes["job:22"]["result"] == "failure"
 
 
 @pytest.mark.asyncio

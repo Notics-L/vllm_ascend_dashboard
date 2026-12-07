@@ -1,3 +1,4 @@
+import { errorText } from '../utils/requestError'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { message } from 'antd'
 import {
@@ -189,9 +190,9 @@ export function useIssueDiagnosis() {
         },
         controller.signal,
       )
-    } catch (requestError: any) {
+    } catch (requestError) {
       if (!controller.signal.aborted) {
-        setError(requestError.message || '诊断请求失败')
+        setError(errorText(requestError) || '诊断请求失败')
         setConversation(removeEmptyAssistantTail)
       }
     } finally {
@@ -241,9 +242,9 @@ export function useIssueDiagnosis() {
         },
         controller.signal,
       )
-    } catch (requestError: any) {
+    } catch (requestError) {
       if (!controller.signal.aborted) {
-        setError(requestError.message || '追问请求失败')
+        setError(errorText(requestError) || '追问请求失败')
         setConversation(removeEmptyAssistantTail)
       }
     } finally {

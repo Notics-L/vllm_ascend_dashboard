@@ -1,3 +1,4 @@
+import { responseErrorText } from '../utils/requestError'
 import { useState, useMemo, useEffect } from 'react'
 import {
   Card,
@@ -150,10 +151,9 @@ interface JobConfigItem {
 function CIBoardConfig() {
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState('workflows')
-  const { data: currentUser } = useCurrentUser()
+  useCurrentUser()
 
   // 判断是否是超级管理员
-  const isSuperAdmin = currentUser?.role === 'super_admin'
 
   // Workflow 管理状态
   const [isWorkflowModalVisible, setIsWorkflowModalVisible] = useState(false)
@@ -175,7 +175,7 @@ function CIBoardConfig() {
   const [isSyncing, setIsSyncing] = useState(false)
   const [syncForm] = Form.useForm()
   const [elapsedTime, setElapsedTime] = useState(0)
-  const [systemStatus, setSystemStatus] = useState<any>(null)
+  const [, setSystemStatus] = useState<{scheduler?: {running?: boolean; tasks?: {ci_sync?: {next_sync?: string}}}} | null>(null)
 
   // 获取同步进度（每 2 秒轮询）
   const { data: progress, error: progressError } = useSyncProgress(isSyncing)
@@ -210,7 +210,7 @@ function CIBoardConfig() {
       setIsSyncing(false)
       setElapsedTime(0)
     }
-  }, [progress, isSyncing, queryClient])
+  }, [progress, isSyncing, queryClient, syncForm])
 
   useEffect(() => {
     if (progressError && isSyncing) {
@@ -249,7 +249,7 @@ function CIBoardConfig() {
 
   // ============ 同步配置 ============
 
-  const { data: syncConfig, isLoading: syncConfigLoading } = useQuery({
+  useQuery({
     queryKey: ['ci-sync-config'],
     queryFn: async () => {
       const response = await api.get('/system/config')
@@ -266,13 +266,13 @@ function CIBoardConfig() {
       syncConfigForm.resetFields()
       queryClient.invalidateQueries({ queryKey: ['ci-sync-config'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '更新失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '更新失败')
     },
   })
 
   const triggerSyncMutation = useMutation({
-    mutationFn: (values: any) => {
+    mutationFn: (values: {days_back?: number; max_runs_per_workflow?: number; force_full_refresh?: boolean}) => {
       setIsSyncing(true)
       return api.post('/ci/sync', null, {
         params: {
@@ -289,34 +289,15 @@ function CIBoardConfig() {
       queryClient.invalidateQueries({ queryKey: ['ci-jobs'] })
       queryClient.invalidateQueries({ queryKey: ['ci-job-detail'] })
     },
-    onError: (error: any) => {
-      message.error(error.response?.data?.detail || '同步失败')
+    onError: (error) => {
+      message.error(responseErrorText(error) || '同步失败')
       setIsSyncing(false)
     },
   })
 
   // 打开同步配置编辑
-  const handleOpenSyncConfig = () => {
-    syncConfigForm.setFieldsValue({
-      ci_sync_interval_minutes: syncConfig?.sync_config.ci_sync_config.sync_interval_minutes,
-      ci_sync_days_back: syncConfig?.sync_config.ci_sync_config.days_back,
-      ci_sync_max_runs_per_workflow: syncConfig?.sync_config.ci_sync_config.max_runs_per_workflow,
-      ci_sync_force_full_refresh: syncConfig?.sync_config.ci_sync_config.force_full_refresh,
-      ci_auto_failure_analysis_enabled: syncConfig?.sync_config.ci_sync_config.auto_failure_analysis_enabled,
-      data_retention_days: syncConfig?.sync_config.data_retention_days,
-    })
-    setIsSyncConfigModalOpen(true)
-  }
 
   // 打开手动同步弹窗
-  const handleOpenSyncModal = () => {
-    syncForm.setFieldsValue({
-      days_back: 7,
-      max_runs_per_workflow: 100,
-      force_full_refresh: false,
-    })
-    setIsSyncModalOpen(true)
-  }
 
   // 更新同步配置
   const handleUpdateSyncConfig = (values: Record<string, number | boolean | null | undefined>) => {
@@ -344,7 +325,7 @@ function CIBoardConfig() {
   }
 
   // 触发同步
-  const handleTriggerSync = (values: any) => {
+  const handleTriggerSync = (values: Parameters<typeof triggerSyncMutation.mutate>[0]) => {
     Modal.confirm({
       title: '确认同步',
       content: `确定要执行数据同步吗？\n\n采集范围：最近 ${values.days_back || 7} 天\n每个 Workflow 最多：${values.max_runs_per_workflow || 100} 条记录\n模式：${values.force_full_refresh ? '强制全量覆盖' : '增量刷新'}`,
@@ -441,7 +422,7 @@ function CIBoardConfig() {
       title: '启用',
       key: 'enabled',
       width: 80,
-      render: (_: any, record: Workflow) => (
+      render: (_: unknown, record: Workflow) => (
         <Switch
           checked={record.enabled}
           onChange={(checked) =>
@@ -454,7 +435,7 @@ function CIBoardConfig() {
       title: '操作',
       key: 'action',
       width: 150,
-      render: (_: any, record: Workflow) => (
+      render: (_: unknown, record: Workflow) => (
         <Space>
           <Button
             type="link"
@@ -500,7 +481,7 @@ function CIBoardConfig() {
   }
 
   // 处理 Workflow 创建/更新
-  const handleWorkflowFinish = (values: any) => {
+  const handleWorkflowFinish = (values: Parameters<typeof createWorkflowMutation.mutate>[0]) => {
     if (editingWorkflow) {
       updateWorkflowMutation.mutate({ id: editingWorkflow.id, data: values })
     } else {
@@ -594,7 +575,7 @@ function CIBoardConfig() {
       width: 200,
       filters: workflowOptions,
       filteredValue: workflowFilter,
-      onFilter: (value: any, record: any) => record.workflow_name === value,
+      onFilter: (value: boolean | React.Key, record: JobConfigItem) => record.workflow_name === value,
     },
     {
       title: 'Job 名称',
@@ -633,7 +614,7 @@ function CIBoardConfig() {
       title: '显示/隐藏',
       key: 'visibility',
       width: 100,
-      render: (_: any, record: JobConfigItem) => (
+      render: (_: unknown, record: JobConfigItem) => (
         <Switch
           checkedChildren="显示"
           unCheckedChildren="隐藏"
@@ -647,7 +628,7 @@ function CIBoardConfig() {
       title: '操作',
       key: 'action',
       width: 100,
-      render: (_: any, record: JobConfigItem) => (
+      render: (_: unknown, record: JobConfigItem) => (
         <Button
           type="link"
           size="small"
@@ -678,9 +659,9 @@ function CIBoardConfig() {
   }
 
   // 处理 Job 配置创建/更新
-  const handleJobFinish = (values: any) => {
+  const handleJobFinish = (values: Omit<import('../services/jobOwners').JobOwnerCreate, 'owner'> & { owner: string | string[] }) => {
     // owner 字段是数组（tags 模式），取第一个元素
-    const ownerValue = Array.isArray(values.owner) && values.owner.length > 0 
+    const ownerValue = Array.isArray(values.owner)
       ? values.owner[0] 
       : values.owner
     

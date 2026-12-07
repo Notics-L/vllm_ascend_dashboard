@@ -31,7 +31,7 @@ export interface PullRequestResponse {
   closed_at: string | null
   created_at: string
   updated_at: string | null
-  data: any | null
+  data: unknown
   planned_npu: number
   allocated_npu: number
   npu_demand: number

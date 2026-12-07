@@ -228,15 +228,24 @@ export const deleteLLMProvider = async (provider: string) => {
 /**
  * 获取每日总结配置
  */
+interface DailySummaryConfig {
+  enabled: boolean
+  cron_hour: number
+  cron_minute: number
+  timezone: string
+  default_llm_provider: string | null
+  projects: { id: string; name: string; enabled: boolean }[]
+}
+
 export const getDailySummaryConfig = async () => {
-  const response = await apiClient.get('/system/config/daily-summary')
+  const response = await apiClient.get<DailySummaryConfig>('/system/config/daily-summary')
   return response.data
 }
 
 /**
  * 更新每日总结配置
  */
-export const updateDailySummaryConfig = async (config: any) => {
+export const updateDailySummaryConfig = async (config: Record<string, unknown>) => {
   const response = await apiClient.put('/system/config/daily-summary', config)
   return response.data
 }
