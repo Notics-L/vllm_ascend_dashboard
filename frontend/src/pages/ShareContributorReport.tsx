@@ -43,7 +43,7 @@ export default function ShareContributorReport() {
   if (!report) return null
 
   const recommendations = (report.recommendations || []).map((rec) => (
-    typeof rec === 'string' ? rec : (rec.content || rec.text || JSON.stringify(rec))
+    typeof rec === 'string' ? rec : (rec.description || rec.title || JSON.stringify(rec))
   ))
 
   return (
@@ -117,7 +117,7 @@ export default function ShareContributorReport() {
               { title: '排名', width: 60, render: (_v, _r, i) => i + 1 },
               { title: '用户', dataIndex: 'login' },
               { title: '分数', dataIndex: 'score', width: 80 },
-              { title: '象限', dataIndex: 'tier', width: 100 },
+              { title: '象限', dataIndex: 'quadrant', width: 100 },
               { title: '客观评价', dataIndex: 'evaluation' },
             ]}
           />
