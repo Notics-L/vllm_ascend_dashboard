@@ -14,6 +14,7 @@ import {
   Input,
   Modal,
   message,
+  Pagination,
   Progress,
   Radio,
   Row,
@@ -170,6 +171,10 @@ export default function ReleaseManagement() {
   const [runDetailOpen, setRunDetailOpen] = useState(false)
   const [runDetailData, setRunDetailData] = useState<{ run: BuildRun; groups: BuildGroup[] } | null>(null)
   const [runDetailLoading, setRunDetailLoading] = useState(false)
+  const [jobPage, setJobPage] = useState(1)
+  const [jobPageSize, setJobPageSize] = useState(10)
+  const [jobStatusFilter, setJobStatusFilter] = useState('all')
+  const [jobKeyword, setJobKeyword] = useState('')
   const [activeTab, setActiveTab] = useState('sync-manage')
   const activeTabRef = useRef(activeTab)
   activeTabRef.current = activeTab
@@ -438,6 +443,9 @@ export default function ReleaseManagement() {
   const handleViewRunDetail = async (runId: number) => {
     setRunDetailOpen(true)
     setRunDetailLoading(true)
+    setJobPage(1)
+    setJobStatusFilter('all')
+    setJobKeyword('')
     try {
       const data = await getRunDetail(runId)
       setRunDetailData(data)
@@ -474,6 +482,28 @@ export default function ReleaseManagement() {
       </div>
     )
   }
+
+  const jobFailedStatuses = ['failure', 'timed_out', 'startup_failure', 'cancelled']
+  const runGroups = runDetailData?.groups || []
+  const filteredRunGroups = runGroups.filter((g) => {
+    const status = (g.status || '').toLowerCase()
+    if (jobStatusFilter === 'failed') {
+      if (!jobFailedStatuses.includes(status)) return false
+    } else if (jobStatusFilter !== 'all' && status !== jobStatusFilter) {
+      return false
+    }
+    const keyword = jobKeyword.trim().toLowerCase()
+    if (keyword) {
+      const haystack = [g.group_name, g.sub_job_name, g.target, g.os_name, g.architecture]
+        .map((v) => (v || '').toLowerCase())
+      if (!haystack.some((v) => v.includes(keyword))) return false
+    }
+    return true
+  })
+  const pagedRunGroups = filteredRunGroups.slice(
+    (jobPage - 1) * jobPageSize,
+    jobPage * jobPageSize,
+  )
 
   return (
     <Spin spinning={loading}>
@@ -873,6 +903,7 @@ export default function ReleaseManagement() {
         onCancel={() => setRunDetailOpen(false)}
         footer={null}
         width={960}
+        styles={{ body: { maxHeight: '70vh', overflowY: 'auto' } }}
         destroyOnClose
       >
         <Spin spinning={runDetailLoading}>
@@ -922,10 +953,41 @@ export default function ReleaseManagement() {
                 </Card>
               )}
 
-              {runDetailData.groups.length > 0 ? (
-                <Card bordered={false} title={`Jobs (${runDetailData.groups.length})`}>
+              {runGroups.length > 0 ? (
+                <Card
+                  bordered={false}
+                  title={`Jobs (${filteredRunGroups.length}/${runGroups.length})`}
+                  extra={
+                    <Space wrap size={8}>
+                      <Select
+                        size="small"
+                        value={jobStatusFilter}
+                        style={{ width: 120 }}
+                        onChange={(v) => { setJobStatusFilter(v); setJobPage(1) }}
+                        options={[
+                          { value: 'all', label: '全部状态' },
+                          { value: 'failed', label: '仅失败' },
+                          { value: 'success', label: '成功' },
+                          { value: 'skipped', label: '跳过' },
+                          { value: 'cancelled', label: '取消' },
+                        ]}
+                      />
+                      <Input
+                        size="small"
+                        allowClear
+                        prefix={<SearchOutlined />}
+                        placeholder="搜索 Job / 目标"
+                        value={jobKeyword}
+                        style={{ width: 180 }}
+                        onChange={(e) => { setJobKeyword(e.target.value); setJobPage(1) }}
+                      />
+                    </Space>
+                  }
+                >
+                  {pagedRunGroups.length > 0 ? (
                   <Collapse
-                    items={runDetailData.groups.map((g) => ({
+                    key={`jobs-page-${jobPage}-${jobStatusFilter}`}
+                    items={pagedRunGroups.map((g) => ({
                       key: `${g.id}`,
                       label: (
                         <div style={{ width: '100%', minWidth: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1.3fr) minmax(0, 1fr) auto', alignItems: 'center', gap: 16 }}>
@@ -975,8 +1037,23 @@ export default function ReleaseManagement() {
                         ]} />
                       ),
                     }))}
-                    defaultActiveKey={[String(runDetailData.groups[0]?.id)]}
+                    defaultActiveKey={pagedRunGroups[0] ? [String(pagedRunGroups[0].id)] : []}
                   />
+                  ) : (
+                    <Text type="secondary">没有符合条件的 Job</Text>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+                    <Pagination
+                      size="small"
+                      current={jobPage}
+                      pageSize={jobPageSize}
+                      total={filteredRunGroups.length}
+                      showSizeChanger
+                      pageSizeOptions={[10, 20, 50]}
+                      showTotal={(total) => `共 ${total} 个 Job`}
+                      onChange={(page, size) => { setJobPage(page); setJobPageSize(size) }}
+                    />
+                  </div>
                 </Card>
               ) : !runDetailLoading && (
                 <Text type="secondary">暂无 Job 数据</Text>
