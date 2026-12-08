@@ -58,7 +58,7 @@ __all__ = [
     "ImageBuildCollectionRun", "ImageBuildConfig", "ImageBuildScheduledTask", "ImageBuildTriggerRecord", "ImageBuildTriggerTask",
     "ReleaseThirdPartyVersion", "ReleaseThirdPartyBaseline",
     "WorkflowActionLog", "WorkflowActionPermission",
-    "WorkflowActionSchedule", "WorkflowSchedulePermission",
+    "WorkflowActionSchedule", "ActionsModulePermission",
     "ReleaseAIEvaluation", "ReleaseAnalysisTask",
     "NotificationContact", "NotificationGroup", "NotificationGroupMember",
     "NotificationEvent", "NotificationDelivery", "NotificationAction",
@@ -111,10 +111,10 @@ from infrastructure.persistence.models.upstream_test import (
     UpstreamTestSnapshot,
 )
 from infrastructure.persistence.models.workflow_actions import (
+    ActionsModulePermission,
     WorkflowActionLog,
     WorkflowActionPermission,
     WorkflowActionSchedule,
-    WorkflowSchedulePermission,
 )
 
 

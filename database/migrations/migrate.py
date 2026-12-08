@@ -105,6 +105,7 @@ from database.migrations.release_third_party_dependency_tree import (
     run as migrate_release_third_party_dependency_tree,
 )
 from database.migrations.failure_analysis_quality import run as migrate_failure_analysis_quality
+from database.migrations.action_python_functions import run as migrate_python_functions
 from database.migrations.workflow_actions import run as migrate_workflow_actions
 from database.migrations.workflow_action_schedules import run as migrate_workflow_action_schedules
 from infrastructure.db.base import SessionLocal, engine
@@ -188,6 +189,7 @@ async def migrate() -> None:
     upstream_test_result = await migrate_upstream_test()
     await migrate_workflow_actions()
     await migrate_workflow_action_schedules()
+    await migrate_python_functions()
     notifications_result = await migrate_notifications()
     await migrate_users_email_optional()
     users_after = await _user_count()

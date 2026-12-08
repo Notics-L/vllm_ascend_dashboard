@@ -3,7 +3,7 @@
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _WORKFLOW_PATH_RE = re.compile(r"^\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml$")
 
@@ -13,15 +13,6 @@ def normalize_workflow_path(value: str) -> str:
     if not _WORKFLOW_PATH_RE.fullmatch(value):
         raise ValueError("工作流路径必须类似 .github/workflows/example.yaml")
     return value
-
-
-def normalize_workflow_paths(values: list[str]) -> list[str]:
-    paths: list[str] = []
-    for value in values:
-        path = normalize_workflow_path(value)
-        if path not in paths:
-            paths.append(path)
-    return paths
 
 
 WorkflowAction = Literal["dispatch", "rerun", "rerun-failed", "cancel", "force-cancel"]
@@ -60,8 +51,9 @@ class WorkflowActionCredentialUpdate(BaseModel):
 
 class WorkflowActionPermissionCreate(BaseModel):
     usernames: list[str] = Field(min_length=1, max_length=50)
-    workflow_paths: list[str] = Field(default_factory=list, max_length=50)
-    schedule_permission: bool = False
+    actions_permission: Literal[True]
+
+    model_config = ConfigDict(extra="forbid")
 
     @field_validator("usernames")
     @classmethod
@@ -77,23 +69,8 @@ class WorkflowActionPermissionCreate(BaseModel):
                 usernames.append(username)
         return usernames
 
-    @field_validator("workflow_paths")
-    @classmethod
-    def validate_workflow_paths(cls, values: list[str]) -> list[str]:
-        return normalize_workflow_paths(values)
-
-    @model_validator(mode="after")
-    def validate_permission_present(self):
-        if not self.workflow_paths and not self.schedule_permission:
-            raise ValueError("请至少添加一个工作流路径或开启定时任务权限")
-        return self
-
 
 class WorkflowActionPermissionUpdate(BaseModel):
-    workflow_paths: list[str] = Field(default_factory=list, max_length=50)
-    schedule_permission: bool | None = None
+    model_config = ConfigDict(extra="forbid")
 
-    @field_validator("workflow_paths")
-    @classmethod
-    def validate_workflow_paths(cls, values: list[str]) -> list[str]:
-        return normalize_workflow_paths(values)
+    actions_permission: bool

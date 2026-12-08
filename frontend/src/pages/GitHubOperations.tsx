@@ -23,7 +23,7 @@ const sources: Record<string, string> = {
   github_client: '通用 GitHub 客户端',
   github_api: 'GitHub REST',
   system_config: '系统配置',
-  workflow_actions: 'Actions 操作',
+  workflow_actions: 'Actions',
   ci: 'CI 运行',
   ci_sync: 'CI 同步',
   pr_pipeline: 'PR 流水线',

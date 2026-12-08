@@ -64,7 +64,15 @@ const primaryNavigation: NavigationItem[] = [
       { key: '/project', icon: <GithubOutlined />, label: '项目动态' },
       { key: '/pr-pipeline', icon: <PullRequestOutlined />, label: 'PR 流水线' },
       { key: '/ci', icon: <CheckCircleOutlined />, label: 'CI 运行' },
-      { key: '/workflow-actions', icon: <PlayCircleOutlined />, label: 'Actions 操作' },
+      {
+        key: '/workflow-actions',
+        icon: <PlayCircleOutlined />,
+        label: 'Actions',
+        children: [
+          { key: '/workflow-actions/commands', label: '命令触发' },
+          { key: '/workflow-actions/logs', label: '操作日志' },
+        ],
+      },
       {
         key: imageMenuKey,
         icon: <ContainerOutlined />,
@@ -137,7 +145,8 @@ const routeMeta = [
   { prefix: '/project', title: '项目动态', section: '研发交付' },
   { prefix: '/contributor-board', title: '贡献者分析', section: '研发交付' },
   { prefix: '/ci', title: 'CI 运行', section: '研发交付' },
-  { prefix: '/workflow-actions', title: 'Actions 操作', section: '研发交付' },
+  { prefix: '/workflow-actions/commands', title: 'Actions · 命令触发', section: '研发交付' },
+  { prefix: '/workflow-actions/logs', title: 'Actions · 操作日志', section: '研发交付' },
   { prefix: '/image-build', title: '镜像 · 构建', section: '研发交付' },
   { prefix: '/image-build-monitor', title: '镜像 · 监控', section: '研发交付' },
   { prefix: '/daily-pipeline/overview', title: 'Daily流水线 · 概览', section: '研发交付' },
@@ -214,6 +223,7 @@ function Layout() {
   }, [hasAdminRole, isSuperAdmin])
   const selectedKey = getSelectedNavigation(location.pathname)
   const defaultOpenKeys = [
+    ...(selectedKey.startsWith('/workflow-actions/') ? ['/workflow-actions'] : []),
     ...(selectedKey.startsWith('/daily-pipeline') ? ['/daily-pipeline'] : []),
     ...(['/image-build', '/image-build-monitor'].includes(selectedKey) ? [imageMenuKey] : []),
   ]
@@ -364,6 +374,7 @@ function Layout() {
         <Content
           id="main-content"
           className={[
+            '/workflow-actions/commands',
             '/image-build',
             '/daily-pipeline/overview',
             '/daily-pipeline/cases',

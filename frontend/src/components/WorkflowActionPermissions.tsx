@@ -25,8 +25,7 @@ import WorkflowActionCredential from './WorkflowActionCredential'
 
 interface PermissionForm {
   usernames?: string
-  paths?: string
-  schedulePermission: boolean
+  actionsPermission: boolean
 }
 
 const entries = (text = '', separator = /\r?\n/) => [
@@ -51,23 +50,19 @@ function WorkflowActionPermissions() {
   const save = useMutation({
     mutationFn: async ({
       usernames,
-      paths,
-      schedulePermission,
+      actionsPermission,
     }: PermissionForm) => {
-      const workflowPaths = entries(paths)
       if (editing === 'batch') {
         const result = await createAdminPermission({
           usernames: entries(usernames, /[\r\n,]+/),
-          workflow_paths: workflowPaths,
-          schedule_permission: schedulePermission,
+          actions_permission: actionsPermission,
         })
-        return `新增 ${result.created_count} 条工作流授权，${result.schedule_created_count} 人获得定时权限`
+        return `${result.created_count} 人获得 Actions 模块操作权限`
       }
       if (editing)
         await updateUserPermissions(
           editing.username,
-          workflowPaths,
-          schedulePermission,
+          actionsPermission,
         )
       return '用户授权已更新'
     },
@@ -76,8 +71,7 @@ function WorkflowActionPermissions() {
       setEditing(null)
       for (const key of [
         'workflow-action-admin-permissions',
-        'workflow-action-permissions',
-        'workflow-action-schedule-permission',
+        'workflow-actions-permission',
       ]) {
         void queryClient.invalidateQueries({ queryKey: [key] })
       }
@@ -88,8 +82,7 @@ function WorkflowActionPermissions() {
     save.reset()
     form.setFieldsValue({
       usernames: '',
-      paths: record === 'batch' ? '' : record.workflow_paths.join('\n'),
-      schedulePermission: record !== 'batch' && record.schedule_permission,
+      actionsPermission: record === 'batch' || record.actions_permission,
     })
     setEditing(record)
   }
@@ -124,20 +117,8 @@ function WorkflowActionPermissions() {
           columns={[
             { title: '用户', dataIndex: 'username' },
             {
-              title: '工作流路径',
-              dataIndex: 'workflow_paths',
-              render: (paths: string[]) =>
-                paths.length
-                  ? paths.map((path) => (
-                      <div key={path} style={{ overflowWrap: 'anywhere' }}>
-                        {path}
-                      </div>
-                    ))
-                  : '—',
-            },
-            {
-              title: '全仓库定时权限',
-              dataIndex: 'schedule_permission',
+              title: 'Actions 模块操作权限',
+              dataIndex: 'actions_permission',
               render: (allowed: boolean) => (
                 <Tag color={allowed ? 'blue' : undefined}>
                   {allowed ? '已授权' : '未授权'}
@@ -200,26 +181,12 @@ function WorkflowActionPermissions() {
             </Form.Item>
           )}
           <Form.Item
-            name="paths"
-            label="手动操作的工作流路径"
-            extra={
-              editing === 'batch'
-                ? '每行填写一个路径。'
-                : '每行填写一个路径。清空后保存将撤销全部手动操作授权。'
-            }
-          >
-            <Input.TextArea
-              rows={4}
-              placeholder=".github/workflows/example.yaml"
-            />
-          </Form.Item>
-          <Form.Item
-            name="schedulePermission"
-            label="全仓库定时权限"
+            name="actionsPermission"
+            label="Actions 模块操作权限"
             valuePropName="checked"
-            extra="可为仓库内任意工作流创建定时任务，也可管理和立即触发已有任务。撤销后，已启用的任务会继续运行。"
+            extra="按用户授予 Actions 模块的操作权限。仅查看函数和操作日志无需此授权。"
           >
-            <Switch />
+            <Switch disabled={editing === 'batch'} />
           </Form.Item>
         </Form>
       </Modal>

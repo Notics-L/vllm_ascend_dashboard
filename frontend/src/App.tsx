@@ -10,7 +10,8 @@ import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
 import CIBoard from './pages/CIBoard'
 import WorkflowDetail from './pages/WorkflowDetail'
-import WorkflowActions from './pages/WorkflowActions'
+import { WorkflowCreatePage } from './components/ActionFunctions'
+import { WorkflowCommands, WorkflowActionLogs } from './pages/WorkflowActions'
 import JobDetail from './pages/JobDetail'
 import JobRuns from './pages/JobRuns'
 import CIDailyReport from './pages/CIDailyReport'
@@ -235,7 +236,13 @@ function App() {
             }>
               <Route index element={<Dashboard />} />
               <Route path="ci" element={<CIBoard />} />
-              <Route path="workflow-actions" element={<WorkflowActions />} />
+              <Route path="workflow-actions">
+                <Route index element={<Navigate to="commands" replace />} />
+                <Route path="commands" element={<WorkflowCommands />} />
+                <Route path="commands/new" element={<WorkflowCreatePage />} />
+                <Route path="commands/:id/edit" element={<WorkflowCreatePage />} />
+                <Route path="logs" element={<WorkflowActionLogs />} />
+              </Route>
               <Route path="image-build" element={<ImageBuild />} />
               <Route path="image-build/collection/runs/:runId" element={<ImageBuildCollectionDetail />} />
               <Route path="image-build-monitor" element={<ImageBuildMonitor />} />

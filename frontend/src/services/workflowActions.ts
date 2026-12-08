@@ -35,21 +35,6 @@ export const getWorkflowActionError = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error)
 }
 
-export type WorkflowAction =
-  | 'dispatch'
-  | 'rerun'
-  | 'rerun-failed'
-  | 'cancel'
-  | 'force-cancel'
-
-export interface WorkflowActionRequest {
-  action: WorkflowAction
-  workflow_path: string
-  ref?: string
-  inputs_yaml?: string
-  run_id?: number
-}
-
 export interface WorkflowActionResult {
   success: boolean
   status_code: number | null
@@ -58,6 +43,9 @@ export interface WorkflowActionResult {
 }
 
 export interface WorkflowActionLog {
+  action: string
+  function_status: 'queued' | 'running' | 'failed' | 'succeeded' | null
+  github_runs: { repository: string; workflow: string; run_id: string | null }[]
   id: number
   username: string
   command_text: string
@@ -73,27 +61,9 @@ export interface WorkflowActionLogPage {
 
 export interface WorkflowActionPermission {
   username: string
-  workflow_paths: string[]
-  schedule_permission: boolean
+  actions_permission: boolean
   granted_by: string
   created_at: string
-}
-
-export const getMyPermissions = async (): Promise<string[]> => {
-  const response = await api.get<{ items: string[] }>(
-    '/workflow-actions/permissions',
-  )
-  return response.data.items
-}
-
-export const executeWorkflowAction = async (
-  data: WorkflowActionRequest,
-): Promise<WorkflowActionResult> => {
-  const response = await api.post<WorkflowActionResult>(
-    '/workflow-actions/execute',
-    data,
-  )
-  return response.data
 }
 
 export const getWorkflowActionLogs = async (
@@ -161,15 +131,12 @@ export interface WorkflowActionPermissionBatchResult {
   user_count: number
   created_count: number
   skipped_count: number
-  schedule_created_count: number
-  schedule_skipped_count: number
   message: string
 }
 
 export const createAdminPermission = async (data: {
   usernames: string[]
-  workflow_paths: string[]
-  schedule_permission: boolean
+  actions_permission: boolean
 }): Promise<WorkflowActionPermissionBatchResult> => {
   const response = await api.post<WorkflowActionPermissionBatchResult>(
     '/workflow-actions/admin/permissions',
@@ -180,14 +147,12 @@ export const createAdminPermission = async (data: {
 
 export const updateUserPermissions = async (
   username: string,
-  workflowPaths: string[],
-  schedulePermission: boolean,
+  actionsPermission: boolean,
 ): Promise<void> => {
   await api.put(
     `/workflow-actions/admin/permissions/users/${encodeURIComponent(username)}`,
     {
-      workflow_paths: workflowPaths,
-      schedule_permission: schedulePermission,
+      actions_permission: actionsPermission,
     },
   )
 }
@@ -245,6 +210,11 @@ export const createSchedule = async (
   return response.data
 }
 
+export const deleteSchedules = async (ids: number[]): Promise<number> => {
+  const response = await api.delete<{ deleted: number }>('/workflow-actions/schedules', { data: { ids } })
+  return response.data.deleted
+}
+
 export const updateSchedule = async (
   id: number,
   data: WorkflowSchedulePayload,
@@ -272,9 +242,9 @@ export const triggerSchedule = async (
   return response.data
 }
 
-export const getMySchedulePermission = async (): Promise<boolean> => {
+export const getMyActionsPermission = async (): Promise<boolean> => {
   const response = await api.get<{ allowed: boolean }>(
-    '/workflow-actions/schedule-permission',
+    '/workflow-actions/operation-permission',
   )
   return response.data.allowed
 }

@@ -378,16 +378,19 @@
   max-width: 100%;
 }
 
+.function-status-switch.ant-switch,
 .daily-case-edit-form .daily-case-edit-status,
 .daily-cases-table .daily-case-table-status {
   min-width: 28px;
 }
 
+.function-status-switch.ant-switch.ant-switch-checked,
 .daily-case-edit-form .daily-case-edit-status.ant-switch-checked,
 .daily-cases-table .daily-case-table-status.ant-switch-checked {
   background: #52c41a;
 }
 
+.function-status-switch.ant-switch.ant-switch-checked:not(.ant-switch-disabled):hover,
 .daily-case-edit-form .daily-case-edit-status.ant-switch-checked:not(.ant-switch-disabled):hover,
 .daily-cases-table .daily-case-table-status.ant-switch-checked:not(.ant-switch-disabled):hover {
   background: #73d13d;
