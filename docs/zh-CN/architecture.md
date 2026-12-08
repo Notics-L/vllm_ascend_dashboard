@@ -127,3 +127,4 @@ flowchart TD
 - **统一请求层**：接口统一封装于 `frontend/src/services/`，`frontend/src/requestErrorConfig.ts` 自动在写请求注入 `X-Dashboard-Request: 1`、透传 `Accept-Language`、校验 `code === 0` 并在 `401` 时跳转登录页。
 - **动态权限收敛**：`frontend/src/access.ts` 直接展开后端下发的 `currentUser.permissions`，新增页面与按钮权限无需改动 `access.ts`。
 - **字体与布局**：采用系统级中英文字体栈（`frontend/src/global.less`、`frontend/config/config.ts`），默认布局集中在 `frontend/config/defaultSettings.ts`。
+- **模块化国际化**：语言包按 `frontend/src/locales/{common,modules}` 目录组织，`src/locales/index.ts` 自动扫描聚合，每个文件以标准 `LocaleModule` 类同时声明 `zh-CN` / `en-US` 并做一致性校验；高级读取与切换能力由 `frontend/src/utils/i18n` 提供。详见 [国际化使用指南](./i18n.md)。
