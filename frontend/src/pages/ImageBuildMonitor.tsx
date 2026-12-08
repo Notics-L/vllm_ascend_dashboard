@@ -1051,17 +1051,6 @@ export default function ImageBuildMonitor() {
               }}
               options={Object.entries(STATUS_ZH).map(([value, label]) => ({ value, label }))}
             />
-            <Select
-              size="small"
-              style={{ width: 110 }}
-              value={alertPageSize}
-              showSearch={false}
-              onChange={(value) => {
-                setAlertPageSize(Number(value))
-                setAlertPage(1)
-              }}
-              options={[5, 10, 20, 50].map((size) => ({ value: size, label: `${size} 条/页` }))}
-            />
             <Button size="small" icon={<ReloadOutlined />} onClick={() => alertsQuery.refetch()}>刷新</Button>
           </Space>
         }
@@ -1076,10 +1065,12 @@ export default function ImageBuildMonitor() {
             current: alertPage,
             pageSize: alertPageSize,
             total: alertsQuery.data?.total ?? 0,
-            showSizeChanger: false,
+            showSizeChanger: true,
+            pageSizeOptions: [5, 10, 20, 50],
             showTotal: (total) => `共 ${total} 条`,
-            onChange: (page) => {
+            onChange: (page, pageSize) => {
               setAlertPage(page)
+              setAlertPageSize(pageSize)
             },
           }}
           scroll={{ x: 1260 }}
