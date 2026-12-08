@@ -90,6 +90,8 @@ async def send_email(
     resolved_from = (from_email or smtp_username or "").strip()
     if not resolved_from:
         return {"success": False, "error": "发件人邮箱未配置"}
+    if "@" not in resolved_from:
+        return {"success": False, "error": f"发件人邮箱格式无效: {resolved_from}"}
 
     msg["Subject"] = subject
     msg["From"] = resolved_from
@@ -115,8 +117,15 @@ async def send_email(
             await smtp_client.starttls(validate_certs=False)
 
         await smtp_client.login(smtp_username, smtp_password)
-        await smtp_client.send_message(msg)
+        refused = await smtp_client.send_message(msg)
         await smtp_client.quit()
+
+        if refused:
+            # send_message 返回被拒收的收件人 {地址: (code, message)}。
+            # 部分收件人被拒时协议不会抛异常，忽略会误报“发送成功”。
+            detail = "; ".join(f"{addr}: {info}" for addr, info in refused.items())
+            logger.warning(f"Email partially refused by SMTP: {detail}")
+            return {"success": False, "error": f"SMTP 拒收收件人: {detail}"}
 
         logger.info(f"Email sent successfully to {all_recipients}")
         return {"success": True, "error": None}

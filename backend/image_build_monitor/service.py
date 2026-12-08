@@ -13,7 +13,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from apscheduler.triggers.cron import CronTrigger
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.clients.github_client import GitHubClient
@@ -876,7 +876,9 @@ class ImageBuildMonitorService:
             try:
                 if sync_remote:
                     try:
-                        summary["synced_runs"] += await self._sync_recent_runs(wf)
+                        summary["synced_runs"] += await self._sync_recent_runs(
+                            wf, days_back=max(int(target.lookback_days or 2), 2)
+                        )
                     except Exception as exc:  # noqa: BLE001
                         logger.warning(
                             "Failed to refresh GitHub runs for workflow %s: %s",
@@ -982,18 +984,20 @@ class ImageBuildMonitorService:
 
         # 首次启用只回看最近 24h 的失败，避免一次性刷出历史告警。
         failure_since = window_start
-        last_checked = _as_utc(target.last_checked_at)
-        if last_checked:
-            failure_since = max(window_start, last_checked - timedelta(minutes=10))
-        else:
-            failure_since = max(window_start, now - timedelta(hours=24))
+        # 失败判定以「完成时间」为准，避免长时间构建（创建早、失败晚）
+        # 因创建时间落后于上次检测窗口而永远漏报；同时只在最近 24h 内补报，
+        # 防止首次启用时刷出大量历史告警（dedupe_key 已保证不重复）。
+        failure_since = max(window_start, now - timedelta(hours=24))
 
         runs = (
             await self.db.execute(
                 select(ReleaseBuildRun)
                 .where(
                     ReleaseBuildRun.workflow_id == wf.id,
-                    ReleaseBuildRun.created_at_remote >= window_start,
+                    or_(
+                        ReleaseBuildRun.created_at_remote >= window_start,
+                        ReleaseBuildRun.completed_at_remote >= failure_since,
+                    ),
                 )
                 .order_by(ReleaseBuildRun.created_at_remote.desc())
             )
@@ -1025,9 +1029,10 @@ class ImageBuildMonitorService:
             for run in runs:
                 status = (run.status or "").lower()
                 created_at = _as_utc(run.created_at_remote)
-                if status not in FAILED_STATUSES or not created_at or created_at < failure_since:
+                event_time = _as_utc(run.completed_at_remote) or created_at
+                if status not in FAILED_STATUSES or event_time is None or event_time < failure_since:
                     continue
-                if not _in_monitor_window(created_at, target):
+                if not _in_monitor_window(event_time, target):
                     continue
                 key = f"failure:{wf.id}:{run.github_run_id}"
                 existing = open_by_key.get(key)
