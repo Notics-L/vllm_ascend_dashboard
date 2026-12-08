@@ -1,0 +1,28 @@
+{
+  "roles": {
+    "admin": {
+      "label": "系统管理员",
+      "description": "拥有全部页面查看、业务操作与用户管理权限"
+    },
+    "maintainer": {
+      "label": "看板维护者",
+      "description": "拥有业务页面查看与业务写操作权限"
+    },
+    "user": {
+      "label": "普通成员",
+      "description": "拥有业务页面只读查看权限"
+    }
+  },
+  "permissions": {
+    "system.users:manage": {
+      "label": "用户与角色管理",
+      "group": "系统管理",
+      "roles": "admin"
+    },
+    "system.auth:manage": {
+      "label": "认证与注册设置",
+      "group": "系统管理",
+      "roles": "admin"
+    }
+  }
+}

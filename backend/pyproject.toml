@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vllm-ascend-dashboard-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[project.scripts]
+vllm-dashboard = "dashboard_cli.main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+
+[tool.setuptools.packages.find]
+include = ["controller", "controller.*", "core", "core.*", "dao", "dao.*", "dashboard_cli", "dashboard_cli.*", "db", "db.*", "i18n", "i18n.*", "models", "models.*", "schemas", "schemas.*", "service", "service.*"]
+namespaces = false
+
+[tool.setuptools.data-files]
+"share/vllm-ascend-dashboard" = ["routes.json", "permissions.json"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
