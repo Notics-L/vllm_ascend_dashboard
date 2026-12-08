@@ -6,6 +6,35 @@ Operational commands are separated from deployment declarations.
 - `cluster/`: node membership, replica promotion, and failover tooling.
 - `development/`: local-only setup and diagnostics.
 
+### Actions Python functions
+
+To deploy scheduled or manual Python functions, configure a dedicated rootless
+Docker daemon running as a nonprivileged account with delegated cgroup v2 memory,
+CPU and PID limits. Never point the runner at the Docker daemon that owns the
+dashboard's containers and data volumes. The guest image must be available in
+the rootless daemon without a registry pull at runtime.
+
+Set these variables in the external production environment file:
+
+- `DASHBOARD_ACTIONS_FUNCTIONS_ENABLED=true`
+- `ACTIONS_SANDBOX_DOCKER_SOCKET`: absolute path to the dedicated rootless socket.
+- `ACTIONS_SANDBOX_DOCKER_CLI`: absolute path to a compatible Linux Docker CLI
+  executable (a static binary is portable across host and container).
+- `ACTIONS_FUNCTION_RUNNER_UID` and `ACTIONS_FUNCTION_RUNNER_GID`: an
+  unprivileged numeric identity allowed to access that socket.
+- `ACTIONS_FUNCTION_RUNNER_JWT_SECRET`: a separate random value of at least 32
+  characters for shared settings validation. Do not reuse the web signing key.
+- `ACTIONS_PYTHON_IMAGE`: digest-pinned Python 3.12 guest image already loaded
+  into the isolated daemon.
+
+Check existing queued runs and enabled overdue schedules before enabling this
+role: the worker processes the existing queue and catches up each overdue
+schedule once. The deploy script exercises the sandbox with an in-memory
+function that cannot dispatch to GitHub before stopping production writers.
+After deployment verify that an approved no-op Cron function appears in the
+trigger history and reaches `succeeded`; the container health check monitors both
+the Cron and queue loops. Keep the API, scheduling and execution paths separate.
+
 Run production deployment only through `production/deploy.sh`. It reads
 `deploy/compose/production/compose.yml` and the runtime environment file
 selected by `DASHBOARD_ENV_FILE` (default:

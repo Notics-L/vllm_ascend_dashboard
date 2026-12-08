@@ -218,6 +218,59 @@ services:
         condition: service_healthy
     profiles: ["full"]
 
+  actions-function-runner:
+    profiles: ["actions-functions"]
+    image: ${DASHBOARD_BACKEND_IMAGE:?set DASHBOARD_BACKEND_IMAGE to a CI-published immutable image}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 200s
+    user: "${ACTIONS_FUNCTION_RUNNER_UID:-1000}:${ACTIONS_FUNCTION_RUNNER_GID:-1000}"
+    entrypoint: ["/opt/venv/bin/python", "-m", "workflow_actions.python_runner"]
+    command: []
+    environment:
+      DATABASE_URL: mysql+aiomysql://${CONTROL_DB_USER:-control_svc}:${CONTROL_DB_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-vllm_dashboard}
+      TELEMETRY_DATABASE_URL: ${TELEMETRY_DATABASE_URL:-}
+      WORKFLOW_ACTIONS_ENCRYPTION_KEY: ${WORKFLOW_ACTIONS_ENCRYPTION_KEY:-}
+      JWT_SECRET: ${ACTIONS_FUNCTION_RUNNER_JWT_SECRET:-}
+      GITHUB_OWNER: ${GITHUB_OWNER:-vllm-project}
+      GITHUB_REPO: ${GITHUB_REPO:-vllm-ascend}
+      DOCKER_HOST: unix:///run/actions-sandbox.sock
+      ACTIONS_PYTHON_IMAGE: ${ACTIONS_PYTHON_IMAGE:-}
+      DB_POOL_SIZE: "2"
+      DB_MAX_OVERFLOW: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=32m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 64
+    volumes:
+      - type: bind
+        source: ${ACTIONS_SANDBOX_DOCKER_SOCKET:-/run/dashboard-actions/docker.sock}
+        target: /run/actions-sandbox.sock
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ACTIONS_SANDBOX_DOCKER_CLI:-/opt/dashboard-actions/bin/docker}
+        target: /usr/local/bin/docker
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [dashboard-network]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/opt/venv/bin/python", "-m", "workflow_actions.python_runner", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 35s
+
   # ── Scheduler（Phase A 拆分后独立运行）──
   scheduler:
     image: ${DASHBOARD_BACKEND_IMAGE:?set DASHBOARD_BACKEND_IMAGE to a CI-published immutable image}

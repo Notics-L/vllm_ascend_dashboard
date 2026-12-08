@@ -11,6 +11,8 @@ BACKUP_DIR="${DASHBOARD_BACKUP_DIR:-$PROJECT_ROOT/backups}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 MAX_WAIT=120
 DATABASE_WRITERS=(backend scheduler collector daily-catalog image-build-scheduler)
+COMPOSE_PROFILES=(--profile full)
+ACTIONS_FUNCTIONS_ENABLED=false
 DO_PULL=true
 DRY_RUN=false
 RECOVER_FAILED_MIGRATION=false
@@ -40,7 +42,7 @@ warn() { echo "[WARN] $1"; }
 die() { echo "[ERROR] $1" >&2; exit 1; }
 compose() {
     DASHBOARD_RUNTIME_ENV_FILE="$ENV_FILE" \
-    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" --profile full "$@"
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "${COMPOSE_PROFILES[@]}" "$@"
 }
 
 runtime_file_path() {
@@ -267,7 +269,8 @@ wait_for_health() {
     while (( elapsed < MAX_WAIT )); do
         if curl -fsS "http://127.0.0.1:${FRONTEND_PORT}/health" >/dev/null 2>&1 \
             && service_is_healthy backend \
-            && service_is_healthy daily-catalog; then
+            && service_is_healthy daily-catalog \
+            && { ! $ACTIONS_FUNCTIONS_ENABLED || service_is_healthy actions-function-runner; }; then
             return 0
         fi
         sleep 2
@@ -327,6 +330,31 @@ command -v docker >/dev/null 2>&1 || die "docker is not installed"
 set -a
 source "$ENV_FILE"
 set +a
+case "${DASHBOARD_ACTIONS_FUNCTIONS_ENABLED:-false}" in
+    true)
+        ACTIONS_FUNCTIONS_ENABLED=true
+        COMPOSE_PROFILES+=(--profile actions-functions)
+        DATABASE_WRITERS+=(actions-function-runner)
+        [[ -n "${ACTIONS_SANDBOX_DOCKER_SOCKET:-}" && -S "$ACTIONS_SANDBOX_DOCKER_SOCKET" ]] \
+            || die "Actions requires its dedicated rootless Docker socket"
+        [[ "$(realpath -e -- "$ACTIONS_SANDBOX_DOCKER_SOCKET")" != /run/docker.sock ]] \
+            || die "Actions may not use the production Docker socket"
+        [[ -n "${ACTIONS_SANDBOX_DOCKER_CLI:-}" && -x "$ACTIONS_SANDBOX_DOCKER_CLI" ]] \
+            || die "Actions requires a compatible Docker CLI binary"
+        [[ "${ACTIONS_PYTHON_IMAGE:-}" =~ (^|@)sha256:[a-f0-9]{64}$ ]] \
+            || die "Actions requires a digest-pinned guest image"
+        runner_jwt_secret="${ACTIONS_FUNCTION_RUNNER_JWT_SECRET:-}"
+        [[ "$runner_jwt_secret" != "${JWT_SECRET:-}" && ${#runner_jwt_secret} -ge 32 ]] \
+            || die "Actions requires its own settings-validation secret (not the web JWT signing key)"
+        unset runner_jwt_secret
+        ;;
+    false)
+        [[ -z "$(docker ps -q --filter "label=com.docker.compose.project=${DASHBOARD_COMPOSE_PROJECT:-vllm_ascend_dashboard}" \
+            --filter label=com.docker.compose.service=actions-function-runner)" ]] \
+            || die "Actions runner is still running; stop it explicitly before disabling the profile"
+        ;;
+    *) die "DASHBOARD_ACTIONS_FUNCTIONS_ENABLED must be true or false" ;;
+esac
 if [[ -z "${WORKFLOW_ACTIONS_ENCRYPTION_KEY:-}" || "${WORKFLOW_ACTIONS_ENCRYPTION_KEY}" == replace-with-* ]]; then
     die "WORKFLOW_ACTIONS_ENCRYPTION_KEY is missing or uses a placeholder"
 fi
@@ -434,6 +462,11 @@ else
 fi
 
 step "5/9 Run explicit MySQL migration"
+if $ACTIONS_FUNCTIONS_ENABLED; then
+    compose run --rm --no-deps -T actions-function-runner --probe \
+        || die "Actions sandbox probe failed; running services were not changed"
+    ok "Actions sandbox probe passed without a GitHub dispatch"
+fi
 if $FAST; then
     warn "fast mode: database migrations skipped (use the standard mode for schema changes)"
 else

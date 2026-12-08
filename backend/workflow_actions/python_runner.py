@@ -3,13 +3,17 @@
 The worker needs the dashboard database connection and a local Python 3.12 slim
 image (ACTIONS_PYTHON_IMAGE). User containers receive only source and JSON input.
 """
+import argparse
 import asyncio
 import json
 import logging
 import os
+import signal
+import subprocess
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import time
 from uuid import uuid4
 
 from sqlalchemy import select, update
@@ -24,6 +28,43 @@ from workflow_actions.function_models import FunctionRun
 
 log = logging.getLogger(__name__)
 ENTRY = Path(__file__).with_name("function_guest.py").read_text(encoding="utf-8")
+HEALTH_DIR = Path("/tmp/actions-function-runner")
+
+
+def mark_progress(loop: str) -> None:
+    (HEALTH_DIR / loop).touch()
+
+
+def check_sandbox() -> None:
+    # A mounted production Docker socket would give the worker host-level
+    # authority. Require a dedicated rootless engine with delegated limits.
+    result = subprocess.check_output(["docker", "info", "--format", "{{json .}}"], timeout=8)
+    info = json.loads(result)
+    if (
+        not any("name=rootless" in option for option in info.get("SecurityOptions", []))
+        or info.get("CgroupVersion") != "2"
+        or not all(info.get(key) for key in ("MemoryLimit", "SwapLimit", "PidsLimit", "CpuCfsQuota"))
+        or info.get("NCPU", 0) < 1
+    ):
+        raise RuntimeError("Actions requires a rootless Docker engine with delegated memory, CPU and PID limits")
+    image = os.environ["ACTIONS_PYTHON_IMAGE"]
+    if not image.startswith("sha256:") and "@sha256:" not in image:
+        raise RuntimeError("Actions sandbox image must be pinned by digest")
+    subprocess.run(["docker", "image", "inspect", image], check=True, stdout=subprocess.DEVNULL, timeout=8)
+
+
+async def check_guest() -> None:
+    class NoDispatch:
+        runs = ()
+
+        async def __call__(self, _message):
+            raise ValueError("GitHub dispatch is disabled for the health probe")
+
+    result = await asyncio.wait_for(
+        execute("def handler(event, context): return event['marker']", {"marker": "ready"}, NoDispatch()), 30,
+    )
+    if json.loads(result)["result"] != "ready":
+        raise RuntimeError("Actions sandbox probe returned an unexpected result")
 
 
 async def read_output(stream):
@@ -132,28 +173,64 @@ async def process_next():
     return True
 
 
-async def run_queue():
-    while True:
+async def idle(stop: asyncio.Event, seconds: int):
+    with suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), seconds)
+
+
+async def run_queue(stop: asyncio.Event):
+    while not stop.is_set():
         try:
-            if not await process_next():
-                await asyncio.sleep(1)
+            worked = await process_next()
+            mark_progress("queue")
+            if not worked:
+                await idle(stop, 1)
         except Exception:
             log.exception("Python function worker unavailable")
-            await asyncio.sleep(5)
+            await idle(stop, 5)
 
 
-async def schedule_loop():
-    while True:
+async def schedule_loop(stop: asyncio.Event):
+    while not stop.is_set():
         try:
             await enqueue_due_functions()
+            mark_progress("schedule")
         except Exception:
             log.exception("Python function scheduling failed")
-        await asyncio.sleep(2)
+        await idle(stop, 2)
 
 
 async def main():
-    await asyncio.gather(run_queue(), schedule_loop())
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, stop.set)
+    loop.add_signal_handler(signal.SIGINT, stop.set)
+    check_sandbox()
+    await check_guest()
+    HEALTH_DIR.mkdir(mode=0o700, exist_ok=True)
+    for name in ("schedule", "queue"):
+        (HEALTH_DIR / name).unlink(missing_ok=True)
+    await asyncio.gather(run_queue(stop), schedule_loop(stop))
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    logging.basicConfig(level=logging.INFO)
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--healthcheck", action="store_true")
+    mode.add_argument("--probe", action="store_true")
+    args = parser.parse_args()
+    if args.healthcheck:
+        now = time()
+        try:
+            healthy = now - (HEALTH_DIR / "schedule").stat().st_mtime < 15 and (
+                now - (HEALTH_DIR / "queue").stat().st_mtime < 215
+            )
+        except FileNotFoundError:
+            healthy = False
+        raise SystemExit(0 if healthy else 1)
+    if args.probe:
+        check_sandbox()
+        asyncio.run(check_guest())
+    else:
+        asyncio.run(main())
