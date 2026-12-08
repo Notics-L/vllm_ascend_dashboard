@@ -203,3 +203,62 @@ def test_llm_client_generate_returns_result_when_circuit_closed(monkeypatch):
         client.generate(provider="deepseek", model="glm-5.2", api_key="k", max_tokens=100)
     )
     assert result.content == "ok"
+
+
+def test_llm_result_finish_reason_defaults_to_none():
+    r = LLMResult(content="x", prompt_tokens=1, completion_tokens=1, generation_time=0)
+    assert r.finish_reason is None
+
+
+def test_llm_result_finish_reason_preserved():
+    r = LLMResult(
+        content="x", prompt_tokens=1, completion_tokens=1, generation_time=0,
+        finish_reason="length",
+    )
+    assert r.finish_reason == "length"
+
+
+def test_llm_client_generate_passes_messages_when_provided(monkeypatch):
+    captured = {}
+
+    class FakeClient:
+        async def generate(self, model, messages, temperature, max_tokens):
+            captured["messages"] = messages
+            return LLMResult(content="ok", prompt_tokens=1, completion_tokens=1, generation_time=0)
+
+    monkeypatch.setattr(llm_client_module, "create_client", lambda *a, **k: FakeClient())
+    client = LLMClient()
+    custom_messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "partial"},
+        {"role": "user", "content": "continue"},
+    ]
+    asyncio.run(
+        client.generate(
+            provider="deepseek",
+            model="glm-5.2",
+            api_key="k",
+            messages=custom_messages,
+        )
+    )
+    assert captured["messages"] is custom_messages
+
+
+def test_llm_client_generate_propagates_finish_reason(monkeypatch):
+    class FakeClient:
+        async def generate(self, model, messages, temperature, max_tokens):
+            return LLMResult(
+                content="truncated",
+                prompt_tokens=1,
+                completion_tokens=4096,
+                generation_time=0,
+                finish_reason="length",
+            )
+
+    monkeypatch.setattr(llm_client_module, "create_client", lambda *a, **k: FakeClient())
+    client = LLMClient()
+    result = asyncio.run(
+        client.generate(provider="deepseek", model="glm-5.2", api_key="k", max_tokens=100)
+    )
+    assert result.finish_reason == "length"

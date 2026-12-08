@@ -55,11 +55,13 @@ class LLMResult:
         prompt_tokens: int,
         completion_tokens: int,
         generation_time: int,
+        finish_reason: str | None = None,
     ):
         self.content = content
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
         self.generation_time = generation_time
+        self.finish_reason = finish_reason
 
 
 class LLMError(Exception):
@@ -140,6 +142,7 @@ class OpenAIClient(BaseLLMClient):
                 prompt_tokens=response.usage.prompt_tokens if response.usage else 0,
                 completion_tokens=response.usage.completion_tokens if response.usage else 0,
                 generation_time=generation_time,
+                finish_reason=response.choices[0].finish_reason if response.choices else None,
             )
         except Exception as e:
             logger.error(f"LLM API call failed: {type(e).__name__}: {e}")
@@ -224,6 +227,7 @@ class AnthropicClient(BaseLLMClient):
                 prompt_tokens=response.usage.input_tokens if response.usage else 0,
                 completion_tokens=response.usage.output_tokens if response.usage else 0,
                 generation_time=generation_time,
+                finish_reason=response.stop_reason,
             )
         except Exception as e:
             logger.error(f"LLM API call failed: {type(e).__name__}: {e}")
@@ -300,6 +304,7 @@ class QwenClient(BaseLLMClient):
                 prompt_tokens=response.usage.prompt_tokens if response.usage else 0,
                 completion_tokens=response.usage.completion_tokens if response.usage else 0,
                 generation_time=generation_time,
+                finish_reason=response.choices[0].finish_reason if response.choices else None,
             )
         except Exception as e:
             logger.error(f"LLM API call failed: {type(e).__name__}: {e}")
@@ -392,6 +397,7 @@ class LLMClient:
         user_prompt: str = "",
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        messages: list[dict] | None = None,
     ) -> LLMResult:
         """
         调用大模型生成内容
@@ -401,13 +407,14 @@ class LLMClient:
             model: 模型名称
             api_key: API Key
             api_base: API 基础 URL（可选）
-            system_prompt: 系统提示词
-            user_prompt: 用户提示词
+            system_prompt: 系统提示词（当 messages 为 None 时使用）
+            user_prompt: 用户提示词（当 messages 为 None 时使用）
             temperature: 温度参数
             max_tokens: 最大 token 数
+            messages: 完整多轮对话消息列表（可选，传入时忽略 system_prompt/user_prompt）
 
         Returns:
-            LLMResult 对象
+            LLMResult 对象（含 finish_reason，可用于检测截断并续写）
         """
         if _is_llm_quota_exhausted():
             raise LLMError("LLM quota exhausted (circuit breaker open after recent 403)")
@@ -417,10 +424,11 @@ class LLMClient:
 
         client = create_client(provider, api_key, api_base)
 
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ]
+        if messages is None:
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ]
 
         try:
             return await client.generate(

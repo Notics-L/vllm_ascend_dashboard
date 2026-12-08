@@ -156,3 +156,72 @@ async def test_stream_reports_error_after_continuation_limit():
         "event": "error",
         "data": {"message": "AI 输出仍被截断，请缩小输入范围后重试"},
     }
+
+
+# ---------------------------------------------------------------------------
+# Integration: clamp + continuation (issue #458 test gap)
+# Verifies that LLMClient.generate_stream clamps max_tokens from 8192→4096
+# AND the issue_diagnosis_service continuation loop still works end-to-end.
+# ---------------------------------------------------------------------------
+
+
+class _ClampAwareFakeClient:
+    """Fake transport client that records max_tokens and simulates truncation.
+
+    First call returns finish_reason='length' (truncated at 4096),
+    second call returns finish_reason='stop' (complete).
+    """
+
+    def __init__(self):
+        self.calls: list[int] = []
+
+    async def generate_stream(self, model, messages, temperature, max_tokens):
+        self.calls.append(max_tokens)
+        if len(self.calls) == 1:
+            yield llm_client_module.LLMStreamChunk(content="第一段")
+            yield llm_client_module.LLMStreamChunk(finish_reason="length")
+        else:
+            yield llm_client_module.LLMStreamChunk(content="第二段")
+            yield llm_client_module.LLMStreamChunk(finish_reason="stop")
+
+
+class _RealLLMClientDiagnosisService(IssueDiagnosisService):
+    """Uses the real LLMClient (not a fake) so the clamp path is exercised."""
+
+    async def _get_llm_config(self, db):
+        return SimpleNamespace(
+            provider="deepseek",
+            default_model="glm-5.2",
+            decrypted_api_key="test-key",
+            api_base_url=None,
+        )
+
+    async def _get_system_prompt(self, data_source_type, db):
+        return "诊断系统提示词"
+
+
+@pytest.mark.asyncio
+async def test_clamp_and_continuation_end_to_end(monkeypatch):
+    """Issue #458 test gap: verify clamp (8192→4096) + continuation work together.
+
+    The real LLMClient.generate_stream must clamp max_tokens=8192 to 4096 before
+    calling the transport client. The issue_diagnosis_service continuation loop
+    must then detect finish_reason='length' and issue a second request, whose
+    content is concatenated.
+    """
+    fake = _ClampAwareFakeClient()
+    monkeypatch.setattr(llm_client_module, "create_client", lambda *a, **k: fake)
+
+    service = _RealLLMClientDiagnosisService()
+    events = [event async for event in service.stream_diagnose(**stream_args())]
+
+    assert fake.calls == [4096, 4096], (
+        f"max_tokens should be clamped to 4096 on both calls, got {fake.calls}"
+    )
+    content = "".join(
+        event["data"]["content"] for event in events if event["event"] == "chunk"
+    )
+    assert "第一段" in content
+    assert "第二段" in content
+    assert events[-1]["event"] == "done"
+    assert events[-1]["data"]["continuation_count"] == 1

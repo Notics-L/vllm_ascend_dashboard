@@ -121,6 +121,148 @@ class TestGenerateAiReport:
         )
         assert r.prompt_tokens + r.completion_tokens == 3
 
+    @pytest.mark.asyncio
+    async def test_no_continuation_when_finish_reason_is_stop(self, mock_db, report_data):
+        """When finish_reason is not 'length', no continuation should occur."""
+        service = DailyReportService(mock_db)
+
+        fake_skill = MagicMock()
+        fake_skill.content = "You are a report writer."
+
+        fake_result = LLMResult(
+            content="## 完整报告内容",
+            prompt_tokens=100,
+            completion_tokens=200,
+            generation_time=3,
+            finish_reason="stop",
+        )
+
+        with (
+            patch("agent.skill_registry.get_skill_registry") as mock_registry,
+            patch("infrastructure.clients.llm_client.LLMClient") as mock_client_cls,
+        ):
+            mock_registry.return_value.get_skill_by_scope.return_value = fake_skill
+            mock_client = MagicMock()
+            mock_client.generate = AsyncMock(return_value=fake_result)
+            mock_client_cls.return_value = mock_client
+
+            result = await service._generate_ai_report(report_data)
+
+        assert result == "## 完整报告内容"
+        assert mock_client.generate.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_continues_when_finish_reason_is_length(self, mock_db, report_data):
+        """When finish_reason='length', a continuation request must be issued and
+        the content from both calls concatenated."""
+        service = DailyReportService(mock_db)
+
+        fake_skill = MagicMock()
+        fake_skill.content = "You are a report writer."
+
+        first_result = LLMResult(
+            content="## 第一部分",
+            prompt_tokens=100,
+            completion_tokens=4096,
+            generation_time=3,
+            finish_reason="length",
+        )
+        second_result = LLMResult(
+            content="## 第二部分",
+            prompt_tokens=200,
+            completion_tokens=500,
+            generation_time=2,
+            finish_reason="stop",
+        )
+
+        with (
+            patch("agent.skill_registry.get_skill_registry") as mock_registry,
+            patch("infrastructure.clients.llm_client.LLMClient") as mock_client_cls,
+        ):
+            mock_registry.return_value.get_skill_by_scope.return_value = fake_skill
+            mock_client = MagicMock()
+            mock_client.generate = AsyncMock(side_effect=[first_result, second_result])
+            mock_client_cls.return_value = mock_client
+
+            result = await service._generate_ai_report(report_data)
+
+        assert "第一部分" in result
+        assert "第二部分" in result
+        assert mock_client.generate.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_appends_truncation_notice_when_continuation_limit_reached(
+        self, mock_db, report_data
+    ):
+        """When all attempts return finish_reason='length', a truncation notice
+        must be appended after MAX_REPORT_CONTINUATIONS + 1 attempts."""
+        service = DailyReportService(mock_db)
+
+        fake_skill = MagicMock()
+        fake_skill.content = "You are a report writer."
+
+        truncated_result = LLMResult(
+            content="部分内容",
+            prompt_tokens=100,
+            completion_tokens=4096,
+            generation_time=3,
+            finish_reason="length",
+        )
+
+        from reporting.daily_report import MAX_REPORT_CONTINUATIONS
+
+        expected_calls = MAX_REPORT_CONTINUATIONS + 1
+
+        with (
+            patch("agent.skill_registry.get_skill_registry") as mock_registry,
+            patch("infrastructure.clients.llm_client.LLMClient") as mock_client_cls,
+        ):
+            mock_registry.return_value.get_skill_by_scope.return_value = fake_skill
+            mock_client = MagicMock()
+            mock_client.generate = AsyncMock(return_value=truncated_result)
+            mock_client_cls.return_value = mock_client
+
+            result = await service._generate_ai_report(report_data)
+
+        assert mock_client.generate.await_count == expected_calls
+        assert "部分内容" in result
+        assert "截断" in result
+
+    @pytest.mark.asyncio
+    async def test_returns_partial_content_on_continuation_failure(
+        self, mock_db, report_data
+    ):
+        """If a continuation call raises, the already-accumulated partial content
+        must be returned instead of None."""
+        service = DailyReportService(mock_db)
+
+        fake_skill = MagicMock()
+        fake_skill.content = "You are a report writer."
+
+        first_result = LLMResult(
+            content="## 已生成的部分报告",
+            prompt_tokens=100,
+            completion_tokens=4096,
+            generation_time=3,
+            finish_reason="length",
+        )
+
+        with (
+            patch("agent.skill_registry.get_skill_registry") as mock_registry,
+            patch("infrastructure.clients.llm_client.LLMClient") as mock_client_cls,
+        ):
+            mock_registry.return_value.get_skill_by_scope.return_value = fake_skill
+            mock_client = MagicMock()
+            mock_client.generate = AsyncMock(
+                side_effect=[first_result, RuntimeError("network error")]
+            )
+            mock_client_cls.return_value = mock_client
+
+            result = await service._generate_ai_report(report_data)
+
+        assert result is not None
+        assert "已生成的部分报告" in result
+
 
 # ---------------------------------------------------------------------------
 # Scheduler _send_daily_report_job — SMTP query dedup + early return guards
