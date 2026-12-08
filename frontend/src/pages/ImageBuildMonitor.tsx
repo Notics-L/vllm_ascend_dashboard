@@ -232,7 +232,7 @@ export default function ImageBuildMonitor() {
   const [alertStatus, setAlertStatus] = useState<string | undefined>('unresolved')
   const [alertType, setAlertType] = useState<string | undefined>()
   const [alertPage, setAlertPage] = useState(1)
-  const [alertPageSize, setAlertPageSize] = useState(20)
+  const [alertPageSize, setAlertPageSize] = useState(5)
   const [alertDateRange, setAlertDateRange] = useState<
     [dayjs.Dayjs | null, dayjs.Dayjs | null] | null
   >(null)
@@ -1051,6 +1051,17 @@ export default function ImageBuildMonitor() {
               }}
               options={Object.entries(STATUS_ZH).map(([value, label]) => ({ value, label }))}
             />
+            <Select
+              size="small"
+              style={{ width: 110 }}
+              value={alertPageSize}
+              showSearch={false}
+              onChange={(value) => {
+                setAlertPageSize(Number(value))
+                setAlertPage(1)
+              }}
+              options={[5, 10, 20, 50].map((size) => ({ value: size, label: `${size} 条/页` }))}
+            />
             <Button size="small" icon={<ReloadOutlined />} onClick={() => alertsQuery.refetch()}>刷新</Button>
           </Space>
         }
@@ -1065,12 +1076,10 @@ export default function ImageBuildMonitor() {
             current: alertPage,
             pageSize: alertPageSize,
             total: alertsQuery.data?.total ?? 0,
-            showSizeChanger: true,
-            pageSizeOptions: [10, 20, 50, 100],
+            showSizeChanger: false,
             showTotal: (total) => `共 ${total} 条`,
-            onChange: (page, pageSize) => {
+            onChange: (page) => {
               setAlertPage(page)
-              setAlertPageSize(pageSize)
             },
           }}
           scroll={{ x: 1260 }}
