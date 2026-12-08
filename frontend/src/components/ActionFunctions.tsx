@@ -251,7 +251,7 @@ export default function ActionFunctions() {
           { title: '更新人', dataIndex: 'updated_by' },
           { title: '更新时间', dataIndex: 'updated_at', render: (_, row) => formatTimezone(row.updated_at) },
           { title: '操作', key: 'actions', render: (_, row) => <Button type="link" size="small"
-            disabled={!allowed || !row.enabled || run.isPending} onClick={() => {
+            disabled={!allowed || run.isPending} onClick={() => {
               run.mutate(row)
               setShowRun(true)
             }}>运行</Button> },

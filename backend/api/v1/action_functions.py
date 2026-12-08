@@ -139,8 +139,6 @@ async def remove(request: Selection, db: DbSession, current_user: CurrentUser):
 @router.post("/{function_id}/runs", status_code=202, dependencies=[Depends(operator)])
 async def invoke(function_id: int, request: Invocation, db: DbSession, current_user: CurrentUser):
     item = await find_function(db, function_id, lock=True)
-    if not item.enabled:
-        raise HTTPException(409, "函数已禁用，请先启用再运行")
     run = FunctionRun(username=current_user.username, source=item.source, event=request.event, status="queued")
     db.add(run)
     await db.flush()

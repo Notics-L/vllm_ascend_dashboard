@@ -7,7 +7,6 @@ from unittest.mock import patch
 from workflow_actions import function_cron, python_runner
 from workflow_actions.function_models import FunctionRun
 
-
 ROOTLESS_INFO = {
     "SecurityOptions": ["name=rootless"],
     "CgroupVersion": "2",
