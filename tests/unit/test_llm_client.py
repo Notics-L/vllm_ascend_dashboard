@@ -1,14 +1,28 @@
 import asyncio
+import time
+
+import pytest
 
 from infrastructure.clients import llm_client as llm_client_module
 from infrastructure.clients.llm_client import (
     LLMClient,
+    LLMError,
     LLMResult,
     LLMStreamChunk,
     OpenAIClient,
     _clamp_max_tokens,
+    _is_llm_quota_exhausted,
+    _looks_like_quota_exhaustion,
+    _mark_llm_quota_exhausted,
     create_client,
 )
+
+
+@pytest.fixture(autouse=True)
+def _reset_circuit_breaker():
+    llm_client_module._LLM_QUOTA_EXHAUSTED_UNTIL = 0.0
+    yield
+    llm_client_module._LLM_QUOTA_EXHAUSTED_UNTIL = 0.0
 
 
 def test_create_client_supports_deepseek_openai_compatible_api():
@@ -86,3 +100,106 @@ def test_llm_client_generate_stream_clamps_max_tokens(monkeypatch):
 
     asyncio.run(run())
     assert captured["max_tokens"] == 4096
+
+
+def test_looks_like_quota_exhaustion_matches_forbidden_signals():
+    assert _looks_like_quota_exhaustion("Consumer is forbidden")
+    assert _looks_like_quota_exhaustion("403 Forbidden")
+    assert _looks_like_quota_exhaustion("rate limit exceeded")
+
+
+def test_looks_like_quota_exhaustion_ignores_unrelated_errors():
+    assert not _looks_like_quota_exhaustion("timeout of 30s")
+    assert not _looks_like_quota_exhaustion("connection error")
+
+
+def test_circuit_breaker_opens_and_recovers():
+    assert not _is_llm_quota_exhausted()
+    _mark_llm_quota_exhausted()
+    assert _is_llm_quota_exhausted()
+    llm_client_module._LLM_QUOTA_EXHAUSTED_UNTIL = time.monotonic() - 1
+    assert not _is_llm_quota_exhausted()
+
+
+def test_llm_client_generate_raises_when_circuit_open():
+    llm_client_module._LLM_QUOTA_EXHAUSTED_UNTIL = time.monotonic() + 9999
+    client = LLMClient()
+    with pytest.raises(LLMError, match="circuit breaker"):
+        asyncio.run(
+            client.generate(provider="deepseek", model="glm-5.2", api_key="k", max_tokens=100)
+        )
+
+
+def test_llm_client_generate_trips_circuit_on_403(monkeypatch):
+    class FakeClient:
+        async def generate(self, model, messages, temperature, max_tokens):
+            raise LLMError("LLM API 调用失败（APIError: Consumer is forbidden）")
+
+    monkeypatch.setattr(llm_client_module, "create_client", lambda *a, **k: FakeClient())
+    client = LLMClient()
+    with pytest.raises(LLMError):
+        asyncio.run(
+            client.generate(provider="deepseek", model="glm-5.2", api_key="k", max_tokens=100)
+        )
+    assert _is_llm_quota_exhausted()
+
+
+def test_llm_client_generate_does_not_trip_on_unrelated_error(monkeypatch):
+    class FakeClient:
+        async def generate(self, model, messages, temperature, max_tokens):
+            raise LLMError("LLM API 调用失败（Timeout）")
+
+    monkeypatch.setattr(llm_client_module, "create_client", lambda *a, **k: FakeClient())
+    client = LLMClient()
+    with pytest.raises(LLMError):
+        asyncio.run(
+            client.generate(provider="deepseek", model="glm-5.2", api_key="k", max_tokens=100)
+        )
+    assert not _is_llm_quota_exhausted()
+
+
+def test_llm_client_generate_stream_trips_circuit_on_403(monkeypatch):
+    class FakeClient:
+        async def generate_stream(self, model, messages, temperature, max_tokens):
+            raise LLMError("LLM API 调用失败（APIError: 403 Forbidden）")
+            yield  # marker so the function is an async generator
+
+    monkeypatch.setattr(llm_client_module, "create_client", lambda *a, **k: FakeClient())
+    client = LLMClient()
+
+    async def run():
+        async for _ in client.generate_stream(
+            provider="deepseek", model="glm-5.2", api_key="k", max_tokens=100
+        ):
+            pass
+
+    with pytest.raises(LLMError):
+        asyncio.run(run())
+    assert _is_llm_quota_exhausted()
+
+
+def test_llm_client_generate_stream_raises_when_circuit_open():
+    llm_client_module._LLM_QUOTA_EXHAUSTED_UNTIL = time.monotonic() + 9999
+    client = LLMClient()
+
+    async def run():
+        async for _ in client.generate_stream(
+            provider="deepseek", model="glm-5.2", api_key="k", max_tokens=100
+        ):
+            pass
+
+    with pytest.raises(LLMError, match="circuit breaker"):
+        asyncio.run(run())
+
+
+def test_llm_client_generate_returns_result_when_circuit_closed(monkeypatch):
+    class FakeClient:
+        async def generate(self, model, messages, temperature, max_tokens):
+            return LLMResult(content="ok", prompt_tokens=1, completion_tokens=1, generation_time=0)
+
+    monkeypatch.setattr(llm_client_module, "create_client", lambda *a, **k: FakeClient())
+    client = LLMClient()
+    result = asyncio.run(
+        client.generate(provider="deepseek", model="glm-5.2", api_key="k", max_tokens=100)
+    )
+    assert result.content == "ok"

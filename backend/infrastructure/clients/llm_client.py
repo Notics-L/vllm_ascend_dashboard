@@ -24,6 +24,29 @@ def _clamp_max_tokens(max_tokens: int) -> int:
     return min(max_tokens, DEFAULT_MAX_OUTPUT_TOKENS)
 
 
+# 当上游 LLM 网关返回 403（额度耗尽，如火山 AI 网关 "Consumer is forbidden"）时，
+# 短时间内所有调用都会失败。开启熔断避免空转重试浪费请求；冷却后自动半开重试。
+_LLM_QUOTA_COOLDOWN_SECONDS = float(os.environ.get("LLM_QUOTA_COOLDOWN_SECONDS", "300"))
+_LLM_QUOTA_EXHAUSTED_UNTIL: float = 0.0
+
+
+def _is_llm_quota_exhausted() -> bool:
+    """Return True when the circuit breaker is open (recent 403/forbidden)."""
+    return time.monotonic() < _LLM_QUOTA_EXHAUSTED_UNTIL
+
+
+def _mark_llm_quota_exhausted() -> None:
+    """Trip the circuit breaker for the configured cooldown window."""
+    global _LLM_QUOTA_EXHAUSTED_UNTIL
+    _LLM_QUOTA_EXHAUSTED_UNTIL = time.monotonic() + _LLM_QUOTA_COOLDOWN_SECONDS
+
+
+def _looks_like_quota_exhaustion(message: str) -> bool:
+    """Detect 403/quota-exhaustion signals in an LLM error message."""
+    lower = message.lower()
+    return any(token in lower for token in ("forbidden", "403", "quota", "rate limit"))
+
+
 class LLMResult:
     """LLM 调用结果"""
     def __init__(
@@ -386,6 +409,8 @@ class LLMClient:
         Returns:
             LLMResult 对象
         """
+        if _is_llm_quota_exhausted():
+            raise LLMError("LLM quota exhausted (circuit breaker open after recent 403)")
         max_tokens = _clamp_max_tokens(max_tokens)
         if not api_key:
             raise LLMError(f"API Key not configured for provider: {provider}")
@@ -397,12 +422,21 @@ class LLMClient:
             {"role": "user", "content": user_prompt},
         ]
 
-        return await client.generate(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        try:
+            return await client.generate(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+        except LLMError as e:
+            if _looks_like_quota_exhaustion(str(e)):
+                _mark_llm_quota_exhausted()
+                logger.warning(
+                    "LLM quota exhausted (403/forbidden); circuit breaker open for %.0fs",
+                    _LLM_QUOTA_COOLDOWN_SECONDS,
+                )
+            raise
 
     async def generate_stream(
         self,
@@ -416,6 +450,8 @@ class LLMClient:
         max_tokens: int = 4096,
         messages: list[dict] | None = None,
     ):
+        if _is_llm_quota_exhausted():
+            raise LLMError("LLM quota exhausted (circuit breaker open after recent 403)")
         max_tokens = _clamp_max_tokens(max_tokens)
         if not api_key:
             raise LLMError(f"API Key not configured for provider: {provider}")
@@ -428,13 +464,22 @@ class LLMClient:
                 {"role": "user", "content": user_prompt},
             ]
 
-        async for chunk in client.generate_stream(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        ):
-            yield chunk
+        try:
+            async for chunk in client.generate_stream(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            ):
+                yield chunk
+        except LLMError as e:
+            if _looks_like_quota_exhaustion(str(e)):
+                _mark_llm_quota_exhausted()
+                logger.warning(
+                    "LLM quota exhausted (403/forbidden); circuit breaker open for %.0fs",
+                    _LLM_QUOTA_COOLDOWN_SECONDS,
+                )
+            raise
 
     def get_supported_providers(self) -> list[str]:
         """获取支持的 LLM 提供商列表"""
