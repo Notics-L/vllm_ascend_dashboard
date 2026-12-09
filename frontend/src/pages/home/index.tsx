@@ -1,10 +1,13 @@
 import { PageContainer } from '@ant-design/pro-components';
-import { useIntl, useModel } from '@umijs/max';
+import { useModel } from '@umijs/max';
 import { Card, Descriptions, Empty, Tag } from 'antd';
+import { createModuleI18n } from '@/utils/i18n';
+
+const i18n = createModuleI18n('home');
 
 export default function HomePage() {
   const { initialState } = useModel('@@initialState');
-  const intl = useIntl();
+  const { t } = i18n.useI18n();
   const currentUser = initialState?.currentUser;
 
   return (
@@ -16,16 +19,14 @@ export default function HomePage() {
           size="small"
           style={{ marginBottom: 24 }}
         >
-          <Descriptions.Item
-            label={intl.formatMessage({ id: 'home.currentUser' })}
-          >
+          <Descriptions.Item label={t('currentUser')}>
             {currentUser?.name ?? '-'}
           </Descriptions.Item>
-          <Descriptions.Item label={intl.formatMessage({ id: 'home.role' })}>
+          <Descriptions.Item label={t('role')}>
             <Tag color="blue">{currentUser?.access ?? '-'}</Tag>
           </Descriptions.Item>
         </Descriptions>
-        <Empty description={intl.formatMessage({ id: 'home.empty' })} />
+        <Empty description={t('empty')} />
       </Card>
     </PageContainer>
   );

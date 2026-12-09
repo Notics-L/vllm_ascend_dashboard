@@ -1,12 +1,7 @@
-import { LocaleModule } from "@/utils/i18n/LocaleModule";
-import type { LocaleMessages } from "@/utils/i18n/types";
+import { defineLocale } from "@/utils/i18n/defineLocale";
 
-class AuthRegisterLocale extends LocaleModule {
-  readonly namespace = "auth";
-  readonly file = "register";
-  readonly description = "注册页面";
-
-  protected readonly zhCN: LocaleMessages = {
+const messages = {
+  "zh-CN": {
     "menu.register": "注册",
 
     "auth.register.title": "注册",
@@ -36,9 +31,8 @@ class AuthRegisterLocale extends LocaleModule {
     "auth.register.submit": "注册并登录",
     "auth.register.success": "注册成功，正在进入看板...",
     "auth.register.failed": "注册失败，请重试。",
-  };
-
-  protected readonly enUS: LocaleMessages = {
+  },
+  "en-US": {
     "menu.register": "Register",
 
     "auth.register.title": "Sign Up",
@@ -69,7 +63,7 @@ class AuthRegisterLocale extends LocaleModule {
     "auth.register.submit": "Sign Up & Sign In",
     "auth.register.success": "Account created. Signing in...",
     "auth.register.failed": "Registration failed. Please retry.",
-  };
-}
+  },
+};
 
-export default new AuthRegisterLocale();
+export const locale = defineLocale(messages);

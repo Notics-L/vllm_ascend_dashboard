@@ -1,49 +1,53 @@
-import { LocaleManager } from "@/utils/i18n/LocaleManager";
-import type { LocaleModule } from "@/utils/i18n/LocaleModule";
-import { setGlobalLocaleManager } from "@/utils/i18n/registry";
-import type { LocaleSource } from "@/utils/i18n/types";
-
-type LocaleFile = { default: LocaleModule };
+import {
+  getAllMessages,
+  registerCommon,
+  registerModule,
+} from '@/utils/i18n/registry';
+import type { Locale, LocaleBundle } from '@/utils/i18n/types';
 
 /**
- * Locale files are discovered automatically from the folder tree:
+ * Runtime directory scan. No registration file, no manual configuration.
  *
- *   src/locales/common/*.ts         -> global shared copy (namespace: common)
- *   src/locales/modules/<name>/*.ts -> module scoped copy
+ *   common/<file>.ts                  -> shared key <file>
+ *   modules/<module...>/<file>.ts     -> namespace <module...>, key <file>
  *
- * Every file must export a `LocaleModule` instance so metadata, namespace and
- * zh-CN / en-US copy stay standardized.
+ * File names must be lowercase kebab-case.
  */
-const commonFiles = import.meta.glob<LocaleFile>("./common/*.ts", {
+const commonFiles = import.meta.glob<LocaleBundle>('./common/*.ts', {
   eager: true,
+  import: 'locale',
 });
-const moduleFiles = import.meta.glob<LocaleFile>("./modules/**/*.ts", {
+const moduleFiles = import.meta.glob<LocaleBundle>('./modules/**/*.ts', {
   eager: true,
+  import: 'locale',
 });
 
-const sources: LocaleSource[] = Object.entries({
-  ...commonFiles,
-  ...moduleFiles,
-}).map(([path, mod]) => {
-  const definition = mod.default;
-  definition.validate();
-  return {
-    path,
-    namespace: definition.qualifiedNamespace,
-    bundle: definition.messages,
-  };
-});
+const basename = (path: string) => path.replace(/^.*\//, '').replace(/\.ts$/, '');
 
-export const localeManager = new LocaleManager({
-  sources,
-  defaultLocale: "zh-CN",
-});
+registerCommon(
+  Object.fromEntries(
+    Object.entries(commonFiles).map(([path, bundle]) => [basename(path), bundle]),
+  ),
+);
 
-setGlobalLocaleManager(localeManager);
+const groups = new Map<string, Record<string, LocaleBundle>>();
+for (const [path, bundle] of Object.entries(moduleFiles)) {
+  const parts = path.replace('./modules/', '').replace(/\.ts$/, '').split('/');
+  const file = parts.pop();
+  if (!file || parts.length === 0) {
+    continue;
+  }
+  const namespace = parts.join('/');
+  const files = groups.get(namespace) ?? {};
+  files[file] = bundle;
+  groups.set(namespace, files);
+}
 
-export const getLocaleMessages = (locale: string) =>
-  localeManager.getMessages(locale);
+for (const [namespace, files] of groups) {
+  registerModule(namespace, files);
+}
 
-export { LocaleManager };
-export type { LocaleModule, LocaleSource };
-export default localeManager;
+/** Umi adapters consume the full flattened message set. */
+export const getLocaleMessages = (locale: Locale) => getAllMessages(locale);
+
+export { getAllMessages, getModuleMessages } from '@/utils/i18n/registry';

@@ -1,12 +1,7 @@
-import { LocaleModule } from "@/utils/i18n/LocaleModule";
-import type { LocaleMessages } from "@/utils/i18n/types";
+import { defineLocale } from "@/utils/i18n/defineLocale";
 
-class CommonCommonLocale extends LocaleModule {
-  readonly namespace = "common";
-  readonly file = "common";
-  readonly description = "全局通用文案：操作、登录态、退出登录";
-
-  protected readonly zhCN: LocaleMessages = {
+const messages = {
+  "zh-CN": {
     "common.save": "保存",
     "common.cancel": "取消",
     "common.copy": "复制",
@@ -17,11 +12,10 @@ class CommonCommonLocale extends LocaleModule {
     "common.forbiddenSubtitle": "抱歉，您没有权限访问此页面。",
     "common.themeSettings": "主题设置",
 
-    "menu.account.logout": "退出登录",
-    "pages.login.logoutFailure": "退出登录失败，请重试。",
-  };
-
-  protected readonly enUS: LocaleMessages = {
+    "common.logout": "退出登录",
+    "common.logoutFailed": "退出登录失败，请重试。",
+  },
+  "en-US": {
     "common.save": "Save",
     "common.cancel": "Cancel",
     "common.copy": "Copy",
@@ -33,9 +27,9 @@ class CommonCommonLocale extends LocaleModule {
       "Sorry, you are not authorized to access this page.",
     "common.themeSettings": "Theme Settings",
 
-    "menu.account.logout": "Logout",
-    "pages.login.logoutFailure": "Sign-out failed. Please try again.",
-  };
-}
+    "common.logout": "Logout",
+    "common.logoutFailed": "Sign-out failed. Please try again.",
+  },
+};
 
-export default new CommonCommonLocale();
+export const locale = defineLocale(messages);

@@ -1,12 +1,7 @@
-import { LocaleModule } from "@/utils/i18n/LocaleModule";
-import type { LocaleMessages } from "@/utils/i18n/types";
+import { defineLocale } from "@/utils/i18n/defineLocale";
 
-class AuthLoginLocale extends LocaleModule {
-  readonly namespace = "auth";
-  readonly file = "login";
-  readonly description = "登录页面";
-
-  protected readonly zhCN: LocaleMessages = {
+const messages = {
+  "zh-CN": {
     "menu.login": "登录",
 
     "auth.login.title": "登录",
@@ -26,9 +21,8 @@ class AuthLoginLocale extends LocaleModule {
 
     "pages.login.success": "登录成功！",
     "pages.login.failure": "登录失败，请重试！",
-  };
-
-  protected readonly enUS: LocaleMessages = {
+  },
+  "en-US": {
     "menu.login": "Login",
 
     "auth.login.title": "Sign In",
@@ -51,7 +45,7 @@ class AuthLoginLocale extends LocaleModule {
 
     "pages.login.success": "Login successful!",
     "pages.login.failure": "Login failed, please try again!",
-  };
-}
+  },
+};
 
-export default new AuthLoginLocale();
+export const locale = defineLocale(messages);

@@ -1,12 +1,7 @@
-import { LocaleModule } from "@/utils/i18n/LocaleModule";
-import type { LocaleMessages } from "@/utils/i18n/types";
+import { defineLocale } from "@/utils/i18n/defineLocale";
 
-class CommonSettingsLocale extends LocaleModule {
-  readonly namespace = "common";
-  readonly file = "settings";
-  readonly description = "布局设置抽屉文案";
-
-  protected readonly zhCN: LocaleMessages = {
+const messages = {
+  "zh-CN": {
     "app.setting.pagestyle": "整体风格设置",
     "app.setting.pagestyle.dark": "暗色菜单风格",
     "app.setting.pagestyle.light": "亮色菜单风格",
@@ -37,9 +32,8 @@ class CommonSettingsLocale extends LocaleModule {
       "拷贝成功，请到 config/defaultSettings.js 中替换默认配置",
     "app.setting.production.hint":
       "配置栏只在开发环境用于预览，生产环境不会展现，请拷贝后手动修改配置文件",
-  };
-
-  protected readonly enUS: LocaleMessages = {
+  },
+  "en-US": {
     "app.setting.pagestyle": "Page style setting",
     "app.setting.pagestyle.dark": "Dark style",
     "app.setting.pagestyle.light": "Light style",
@@ -70,7 +64,7 @@ class CommonSettingsLocale extends LocaleModule {
       "copy success, please replace defaultSettings in config/defaultSettings.js",
     "app.setting.production.hint":
       "Setting panel shows in development environment only, please manually modify",
-  };
-}
+  },
+};
 
-export default new CommonSettingsLocale();
+export const locale = defineLocale(messages);

@@ -1,12 +1,7 @@
-import { LocaleModule } from "@/utils/i18n/LocaleModule";
-import type { LocaleMessages } from "@/utils/i18n/types";
+import { defineLocale } from "@/utils/i18n/defineLocale";
 
-class SystemAuthSettingsLocale extends LocaleModule {
-  readonly namespace = "system";
-  readonly file = "auth-settings";
-  readonly description = "认证设置页面";
-
-  protected readonly zhCN: LocaleMessages = {
+const messages = {
+  "zh-CN": {
     "authSettings.tab.email": "邮箱注册",
     "authSettings.tab.github": "GitHub",
     "authSettings.email.senderMode": "发送方式",
@@ -49,9 +44,8 @@ class SystemAuthSettingsLocale extends LocaleModule {
     "authSettings.github.customCallbackPlaceholder": "留空默认",
     "authSettings.github.enable": "启用 GitHub",
     "authSettings.github.saved": "GitHub 配置已保存",
-  };
-
-  protected readonly enUS: LocaleMessages = {
+  },
+  "en-US": {
     "authSettings.tab.email": "Email Registration",
     "authSettings.tab.github": "GitHub",
     "authSettings.email.senderMode": "Delivery Mode",
@@ -94,7 +88,7 @@ class SystemAuthSettingsLocale extends LocaleModule {
     "authSettings.github.customCallbackPlaceholder": "Default if blank",
     "authSettings.github.enable": "Enable GitHub",
     "authSettings.github.saved": "GitHub settings saved",
-  };
-}
+  },
+};
 
-export default new SystemAuthSettingsLocale();
+export const locale = defineLocale(messages);

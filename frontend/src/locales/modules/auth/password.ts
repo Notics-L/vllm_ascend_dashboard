@@ -1,12 +1,7 @@
-import { LocaleModule } from "@/utils/i18n/LocaleModule";
-import type { LocaleMessages } from "@/utils/i18n/types";
+import { defineLocale } from "@/utils/i18n/defineLocale";
 
-class AuthPasswordLocale extends LocaleModule {
-  readonly namespace = "auth";
-  readonly file = "password";
-  readonly description = "修改密码弹窗";
-
-  protected readonly zhCN: LocaleMessages = {
+const messages = {
+  "zh-CN": {
     "auth.password.menu": "修改密码",
     "auth.password.title": "修改密码",
     "auth.password.current": "当前密码",
@@ -19,9 +14,8 @@ class AuthPasswordLocale extends LocaleModule {
     "auth.password.confirmPlaceholder": "再次输入",
     "auth.password.confirmRequired": "请再次输入新密码",
     "auth.password.success": "密码修改成功",
-  };
-
-  protected readonly enUS: LocaleMessages = {
+  },
+  "en-US": {
     "auth.password.menu": "Change Password",
     "auth.password.title": "Change Password",
     "auth.password.current": "Current Password",
@@ -34,7 +28,7 @@ class AuthPasswordLocale extends LocaleModule {
     "auth.password.confirmPlaceholder": "Confirm password",
     "auth.password.confirmRequired": "Please confirm your new password",
     "auth.password.success": "Password updated",
-  };
-}
+  },
+};
 
-export default new AuthPasswordLocale();
+export const locale = defineLocale(messages);

@@ -1,11 +1,14 @@
 import { KeyOutlined, LogoutOutlined, SkinOutlined } from '@ant-design/icons';
 import { ModalForm, ProFormText } from '@ant-design/pro-components';
-import { history, useIntl, useModel } from '@umijs/max';
+import { history, useModel } from '@umijs/max';
 import type { MenuProps } from 'antd';
 import { App, Spin } from 'antd';
 import { type ReactNode, useState } from 'react';
 import { authErrorMessage, changePassword, logout } from '@/services/auth';
 import HeaderDropdown from '../HeaderDropdown';
+import { createModuleI18n } from '@/utils/i18n';
+
+const i18n = createModuleI18n('auth');
 
 type GlobalHeaderRightProps = {
   children?: ReactNode;
@@ -16,8 +19,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
 }) => {
   const { initialState, setInitialState } = useModel('@@initialState');
   const { message } = App.useApp();
-  const intl = useIntl();
-  const t = (id: string) => intl.formatMessage({ id });
+  const { t } = i18n.useI18n();
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const menuItems: MenuProps['items'] = [
@@ -37,7 +39,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
     {
       key: 'logout',
       icon: <LogoutOutlined />,
-      label: t('menu.account.logout'),
+      label: t('common.logout'),
     },
   ];
 
@@ -52,10 +54,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
       } catch (error) {
         message.error(
           authErrorMessage(error) ??
-            intl.formatMessage({
-              id: 'pages.login.logoutFailure',
-              defaultMessage: '退出登录失败，请重试。',
-            }),
+            t('common.logoutFailed'),
         );
         return;
       }

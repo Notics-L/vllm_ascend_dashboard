@@ -1,12 +1,7 @@
-import { LocaleModule } from "@/utils/i18n/LocaleModule";
-import type { LocaleMessages } from "@/utils/i18n/types";
+import { defineLocale } from "@/utils/i18n/defineLocale";
 
-class CommonFeedbackLocale extends LocaleModule {
-  readonly namespace = "common";
-  readonly file = "feedback";
-  readonly description = "全局网络与异常反馈文案";
-
-  protected readonly zhCN: LocaleMessages = {
+const messages = {
+  "zh-CN": {
     "app.network.offline": "当前处于离线状态，部分功能可能不可用",
     "app.error.chunk.title": "页面加载失败",
     "app.error.chunk.description.offline":
@@ -19,9 +14,8 @@ class CommonFeedbackLocale extends LocaleModule {
     "app.error.reload": "刷新页面",
     "app.error.home": "返回首页",
     "app.request.offline": "网络不可用，请检查网络连接后重试。",
-  };
-
-  protected readonly enUS: LocaleMessages = {
+  },
+  "en-US": {
     "app.network.offline":
       "You are currently offline. Some features may be unavailable.",
     "app.error.chunk.title": "Failed to load page",
@@ -37,7 +31,7 @@ class CommonFeedbackLocale extends LocaleModule {
     "app.error.home": "Back Home",
     "app.request.offline":
       "Network unavailable. Please check your connection and try again.",
-  };
-}
+  },
+};
 
-export default new CommonFeedbackLocale();
+export const locale = defineLocale(messages);

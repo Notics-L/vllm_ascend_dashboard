@@ -1,5 +1,5 @@
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
-import { Link, useIntl } from '@umijs/max';
+import { Link } from '@umijs/max';
 import { Alert, App, Button, Form, Input } from 'antd';
 import { type FC, useEffect, useState } from 'react';
 import {
@@ -10,6 +10,9 @@ import {
   login,
 } from '@/services/auth';
 import AuthLayout from '../components/AuthLayout';
+import { createModuleI18n } from '@/utils/i18n';
+
+const i18n = createModuleI18n('auth');
 
 const OAUTH_ERROR_KEYS: Record<string, string> = {
   'auth.github_state_invalid': 'auth.login.oauthError.stateInvalid',
@@ -38,7 +41,7 @@ const Login: FC = () => {
     github_oauth: false,
   });
   const { message } = App.useApp();
-  const intl = useIntl();
+  const { t } = i18n.useI18n();
 
   const searchParams = new URLSearchParams(window.location.search);
   const redirect = searchParams.get('redirect');
@@ -48,7 +51,7 @@ const Login: FC = () => {
     if (oauthError) {
       const msgKey =
         OAUTH_ERROR_KEYS[oauthError] ?? 'auth.login.oauthError.loginFailed';
-      setLoginError(intl.formatMessage({ id: msgKey }));
+      setLoginError(t(msgKey));
     }
     getAuthProviders()
       .then(setProviders)
@@ -64,19 +67,13 @@ const Login: FC = () => {
     try {
       await login(values);
       message.success(
-        intl.formatMessage({
-          id: 'pages.login.success',
-          defaultMessage: '登录成功！',
-        }),
+        t('pages.login.success'),
       );
       window.location.assign(getSafeRedirectUrl(redirect));
     } catch (error) {
       setLoginError(
         authErrorMessage(error) ??
-          intl.formatMessage({
-            id: 'pages.login.failure',
-            defaultMessage: '登录失败，请重试！',
-          }),
+          t('pages.login.failure'),
       );
     } finally {
       setSubmitting(false);
@@ -85,14 +82,14 @@ const Login: FC = () => {
 
   return (
     <AuthLayout
-      pageTitle={intl.formatMessage({ id: 'auth.login.title' })}
-      subtitle={intl.formatMessage({ id: 'auth.login.subtitle' })}
+      pageTitle={t('auth.login.title')}
+      subtitle={t('auth.login.subtitle')}
       showGitHub={providers.github_oauth}
       onGitHubClick={() => window.location.assign(getGitHubLoginUrl(redirect))}
       footerLink={
         providers.email_register ? (
           <Link to="/user/register">
-            {intl.formatMessage({ id: 'auth.login.registerLink' })}
+            {t('auth.login.registerLink')}
           </Link>
         ) : undefined
       }
@@ -117,17 +114,13 @@ const Login: FC = () => {
           rules={[
             {
               required: true,
-              message: intl.formatMessage({
-                id: 'auth.login.identifierRequired',
-              }),
+              message: t('auth.login.identifierRequired'),
             },
           ]}
         >
           <Input
             prefix={<UserOutlined style={{ color: '#bfbfbf' }} />}
-            placeholder={intl.formatMessage({
-              id: 'auth.login.identifierPlaceholder',
-            })}
+            placeholder={t('auth.login.identifierPlaceholder')}
             autoComplete="username"
           />
         </Form.Item>
@@ -138,17 +131,13 @@ const Login: FC = () => {
           rules={[
             {
               required: true,
-              message: intl.formatMessage({
-                id: 'auth.login.passwordRequired',
-              }),
+              message: t('auth.login.passwordRequired'),
             },
           ]}
         >
           <Input.Password
             prefix={<LockOutlined style={{ color: '#bfbfbf' }} />}
-            placeholder={intl.formatMessage({
-              id: 'auth.login.passwordPlaceholder',
-            })}
+            placeholder={t('auth.login.passwordPlaceholder')}
             autoComplete="current-password"
           />
         </Form.Item>
@@ -161,7 +150,7 @@ const Login: FC = () => {
             loading={submitting}
             style={{ height: 42, borderRadius: 8, fontWeight: 500 }}
           >
-            {intl.formatMessage({ id: 'auth.login.submit' })}
+            {t('auth.login.submit')}
           </Button>
         </Form.Item>
       </Form>

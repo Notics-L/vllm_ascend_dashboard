@@ -1,9 +1,8 @@
-import { useCallback } from "react";
-import { useIntl } from "@umijs/max";
-import { formatLocaleMessage, type LocaleValues } from "./format";
-import { getGlobalLocaleManager } from "./registry";
-import type { Locale } from "./types";
-import type { LocaleMessages } from "./types";
+import { useCallback, useMemo } from 'react';
+import { getIntl, useIntl } from '@umijs/max';
+import { formatLocaleMessage, type LocaleValues } from './format';
+import { getAllMessages, getModuleMessages } from './registry';
+import type { Locale, LocaleMessages } from './types';
 
 export interface ModuleI18nHook {
   /** Format a key. Messages are `common + current module`, following Umi locale. */
@@ -16,77 +15,66 @@ export interface ModuleI18nHook {
 
 export interface ModuleI18n {
   namespace: string;
-  /** Reactive hook: re-renders when Umi switches language. */
+  /** Reactive hook; Umi drives re-rendering and locale switching. */
   useI18n: () => ModuleI18nHook;
-  /** Non-hook accessor, resolves locale from environment. */
-  t: (key: string, values?: LocaleValues, locale?: string) => string;
-  /** Merged messages: common + module. */
-  getMessages: (locale?: string) => LocaleMessages;
-  /** Module-only messages, without common. */
-  getOwnMessages: (locale?: string) => LocaleMessages;
+  /** Non-hook accessor; Umi `getIntl` supplies the active locale. */
+  t: (key: string, values?: LocaleValues) => string;
+  getMessages: (locale?: Locale) => LocaleMessages;
 }
 
 /**
- * Bind a page/component to one module namespace.
+ * Bind a page to one module. This only adds isolation and common merging;
+ * locale state and switching remain Umi's responsibility.
  *
  *   const i18n = createModuleI18n('system/users');
- *
- *   function Page() {
- *     const { t } = i18n.useI18n();
- *     return <span>{t('users.title')}</span>;
- *   }
- *
- * Keys are read from the current module plus shared `common` copy, and follow
- * the active Umi locale automatically.
+ *   const { t } = i18n.useI18n();
+ *   t('success'); // module-local short key
  */
 export function createModuleI18n(namespace: string): ModuleI18n {
   const useI18n = (): ModuleI18nHook => {
     const intl = useIntl();
     const locale = intl.locale as Locale;
-    const messages = getGlobalLocaleManager().getMessages(locale, namespace);
+    const messages = useMemo(
+      () => ({
+        ...getAllMessages(locale),
+        ...getModuleMessages(namespace, locale),
+      }),
+      [locale],
+    );
 
     const t = useCallback(
-      (key: string, values?: LocaleValues): string => {
-        const template = messages[key];
-        if (process.env.NODE_ENV !== "production" && template === undefined) {
-          console.warn(
-            `[i18n] Key "${key}" not found in module "${namespace}" (locale: ${locale}). ` +
-              "Only module and common copy can be read here."
-          );
-          return key;
-        }
-        return formatLocaleMessage(template ?? key, values);
-      },
-      [messages, namespace, locale]
+      (key: string, values?: LocaleValues): string =>
+        formatLocaleMessage(messages[key] ?? key, values),
+      [messages],
     );
 
     return { t, locale, messages };
   };
 
-  const t = (key: string, values?: LocaleValues, locale?: string): string => {
-    const manager = getGlobalLocaleManager();
-    const activeLocale = locale ?? manager.getLocale();
-    const messages = manager.getMessages(activeLocale, namespace);
-    if (process.env.NODE_ENV !== "production" && messages[key] === undefined) {
-      console.warn(
-        `[i18n] Key "${key}" not found in module "${namespace}" (locale: ${activeLocale}).`
-      );
-    }
-    return manager.t(key, values, activeLocale, namespace);
+  const t = (key: string, values?: LocaleValues): string => {
+    const locale = getIntl().locale as Locale;
+    const messages = {
+      ...getAllMessages(locale),
+      ...getModuleMessages(namespace, locale),
+    };
+    return formatLocaleMessage(messages[key] ?? key, values);
   };
 
   return {
     namespace,
     useI18n,
     t,
-    getMessages: (locale?: string) =>
-      getGlobalLocaleManager().getMessages(locale, namespace),
-    getOwnMessages: (locale?: string) =>
-      getGlobalLocaleManager().getOwnMessages(namespace, locale),
+    getMessages: (locale?: Locale) => {
+      const active = locale ?? (getIntl().locale as Locale);
+      return {
+        ...getAllMessages(active),
+        ...getModuleMessages(namespace, active),
+      };
+    },
   };
 }
 
-/** Shorthand hook when you only need the bound formatter. */
+/** One-line hook for components that only need the bound formatter. */
 export function useModuleI18n(namespace: string): ModuleI18nHook {
   return createModuleI18n(namespace).useI18n();
 }

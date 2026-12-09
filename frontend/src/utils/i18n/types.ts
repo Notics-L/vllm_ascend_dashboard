@@ -13,21 +13,3 @@ export type LocaleMessages = Record<string, string>;
  * } satisfies LocaleBundle;
  */
 export type LocaleBundle = Record<Locale, LocaleMessages>;
-
-export interface LocaleSource {
-  /** Path relative to `src/locales`, used for diagnostics. */
-  path: string;
-  /** Dot-free directory namespace, e.g. `system/users`. */
-  namespace: string;
-  bundle: LocaleBundle;
-}
-
-export interface LocaleManagerOptions {
-  sources: LocaleSource[];
-  defaultLocale?: Locale;
-  supportedLocales?: readonly Locale[];
-  /** Storage keys checked in order. `umi_locale` keeps native Umi switching in sync. */
-  storageKeys?: string[];
-  storage?: Pick<Storage, "getItem" | "setItem">;
-  navigator?: Pick<Navigator, "language" | "languages">;
-}

@@ -4,7 +4,7 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { Link, useIntl } from '@umijs/max';
+import { Link } from '@umijs/max';
 import { Alert, App, Button, Col, Form, Input, Result, Row, Spin } from 'antd';
 import { type FC, useEffect, useState } from 'react';
 import {
@@ -16,10 +16,13 @@ import {
   sendRegisterCode,
 } from '@/services/auth';
 import AuthLayout from '../components/AuthLayout';
+import { createModuleI18n } from '@/utils/i18n';
+
+const i18n = createModuleI18n('auth');
 
 const Register: FC = () => {
   const [form] = Form.useForm();
-  const intl = useIntl();
+  const { t } = i18n.useI18n();
   const [registerError, setRegisterError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [sendingCode, setSendingCode] = useState(false);
@@ -57,13 +60,13 @@ const Register: FC = () => {
     try {
       const tip = await sendRegisterCode(email);
       message.success(
-        tip || intl.formatMessage({ id: 'auth.register.codeSent' }),
+        tip || t('auth.register.codeSent'),
       );
       setCountdown(60);
     } catch (error) {
       setRegisterError(
         authErrorMessage(error) ??
-          intl.formatMessage({ id: 'auth.register.codeFailed' }),
+          t('auth.register.codeFailed'),
       );
     } finally {
       setSendingCode(false);
@@ -85,12 +88,12 @@ const Register: FC = () => {
         code: values.code,
         password: values.password,
       });
-      message.success(intl.formatMessage({ id: 'auth.register.success' }));
+      message.success(t('auth.register.success'));
       window.location.assign('/home');
     } catch (error) {
       setRegisterError(
         authErrorMessage(error) ??
-          intl.formatMessage({ id: 'auth.register.failed' }),
+          t('auth.register.failed'),
       );
     } finally {
       setSubmitting(false);
@@ -99,13 +102,13 @@ const Register: FC = () => {
 
   return (
     <AuthLayout
-      pageTitle={intl.formatMessage({ id: 'auth.register.title' })}
-      subtitle={intl.formatMessage({ id: 'auth.register.subtitle' })}
+      pageTitle={t('auth.register.title')}
+      subtitle={t('auth.register.subtitle')}
       showGitHub={providers.github_oauth}
       onGitHubClick={() => window.location.assign(getGitHubLoginUrl('/home'))}
       footerLink={
         <Link to="/user/login">
-          {intl.formatMessage({ id: 'auth.register.backToLogin' })}
+          {t('auth.register.backToLogin')}
         </Link>
       }
     >
@@ -116,15 +119,13 @@ const Register: FC = () => {
       ) : !providers.email_register ? (
         <Result
           status="info"
-          title={intl.formatMessage({ id: 'auth.register.disabledTitle' })}
-          subTitle={intl.formatMessage({
-            id: 'auth.register.disabledSubtitle',
-          })}
+          title={t('auth.register.disabledTitle')}
+          subTitle={t('auth.register.disabledSubtitle')}
           style={{ padding: '8px 0' }}
           extra={
             <Link to="/user/login">
               <Button type="primary">
-                {intl.formatMessage({ id: 'auth.register.backToLogin' })}
+                {t('auth.register.backToLogin')}
               </Button>
             </Link>
           }
@@ -152,23 +153,17 @@ const Register: FC = () => {
               rules={[
                 {
                   required: true,
-                  message: intl.formatMessage({
-                    id: 'auth.register.usernameRequired',
-                  }),
+                  message: t('auth.register.usernameRequired'),
                 },
                 {
                   max: 64,
-                  message: intl.formatMessage({
-                    id: 'auth.register.usernameMax',
-                  }),
+                  message: t('auth.register.usernameMax'),
                 },
               ]}
             >
               <Input
                 prefix={<UserOutlined style={{ color: '#bfbfbf' }} />}
-                placeholder={intl.formatMessage({
-                  id: 'auth.register.usernamePlaceholder',
-                })}
+                placeholder={t('auth.register.usernamePlaceholder')}
                 autoComplete="username"
               />
             </Form.Item>
@@ -179,23 +174,17 @@ const Register: FC = () => {
               rules={[
                 {
                   required: true,
-                  message: intl.formatMessage({
-                    id: 'auth.register.emailRequired',
-                  }),
+                  message: t('auth.register.emailRequired'),
                 },
                 {
                   type: 'email',
-                  message: intl.formatMessage({
-                    id: 'auth.register.emailInvalid',
-                  }),
+                  message: t('auth.register.emailInvalid'),
                 },
               ]}
             >
               <Input
                 prefix={<MailOutlined style={{ color: '#bfbfbf' }} />}
-                placeholder={intl.formatMessage({
-                  id: 'auth.register.emailPlaceholder',
-                })}
+                placeholder={t('auth.register.emailPlaceholder')}
                 autoComplete="email"
               />
             </Form.Item>
@@ -209,15 +198,11 @@ const Register: FC = () => {
                     rules={[
                       {
                         required: true,
-                        message: intl.formatMessage({
-                          id: 'auth.register.codeRequired',
-                        }),
+                        message: t('auth.register.codeRequired'),
                       },
                       {
                         len: 6,
-                        message: intl.formatMessage({
-                          id: 'auth.register.codeLen',
-                        }),
+                        message: t('auth.register.codeLen'),
                       },
                     ]}
                   >
@@ -227,9 +212,7 @@ const Register: FC = () => {
                           style={{ color: '#bfbfbf' }}
                         />
                       }
-                      placeholder={intl.formatMessage({
-                        id: 'auth.register.codePlaceholder',
-                      })}
+                      placeholder={t('auth.register.codePlaceholder')}
                       maxLength={6}
                     />
                   </Form.Item>
@@ -243,7 +226,7 @@ const Register: FC = () => {
                   >
                     {countdown > 0
                       ? `${countdown}s`
-                      : intl.formatMessage({ id: 'auth.register.getCode' })}
+                      : t('auth.register.getCode')}
                   </Button>
                 </Col>
               </Row>
@@ -255,23 +238,17 @@ const Register: FC = () => {
               rules={[
                 {
                   required: true,
-                  message: intl.formatMessage({
-                    id: 'auth.register.passwordRequired',
-                  }),
+                  message: t('auth.register.passwordRequired'),
                 },
                 {
                   min: 8,
-                  message: intl.formatMessage({
-                    id: 'auth.register.passwordMin',
-                  }),
+                  message: t('auth.register.passwordMin'),
                 },
               ]}
             >
               <Input.Password
                 prefix={<LockOutlined style={{ color: '#bfbfbf' }} />}
-                placeholder={intl.formatMessage({
-                  id: 'auth.register.passwordPlaceholder',
-                })}
+                placeholder={t('auth.register.passwordPlaceholder')}
                 autoComplete="new-password"
               />
             </Form.Item>
@@ -283,9 +260,7 @@ const Register: FC = () => {
               rules={[
                 {
                   required: true,
-                  message: intl.formatMessage({
-                    id: 'auth.register.confirmPasswordRequired',
-                  }),
+                  message: t('auth.register.confirmPasswordRequired'),
                 },
                 ({ getFieldValue }) => ({
                   validator(_, value) {
@@ -294,9 +269,7 @@ const Register: FC = () => {
                     }
                     return Promise.reject(
                       new Error(
-                        intl.formatMessage({
-                          id: 'auth.register.passwordMismatch',
-                        }),
+                        t('auth.register.passwordMismatch'),
                       ),
                     );
                   },
@@ -305,9 +278,7 @@ const Register: FC = () => {
             >
               <Input.Password
                 prefix={<LockOutlined style={{ color: '#bfbfbf' }} />}
-                placeholder={intl.formatMessage({
-                  id: 'auth.register.confirmPasswordPlaceholder',
-                })}
+                placeholder={t('auth.register.confirmPasswordPlaceholder')}
                 autoComplete="new-password"
               />
             </Form.Item>
@@ -320,7 +291,7 @@ const Register: FC = () => {
                 loading={submitting}
                 style={{ height: 42, borderRadius: 8, fontWeight: 500 }}
               >
-                {intl.formatMessage({ id: 'auth.register.submit' })}
+                {t('auth.register.submit')}
               </Button>
             </Form.Item>
           </Form>
