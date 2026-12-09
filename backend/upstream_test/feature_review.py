@@ -177,6 +177,16 @@ def _evidence_text(evidence: Iterable[Mapping[str, Any]]) -> str:
         versioned = item.get("version")
         if versioned:
             lines.append(f"  新增用例集：{versioned.get('status')}")
+        local = item.get("local")
+        if local:
+            category = local.get("category")
+            suffix = f"（原因：{category}）" if category else ""
+            lines.append(
+                f"  上游测试情况：{local.get('status') or 'unknown'}"
+                f"（{local.get('version') or '历史'}）{suffix}"
+            )
+        else:
+            lines.append("  上游测试情况：无历史执行记录")
         issues = item.get("issues") or []
         if issues:
             issue_text = "；".join(

@@ -35,6 +35,9 @@ import {
 
 import {
   getUpstreamLandscape,
+  type LocalCaseAreaRow,
+  type LocalCaseFileRow,
+  type LocalCaseSummary,
   type UpstreamLandscapeArea,
   type UpstreamSubArea,
 } from '../../services/upstreamTest'
@@ -145,6 +148,196 @@ function SubAreaPanel({ rows }: { rows: UpstreamSubArea[] }) {
         scroll={{ x: 560 }}
       />
     </Space>
+  )
+}
+
+/**
+ * 上游用例测试情况：汇总 local/ 目录全部 CSV 的执行结果。
+ *
+ * 口径由后端给出：同一用例只出现在一个文件里；「是否已删除=是」的行
+ * 已在统计与展示前排除。
+ */
+function LocalTestsCard({
+  summary,
+  issues,
+}: {
+  summary: LocalCaseSummary
+  issues?: Record<string, number>
+}) {
+  const totals = summary.totals
+  const notPassed = totals.failed + totals.skipped + totals.unknown
+  const passRate = totals.total ? `${((totals.passed / totals.total) * 100).toFixed(1)}%` : '-'
+  const reasons = summary.failure_reasons ?? []
+  const issueOpen = issues?.open ?? 0
+  const issueResolved = issues?.resolved ?? 0
+  const issueOther = issues?.other ?? 0
+  const issueTotal = issueOpen + issueResolved + issueOther
+
+  const fileColumns: TableColumnsType<LocalCaseFileRow> = [
+    {
+      title: '文件 / 版本',
+      dataIndex: 'version',
+      width: 160,
+      render: (version: string, record) => (
+        <Space direction="vertical" size={0}>
+          <Text strong style={{ fontSize: 12 }}>
+            {version}
+          </Text>
+          <Text type="secondary" style={{ fontSize: 11 }}>
+            local/{record.file}
+          </Text>
+        </Space>
+      ),
+    },
+    { title: '用例数', dataIndex: 'total', width: 80, align: 'right' },
+    {
+      title: '通过',
+      dataIndex: 'passed',
+      width: 70,
+      align: 'right',
+      render: (value: number) => <Text style={{ fontSize: 12, color: '#16a34a' }}>{value}</Text>,
+    },
+    { title: '失败', dataIndex: 'failed', width: 70, align: 'right' },
+    { title: '跳过', dataIndex: 'skipped', width: 70, align: 'right' },
+    { title: '未知', dataIndex: 'unknown', width: 70, align: 'right' },
+    {
+      title: '已删除（排除）',
+      dataIndex: 'removed_excluded',
+      width: 110,
+      align: 'right',
+      render: (value: number) => <Text type="secondary" style={{ fontSize: 12 }}>{value}</Text>,
+    },
+  ]
+
+  const areaColumns: TableColumnsType<LocalCaseAreaRow> = [
+    {
+      title: '目录',
+      dataIndex: 'area',
+      width: 200,
+      render: (area: string) => <Text style={{ fontSize: 12 }}>tests/{area}</Text>,
+    },
+    { title: '用例数', dataIndex: 'total', width: 80, align: 'right', sorter: (a, b) => a.total - b.total },
+    {
+      title: '通过',
+      dataIndex: 'passed',
+      width: 70,
+      align: 'right',
+      render: (value: number) => <Text style={{ fontSize: 12, color: '#16a34a' }}>{value}</Text>,
+    },
+    { title: '失败', dataIndex: 'failed', width: 70, align: 'right' },
+    { title: '跳过', dataIndex: 'skipped', width: 70, align: 'right' },
+    { title: '未知', dataIndex: 'unknown', width: 70, align: 'right' },
+  ]
+
+  return (
+    <Card title="上游用例测试情况（local 全部 CSV）" size="small">
+      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Row gutter={16}>
+          <Col xs={12} md={6}>
+            <Statistic title="执行用例总数" value={totals.total} />
+          </Col>
+          <Col xs={12} md={6}>
+            <Statistic title="通过" value={totals.passed} valueStyle={{ color: '#16a34a' }} />
+          </Col>
+          <Col xs={12} md={6}>
+            <Statistic title="未通过（失败/跳过/未知）" value={notPassed} valueStyle={{ color: '#cf1322' }} />
+          </Col>
+          <Col xs={12} md={6}>
+            <Statistic title="通过率" value={passRate} />
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col xs={24} lg={12}>
+            <Space direction="vertical" size={4} style={{ width: '100%' }}>
+              <Text strong style={{ fontSize: 13 }}>
+                未通过原因分类
+              </Text>
+              {reasons.length ? (
+                <ResponsiveContainer width="100%" height={260}>
+                  <PieChart>
+                    <Pie
+                      data={reasons}
+                      dataKey="count"
+                      nameKey="reason"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={50}
+                      outerRadius={90}
+                      paddingAngle={1}
+                    >
+                      {reasons.map((entry, index) => (
+                        <Cell key={entry.reason} fill={AREA_COLORS[index % AREA_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Legend />
+                    <ChartTooltip formatter={(value: number) => [`${value} 条`, '用例']} />
+                  </PieChart>
+                </ResponsiveContainer>
+              ) : (
+                <Empty description="暂无未通过用例" />
+              )}
+            </Space>
+          </Col>
+          <Col xs={24} lg={12}>
+            <Space direction="vertical" size={10} style={{ width: '100%' }}>
+              <Text strong style={{ fontSize: 13 }}>
+                相关 issue
+              </Text>
+              <Row gutter={16}>
+                <Col span={6}>
+                  <Statistic title="未关闭" value={issueOpen} valueStyle={{ color: '#cf1322' }} />
+                </Col>
+                <Col span={6}>
+                  <Statistic title="已修复" value={issueResolved} valueStyle={{ color: '#16a34a' }} />
+                </Col>
+                <Col span={6}>
+                  <Statistic title="其他" value={issueOther} />
+                </Col>
+                <Col span={6}>
+                  <Statistic title="合计" value={issueTotal} />
+                </Col>
+              </Row>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                汇总 local/ 目录下全部 CSV；「是否已删除=是」的 {summary.removed_excluded} 条已排除，不纳入统计与展示。
+              </Text>
+            </Space>
+          </Col>
+        </Row>
+        <Tabs
+          size="small"
+          items={[
+            {
+              key: 'files',
+              label: '按版本',
+              children: (
+                <Table
+                  size="small"
+                  rowKey="file"
+                  dataSource={summary.files}
+                  columns={fileColumns}
+                  pagination={false}
+                  scroll={{ x: 720 }}
+                />
+              ),
+            },
+            {
+              key: 'areas',
+              label: `按目录（${summary.areas.length}）`,
+              children: (
+                <Table
+                  size="small"
+                  rowKey="area"
+                  dataSource={summary.areas}
+                  columns={areaColumns}
+                  pagination={{ defaultPageSize: 10, pageSizeOptions: [10, 20, 50], showSizeChanger: true, showTotal: (total) => `共 ${total} 个目录` }}
+                  scroll={{ x: 620 }}
+                />
+              ),
+            },
+          ]}
+        />
+      </Space>
+    </Card>
   )
 }
 
@@ -396,6 +589,10 @@ export default function UpstreamLandscape() {
         <Card title="重点目录拆解（V1 架构 / 模型）" size="small">
           <Tabs items={subAreaTabs} />
         </Card>
+      )}
+
+      {landscape.local_tests && landscape.local_tests.totals?.total > 0 && (
+        <LocalTestsCard summary={landscape.local_tests} issues={landscape.issues_summary} />
       )}
 
       <Card title="各目录明细" size="small">

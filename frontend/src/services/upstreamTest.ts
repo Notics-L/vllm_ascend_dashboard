@@ -162,6 +162,34 @@ export interface UpstreamSubArea {
   avg_bytes: number
 }
 
+export interface LocalCaseStatusCounts {
+  total: number
+  passed: number
+  failed: number
+  skipped: number
+  unknown: number
+}
+
+export interface LocalCaseFileRow extends LocalCaseStatusCounts {
+  file: string
+  version: string
+  removed_excluded: number
+}
+
+export interface LocalCaseAreaRow extends LocalCaseStatusCounts {
+  area: string
+}
+
+export interface LocalCaseSummary {
+  totals: LocalCaseStatusCounts
+  files: LocalCaseFileRow[]
+  areas: LocalCaseAreaRow[]
+  // 未通过用例按「原因分类」聚合（已合并尾部为「其他」）
+  failure_reasons?: Array<{ reason: string; count: number }>
+  // 「是否已删除=是」被排除的条数
+  removed_excluded: number
+}
+
 export interface UpstreamLandscape {
   available: boolean
   cached?: boolean
@@ -178,6 +206,10 @@ export interface UpstreamLandscape {
   areas?: UpstreamLandscapeArea[]
   // 重点目录（v1 / models）按二级子目录的拆解
   sub_areas?: Record<string, UpstreamSubArea[]>
+  // local/ 下全部 CSV 的执行情况汇总（排除已删除用例）
+  local_tests?: LocalCaseSummary
+  // 上游 issue 概况（open / resolved / other）
+  issues_summary?: Record<string, number>
 }
 
 export async function getUpstreamOverview(): Promise<UpstreamOverview> {
@@ -225,6 +257,12 @@ export interface FeatureReviewCase {
   weekly: FeatureReviewStatus | null
   version: FeatureReviewStatus | null
   issues: FeatureReviewIssue[]
+  // 该用例在 local CSV（上游测试情况）里的历史执行结果
+  local?: {
+    status?: string | null
+    category?: string | null
+    version?: string | null
+  } | null
 }
 
 export interface FeatureReviewProblem {
@@ -250,6 +288,16 @@ export interface FeatureReview {
   // 模型识别出的相关用例总数（可能超过展示上限）
   reported_total?: number
   truncated?: boolean
+  // 相关用例在 local CSV 里的执行情况统计
+  local_summary?: {
+    total: number
+    recorded: number
+    passed: number
+    failed: number
+    skipped: number
+    unknown: number
+    missing: number
+  }
   cases?: FeatureReviewCase[]
   problems?: FeatureReviewProblem[]
   gaps?: string[]
