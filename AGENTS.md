@@ -100,8 +100,8 @@ schemas     ──▶  core, i18n, pydantic
 
 - **NEVER** hardcode Chinese or English user-facing copy in TSX/TS files.
 - Always read copy through `useIntl()` / `getIntl()` and maintain matched key pairs in:
-  - `frontend/src/locales/zh-CN/dashboard.ts` and `frontend/src/locales/en-US/dashboard.ts`
-  - `frontend/src/locales/zh-CN/menu.ts` and `frontend/src/locales/en-US/menu.ts` (for menu items)
+  - `frontend/src/locales/{common,modules}/**.ts` (language pairs live in the same file)
+  - `frontend/src/locales/{zh-CN,en-US}.ts` (explicit merge adapters)
 
 ### 5.3 Layout Consistency & Module Isolation
 
@@ -146,6 +146,6 @@ Keep documentation strictly accurate and **1:1 paired** between `docs/en/` and `
      ```
 - **After frontend edits**:
   1. Run `cd frontend && npm run tsc` with **0 errors**.
-  2. Verify 100% key parity between `zh-CN/dashboard.ts` and `en-US/dashboard.ts`, zero hardcoded copy, and compliance with Minimalist UI Text.
+  2. Verify `npm run tsc` (compile-time key parity via `defineLocale`), zero hardcoded copy, and compliance with Minimalist UI Text.
 - **After documentation edits**: Verify all relative markdown links resolve to existing files.
 - **Git Hygiene**: Never commit `.env`, `*.log`, `.idea/`, `.vscode/`, `__pycache__/`, `.venv/`, `node_modules/`, or `dist/`. Inspect `git status` and `git diff --cached` before committing, and use Conventional Commits (`feat(...)`, `fix(...)`, `docs:`, `chore:`).

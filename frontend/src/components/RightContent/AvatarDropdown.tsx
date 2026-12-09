@@ -6,9 +6,8 @@ import { App, Spin } from 'antd';
 import { type ReactNode, useState } from 'react';
 import { authErrorMessage, changePassword, logout } from '@/services/auth';
 import HeaderDropdown from '../HeaderDropdown';
-import { createModuleI18n } from '@/utils/i18n';
+import { useT } from '@/utils/i18n';
 
-const i18n = createModuleI18n('auth');
 
 type GlobalHeaderRightProps = {
   children?: ReactNode;
@@ -19,7 +18,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
 }) => {
   const { initialState, setInitialState } = useModel('@@initialState');
   const { message } = App.useApp();
-  const { t } = i18n.useI18n();
+  const t = useT('auth.password');
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const menuItems: MenuProps['items'] = [

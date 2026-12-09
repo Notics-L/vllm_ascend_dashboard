@@ -10,9 +10,8 @@ import {
   login,
 } from '@/services/auth';
 import AuthLayout from '../components/AuthLayout';
-import { createModuleI18n } from '@/utils/i18n';
+import { useT } from '@/utils/i18n';
 
-const i18n = createModuleI18n('auth');
 
 const OAUTH_ERROR_KEYS: Record<string, string> = {
   'auth.github_state_invalid': 'auth.login.oauthError.stateInvalid',
@@ -41,7 +40,7 @@ const Login: FC = () => {
     github_oauth: false,
   });
   const { message } = App.useApp();
-  const { t } = i18n.useI18n();
+  const t = useT('auth.login');
 
   const searchParams = new URLSearchParams(window.location.search);
   const redirect = searchParams.get('redirect');
@@ -67,13 +66,13 @@ const Login: FC = () => {
     try {
       await login(values);
       message.success(
-        t('pages.login.success'),
+        t('success'),
       );
       window.location.assign(getSafeRedirectUrl(redirect));
     } catch (error) {
       setLoginError(
         authErrorMessage(error) ??
-          t('pages.login.failure'),
+          t('failure'),
       );
     } finally {
       setSubmitting(false);

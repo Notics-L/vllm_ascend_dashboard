@@ -34,15 +34,14 @@ import {
   type UserRole,
   updateUser,
 } from '@/services/users';
-import { createModuleI18n } from '@/utils/i18n';
+import { useT } from '@/utils/i18n';
 
-const i18n = createModuleI18n('system/users');
 
 export default function UserManagementPage() {
   const actionRef = useRef<ActionType>(null);
   const { initialState } = useModel('@@initialState');
   const { message } = App.useApp();
-  const { t } = i18n.useI18n();
+  const t = useT('users');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState<UserRecord | null>(null);

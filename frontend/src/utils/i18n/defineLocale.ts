@@ -1,23 +1,36 @@
-import type { Locale, LocaleBundle, LocaleMessages } from './types';
+export const SUPPORTED_LOCALES = ['zh-CN', 'en-US'] as const;
 
-type LocaleFileMessages<Z extends LocaleMessages> = {
-  'zh-CN': Z;
-} & {
-  [L in Locale]: Record<keyof Z, string>;
-};
+export type Locale = (typeof SUPPORTED_LOCALES)[number];
+
+export type LocaleMessages = Record<string, string>;
+
+export type LocaleBundle = Record<Locale, LocaleMessages>;
 
 /**
- * Validate and type a locale file.
+ * Declare a module's copy under a prefix. Every key is expanded to
+ * `${prefix}.${key}` (or kept as-is when prefix is empty), so keys stay short
+ * in source and never collide in Umi's flat global message map.
  *
- * The caller keeps the object separate, then passes it in:
- *
- *   const locale = { 'zh-CN': {...}, 'en-US': {...} };
- *   export default defineLocale(locale);
- *
- * `zh-CN` drives the key set; other languages must match exactly.
+ * The inline `en-US` object is checked against the keys inferred from
+ * `zh-CN`, so missing and extra keys both fail `tsc`.
  */
-export function defineLocale<Z extends LocaleMessages>(
-  messages: LocaleFileMessages<Z>,
+export function defineLocale<Z extends Record<string, string>>(
+  prefix: string,
+  bundle: {
+    'zh-CN': Z;
+    'en-US': Record<keyof Z, string>;
+  },
 ): LocaleBundle {
-  return messages as LocaleBundle;
+  const withPrefix = (messages: Record<string, string>): LocaleMessages =>
+    Object.fromEntries(
+      Object.entries(messages).map(([key, value]) => [
+        prefix ? `${prefix}.${key}` : key,
+        value,
+      ]),
+    );
+
+  return {
+    'zh-CN': withPrefix(bundle['zh-CN']),
+    'en-US': withPrefix(bundle['en-US']),
+  };
 }

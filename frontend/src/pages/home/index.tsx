@@ -1,13 +1,12 @@
 import { PageContainer } from '@ant-design/pro-components';
 import { useModel } from '@umijs/max';
 import { Card, Descriptions, Empty, Tag } from 'antd';
-import { createModuleI18n } from '@/utils/i18n';
+import { useT } from '@/utils/i18n';
 
-const i18n = createModuleI18n('home');
 
 export default function HomePage() {
   const { initialState } = useModel('@@initialState');
-  const { t } = i18n.useI18n();
+  const t = useT('home');
   const currentUser = initialState?.currentUser;
 
   return (

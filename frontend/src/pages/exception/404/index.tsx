@@ -1,12 +1,11 @@
 import { Link } from '@umijs/max';
 import { Button, Card, Result } from 'antd';
 import React from 'react';
-import { createModuleI18n } from '@/utils/i18n';
+import { useT } from '@/utils/i18n';
 
-const i18n = createModuleI18n('exception');
 
 const Exception404: React.FC = () => {
-  const { t } = i18n.useI18n();
+  const t = useT('exception');
   return (
     <Card variant="borderless">
       <Result

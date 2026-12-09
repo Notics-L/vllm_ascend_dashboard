@@ -45,7 +45,7 @@ vllm_ascend_dashboard/
         ├── requestErrorConfig.ts    # 请求拦截器与统一异常处理
         ├── global.less              # 系统级中英文字体栈与全局样式
         ├── components/              # 公共组件（`Permission`、`Footer`、`AvatarDropdown` 等）
-        ├── locales/                 # 成对中英文词典（`zh-CN/dashboard.ts`、`en-US/dashboard.ts`）
+        ├── locales/                 # 成对中英文词典（`catalog.ts`、`zh-CN.ts`、`en-US.ts`）
         ├── services/                # 类型安全 API 客户端（`auth.ts`、`users.ts`、`systemSettings.ts`）
         └── pages/                   # 页面视图（`home/`、`user/`、`system/`）
 ```
@@ -127,4 +127,4 @@ flowchart TD
 - **统一请求层**：接口统一封装于 `frontend/src/services/`，`frontend/src/requestErrorConfig.ts` 自动在写请求注入 `X-Dashboard-Request: 1`、透传 `Accept-Language`、校验 `code === 0` 并在 `401` 时跳转登录页。
 - **动态权限收敛**：`frontend/src/access.ts` 直接展开后端下发的 `currentUser.permissions`，新增页面与按钮权限无需改动 `access.ts`。
 - **字体与布局**：采用系统级中英文字体栈（`frontend/src/global.less`、`frontend/config/config.ts`），默认布局集中在 `frontend/config/defaultSettings.ts`。
-- **模块化国际化**：语言包按 `frontend/src/locales/{common,modules}` 目录组织，`src/locales/index.ts` 自动扫描聚合；每个文件用独立 `locale` 对象声明所有语言并传给 `defineLocale`，多语言 key 一致性由 TypeScript 在编译期校验；入口通过 `import.meta.glob` 直接扫描目录与文件名完成模块注册，无需生成或手写配置文件，模块内可使用短 key 且互不冲突。语言状态与切换完全复用 Umi 原生 `useIntl` / `setLocale`，`frontend/src/utils/i18n` 仅负责模块注册、隔离合并与编译期校验。详见 [国际化使用指南](./i18n.md)。
+- **模块化国际化**：语言包位于 `frontend/src/locales/{common,modules}`，并在 `src/locales/{zh-CN,en-US}.ts` 中显式合并；每个文件通过 `defineLocale(prefix, { 'zh-CN': {...}, 'en-US': {...} })` 内联声明，前缀保证 key 全局唯一，缺失或多出的 key 会被 TypeScript 拒绝。页面使用 `useT(prefix)`（对 Umi `useIntl` 的轻量封装）以短 key 读取文案，语言状态与切换完全复用 Umi 原生能力。详见 [国际化使用指南](./i18n.md)。

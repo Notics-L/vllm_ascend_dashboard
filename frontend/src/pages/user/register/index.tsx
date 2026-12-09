@@ -16,13 +16,12 @@ import {
   sendRegisterCode,
 } from '@/services/auth';
 import AuthLayout from '../components/AuthLayout';
-import { createModuleI18n } from '@/utils/i18n';
+import { useT } from '@/utils/i18n';
 
-const i18n = createModuleI18n('auth');
 
 const Register: FC = () => {
   const [form] = Form.useForm();
-  const { t } = i18n.useI18n();
+  const t = useT('auth.register');
   const [registerError, setRegisterError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [sendingCode, setSendingCode] = useState(false);

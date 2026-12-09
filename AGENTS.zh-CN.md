@@ -100,8 +100,8 @@ schemas     ──▶  core, i18n, pydantic
 
 - **严禁**在前端 TSX/TS 中硬编码中文或英文业务文案。
 - 所有可见文案必须通过 `useIntl()` / `getIntl()` 读取，并在以下文件中**成对维护**：
-  - `frontend/src/locales/zh-CN/dashboard.ts` 与 `frontend/src/locales/en-US/dashboard.ts`
-  - `frontend/src/locales/zh-CN/menu.ts` 与 `frontend/src/locales/en-US/menu.ts`（菜单项）
+  - `frontend/src/locales/{common,modules}/**.ts`（中英文同文件维护）
+  - `frontend/src/locales/{zh-CN,en-US}.ts`（显式合并适配层）
 
 ### 5.3 布局一致性与模块组织规范
 
@@ -146,6 +146,6 @@ schemas     ──▶  core, i18n, pydantic
      ```
 - **修改前端后**：
   1. 执行 `cd frontend && npm run tsc`，确保 **0 报错**；
-  2. 确认 `zh-CN/dashboard.ts` 与 `en-US/dashboard.ts` 的 key 完全一致，无硬编码文案，符合极简文字原则。
+  2. 运行 `npm run tsc`（由 `defineLocale` 在编译期校验 key 一致），确认无硬编码文案，符合极简文字原则。
 - **修改文档后**：校验所有 Markdown 相对路径链接均指向有效文件。
 - **Git 规范**：严禁提交 `.env`、`*.log`、`.idea/`、`.vscode/`、`__pycache__/`、`.venv/`、`node_modules/`、`dist/`；提交前检查 `git status` 与 `git diff --cached`，遵循 Conventional Commits（`feat(...)`、`fix(...)`、`docs:`、`chore:`）。
