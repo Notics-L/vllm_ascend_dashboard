@@ -61,3 +61,231 @@ ol {
     }
   }
 }
+
+
+/* ===== UI design system v2: Property Panel ===== */
+:root {
+  --ui-bg: #f7f8fa;
+  --ui-surface: #ffffff;
+  --ui-border: #eceef1;
+  --ui-border-strong: #e3e6ea;
+  --ui-text: #1f2329;
+  --ui-text-2: #4e5969;
+  --ui-text-3: #86909c;
+  --ui-primary: #1677ff;
+  --ui-radius: 12px;
+  --ui-radius-sm: 8px;
+  --ui-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.04);
+  --ui-gap-1: 4px;
+  --ui-gap-2: 8px;
+  --ui-gap-3: 12px;
+  --ui-gap-4: 16px;
+  --ui-gap-5: 24px;
+  --ui-gap-6: 32px;
+  --ui-content-w: 960px;
+  --ui-control-w: 320px;
+  --ui-control-w-sm: 160px;
+  --ui-row-py: 14px;
+}
+
+.ui-settings {
+  max-width: var(--ui-content-w);
+  margin: 0 auto;
+}
+
+.ui-card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+  overflow: hidden;
+}
+
+.ui-tabs {
+  padding: 0 var(--ui-gap-5);
+  border-bottom: 1px solid var(--ui-border);
+}
+.ui-tabs .ant-tabs-nav {
+  margin-bottom: 0;
+}
+
+.ui-section {
+  padding: 20px var(--ui-gap-5);
+}
+.ui-section + .ui-section {
+  border-top: 1px dashed var(--ui-border);
+}
+.ui-section__head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  margin-bottom: var(--ui-gap-2);
+}
+.ui-section__accent {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--ui-primary);
+}
+.ui-section__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.ui-section__desc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ui-text-3);
+}
+
+.ui-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-5);
+  padding: var(--ui-row-py) 0;
+  border-bottom: 1px dashed var(--ui-border);
+}
+.ui-row:last-child {
+  border-bottom: 0;
+}
+.ui-row:hover {
+  background: #fafbfc;
+}
+.ui-row__meta {
+  flex: 1;
+  min-width: 0;
+}
+.ui-row__title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ui-text);
+}
+.ui-row__desc {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ui-text-3);
+}
+.ui-row__control {
+  flex: 0 0 var(--ui-control-w);
+  width: var(--ui-control-w);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-gap-2);
+}
+.ui-row__control--sm {
+  flex-basis: var(--ui-control-w-sm);
+  width: var(--ui-control-w-sm);
+}
+.ui-row__control .ant-input,
+.ui-row__control .ant-input-number,
+.ui-row__control .ant-select {
+  width: 100%;
+}
+
+.ui-footer {
+  display: flex;
+  gap: var(--ui-gap-2);
+  padding: 16px var(--ui-gap-5);
+  border-top: 1px solid var(--ui-border);
+  background: #fcfcfd;
+}
+
+.ui-settings .ant-input,
+.ui-settings .ant-input-number,
+.ui-settings .ant-input-affix-wrapper {
+  border-radius: var(--ui-radius-sm);
+}
+
+.ui-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-gap-3);
+}
+.ui-stat {
+  padding: 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: #fcfcfd;
+}
+.ui-stat__label {
+  font-size: 12px;
+  color: var(--ui-text-3);
+}
+.ui-stat__value {
+  margin-top: 6px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.ui-stat__dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+@media (max-width: 767px) {
+  .ui-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ui-gap-2);
+  }
+  .ui-row__control,
+  .ui-row__control--sm {
+    flex-basis: auto;
+    width: 100%;
+  }
+  .ui-stat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===== v2.1 refinements ===== */
+.ui-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-gap-4);
+  padding: 18px var(--ui-gap-5) 4px;
+}
+.ui-card__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.ui-card__desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ui-text-3);
+}
+.ui-card__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.ui-section__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(22, 119, 255, 0.08);
+  color: var(--ui-primary);
+  font-size: 13px;
+}
+.ui-row__control .ant-input-number-group-wrapper {
+  width: 100%;
+}
+.ui-switch-label {
+  margin-right: var(--ui-gap-2);
+  font-size: 12px;
+  color: var(--ui-text-3);
+}

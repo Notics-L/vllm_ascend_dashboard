@@ -121,6 +121,7 @@ npm run dev
 | [配置、运维与安全基线](./docs/zh-CN/configuration.md) | 环境变量全表、运行时认证设置、CLI 命令、日志调试与生产部署基线 |
 | [API 接口参考](./docs/zh-CN/api.md) | 响应契约、认证与 CSRF 规则、错误格式及完整接口清单 |
 | [角色与权限模型](./docs/zh-CN/permissions.md) | `permissions.json` 结构、角色表达式语法、新增权限 2 步接入指南 |
+| [页面与表单样式规范](./docs/zh-CN/ui-style.md) | 管理页栅格布局、分组标题、间距与控件规范 |
 | [国际化使用指南](./docs/zh-CN/i18n.md) | 语言文件组织、`defineLocale` 前缀展开、`useT` / `getT` 用法、编译期 key 校验 |
 | [工程与 Agent 修改规范（`AGENTS.md`）](./AGENTS.zh-CN.md) | 开发者与 AI Coding Agent 必须遵守的架构边界、极简 UI、文档同步与验证红线（[English](./AGENTS.md)） |
 
