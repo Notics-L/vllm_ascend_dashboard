@@ -1,6 +1,7 @@
 ﻿import type { RequestOptions } from '@@/plugin-request/request';
 import type { RequestConfig } from '@umijs/max';
-import { getIntl, getLocale, history } from '@umijs/max';
+import { getLocale, history } from '@umijs/max';
+import { getT } from '@/utils/i18n';
 import { message } from 'antd';
 
 export interface ApiResponse<T = unknown> {
@@ -81,13 +82,7 @@ export const errorConfig: RequestConfig = {
       if (error?.response) {
         message.error(`Response status: ${error.response.status}`);
       } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        message.error(
-          getIntl().formatMessage({
-            id: 'app.request.offline',
-            defaultMessage:
-              'Network unavailable. Please check your connection and try again.',
-          }),
-        );
+        message.error(getT()('app.request.offline'));
       } else if (error?.request) {
         message.error('None response! Please retry.');
       } else {

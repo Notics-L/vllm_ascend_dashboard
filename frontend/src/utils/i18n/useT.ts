@@ -1,19 +1,27 @@
-import { useIntl } from '@umijs/max';
+import { getIntl, useIntl } from '@umijs/max';
 
 type TranslateValues = Record<string, string | number>;
 
-/**
- * Thin wrapper over Umi's `useIntl`. A page passes its module prefix once and
- * can then call short keys. If the prefixed key does not exist (for example a
- * shared `common.*` or another module's fully-qualified key), it falls back to
- * the id as given.
- */
-export function useT(prefix?: string) {
-  const intl = useIntl();
-
-  return (id: string, values?: TranslateValues): string => {
+function createTranslator(
+  intl: ReturnType<typeof getIntl>,
+  prefix?: string,
+): (id: string, values?: TranslateValues) => string {
+  return (id, values) => {
     const scoped = prefix ? `${prefix}.${id}` : id;
     const key = scoped in intl.messages ? scoped : id;
     return intl.formatMessage({ id: key }, values);
   };
+}
+
+/** Hook variant for components. Backed by Umi's `useIntl`. */
+export function useT(prefix?: string) {
+  return createTranslator(useIntl(), prefix);
+}
+
+/**
+ * Non-hook variant for module-scope code (e.g. `getIntl()` consumers).
+ * Call it at use time so it always reads the latest Umi intl instance.
+ */
+export function getT(prefix?: string) {
+  return createTranslator(getIntl(), prefix);
 }

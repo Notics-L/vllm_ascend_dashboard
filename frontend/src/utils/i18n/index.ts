@@ -5,4 +5,4 @@ export {
   type LocaleMessages,
   SUPPORTED_LOCALES,
 } from './defineLocale';
-export { useT } from './useT';
+export { getT, useT } from './useT';
