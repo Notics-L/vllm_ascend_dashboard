@@ -13,14 +13,38 @@ import type { Locale, LocaleBundle } from '@/utils/i18n/types';
  *
  * File names must be lowercase kebab-case.
  */
-const commonFiles = import.meta.glob<LocaleBundle>('./common/*.ts', {
+const commonModules = import.meta.glob<Record<string, unknown>>('./common/*.ts', {
   eager: true,
-  import: 'locale',
 });
-const moduleFiles = import.meta.glob<LocaleBundle>('./modules/**/*.ts', {
+const moduleModules = import.meta.glob<Record<string, unknown>>('./modules/**/*.ts', {
   eager: true,
-  import: 'locale',
 });
+
+/**
+ * The bundler may rename the named `locale` export, so the generated glob
+ * mapping cannot rely on `import: 'locale'`. Accept the original property
+ * name first, then fall back to the single exported locale bundle.
+ */
+const resolveBundle = (mod: Record<string, unknown>): LocaleBundle => {
+  const direct = mod.locale as LocaleBundle | undefined;
+  if (direct) return direct;
+  const bundle = Object.getOwnPropertyNames(mod)
+    .map((key) => mod[key])
+    .find(
+      (value) =>
+        value !== null &&
+        typeof value === 'object' &&
+        'zh-CN' in (value as Record<string, unknown>),
+    );
+  return bundle as LocaleBundle;
+};
+
+const commonFiles = Object.fromEntries(
+  Object.entries(commonModules).map(([path, mod]) => [path, resolveBundle(mod)]),
+);
+const moduleFiles = Object.fromEntries(
+  Object.entries(moduleModules).map(([path, mod]) => [path, resolveBundle(mod)]),
+);
 
 const basename = (path: string) => path.replace(/^.*\//, '').replace(/\.ts$/, '');
 
