@@ -121,6 +121,7 @@ Visit `http://localhost:8000` to sign in, or `http://127.0.0.1:8009/docs` for th
 | [Configuration & Operations](./docs/en/configuration.md) | Environment variables, runtime auth settings, CLI commands, logging, production hardening |
 | [API Reference](./docs/en/api.md) | Response contract, authentication & CSRF rules, error format, endpoint catalog |
 | [Roles & Permissions](./docs/en/permissions.md) | `permissions.json` schema, role expression grammar, 2-step permission integration |
+| [Page & Form Style Guide](./docs/en/ui-style.md) | Grid layout, section headers, spacing and control rules for management pages |
 | [Internationalization Guide](./docs/en/i18n.md) | Locale file layout, `defineLocale` prefixing, `useT` / `getT`, compile-time key parity |
 | [Engineering Guidelines (`AGENTS.md`)](./AGENTS.md) | Mandatory architectural, UI minimalism, i18n, and verification rules for contributors & coding agents |
 
