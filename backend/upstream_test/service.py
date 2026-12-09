@@ -114,6 +114,8 @@ class UpstreamTestService:
             issue_summary=payload["issue_summary"],
             issue_added_count=payload.get("issue_added_count"),
             upstream_tests=payload.get("upstream_tests"),
+            local_case_summary=payload.get("local_case_summary"),
+            local_case_status=payload.get("local_case_status"),
             ci_summary=payload["ci_summary"],
             weekly_cases=payload["weekly_cases"],
             version_cases=payload["version_cases"],
@@ -300,6 +302,9 @@ class UpstreamTestService:
 
         meta = cast(dict[str, Any], snapshot.upstream_tests or {})
         version = cast(str | None, snapshot.version_name) or meta.get("version")
+        # local/ 全部 CSV 的执行情况汇总（随每次同步更新，不随全景缓存冻结）
+        local_tests: dict[str, Any] = getattr(snapshot, "local_case_summary", None) or {}
+        issues_summary: dict[str, Any] = getattr(snapshot, "issue_summary", None) or {}
 
         cache = await self._load_landscape_cache()
         if cache is not None:
@@ -311,6 +316,8 @@ class UpstreamTestService:
                     **self._public_landscape(cached_payload),
                     "available": True,
                     "cached": True,
+                    "local_tests": local_tests,
+                    "issues_summary": issues_summary,
                 }
             # 缓存命中要求版本一致且 payload 结构版本一致：升级字段后服务端自己
             # 重算一次，不需要用户手动清缓存。
@@ -322,6 +329,8 @@ class UpstreamTestService:
                     **self._public_landscape(cached_payload),
                     "available": True,
                     "cached": True,
+                    "local_tests": local_tests,
+                    "issues_summary": issues_summary,
                 }
 
         commit_sha = meta.get("commit_sha")
@@ -361,7 +370,13 @@ class UpstreamTestService:
         row.payload = landscape
         row.updated_at = datetime.now(UTC)
         await self.db.commit()
-        return {**self._public_landscape(landscape), "available": True, "cached": False}
+        return {
+            **self._public_landscape(landscape),
+            "available": True,
+            "cached": False,
+            "local_tests": local_tests,
+            "issues_summary": issues_summary,
+        }
 
     async def _landscape_paths(self) -> list[str]:
         """当前版本的全量用例路径清单（来自全景缓存，必要时先算一次全景）。"""
@@ -492,6 +507,31 @@ class UpstreamTestService:
             )
         ).scalars().all()
         evidence = build_evidence(matched, case_rows, issue_rows)
+
+        # 全量用例情况：给每条相关用例补上它在 local CSV 里的执行结果
+        local_status = cast(
+            dict[str, Any], getattr(snapshot, "local_case_status", None) or {}
+        )
+        local_summary: dict[str, int] = {
+            "total": len(matched),
+            "recorded": 0,
+            "passed": 0,
+            "failed": 0,
+            "skipped": 0,
+            "unknown": 0,
+            "missing": 0,
+        }
+        for item in evidence:
+            entry = local_status.get(item["path"])
+            item["local"] = entry
+            if not entry:
+                local_summary["missing"] += 1
+                continue
+            local_summary["recorded"] += 1
+            status = str(entry.get("status") or "unknown")
+            key = status if status in ("passed", "failed", "skipped", "unknown") else "unknown"
+            local_summary[key] += 1
+        base["local_summary"] = local_summary
 
         system_prompt, user_prompt = build_report_prompt(
             feature, selection["interpretation"], version, evidence

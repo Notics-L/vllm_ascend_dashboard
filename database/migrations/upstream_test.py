@@ -147,6 +147,10 @@ async def run() -> dict[str, int]:
                 ("version_failure_reasons", "JSON DEFAULT NULL"),
                 ("issue_added_count", "INT DEFAULT NULL"),
                 ("upstream_tests", "JSON DEFAULT NULL"),
+                # local/ 全部 CSV 的执行情况汇总（已排除「是否已删除=是」）
+                ("local_case_summary", "JSON DEFAULT NULL"),
+                # 用例路径 → 最近一次上游执行情况（特性覆盖视察用）
+                ("local_case_status", "JSON DEFAULT NULL"),
             ):
                 if not await _column_exists(db, "upstream_test_snapshots", column):
                     await db.execute(
