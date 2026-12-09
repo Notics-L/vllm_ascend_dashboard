@@ -1,4 +1,4 @@
-import { getIntl } from '@umijs/max';
+import { getT } from '@/utils/i18n';
 import { Button, Card, Result } from 'antd';
 import React from 'react';
 
@@ -23,7 +23,7 @@ function renderErrorFallback(
   onRetry: () => void,
   onReload: () => void,
 ) {
-  const intl = getIntl();
+  const t = getT();
   const isOffline = !isOnline;
   const isChunkError = isChunkLoadError(error);
 
@@ -31,28 +31,12 @@ function renderErrorFallback(
     <Card variant="borderless" style={{ margin: 24 }}>
       <Result
         status="error"
-        title={intl.formatMessage({
-          id: isChunkError ? 'app.error.chunk.title' : 'app.error.render.title',
-          defaultMessage: isChunkError
-            ? 'Failed to load page'
-            : 'Something went wrong',
-        })}
-        subTitle={intl.formatMessage({
-          id: getSubTitleId(isChunkError, isOffline),
-          defaultMessage:
-            isChunkError && isOffline
-              ? 'Your network connection has been lost. Please check your connection and reload.'
-              : isChunkError
-                ? 'Page resources failed to load. Please reload and try again.'
-                : 'Sorry, an error occurred on this page. Please reload or go back to the home page.',
-        })}
+        title={t(isChunkError ? 'app.error.chunk.title' : 'app.error.render.title')}
+        subTitle={t(getSubTitleId(isChunkError, isOffline))}
         extra={[
           isChunkError && (
             <Button type="primary" key="retry" onClick={onRetry}>
-              {intl.formatMessage({
-                id: 'app.error.retry',
-                defaultMessage: 'Retry',
-              })}
+              {t('app.error.retry')}
             </Button>
           ),
           <Button
@@ -60,16 +44,10 @@ function renderErrorFallback(
             key="reload"
             onClick={onReload}
           >
-            {intl.formatMessage({
-              id: 'app.error.reload',
-              defaultMessage: 'Reload Page',
-            })}
+            {t('app.error.reload')}
           </Button>,
           <Button href="/" key="home">
-            {intl.formatMessage({
-              id: 'app.error.home',
-              defaultMessage: 'Back Home',
-            })}
+            {t('app.error.home')}
           </Button>,
         ].filter(Boolean)}
       />

@@ -7,7 +7,6 @@ import {
   SendOutlined,
 } from '@ant-design/icons';
 import { PageContainer, ProCard } from '@ant-design/pro-components';
-import { useIntl } from '@umijs/max';
 import {
   App,
   Badge,
@@ -34,6 +33,8 @@ import {
   updateEmailAuthSettings,
   updateGitHubAuthSettings,
 } from '@/services/systemSettings';
+import { useT } from '@/utils/i18n';
+
 
 const FORM_LABEL_WIDTH = '150px';
 
@@ -83,8 +84,7 @@ const useStyles = createStyles(({ token }) => ({
 export default function AuthSettingsPage() {
   const { styles } = useStyles();
   const { message } = App.useApp();
-  const intl = useIntl();
-  const t = (id: string) => intl.formatMessage({ id });
+  const t = useT('authSettings');
 
   const [emailForm] = Form.useForm();
   const [githubForm] = Form.useForm();

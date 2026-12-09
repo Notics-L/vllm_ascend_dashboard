@@ -13,7 +13,7 @@ import {
   ProFormText,
   ProTable,
 } from '@ant-design/pro-components';
-import { useIntl, useModel } from '@umijs/max';
+import { useModel } from '@umijs/max';
 import {
   App,
   Button,
@@ -34,37 +34,37 @@ import {
   type UserRole,
   updateUser,
 } from '@/services/users';
+import { useT } from '@/utils/i18n';
+
 
 export default function UserManagementPage() {
   const actionRef = useRef<ActionType>(null);
   const { initialState } = useModel('@@initialState');
   const { message } = App.useApp();
-  const intl = useIntl();
-  const t = (id: string, values?: Record<string, string | number>) =>
-    intl.formatMessage({ id }, values);
+  const t = useT('users');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState<UserRecord | null>(null);
 
   const roleOptions: { label: string; value: UserRole; color: string }[] = [
-    { label: t('users.role.admin'), value: 'admin', color: 'red' },
-    { label: t('users.role.maintainer'), value: 'maintainer', color: 'blue' },
-    { label: t('users.role.user'), value: 'user', color: 'default' },
+    { label: t('role.admin'), value: 'admin', color: 'red' },
+    { label: t('role.maintainer'), value: 'maintainer', color: 'blue' },
+    { label: t('role.user'), value: 'user', color: 'default' },
   ];
 
   const currentUserId = Number(initialState?.currentUser?.userid);
 
   const columns: ProColumns<UserRecord>[] = [
     {
-      title: t('users.id'),
+      title: t('id'),
       dataIndex: 'id',
       width: 72,
       search: false,
     },
     {
-      title: t('users.username'),
+      title: t('username'),
       dataIndex: 'username',
-      fieldProps: { placeholder: t('users.searchPlaceholder') },
+      fieldProps: { placeholder: t('searchPlaceholder') },
       render: (_, record) => (
         <Space size={6}>
           <span>{record.username}</span>
@@ -80,26 +80,26 @@ export default function UserManagementPage() {
       ),
     },
     {
-      title: t('users.email'),
+      title: t('email'),
       dataIndex: 'email',
       search: false,
       render: (_, record) => record.email ?? '-',
     },
     {
-      title: t('users.role'),
+      title: t('role'),
       dataIndex: 'role',
       valueType: 'select',
       valueEnum: {
-        admin: { text: t('users.role.admin') },
-        maintainer: { text: t('users.role.maintainer') },
-        user: { text: t('users.role.user') },
+        admin: { text: t('role.admin') },
+        maintainer: { text: t('role.maintainer') },
+        user: { text: t('role.user') },
       },
       render: (_, record) => {
         const isSelf = record.id === currentUserId;
         const roleMeta = roleOptions.find((item) => item.value === record.role);
         if (isSelf) {
           return (
-            <Tooltip title={t('users.cannotModifySelfRole')}>
+            <Tooltip title={t('cannotModifySelfRole')}>
               <Tag color={roleMeta?.color}>{roleMeta?.label ?? record.role}</Tag>
             </Tooltip>
           );
@@ -122,7 +122,7 @@ export default function UserManagementPage() {
                 if (nextRole === record.role) return;
                 await updateUser(record.id, { role: nextRole });
                 message.success(
-                  t('users.roleUpdated', {
+                  t('roleUpdated', {
                     username: record.username,
                     role:
                       roleOptions.find((item) => item.value === nextRole)
@@ -145,7 +145,7 @@ export default function UserManagementPage() {
       },
     },
     {
-      title: t('users.status'),
+      title: t('status'),
       dataIndex: 'is_active',
       search: false,
       width: 120,
@@ -155,12 +155,12 @@ export default function UserManagementPage() {
           <Switch
             checked={record.is_active}
             disabled={isSelf}
-            checkedChildren={t('users.status.active')}
-            unCheckedChildren={t('users.status.disabled')}
+            checkedChildren={t('status.active')}
+            unCheckedChildren={t('status.disabled')}
             onChange={async (checked) => {
               await updateUser(record.id, { is_active: checked });
               message.success(
-                t(checked ? 'users.enabledMsg' : 'users.disabledMsg', {
+                t(checked ? 'enabledMsg' : 'disabledMsg', {
                   username: record.username,
                 }),
               );
@@ -170,28 +170,28 @@ export default function UserManagementPage() {
         );
         if (isSelf) {
           return (
-            <Tooltip title={t('users.cannotDisableSelf')}>{switchNode}</Tooltip>
+            <Tooltip title={t('cannotDisableSelf')}>{switchNode}</Tooltip>
           );
         }
         if (record.is_active) {
           return (
             <Popconfirm
-              title={t('users.disableConfirmTitle', {
+              title={t('disableConfirmTitle', {
                 username: record.username,
               })}
-              description={t('users.disableConfirmDesc')}
+              description={t('disableConfirmDesc')}
               onConfirm={async () => {
                 await updateUser(record.id, { is_active: false });
                 message.success(
-                  t('users.disabledMsg', { username: record.username }),
+                  t('disabledMsg', { username: record.username }),
                 );
                 actionRef.current?.reload();
               }}
             >
               <Switch
                 checked={record.is_active}
-                checkedChildren={t('users.status.active')}
-                unCheckedChildren={t('users.status.disabled')}
+                checkedChildren={t('status.active')}
+                unCheckedChildren={t('status.disabled')}
               />
             </Popconfirm>
           );
@@ -200,7 +200,7 @@ export default function UserManagementPage() {
       },
     },
     {
-      title: t('users.lastLogin'),
+      title: t('lastLogin'),
       dataIndex: 'last_login_at',
       search: false,
       width: 170,
@@ -210,7 +210,7 @@ export default function UserManagementPage() {
           : '-',
     },
     {
-      title: t('users.createdAt'),
+      title: t('createdAt'),
       dataIndex: 'created_at',
       search: false,
       width: 170,
@@ -218,13 +218,13 @@ export default function UserManagementPage() {
         dayjs(record.created_at).format('YYYY-MM-DD HH:mm:ss'),
     },
     {
-      title: t('users.actions'),
+      title: t('actions'),
       valueType: 'option',
       width: 140,
       render: (_, record) => (
         <Space>
           <a onClick={() => setResetTarget(record)}>
-            <KeyOutlined /> {t('users.resetPassword')}
+            <KeyOutlined /> {t('resetPassword')}
           </a>
         </Space>
       ),
@@ -245,7 +245,7 @@ export default function UserManagementPage() {
             icon={<PlusOutlined />}
             onClick={() => setCreateOpen(true)}
           >
-            {t('users.createUser')}
+            {t('createUser')}
           </Button>,
         ]}
         request={async (params) => {
@@ -270,7 +270,7 @@ export default function UserManagementPage() {
         email?: string;
         display_name?: string;
       }>
-        title={t('users.createModalTitle')}
+        title={t('createModalTitle')}
         open={createOpen}
         onOpenChange={setCreateOpen}
         modalProps={{ destroyOnHidden: true }}
@@ -278,7 +278,7 @@ export default function UserManagementPage() {
         onFinish={async (values) => {
           await createUser(values);
           message.success(
-            t('users.createdMsg', { username: values.username }),
+            t('createdMsg', { username: values.username }),
           );
           actionRef.current?.reload();
           return true;
@@ -286,7 +286,7 @@ export default function UserManagementPage() {
       >
         <ProFormText
           name="username"
-          label={t('users.username')}
+          label={t('username')}
           placeholder={t('auth.register.usernamePlaceholder')}
           rules={[
             { required: true, message: t('auth.register.usernameRequired') },
@@ -294,40 +294,40 @@ export default function UserManagementPage() {
         />
         <ProFormText
           name="display_name"
-          label={t('users.displayName')}
-          placeholder={t('users.displayNamePlaceholder')}
+          label={t('displayName')}
+          placeholder={t('displayNamePlaceholder')}
         />
         <ProFormText
           name="email"
-          label={t('users.emailOptional')}
-          placeholder={t('users.emailOptionalPlaceholder')}
+          label={t('emailOptional')}
+          placeholder={t('emailOptionalPlaceholder')}
           rules={[{ type: 'email', message: t('auth.register.emailInvalid') }]}
         />
         <ProFormText.Password
           name="password"
-          label={t('users.initialPassword')}
-          placeholder={t('users.initialPasswordPlaceholder')}
+          label={t('initialPassword')}
+          placeholder={t('initialPasswordPlaceholder')}
           rules={[
-            { required: true, message: t('users.initialPasswordRequired') },
+            { required: true, message: t('initialPasswordRequired') },
             { min: 8, message: t('auth.register.passwordMin') },
           ]}
         />
         <ProFormSelect
           name="role"
-          label={t('users.role')}
+          label={t('role')}
           options={roleOptions.map((item) => ({
             label: item.label,
             value: item.value,
           }))}
-          rules={[{ required: true, message: t('users.roleRequired') }]}
+          rules={[{ required: true, message: t('roleRequired') }]}
         />
       </ModalForm>
 
       <ModalForm<{ new_password: string; confirm_password: string }>
         title={
           resetTarget
-            ? t('users.resetTitle', { username: resetTarget.username })
-            : t('users.resetPassword')
+            ? t('resetTitle', { username: resetTarget.username })
+            : t('resetPassword')
         }
         open={resetTarget !== null}
         onOpenChange={(open) => {
@@ -338,7 +338,7 @@ export default function UserManagementPage() {
           if (!resetTarget) return false;
           await resetUserPassword(resetTarget.id, values.new_password);
           message.success(
-            t('users.resetDoneMsg', { username: resetTarget.username }),
+            t('resetDoneMsg', { username: resetTarget.username }),
           );
           setResetTarget(null);
           return true;

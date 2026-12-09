@@ -1,7 +1,8 @@
 import type { Settings as LayoutSettings } from '@ant-design/pro-components';
 import { SettingDrawer } from '@ant-design/pro-components';
 import type { RequestConfig, RunTimeLayoutConfig } from '@umijs/max';
-import { getIntl, history, Link } from '@umijs/max';
+import { history, Link } from '@umijs/max';
+import { getT } from '@/utils/i18n';
 import { Button, Result } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -134,16 +135,10 @@ export const layout: RunTimeLayoutConfig = ({
       <Result
         status="403"
         title="403"
-        subTitle={getIntl().formatMessage({
-          id: 'common.forbiddenSubtitle',
-          defaultMessage: '抱歉，您没有权限访问此页面。',
-        })}
+        subTitle={getT()('common.forbiddenSubtitle')}
         extra={
           <Button type="primary" onClick={() => history.push('/')}>
-            {getIntl().formatMessage({
-              id: 'common.backHome',
-              defaultMessage: '返回首页',
-            })}
+            {getT()('common.backHome')}
           </Button>
         }
       />

@@ -1,0 +1,38 @@
+import { defineLocale } from '@/utils/i18n/defineLocale';
+
+export default defineLocale('auth.login', {
+  'zh-CN': {
+    title: '登录',
+    subtitle: '登录到 vLLM Ascend 工程看板',
+    identifierPlaceholder: '用户名或邮箱',
+    identifierRequired: '请输入用户名或邮箱',
+    passwordPlaceholder: '密码',
+    passwordRequired: '请输入密码',
+    submit: '登 录',
+    registerLink: '注册账号',
+    'oauthError.stateInvalid': 'GitHub 授权状态已失效，请重新尝试登录。',
+    'oauthError.loginFailed': 'GitHub 登录失败，请重试。',
+    'oauthError.unavailable': '无法连接 GitHub 服务，请稍后重试。',
+    'oauthError.notConfigured': '当前服务端尚未配置 GitHub OAuth。',
+    'oauthError.accountDisabled': '该账号已被禁用，请联系管理员。',
+    success: '登录成功！',
+    failure: '登录失败，请重试！',
+  },
+  'en-US': {
+    title: 'Sign In',
+    subtitle: 'Sign in to vLLM Ascend Dashboard',
+    identifierPlaceholder: 'Username or email',
+    identifierRequired: 'Please enter your username or email',
+    passwordPlaceholder: 'Password',
+    passwordRequired: 'Please enter your password',
+    submit: 'Sign In',
+    registerLink: 'Create account',
+    'oauthError.stateInvalid': 'GitHub authorization state expired. Please try again.',
+    'oauthError.loginFailed': 'GitHub sign-in failed. Please try again.',
+    'oauthError.unavailable': 'Unable to reach GitHub. Please try again later.',
+    'oauthError.notConfigured': 'GitHub OAuth is not configured.',
+    'oauthError.accountDisabled': 'This account is disabled. Contact an administrator.',
+    success: 'Login successful!',
+    failure: 'Login failed, please try again!',
+  },
+});

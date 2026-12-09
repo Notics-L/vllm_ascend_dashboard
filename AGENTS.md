@@ -100,8 +100,9 @@ schemas     ──▶  core, i18n, pydantic
 
 - **NEVER** hardcode Chinese or English user-facing copy in TSX/TS files.
 - Always read copy through `useIntl()` / `getIntl()` and maintain matched key pairs in:
-  - `frontend/src/locales/zh-CN/dashboard.ts` and `frontend/src/locales/en-US/dashboard.ts`
-  - `frontend/src/locales/zh-CN/menu.ts` and `frontend/src/locales/en-US/menu.ts` (for menu items)
+  - `frontend/src/locales/{common,modules}/**.ts` (language pairs live in the same file)
+  - `frontend/src/locales/catalog.ts` (explicitly imports and merges every locale file, including menu copy)
+  - `frontend/src/locales/{zh-CN,en-US}.ts` (Umi merge adapters)
 
 ### 5.3 Layout Consistency & Module Isolation
 
@@ -117,7 +118,7 @@ schemas     ──▶  core, i18n, pydantic
 Follow this exact sequence so structure stays consistent across modules:
 
 1. **Backend**: `models/<module>.py` (update table list in `dashboard_cli/main.py`) → `dao/<module>_dao.py` (wire into `dao/uow.py` if multi-step/slow I/O) → `service/<module>_service.py` → `schemas/<module>.py` → `controller/<module>_controller.py` → register prefix/tags in `routes.json` & `main.py` → add permission codes in `permissions.json` → add bilingual keys in `i18n/messages.py` → add tests in `backend/tests/`.
-2. **Frontend**: `src/services/<module>.ts` → paired keys in `src/locales/{zh-CN,en-US}/{dashboard,menu}.ts` → route & `access` in `config/routes.ts` → page components in `src/pages/<module>/` (using `<Permission />`).
+2. **Frontend**: `src/services/<module>.ts` → locale file under `src/locales/modules/<module>/` via `defineLocale(prefix, {...})`, then import it in `src/locales/catalog.ts` → route & `access` in `config/routes.ts` → page components in `src/pages/<module>/` (using `useT(prefix)` and `<Permission />`).
 3. **Documentation**: Sync the affected bilingual docs listed in Section 7.
 
 ---
@@ -146,6 +147,6 @@ Keep documentation strictly accurate and **1:1 paired** between `docs/en/` and `
      ```
 - **After frontend edits**:
   1. Run `cd frontend && npm run tsc` with **0 errors**.
-  2. Verify 100% key parity between `zh-CN/dashboard.ts` and `en-US/dashboard.ts`, zero hardcoded copy, and compliance with Minimalist UI Text.
+  2. Verify `npm run tsc` (compile-time key parity via `defineLocale`), zero hardcoded copy, and compliance with Minimalist UI Text.
 - **After documentation edits**: Verify all relative markdown links resolve to existing files.
 - **Git Hygiene**: Never commit `.env`, `*.log`, `.idea/`, `.vscode/`, `__pycache__/`, `.venv/`, `node_modules/`, or `dist/`. Inspect `git status` and `git diff --cached` before committing, and use Conventional Commits (`feat(...)`, `fix(...)`, `docs:`, `chore:`).

@@ -1,4 +1,5 @@
-import { useAccess, useIntl } from '@umijs/max';
+import { useAccess } from '@umijs/max';
+import { useT } from '@/utils/i18n';
 import { Tooltip } from 'antd';
 import { cloneElement, isValidElement, type ReactNode } from 'react';
 
@@ -22,7 +23,7 @@ export default function Permission({
   children,
 }: PermissionProps) {
   const access = useAccess();
-  const intl = useIntl();
+  const t = useT();
   const allowed = access.hasPermission(code);
 
   if (allowed) {
@@ -33,7 +34,7 @@ export default function Permission({
     return (
       <Tooltip
         title={
-          disabledTooltip ?? intl.formatMessage({ id: 'common.noPermission' })
+          disabledTooltip ?? t('common.noPermission')
         }
       >
         <span style={{ display: 'inline-block', cursor: 'not-allowed' }}>

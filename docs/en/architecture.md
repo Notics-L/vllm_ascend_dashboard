@@ -45,7 +45,7 @@ vllm_ascend_dashboard/
         ├── requestErrorConfig.ts    # Request interceptors & centralized error handling
         ├── global.less              # System CJK/Latin typography & global style overrides
         ├── components/              # Shared UI components (`Permission`, `Footer`, `AvatarDropdown`, etc.)
-        ├── locales/                 # Paired bilingual dictionaries (`zh-CN/dashboard.ts`, `en-US/dashboard.ts`)
+        ├── locales/                 # Paired bilingual dictionaries (`catalog.ts`, `zh-CN.ts`, `en-US.ts`)
         ├── services/                # Typed API clients (`auth.ts`, `users.ts`, `systemSettings.ts`)
         └── pages/                   # Application views (`home/`, `user/`, `system/`)
 ```
@@ -126,4 +126,5 @@ Every HTTP request passes through the pure ASGI `RequestContextMiddleware` (`bac
 - **Zero Mock Policy**: Umi mock is explicitly disabled (`mock: false` in `frontend/config/config.ts`); all views communicate with real `/api/v1/*` endpoints via `frontend/config/proxy.ts` in development.
 - **Unified HTTP Client**: All API modules in `frontend/src/services/` call Umi `request`. `frontend/src/requestErrorConfig.ts` automatically attaches `X-Dashboard-Request: 1` on mutating methods (`POST`, `PUT`, `PATCH`, `DELETE`), forwards `Accept-Language`, validates `code === 0`, and redirects to `/user/login` on `401`.
 - **Dynamic Access Control**: `frontend/src/access.ts` expands `currentUser.permissions` from `/api/v1/auth/me` dynamically; individual pages never require hardcoded role checks in `access.ts`.
-- **Typography & Layout**: Uses a native system CJK/Latin font stack (`frontend/src/global.less` and `frontend/config/config.ts`) and configurable layout defaults in `frontend/config/defaultSettings.ts`.
+- **Typography & Layout**: A system CJK/Latin font stack lives in `frontend/src/global.less` and `frontend/config/config.ts`; default layout settings live in `frontend/config/defaultSettings.ts`.
+- **Modular i18n**: Locale files live under `frontend/src/locales/{common,modules}` and are merged explicitly in `src/locales/{zh-CN,en-US}.ts`. Each file calls `defineLocale(prefix, { 'zh-CN': {...}, 'en-US': {...} })` with an inline object literal, so the prefix keeps keys collision-free and TypeScript rejects missing or extra keys. Pages call `useT(prefix)`, a thin wrapper over Umi `useIntl`, and use short keys; locale state and switching remain fully Umi-native (`useIntl` / `setLocale`). See the [i18n guide](./i18n.md).

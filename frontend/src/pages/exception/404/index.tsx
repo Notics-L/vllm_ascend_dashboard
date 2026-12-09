@@ -1,20 +1,20 @@
-import { Link, useIntl } from '@umijs/max';
+import { Link } from '@umijs/max';
 import { Button, Card, Result } from 'antd';
 import React from 'react';
+import { useT } from '@/utils/i18n';
+
 
 const Exception404: React.FC = () => {
-  const intl = useIntl();
+  const t = useT('exception');
   return (
     <Card variant="borderless">
       <Result
         status="404"
         title="404"
-        subTitle={intl.formatMessage({ id: 'pages.404.subTitle' })}
+        subTitle={t('title')}
         extra={
           <Link to="/" prefetch>
-            <Button type="primary">
-              {intl.formatMessage({ id: 'pages.404.buttonText' })}
-            </Button>
+            <Button type="primary">{t('backHome')}</Button>
           </Link>
         }
       />

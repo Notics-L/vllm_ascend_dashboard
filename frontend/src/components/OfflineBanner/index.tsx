@@ -1,4 +1,4 @@
-import { getIntl } from '@umijs/max';
+import { getT } from '@/utils/i18n';
 import { Alert } from 'antd';
 import { useSyncExternalStore } from 'react';
 
@@ -36,11 +36,7 @@ const OfflineBanner: React.FC = () => {
         zIndex: 10,
         maxWidth: 480,
       }}
-      title={getIntl().formatMessage({
-        id: 'app.network.offline',
-        defaultMessage:
-          'You are currently offline. Some features may be unavailable.',
-      })}
+      title={getT()('app.network.offline')}
     />
   );
 };
