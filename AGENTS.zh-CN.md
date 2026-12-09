@@ -101,7 +101,8 @@ schemas     ──▶  core, i18n, pydantic
 - **严禁**在前端 TSX/TS 中硬编码中文或英文业务文案。
 - 所有可见文案必须通过 `useIntl()` / `getIntl()` 读取，并在以下文件中**成对维护**：
   - `frontend/src/locales/{common,modules}/**.ts`（中英文同文件维护）
-  - `frontend/src/locales/{zh-CN,en-US}.ts`（显式合并适配层）
+  - `frontend/src/locales/catalog.ts`（显式 import 并合并所有语言文件，含菜单文案）
+  - `frontend/src/locales/{zh-CN,en-US}.ts`（Umi 合并适配层）
 
 ### 5.3 布局一致性与模块组织规范
 
@@ -117,7 +118,7 @@ schemas     ──▶  core, i18n, pydantic
 新增任何业务模块请按以下固定顺序落地，确保结构一致、不漏环节：
 
 1. **后端**：`models/<module>.py`（同步更新 `dashboard_cli/main.py` 建表列表）→ `dao/<module>_dao.py`（若需多步/慢 I/O 则接入 `dao/uow.py`）→ `service/<module>_service.py` → `schemas/<module>.py` → `controller/<module>_controller.py` → 在 `routes.json` 与 `main.py` 注册路由 → 在 `permissions.json` 声明权限码 → 在 `i18n/messages.py` 补充双语消息 → 在 `backend/tests/` 补充测试。
-2. **前端**：`src/services/<module>.ts` → 在 `src/locales/{zh-CN,en-US}/{dashboard,menu}.ts` 补充成对文案 → 在 `config/routes.ts` 配置路由与 `access` → 在 `src/pages/<module>/` 编写页面（使用 `<Permission />`）。
+2. **前端**：`src/services/<module>.ts` → 在 `src/locales/modules/<module>/` 下用 `defineLocale(prefix, {...})` 声明文案，并在 `src/locales/catalog.ts` 中 import 注册 → 在 `config/routes.ts` 配置路由与 `access` → 在 `src/pages/<module>/` 编写页面（使用 `useT(prefix)` 与 `<Permission />`）。
 3. **文档**：按第 7 节同步更新中英文专题文档。
 
 ---
