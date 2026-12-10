@@ -76,6 +76,16 @@ schemas     ──▶  core, i18n, pydantic
 
 ---
 
+### 3.4 Service & DAO Conventions
+
+- **Business exceptions first**: validate inside services and raise `AppError` subclasses (`BadRequestError`, `NotFoundError`, ...) with i18n message keys; never let a business rule fall through to the generic 500 handler.
+- **Stateless data layer**: pure persistence methods on DAOs are `@staticmethod` and receive the active `Session`; services call them through the `UnitOfWork` repository facade and never open sessions themselves.
+- **Service orchestration**: each public service entry point validates input and then delegates to small private helpers (normalise / validate / apply), keeping the flow high-cohesion and low-coupling.
+- **Shared helpers**: reuse cross-service value logic through static utilities such as `core/value_utils.py` instead of duplicating it.
+- **Comments**: document every service class and public method with a docstring describing the business intent, not just the mechanics.
+
+---
+
 ## 4. Permissions Boundary
 
 - Declare permission codes in `backend/permissions.json` using `<module>.<page>:<action>` (`:view` / `:write` / `:manage`) and role expressions (`*`, `|`, `!`).
@@ -109,6 +119,7 @@ schemas     ──▶  core, i18n, pydantic
 - **Established Patterns**: Full-width `ProTable` for management/data lists; full-width `ProCard` Tabs + clean horizontal forms + left-aligned footer actions for settings; restrained `<Tag>` + `<Dropdown>` for inline status/role controls.
 - **HTTP Client**: Encapsulate all API calls in `frontend/src/services/*.ts` using `@umijs/max` `request` (automatically injects `X-Dashboard-Request: 1`, `Accept-Language`, and 401 handling).
 - **Theme & Settings**: Respect `initialState.settings` in `frontend/src/app.tsx`; do not hardcode overrides that break `SettingDrawer` toggles (such as `footerRender`).
+- **Settings Forms**: Follow `docs/en/ui-style.md` — responsive `Row`/`Col` grid, section headers, 16px form-item gap, disable dependent fields when a master switch is off, and left-aligned primary actions. Never stack single-column full-width inputs.
 - **Module Organization & No Mocks**: Create a dedicated domain directory under `frontend/src/pages/<module>/` for each new business module. **NEVER** re-introduce `mock/` directories or `_mock.ts` files.
 
 ---

@@ -76,6 +76,16 @@ schemas     ──▶  core, i18n, pydantic
 
 ---
 
+### 3.4 业务层与数据层规范
+
+- **业务异常优先**：在 Service 内校验并抛出 `AppError` 子类（`BadRequestError`、`NotFoundError` 等），使用 i18n 消息键；业务规则不能落到通用 500 兜底。
+- **数据层无状态**：DAO 的纯数据操作方法使用 `@staticmethod` 并接收当前 `Session`；业务层通过 `UnitOfWork` 仓库门面调用，禁止自行开启会话。
+- **业务编排拆分**：每个对外 Service 入口先校验，再拆分为小的私有方法（归一化 / 校验 / 落库），保持高内聚、低耦合。
+- **通用逻辑复用**：跨业务的取值/默认值处理抽到静态工具类（如 `core/value_utils.py`），禁止重复实现。
+- **注释规范**：每个 Service 类与公开方法必须有 docstring，说明业务意图，而不仅是代码动作。
+
+---
+
 ## 4. 权限边界
 
 - 在 `backend/permissions.json` 中以 `<模块>.<页面>:<动作>`（`:view` / `:write` / `:manage`）与角色表达式（`*`、`|`、`!`）声明权限码。
@@ -109,6 +119,7 @@ schemas     ──▶  core, i18n, pydantic
 - **既有布局模式**：管理/数据列表页统一采用全宽 `ProTable`；配置页采用全宽 `ProCard` Tabs + 简洁水平表单 + 左对齐底部操作栏；行内状态/角色切换保持 `<Tag>` + `<Dropdown>` 克制风格。
 - **统一请求层**：所有接口封装在 `frontend/src/services/*.ts`，通过 `@umijs/max` 的 `request` 发起（自动注入 `X-Dashboard-Request: 1`、`Accept-Language` 并处理 401 跳转）。
 - **主题与设置**：`frontend/src/app.tsx` 必须尊重 `initialState.settings`，不得硬编码覆盖 `SettingDrawer` 开关（如 `footerRender`）。
+- **设置类表单**：遵循 `docs/zh-CN/ui-style.md`——响应式 `Row`/`Col` 栅格、区块标题、表单项 16px 间距、总开关关闭时禁用依赖字段、主按钮左对齐；禁止单列全宽堆叠输入。
 - **模块独立目录与零 Mock**：每个新业务模块一律在 `frontend/src/pages/<模块名>/` 下独立建目录，**严禁**重新引入 `mock/` 目录或 `_mock.ts` 假数据文件。
 
 ---
