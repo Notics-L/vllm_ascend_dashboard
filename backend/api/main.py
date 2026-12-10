@@ -40,6 +40,7 @@ from api.v1 import (
     github_operations,
     image_build,
     image_build_monitor,
+    issue_board,
     issue_diagnosis,
     job_owners,
     logs,
@@ -567,6 +568,7 @@ def create_app() -> FastAPI:
     app.include_router(daily_report.router, prefix="/api/v1", tags=["每日运行报告"])
     app.include_router(stats.router, prefix="/api/v1/stats", tags=["统计信息"])
     app.include_router(issue_diagnosis.router, prefix="/api/v1/issue-diagnosis", tags=["问题定位"])
+    app.include_router(issue_board.router, prefix="/api/v1/issue-board", tags=["Issue 看板"])
     app.include_router(alert_rules.router, prefix="/api/v1", tags=["告警规则"])
     app.include_router(pr_pipeline.router, prefix="/api/v1/pr-pipeline", tags=["PR 流水线"])
     app.include_router(test_board.router, prefix="/api/v1", tags=["测试看板"])

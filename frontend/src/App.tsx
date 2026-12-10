@@ -58,6 +58,7 @@ import ImageBuild from './pages/ImageBuild'
 import { ImageBuildCollectionDetail } from './pages/ImageBuildCollection'
 import ImageBuildMonitor from './pages/ImageBuildMonitor'
 import UpstreamTest from './pages/UpstreamTest'
+import IssueBoard from './pages/IssueBoard'
 import UpstreamVersionDetail from './pages/upstream-test/VersionDetail'
 import UpstreamCiDetail from './pages/upstream-test/CiDetail'
 import UpstreamIssueDetail from './pages/upstream-test/IssueDetail'
@@ -277,6 +278,8 @@ function App() {
               <Route path="models/:id" element={<ModelDetail />} />
               {/* 上游测试 */}
               <Route path="upstream-test" element={<UpstreamTest />} />
+              {/* Issue 看板 */}
+              <Route path="issue-board" element={<IssueBoard />} />
               <Route path="upstream-test/version" element={<UpstreamVersionDetail />} />
               <Route path="upstream-test/ci" element={<UpstreamCiDetail />} />
               <Route path="upstream-test/issues" element={<UpstreamIssueDetail />} />
