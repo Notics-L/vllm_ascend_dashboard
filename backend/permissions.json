@@ -23,6 +23,16 @@
       "label": "认证与注册设置",
       "group": "系统管理",
       "roles": "admin"
+    },
+    "system.config:view": {
+      "label": "系统配置查看",
+      "group": "系统管理",
+      "roles": "admin | maintainer"
+    },
+    "system.config:manage": {
+      "label": "系统配置管理",
+      "group": "系统管理",
+      "roles": "admin"
     }
   }
 }

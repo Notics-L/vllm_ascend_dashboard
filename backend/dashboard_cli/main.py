@@ -18,6 +18,12 @@ from dao.verification_code_dao import VerificationCodeDAO
 from core.logging import configure_logging, get_logger
 from db.session import create_database_engine
 from i18n import LocalizedError, Translator, get_translator
+from models.system_config import (
+    SystemAppConfig,
+    SystemGitHubConfig,
+    SystemSmtpConfig,
+    SystemSyncConfig,
+)
 from models.system_setting import SystemSetting
 from models.user import User
 from models.user_session import UserSession
@@ -56,6 +62,10 @@ def _init_db(engine: Engine, translate: Translator, *, reset: bool = False) -> N
         UserSession.__table__,
         VerificationCode.__table__,
         SystemSetting.__table__,
+        SystemAppConfig.__table__,
+        SystemGitHubConfig.__table__,
+        SystemSyncConfig.__table__,
+        SystemSmtpConfig.__table__,
     ]
     with engine.begin() as connection:
         if reset:
