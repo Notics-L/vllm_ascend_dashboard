@@ -29,13 +29,14 @@ class GitHubDispatch:
         route = re.fullmatch(
             re.escape(GITHUB_API_URL) + r"(?P<path>/repos/(?P<repo>[A-Za-z0-9-]+/(?!\.{1,2}/)[A-Za-z0-9_.-]+)"
             r"/(?:actions/(?:workflows/(?P<workflow>[A-Za-z0-9_.-]+\.ya?ml)/dispatches"
-            r"|runs/[1-9][0-9]*/(?:cancel|force-cancel))|(?P<comment>issues/[1-9][0-9]*/comments)))",
+            r"|runs/[1-9][0-9]*/(?P<run_action>cancel|force-cancel|rerun|rerun-failed-jobs))"
+            r"|(?P<comment>issues/[1-9][0-9]*/comments)))",
             message.get("url", ""),
         )
         if (message["op"] != "request" or message.get("method") != "POST"
                 or message.get("authorization") != "Bearer " + self.handle
                 or route is None):
-            raise ValueError("请使用本次运行的 GITHUB_TOKEN 调用工作流触发、取消或 PR 评论接口")
+            raise ValueError("请使用本次运行的 GITHUB_TOKEN 调用工作流触发、取消、重跑或 PR 评论接口")
         payload = message.get("json")
         if route["workflow"] and not isinstance(payload, dict):
             raise ValueError("workflow dispatch 请求体必须为 JSON 对象")
@@ -43,8 +44,17 @@ class GitHubDispatch:
             not isinstance(payload, dict) or not isinstance(payload.get("body"), str) or not payload["body"].strip()
         ):
             raise ValueError("评论请求需要非空的 body 字段")
-        if not route["workflow"] and not route["comment"] and payload not in (None, {}):
+        rerun_payload = None
+        if route["run_action"] in ("cancel", "force-cancel") and payload not in (None, {}):
             raise ValueError("取消工作流请求无需提供请求体")
+        if route["run_action"] in ("rerun", "rerun-failed-jobs") and payload not in (None, {}):
+            if (
+                not isinstance(payload, dict)
+                or set(payload) != {"enable_debug_logging"}
+                or not isinstance(payload["enable_debug_logging"], bool)
+            ):
+                raise ValueError("重跑工作流请求体仅支持布尔字段 enable_debug_logging")
+            rerun_payload = {"enable_debug_logging": payload["enable_debug_logging"]}
         async with GitHubAsyncClient(audit_source="workflow_actions", credential=credential,
                                      headers={"Accept": "application/vnd.github+json",
                                               "X-GitHub-Api-Version": "2022-11-28"},
@@ -53,6 +63,8 @@ class GitHubDispatch:
                 response = await client.request("POST", route["path"], json={**payload, "return_run_details": True})
             elif route["comment"]:
                 response = await client.request("POST", route["path"], json={"body": payload["body"]})
+            elif rerun_payload is not None:
+                response = await client.request("POST", route["path"], json=rerun_payload)
             else:
                 response = await client.request("POST", route["path"])
         if route["workflow"] and response.is_success:
