@@ -10,5 +10,9 @@
   "system": {
     "prefix": "/api/v1/system",
     "tags": ["系统设置"]
+  },
+  "system_config": {
+    "prefix": "/api/v1/system",
+    "tags": ["系统设置"]
   }
 }

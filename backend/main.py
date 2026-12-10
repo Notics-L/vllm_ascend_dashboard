@@ -6,6 +6,7 @@ from sysconfig import get_path
 from fastapi import FastAPI
 
 from controller.auth_controller import router as auth_router
+from controller.system_config_controller import router as system_config_router
 from controller.system_setting_controller import router as system_setting_router
 from controller.user_controller import router as user_router
 from core.config import get_settings, load_env, reset_settings_cache
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     application.include_router(auth_router, **route_groups["auth"])
     application.include_router(user_router, **route_groups["users"])
     application.include_router(system_setting_router, **route_groups["system"])
+    application.include_router(system_config_router, **route_groups["system_config"])
     return application
 
 

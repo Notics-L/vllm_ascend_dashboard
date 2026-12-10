@@ -16,6 +16,7 @@ from db.session import get_database_session
 from models.user import User
 from service.auth_service import AuthFlowService
 from service.github_oauth_service import GitHubOAuthService
+from service.system_config_service import SystemConfigService
 from service.system_setting_service import SystemSettingService
 from service.user_service import UserService
 
@@ -61,6 +62,15 @@ def get_system_setting_service(uow: UnitOfWorkDep) -> SystemSettingService:
 
 SystemSettingServiceDep = Annotated[
     SystemSettingService, Depends(get_system_setting_service)
+]
+
+
+def get_system_config_service(uow: UnitOfWorkDep) -> SystemConfigService:
+    return SystemConfigService(uow)
+
+
+SystemConfigServiceDep = Annotated[
+    SystemConfigService, Depends(get_system_config_service)
 ]
 
 

@@ -16,6 +16,8 @@ class Role(StrEnum):
 class Permission(StrEnum):
     SYSTEM_USERS_MANAGE = "system.users:manage"
     SYSTEM_AUTH_MANAGE = "system.auth:manage"
+    SYSTEM_CONFIG_VIEW = "system.config:view"
+    SYSTEM_CONFIG_MANAGE = "system.config:manage"
 
 
 @dataclass(frozen=True, slots=True)

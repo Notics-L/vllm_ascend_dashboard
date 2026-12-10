@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from dao.system_config_dao import SystemConfigRepository
 from dao.system_setting_dao import SystemSettingDAO
 from dao.user_dao import UserDAO
 from dao.user_session_dao import UserSessionDAO
@@ -20,6 +21,7 @@ class RepositoryBundle:
         self.sessions = UserSessionDAO(session)
         self.verification_codes = VerificationCodeDAO(session)
         self.system_settings = SystemSettingDAO(session)
+        self.system_config = SystemConfigRepository(session)
 
     def detach(self, instance: object) -> None:
         """Detach an ORM instance so loaded attributes remain safe to read after the session closes."""
