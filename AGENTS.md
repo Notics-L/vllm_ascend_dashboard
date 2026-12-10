@@ -109,6 +109,7 @@ schemas     ──▶  core, i18n, pydantic
 - **Established Patterns**: Full-width `ProTable` for management/data lists; full-width `ProCard` Tabs + clean horizontal forms + left-aligned footer actions for settings; restrained `<Tag>` + `<Dropdown>` for inline status/role controls.
 - **HTTP Client**: Encapsulate all API calls in `frontend/src/services/*.ts` using `@umijs/max` `request` (automatically injects `X-Dashboard-Request: 1`, `Accept-Language`, and 401 handling).
 - **Theme & Settings**: Respect `initialState.settings` in `frontend/src/app.tsx`; do not hardcode overrides that break `SettingDrawer` toggles (such as `footerRender`).
+- **Settings Forms**: Follow the property-panel layout (responsive grid, section headers, 16px form-item gap, disable dependent fields when a master switch is off, left-aligned primary actions). Never stack single-column full-width inputs.
 - **Module Organization & No Mocks**: Create a dedicated domain directory under `frontend/src/pages/<module>/` for each new business module. **NEVER** re-introduce `mock/` directories or `_mock.ts` files.
 
 ---

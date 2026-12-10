@@ -109,6 +109,7 @@ schemas     ──▶  core, i18n, pydantic
 - **既有布局模式**：管理/数据列表页统一采用全宽 `ProTable`；配置页采用全宽 `ProCard` Tabs + 简洁水平表单 + 左对齐底部操作栏；行内状态/角色切换保持 `<Tag>` + `<Dropdown>` 克制风格。
 - **统一请求层**：所有接口封装在 `frontend/src/services/*.ts`，通过 `@umijs/max` 的 `request` 发起（自动注入 `X-Dashboard-Request: 1`、`Accept-Language` 并处理 401 跳转）。
 - **主题与设置**：`frontend/src/app.tsx` 必须尊重 `initialState.settings`，不得硬编码覆盖 `SettingDrawer` 开关（如 `footerRender`）。
+- **设置类表单**：采用属性面板布局（响应式栅格、区块标题、表单项 16px 间距、总开关关闭时禁用依赖字段、主按钮左对齐），禁止单列全宽堆叠输入。
 - **模块独立目录与零 Mock**：每个新业务模块一律在 `frontend/src/pages/<模块名>/` 下独立建目录，**严禁**重新引入 `mock/` 目录或 `_mock.ts` 假数据文件。
 
 ---
