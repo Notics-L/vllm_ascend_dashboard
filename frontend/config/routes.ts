@@ -58,6 +58,13 @@ export default [
         access: 'system.auth:manage',
         component: './system/auth',
       },
+      {
+        name: 'config',
+        icon: 'control',
+        path: '/system/config',
+        access: 'system.config:view',
+        component: './system/config',
+      },
     ],
   },
   {

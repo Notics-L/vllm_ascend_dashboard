@@ -8,6 +8,7 @@ export default defineLocale('menu', {
     system: '系统管理',
     'system.users': '用户管理',
     'system.auth': '认证设置',
+    'system.config': '系统配置',
   },
   'en-US': {
     home: 'Home',
@@ -16,5 +17,6 @@ export default defineLocale('menu', {
     system: 'System',
     'system.users': 'User Management',
     'system.auth': 'Auth Settings',
+    'system.config': 'System Config',
   },
 });
