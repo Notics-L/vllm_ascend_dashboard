@@ -817,10 +817,11 @@ async def get_third_party_overview(
     db: DbSession,
     current_user: CurrentUser,
     workflow_ids: str = Query(None),
+    run_id: int | None = Query(None),
 ):
     tp = ThirdPartyService(db)
     ids = [int(x.strip()) for x in workflow_ids.split(",") if x.strip()] if workflow_ids else None
-    return await tp.get_components_overview(ids)
+    return await tp.get_components_overview(ids, run_id=run_id)
 
 
 @router.get("/release-management/third-party/components")

@@ -559,9 +559,13 @@ export const getDurationTrend = async (
   return response.data
 }
 
-export const getThirdPartyOverview = async (workflowIds: number[] | null) => {
+export const getThirdPartyOverview = async (
+  workflowIds: number[] | null,
+  runId?: number,
+) => {
   const params: Record<string, unknown> = {}
   if (workflowIds) params.workflow_ids = workflowIds.join(',')
+  if (runId) params.run_id = runId
   const response = await api.get<ThirdPartyComponent[]>('/release-management/third-party', {
     params,
   })
