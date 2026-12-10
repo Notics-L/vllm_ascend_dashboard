@@ -14,6 +14,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Pagination,
   Popconfirm,
   Row,
   Select,
@@ -232,7 +233,7 @@ export default function ImageBuildMonitor() {
   const [alertStatus, setAlertStatus] = useState<string | undefined>('unresolved')
   const [alertType, setAlertType] = useState<string | undefined>()
   const [alertPage, setAlertPage] = useState(1)
-  const [alertPageSize, setAlertPageSize] = useState(20)
+  const [alertPageSize, setAlertPageSize] = useState(5)
   const [alertDateRange, setAlertDateRange] = useState<
     [dayjs.Dayjs | null, dayjs.Dayjs | null] | null
   >(null)
@@ -1061,20 +1062,29 @@ export default function ImageBuildMonitor() {
           loading={alertsQuery.isLoading}
           columns={alertColumns}
           dataSource={alerts}
-          pagination={{
-            current: alertPage,
-            pageSize: alertPageSize,
-            total: alertsQuery.data?.total ?? 0,
-            showSizeChanger: true,
-            pageSizeOptions: [10, 20, 50, 100],
-            showTotal: (total) => `共 ${total} 条`,
-            onChange: (page, pageSize) => {
-              setAlertPage(page)
-              setAlertPageSize(pageSize)
-            },
-          }}
+          pagination={false}
           scroll={{ x: 1260 }}
         />
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 12 }}>
+          <Pagination
+            current={alertPage}
+            pageSize={alertPageSize}
+            total={alertsQuery.data?.total ?? 0}
+            showSizeChanger={false}
+            showTotal={(total) => `共 ${total} 条`}
+            onChange={(page) => setAlertPage(page)}
+          />
+          <Select
+            style={{ width: 100 }}
+            value={alertPageSize}
+            showSearch={false}
+            options={[5, 10, 20, 50].map((size) => ({ value: size, label: `${size} 条/页` }))}
+            onChange={(value) => {
+              setAlertPageSize(Number(value))
+              setAlertPage(1)
+            }}
+          />
+        </div>
       </Card>
 
       <Modal
