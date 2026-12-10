@@ -9,6 +9,7 @@ import register from './modules/auth/register';
 import password from './modules/auth/password';
 import exception from './modules/exception/not-found';
 import authSettings from './modules/system/auth-settings';
+import systemConfig from './modules/system/config';
 import usersPage from './modules/system/users/page';
 import usersDialogs from './modules/system/users/dialogs';
 
@@ -23,6 +24,7 @@ const bundles = [
   password,
   exception,
   authSettings,
+  systemConfig,
   usersPage,
   usersDialogs,
 ];
