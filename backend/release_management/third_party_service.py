@@ -458,11 +458,21 @@ class ThirdPartyService:
             })
         return deduped
 
-    async def get_components_overview(self, workflow_ids: list[int] | None = None) -> list[dict[str, Any]]:
-        """获取组件版本总览"""
-        conditions = [ReleaseThirdPartyVersion.run_id.in_(
-            select(ReleaseBuildRun.id).where(ReleaseBuildRun.workflow_id.in_(workflow_ids))
-        )] if workflow_ids else []
+    async def get_components_overview(
+        self, workflow_ids: list[int] | None = None, run_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        """获取组件版本总览。
+
+        指定 run_id 时精确到该次运行；否则按工作流聚合。
+        """
+        if run_id is not None:
+            conditions = [ReleaseThirdPartyVersion.run_id == run_id]
+        elif workflow_ids:
+            conditions = [ReleaseThirdPartyVersion.run_id.in_(
+                select(ReleaseBuildRun.id).where(ReleaseBuildRun.workflow_id.in_(workflow_ids))
+            )]
+        else:
+            conditions = []
 
         stmt = (
             select(

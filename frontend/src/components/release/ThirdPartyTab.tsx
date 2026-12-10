@@ -25,7 +25,7 @@ import {
   Tree,
   Typography,
 } from 'antd'
-import type { TabsProps } from 'antd'
+import type { TabsProps, TableColumnsType } from 'antd'
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -38,6 +38,7 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SafetyOutlined,
+  SearchOutlined,
   SwapOutlined,
   SyncOutlined,
 } from '@ant-design/icons'
@@ -154,19 +155,22 @@ function VersionHistoryDrawer({
         rowKey={(r) => `${r.run_id}-${r.version}`}
         size="small"
         loading={loading}
-        scroll={{ x: 'max-content', y: 400 }}
+        scroll={{ x: 1000, y: 400 }}
+        tableLayout="fixed"
         pagination={{ pageSize: 10 }}
         columns={[
           {
             title: '版本',
             dataIndex: 'version',
+            width: 200,
+            ellipsis: { showTitle: true },
             render: (v: string) => (
               <Tag style={{ whiteSpace: 'nowrap', fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>{v}</Tag>
             ),
           },
           {
             title: '变化',
-            width: 90,
+            width: 84,
             render: (_: unknown, r: ThirdPartyVersionHistory, index: number) => {
               const older = history[index + 1]
               if (!older) return <Text type="secondary">—</Text>
@@ -175,16 +179,27 @@ function VersionHistoryDrawer({
                 : <Tag color="orange">变更</Tag>
             },
           },
-          { title: 'Run ID', dataIndex: 'run_id', width: 110 },
-          { title: '分支', dataIndex: 'branch', width: 120 },
-          { title: 'Commit', dataIndex: 'commit_sha', width: 100, render: (v?: string) => v ? <code style={{ fontSize: 13 }}>{v}</code> : '—' },
+          { title: 'Run ID', dataIndex: 'run_id', width: 118, render: (v: number) => <span style={{ fontFamily: 'var(--font-mono)' }}>{v}</span> },
+          {
+            title: '分支',
+            dataIndex: 'branch',
+            width: 230,
+            ellipsis: { showTitle: true },
+            render: (v?: string) => <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{v || '—'}</span>,
+          },
+          {
+            title: 'Commit',
+            dataIndex: 'commit_sha',
+            width: 104,
+            render: (v?: string) => v ? <code style={{ fontSize: 12 }}>{v}</code> : '—',
+          },
           {
             title: '状态',
             dataIndex: 'status',
-            width: 100,
+            width: 96,
             render: (v?: string) => <RunStatusTag status={v} />,
           },
-          { title: '时间', dataIndex: 'used_at', width: 170, render: (v: string) => formatTimezone(v) },
+          { title: '时间', dataIndex: 'used_at', width: 168, render: (v: string) => <span style={{ whiteSpace: 'nowrap' }}>{formatTimezone(v)}</span> },
         ]}
       />
     </Modal>
@@ -293,6 +308,116 @@ interface ThirdPartyTabProps {
   workflows?: Workflow[]
 }
 
+function CategoryComponentTable({
+  items,
+  columns,
+}: {
+  items: ThirdPartySnapshot['components']
+  columns: TableColumnsType<ThirdPartySnapshot['components'][0]>
+}) {
+  const [keyword, setKeyword] = useState('')
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase()
+    if (!kw) return items
+    return items.filter((c) =>
+      [c.component_name, c.component_version, c.source_file, c.version_constraint]
+        .some((v) => (v || '').toLowerCase().includes(kw)),
+    )
+  }, [items, keyword])
+  return (
+    <>
+      <Space style={{ marginBottom: 8 }}>
+        <Input
+          size="small"
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="搜索组件 / 版本 / 来源"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+          style={{ width: 260 }}
+        />
+        <Text type="secondary">共 {filtered.length} 个</Text>
+      </Space>
+      <Table
+        dataSource={filtered}
+        rowKey={(r) => `${r.component_name}-${r.component_version}`}
+        size="small"
+        pagination={{
+          pageSize: 10,
+          showSizeChanger: false,
+          showTotal: (t) => `共 ${t} 个`,
+        }}
+        scroll={{ x: 1100 }}
+        tableLayout="fixed"
+        columns={columns}
+      />
+    </>
+  )
+}
+
+const mkMockDepNode = (
+  name: string,
+  version: string,
+  depth: number,
+  parentPath: string | null,
+  children: ThirdPartyDependencyNode[] = [],
+): ThirdPartyDependencyNode => ({
+  name,
+  version,
+  version_constraint: null,
+  parent_name: parentPath ? parentPath.split('>').pop() ?? null : null,
+  parent_path: parentPath,
+  path: parentPath ? `${parentPath}>${name}` : name,
+  depth,
+  is_root: depth === 0,
+  status: 'resolved',
+  extras: [],
+  requires_python: null,
+  summary: null,
+  children,
+})
+
+const isLocalPreview = (): boolean => {
+  if (import.meta.env.DEV) return true
+  const host = window.location.hostname
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host.startsWith('192.168.') ||
+    host.startsWith('10.')
+  )
+}
+
+const DEV_MOCK_DEP_TREE: ThirdPartyDependencyTree = {
+  run_id: -1,
+  resolved_at: new Date().toISOString(),
+  node_count: 14,
+  max_depth: 3,
+  roots: [
+    mkMockDepNode('vllm', '0.34.0', 0, null, [
+      mkMockDepNode('torch', '2.15.0', 1, 'vllm', [
+        mkMockDepNode('numpy', '2.3.5', 2, 'vllm>torch'),
+        mkMockDepNode('sympy', '1.14.0', 2, 'vllm>torch'),
+      ]),
+      mkMockDepNode('transformers', '5.27.0', 1, 'vllm', [
+        mkMockDepNode('tokenizers', '0.22.1', 2, 'vllm>transformers'),
+      ]),
+      mkMockDepNode('compressed-tensors', '0.20.1', 1, 'vllm', [
+        mkMockDepNode('pydantic', '2.14.4', 2, 'vllm>compressed-tensors'),
+      ]),
+    ]),
+    mkMockDepNode('torch-npu', '2.15.0.post1', 0, null, [
+      mkMockDepNode('torch', '2.15.0', 1, 'torch-npu'),
+    ]),
+    mkMockDepNode('datasets', '5.2.0', 0, null, [
+      mkMockDepNode('pyarrow', '21.0.0', 1, 'datasets'),
+      mkMockDepNode('huggingface-hub', '1.2.0', 1, 'datasets'),
+    ]),
+  ],
+  nodes: [],
+}
+
 export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflows }: ThirdPartyTabProps) {
   /* ─── 工作流 & 执行选择 ─── */
   const [wfId, setWfId] = useState<number | undefined>()
@@ -318,6 +443,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 依赖树 ─── */
   const [depTree, setDepTree] = useState<ThirdPartyDependencyTree | null>(null)
+  const [depTreeIsMock, setDepTreeIsMock] = useState(false)
   const [depTreeLoading, setDepTreeLoading] = useState(false)
   const [depTreeResolving, setDepTreeResolving] = useState(false)
   const [depDiff, setDepDiff] = useState<ThirdPartyDependencyTreeDiff | null>(null)
@@ -389,8 +515,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   /* ─── 加载概览 ─── */
   const loadOverview = useCallback(() => {
     const ids = selectedIds && selectedIds.length > 0 ? selectedIds : (wfId ? [wfId] : null)
-    getThirdPartyOverview(ids).then(setOverviewComponents).catch(() => {})
-  }, [selectedIds, wfId])
+    getThirdPartyOverview(ids, selectedRunId)
+      .then(setOverviewComponents)
+      .catch(() => setOverviewComponents([]))
+  }, [selectedIds, wfId, selectedRunId])
+
+  useEffect(() => {
+    loadOverview()
+  }, [loadOverview])
 
   /* ─── 初始化 ─── */
   const initialized = useRef(false)
@@ -398,11 +530,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     if (initialized.current) return
     initialized.current = true
     loadBaselines()
-    loadOverview()
     if (selectedIds && selectedIds.length > 0) {
       setWfId(selectedIds[0])
     }
-  }, [loadBaselines, loadOverview, selectedIds])
+  }, [loadBaselines, selectedIds])
 
   /* ─── 工作流切换 ─── */
   useEffect(() => {
@@ -412,9 +543,22 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const loadDepTree = useCallback(async (runId: number) => {
     setDepTreeLoading(true)
     try {
-      setDepTree(await getDependencyTree(runId))
+      const data = await getDependencyTree(runId)
+      if (isLocalPreview() && (!data || data.roots.length === 0)) {
+        setDepTree(DEV_MOCK_DEP_TREE)
+        setDepTreeIsMock(true)
+      } else {
+        setDepTree(data)
+        setDepTreeIsMock(false)
+      }
     } catch {
-      setDepTree(null)
+      if (isLocalPreview()) {
+        setDepTree(DEV_MOCK_DEP_TREE)
+        setDepTreeIsMock(true)
+      } else {
+        setDepTree(null)
+        setDepTreeIsMock(false)
+      }
     } finally {
       setDepTreeLoading(false)
     }
@@ -429,7 +573,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       setDepTree(null)
       setDepDiff(null)
     }
-  }, [selectedRunId, loadSnapshot, loadDepTree])
+  }, [selectedRunId, loadSnapshot, loadDepTree, loadOverview])
 
   const handleResolveDepTree = async () => {
     if (!selectedRunId) return
@@ -437,6 +581,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     try {
       const tree = await resolveDependencyTree(selectedRunId)
       setDepTree(tree)
+      setDepTreeIsMock(false)
       message.success(`依赖树解析完成，共 ${tree.node_count} 个节点`)
     } catch (e) {
       const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
@@ -506,14 +651,34 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     const toNode = (n: ThirdPartyDependencyNode): any => ({
       key: n.path,
       title: (
-        <Space size={4} wrap>
-          <Text strong={n.is_root}>{n.name}</Text>
-          {n.version && <Tag color={n.status === 'unresolved' ? 'default' : 'blue'} style={{ fontFamily: 'var(--font-mono)' }}>{n.version}</Tag>}
-          {n.version_constraint && n.version_constraint !== `==${n.version}` && (
-            <Text type="secondary" style={{ fontSize: 13 }}>{n.version_constraint}</Text>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, lineHeight: '20px' }}>
+          <span
+            style={{
+              fontWeight: n.is_root ? 600 : 500,
+              fontSize: 13,
+              color: n.is_root ? '#1f2329' : '#4e5969',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              maxWidth: 320,
+            }}
+            title={n.name}
+          >
+            {n.name}
+          </span>
+          {n.version && (
+            <Tag
+              color={n.status === 'unresolved' ? 'default' : 'blue'}
+              style={{ marginInlineEnd: 0, fontFamily: 'var(--font-mono)', fontSize: 12 }}
+            >
+              {n.version}
+            </Tag>
           )}
-          {n.status === 'unresolved' && <Tag color="red">未解析</Tag>}
-        </Space>
+          {n.version_constraint && n.version_constraint !== `==${n.version}` && (
+            <Text type="secondary" style={{ fontSize: 12 }}>{n.version_constraint}</Text>
+          )}
+          {n.status === 'unresolved' && <Tag color="red" style={{ marginInlineEnd: 0 }}>未解析</Tag>}
+        </div>
       ),
       children: n.children.map(toNode),
     })
@@ -1087,15 +1252,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 </Space>
               ),
               children: (
-                <Table
-                  dataSource={items}
-                  rowKey={(r) => `${r.component_name}-${r.component_version}`}
-                  size="small"
-                  pagination={false}
-                  scroll={{ x: 1100 }}
-                  tableLayout="fixed"
-                  columns={componentColumns}
-                />
+                <CategoryComponentTable items={items} columns={componentColumns} />
               ),
             }]
           })}
@@ -1156,6 +1313,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             <Space>
               <FolderOpenOutlined />
               依赖树（传递依赖穿透）
+              {depTreeIsMock && <Tag color="gold">示例数据</Tag>}
               {depTree && (
                 <Text type="secondary" style={{ fontSize: 13 }}>
                   节点 {depTree.node_count} · 深度 {depTree.max_depth}
@@ -1195,15 +1353,22 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             <Tree
               treeData={depTreeData}
               defaultExpandAll={false}
-              height={480}
+              height={520}
+              itemHeight={32}
               virtual
-              showLine
+              blockNode
+              selectable={false}
+              style={{ fontSize: 13 }}
             />
           ) : (
             <Empty
               description="尚未解析依赖树。点击右上角「解析依赖树」，将基于 PyPI metadata 展开传递依赖。"
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-            />
+            >
+              <Button size="small" onClick={() => { setDepTree(DEV_MOCK_DEP_TREE); setDepTreeIsMock(true) }}>
+                查看示例数据
+              </Button>
+            </Empty>
           )}
         </Card>
       )}
