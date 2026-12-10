@@ -76,6 +76,16 @@ schemas     ──▶  core, i18n, pydantic
 
 ---
 
+### 3.4 业务层与数据层规范
+
+- **业务异常优先**：在 Service 内校验并抛出 `AppError` 子类（`BadRequestError`、`NotFoundError` 等），使用 i18n 消息键；业务规则不能落到通用 500 兜底。
+- **数据层无状态**：DAO 的纯数据操作方法使用 `@staticmethod` 并接收当前 `Session`；业务层通过 `UnitOfWork` 仓库门面调用，禁止自行开启会话。
+- **业务编排拆分**：每个对外 Service 入口先校验，再拆分为小的私有方法（归一化 / 校验 / 落库），保持高内聚、低耦合。
+- **通用逻辑复用**：跨业务的取值/默认值处理抽到静态工具类（如 `core/value_utils.py`），禁止重复实现。
+- **注释规范**：每个 Service 类与公开方法必须有 docstring，说明业务意图，而不仅是代码动作。
+
+---
+
 ## 4. 权限边界
 
 - 在 `backend/permissions.json` 中以 `<模块>.<页面>:<动作>`（`:view` / `:write` / `:manage`）与角色表达式（`*`、`|`、`!`）声明权限码。

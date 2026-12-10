@@ -76,6 +76,16 @@ schemas     ──▶  core, i18n, pydantic
 
 ---
 
+### 3.4 Service & DAO Conventions
+
+- **Business exceptions first**: validate inside services and raise `AppError` subclasses (`BadRequestError`, `NotFoundError`, ...) with i18n message keys; never let a business rule fall through to the generic 500 handler.
+- **Stateless data layer**: pure persistence methods on DAOs are `@staticmethod` and receive the active `Session`; services call them through the `UnitOfWork` repository facade and never open sessions themselves.
+- **Service orchestration**: each public service entry point validates input and then delegates to small private helpers (normalise / validate / apply), keeping the flow high-cohesion and low-coupling.
+- **Shared helpers**: reuse cross-service value logic through static utilities such as `core/value_utils.py` instead of duplicating it.
+- **Comments**: document every service class and public method with a docstring describing the business intent, not just the mechanics.
+
+---
+
 ## 4. Permissions Boundary
 
 - Declare permission codes in `backend/permissions.json` using `<module>.<page>:<action>` (`:view` / `:write` / `:manage`) and role expressions (`*`, `|`, `!`).
