@@ -1,4 +1,5 @@
 import api from './api'
+import type { DailyCaseRecommendationPreview, DailyCaseSelectionConfig, DailySelectionInput } from '../types/dailyPipeline'
 import type { DailyNotificationConsumptionPage, DailyNotificationConsumptionResult, DailyNotificationConsumptionStatus, DailyNotificationRecipient, DailyNotificationRecipientInput, DailyManualNodeInput, DailyOverviewData, DailyCase, DailyCaseUpdate, DailyCollectionRun, DailyCollectionDetail, DailyFailedCase, DailyFailedCaseDetail, DailyIssueDetail, DailyIssueItem, DailyPipelineSchedule, DailySourceRecommendation, DailyTriggerHistoryDetail, DailyTriggerHistoryPage, DailySelectionResult, DailyTriggerConfig, DailyTriggerConfigInput } from '../types/dailyPipeline'
 
 export type { DailyCase, DailyCaseInput, DailyCaseUpdate, DailySelectionResult, NightlyCase } from '../types/dailyPipeline'
@@ -27,8 +28,20 @@ export const deleteDailyCases = async (ids: string[]): Promise<{ deleted: number
   return response.data
 }
 
-export const saveDailyCaseSelection = async (nightlyCaseIds: string[]): Promise<DailySelectionResult> => {
-  const response = await api.put<DailySelectionResult>('/daily-pipeline/cases/selection', { nightlyCaseIds })
+export async function getDailyRecommendedCases(signal?: AbortSignal): Promise<DailyCaseRecommendationPreview> {
+  return (await api.get<DailyCaseRecommendationPreview>('/daily-pipeline/cases/recommendation-preview', { signal })).data
+}
+
+export async function analyzeDailyRecommendedCases(): Promise<{ status: 'queued' | 'running' | 'completed' }> {
+  return (await api.post<{ status: 'queued' | 'running' | 'completed' }>('/daily-pipeline/cases/recommendations/analyze')).data
+}
+
+export const getDailyCaseSelectionConfig = async (): Promise<DailyCaseSelectionConfig> => {
+  return (await api.get<DailyCaseSelectionConfig>('/daily-pipeline/cases/selection')).data
+}
+
+export const saveDailyCaseSelection = async (selection: DailySelectionInput): Promise<DailySelectionResult> => {
+  const response = await api.put<DailySelectionResult>('/daily-pipeline/cases/selection', selection)
   return response.data
 }
 
