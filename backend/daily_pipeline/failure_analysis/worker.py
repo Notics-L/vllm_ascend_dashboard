@@ -1,13 +1,8 @@
 """Execute advisory turns outside the request and collection transactions."""
 
 import asyncio
-import json
 import logging
-import os
-import stat
 from datetime import timedelta
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Lock
 from uuid import uuid4
 
@@ -18,13 +13,11 @@ from daily_pipeline.failure_analysis.agent import (
     AnalysisError,
     AnalysisRequest,
     DailyFailureAgent,
-    HarnessOptions,
 )
 from daily_pipeline.failure_analysis.dashboard import model_config, utcnow
 from daily_pipeline.github_links import github_run_url
+from daily_pipeline.harness_config import configured_harness
 from daily_pipeline.recommendation_events import note_analysis_completed
-from infrastructure.core.config import settings
-from infrastructure.core.security import decrypt_api_key
 from infrastructure.db.base import SessionLocal
 from infrastructure.persistence.models.daily_pipeline_collection import (
     DailyPipelineCollectionNode as Node,
@@ -153,69 +146,8 @@ async def inputs(db, turn):
     return config, request, context
 
 
-def _private_harness_home() -> Path:
-    home = Path(settings.DATA_DIR).resolve() / "daily_pipeline" / "analysis-harness"
-    home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if os.name == "posix":
-        # Repair existing volumes from releases that recursively applied 0755.
-        # Work as the application user; never read credentials or follow a file symlink.
-        directory = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            if stat.S_IMODE(os.fstat(directory).st_mode) != 0o700:
-                os.fchmod(directory, 0o700)
-            try:
-                fd = os.open(
-                    ".credentials.yaml",
-                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                    dir_fd=directory,
-                )
-            except FileNotFoundError:
-                pass  # Fresh volume: Harness creates its own credential file.
-            else:
-                try:
-                    info = os.fstat(fd)
-                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
-                        raise AnalysisError("Harness 凭据不是当前用户拥有的普通文件")
-                    if stat.S_IMODE(info.st_mode) != 0o600:
-                        os.fchmod(fd, 0o600)
-                finally:
-                    os.close(fd)
-        finally:
-            os.close(directory)
-    return home
-
-
 def run_model(config, request, context, question, event, kind="analysis"):
-    with TemporaryDirectory(prefix="daily-advice-") as tmp:
-        patch = Path(tmp, "daily-model.yml")
-        adapter = {
-            "api": config["api"],
-            "baseURL": config["baseURL"],
-            "apiKeyEnv": "DAILY_MODEL_API_KEY",
-            "models": [{"id": config["model"], "maxTokens": config["maxTokens"]}],
-        }
-        patch.write_text(
-            json.dumps(
-                [{"id": "llm-pi-ai", "config": {"providers": {config["provider"]: adapter}}}]
-            ),
-            encoding="utf-8",
-        )
-        options = HarnessOptions(
-            harness_home=_private_harness_home(),
-            provider=config["provider"],
-            model=config["model"],
-            patches=(TOOL_DIR / "dashboard.patch.yml", patch),
-            # The dashboard MCP obtains its own audited credential from the database.
-            github_token="",
-            runtime_env={
-                "DAILY_MODEL_API_KEY": decrypt_api_key(config["key"]),
-                "DATABASE_URL": settings.DATABASE_URL,
-                "JWT_SECRET": settings.JWT_SECRET,
-                "KUBECONFIG_ENCRYPTION_KEY": settings.KUBECONFIG_ENCRYPTION_KEY or "",
-            },
-            event_trace=event,
-            stage_trace=lambda text: event({"kind": "stage", "detail": text}),
-        )
+    with configured_harness(config, TOOL_DIR / "dashboard.patch.yml", "analysis-harness", event) as options:
         agent = DailyFailureAgent(options)
         if kind == "classify":
             finding = agent.classify(request)

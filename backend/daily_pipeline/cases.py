@@ -29,7 +29,10 @@ class CatalogSourceError(Exception):
 
 
 def parse_catalog(content: str) -> dict[tuple[str, str], str]:
-    config = yaml.safe_load(content)
+    return catalog_definitions(yaml.safe_load(content))
+
+
+def catalog_definitions(config: object) -> dict[tuple[str, str], str]:
     if not isinstance(config, dict) or not any(hw in config for hw in HARDWARE):
         raise ValueError("Missing Daily hardware sections")
     case_list = TypeAdapter(list[ConfigCase])

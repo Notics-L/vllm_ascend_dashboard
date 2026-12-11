@@ -93,7 +93,9 @@ class DailyCollectionClient:
             path, params = following, None
         raise CollectionSourceError("GitHub 返回的数据过多，分页未完成")
 
-    async def merged_pull_requests(self, branch: str, start: datetime, end: datetime):
+    async def merged_pull_requests(
+        self, branch: str, start: datetime, end: datetime, *, include_metadata: bool = True,
+    ):
         # The endpoint is ordered by update time. A PR cannot merge after its last update.
         start_utc, end_utc = start.replace(tzinfo=UTC), end.replace(tzinfo=UTC)
         try:
@@ -113,8 +115,11 @@ class DailyCollectionClient:
                         "title": item["title"],
                         "merged_at": point.astimezone(UTC).replace(tzinfo=None),
                     }
-            for number, pull in merged.items():
-                pull.update(await self.pull_request_metadata(number))
+                    if not include_metadata:
+                        merged[item["number"]]["merge_sha"] = item.get("merge_commit_sha")
+            if include_metadata:
+                for number, pull in merged.items():
+                    pull.update(await self.pull_request_metadata(number))
             return list(merged.values())
         except (KeyError, TypeError, ValueError):
             raise CollectionSourceError("GitHub 返回了无效的 PR 合入信息") from None
