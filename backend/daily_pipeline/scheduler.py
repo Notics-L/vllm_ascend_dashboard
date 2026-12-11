@@ -172,13 +172,16 @@ async def sync_tracking_issues():
                     issue = await db.get(DailyPipelineIssue, identity)
                     if issue is None or issue.deleted_at is not None or issue.state != "open":
                         continue
-                    tracking = DailyTrackingService(db)
-                    await tracking.sync_issue(issue)
+                    number, run_id = issue.number, issue.run_id
+                    await DailyTrackingService(db).sync_issue(issue)
                     state = issue.state
-                    if state == "open" and await tracking.close_resolved_issue(identity, issue.run_id):
-                        state = "closed"
-                    synced += 1
-                    logger.info("Issue synchronization completed issue_id=%s number=%s state=%s", identity, issue.number, state)
+                if state == "open":
+                    # Refreshing the Issue starts a read transaction. Close in a fresh session.
+                    async with SessionLocal() as db:
+                        if await DailyTrackingService(db).close_resolved_issue(identity, run_id):
+                            state = "closed"
+                synced += 1
+                logger.info("Issue synchronization completed issue_id=%s number=%s state=%s", identity, number, state)
             except Exception:
                 logger.exception("Issue synchronization failed issue_id=%s", identity)
                 failed.append(identity)
