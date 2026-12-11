@@ -1,3 +1,4 @@
+import json
 from collections import Counter
 from contextlib import asynccontextmanager
 
@@ -5,13 +6,49 @@ from sqlalchemy import delete, select, text, tuple_, update
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infrastructure.persistence.daily_pipeline_settings import read_settings
+from infrastructure.persistence.daily_pipeline_settings import read_settings, set_setting
+from infrastructure.persistence.models import DailyPipelineConfig as Config
 from infrastructure.persistence.models import DailyPipelineTestCase as Case
+
+CASE_LIMITS_KEY = "case_hardware_limits"
+CASE_RECOMMENDATION_KEY = "case_agent_recommendation_enabled"
+CASE_RECOMMENDATION_SCHEDULE_KEY = "case_agent_recommendation_schedule"
 
 
 class DailyCaseRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    async def lock_recommendation_state(self) -> None:
+        # The repository configuration exists before the first recommendation batch.
+        await self.db.scalar(select(Config.id).where(Config.config_key == "repository").with_for_update())
+
+    async def selection_limits(self) -> dict[str, int]:
+        settings = await read_settings(self.db, CASE_LIMITS_KEY)
+        return json.loads(settings.get(CASE_LIMITS_KEY) or "{}")
+
+    async def set_selection_limits(self, limits: dict[str, int]) -> None:
+        await set_setting(self.db, CASE_LIMITS_KEY, json.dumps(limits, sort_keys=True))
+
+    async def agent_recommendation_enabled(self) -> bool:
+        settings = await read_settings(self.db, CASE_RECOMMENDATION_KEY)
+        return settings.get(CASE_RECOMMENDATION_KEY) == "true"
+
+    async def set_agent_recommendation_enabled(self, enabled: bool) -> None:
+        await set_setting(self.db, CASE_RECOMMENDATION_KEY, json.dumps(enabled))
+
+    async def recommendation_schedule(self) -> str | None:
+        settings = await read_settings(self.db, CASE_RECOMMENDATION_SCHEDULE_KEY)
+        return settings.get(CASE_RECOMMENDATION_SCHEDULE_KEY)
+
+    async def set_recommendation_schedule(self, value: str) -> None:
+        await set_setting(self.db, CASE_RECOMMENDATION_SCHEDULE_KEY, value)
+
+    async def recommended_cases(self):
+        rows = await self.db.execute(
+            select(Case.name, Case.hardware).where(Case.is_agent_recommended.is_(True)).order_by(Case.hardware, Case.name)
+        )
+        return [{"name": name, "hardware": hardware.upper()} for name, hardware in rows]
 
     async def active_failure_ids(self):
         from infrastructure.persistence.models import DailyPipelineCollectionNode as Node
@@ -30,10 +67,13 @@ class DailyCaseRepository:
             query = query.with_for_update()
         return await self.db.scalar(query) is not None
 
-    async def list_cases(self, *, is_daily: bool | None = None, for_update: bool = False):
+    async def list_cases(
+        self, *, is_daily: bool | None = None, for_update: bool = False, include_recommended: bool = False,
+    ):
         query = select(Case).order_by(Case.name, Case.hardware)
         if is_daily is not None:
-            query = query.where(Case.is_daily.is_(is_daily))
+            membership = (Case.is_daily | Case.is_agent_recommended) if include_recommended else Case.is_daily
+            query = query.where(membership.is_(is_daily))
         if for_update:
             query = query.with_for_update()
         return (await self.db.scalars(query)).all()
@@ -45,7 +85,7 @@ class DailyCaseRepository:
             identities.append((name, hardware))
         query = (
             select(Case)
-            .where(Case.is_daily.is_(True), tuple_(Case.name, Case.hardware).in_(identities))
+            .where(Case.is_daily | Case.is_agent_recommended, tuple_(Case.name, Case.hardware).in_(identities))
             .order_by(Case.name, Case.hardware)
             .with_for_update()
         )

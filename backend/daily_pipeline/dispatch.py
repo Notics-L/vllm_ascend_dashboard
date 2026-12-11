@@ -6,7 +6,8 @@ from typing import Literal
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from daily_pipeline.cases import HARDWARE, case_view
+from daily_pipeline.case_recommendation.selection import recommended_rows
+from daily_pipeline.cases import HARDWARE, case_key, case_view
 from daily_pipeline.history import history_detail
 from daily_pipeline.recommendation_events import note_recommendation_round
 from daily_pipeline.source_recommendation import begin_recommendation_round
@@ -27,6 +28,7 @@ from infrastructure.persistence.daily_pipeline_tracking import (
     active_daily_failure_times,
     is_case_fault_blocked,
 )
+from infrastructure.persistence.models import DailyScheduledDispatch
 
 logger = logging.getLogger(__name__)
 WORKFLOW = DAILY_WORKFLOW
@@ -35,27 +37,54 @@ WORKFLOW = DAILY_WORKFLOW
 async def trigger_daily_pipeline(
     db: AsyncSession, *, event: Literal["手动触发", "定时触发"] = "手动触发", cron: str | None = None,
     include_in_recommendation: bool = True,
+    recommended_case_ids: list[str] | None = None,
+    scheduled_dispatch: DailyScheduledDispatch | None = None,
 ):
     include_in_recommendation = event == "定时触发" or include_in_recommendation
     settings = await read_settings(db, "repository", "source_branch", "github_token", DEFINITION_KEY, VALUES_KEY)
     repository = settings.get("repository") or ""
     branch = settings.get("source_branch") or ""
     credential = daily_github_credential(settings)
-    rows = await DailyCaseRepository(db).list_cases(is_daily=True)
+    if scheduled_dispatch and (repository, branch) != (scheduled_dispatch.repository, scheduled_dispatch.branch):
+        raise ValueError("Daily 仓库或分支已变更")
+    case_repository = DailyCaseRepository(db)
     failure_times = await active_daily_failure_times(db)
-    enabled_rows = [row for row in rows if row.enabled and not is_case_fault_blocked(row, failure_times)]
+    if recommended_case_ids:
+        rows = await case_repository.list_cases()
+        fixed = [row for row in rows if row.is_daily]
+        scoped = [row for row in rows if row.is_daily or row.source_branch == branch]
+        extra = recommended_rows(scoped, recommended_case_ids, await case_repository.selection_limits(), failure_times)
+    else:
+        fixed = await case_repository.list_cases(is_daily=True)
+        extra = []
+    enabled_rows = [
+        row for row in fixed if row.enabled and not is_case_fault_blocked(row, failure_times)
+    ] + extra
+    recommended_keys = {case_key(row) for row in extra}
     selected = [case_view(row) for row in enabled_rows]
     cases = {hardware: [] for hardware in HARDWARE}
     for row in enabled_rows:
         cases[row.hardware].append(row.name)
     snapshots = [
-        {key: case[key] for key in ("id", "name", "hardware", "testType")} for case in selected
+        {
+            **{key: case[key] for key in ("id", "name", "hardware", "testType")},
+            **({"selectionSource": "agent"} if case["id"] in recommended_keys else {}),
+        }
+        for case in selected
     ]
     started_at = datetime.now(UTC)
     logs = [{
         "time": started_at.isoformat(), "level": "INFO",
         "message": f"{event} {repository}@{branch} 的 {WORKFLOW}，Daily 用例 {len(snapshots)} 条",
     }]
+    if scheduled_dispatch:
+        logs.append({
+            "time": started_at.isoformat(), "level": "INFO",
+            "message": (
+                f"计划触发时间 {scheduled_dispatch.scheduled_at.replace(tzinfo=UTC).isoformat()}，"
+                f"推荐批次 {scheduled_dispatch.batch_id or '—'}，推荐用例 {len(extra)} 条"
+            ),
+        })
     logger.info(
         "Dispatching Daily workflow: event=%s repository=%s branch=%s workflow=%s enabled_cases=%d",
         event, repository, branch, WORKFLOW, len(snapshots),
@@ -110,6 +139,11 @@ async def trigger_daily_pipeline(
             await DailyCollectionRepository(db).ensure_root(run_id, WORKFLOW, commit=False)
             if include_in_recommendation:
                 note_recommendation_round(db, row)
+        if scheduled_dispatch:
+            dispatch = await db.get(DailyScheduledDispatch, scheduled_dispatch.id, with_for_update=True)
+            dispatch.history_id = row.id
+            dispatch.status = "completed" if run_id is not None else "failed"
+            dispatch.error = error
         await db.commit()
     except Exception:
         await db.rollback()

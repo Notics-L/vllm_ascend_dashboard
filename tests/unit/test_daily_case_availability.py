@@ -30,6 +30,7 @@ def catalog_case():
         test_type="single_node",
         source_branch="main",
         is_daily=True,
+        is_agent_recommended=False,
         success_count=0,
         failure_count=0,
     )

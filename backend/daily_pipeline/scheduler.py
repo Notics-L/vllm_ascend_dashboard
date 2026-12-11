@@ -12,6 +12,17 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 
+from daily_pipeline.case_recommendation.service import (
+    ScanRetry,
+    claim_scheduled_dispatch,
+    dispatch_uncertain,
+    queue_scheduled_dispatch,
+    scan_recommendations,
+)
+from daily_pipeline.case_recommendation.service import (
+    utcnow as recommendation_now,
+)
+from daily_pipeline.case_recommendation.worker import drain_recommendation_queue
 from daily_pipeline.cases import DailyCaseService
 from daily_pipeline.code_resolution import process_code_issue, ready_code_merge
 from daily_pipeline.collection_scheduler import DailyRunCollector
@@ -49,6 +60,7 @@ CATALOG_TASK = "sync_nightly_cases"
 ISSUE_SYNC_TASK = "sync_daily_issues"
 ANALYSIS_WORKERS = 3
 MISFIRE_GRACE_SECONDS = 60
+RECOMMENDATION_SCHEDULER_TICK_SECONDS = 10
 EVENT_NAMES = {
     events.EVENT_SCHEDULER_STARTED: "scheduler_started",
     events.EVENT_SCHEDULER_SHUTDOWN: "scheduler_shutdown",
@@ -117,11 +129,38 @@ async def refresh_daily_catalog():
 
 
 async def trigger_scheduled_pipeline(cron: str):
+    scheduled_at = recommendation_now().replace(second=0, microsecond=0)
     async with task_execution(TRIGGER_TASK):
+        if await queue_scheduled_dispatch(cron, scheduled_at):
+            await resume_scheduled_dispatch()
+            return
         async with SessionLocal() as db:
             result = await trigger_daily_pipeline(db, event="定时触发", cron=cron)
         if result["result"] == "触发失败":
             raise RuntimeError(f"Scheduled Daily dispatch failed; history_id={result['id']}")
+
+
+async def resume_scheduled_dispatch():
+    claim = await claim_scheduled_dispatch()
+    if claim is None:
+        return
+    dispatch, ranked_ids = claim
+    try:
+        async with SessionLocal() as db:
+            result = await trigger_daily_pipeline(
+                db, event="定时触发", cron=dispatch.cron,
+                recommended_case_ids=ranked_ids, scheduled_dispatch=dispatch,
+            )
+    except Exception:
+        await dispatch_uncertain(dispatch.id)
+        raise
+    if result["result"] == "触发失败":
+        logger.error("Scheduled Daily dispatch failed history_id=%s", result["id"])
+
+
+async def run_case_recommendation_worker() -> None:
+    await drain_recommendation_queue()
+    await resume_scheduled_dispatch()
 
 
 def apply_schedule(scheduler: AsyncIOScheduler, task_key: str, function, schedule):
@@ -270,6 +309,16 @@ def create_control_app() -> FastAPI:
             scheduler.add_job(
                 drain_analysis_queue, "interval", seconds=10, id=f"daily_analysis_queue_{worker_id}",
                 max_instances=1, coalesce=True,
+            )
+        # Recommendation owns its own DSH worker and can run while all failure workers are busy.
+        for job, job_id, kwargs in (
+            (scan_recommendations, "daily_case_recommendation_scan", {"retry": ScanRetry()}),
+            (run_case_recommendation_worker, "daily_case_recommendation_worker", {}),
+            (resume_scheduled_dispatch, "daily_case_recommendation_dispatch", {}),
+        ):
+            scheduler.add_job(
+                job, "interval", seconds=RECOMMENDATION_SCHEDULER_TICK_SECONDS, id=job_id,
+                max_instances=1, coalesce=True, kwargs=kwargs,
             )
         app.state.scheduler = scheduler
         app.state.schedule_lock = asyncio.Lock()
