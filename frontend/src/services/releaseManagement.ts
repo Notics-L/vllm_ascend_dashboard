@@ -174,6 +174,37 @@ export interface ThirdPartyBaseline {
   updated_at: string | null
 }
 
+export interface ThirdPartyBaselineImportRow {
+  row: number
+  component_name: string
+  component_category: string | null
+  approved_versions: string[]
+  min_version: string | null
+  max_version: string | null
+  notes: string | null
+  is_active: boolean
+  exists: boolean
+  existing: ThirdPartyBaseline | null
+  errors: string[]
+  action?: 'skip' | 'update' | 'merge'
+}
+
+export interface ThirdPartyBaselineImportPreview {
+  rows: ThirdPartyBaselineImportRow[]
+  total: number
+  new_count: number
+  existing_count: number
+  error_count: number
+}
+
+export interface ThirdPartyBaselineImportResult {
+  created: number
+  updated: number
+  merged: number
+  skipped: number
+  failed: number
+}
+
 export interface ThirdPartyVersionHistory {
   version: string
   raw_version?: string
@@ -586,6 +617,38 @@ export const getBaselines = async () => {
 
 export const createOrUpdateBaseline = async (data: Partial<ThirdPartyBaseline> & { component_name: string }) => {
   const response = await api.post('/release-management/third-party/baselines', data)
+  return response.data
+}
+
+export const exportBaselines = async (template = false): Promise<Blob> => {
+  const response = await api.get('/release-management/third-party/baselines/export', {
+    params: { template },
+    responseType: 'blob' as const,
+  })
+  return response.data as Blob
+}
+
+export const previewBaselineImport = async (
+  file: File,
+): Promise<ThirdPartyBaselineImportPreview> => {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await api.post<ThirdPartyBaselineImportPreview>(
+    '/release-management/third-party/baselines/import/preview',
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  )
+  return response.data
+}
+
+export const commitBaselineImport = async (
+  rows: ThirdPartyBaselineImportRow[],
+  defaultAction: 'skip' | 'update' | 'merge',
+): Promise<ThirdPartyBaselineImportResult> => {
+  const response = await api.post<ThirdPartyBaselineImportResult>(
+    '/release-management/third-party/baselines/import/commit',
+    { rows, default_action: defaultAction },
+  )
   return response.data
 }
 

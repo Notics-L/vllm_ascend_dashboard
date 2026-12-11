@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import {
-  Card, Row, Col, Table, Tag, Select, Space, Spin, Empty,
+  Button, Card, Col, Empty, Input, Modal, Popconfirm, Row, Select, Space, Spin, Table, Tag, Tooltip, message,
 } from 'antd'
 import {
   ArrowUpOutlined,
   ArrowDownOutlined,
+  ClearOutlined,
+  FileTextOutlined,
+  GithubOutlined,
+  DeleteOutlined,
   MinusOutlined,
+  SelectOutlined,
+  StarOutlined,
 } from '@ant-design/icons'
 import {
   listWorkflows, getComparison, fmtDuration,
@@ -14,6 +20,35 @@ import {
 } from '../../services/releaseManagement'
 
 const { Option } = Select
+
+type ComparePreset = {
+  id: string
+  name: string
+  workflowIds: number[]
+  daysBack: number
+}
+
+const PRESET_STORAGE_KEY = 'release_compare_presets'
+
+function workflowPathBase(path: string): string {
+  const base = path.split('/').pop() || path
+  return base.replace(/\.ya?ml$/i, '')
+}
+
+function workflowLabel(w: Workflow): string {
+  return `${w.workflow_name} · ${w.repo_name}/${workflowPathBase(w.workflow_path)}`
+}
+
+function loadPresets(): ComparePreset[] {
+  try {
+    const raw = localStorage.getItem(PRESET_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((p) => p && typeof p.name === 'string' && Array.isArray(p.workflowIds)) : []
+  } catch {
+    return []
+  }
+}
 
 function EChartBox({ option, height = 300 }: { option: echarts.EChartsOption; height?: number }) {
   const domRef = useRef<HTMLDivElement | null>(null)
@@ -64,6 +99,12 @@ export default function ComparisonTab() {
   const [daysBack, setDaysBack] = useState(30)
   const [loading, setLoading] = useState(false)
   const [comparison, setComparison] = useState<WorkflowComparison[]>([])
+  const [presets, setPresets] = useState<ComparePreset[]>(() => loadPresets())
+  const [activePresetId, setActivePresetId] = useState<string | undefined>()
+  const [presetName, setPresetName] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [draftIds, setDraftIds] = useState<number[]>([])
+  const [pickerSearch, setPickerSearch] = useState('')
 
   useEffect(() => {
     listWorkflows(false).then((w) => setWorkflows(w)).catch(() => {})
@@ -80,6 +121,91 @@ export default function ComparisonTab() {
       .catch(() => setComparison([]))
       .finally(() => setLoading(false))
   }, [selectedIds, daysBack])
+
+  const persistPresets = (next: ComparePreset[]) => {
+    setPresets(next)
+    try {
+      localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(next))
+    } catch { /* 忽略存储失败 */ }
+  }
+
+  const pickerWorkflows = useMemo(() => {
+    const kw = pickerSearch.trim().toLowerCase()
+    if (!kw) return workflows
+    return workflows.filter((w) =>
+      `${w.workflow_name} ${w.repo_owner}/${w.repo_name} ${w.workflow_path} #${w.workflow_id}`.toLowerCase().includes(kw),
+    )
+  }, [workflows, pickerSearch])
+
+  const openPicker = () => {
+    setDraftIds(selectedIds)
+    setPickerSearch('')
+    setPresetName('')
+    setActivePresetId(undefined)
+    setPickerOpen(true)
+  }
+
+  const confirmPicker = () => {
+    if (draftIds.length < 2) {
+      message.warning('请至少选择 2 个工作流')
+      return
+    }
+    setSelectedIds(draftIds)
+    setPickerOpen(false)
+  }
+
+  const handleClearSelection = () => {
+    setSelectedIds([])
+    setActivePresetId(undefined)
+  }
+
+  const handleSavePreset = () => {
+    if (draftIds.length < 2) {
+      message.warning('请先选择至少 2 个工作流')
+      return
+    }
+    const name = presetName.trim()
+    if (!name) {
+      message.warning('请输入组合名称')
+      return
+    }
+    const existing = presets.find((p) => p.name === name)
+    const preset: ComparePreset = {
+      id: existing?.id ?? `${Date.now()}`,
+      name,
+      workflowIds: [...draftIds],
+      daysBack,
+    }
+    persistPresets(existing ? presets.map((p) => (p.id === preset.id ? preset : p)) : [...presets, preset])
+    setActivePresetId(preset.id)
+    message.success(existing ? '常用组合已更新' : '常用组合已保存')
+  }
+
+  const handleApplyPreset = (id: string) => {
+    const preset = presets.find((p) => p.id === id)
+    if (!preset) return
+    const validIds = preset.workflowIds.filter((wid) => workflows.some((w) => w.id === wid))
+    setDraftIds(validIds)
+    setDaysBack(preset.daysBack || 30)
+    setActivePresetId(preset.id)
+    if (validIds.length !== preset.workflowIds.length) {
+      message.warning(`该组合有 ${preset.workflowIds.length - validIds.length} 个工作流已不存在，已自动忽略`)
+    }
+  }
+
+  const handleDeletePreset = () => {
+    if (!activePresetId) return
+    persistPresets(presets.filter((p) => p.id !== activePresetId))
+    setActivePresetId(undefined)
+    message.success('常用组合已删除')
+  }
+
+  const workflowMap = useMemo(() => new Map(workflows.map((w) => [w.id, w])), [workflows])
+
+  const comparisonLabel = (wid: number, fallback: string) => {
+    const w = workflowMap.get(wid)
+    return w ? workflowLabel(w) : fallback
+  }
 
   const bestIn = useMemo(() => {
     if (comparison.length < 2) return {}
@@ -120,35 +246,175 @@ export default function ComparisonTab() {
   return (
     <div>
       <Card bordered={false} style={{ marginBottom: 16 }}>
-        <Row gutter={16} align="middle">
-          <Col><span style={{ fontWeight: 500 }}>对比工作流:</span></Col>
-          <Col span={8}>
-            <Select
-              mode="multiple"
-              allowClear
-              placeholder="选择 2+ 个工作流"
-              value={selectedIds}
-              onChange={setSelectedIds}
-              style={{ width: '100%' }}
-              maxTagCount="responsive"
-              showSearch
-              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-            >
-              {workflows.map((w) => (<Option key={w.id} value={w.id} label={w.workflow_name}>{w.workflow_name}</Option>))}
-            </Select>
+        <Row gutter={16} align="middle" justify="space-between">
+          <Col>
+            <Space size={8}>
+              <span style={{ fontWeight: 600, fontSize: 14 }}>对比工作流</span>
+              <Tag color={selectedIds.length >= 2 ? 'blue' : 'default'} style={{ marginInlineEnd: 0 }}>
+                {selectedIds.length} 个
+              </Tag>
+            </Space>
           </Col>
-          <Col><span style={{ fontWeight: 500 }}>天数:</span></Col>
-          <Col span={3}>
-            <Select value={daysBack} onChange={setDaysBack} style={{ width: 100 }}>
-              <Option value={7}>7 天</Option>
-              <Option value={14}>14 天</Option>
-              <Option value={30}>30 天</Option>
-              <Option value={60}>60 天</Option>
-              <Option value={90}>90 天</Option>
-            </Select>
+          <Col>
+            <Space size={8}>
+              <span style={{ color: '#4e5969' }}>天数</span>
+              <Select value={daysBack} onChange={setDaysBack} style={{ width: 96 }}>
+                <Option value={7}>7 天</Option>
+                <Option value={14}>14 天</Option>
+                <Option value={30}>30 天</Option>
+                <Option value={60}>60 天</Option>
+                <Option value={90}>90 天</Option>
+              </Select>
+              <Button type="primary" icon={<SelectOutlined />} style={{ color: '#fff' }} onClick={openPicker}>
+                选择工作流
+              </Button>
+              <Button icon={<ClearOutlined />} disabled={selectedIds.length === 0} onClick={handleClearSelection}>
+                清空
+              </Button>
+            </Space>
           </Col>
         </Row>
+        <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px dashed #eef0f4' }}>
+          {selectedIds.length > 0 ? (
+            <Space wrap size={[6, 6]}>
+              {selectedIds.map((id) => {
+                const w = workflowMap.get(id)
+                const full = w ? workflowLabel(w) : `#${id}`
+                return (
+                  <Tooltip key={id} title={full}>
+                    <Tag
+                      closable
+                      color="blue"
+                      style={{ marginInlineEnd: 0, paddingInline: 8, maxWidth: 300, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                      onClose={() => setSelectedIds((prev) => prev.filter((x) => x !== id))}
+                    >
+                      <span style={{ fontWeight: 500 }}>{w ? w.workflow_name : `#${id}`}</span>
+                      {w && (
+                        <span style={{ marginLeft: 6, color: '#3370ff', opacity: 0.75, fontSize: 11 }}>
+                          {workflowPathBase(w.workflow_path)}
+                        </span>
+                      )}
+                    </Tag>
+                  </Tooltip>
+                )
+              })}
+            </Space>
+          ) : (
+            <span style={{ color: '#8c8c8c' }}>暂未选择对比工作流，点击右上角「选择工作流」添加（至少 2 个）</span>
+          )}
+        </div>
       </Card>
+
+      <Modal
+        title="选择对比工作流"
+        open={pickerOpen}
+        onCancel={() => setPickerOpen(false)}
+        onOk={confirmPicker}
+        okText={`确定（已选 ${draftIds.length}）`}
+        okButtonProps={{ disabled: draftIds.length < 2 }}
+        cancelText="取消"
+        width="92vw"
+        style={{ maxWidth: 1400, top: 24 }}
+        destroyOnClose
+      >
+        <Space wrap style={{ marginBottom: 12 }}>
+          <Input
+            allowClear
+            value={pickerSearch}
+            onChange={(e) => setPickerSearch(e.target.value)}
+            placeholder="搜索名称 / 仓库 / 路径"
+            style={{ width: 280 }}
+          />
+          <Select
+            allowClear
+            value={activePresetId}
+            onChange={(v) => { if (v) handleApplyPreset(v); else setActivePresetId(undefined) }}
+            placeholder="加载常用组合"
+            style={{ width: 260 }}
+            options={presets.map((p) => ({
+              value: p.id,
+              label: `${p.name}（${p.workflowIds.length} 个 · ${p.daysBack} 天）`,
+            }))}
+          />
+          <Popconfirm title="删除该常用组合？" okText="删除" cancelText="取消" onConfirm={handleDeletePreset} disabled={!activePresetId}>
+            <Button danger icon={<DeleteOutlined />} disabled={!activePresetId}>删除组合</Button>
+          </Popconfirm>
+          <Tag color={draftIds.length >= 2 ? 'blue' : 'default'} style={{ marginInlineEnd: 0 }}>已选 {draftIds.length} 个</Tag>
+        </Space>
+        <Table
+          dataSource={pickerWorkflows}
+          rowKey="id"
+          size="small"
+          tableLayout="auto"
+          pagination={{ pageSize: 8, showTotal: (t) => `共 ${t} 个工作流` }}
+          rowSelection={{ selectedRowKeys: draftIds, preserveSelectedRowKeys: true, onChange: (keys) => setDraftIds(keys.map(Number)) }}
+          columns={[
+            {
+              title: '工作流',
+              width: 280,
+              render: (_: unknown, w: Workflow) => (
+                <Space size={8}>
+                  <span style={{
+                    display: 'inline-flex', width: 26, height: 26, borderRadius: 6,
+                    alignItems: 'center', justifyContent: 'center', background: '#eef2ff',
+                  }}>
+                    <FileTextOutlined style={{ color: '#5b4fe8' }} />
+                  </span>
+                  <span style={{ fontWeight: 600 }}>{w.workflow_name}</span>
+                  {!w.enabled && <Tag style={{ marginInlineEnd: 0 }}>停用</Tag>}
+                </Space>
+              ),
+            },
+            {
+              title: '仓库',
+              width: 240,
+              render: (_: unknown, w: Workflow) => (
+                <Tag icon={<GithubOutlined />} style={{ marginInlineEnd: 0 }}>
+                  {w.repo_owner}/{w.repo_name}
+                </Tag>
+              ),
+            },
+            {
+              title: 'Workflow 路径',
+              render: (_: unknown, w: Workflow) => (
+                <Tag
+                  color="geekblue"
+                  style={{
+                    marginInlineEnd: 0, whiteSpace: 'normal', wordBreak: 'break-all',
+                    fontFamily: 'var(--font-mono)', fontSize: 12,
+                  }}
+                >
+                  {w.workflow_path}
+                </Tag>
+              ),
+            },
+            {
+              title: 'ID',
+              width: 140,
+              render: (_: unknown, w: Workflow) => (
+                <Tag color="purple" style={{ marginInlineEnd: 0, fontFamily: 'var(--font-mono)' }}>
+                  #{w.workflow_id}
+                </Tag>
+              ),
+            },
+          ]}
+        />
+        <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid #f0f0f0' }}>
+          <Space wrap>
+            <span style={{ color: '#595959' }}>保存当前选择为常用组合：</span>
+            <Input
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              onPressEnter={handleSavePreset}
+              placeholder="例如：A2/A3/A5/310P/A3-560T"
+              maxLength={30}
+              style={{ width: 260 }}
+            />
+            <Button icon={<StarOutlined />} onClick={handleSavePreset}>保存</Button>
+            <span style={{ color: '#8c8c8c', fontSize: 12 }}>按当前 {daysBack} 天保存，同名组合会覆盖</span>
+          </Space>
+        </div>
+      </Modal>
 
       {selectedIds.length < 2 && (
         <Empty description="请至少选择 2 个工作流进行对比" image={Empty.PRESENTED_IMAGE_SIMPLE} />
@@ -171,7 +437,7 @@ export default function ComparisonTab() {
                         display: 'inline-block', width: 12, height: 12, borderRadius: '50%',
                         background: chartColors[idx % chartColors.length],
                       }} />
-                      {c.workflow_name}
+                      {comparisonLabel(c.workflow_id, c.workflow_name)}
                     </Space>
                   }
                   styles={{ body: { padding: '16px' } }}
@@ -212,7 +478,7 @@ export default function ComparisonTab() {
                 <EChartBox height={280} option={{
                   tooltip: { trigger: 'axis' },
                   grid: { left: 50, right: 20, top: 20, bottom: 30 },
-                  xAxis: { type: 'category', data: comparison.map((c) => c.workflow_name.length > 20 ? c.workflow_name.slice(0, 18) + '...' : c.workflow_name) },
+                  xAxis: { type: 'category', data: comparison.map((c) => { const n = comparisonLabel(c.workflow_id, c.workflow_name); return n.length > 20 ? n.slice(0, 18) + '...' : n }) },
                   yAxis: { type: 'value', name: '%', max: 100 },
                   series: [{
                     type: 'bar',
@@ -230,7 +496,7 @@ export default function ComparisonTab() {
                 <EChartBox height={280} option={{
                   tooltip: { trigger: 'axis', formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; return `${p.name}\n平均 ${fmtDuration(Number(p.value))}` } },
                   grid: { left: 60, right: 20, top: 20, bottom: 60 },
-                  xAxis: { type: 'category', data: comparison.map((c) => c.workflow_name.length > 15 ? c.workflow_name.slice(0, 13) + '...' : c.workflow_name), axisLabel: { rotate: 30 } },
+                  xAxis: { type: 'category', data: comparison.map((c) => { const n = comparisonLabel(c.workflow_id, c.workflow_name); return n.length > 15 ? n.slice(0, 13) + '...' : n }), axisLabel: { rotate: 30 } },
                   yAxis: { type: 'value', name: '秒' },
                   series: [{
                     type: 'bar',
@@ -252,7 +518,7 @@ export default function ComparisonTab() {
                 <EChartBox height={280} option={{
                   tooltip: { trigger: 'axis' },
                   grid: { left: 50, right: 20, top: 20, bottom: 30 },
-                  xAxis: { type: 'category', data: comparison.map((c) => c.workflow_name.length > 15 ? c.workflow_name.slice(0, 13) + '...' : c.workflow_name) },
+                  xAxis: { type: 'category', data: comparison.map((c) => { const n = comparisonLabel(c.workflow_id, c.workflow_name); return n.length > 15 ? n.slice(0, 13) + '...' : n }) },
                   yAxis: { type: 'value', name: '%' },
                   series: [{
                     type: 'bar',
@@ -270,7 +536,7 @@ export default function ComparisonTab() {
                 <EChartBox height={280} option={{
                   tooltip: { trigger: 'axis' },
                   grid: { left: 50, right: 20, top: 20, bottom: 30 },
-                  xAxis: { type: 'category', data: comparison.map((c) => c.workflow_name.length > 15 ? c.workflow_name.slice(0, 13) + '...' : c.workflow_name) },
+                  xAxis: { type: 'category', data: comparison.map((c) => { const n = comparisonLabel(c.workflow_id, c.workflow_name); return n.length > 15 ? n.slice(0, 13) + '...' : n }) },
                   yAxis: { type: 'value', name: '次数' },
                   series: [
                     { name: '成功', type: 'bar', stack: 't', data: comparison.map((c) => c.stats.successful), itemStyle: { color: '#52c41a' } },
@@ -292,7 +558,13 @@ export default function ComparisonTab() {
               scroll={{ x: 1200 }}
               pagination={false}
               columns={[
-                { title: '工作流', dataIndex: 'workflow_name', width: 200, fixed: 'left' as const },
+                {
+                  title: '工作流',
+                  dataIndex: 'workflow_name',
+                  width: 320,
+                  fixed: 'left' as const,
+                  render: (v: string, r: WorkflowComparison['stats'] & { workflow_id: number; workflow_name: string }) => comparisonLabel(r.workflow_id, v),
+                },
                 { title: '总次数', dataIndex: 'total', width: 80, align: 'right' as const, sorter: (a, b) => a.total - b.total },
                 { title: '成功', dataIndex: 'successful', width: 80, align: 'right' as const, render: (v: number) => <Tag color="green">{v}</Tag> },
                 { title: '失败', dataIndex: 'failed', width: 80, align: 'right' as const, render: (v: number) => <Tag color="red">{v}</Tag> },

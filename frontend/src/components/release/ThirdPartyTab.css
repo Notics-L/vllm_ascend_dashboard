@@ -1,0 +1,79 @@
+.third-party-tab,
+.third-party-tab-modal {
+  font-family: var(--font-primary);
+  font-weight: 400;
+  color: #1f2329;
+}
+
+.third-party-tab .ant-tabs-tab {
+  font-weight: 500;
+}
+
+.third-party-tab .ant-table,
+.third-party-tab-modal .ant-table {
+  font-family: var(--font-primary);
+  font-size: 13px;
+  font-weight: 400;
+  color: #1f2329;
+}
+
+.third-party-tab .ant-table-thead > tr > th,
+.third-party-tab-modal .ant-table-thead > tr > th {
+  background: #f7f8fa;
+  color: #4b5563;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-bottom: 1px solid #eceff3;
+}
+
+.third-party-tab .ant-table-tbody > tr > td,
+.third-party-tab-modal .ant-table-tbody > tr > td {
+  padding-top: 9px;
+  padding-bottom: 9px;
+  font-weight: 400;
+}
+
+.third-party-tab .ant-table-tbody > tr:hover > td,
+.third-party-tab-modal .ant-table-tbody > tr:hover > td {
+  background: #f5f9ff;
+}
+
+.third-party-tab .ant-table-tbody > tr > td strong,
+.third-party-tab-modal .ant-table-tbody > tr > td strong {
+  font-weight: 600;
+}
+
+.third-party-tab .ant-tag,
+.third-party-tab-modal .ant-tag {
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 4px;
+  padding-inline: 8px;
+  margin-inline-end: 4px;
+}
+
+.third-party-tab .ant-pagination,
+.third-party-tab-modal .ant-pagination {
+  font-weight: 400;
+}
+
+.third-party-tab-modal .ant-modal-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.third-party-tab-modal .ant-form-item-label > label {
+  font-weight: 500;
+}
+
+.third-party-tab .ant-table-thead > tr > th,
+.third-party-tab .ant-table-tbody > tr > td,
+.third-party-tab-modal .ant-table-thead > tr > th,
+.third-party-tab-modal .ant-table-tbody > tr > td {
+  white-space: nowrap;
+}
+
+.third-party-tab .ant-table-tbody > tr > td .ant-space,
+.third-party-tab-modal .ant-table-tbody > tr > td .ant-space {
+  flex-wrap: nowrap;
+}

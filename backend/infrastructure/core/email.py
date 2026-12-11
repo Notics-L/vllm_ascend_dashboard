@@ -117,8 +117,12 @@ async def send_email(
             await smtp_client.starttls(validate_certs=False)
 
         await smtp_client.login(smtp_username, smtp_password)
-        refused = await smtp_client.send_message(msg)
+        send_result = await smtp_client.send_message(msg)
         await smtp_client.quit()
+
+        # aiosmtplib >= 5.0 的 send_message 返回 (refused_recipients, response)，
+        # 旧版本直接返回 refused 字典；两种形态都兼容。
+        refused = send_result[0] if isinstance(send_result, tuple) else send_result
 
         if refused:
             # send_message 返回被拒收的收件人 {地址: (code, message)}。

@@ -24,8 +24,10 @@ import {
   Tooltip,
   Tree,
   Typography,
+  Upload,
 } from 'antd'
 import type { TabsProps, TableColumnsType } from 'antd'
+import './ThirdPartyTab.css'
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -35,12 +37,14 @@ import {
   DownloadOutlined,
   DownOutlined,
   FolderOpenOutlined,
+  InboxOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyOutlined,
   SearchOutlined,
   SwapOutlined,
   SyncOutlined,
+  UploadOutlined,
 } from '@ant-design/icons'
 
 import {
@@ -49,6 +53,9 @@ import {
   getBaselines,
   createOrUpdateBaseline,
   deleteBaseline,
+  exportBaselines,
+  previewBaselineImport,
+  commitBaselineImport,
   getThirdPartyRuns,
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
@@ -58,6 +65,8 @@ import {
   getDependencyTreeDiff,
   type ThirdPartyComponent,
   type ThirdPartyBaseline,
+  type ThirdPartyBaselineImportRow,
+  type ThirdPartyBaselineImportPreview,
   type ThirdPartyVersionHistory,
   type ThirdPartyRunItem,
   type ThirdPartySnapshot,
@@ -262,6 +271,7 @@ function BaselineModal({
 
   return (
     <Modal
+      rootClassName="third-party-tab-modal"
       title={editingBaseline ? '编辑基线' : '新增基线'}
       open={open}
       onCancel={onClose}
@@ -418,6 +428,376 @@ const DEV_MOCK_DEP_TREE: ThirdPartyDependencyTree = {
   nodes: [],
 }
 
+const downloadBlob = (blob: Blob, filename: string) => {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function BaselineImportModal({
+  open, onClose, onSuccess,
+}: {
+  open: boolean
+  onClose: () => void
+  onSuccess: () => void
+}) {
+  const [loading, setLoading] = useState(false)
+  const [committing, setCommitting] = useState(false)
+  const [rows, setRows] = useState<ThirdPartyBaselineImportRow[]>([])
+  const [fileName, setFileName] = useState('')
+  const [defaultAction, setDefaultAction] = useState<'skip' | 'update' | 'merge'>('merge')
+  const [errorOnly, setErrorOnly] = useState(false)
+  const [errorFilterRows, setErrorFilterRows] = useState<number[]>([])
+
+  useEffect(() => {
+    if (!open) {
+      setRows([])
+      setFileName('')
+      setDefaultAction('merge')
+      setErrorOnly(false)
+      setErrorFilterRows([])
+    }
+  }, [open])
+
+  const handleFile = async (file: File) => {
+    setLoading(true)
+    try {
+      const preview: ThirdPartyBaselineImportPreview = await previewBaselineImport(file)
+      setFileName(file.name)
+      setErrorOnly(false)
+      setErrorFilterRows([])
+      setRows(preview.rows.map((r) => ({
+        ...r,
+        notes: r.errors.length > 0 ? null : r.notes,
+        action: r.exists ? defaultAction : 'merge',
+      })))
+      if (preview.error_count > 0) {
+        message.warning(`解析完成，有 ${preview.error_count} 行需要修正`)
+      } else {
+        message.success(`解析完成，共 ${preview.total} 行`)
+      }
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '文件解析失败')
+    } finally {
+      setLoading(false)
+    }
+    return false
+  }
+
+  const patchRow = (rowNo: number, patch: Partial<ThirdPartyBaselineImportRow>) => {
+    setRows((prev) => prev.map((r) => (
+      r.row === rowNo ? { ...r, ...patch } : r
+    )))
+  }
+
+  const cmpVersion = (a: string, b: string): number => {
+    const pa = a.split(/[.\-+_]/).map((x) => parseInt(x, 10) || 0)
+    const pb = b.split(/[.\-+_]/).map((x) => parseInt(x, 10) || 0)
+    const len = Math.max(pa.length, pb.length)
+    for (let i = 0; i < len; i += 1) {
+      const da = pa[i] || 0
+      const db = pb[i] || 0
+      if (da !== db) return da - db
+    }
+    return 0
+  }
+
+  const validateRows = (list: ThirdPartyBaselineImportRow[]) => {
+    const seen = new Set<string>()
+    return list.map((r) => {
+      const errors: string[] = []
+      const name = (r.component_name || '').trim()
+      if (!name) {
+        errors.push('组件名称不能为空')
+      } else if (seen.has(name)) {
+        errors.push('文件内组件名称重复')
+      } else {
+        seen.add(name)
+      }
+      if (r.min_version && r.max_version && cmpVersion(r.min_version, r.max_version) > 0) {
+        errors.push('最小版本大于最大版本')
+      }
+      return { ...r, errors }
+    })
+  }
+
+  const handleRecheck = () => {
+    const next = validateRows(rows)
+    setRows(next)
+    const errorRows = next.filter((r) => r.errors.length > 0).map((r) => r.row)
+    if (errorOnly) {
+      setErrorFilterRows((prev) => Array.from(new Set([...prev, ...errorRows])))
+    }
+    if (errorRows.length > 0) {
+      message.warning(`检测完成，仍有 ${errorRows.length} 行错误`)
+    } else {
+      message.success('检测完成，所有错误已修复')
+    }
+  }
+
+  const errorCount = rows.filter((r) => r.errors.length > 0).length
+  const displayRows = errorOnly
+    ? rows.filter((r) => errorFilterRows.includes(r.row))
+    : rows
+
+  const handleShowErrors = () => {
+    setErrorFilterRows(rows.filter((r) => r.errors.length > 0).map((r) => r.row))
+    setErrorOnly(true)
+  }
+
+  const handleCommit = async () => {
+    setCommitting(true)
+    try {
+      const result = await commitBaselineImport(rows, defaultAction)
+      message.success(
+        `导入完成：新增 ${result.created}，更新 ${result.updated}，合并 ${result.merged}，跳过 ${result.skipped}`
+        + (result.failed ? `，失败 ${result.failed}` : ''),
+      )
+      onSuccess()
+      onClose()
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '基线导入失败')
+    } finally {
+      setCommitting(false)
+    }
+  }
+
+  const columns: TableColumnsType<ThirdPartyBaselineImportRow> = [
+    { title: '行', dataIndex: 'row', width: 52 },
+    {
+      title: '组件名称',
+      dataIndex: 'component_name',
+      width: 160,
+      render: (v: string, r) => (
+        <Input size="small" value={v} onChange={(e) => patchRow(r.row, { component_name: e.target.value })} />
+      ),
+    },
+    {
+      title: '分类',
+      dataIndex: 'component_category',
+      width: 110,
+      render: (v: string | null, r) => (
+        <Input size="small" value={v || ''} onChange={(e) => patchRow(r.row, { component_category: e.target.value || null })} />
+      ),
+    },
+    {
+      title: '批准版本',
+      dataIndex: 'approved_versions',
+      width: 220,
+      render: (v: string[], r) => (
+        <Input
+          size="small"
+          value={(v || []).join(', ')}
+          placeholder="多个版本用逗号分隔"
+          onChange={(e) => patchRow(r.row, {
+            approved_versions: e.target.value.split(/[,，;；\n\r、]/).map((s) => s.trim()).filter(Boolean),
+          })}
+        />
+      ),
+    },
+    {
+      title: '版本范围',
+      width: 190,
+      render: (_v, r) => (
+        <Space size={4}>
+          <Input
+            size="small"
+            style={{ width: 84 }}
+            placeholder="最小"
+            value={r.min_version || ''}
+            onChange={(e) => patchRow(r.row, { min_version: e.target.value || null })}
+          />
+          <span>~</span>
+          <Input
+            size="small"
+            style={{ width: 84 }}
+            placeholder="最大"
+            value={r.max_version || ''}
+            onChange={(e) => patchRow(r.row, { max_version: e.target.value || null })}
+          />
+        </Space>
+      ),
+    },
+    {
+      title: '备注',
+      dataIndex: 'notes',
+      width: 150,
+      render: (v: string | null, r) => (
+        <Input size="small" value={v || ''} onChange={(e) => patchRow(r.row, { notes: e.target.value || null })} />
+      ),
+    },
+    {
+      title: '启用',
+      dataIndex: 'is_active',
+      width: 64,
+      render: (v: boolean, r) => (
+        <Switch size="small" checked={v} onChange={(checked) => patchRow(r.row, { is_active: checked })} />
+      ),
+    },
+    {
+      title: '状态',
+      width: 120,
+      render: (_v, r) => {
+        if (r.errors.length > 0) {
+          return <Tooltip title={r.errors.join('；')}><Tag color="red">错误</Tag></Tooltip>
+        }
+        if (errorOnly && errorFilterRows.includes(r.row)) {
+          return <Tag color="green">已修复</Tag>
+        }
+        return r.exists
+          ? <Tooltip title="数据库已存在同名组件基线"><Tag color="orange">已存在</Tag></Tooltip>
+          : <Tag color="green">新增</Tag>
+      },
+    },
+    {
+      title: '已存在处理',
+      width: 120,
+      render: (_v, r) => r.exists ? (
+        <Select
+          size="small"
+          style={{ width: 104 }}
+          value={r.action || defaultAction}
+          onChange={(value) => patchRow(r.row, { action: value as 'skip' | 'update' | 'merge' })}
+          options={[
+            { value: 'merge', label: '合并' },
+            { value: 'update', label: '覆盖' },
+            { value: 'skip', label: '跳过' },
+          ]}
+        />
+      ) : <Text type="secondary">新增</Text>,
+    },
+  ]
+
+  return (
+    <Modal
+      rootClassName="third-party-tab-modal"
+      title={<span><UploadOutlined style={{ marginRight: 6, color: '#1890ff' }} />批量导入基线</span>}
+      open={open}
+      onCancel={onClose}
+      width={1200}
+      style={{ maxWidth: '96vw', top: 24 }}
+      styles={{ body: { maxHeight: '68vh', overflowY: 'auto' } }}
+      footer={
+        <Space>
+          <Button onClick={onClose}>取消</Button>
+          <Button
+            type="primary"
+            loading={committing}
+            disabled={rows.length === 0 || errorCount > 0}
+            onClick={handleCommit}
+          >
+            确认导入{rows.length > 0 ? `（${rows.length}）` : ''}
+          </Button>
+        </Space>
+      }
+    >
+      <Upload.Dragger
+        accept=".xlsx,.csv"
+        maxCount={1}
+        showUploadList={false}
+        disabled={loading}
+        beforeUpload={(file) => { void handleFile(file as File); return false }}
+      >
+        <p><InboxOutlined style={{ fontSize: 34, color: '#1677ff' }} /></p>
+        <p style={{ margin: 0 }}>点击或拖拽上传 Excel / CSV 文件</p>
+        <p style={{ margin: '4px 0 0', color: '#8c8c8c', fontSize: 12 }}>
+          先解析预览，可手动修改，确认后再导入
+        </p>
+      </Upload.Dragger>
+
+      <Space wrap style={{ marginTop: 12 }}>
+        <Button size="small" icon={<DownloadOutlined />} onClick={() => void exportBaselines(true).then((b) => downloadBlob(b, 'third_party_baseline_template.xlsx'))}>
+          下载模板
+        </Button>
+        <span style={{ color: '#8c8c8c' }}>已存在项默认处理：</span>
+        <Select
+          size="small"
+          style={{ width: 120 }}
+          value={defaultAction}
+          onChange={(value) => {
+            const action = value as 'skip' | 'update' | 'merge'
+            setDefaultAction(action)
+            setRows((prev) => prev.map((r) => (r.exists ? { ...r, action } : r)))
+          }}
+          options={[
+            { value: 'merge', label: '合并' },
+            { value: 'update', label: '覆盖' },
+            { value: 'skip', label: '跳过' },
+          ]}
+        />
+        {fileName && <Text type="secondary">已解析：{fileName}</Text>}
+      </Space>
+
+      {errorCount > 0 && (
+        <Alert
+          style={{ marginTop: 12 }}
+          type="error"
+          showIcon
+          message={`有 ${errorCount} 行存在错误，请修正后点击「重新检测」`}
+          description="修改后不会自动消除错误标记，需手动重新检测；已修正的行会保留在错误视图中并标注「已修复」。错误行的备注不会随导入写入，请按需重新填写。"
+          action={
+            <Space>
+              <Button size="small" type="primary" danger onClick={handleShowErrors}>
+                仅看错误（{errorCount}）
+              </Button>
+              <Popconfirm
+                title={`删除 ${errorCount} 行错误数据？`}
+                okText="删除"
+                cancelText="取消"
+                onConfirm={() => {
+                  setRows((prev) => prev.filter((r) => r.errors.length === 0))
+                  setErrorFilterRows([])
+                  setErrorOnly(false)
+                }}
+              >
+                <Button size="small" danger>删除错误行</Button>
+              </Popconfirm>
+            </Space>
+          }
+        />
+      )}
+
+      {errorOnly && (
+        <Space style={{ marginTop: 12 }}>
+          <Tag color="red">错误视图（{errorFilterRows.length}）</Tag>
+          <Tag color="green">已修复 {errorFilterRows.filter((row) => { const r = rows.find((x) => x.row === row); return r && r.errors.length === 0 }).length}</Tag>
+          <Button size="small" type="primary" onClick={handleRecheck}>重新检测</Button>
+          <Button
+            size="small"
+            onClick={() => {
+              setErrorOnly(false)
+              setErrorFilterRows([])
+            }}
+          >
+            显示全部（{rows.length}）
+          </Button>
+        </Space>
+      )}
+
+      {rows.length > 0 && (
+        <Table
+          style={{ marginTop: 12 }}
+          size="small"
+          rowKey="row"
+          dataSource={displayRows}
+          columns={columns}
+          onRow={(r) => ({
+            style: r.errors.length > 0 ? { background: '#fff1f0' } : undefined,
+          })}
+          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 行` }}
+          scroll={{ x: 1260 }}
+          loading={loading}
+        />
+      )}
+    </Modal>
+  )
+}
+
 export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflows }: ThirdPartyTabProps) {
   /* ─── 工作流 & 执行选择 ─── */
   const [wfId, setWfId] = useState<number | undefined>()
@@ -453,7 +833,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
+  const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
+  const [baselineImportOpen, setBaselineImportOpen] = useState(false)
   const [editingBaseline, setEditingBaseline] = useState<ThirdPartyBaseline | null>(null)
   const [overviewComponents, setOverviewComponents] = useState<ThirdPartyComponent[]>([])
 
@@ -511,6 +893,27 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const loadBaselines = useCallback(() => {
     getBaselines().then(setBaselines).catch(() => {})
   }, [])
+
+  const handleBatchDeleteBaselines = async () => {
+    try {
+      await Promise.all(selectedBaselineKeys.map((id) => deleteBaseline(id)))
+      message.success(`已删除 ${selectedBaselineKeys.length} 条基线`)
+      setSelectedBaselineKeys([])
+      loadBaselines()
+    } catch {
+      message.error('批量删除失败，请重试')
+    }
+  }
+
+  const handleExportBaselines = async () => {
+    try {
+      const blob = await exportBaselines(false)
+      downloadBlob(blob, `third_party_baselines_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      message.success('基线导出成功')
+    } catch {
+      message.error('基线导出失败')
+    }
+  }
 
   /* ─── 加载概览 ─── */
   const loadOverview = useCallback(() => {
@@ -879,21 +1282,40 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         <Space wrap>{v.map(ver => <Tag key={ver} color="green">{ver}</Tag>)}</Space>
       ),
     },
-    { title: '版本范围', width: 180, render: (_: unknown, r: ThirdPartyBaseline) => `${r.min_version || '-'} ~ ${r.max_version || '-'}` },
+    {
+      title: '版本范围',
+      width: 180,
+      render: (_: unknown, r: ThirdPartyBaseline) => {
+        if (!r.min_version && !r.max_version) return <span style={{ color: '#bfbfbf' }}>未限制</span>
+        if (r.min_version && r.max_version) return <span style={{ fontFamily: 'var(--font-mono)' }}>{r.min_version} ~ {r.max_version}</span>
+        if (r.min_version) return <span style={{ fontFamily: 'var(--font-mono)' }}>≥ {r.min_version}</span>
+        return <span style={{ fontFamily: 'var(--font-mono)' }}>≤ {r.max_version}</span>
+      },
+    },
     { title: '状态', dataIndex: 'is_active', width: 70, render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag> },
     {
       title: '操作',
-      width: 120,
+      width: 150,
       fixed: 'right' as const,
       render: (_: unknown, record: ThirdPartyBaseline) => (
-        <Space>
-          <a onClick={() => { setEditingBaseline(record); setBaselineModalOpen(true); }}><EditOutlined /> 编辑</a>
+        <Space size={4}>
+          <Button
+            type="text"
+            size="small"
+            icon={<EditOutlined />}
+            style={{ color: '#1677ff', paddingInline: 6 }}
+            onClick={() => { setEditingBaseline(record); setBaselineModalOpen(true); }}
+          >
+            编辑
+          </Button>
           <Popconfirm
             title="确认删除此基线？"
             onConfirm={async () => { await deleteBaseline(record.id); message.success('删除成功'); loadBaselines() }}
             okText="确认" cancelText="取消"
           >
-            <a style={{ color: '#ff4d4f' }}><DeleteOutlined /> 删除</a>
+            <Button type="text" size="small" danger icon={<DeleteOutlined />} style={{ paddingInline: 6 }}>
+              删除
+            </Button>
           </Popconfirm>
         </Space>
       ),
@@ -1455,9 +1877,23 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       bordered={false}
       extra={
         <Space>
+          {selectedBaselineKeys.length > 0 && (
+            <Popconfirm
+              title={`删除选中的 ${selectedBaselineKeys.length} 条基线？`}
+              okText="删除"
+              cancelText="取消"
+              onConfirm={handleBatchDeleteBaselines}
+            >
+              <Button size="small" danger icon={<DeleteOutlined />}>
+                批量删除（{selectedBaselineKeys.length}）
+              </Button>
+            </Popconfirm>
+          )}
           <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => { setEditingBaseline(null); setBaselineModalOpen(true) }}>
             新增基线
           </Button>
+          <Button size="small" icon={<DownloadOutlined />} onClick={handleExportBaselines}>导出</Button>
+          <Button size="small" icon={<UploadOutlined />} onClick={() => setBaselineImportOpen(true)}>导入</Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={loadBaselines}>刷新</Button>
         </Space>
       }
@@ -1466,7 +1902,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         dataSource={baselines}
         rowKey="id"
         size="small"
-        scroll={{ x: 900 }}
+        scroll={{ x: 'max-content' }}
+        rowSelection={{
+          selectedRowKeys: selectedBaselineKeys,
+          onChange: (keys) => setSelectedBaselineKeys(keys.map(Number)),
+        }}
         pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条基线` }}
         columns={baselineColumns}
       />
@@ -1492,7 +1932,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   ]
 
   return (
-    <div>
+    <div className="third-party-tab">
       <Tabs items={tabItems} size="large" />
 
       {/* 构建执行选择 Modal */}
@@ -1620,6 +2060,12 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         onClose={() => { setBaselineModalOpen(false); setEditingBaseline(null) }}
         editingBaseline={editingBaseline}
         refreshBaselines={loadBaselines}
+      />
+
+      <BaselineImportModal
+        open={baselineImportOpen}
+        onClose={() => setBaselineImportOpen(false)}
+        onSuccess={loadBaselines}
       />
 
       {/* 差异行高亮样式 */}
