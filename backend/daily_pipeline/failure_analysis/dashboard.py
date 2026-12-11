@@ -7,14 +7,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 from sqlalchemy import select
 
+from daily_pipeline.harness_config import MODEL_SETTING, model_config
 from infrastructure.core.security import encrypt_api_key
-from infrastructure.persistence.daily_pipeline_settings import read_settings, set_setting
+from infrastructure.persistence.daily_pipeline_settings import set_setting
 from infrastructure.persistence.models.daily_pipeline_tracking import (
     DailyAnalysisTurn,
     DailyPipelineFailure,
 )
-
-MODEL_SETTING = "failure_analysis_model"
 
 
 def utcnow():
@@ -37,11 +36,6 @@ class ModelSettings(BaseModel):
         if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
             raise ValueError("模型地址须为 HTTPS，且不包含账号、密码或查询参数")
         return url
-
-
-async def model_config(db):
-    raw = (await read_settings(db, MODEL_SETTING)).get(MODEL_SETTING)
-    return json.loads(raw) if raw else {}
 
 
 def public_config(config):
