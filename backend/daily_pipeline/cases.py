@@ -1,11 +1,13 @@
 """Daily case catalog and selection rules."""
 import logging
 import time
+from collections import Counter
 from datetime import UTC, datetime
+from typing import Annotated, Literal
 
 import httpx
 import yaml
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from infrastructure.clients.daily_pipeline_config import read_nightly_config
 from infrastructure.persistence.daily_pipeline_cases import DailyCaseRepository
@@ -22,6 +24,18 @@ TEST_TYPES = {
 
 class ConfigCase(BaseModel):
     name: str = Field(min_length=1, max_length=255)
+
+
+DEFAULT_RECOMMENDATION_MINUTES = 10
+RecommendationMinutes = Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)]
+
+
+class CaseRecommendationSchedule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    strategy: Literal["interval", "before_daily"] = "interval"
+    intervalMinutes: RecommendationMinutes = DEFAULT_RECOMMENDATION_MINUTES
+    leadMinutes: RecommendationMinutes = DEFAULT_RECOMMENDATION_MINUTES
 
 
 class CatalogSourceError(Exception):
@@ -66,6 +80,7 @@ def case_view(row):
         "id": key, "name": row.name, "hardware": row.hardware.upper(),
         "testType": TEST_TYPES[row.test_type], "tags": row.tags,
         "status": "启用" if row.enabled and not row.auto_disabled else "禁用", "branch": row.source_branch,
+        "isAgentRecommended": row.is_agent_recommended,
         "manualEnabled": row.enabled, "autoDisabled": row.auto_disabled,
         "successCount": row.success_count, "failureCount": row.failure_count,
         "dailyCaseId": key if row.is_daily else None, "nightlyCaseId": key, "executionTimes": [],
@@ -77,10 +92,10 @@ class DailyCaseService:
         self.repository = repository
 
     async def list_cases(self, *, is_daily: bool):
-        rows = await self.repository.list_cases(is_daily=is_daily)
+        rows = await self.repository.list_cases(is_daily=is_daily, include_recommended=True)
         if not is_daily and not rows and not await self.repository.has_cases():
             await self.refresh_catalog(only_if_empty=True)
-            rows = await self.repository.list_cases(is_daily=is_daily)
+            rows = await self.repository.list_cases(is_daily=is_daily, include_recommended=True)
         failures = await self.repository.active_failure_ids()
         return [{**case_view(row), "processingFailureId": failures.get((row.name, row.hardware.lower()))} for row in rows]
 
@@ -120,13 +135,59 @@ class DailyCaseService:
             logger.exception("Daily catalog sync failed after %.3fs", time.perf_counter() - started_at)
             raise
 
-    async def save_selection(self, keys: set[str]):
+    async def case_limits(self):
+        limits = await self.repository.selection_limits()
+        return [
+            {"key": hardware, "hardware": hardware.upper(), "limit": limits.get(hardware)}
+            for hardware in HARDWARE
+        ]
+
+    async def selection_config(self):
+        schedule = await self.repository.recommendation_schedule()
+        return {
+            "limits": await self.case_limits(),
+            "agentRecommendationEnabled": await self.repository.agent_recommendation_enabled(),
+            "agentRecommendationSchedule": (
+                CaseRecommendationSchedule.model_validate_json(schedule) if schedule else CaseRecommendationSchedule()
+            ),
+        }
+
+    async def save_selection(
+        self, keys: set[str], limit_changes: dict[str, int | None] | None = None,
+        *, agent_recommendation_enabled: bool | None = None,
+        agent_recommendation_schedule: CaseRecommendationSchedule | None = None,
+    ):
+        if agent_recommendation_enabled is not None or agent_recommendation_schedule is not None:
+            await self.repository.lock_recommendation_state()
         rows = await self.repository.list_cases(for_update=True)
         if keys.difference(case_key(row) for row in rows):
             raise ValueError("部分 Nightly 用例已变更，请刷新后重新选择")
+        limits = await self.repository.selection_limits()
+        for hardware, limit in (limit_changes or {}).items():
+            if hardware not in HARDWARE:
+                raise ValueError(f"未知硬件类型：{hardware}")
+            if limit is None:
+                limits.pop(hardware, None)
+            else:
+                limits[hardware] = limit
+
+        fixed = Counter(row.hardware for row in rows if case_key(row) in keys)
+        for hardware, count in fixed.items():
+            maximum = limits.get(hardware)
+            if maximum is not None and count > maximum:
+                raise ValueError(f"{hardware.upper()} 已选 {count} 条固定用例，超过上限 {maximum}")
+
+        if limit_changes:
+            await self.repository.set_selection_limits(limits)
+        if agent_recommendation_enabled is not None:
+            await self.repository.set_agent_recommendation_enabled(agent_recommendation_enabled)
+        if agent_recommendation_schedule is not None:
+            await self.repository.set_recommendation_schedule(agent_recommendation_schedule.model_dump_json())
         added = removed = 0
         for row in rows:
             selected = case_key(row) in keys
+            if agent_recommendation_enabled is False:
+                row.is_agent_recommended = False
             if selected != row.is_daily:
                 row.is_daily = selected
                 if selected:
@@ -169,5 +230,6 @@ class DailyCaseService:
         rows = await self.repository.lock_daily_cases(keys)
         for row in rows:
             row.is_daily = False
+            row.is_agent_recommended = False
         await self.repository.commit()
         return {"deleted": len(rows)}

@@ -7,8 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from api.v1.daily_analysis import router as analysis_router
+from daily_pipeline.case_recommendation.service import (
+    RecommendationConflict,
+    recommendation_preview,
+    scan_recommendations,
+)
 from daily_pipeline.case_rerun import rerun_daily_case
-from daily_pipeline.cases import CatalogSourceError, DailyCaseService
+from daily_pipeline.cases import CaseRecommendationSchedule, CatalogSourceError, DailyCaseService
 from daily_pipeline.collection import DailyCollectionService
 from daily_pipeline.collection_source import CollectionSourceError
 from daily_pipeline.dispatch import trigger_daily_pipeline
@@ -129,8 +134,16 @@ async def delete_trigger_history(body: HistoryIds, user: CurrentAdminUser, servi
     return await service.delete_history(body.ids)
 
 
+class RecommendedCase(BaseModel):
+    name: str
+    hardware: str
+
+
 class CaseSelection(BaseModel):
     nightlyCaseIds: list[str]
+    agentRecommendationEnabled: Annotated[bool, Field(strict=True)] | None = None
+    agentRecommendationSchedule: CaseRecommendationSchedule | None = None
+    limitChanges: dict[str, Annotated[int, Field(ge=0, strict=True)] | None] | None = None
 
 
 CaseStatus = Literal["启用", "禁用"]
@@ -238,10 +251,46 @@ async def list_cases(user: CurrentUser, service: CaseService, is_daily: bool = T
         raise HTTPException(502, "无法读取 Nightly 用例配置") from exc
 
 
+@router.get("/cases/limits")
+async def get_case_limits(user: CurrentUser, service: CaseService):
+    return await service.case_limits()
+
+
+@router.get("/cases/recommendations", response_model=list[RecommendedCase])
+async def get_case_recommendations(user: CurrentUser, db: DbSession):
+    return await DailyCaseRepository(db).recommended_cases()
+
+
+@router.get("/cases/recommendation-preview")
+async def get_case_recommendation_preview(user: CurrentUser, db: DbSession):
+    return await recommendation_preview(db)
+
+
+@router.post("/cases/recommendations/analyze")
+async def analyze_case_recommendations(user: CurrentAdminUser):
+    try:
+        return await scan_recommendations(manual=True)
+    except RecommendationConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except CollectionSourceError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.get("/cases/selection")
+async def get_case_selection_config(user: CurrentUser, service: CaseService):
+    return await service.selection_config()
+
+
 @router.put("/cases/selection")
 async def save_selection(body: CaseSelection, user: CurrentAdminUser, service: CaseService):
     try:
-        return await service.save_selection(set(body.nightlyCaseIds))
+        return await service.save_selection(
+            set(body.nightlyCaseIds), body.limitChanges,
+            agent_recommendation_enabled=body.agentRecommendationEnabled,
+            agent_recommendation_schedule=body.agentRecommendationSchedule,
+        )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
