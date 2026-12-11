@@ -2,12 +2,11 @@
 
 import json
 from datetime import UTC, datetime
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 from sqlalchemy import select
 
 from daily_pipeline.harness_config import MODEL_SETTING, model_config
+from daily_pipeline.harness_config import ModelSettings as ModelSettings
 from infrastructure.core.security import encrypt_api_key
 from infrastructure.persistence.daily_pipeline_settings import set_setting
 from infrastructure.persistence.models.daily_pipeline_tracking import (
@@ -18,24 +17,6 @@ from infrastructure.persistence.models.daily_pipeline_tracking import (
 
 def utcnow():
     return datetime.now(UTC).replace(tzinfo=None)
-
-
-class ModelSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    provider: str = Field(default="daily-model", pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
-    api: Literal["openai-completions", "anthropic-messages"] = "openai-completions"
-    baseURL: HttpUrl
-    model: str = Field(min_length=1, max_length=200)
-    maxTokens: int = Field(ge=1, le=1048576)
-    automatic: bool = False
-    apiKey: SecretStr | None = Field(default=None, max_length=4096)
-
-    @field_validator("baseURL")
-    @classmethod
-    def check_endpoint(cls, url):
-        if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
-            raise ValueError("模型地址须为 HTTPS，且不包含账号、密码或查询参数")
-        return url
 
 
 def public_config(config):

@@ -44,7 +44,7 @@ function getDailyCaseColumns(cases: DailyCase[], statusControls: DailyCaseStatus
       width: 300,
       valueType: 'text',
       fieldProps: { placeholder: '请输入用例名称', allowClear: true, style: { width: '100%' } },
-      render: (_, record) => <DailyCaseText value={record.name} />,
+      render: (_, record) => <DailyCaseText value={record.isAgentRecommended ? `${record.name}（推荐）` : record.name} />,
     },
     {
       title: '硬件类型',

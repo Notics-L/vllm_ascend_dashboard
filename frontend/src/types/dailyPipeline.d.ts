@@ -8,6 +8,8 @@ export interface DailyPipelineSchedule {
 }
 
 export interface DailyCase {
+  isAgentRecommended?: boolean
+  dailyCaseId?: string | null
   autoDisabled?: boolean
   manualEnabled?: boolean
   processingFailureId?: string | null
@@ -27,8 +29,45 @@ export interface DailyCase {
 export type DailyCaseInput = Pick<DailyCase, 'name' | 'hardware' | 'testType' | 'tags' | 'status'>
 export type DailyCaseUpdate = Pick<DailyCase, 'tags' | 'status'>
 
-export interface NightlyCase extends Omit<DailyCase, 'executionTimes' | 'nightlyCaseId'> {
-  dailyCaseId?: string
+export type NightlyCase = Omit<DailyCase, 'executionTimes' | 'nightlyCaseId'>
+
+export interface DailyCaseLimit {
+  key: string
+  hardware: string
+  limit: number | null
+}
+
+export type DailyRecommendedCase = Pick<DailyCase, 'name' | 'hardware'> & {
+  reason?: string
+  prNumbers?: number[]
+}
+
+export interface DailyCaseRecommendationPreview {
+  status: 'disabled' | 'idle' | 'queued' | 'running' | 'failed' | 'completed'
+  cases: DailyRecommendedCase[]
+  analysisLocked: boolean
+  scannedAt?: string | null
+  scheduledAt?: string | null
+  error?: string | null
+}
+
+export interface DailyCaseRecommendationSchedule {
+  strategy: 'interval' | 'before_daily'
+  intervalMinutes: number
+  leadMinutes: number
+}
+
+export interface DailyCaseSelectionConfig {
+  limits: DailyCaseLimit[]
+  agentRecommendationEnabled: boolean
+  agentRecommendationSchedule: DailyCaseRecommendationSchedule
+}
+
+export interface DailySelectionInput {
+  nightlyCaseIds: string[]
+  agentRecommendationEnabled?: boolean
+  agentRecommendationSchedule?: DailyCaseRecommendationSchedule
+  limitChanges?: Record<string, number | null>
 }
 
 export interface DailySelectionResult {
