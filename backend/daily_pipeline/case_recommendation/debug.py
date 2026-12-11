@@ -122,7 +122,7 @@ async def prepare_request(
 def debug_model_config(saved: dict, args: argparse.Namespace) -> dict:
     from pydantic import ValidationError
 
-    from daily_pipeline.failure_analysis.dashboard import ModelSettings
+    from daily_pipeline.harness_config import ModelSettings
 
     overrides = {
         "provider": args.provider,

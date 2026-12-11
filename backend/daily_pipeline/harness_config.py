@@ -6,6 +6,9 @@ import stat
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 
 from daily_pipeline.harness_runtime import AnalysisError, HarnessOptions
 from infrastructure.core.config import settings
@@ -13,6 +16,24 @@ from infrastructure.core.security import decrypt_api_key
 from infrastructure.persistence.daily_pipeline_settings import read_settings
 
 MODEL_SETTING = "failure_analysis_model"
+
+
+class ModelSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    provider: str = Field(default="daily-model", pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+    api: Literal["openai-completions", "anthropic-messages"] = "openai-completions"
+    baseURL: HttpUrl
+    model: str = Field(min_length=1, max_length=200)
+    maxTokens: int = Field(ge=1, le=1048576)
+    automatic: bool = False
+    apiKey: SecretStr | None = Field(default=None, max_length=4096)
+
+    @field_validator("baseURL")
+    @classmethod
+    def check_endpoint(cls, url):
+        if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
+            raise ValueError("模型地址须为 HTTPS，且不包含账号、密码或查询参数")
+        return url
 
 
 async def model_config(db):
