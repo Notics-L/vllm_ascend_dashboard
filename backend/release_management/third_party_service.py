@@ -1,11 +1,14 @@
 """
 三方件版本管理 - 检测、基线管理、合规检查
 """
+import csv
+import io
 import json
 import logging
 import re
 from typing import Any
 
+from openpyxl import Workbook, load_workbook
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -633,6 +636,313 @@ class ThirdPartyService:
             "is_active": b.is_active,
             "updated_at": b.updated_at.isoformat() if b.updated_at else None,
         }
+
+    # ─── 基线导入导出 ───
+
+    BASELINE_HEADERS = ["组件名称", "分类", "批准版本", "最小版本", "最大版本", "备注", "是否启用"]
+    _HEADER_ALIASES = {
+        "component_name": {"组件名称", "组件", "组件名", "component", "component_name", "name"},
+        "component_category": {"分类", "类别", "component_category", "category"},
+        "approved_versions": {"批准版本", "允许版本", "approved_versions", "approved"},
+        "min_version": {"最小版本", "最低版本", "min_version", "min"},
+        "max_version": {"最大版本", "最高版本", "max_version", "max"},
+        "notes": {"备注", "说明", "notes", "remark"},
+        "is_active": {"是否启用", "启用", "状态", "is_active", "active", "enabled"},
+    }
+
+    @staticmethod
+    def _split_versions(value: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, (list, tuple, set)):
+            raw = [str(v) for v in value]
+        else:
+            raw = re.split(r"[,，;；\n\r、]", str(value))
+        result: list[str] = []
+        for item in raw:
+            version = str(item).strip().strip("\"'")
+            if version and version not in result:
+                result.append(version)
+        return result
+
+    @staticmethod
+    def _parse_active(value: Any, default: bool = True) -> bool:
+        if value is None or value == "":
+            return default
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() not in (
+            "0", "false", "no", "off", "否", "停用", "禁用", "inactive",
+        )
+
+    @classmethod
+    def _resolve_header(cls, header: Any) -> str | None:
+        key = str(header or "").strip().replace("\ufeff", "")
+        for field, aliases in cls._HEADER_ALIASES.items():
+            if key in aliases:
+                return field
+        return None
+
+    @classmethod
+    def _read_baseline_rows(
+        cls, content: bytes, filename: str
+    ) -> list[dict[str, Any]]:
+        """读取 xlsx/csv 为 {字段: 值} 行列表。"""
+        lower = (filename or "").lower()
+        if lower.endswith((".csv", ".txt")):
+            text = content.decode("utf-8-sig", errors="replace")
+            reader = csv.reader(io.StringIO(text))
+            raw_rows = [list(row) for row in reader]
+        else:
+            wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            ws = wb.worksheets[0]
+            raw_rows = [list(row) for row in ws.iter_rows(values_only=True)]
+            wb.close()
+
+        if not raw_rows:
+            return []
+        header_map: dict[int, str] = {}
+        for idx, header in enumerate(raw_rows[0]):
+            field = cls._resolve_header(header)
+            if field:
+                header_map[idx] = field
+        if "component_name" not in header_map.values():
+            raise ValueError("未找到「组件名称」列，请使用导出的模板填写")
+
+        rows: list[dict[str, Any]] = []
+        for raw in raw_rows[1:]:
+            if not any(cell not in (None, "") for cell in raw):
+                continue
+            item = {field: raw[idx] if idx < len(raw) else None for idx, field in header_map.items()}
+            item["approved_versions"] = cls._split_versions(item.get("approved_versions"))
+            rows.append(item)
+        return rows
+
+    def _export_baseline_workbook(
+        self, baselines: list[ReleaseThirdPartyBaseline], template: bool = False
+    ) -> bytes:
+        from openpyxl.styles import Alignment, Font, PatternFill
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "基线数据"
+        ws.append(self.BASELINE_HEADERS)
+        header_fill = PatternFill("solid", fgColor="1F4E78")
+        for cell in ws[1]:
+            cell.font = Font(color="FFFFFF", bold=True)
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        if template and not baselines:
+            ws.append(["torch", "vllm", "2.10.0, 2.10.1", "2.10.0", "2.10.9", "示例行，可删除", "是"])
+        else:
+            for b in baselines:
+                ws.append([
+                    b.component_name,
+                    b.component_category or "",
+                    ", ".join(json.loads(b.approved_versions or "[]")),
+                    b.min_version or "",
+                    b.max_version or "",
+                    b.notes or "",
+                    "是" if b.is_active else "否",
+                ])
+
+        widths = [24, 14, 34, 14, 14, 32, 10]
+        for idx, width in enumerate(widths, start=1):
+            ws.column_dimensions[chr(64 + idx)].width = width
+
+        guide = wb.create_sheet("填写说明")
+        for line in [
+            ["字段", "说明"],
+            ["组件名称", "必填，唯一。已存在时将按导入策略处理"],
+            ["分类", "可选，如 vllm / core / tool / library"],
+            ["批准版本", "多个版本用英文逗号、中文逗号或换行分隔"],
+            ["最小版本", "可选，版本范围下限"],
+            ["最大版本", "可选，版本范围上限"],
+            ["备注", "可选"],
+            ["是否启用", "填 是/否，留空默认启用"],
+            ["导入策略", "skip=跳过已存在；update=覆盖；merge=合并版本与范围"],
+        ]:
+            guide.append(line)
+        guide.column_dimensions["A"].width = 20
+        guide.column_dimensions["B"].width = 60
+
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        wb.close()
+        return buffer.getvalue()
+
+    async def export_baselines(self, template: bool = False) -> bytes:
+        baselines: list[ReleaseThirdPartyBaseline] = []
+        if not template:
+            result = await self.db.execute(
+                select(ReleaseThirdPartyBaseline).order_by(
+                    ReleaseThirdPartyBaseline.component_name
+                )
+            )
+            baselines = list(result.scalars().all())
+        return self._export_baseline_workbook(baselines, template=template)
+
+    async def preview_baseline_import(
+        self, content: bytes, filename: str
+    ) -> dict[str, Any]:
+        raw_rows = self._read_baseline_rows(content, filename)
+        names = [
+            str(row.get("component_name") or "").strip()
+            for row in raw_rows
+            if str(row.get("component_name") or "").strip()
+        ]
+        existing_map: dict[str, ReleaseThirdPartyBaseline] = {}
+        if names:
+            result = await self.db.execute(
+                select(ReleaseThirdPartyBaseline).where(
+                    ReleaseThirdPartyBaseline.component_name.in_(set(names))
+                )
+            )
+            existing_map = {b.component_name: b for b in result.scalars().all()}
+
+        seen: set[str] = set()
+        preview: list[dict[str, Any]] = []
+        for idx, row in enumerate(raw_rows):
+            name = str(row.get("component_name") or "").strip()
+            errors: list[str] = []
+            if not name:
+                errors.append("组件名称不能为空")
+            elif name in seen:
+                errors.append("文件内组件名称重复")
+            else:
+                seen.add(name)
+
+            min_version = str(row.get("min_version") or "").strip() or None
+            max_version = str(row.get("max_version") or "").strip() or None
+            if min_version and max_version:
+                try:
+                    if version_key(min_version) > version_key(max_version):
+                        errors.append("最小版本大于最大版本")
+                except Exception:  # noqa: BLE001
+                    errors.append("版本号格式无法比较")
+
+            existing = existing_map.get(name) if name else None
+            preview.append({
+                "row": idx + 2,
+                "component_name": name,
+                "component_category": str(row.get("component_category") or "").strip() or None,
+                "approved_versions": row.get("approved_versions") or [],
+                "min_version": min_version,
+                "max_version": max_version,
+                "notes": str(row.get("notes") or "").strip() or None,
+                "is_active": self._parse_active(row.get("is_active")),
+                "exists": existing is not None,
+                "existing": self._baseline_to_dict(existing) if existing else None,
+                "errors": errors,
+            })
+
+        return {
+            "rows": preview,
+            "total": len(preview),
+            "new_count": sum(1 for r in preview if not r["exists"] and not r["errors"]),
+            "existing_count": sum(1 for r in preview if r["exists"]),
+            "error_count": sum(1 for r in preview if r["errors"]),
+        }
+
+    @staticmethod
+    def _merge_bounds(a: str | None, b: str | None, *, is_min: bool) -> str | None:
+        values = [v for v in (a, b) if v]
+        if not values:
+            return None
+        return min(values, key=version_key) if is_min else max(values, key=version_key)
+
+    async def commit_baseline_import(
+        self, rows: list[dict[str, Any]], default_action: str = "merge"
+    ) -> dict[str, int]:
+        names = [
+            str(row.get("component_name") or "").strip()
+            for row in rows
+            if str(row.get("component_name") or "").strip()
+        ]
+        existing_map: dict[str, ReleaseThirdPartyBaseline] = {}
+        if names:
+            result = await self.db.execute(
+                select(ReleaseThirdPartyBaseline).where(
+                    ReleaseThirdPartyBaseline.component_name.in_(set(names))
+                )
+            )
+            existing_map = {b.component_name: b for b in result.scalars().all()}
+
+        counts = {"created": 0, "updated": 0, "merged": 0, "skipped": 0, "failed": 0}
+        seen: set[str] = set()
+        for row in rows:
+            name = str(row.get("component_name") or "").strip()
+            errors: list[str] = list(row.get("errors") or [])
+            if not name:
+                errors.append("组件名称不能为空")
+            elif name in seen:
+                errors.append("文件内组件名称重复")
+            else:
+                seen.add(name)
+
+            min_version = str(row.get("min_version") or "").strip() or None
+            max_version = str(row.get("max_version") or "").strip() or None
+            if min_version and max_version:
+                try:
+                    if version_key(min_version) > version_key(max_version):
+                        errors.append("最小版本大于最大版本")
+                except Exception:  # noqa: BLE001
+                    errors.append("版本号格式无法比较")
+            if errors:
+                counts["failed"] += 1
+                continue
+
+            action = str(row.get("action") or default_action or "merge").lower()
+            if action not in ("skip", "update", "merge"):
+                action = "merge"
+
+            approved = self._split_versions(row.get("approved_versions"))
+            category = str(row.get("component_category") or "").strip() or None
+            notes = str(row.get("notes") or "").strip() or None
+            is_active = self._parse_active(row.get("is_active"))
+
+            existing = existing_map.get(name)
+            if existing is not None:
+                if action == "skip":
+                    counts["skipped"] += 1
+                    continue
+                if action == "update":
+                    existing.component_category = category
+                    existing.approved_versions = json.dumps(approved)
+                    existing.min_version = min_version
+                    existing.max_version = max_version
+                    existing.notes = notes
+                    existing.is_active = is_active
+                    counts["updated"] += 1
+                else:
+                    old_approved = json.loads(existing.approved_versions or "[]")
+                    merged_approved = list(dict.fromkeys([*old_approved, *approved]))
+                    existing.approved_versions = json.dumps(merged_approved)
+                    existing.min_version = self._merge_bounds(
+                        existing.min_version, min_version, is_min=True
+                    )
+                    existing.max_version = self._merge_bounds(
+                        existing.max_version, max_version, is_min=False
+                    )
+                    existing.component_category = category or existing.component_category
+                    existing.notes = notes or existing.notes
+                    existing.is_active = is_active
+                    counts["merged"] += 1
+            else:
+                self.db.add(ReleaseThirdPartyBaseline(
+                    component_name=name,
+                    component_category=category,
+                    approved_versions=json.dumps(approved),
+                    min_version=min_version,
+                    max_version=max_version,
+                    notes=notes,
+                    is_active=is_active,
+                ))
+                counts["created"] += 1
+
+        await self.db.commit()
+        return counts
 
     # ─── 版本快照 & 差异对比 ───
 

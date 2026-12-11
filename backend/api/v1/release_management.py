@@ -3,9 +3,10 @@
 """
 import logging
 from datetime import UTC, datetime
+from io import BytesIO
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import func, select
 from starlette.responses import StreamingResponse
 
@@ -862,6 +863,67 @@ async def create_or_update_baseline(
 ):
     tp = ThirdPartyService(db)
     return await tp.create_or_update_baseline(data)
+
+
+@router.get("/release-management/third-party/baselines/export")
+async def export_baselines(
+    db: DbSession,
+    current_user: CurrentUser,
+    template: bool = Query(False),
+):
+    """导出基线数据，或下载空白导入模板"""
+    data = await ThirdPartyService(db).export_baselines(template=template)
+    filename = (
+        "third_party_baseline_template.xlsx"
+        if template
+        else f"third_party_baselines_{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}.xlsx"
+    )
+    return StreamingResponse(
+        BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@router.post("/release-management/third-party/baselines/import/preview")
+async def preview_baseline_import(
+    db: DbSession,
+    current_user: CurrentUser,
+    file: UploadFile = File(...),
+):
+    """解析上传的 xlsx/csv，返回预览与冲突信息（不落库）"""
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "上传文件为空")
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(400, "文件过大，最大支持 10MB")
+    try:
+        return await ThirdPartyService(db).preview_baseline_import(
+            content, file.filename or ""
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"Baseline import preview failed: {exc}")
+        raise HTTPException(400, f"文件解析失败: {exc}")
+
+
+@router.post("/release-management/third-party/baselines/import/commit")
+async def commit_baseline_import(
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: dict[str, Any] = Body(...),
+):
+    """按预览/编辑结果导入基线，支持 skip/update/merge 策略"""
+    rows = payload.get("rows") or []
+    if not rows:
+        raise HTTPException(400, "没有可导入的数据")
+    default_action = str(payload.get("default_action") or "merge")
+    try:
+        return await ThirdPartyService(db).commit_baseline_import(rows, default_action)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"Baseline import commit failed: {exc}")
+        raise HTTPException(500, f"基线导入失败: {exc}")
 
 
 @router.delete("/release-management/third-party/baselines/{baseline_id}")
