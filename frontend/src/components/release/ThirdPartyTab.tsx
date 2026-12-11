@@ -27,6 +27,7 @@ import {
   Upload,
 } from 'antd'
 import type { TabsProps, TableColumnsType } from 'antd'
+import './ThirdPartyTab.css'
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -270,6 +271,7 @@ function BaselineModal({
 
   return (
     <Modal
+      rootClassName="third-party-tab-modal"
       title={editingBaseline ? '编辑基线' : '新增基线'}
       open={open}
       onCancel={onClose}
@@ -469,6 +471,7 @@ function BaselineImportModal({
       setErrorFilterRows([])
       setRows(preview.rows.map((r) => ({
         ...r,
+        notes: r.errors.length > 0 ? null : r.notes,
         action: r.exists ? defaultAction : 'merge',
       })))
       if (preview.error_count > 0) {
@@ -672,6 +675,7 @@ function BaselineImportModal({
 
   return (
     <Modal
+      rootClassName="third-party-tab-modal"
       title={<span><UploadOutlined style={{ marginRight: 6, color: '#1890ff' }} />批量导入基线</span>}
       open={open}
       onCancel={onClose}
@@ -735,7 +739,7 @@ function BaselineImportModal({
           type="error"
           showIcon
           message={`有 ${errorCount} 行存在错误，请修正后点击「重新检测」`}
-          description="修改后不会自动消除错误标记，需手动重新检测；已修正的行会保留在错误视图中并标注「已修复」。"
+          description="修改后不会自动消除错误标记，需手动重新检测；已修正的行会保留在错误视图中并标注「已修复」。错误行的备注不会随导入写入，请按需重新填写。"
           action={
             <Space>
               <Button size="small" type="primary" danger onClick={handleShowErrors}>
@@ -829,6 +833,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
+  const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
   const [editingBaseline, setEditingBaseline] = useState<ThirdPartyBaseline | null>(null)
@@ -888,6 +893,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const loadBaselines = useCallback(() => {
     getBaselines().then(setBaselines).catch(() => {})
   }, [])
+
+  const handleBatchDeleteBaselines = async () => {
+    try {
+      await Promise.all(selectedBaselineKeys.map((id) => deleteBaseline(id)))
+      message.success(`已删除 ${selectedBaselineKeys.length} 条基线`)
+      setSelectedBaselineKeys([])
+      loadBaselines()
+    } catch {
+      message.error('批量删除失败，请重试')
+    }
+  }
 
   const handleExportBaselines = async () => {
     try {
@@ -1266,21 +1282,40 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         <Space wrap>{v.map(ver => <Tag key={ver} color="green">{ver}</Tag>)}</Space>
       ),
     },
-    { title: '版本范围', width: 180, render: (_: unknown, r: ThirdPartyBaseline) => `${r.min_version || '-'} ~ ${r.max_version || '-'}` },
+    {
+      title: '版本范围',
+      width: 180,
+      render: (_: unknown, r: ThirdPartyBaseline) => {
+        if (!r.min_version && !r.max_version) return <span style={{ color: '#bfbfbf' }}>未限制</span>
+        if (r.min_version && r.max_version) return <span style={{ fontFamily: 'var(--font-mono)' }}>{r.min_version} ~ {r.max_version}</span>
+        if (r.min_version) return <span style={{ fontFamily: 'var(--font-mono)' }}>≥ {r.min_version}</span>
+        return <span style={{ fontFamily: 'var(--font-mono)' }}>≤ {r.max_version}</span>
+      },
+    },
     { title: '状态', dataIndex: 'is_active', width: 70, render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag> },
     {
       title: '操作',
-      width: 120,
+      width: 150,
       fixed: 'right' as const,
       render: (_: unknown, record: ThirdPartyBaseline) => (
-        <Space>
-          <a onClick={() => { setEditingBaseline(record); setBaselineModalOpen(true); }}><EditOutlined /> 编辑</a>
+        <Space size={4}>
+          <Button
+            type="text"
+            size="small"
+            icon={<EditOutlined />}
+            style={{ color: '#1677ff', paddingInline: 6 }}
+            onClick={() => { setEditingBaseline(record); setBaselineModalOpen(true); }}
+          >
+            编辑
+          </Button>
           <Popconfirm
             title="确认删除此基线？"
             onConfirm={async () => { await deleteBaseline(record.id); message.success('删除成功'); loadBaselines() }}
             okText="确认" cancelText="取消"
           >
-            <a style={{ color: '#ff4d4f' }}><DeleteOutlined /> 删除</a>
+            <Button type="text" size="small" danger icon={<DeleteOutlined />} style={{ paddingInline: 6 }}>
+              删除
+            </Button>
           </Popconfirm>
         </Space>
       ),
@@ -1842,6 +1877,18 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       bordered={false}
       extra={
         <Space>
+          {selectedBaselineKeys.length > 0 && (
+            <Popconfirm
+              title={`删除选中的 ${selectedBaselineKeys.length} 条基线？`}
+              okText="删除"
+              cancelText="取消"
+              onConfirm={handleBatchDeleteBaselines}
+            >
+              <Button size="small" danger icon={<DeleteOutlined />}>
+                批量删除（{selectedBaselineKeys.length}）
+              </Button>
+            </Popconfirm>
+          )}
           <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => { setEditingBaseline(null); setBaselineModalOpen(true) }}>
             新增基线
           </Button>
@@ -1855,7 +1902,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         dataSource={baselines}
         rowKey="id"
         size="small"
-        scroll={{ x: 900 }}
+        scroll={{ x: 'max-content' }}
+        rowSelection={{
+          selectedRowKeys: selectedBaselineKeys,
+          onChange: (keys) => setSelectedBaselineKeys(keys.map(Number)),
+        }}
         pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条基线` }}
         columns={baselineColumns}
       />
@@ -1881,7 +1932,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   ]
 
   return (
-    <div>
+    <div className="third-party-tab">
       <Tabs items={tabItems} size="large" />
 
       {/* 构建执行选择 Modal */}
