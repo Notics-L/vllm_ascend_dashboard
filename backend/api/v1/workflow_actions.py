@@ -21,6 +21,7 @@ from workflow_actions.credentials import (
     save_github_token,
 )
 from workflow_actions.function_models import FunctionRun
+from workflow_actions.function_policy import get_github_policy, save_github_policy
 from workflow_actions.permissions import has_actions_permission
 from workflow_actions.schedule_schemas import (
     SCHEDULE_TIMEZONE,
@@ -41,6 +42,7 @@ from workflow_actions.schedules import (
 )
 from workflow_actions.schemas import (
     WorkflowActionCredentialUpdate,
+    WorkflowActionGitHubPolicyUpdate,
     WorkflowActionPermissionCreate,
     WorkflowActionPermissionUpdate,
 )
@@ -272,6 +274,28 @@ async def delete_actions_credential(db: DbSession, current_user: CurrentAdminUse
 @router.post("/admin/credential/test")
 async def test_actions_credential(db: DbSession, current_user: CurrentAdminUser):
     return await test_github_credential(db)
+
+
+@router.get("/admin/github-policy")
+async def get_actions_github_policy(db: DbSession, current_user: CurrentAdminUser):
+    return await get_github_policy(db)
+
+
+@router.put("/admin/github-policy")
+async def update_actions_github_policy(
+    request: WorkflowActionGitHubPolicyUpdate,
+    db: DbSession,
+    current_user: CurrentAdminUser,
+):
+    try:
+        return await save_github_policy(
+            db,
+            request.blocked_methods,
+            request.blocked_paths,
+            str(current_user.username),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.get("/admin/permissions")

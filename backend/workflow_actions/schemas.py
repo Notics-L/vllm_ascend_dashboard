@@ -49,6 +49,13 @@ class WorkflowActionCredentialUpdate(BaseModel):
     token: str = Field(min_length=10, max_length=500)
 
 
+class WorkflowActionGitHubPolicyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    blocked_methods: list[str] = Field(default_factory=list, max_length=10)
+    blocked_paths: list[str] = Field(default_factory=list, max_length=100)
+
+
 class WorkflowActionPermissionCreate(BaseModel):
     usernames: list[str] = Field(min_length=1, max_length=50)
     actions_permission: Literal[True]

@@ -266,8 +266,8 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/opt/venv/bin/python", "-m", "workflow_actions.python_runner", "--healthcheck"]
-      interval: 10s
-      timeout: 5s
+      interval: 15s
+      timeout: 15s
       retries: 3
       start_period: 35s
 

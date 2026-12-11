@@ -22,6 +22,7 @@ import {
 } from '../services/workflowActions'
 import { formatTimezone } from '../utils/timezone'
 import WorkflowActionCredential from './WorkflowActionCredential'
+import WorkflowActionGitHubPolicy from './WorkflowActionGitHubPolicy'
 
 interface PermissionForm {
   usernames?: string
@@ -90,6 +91,7 @@ function WorkflowActionPermissions() {
   return (
     <>
       <WorkflowActionCredential />
+      <WorkflowActionGitHubPolicy />
       <Card
         title="Actions 权限"
         extra={

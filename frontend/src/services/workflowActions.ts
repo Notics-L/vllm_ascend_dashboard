@@ -118,6 +118,32 @@ export const testActionsCredential =
     return response.data
   }
 
+export interface WorkflowActionGitHubPolicy {
+  blocked_methods: string[]
+  blocked_paths: string[]
+  updated_at: string | null
+  updated_by: string | null
+}
+
+export const getActionsGitHubPolicy =
+  async (): Promise<WorkflowActionGitHubPolicy> => {
+    const response = await api.get<WorkflowActionGitHubPolicy>(
+      '/workflow-actions/admin/github-policy',
+    )
+    return response.data
+  }
+
+export const saveActionsGitHubPolicy = async (data: {
+  blocked_methods: string[]
+  blocked_paths: string[]
+}): Promise<WorkflowActionGitHubPolicy> => {
+  const response = await api.put<WorkflowActionGitHubPolicy>(
+    '/workflow-actions/admin/github-policy',
+    data,
+  )
+  return response.data
+}
+
 export const getAdminPermissions = async (): Promise<
   WorkflowActionPermission[]
 > => {
