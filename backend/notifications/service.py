@@ -224,6 +224,17 @@ class NotificationDispatcher:
             payload=payload,
             dedupe_key=dedupe_key,
         )
+        # 将原始邮件主题与正文快照存入事件 payload，供「发送记录 → 重试」完整重发。
+        if email_subject or email_html:
+            snapshot = dict(event.payload or {})
+            if email_subject:
+                snapshot["_email_subject"] = email_subject
+            if email_html:
+                snapshot["_email_html"] = email_html
+            if cc_recipients:
+                snapshot["_cc_recipients"] = list(cc_recipients)
+            event.payload = snapshot
+
         delivery_ids: list[int] = []
         results: list[dict[str, Any]] = []
         used_channel: str | None = None
@@ -585,16 +596,27 @@ class NotificationDispatcher:
             return {"success": False, "error": "通知事件不存在"}
 
         smtp_config = await self.get_email_config()
-        summary = event.summary or ""
-        body = (
-            f"<h2>{html_lib.escape(event.title)}</h2>"
-            f"<p>{html_lib.escape(summary)}</p>"
-            f"<p style='color:#888;font-size:12px;'>vLLM Ascend Dashboard 通知重试</p>"
-        )
+        snapshot = event.payload or {}
+        subject = str(snapshot.get("_email_subject") or event.title)
+        body = snapshot.get("_email_html")
+        if not body:
+            # 兼容历史事件（未保存正文快照）：仅能重发摘要，至少保证不再插入“重试”字样。
+            summary = event.summary or ""
+            body = (
+                f"<div style='font-family:-apple-system,BlinkMacSystemFont,Segoe UI,"
+                f"PingFang SC,Microsoft YaHei,sans-serif;max-width:720px;margin:0 auto;"
+                f"padding:24px;background:#fff;border:1px solid #f0f0f0;border-radius:12px;'>"
+                f"<h2 style='margin:0 0 12px;font-size:18px;color:#262626;'>"
+                f"{html_lib.escape(event.title)}</h2>"
+                f"<p style='margin:0;color:#595959;line-height:1.7;'>"
+                f"{html_lib.escape(summary)}</p></div>"
+            )
+        cc_recipients = snapshot.get("_cc_recipients") or []
         result = await send_email(
-            subject=f"[重试] {event.title}",
-            html_content=body,
+            subject=subject,
+            html_content=str(body),
             recipients=[delivery.recipient],
+            cc_recipients=cc_recipients,
             smtp_host=smtp_config.get("smtp_host", ""),
             smtp_port=int(smtp_config.get("smtp_port", 587)),
             smtp_username=smtp_config.get("smtp_username", ""),
