@@ -11,7 +11,9 @@ SMTP 配置统一存储在 ProjectDashboardConfig 表，config_key='smtp_config'
 支持 CID 内嵌图片：传入 images={cid_name: png_bytes}，邮件结构自动切换为
 multipart/related，HTML 中可通过 <img src="cid:xxx"> 引用。
 """
+import html as html_lib
 import logging
+import re
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -43,6 +45,21 @@ async def get_smtp_config(db) -> dict:
     return dict(row.config_value) if (row and row.config_value) else dict(DEFAULT_SMTP_CONFIG)
 
 
+def _html_to_text(html_content: str) -> str:
+    """将 HTML 粗略降级为纯文本，作为邮件的 text/plain 备用正文。
+
+    邮件客户端在禁用 HTML 或渲染失败时会回退到该纯文本，避免只看到空白/乱码。
+    """
+    text = re.sub(r"(?is)<(script|style|head)[^>]*>.*?</\1>", "", html_content)
+    text = re.sub(r"(?i)<br\s*/?>", "\n", text)
+    text = re.sub(r"(?i)</(p|div|tr|h[1-6]|li)>", "\n", text)
+    text = re.sub(r"(?i)</t[dh]>", "  ", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html_lib.unescape(text)
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
 async def send_email(
     subject: str,
     html_content: str,
@@ -55,12 +72,14 @@ async def send_email(
     smtp_use_tls: bool = True,
     from_email: str = "",
     images: dict[str, bytes] | None = None,
+    text_content: str | None = None,
 ) -> dict:
-    """发送 HTML 邮件，可选附带 CID 内嵌图片。
+    """发送 HTML 邮件，可选附带 CID 内嵌图片与纯文本备用正文。
 
     Args:
         images: {cid_name: png_bytes}，HTML 中通过 <img src="cid:cid_name"> 引用。
                 为空时使用传统的 multipart/alternative 结构。
+        text_content: 纯文本备用正文；未提供时由 HTML 自动降级生成。
     """
     if not smtp_host:
         return {"success": False, "error": "SMTP_HOST not configured"}
@@ -68,10 +87,13 @@ async def send_email(
     if not recipients:
         return {"success": False, "error": "No recipients configured"}
 
+    plain_text = text_content if text_content is not None else _html_to_text(html_content)
+
     if images:
         # multipart/related：HTML 正文 + 内嵌图片（CID 引用）
         msg = MIMEMultipart("related")
         alt_block = MIMEMultipart("alternative")
+        alt_block.attach(MIMEText(plain_text, "plain", "utf-8"))
         alt_block.attach(MIMEText(html_content, "html", "utf-8"))
         msg.attach(alt_block)
 
@@ -83,6 +105,7 @@ async def send_email(
     else:
         # 无图片时保持传统 multipart/alternative 结构，向后兼容
         msg = MIMEMultipart("alternative")
+        msg.attach(MIMEText(plain_text, "plain", "utf-8"))
         msg.attach(MIMEText(html_content, "html", "utf-8"))
 
     # 部分 SMTP 服务会接受没有有效发件人的邮件但随后静默丢弃，

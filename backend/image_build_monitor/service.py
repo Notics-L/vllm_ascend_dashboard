@@ -1410,28 +1410,31 @@ class ImageBuildMonitorService:
                 f'border:1px solid {border};white-space:nowrap;">{label}</span>'
             )
 
-        def job_pills(summary: dict[str, Any]) -> str:
+        def job_pills(summary: dict[str, Any], *, stacked: bool = False) -> str:
             def val(key: str) -> int:
                 try:
                     return int(summary.get(key) or 0)
                 except (TypeError, ValueError):
                     return 0
 
-            def metric(icon: str, count: int, color: str, bg: str) -> str:
-                # 与前端「最近运行」的 Job 统计标签保持一致：图标 + 数字，浅色底、彩色字。
+            def metric(label: str, count: int, color: str, bg: str) -> str:
+                # 邮件客户端对 emoji / inline-block 支持不稳定，统一改用文字标签；
+                # 宽屏横向排列、窄屏（表格列内）纵向堆叠，避免 6 列表格被挤压。
+                block = "block" if stacked else "inline-block"
+                margin = "0 0 3px 0" if stacked else "0 6px 0 0"
                 return (
-                    f'<span style="display:inline-block;margin:0 6px 0 0;'
-                    f'padding:0 6px;border-radius:4px;background:{bg};color:{color};'
+                    f'<span style="display:{block};margin:{margin};'
+                    f'padding:0 6px;background:{bg};color:{color};'
                     f'font-size:12px;font-weight:600;line-height:20px;white-space:nowrap;">'
-                    f'{icon} {count}</span>'
+                    f'{label} {count}</span>'
                 )
 
             return "".join([
-                metric("📦", val("total"), "#595959", "#f5f5f5"),
-                metric("✅", val("success"), "#389e0d", "#f6ffed"),
-                metric("❌", val("failure"), "#cf1322", "#fff1f0"),
-                metric("⏭", val("skipped"), "#8c8c8c", "#fafafa"),
-                metric("➖", val("other"), "#d46b08", "#fff7e6"),
+                metric("总", val("total"), "#595959", "#f0f0f0"),
+                metric("成功", val("success"), "#389e0d", "#f6ffed"),
+                metric("失败", val("failure"), "#cf1322", "#fff1f0"),
+                metric("跳过", val("skipped"), "#8c8c8c", "#fafafa"),
+                metric("其他", val("other"), "#d46b08", "#fff7e6"),
             ])
 
         table_rows: list[str] = []
@@ -1441,13 +1444,16 @@ class ImageBuildMonitorService:
             run = item["run"]
             type_label = type_zh.get(alert.alert_type, alert.alert_type)
             color = type_color.get(alert.alert_type, "#666")
-            started = html_lib.escape(
-                item["started_at"]
-                .astimezone(ZoneInfo(target.timezone or "Asia/Shanghai"))
-                .strftime("%Y-%m-%d %H:%M")
-                if item["started_at"]
-                else "-"
-            )
+            if item["started_at"]:
+                local_started = item["started_at"].astimezone(
+                    ZoneInfo(target.timezone or "Asia/Shanghai")
+                )
+                started = (
+                    f'<div>{local_started.strftime("%Y-%m-%d")}</div>'
+                    f'<div style="color:#8b98a8;margin-top:2px;">{local_started.strftime("%H:%M")}</div>'
+                )
+            else:
+                started = "-"
             branch = html_lib.escape(alert.branch or (run.branch if run else None) or "-")
             event = html_lib.escape(alert.event or (run.event if run else None) or "-")
             failed_jobs = item.get("failed_jobs") or []
@@ -1498,14 +1504,14 @@ class ImageBuildMonitorService:
                     )
             run_url = html_lib.escape(alert.run_url or "")
             link_html = (
-                f'<a href="{run_url}" style="display:inline-block;padding:6px 14px;'
-                'border-radius:999px;background:#1677ff;color:#ffffff;'
-                'text-decoration:none;font-size:12px;font-weight:600;white-space:nowrap;">'
-                '查看 Run ↗</a>'
+                f'<a href="{run_url}" style="display:inline-block;padding:5px 8px;'
+                'border-radius:4px;background:#1677ff;color:#ffffff;'
+                'text-decoration:none;font-size:11px;font-weight:600;white-space:nowrap;">'
+                '查看 Run</a>'
                 if run_url
                 else '<span style="color:#bfbfbf;">-</span>'
             )
-            job_html = job_pills(summary)
+            job_html = job_pills(summary, stacked=True)
             type_tag_bg = {
                 "failure": ("#fff1f0", "#ffccc7"),
                 "missing": ("#fff0f6", "#ffadd2"),
@@ -1515,14 +1521,14 @@ class ImageBuildMonitorService:
             row_bg = "#fbfcfe" if row_index % 2 == 0 else "#ffffff"
             table_rows.append(
                 f'<tr style="background:{row_bg};">'
-                f'<td style="padding:12px 10px;white-space:nowrap;vertical-align:top;color:#5b6b7f;border-bottom:1px solid #eef1f6;">{started}</td>'
-                f'<td style="padding:12px 10px;white-space:nowrap;vertical-align:top;border-bottom:1px solid #eef1f6;">{type_html}</td>'
-                f'<td style="padding:12px 10px;vertical-align:top;word-break:break-all;border-bottom:1px solid #eef1f6;">'
+                f'<td style="padding:10px 6px;white-space:nowrap;vertical-align:top;color:#5b6b7f;border-bottom:1px solid #eef1f6;">{started}</td>'
+                f'<td style="padding:10px 6px;white-space:nowrap;vertical-align:top;border-bottom:1px solid #eef1f6;">{type_html}</td>'
+                f'<td style="padding:10px 6px;vertical-align:top;word-break:break-all;border-bottom:1px solid #eef1f6;">'
                 f'<div style="color:#26323f;font-weight:500;">{branch}</div>'
                 f'<div style="color:#8b98a8;font-size:11px;margin-top:3px;">{event}</div></td>'
-                f'<td style="padding:12px 10px;vertical-align:top;color:#5b6b7f;word-break:break-word;border-bottom:1px solid #eef1f6;">{error_html}</td>'
-                f'<td style="padding:12px 10px;vertical-align:top;border-bottom:1px solid #eef1f6;">{job_html}</td>'
-                f'<td style="padding:12px 10px;vertical-align:top;white-space:nowrap;border-bottom:1px solid #eef1f6;">{link_html}</td>'
+                f'<td style="padding:10px 6px;vertical-align:top;color:#5b6b7f;word-break:break-word;border-bottom:1px solid #eef1f6;">{error_html}</td>'
+                f'<td style="padding:10px 6px;vertical-align:top;border-bottom:1px solid #eef1f6;">{job_html}</td>'
+                f'<td style="padding:10px 6px;vertical-align:top;white-space:nowrap;border-bottom:1px solid #eef1f6;">{link_html}</td>'
                 f"</tr>"
             )
 
@@ -1552,27 +1558,26 @@ class ImageBuildMonitorService:
 <meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:28px 12px;background:#eef1f6;color:#26323f;
 font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif;">
-<div style="max-width:960px;margin:0 auto;">
+<div style="max-width:640px;margin:0 auto;">
 
-  <div style="background:linear-gradient(135deg,#cf1322 0%,#ff5c5c 100%);border-radius:14px 14px 0 0;padding:26px 30px;color:#ffffff;">
+  <div style="background:#cf1322;padding:24px 24px;color:#ffffff;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
       <td style="vertical-align:middle;">
-        <div style="font-size:20px;font-weight:700;letter-spacing:.5px;">⚠ 镜像构建异常告警</div>
-        <div style="margin-top:8px;font-size:13px;line-height:1.7;opacity:.94;">
+        <div style="font-size:19px;font-weight:700;color:#ffffff;">镜像构建异常告警</div>
+        <div style="margin-top:8px;font-size:13px;line-height:1.7;color:#ffe1e1;">
           {html_lib.escape(wf.repo_name)} / {html_lib.escape(wf.workflow_name)}
         </div>
       </td>
       <td align="right" style="vertical-align:middle;white-space:nowrap;">
-        <div style="display:inline-block;padding:8px 18px;border-radius:999px;
-        background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.38);font-size:13px;">
-          共 <strong style="font-size:22px;">{alert_total}</strong> 条异常
+        <div style="padding:8px 14px;background:#ffffff;color:#cf1322;font-size:13px;">
+          共 <strong style="font-size:20px;">{alert_total}</strong> 条异常
         </div>
       </td>
     </tr></table>
   </div>
 
   <div style="background:#ffffff;border:1px solid #e6e9f0;border-top:none;
-  border-radius:0 0 14px 14px;padding:24px 28px 26px;">
+  padding:22px 24px 24px;">
 
     {stat_cards_html}
 
@@ -1600,16 +1605,24 @@ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',
 
     <div style="margin-top:24px;font-size:15px;font-weight:700;color:#26323f;">异常明细</div>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
-    style="margin-top:12px;border-collapse:collapse;border:1px solid #eef1f6;
-    border-radius:10px;overflow:hidden;font-size:12px;">
+    style="margin-top:12px;border-collapse:collapse;table-layout:fixed;
+    border:1px solid #eef1f6;font-size:12px;">
+      <colgroup>
+        <col style="width:74px;">
+        <col style="width:62px;">
+        <col style="width:112px;">
+        <col>
+        <col style="width:78px;">
+        <col style="width:96px;">
+      </colgroup>
       <thead>
         <tr style="background:#f7f9fc;color:#6b7a8d;text-align:left;">
-          <th style="padding:11px 10px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">启动时间</th>
-          <th style="padding:11px 10px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">类型</th>
-          <th style="padding:11px 10px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">分支 / Event</th>
-          <th style="padding:11px 10px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">错误概况</th>
-          <th style="padding:11px 10px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">Job 统计</th>
-          <th style="padding:11px 10px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">链接</th>
+          <th style="padding:10px 8px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">启动时间</th>
+          <th style="padding:10px 8px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">类型</th>
+          <th style="padding:10px 8px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">分支 / Event</th>
+          <th style="padding:10px 8px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">错误概况</th>
+          <th style="padding:10px 8px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">Job 统计</th>
+          <th style="padding:10px 8px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e6e9f0;">链接</th>
         </tr>
       </thead>
       <tbody>
