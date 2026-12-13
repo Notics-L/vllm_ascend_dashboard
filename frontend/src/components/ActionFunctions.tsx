@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Space, Spin, Switch, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Space, Spin, Switch, Tabs, Tag, Typography, message } from 'antd'
 import { ArrowLeftOutlined, CodeOutlined, FileTextOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
 import { ProTable } from '@ant-design/pro-components'
 import DailyCasePage from '../pages/daily-pipeline/cases/DailyCasePage'
@@ -9,6 +9,16 @@ import { dailyTableRefresh } from '../pages/daily-pipeline/shared/dailyTableRefr
 import '../pages/daily-pipeline/collection/Collection.css'
 import api from '../services/api'
 import nightlyExample from './nightly_dispatch.py?raw'
+import ActionFunctionQuickRun, {
+  ParamFormFields,
+  buildParamInitialValues,
+  type FunctionParam,
+} from './ActionFunctionQuickRun'
+import ActionFunctionParamsEditor, {
+  fromEditableParamRows,
+  toEditableParamRows,
+  type EditableParamRow,
+} from './ActionFunctionParamsEditor'
 import { getMyActionsPermission, getWorkflowActionError } from '../services/workflowActions'
 import { formatTimezone } from '../utils/timezone'
 
@@ -18,8 +28,26 @@ const FunctionSourceEditor = lazy(() => import('./FunctionSourceEditor'))
 const listUrl = '/workflow-actions/commands'
 const endpoint = '/action-functions'
 const starter = 'def handler(event, context):\n    return {"message": event.get("message", "Hello")}\n'
-type Definition = { name: string; source: string; enabled: boolean; cron?: string | null }
-type FunctionRow = { id: number; name: string; enabled: boolean; cron: string | null; updated_by: string; updated_at: string }
+type Definition = {
+  name: string
+  source: string
+  enabled: boolean
+  cron?: string | null
+  quick?: boolean
+  description?: string | null
+  params?: FunctionParam[]
+}
+type EditorFormValues = Omit<Definition, 'params'> & { paramRows?: EditableParamRow[] }
+type FunctionRow = {
+  id: number
+  name: string
+  enabled: boolean
+  cron: string | null
+  quick: boolean
+  params: FunctionParam[]
+  updated_by: string
+  updated_at: string
+}
 type Result = { status: 'queued' | 'running' | 'failed' | 'succeeded'; output: string | null }
 
 function usePermission() {
@@ -34,16 +62,28 @@ function useFunction(id?: number) {
 
 export function WorkflowCreatePage() {
   const { id } = useParams()
-  const [form] = Form.useForm<Definition>()
+  const [form] = Form.useForm<EditorFormValues>()
   const navigate = useNavigate()
   const cache = useQueryClient()
   const permission = usePermission()
   const existing = useFunction(id ? Number(id) : undefined)
   const back = () => navigate(listUrl, { replace: true })
   const save = useMutation({
-    mutationFn: (values: Definition) => id ? api.put(`${endpoint}/${id}`, values) : api.post(endpoint, values),
+    mutationFn: (values: EditorFormValues) => {
+      const payload = {
+        name: values.name,
+        source: values.source,
+        enabled: values.enabled,
+        cron: values.cron ?? null,
+        quick: Boolean(values.quick),
+        description: values.description?.trim() || null,
+        params: fromEditableParamRows(values.paramRows),
+      }
+      return id ? api.put(`${endpoint}/${id}`, payload) : api.post(endpoint, payload)
+    },
     onSuccess: () => {
       void cache.invalidateQueries({ queryKey: ['action-functions'] })
+      void cache.invalidateQueries({ queryKey: ['action-functions-quick'] })
       void cache.invalidateQueries({ queryKey: ['action-function', Number(id)] })
       void cache.invalidateQueries({ queryKey: ['workflow-action-logs'] })
     },
@@ -59,8 +99,16 @@ export function WorkflowCreatePage() {
       existing.isError ? <Alert type="error" showIcon message={getWorkflowActionError(existing.error)} /> :
       id && !existing.data ? <Spin /> :
       <Form id="action-function-editor" className="function-form-panel" form={form} key={id ?? 'new'}
-        layout="vertical" initialValues={existing.data ?? { name: '', source: starter, enabled: true }}
-        onFinish={(values: Definition) => save.mutate(values, { onSuccess: back })}>
+        layout="vertical"
+        initialValues={
+          existing.data
+            ? {
+                ...existing.data,
+                paramRows: toEditableParamRows(existing.data.params),
+              }
+            : { name: '', source: starter, enabled: true, quick: false, description: '', paramRows: [] }
+        }
+        onFinish={(values: EditorFormValues) => save.mutate(values, { onSuccess: back })}>
         {save.isError && <Alert type="error" showIcon message={getWorkflowActionError(save.error)} />}
         <div className="function-identity">
           <Form.Item name="name" label={<><span>名称</span>：</>} colon={false} rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
@@ -74,7 +122,12 @@ export function WorkflowCreatePage() {
           <Form.Item name="enabled" label={<><span>状态</span>：</>} colon={false} valuePropName="checked">
             <Switch className="function-status-switch" size="small" aria-label="函数启用状态" />
           </Form.Item>
+          <Form.Item name="quick" label={<><span>快捷</span>：</>} colon={false} valuePropName="checked"
+            extra="开启后在「快捷执行」卡片页展示，支持填参直接运行。">
+            <Switch className="function-status-switch" size="small" aria-label="在快捷执行中显示" />
+          </Form.Item>
         </div>
+        <ActionFunctionParamsEditor />
         <div className="function-editor-grid">
           <section className="function-code-panel">
             <div className="function-editor-bar">
@@ -99,8 +152,10 @@ export function WorkflowCreatePage() {
           <aside className="function-reference">
             <h2>运行说明</h2>
             <dl>
-              <dt>输入</dt>
-              <dd>手动运行和 Cron 触发时，<code>event</code> 默认为空字典 <code>{'{}'}</code>。</dd>
+              <dt>参数传入方式</dt>
+              <dd>
+                在上方「运行参数配置」中配置的参数，会在运行时通过 <code>event</code> 传入 <code>handler(event, context)</code>，同时自动覆盖代码中同名的顶层变量（如 <code>RUN_ID</code>、<code>PR_NUMBER</code>、<code>LABEL</code>），无需修改原有函数代码。
+              </dd>
               <dt>GitHub Token（可选）</dt>
               <dd>
                 在「系统配置 → Actions 权限 → Actions GitHub Token」配置后，可通过 <code>GITHUB_TOKEN</code> 获取本次运行的调度凭据。
@@ -198,17 +253,58 @@ function FunctionRowSwitch({ row, allowed }: { row: FunctionRow; allowed: boolea
     onChange={enabled => change.mutate(enabled)} />
 }
 
+function FunctionParamRunModal({
+  row,
+  submitting,
+  onCancel,
+  onSubmit,
+}: {
+  row: FunctionRow
+  submitting: boolean
+  onCancel: () => void
+  onSubmit: (event: Record<string, unknown>) => void
+}) {
+  const [form] = Form.useForm<Record<string, unknown>>()
+  return (
+    <Modal
+      open
+      title={`填写参数 · ${row.name}`}
+      okText="执行"
+      cancelText="取消"
+      confirmLoading={submitting}
+      onCancel={onCancel}
+      onOk={() => form.submit()}
+    >
+      <Form
+        form={form}
+        layout="vertical"
+        size="small"
+        initialValues={buildParamInitialValues(row.params)}
+        onFinish={onSubmit}
+      >
+        <ParamFormFields params={row.params} />
+      </Form>
+    </Modal>
+  )
+}
+
 export default function ActionFunctions() {
   const navigate = useNavigate()
   const cache = useQueryClient()
   const permission = usePermission()
+  const [activeTab, setActiveTab] = useState<'quick' | 'manage'>('quick')
   const [ids, setIds] = useState<number[]>([])
   const [showRun, setShowRun] = useState(false)
+  const [paramRunTarget, setParamRunTarget] = useState<FunctionRow | null>(null)
   const run = useMutation({
-    mutationFn: async (row: FunctionRow) =>
-      (await api.post<{ id: number }>(`${endpoint}/${row.id}/runs`, { event: {} })).data,
+    mutationFn: async ({ id, event }: { id: number; name: string; event: Record<string, unknown> }) =>
+      (await api.post<{ id: number }>(`${endpoint}/${id}/runs`, { event })).data,
     onSuccess: () => { void cache.invalidateQueries({ queryKey: ['workflow-action-logs'] }) },
   })
+  const triggerRun = (target: { id: number; name: string }, event: Record<string, unknown>) => {
+    run.mutate({ id: target.id, name: target.name, event })
+    setShowRun(true)
+  }
   const [modal, context] = Modal.useModal()
   const functions = useQuery({ queryKey: ['action-functions'],
     queryFn: async () => (await api.get<{ items: FunctionRow[] }>(endpoint)).data.items })
@@ -218,12 +314,12 @@ export default function ActionFunctions() {
     onSuccess: () => {
       setIds([])
       void functions.refetch()
+      void cache.invalidateQueries({ queryKey: ['action-functions-quick'] })
       void cache.invalidateQueries({ queryKey: ['workflow-action-logs'] })
     },
   })
   const allowed = permission.data === true
-  return <DailyCasePage>
-    {context}
+  const manageTab = (
     <div className="daily-collection-page">
       <Space wrap className="daily-cases-actions" style={{ marginBottom: 12 }}>
         <Button size="small" type="primary" icon={<PlusOutlined />} disabled={!allowed} onClick={() => navigate(listUrl + '/new')}>新建</Button>
@@ -238,12 +334,15 @@ export default function ActionFunctions() {
         message={getWorkflowActionError(functions.error ?? permission.error ?? remove.error)} />}
       <ProTable<FunctionRow> className="daily-collection-table" size="small" rowKey="id" search={false}
         cardProps={false} toolBarRender={false} tableAlertRender={false} dataSource={functions.data ?? []}
-        loading={functions.isLoading} scroll={{ x: 650, y: 'var(--daily-collection-body-height)' }}
+        loading={functions.isLoading} scroll={{ x: 760, y: 'var(--daily-collection-body-height)' }}
         rowSelection={allowed ? { selectedRowKeys: selected.map(row => row.id), preserveSelectedRowKeys: true,
           onChange: keys => setIds(keys.map(Number)) } : undefined}
         {...dailyTableRefresh(functions.refetch, functions.isFetching, { defaultPageSize: 10, showSizeChanger: true })}
         columns={[
           { title: '名称', dataIndex: 'name' },
+          { title: '快捷执行', dataIndex: 'quick', width: 96, render: (_, row) => (
+            row.quick ? <Tag color="blue">已加入</Tag> : '—'
+          ) },
           { title: 'Cron（北京时间）', dataIndex: 'cron', render: (_, row) => row.cron || '—' },
           { title: '状态', dataIndex: 'enabled', render: (_, row) => (
             <FunctionRowSwitch row={row} allowed={allowed} />
@@ -252,11 +351,53 @@ export default function ActionFunctions() {
           { title: '更新时间', dataIndex: 'updated_at', render: (_, row) => formatTimezone(row.updated_at) },
           { title: '操作', key: 'actions', render: (_, row) => <Button type="link" size="small"
             disabled={!allowed || run.isPending} onClick={() => {
-              run.mutate(row)
-              setShowRun(true)
+              if (row.params.length > 0) {
+                setParamRunTarget(row)
+              } else {
+                triggerRun(row, {})
+              }
             }}>运行</Button> },
         ]} />
     </div>
+  )
+  return <DailyCasePage>
+    {context}
+    <Tabs
+      className="action-commands-tabs"
+      activeKey={activeTab}
+      onChange={(key) => setActiveTab(key as 'quick' | 'manage')}
+      items={[
+        {
+          key: 'quick',
+          label: '快捷执行',
+          children: (
+            <ActionFunctionQuickRun
+              allowed={allowed}
+              runningId={run.isPending ? (run.variables?.id ?? null) : null}
+              onRun={triggerRun}
+              onSwitchToManage={() => setActiveTab('manage')}
+            />
+          ),
+        },
+        {
+          key: 'manage',
+          label: '函数管理',
+          children: manageTab,
+        },
+      ]}
+    />
+    {paramRunTarget && (
+      <FunctionParamRunModal
+        row={paramRunTarget}
+        submitting={run.isPending}
+        onCancel={() => setParamRunTarget(null)}
+        onSubmit={(event) => {
+          const target = paramRunTarget
+          setParamRunTarget(null)
+          triggerRun(target, event)
+        }}
+      />
+    )}
     {showRun && run.variables && <FunctionRunResult name={run.variables.name} runId={run.data?.id}
       submitError={run.error} close={() => setShowRun(false)} />}
   </DailyCasePage>
