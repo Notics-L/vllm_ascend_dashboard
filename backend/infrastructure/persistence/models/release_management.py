@@ -49,6 +49,7 @@ class ReleaseBuildRun(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=False, index=True)
     github_run_id = Column(BigInteger, nullable=False)
+    run_attempt = Column(Integer, default=1, nullable=False)
     status = Column(String(50), nullable=False, index=True)
     event = Column(String(50))
     branch = Column(String(255))

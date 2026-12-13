@@ -55,6 +55,7 @@ import {
   getOverview,
   getGithubStatus,
   getTargetRuns,
+  getRunAttempts,
   getAlertDetail,
   listAlerts,
   listCandidates,
@@ -230,6 +231,7 @@ export default function ImageBuildMonitor() {
   const [runPageSize, setRunPageSize] = useState(20)
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null)
   const [detailAlertId, setDetailAlertId] = useState<number | null>(null)
+  const [attemptRun, setAttemptRun] = useState<{ github_run_id: number; run_attempt: number } | null>(null)
   const [alertStatus, setAlertStatus] = useState<string | undefined>('unresolved')
   const [alertType, setAlertType] = useState<string | undefined>()
   const [alertPage, setAlertPage] = useState(1)
@@ -288,6 +290,11 @@ export default function ImageBuildMonitor() {
     queryKey: ['image-build-monitor-alert-detail', detailAlertId],
     queryFn: () => getAlertDetail(detailAlertId!),
     enabled: !!detailAlertId,
+  })
+  const attemptsQuery = useQuery({
+    queryKey: ['image-build-monitor-run-attempts', runTarget?.id, attemptRun?.github_run_id],
+    queryFn: () => getRunAttempts(runTarget!.id, attemptRun!.github_run_id),
+    enabled: !!runTarget && !!attemptRun,
   })
 
   const refreshAll = () => {
@@ -1395,7 +1402,7 @@ export default function ImageBuildMonitor() {
             {
               title: 'Run',
               key: 'run',
-              width: 180,
+              width: 220,
               render: (_, r) => (
                 <div style={{ whiteSpace: 'nowrap' }}>
                   <Space size={4}>
@@ -1415,6 +1422,26 @@ export default function ImageBuildMonitor() {
                   {r.commit_sha && (
                     <div style={{ fontSize: 11, color: '#999' }}>
                       {r.commit_sha.slice(0, 8)}
+                    </div>
+                  )}
+                  {r.is_rerun && (
+                    <div style={{ marginTop: 2 }}>
+                      <Tag color="orange" style={{ marginRight: 4 }}>
+                        重跑 #{r.run_attempt}
+                      </Tag>
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                        onClick={() =>
+                          setAttemptRun({
+                            github_run_id: r.github_run_id,
+                            run_attempt: r.run_attempt,
+                          })
+                        }
+                      >
+                        重跑记录
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -1808,6 +1835,75 @@ export default function ImageBuildMonitor() {
             background: '#fafafa',
           }}
           sandbox=""
+        />
+      </Modal>
+
+      <Modal
+        title={`重跑记录 · #${attemptRun?.github_run_id ?? ''}`}
+        open={!!attemptRun}
+        onCancel={() => setAttemptRun(null)}
+        footer={null}
+        width={720}
+        destroyOnClose
+      >
+        <Table
+          size="small"
+          rowKey="attempt"
+          loading={attemptsQuery.isFetching}
+          dataSource={attemptsQuery.data?.items ?? []}
+          pagination={false}
+          columns={[
+            {
+              title: '尝试次数',
+              dataIndex: 'attempt',
+              width: 130,
+              render: (v: number, r) => (
+                <Space size={4}>
+                  <Text strong>Attempt #{v}</Text>
+                  {r.is_current && <Tag color="blue">当前</Tag>}
+                </Space>
+              ),
+            },
+            {
+              title: '状态',
+              dataIndex: 'conclusion',
+              width: 110,
+              render: (v: string | null) => (
+                <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>
+                  {RUN_STATUS_ZH[v || ''] ?? v ?? '-'}
+                </Tag>
+              ),
+            },
+            {
+              title: '开始时间',
+              dataIndex: 'started_at',
+              render: (v: string | null) => (
+                <Text style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{fmtTime(v)}</Text>
+              ),
+            },
+            {
+              title: '完成时间',
+              dataIndex: 'completed_at',
+              render: (v: string | null) => (
+                <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                  {fmtTime(v)}
+                </Text>
+              ),
+            },
+            {
+              title: '链接',
+              dataIndex: 'url',
+              width: 90,
+              render: (v: string | null) =>
+                v ? (
+                  <Button size="small" type="link" href={v} target="_blank" icon={<LinkOutlined />}>
+                    GitHub
+                  </Button>
+                ) : (
+                  '-'
+                ),
+            },
+          ]}
         />
       </Modal>
     </div>

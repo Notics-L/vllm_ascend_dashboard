@@ -93,6 +93,7 @@ from database.migrations.contributor_ai_report import run as migrate_contributor
 from database.migrations.contributor_ai_report_quality import run as migrate_contributor_ai_report_quality
 from database.migrations.contributor_board_refactor import run as migrate_contributor_board_refactor
 from database.migrations.release_analysis_task_columns import run as migrate_release_analysis_task_columns
+from database.migrations.release_build_run_attempt import run as migrate_release_build_run_attempt
 from database.migrations.release_build_groups_columns import run as migrate_release_build_groups_columns
 from database.migrations.release_third_party_repository_url import run as migrate_release_third_party_repository_url
 from database.migrations.release_third_party_unique_version import (
@@ -169,6 +170,7 @@ async def migrate() -> None:
     await migrate_contributor_ai_report_quality()
     contributor_refactor_result = await migrate_contributor_board_refactor()
     release_task_result = await migrate_release_analysis_task_columns()
+    await migrate_release_build_run_attempt()
     release_groups_result = await migrate_release_build_groups_columns()
     release_tp_url_result = await migrate_release_third_party_repository_url()
     release_tp_unique_result = await migrate_release_third_party_unique_version()

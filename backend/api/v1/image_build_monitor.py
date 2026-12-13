@@ -200,6 +200,21 @@ async def get_target_runs(
     )
 
 
+@router.get("/targets/{target_id}/runs/{github_run_id}/attempts")
+async def get_run_attempts(
+    target_id: int,
+    github_run_id: int,
+    db: DbSession,
+    _: CurrentUser,
+) -> dict[str, Any]:
+    result = await ImageBuildMonitorService(db).list_run_attempts(
+        target_id, github_run_id
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="监控目标不存在")
+    return result
+
+
 @router.post("/targets/{target_id}/refresh")
 async def refresh_target(
     target_id: int,

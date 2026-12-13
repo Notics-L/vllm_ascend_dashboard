@@ -337,11 +337,86 @@ class ImageBuildMonitorService:
         result = await self.list_target_runs(target_id, page=1, page_size=limit)
         return result["items"]
 
+    async def list_run_attempts(
+        self,
+        target_id: int,
+        github_run_id: int,
+    ) -> dict[str, Any] | None:
+        """Return the GitHub re-run attempt history for a monitored run."""
+        target = await self.db.get(ImageBuildMonitorTarget, target_id)
+        if not target:
+            return None
+        wf = await self.db.get(ReleaseWorkflow, target.release_workflow_id)
+        if not wf:
+            return None
+        run = (
+            await self.db.execute(
+                select(ReleaseBuildRun).where(
+                    ReleaseBuildRun.workflow_id == wf.id,
+                    ReleaseBuildRun.github_run_id == github_run_id,
+                )
+            )
+        ).scalar_one_or_none()
+
+        run_url = _run_url(wf, run)
+        attempt_rows: list[dict[str, Any]] = []
+        client = GitHubClient(owner=wf.repo_owner, repo=wf.repo_name)
+        try:
+            attempt_rows = await client.get_workflow_run_attempts(github_run_id)
+        except Exception as exc:  # noqa: BLE001 - fall back to local data
+            logger.warning("Failed to fetch attempts for run %s: %s", github_run_id, exc)
+        finally:
+            await client.close()
+
+        items: list[dict[str, Any]] = []
+        for row in attempt_rows:
+            number = int(row.get("attempt") or 1)
+            items.append(
+                {
+                    "attempt": number,
+                    "status": row.get("status"),
+                    "conclusion": row.get("conclusion"),
+                    "created_at": _iso(_parse_gh_dt(row.get("created_at"))),
+                    "started_at": _iso(_parse_gh_dt(row.get("run_started_at"))),
+                    "completed_at": _iso(_parse_gh_dt(row.get("updated_at"))),
+                    "url": (
+                        f"https://github.com/{wf.repo_owner}/{wf.repo_name}"
+                        f"/actions/runs/{github_run_id}/attempts/{number}"
+                    ),
+                    "is_current": number == int(run.run_attempt or 1) if run else False,
+                }
+            )
+
+        if not items and run:
+            current = int(run.run_attempt or 1)
+            items.append(
+                {
+                    "attempt": current,
+                    "status": run.status,
+                    "conclusion": run.status,
+                    "created_at": _iso(run.created_at_remote),
+                    "started_at": _iso(run.started_at_remote),
+                    "completed_at": _iso(run.completed_at_remote),
+                    "url": f"{run_url}/attempts/{current}" if run_url else None,
+                    "is_current": True,
+                }
+            )
+
+        current_attempt = int(run.run_attempt or 1) if run else 1
+        return {
+            "github_run_id": github_run_id,
+            "current_attempt": current_attempt,
+            "is_rerun": current_attempt > 1,
+            "items": items,
+        }
+
     @staticmethod
     def _serialize_target_run(wf: ReleaseWorkflow, run: ReleaseBuildRun) -> dict[str, Any]:
         return {
             "id": run.id,
             "github_run_id": run.github_run_id,
+            "run_attempt": int(run.run_attempt or 1),
+            "is_rerun": int(run.run_attempt or 1) > 1,
             "status": run.status,
             "event": run.event,
             "branch": run.branch,
@@ -938,6 +1013,10 @@ class ImageBuildMonitorService:
             github_run_id = run.get("id")
             if not github_run_id:
                 continue
+            try:
+                run_attempt = max(int(run.get("run_attempt") or 1), 1)
+            except (TypeError, ValueError):
+                run_attempt = 1
             record = (
                 await self.db.execute(
                     select(ReleaseBuildRun).where(
@@ -961,6 +1040,7 @@ class ImageBuildMonitorService:
                     github_run_id=github_run_id,
                 )
                 self.db.add(record)
+            record.run_attempt = run_attempt
             record.status = status
             record.event = run.get("event") or ""
             record.branch = run.get("head_branch") or run.get("head_tag") or ""
