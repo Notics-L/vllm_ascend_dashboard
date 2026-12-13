@@ -9,6 +9,15 @@ from api.deps import CurrentUser, DbSession
 from infrastructure.persistence.models import WorkflowActionLog
 from workflow_actions.function_cron import next_occurrence
 from workflow_actions.function_models import FunctionRun, PythonFunction
+from workflow_actions.function_params import (
+    build_event,
+    delete_quick_configs,
+    get_all_quick_configs,
+    get_quick_config,
+    normalize_params,
+    resolve_function_meta,
+    save_quick_config,
+)
 from workflow_actions.permissions import has_actions_permission
 
 router = APIRouter()
@@ -25,6 +34,9 @@ class Definition(BaseModel):
 
     enabled: bool = True
     cron: str | None = Field(default=None, max_length=100)
+    quick: bool = False
+    description: str | None = Field(default=None, max_length=500)
+    params: list[dict] = Field(default_factory=list)
 
     @field_validator("cron")
     @classmethod
@@ -78,26 +90,97 @@ def log(db, user, action, name):
                              command_text=f"{action} {name}"))
 
 
+def event_summary(params: list[dict], event: dict) -> str:
+    parts = [f"{param['name']}={event[param['name']]}" for param in params if param["name"] in event]
+    text = " ".join(parts)
+    return f" [{text[:300]}]" if text else ""
+
+
 @router.get("")
 async def list_functions(db: DbSession, current_user: CurrentUser):
     rows = await db.execute(select(PythonFunction.id, PythonFunction.name, PythonFunction.enabled,
-                                   PythonFunction.cron, PythonFunction.updated_by,
-                                   PythonFunction.updated_at).order_by(PythonFunction.id.desc()))
-    return {"items": rows.mappings().all()}
+                                   PythonFunction.cron, PythonFunction.updated_by, PythonFunction.updated_at,
+                                   PythonFunction.source).order_by(PythonFunction.id.desc()))
+    configs = await get_all_quick_configs(db)
+    items = []
+    for row in rows.mappings():
+        meta = resolve_function_meta(row["source"], configs.get(row["id"]))
+        item = {key: value for key, value in row.items() if key != "source"}
+        item["quick"] = meta["quick"]
+        item["description"] = meta["description"]
+        item["params"] = meta["params"]
+        items.append(item)
+    return {"items": items}
+
+
+@router.get("/quick")
+async def list_quick_functions(db: DbSession, current_user: CurrentUser):
+    configs = await get_all_quick_configs(db)
+    quick_ids = [fid for fid, cfg in configs.items() if cfg.get("quick")]
+    if not quick_ids:
+        return {"items": []}
+    rows = (await db.execute(select(PythonFunction).where(PythonFunction.id.in_(quick_ids)))).scalars().all()
+    by_id = {row.id: row for row in rows}
+    items = []
+    for function_id in quick_ids:
+        row = by_id.get(function_id)
+        if row is None:
+            continue
+        meta = resolve_function_meta(row.source, configs.get(row.id))
+        items.append({
+            "id": row.id,
+            "name": row.name,
+            "enabled": row.enabled,
+            "cron": row.cron,
+            "updated_by": row.updated_by,
+            "updated_at": row.updated_at,
+            "description": meta["description"],
+            "params": meta["params"],
+        })
+    return {"items": items}
 
 
 @router.get("/{function_id}")
 async def get_function(function_id: int, db: DbSession, current_user: CurrentUser):
-    return await find_function(db, function_id)
+    item = await find_function(db, function_id)
+    meta = resolve_function_meta(item.source, await get_quick_config(db, item.id))
+    return {
+        "id": item.id,
+        "name": item.name,
+        "source": item.source,
+        "enabled": item.enabled,
+        "cron": item.cron,
+        "next_run_at": item.next_run_at,
+        "updated_by": item.updated_by,
+        "updated_at": item.updated_at,
+        **meta,
+    }
 
 
 @router.post("", status_code=201, dependencies=[Depends(operator)])
 async def create(request: Definition, db: DbSession, current_user: CurrentUser):
-    item = PythonFunction(**request.model_dump(), updated_by=current_user.username)
+    try:
+        clean_params = normalize_params(request.params)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    item = PythonFunction(
+        **request.model_dump(exclude={"quick", "description", "params"}),
+        updated_by=current_user.username,
+    )
     if item.enabled:
         item.next_run_at = next_occurrence(item.cron, datetime.now(UTC))
     db.add(item)
     log(db, current_user, "新建函数", item.name)
+    await db.flush()
+    if request.quick or request.description or clean_params:
+        await save_quick_config(
+            db,
+            item.id,
+            quick=request.quick,
+            description=request.description,
+            params=clean_params,
+            username=current_user.username,
+        )
     await db.commit()
     return {"id": item.id}
 
@@ -109,6 +192,27 @@ async def update(function_id: int, request: Definition, db: DbSession, current_u
     enabled = request.enabled if "enabled" in request.model_fields_set else item.enabled
     set_schedule(item, cron, enabled)
     item.name, item.source, item.updated_by = request.name, request.source, current_user.username
+    if request.model_fields_set & {"quick", "description", "params"}:
+        existing = await get_quick_config(db, item.id) or {}
+        quick = request.quick if "quick" in request.model_fields_set else bool(existing.get("quick", False))
+        description = (
+            request.description
+            if "description" in request.model_fields_set
+            else existing.get("description")
+        )
+        raw_params = request.params if "params" in request.model_fields_set else existing.get("params", [])
+        try:
+            clean_params = normalize_params(raw_params)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        await save_quick_config(
+            db,
+            item.id,
+            quick=quick,
+            description=description,
+            params=clean_params,
+            username=current_user.username,
+        )
     log(db, current_user, "编辑函数", item.name)
     await db.commit()
     return {"id": item.id}
@@ -132,6 +236,7 @@ async def remove(request: Selection, db: DbSession, current_user: CurrentUser):
     for _, name in rows:
         log(db, current_user, "删除函数", name)
     await db.execute(delete(PythonFunction).where(PythonFunction.id.in_(request.ids)))
+    await delete_quick_configs(db, set(request.ids), current_user.username)
     await db.commit()
     return {"deleted": len(rows)}
 
@@ -139,10 +244,16 @@ async def remove(request: Selection, db: DbSession, current_user: CurrentUser):
 @router.post("/{function_id}/runs", status_code=202, dependencies=[Depends(operator)])
 async def invoke(function_id: int, request: Invocation, db: DbSession, current_user: CurrentUser):
     item = await find_function(db, function_id, lock=True)
-    run = FunctionRun(username=current_user.username, source=item.source, event=request.event, status="queued")
+    meta = resolve_function_meta(item.source, await get_quick_config(db, item.id))
+    params = meta["params"]
+    try:
+        event = build_event(params, request.event)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    run = FunctionRun(username=current_user.username, source=item.source, event=event, status="queued")
     db.add(run)
     await db.flush()
-    log(db, current_user, "运行函数", f"{item.name} (#{run.id})")
+    log(db, current_user, "运行函数", f"{item.name}{event_summary(params, event)} (#{run.id})")
     await db.commit()
     return {"id": run.id}
 

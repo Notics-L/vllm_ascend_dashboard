@@ -3,6 +3,7 @@ import contextlib
 import inspect
 import json
 import sys
+import types
 
 try:
     import requests
@@ -68,6 +69,15 @@ invocation = json.loads(sys.stdin.readline())
 namespace = {"__name__": "user_function"}
 with contextlib.redirect_stdout(sys.stderr):
     exec(compile(invocation["source"], "function.py", "exec"), namespace)
+    if isinstance(invocation["event"], dict):
+        for key, val in invocation["event"].items():
+            if (
+                key in namespace
+                and not key.startswith("_")
+                and not callable(namespace[key])
+                and not isinstance(namespace[key], types.ModuleType)
+            ):
+                namespace[key] = val
     handler = namespace.get("handler")
     if not callable(handler):
         raise ValueError("需要定义 handler(event, context)")
