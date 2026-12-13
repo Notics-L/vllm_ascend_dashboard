@@ -152,6 +152,8 @@ export interface TargetPayload {
 export interface TargetRun {
   id: number
   github_run_id: number
+  run_attempt: number
+  is_rerun: boolean
   status: string | null
   event: string | null
   branch: string | null
@@ -162,6 +164,24 @@ export interface TargetRun {
   num_jobs: number
   job_summary?: Record<string, number>
   url: string | null
+}
+
+export interface RunAttempt {
+  attempt: number
+  status: string | null
+  conclusion: string | null
+  created_at: string | null
+  started_at: string | null
+  completed_at: string | null
+  url: string | null
+  is_current: boolean
+}
+
+export interface RunAttempts {
+  github_run_id: number
+  current_attempt: number
+  is_rerun: boolean
+  items: RunAttempt[]
 }
 
 export interface GithubStatus {
@@ -227,6 +247,16 @@ export const getTargetRuns = async (
   const { data } = await api.get<TargetRunsPage>(`/image-build-monitor/targets/${id}/runs`, {
     params: { page: params.page ?? 1, page_size: params.page_size ?? 20, branch: params.branch },
   })
+  return data
+}
+
+export const getRunAttempts = async (
+  id: number,
+  githubRunId: number,
+): Promise<RunAttempts> => {
+  const { data } = await api.get<RunAttempts>(
+    `/image-build-monitor/targets/${id}/runs/${githubRunId}/attempts`,
+  )
   return data
 }
 

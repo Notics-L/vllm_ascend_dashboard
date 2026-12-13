@@ -281,6 +281,7 @@ class ReleaseWorkflowCollector:
         started = run.get("run_started_at", created) or created
         updated = run.get("updated_at", "")
 
+        run_record.run_attempt = int(run.get("run_attempt") or 1)
         run_record.status = run.get("conclusion") or run.get("status") or ""
         run_record.event = run.get("event") or ""
         run_record.branch = run.get("head_branch") or run.get("head_tag") or ""
@@ -340,6 +341,7 @@ class ReleaseWorkflowCollector:
         run_record = ReleaseBuildRun(
             workflow_id=workflow_config.id,
             github_run_id=run["id"],
+            run_attempt=int(run.get("run_attempt") or 1),
             status=run.get("conclusion") or run.get("status") or "",
             event=run.get("event") or "",
             branch=run.get("head_branch") or run.get("head_tag") or "",

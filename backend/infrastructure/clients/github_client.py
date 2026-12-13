@@ -400,6 +400,48 @@ class GitHubClient:
         logger.info(f"Fetching workflow run {run_id}")
         return await self._request("GET", url)
 
+    async def get_workflow_run_attempts(self, run_id: int) -> list[dict[str, Any]]:
+        """List every attempt of a workflow run (GitHub re-runs keep the run id).
+
+        GitHub exposes attempts one by one via
+        ``/actions/runs/{run_id}/attempts/{attempt}``; the run detail carries the
+        total ``run_attempt`` count. Failures for individual attempts are
+        tolerated so a partial history is still returned.
+        """
+        run = await self.get_workflow_run(run_id)
+        try:
+            total = int(run.get("run_attempt") or 1)
+        except (TypeError, ValueError):
+            total = 1
+        total = max(total, 1)
+
+        attempts: list[dict[str, Any]] = []
+        for number in range(1, total + 1):
+            payload: dict[str, Any] | None = None
+            if number == total:
+                payload = run
+            else:
+                url = f"/repos/{self.owner}/{self.repo}/actions/runs/{run_id}/attempts/{number}"
+                try:
+                    payload = await self._request("GET", url)
+                except Exception:  # noqa: BLE001 - attempt history is best-effort
+                    logger.warning("Failed to fetch attempt %s for run %s", number, run_id)
+                    payload = None
+            if not payload:
+                continue
+            attempts.append(
+                {
+                    "attempt": number,
+                    "status": payload.get("status"),
+                    "conclusion": payload.get("conclusion"),
+                    "created_at": payload.get("created_at"),
+                    "run_started_at": payload.get("run_started_at"),
+                    "updated_at": payload.get("updated_at"),
+                    "html_url": payload.get("html_url"),
+                }
+            )
+        return attempts
+
     async def get_repository_workflow_runs(self, *, page: int = 1, per_page: int = 100) -> list[dict[str, Any]]:
         """List recent runs for this repository, for local metadata backfills."""
         result = await self._request(
