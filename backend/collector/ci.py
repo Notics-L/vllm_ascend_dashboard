@@ -531,9 +531,16 @@ class CICollector:
 
             raw_count = len(runs)
 
-            # actor 客户端过滤（GitHub API 不支持 actor 参数）
+            # actor 客户端过滤（GitHub API 不支持 actor 参数）。
+            # 人工 workflow_dispatch 不受 actor 限制：值班同学可能用不同账号
+            # 手动触发验证，这类运行必须保留。
             if actor and runs:
-                runs = [r for r in runs if (r.get("actor") or {}).get("login") == actor]
+                runs = [
+                    r
+                    for r in runs
+                    if (r.get("actor") or {}).get("login") == actor
+                    or r.get("event") == "workflow_dispatch"
+                ]
 
             logger.info(f"Fetched {len(runs)}/{raw_count} runs for {workflow_file} (page {page}, event={event or 'all'}, actor={actor or 'all'})")
 
@@ -548,6 +555,12 @@ class CICollector:
             # 处理每条记录
             for run in runs:
                 created_at = self._parse_datetime(run.get("created_at"))
+                # 时间窗口按“实际开始时间”判断，与 CIResult.started_at 及
+                # 看板/统计查询口径保持一致；重跑不会改变 created_at，
+                # 使用 run_started_at 才能正确纳入重跑后的运行。
+                policy_time = self._parse_datetime(
+                    run.get("run_started_at") or run.get("created_at")
+                )
                 run_id = run.get("id")
 
                 if created_at and created_at < since:
@@ -556,11 +569,12 @@ class CICollector:
                     return collected
 
                 if not matches_workflow_policy(
-                    created_at,
+                    policy_time,
                     str(run.get("name") or "").strip(),
                     stats_start_hour,
                     stats_end_hour,
                     materialize_name_regex,
+                    event=run.get("event"),
                 ):
                     logger.debug("Run %s excluded by configured workflow conditions", run_id)
                     continue

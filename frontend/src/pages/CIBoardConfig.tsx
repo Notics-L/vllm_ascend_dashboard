@@ -944,7 +944,7 @@ function CIBoardConfig() {
               </Form.Item>
             </Space>
             <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
-              统计及每日失败追踪物化仅纳入此时间段内启动的流水线；任一端留空则不按时段过滤
+              时间窗口仅用于过滤 push / pull_request 等非定时运行；Nightly schedule 运行始终纳入统计，不受此时间窗口限制。人工 workflow_dispatch 触发也不受时间窗口和采集名称正则限制。任一端留空则不按时段过滤。
             </div>
           </Form.Item>
 
