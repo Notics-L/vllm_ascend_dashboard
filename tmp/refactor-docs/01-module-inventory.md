@@ -39,7 +39,7 @@
 | 1-9 | 模型验证 | `Models.tsx` `ModelDetail.tsx` `ModelDailyReport.tsx` `ModelBoardConfig.tsx` | `api/v1/models.py` `model_sync/` `model_sync_configs.py` | 模型数据、LiteLLM、GitHub | P2/P3 | 重构迁移 |
 | 2-1 | 算力资源 | `ResourceDashboard.tsx` `NpuOccupancyTrend.tsx` `NpuQueueDemand.tsx` `ResourceDashboardConfig.tsx` | `resource_dashboard/` `npu_queue/` `resource_metrics.py` `npu_occupancy.py` `collector/*` | K8s Client、采集器 | P3 | 重构迁移 |
 | 2-2 | 告警规则 | `AlertRulesManagement.tsx` | `api/v1/alert_rules.py` `collector/alert_evaluator.py` | 指标数据、通知网关 | P3 | 迁移 |
-| 2-3 | 通知服务 | `SmtpConfig.tsx` `NotificationCenter` 相关 | `notifications/` `api/v1/notifications.py` | SMTP、告警、Daily | P1.5/P3 | 重构迁移 |
+| 2-3 | 通知服务 | `SmtpConfig.tsx` `NotificationCenter` 相关 | `notifications/` `api/v1/notifications.py` | SMTP | P1.5/P3 | 重构迁移 |
 | 2-4 | 用户统计 | `UserStats.tsx` | `api/v1/stats.py` | 认证、日志 | P3 | 迁移 |
 | 2-5 | GitHub 操作记录 | `GitHubOperations.tsx` | `api/v1/github_operations.py` `infrastructure/core/github_audit.py` | 审计中间件 | P3 | 迁移 |
 | 3-1 | Actions 命令触发 | `WorkflowActions.tsx` `WorkflowManagement.tsx` `workflow-actions/*` | `workflow_actions/` `api/v1/workflow_actions.py` `api/v1/workflows.py` `api/v1/action_functions.py` | GitHub Workflows、权限、审计 | P3.5 | 重构迁移 |
