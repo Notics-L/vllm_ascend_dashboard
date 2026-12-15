@@ -61,7 +61,7 @@ export default function DailyCaseRecommendation({ id, value, savedValue, disable
         </span>
       </Tooltip>
     </Space>
-    <Drawer title="当前推荐用例" placement="right" width={680} styles={{ wrapper: { maxWidth: '100vw' } }}
+    <Drawer title="当前推荐用例" placement="right" width={1280} styles={{ wrapper: { maxWidth: '96vw' } }}
       open={open} onClose={() => setOpen(false)} destroyOnHidden>
       {preview.isError && !preview.isFetching ? (
         <Alert type="error" showIcon message="推荐用例读取失败" action={
@@ -83,10 +83,12 @@ export default function DailyCaseRecommendation({ id, value, savedValue, disable
             rowKey={(item) => JSON.stringify([item.hardware, item.name])}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无推荐用例" /> }}
             columns={[
-              { title: '用例名称', dataIndex: 'name' },
+              { title: '用例名称', dataIndex: 'name', width: 240 },
               { title: '硬件类型', dataIndex: 'hardware', width: 96 },
-              { title: '关联 PR', dataIndex: 'prNumbers', render: (numbers?: number[]) => numbers?.map((number) => '#' + number).join('、') || '—' },
-              { title: '推荐原因', dataIndex: 'reason', render: (reason?: string) => reason || '—' },
+              { title: '关联 PR', dataIndex: 'prNumbers', width: 110, render: (numbers?: number[]) => numbers?.map((number) => '#' + number).join('、') || '—' },
+              { title: '推荐原因', dataIndex: 'reason', render: (reason?: string) => (
+                <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.65 }}>{reason || '—'}</div>
+              ) },
             ]}
           />
         </Space>

@@ -14,9 +14,15 @@ export interface AnalysisConfig {
 }
 
 export interface Evidence { kind: string; url: string; detail: string }
+export interface Comparison { repository: string; successful_sha: string | null; failed_sha: string }
 export interface Advice {
   classification?: { category: string; summary: string; evidence: Evidence[]; missing_information: string[] }
-  localization?: { summary: string; candidate_prs: { url: string; detail: string; evidence: Evidence[] }[]; missing_information: string[] } | null
+  localization?: {
+    summary: string
+    comparisons?: Comparison[]
+    candidate_prs: { url: string; detail: string; evidence: Evidence[] }[]
+    missing_information: string[]
+  } | null
   localization_error?: string | null
 }
 

@@ -257,6 +257,152 @@
   background: #f7f9fc;
 }
 
+.daily-localization-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.daily-analysis-prose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.daily-analysis-block {
+  margin: 0;
+  color: #10213a;
+  line-height: 1.68;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.daily-analysis-block-label {
+  margin-inline-end: 4px;
+  color: #0f2544;
+  font-weight: 600;
+}
+
+.daily-analysis-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #334155;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+}
+
+.daily-analysis-expand-btn.ant-btn-link {
+  align-self: flex-start;
+  height: auto;
+  padding: 0;
+  font-size: 12px;
+}
+
+.daily-pr-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.daily-pr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #d8e4f5;
+  border-radius: 8px;
+  background: #f8fbff;
+}
+
+.daily-pr-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.daily-pr-card-link {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.daily-pr-evidence-collapse {
+  background: #fff;
+}
+
+.daily-no-candidate-tag.ant-tag {
+  align-self: flex-start;
+  margin-inline-end: 0;
+}
+
+.daily-comparison-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid #e6ebf2;
+  border-radius: 6px;
+  background: #fafbfd;
+  font-size: 12px;
+}
+
+.daily-comparison-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.daily-comparison-repo {
+  color: #475569;
+  font-weight: 500;
+}
+
+.daily-comparison-sha {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #1677ff;
+}
+
+.daily-comparison-sha code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef2f7;
+  color: #1e293b;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.daily-comparison-tag.ant-tag {
+  margin-inline-end: 0;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.daily-evidence-kind-tag.ant-tag {
+  margin-inline-end: 6px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.daily-evidence-link {
+  margin-inline-start: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.daily-analysis-error {
+  margin: 0;
+  color: #cf1322;
+}
+
 .daily-processing-manual-action .ant-form {
   max-width: 360px;
 }

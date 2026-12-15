@@ -129,7 +129,7 @@ function ProcessingFlow({ flow, failureId, initialStageId = null, allowManual = 
         </Button>)}
       </Space>
     </details>}
-    <Drawer rootClassName="daily-processing-stage-drawer" title={selectedStage?.name} placement="right" width={760}
+    <Drawer rootClassName="daily-processing-stage-drawer" title={selectedStage?.name} placement="right" width={1080}
       styles={{ wrapper: { maxWidth: '100vw' } }} open={Boolean(selectedStage)} onClose={() => setSelectedId(null)} destroyOnHidden>
       <Spin spinning={loading}>
       {selectedStage && <Fragment key={`${failureId ?? ''}:${selectedStage.id}`}>
