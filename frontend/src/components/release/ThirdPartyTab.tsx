@@ -118,6 +118,7 @@ function ChangeTypeTag({ type }: { type: ThirdPartyDiffItem['change_type'] }) {
   const map: Record<string, { color: string; label: string; icon: React.ReactNode }> = {
     unchanged: { color: 'default', label: '不变', icon: null },
     changed: { color: 'error', label: '变更', icon: <SwapOutlined /> },
+    variant_changed: { color: 'volcano', label: '变体变更', icon: <SwapOutlined /> },
     added: { color: 'success', label: '新增', icon: <PlusOutlined /> },
     removed: { color: 'warning', label: '移除', icon: <DeleteOutlined /> },
   }
@@ -1121,13 +1122,38 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       ),
     },
     {
+      title: '阶段 / 变体',
+      dataIndex: 'phase',
+      width: 150,
+      render: (_: string, r: ThirdPartySnapshot['components'][0]) => {
+        const labels: Record<string, string> = { declared: '声明态', resolved: '解析态', observed: '观测态' }
+        const colors: Record<string, string> = { declared: 'cyan', resolved: 'purple', observed: 'geekblue' }
+        const phases = r.phases || (r.phase ? [r.phase] : [])
+        return (
+          <Space size={4} wrap>
+            {phases.map(p => (
+              <Tag key={p} color={colors[p] || 'default'} style={subtleStyle}>
+                {labels[p] || p}
+              </Tag>
+            ))}
+            {r.variant && r.variant !== 'unknown' && (
+              <Tag color="orange" style={subtleStyle}>{r.variant}</Tag>
+            )}
+          </Space>
+        )
+      },
+    },
+    {
       title: '版本',
       dataIndex: 'component_version',
       width: 220,
       ellipsis: true,
       render: (v: string, r: ThirdPartySnapshot['components'][0]) => {
         const changed = diff?.diffs.find(d => d.component_name === r.component_name)
-        const isChanged = changed && changed.change_type === 'changed'
+        const isChanged = changed && (changed.change_type === 'changed' || changed.change_type === 'variant_changed')
+        const phaseConflict = Object.values(r.phase_details || {}).some(
+          d => d.conflict_status && d.conflict_status !== 'ok'
+        )
         return (
           <Space size={4} wrap={false} style={{ fontSize: 13 }}>
             <Text copyable={{ text: v }} style={monoStyle}>
@@ -1145,9 +1171,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 </Text>
               </Tooltip>
             )}
-            {r.version_conflict && (
-              <Tooltip title={`同一构建检测到多个版本：${(r.detected_versions || []).join(' / ')}`}>
-                <Tag color="orange" style={{ ...subtleStyle, marginInlineEnd: 0 }}>多版本</Tag>
+            {(r.version_conflict || phaseConflict) && (
+              <Tooltip title={`同一构建检测到多个版本/变体：${(r.detected_versions || []).join(' / ')}`}>
+                <Tag color="orange" style={{ ...subtleStyle, marginInlineEnd: 0 }}>冲突</Tag>
               </Tooltip>
             )}
             {changed && changed.previous_version && (
@@ -1174,12 +1200,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           requirements: 'green',
           pyproject: 'purple',
           dockerfile: 'volcano',
+          constraint: 'gold',
+          lockfile: 'magenta',
         }
         const typeLabel: Record<string, string> = {
           build_log: '日志',
           requirements: 'req',
           pyproject: 'pyproject',
           dockerfile: 'docker',
+          constraint: 'constraint',
+          lockfile: 'lock',
         }
         const names = (file || r.source_line || '—')
           .split(',')
@@ -1421,6 +1451,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     const changeLabels: Record<string, string> = {
       unchanged: '不变',
       changed: '变更',
+      variant_changed: '变体变更',
       added: '新增',
       removed: '移除',
     }
@@ -1582,6 +1613,34 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             { key: '6', label: '组件数', children: <Tag>{snapshot.total_components}</Tag> },
           ]}
         />
+      )}
+
+      {/* 快照阶段摘要 */}
+      {snapshot?.phases && snapshot.phases.length > 0 && (
+        <Card size="small" style={{ marginBottom: 16, background: '#fafafa' }}>
+          <Space size={8} wrap>
+            <Text strong>快照阶段</Text>
+            {snapshot.phases.map((phase) => {
+              const summary = snapshot.phase_summary?.[phase.phase]
+              const completeness = Math.round((summary?.completeness ?? phase.completeness) * 100)
+              return (
+                <Tooltip
+                  key={phase.phase}
+                  title={`revision ${phase.revision} · 更新于 ${phase.generated_at ? formatTimezone(phase.generated_at) : '—'}`}
+                >
+                  <Tag
+                    color={phase.phase === 'declared' ? 'cyan' : phase.phase === 'resolved' ? 'purple' : 'geekblue'}
+                    style={{ padding: '2px 8px' }}
+                  >
+                    {phase.label} · {summary?.total ?? 0} 组件
+                    {summary?.conflicts ? ` · ${summary.conflicts} 冲突` : ''}
+                    {' · '}完整度 {completeness}%
+                  </Tag>
+                </Tooltip>
+              )
+            })}
+          </Space>
+        </Card>
       )}
 
       {/* KPI 统计 */}

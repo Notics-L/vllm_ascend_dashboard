@@ -236,11 +236,44 @@ export interface ThirdPartyRunItem {
   component_count: number
 }
 
+export interface ThirdPartySnapshotSource {
+  source_type: string
+  source_file: string | null
+  source_line: string | null
+  source_ref?: string | null
+  commit_sha?: string | null
+  confidence?: number | null
+  collected_at?: string | null
+}
+
+export interface ThirdPartyPhaseDetail {
+  raw_version: string
+  public_version: string | null
+  local_version: string | null
+  variant: string
+  conflict_status: string
+}
+
+export interface ThirdPartyPhaseSummary {
+  phase: string
+  label: string
+  revision: number
+  completeness: number
+  generated_at: string | null
+}
+
 export interface ThirdPartySnapshotComponent {
   component_name: string
   component_version: string
+  raw_version?: string
   artifact?: string | null
   normalized_version?: string
+  public_version?: string | null
+  local_version?: string | null
+  variant?: string | null
+  phase?: string
+  phases?: string[]
+  phase_details?: Record<string, ThirdPartyPhaseDetail>
   version_conflict?: boolean
   detected_versions?: string[]
   component_category: string | null
@@ -251,6 +284,11 @@ export interface ThirdPartySnapshotComponent {
   repository_url: string | null
   baseline_status: 'compliant' | 'violation' | 'no_baseline'
   approved_versions: string[]
+  primary_reason?: string | null
+  confidence?: number | null
+  parse_ok?: boolean
+  parse_note?: string | null
+  sources?: ThirdPartySnapshotSource[]
 }
 
 export interface ThirdPartySnapshot {
@@ -261,6 +299,10 @@ export interface ThirdPartySnapshot {
   branch: string | null
   commit_sha: string | null
   created_at: string | null
+  data_source?: 'snapshot' | 'legacy'
+  phases?: ThirdPartyPhaseSummary[]
+  phase_summary?: Record<string, { total: number; conflicts: number; completeness: number; revision: number; generated_at: string | null }>
+  conflicts?: Array<{ component: string; status: string; phases: string[]; versions: string[]; variants: string[] }>
   components: ThirdPartySnapshotComponent[]
   components_by_category: Record<string, ThirdPartySnapshotComponent[]>
   source_files?: string[]
@@ -276,7 +318,9 @@ export interface ThirdPartyDiffItem {
   current_version: string | null
   raw_previous_version?: string | null
   raw_current_version?: string | null
-  change_type: 'unchanged' | 'added' | 'removed' | 'changed'
+  previous_variant?: string | null
+  current_variant?: string | null
+  change_type: 'unchanged' | 'added' | 'removed' | 'changed' | 'variant_changed'
 }
 
 export interface ThirdPartyRunDiff {
@@ -335,7 +379,9 @@ export interface ThirdPartyDependencyDiffItem {
   current_version: string | null
   previous_constraint: string | null
   current_constraint: string | null
-  change_type: 'unchanged' | 'added' | 'removed' | 'changed'
+  previous_variant?: string | null
+  current_variant?: string | null
+  change_type: 'unchanged' | 'added' | 'removed' | 'changed' | 'variant_changed'
 }
 
 export interface ThirdPartyDependencyTreeDiff {
