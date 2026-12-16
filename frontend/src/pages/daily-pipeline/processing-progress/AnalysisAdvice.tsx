@@ -187,10 +187,14 @@ function MissingInformation({ items }: { items: string[] }) {
   </div>
 }
 
-function ClassificationFinding({ classification: c }: { classification: NonNullable<Advice['classification']> }) {
-  const cat = categories[c.category] || { label: c.category, color: 'blue' }
+export function ClassificationTag({ category }: { category: string }) {
+  const cat = categories[category] || { label: category, color: 'blue' }
+  return <Tag color={cat.color}>{cat.label}</Tag>
+}
+
+export function ClassificationFinding({ classification: c }: { classification: NonNullable<Advice['classification']> }) {
   return <div className="daily-classification-finding">
-    <Tag color={cat.color}>{cat.label}</Tag>
+    <ClassificationTag category={c.category} />
     <ReadableProse text={c.summary} previewBlocks={4} previewChars={400} />
     {c.evidence.length > 0 && (
       <Collapse
@@ -231,7 +235,7 @@ function CandidatePrCard({ pr }: { pr: { url: string; detail: string; evidence: 
   </div>
 }
 
-function LocalizationFinding({ data, showTitle = true }: { data: Advice; showTitle?: boolean }) {
+export function LocalizationFinding({ data, showTitle = true }: { data: Advice; showTitle?: boolean }) {
   const loc = data.localization
   return <div className="daily-localization-finding">
     {loc && <>

@@ -93,6 +93,7 @@ const primaryNavigation: NavigationItem[] = [
           { key: '/daily-pipeline/cases', label: 'daily用例' },
           { key: '/daily-pipeline/collection', label: '流水线采集' },
           { key: '/daily-pipeline/issue-tracking', label: '问题跟踪' },
+          { key: '/daily-pipeline/agent-evaluation', label: 'Agent 评价' },
         ],
       },
       { key: '/release-management', icon: <CloudUploadOutlined />, label: '发布件管理' },
@@ -157,6 +158,7 @@ const routeMeta = [
   { prefix: '/daily-pipeline/configuration', title: 'Daily流水线 · 配置', section: '研发交付' },
   { prefix: '/daily-pipeline/collection', title: 'Daily流水线 · 流水线采集', section: '研发交付' },
   { prefix: '/daily-pipeline/issue-tracking', title: 'Daily流水线 · 问题跟踪', section: '研发交付' },
+  { prefix: '/daily-pipeline/agent-evaluation', title: 'Daily流水线 · Agent 评价', section: '研发交付' },
   { prefix: '/daily-pipeline/processing-progress', title: 'Daily流水线 · 处理进展', section: '研发交付' },
   { prefix: '/daily-pipeline', title: 'Daily流水线', section: '研发交付' },
   { prefix: '/release-management', title: '发布件管理', section: '研发交付' },
@@ -187,6 +189,7 @@ const dailyMenuQueries: Record<string, readonly string[]> = {
   '/daily-pipeline/cases': ['cases'],
   '/daily-pipeline/collection': ['collection-runs'],
   '/daily-pipeline/issue-tracking': ['failed-cases', 'issues'],
+  '/daily-pipeline/agent-evaluation': ['agent-evaluation'],
 }
 
 function Layout() {
@@ -384,6 +387,7 @@ function Layout() {
             '/daily-pipeline/configuration',
             '/daily-pipeline/collection',
             '/daily-pipeline/issue-tracking',
+            '/daily-pipeline/agent-evaluation',
             '/daily-pipeline/processing-progress',
             '/admin/github-operations',
           ]

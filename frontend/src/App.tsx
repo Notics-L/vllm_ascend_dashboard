@@ -19,6 +19,7 @@ import DailyPipelineOverview from './pages/daily-pipeline/overview'
 import DailyPipelineConfiguration from './pages/daily-pipeline/configuration'
 import DailyPipelineCollection from './pages/daily-pipeline/collection'
 import DailyPipelineIssueTracking from './pages/daily-pipeline/issue-tracking'
+import DailyAgentEvaluation from './pages/daily-pipeline/agent-evaluation'
 import IssueProgressPage from './pages/daily-pipeline/issue-tracking/IssueProgressPage'
 import DailyPipelineProcessingProgress from './pages/daily-pipeline/processing-progress'
 import CollectionDetailPage from './pages/daily-pipeline/collection/CollectionDetailPage'
@@ -254,6 +255,7 @@ function App() {
                 <Route path="trigger" element={<Navigate to="/daily-pipeline/configuration" replace />} />
                 <Route path="collection" element={<DailyPipelineCollection />} />
                 <Route path="issue-tracking" element={<DailyPipelineIssueTracking />} />
+                <Route path="agent-evaluation" element={<DailyAgentEvaluation />} />
                 <Route path="issue-tracking/issues/:issueNumber/progress" element={<IssueProgressPage />} />
                 <Route path="issue-tracking/cases/:failureId/progress" element={<DailyPipelineProcessingProgress />} />
                 <Route path="processing-progress" element={<DailyPipelineProcessingProgress />} />

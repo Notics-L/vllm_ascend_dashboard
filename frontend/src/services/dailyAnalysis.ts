@@ -55,3 +55,49 @@ export async function getAdvice(id: string) {
 export async function requestAdvice(id: string, question?: string, stage?: 'classify' | 'locate') {
   await api.post(path(id), { question, stage })
 }
+
+export type Verdict = 'bingo' | 'garbage' | null
+export interface Evaluation {
+  classification: Verdict
+  localization: Verdict
+  reason: string
+  reviewer: string
+  updatedAt: string
+}
+export interface EvaluatedCase {
+  id: string
+  runId: string
+  failureId: string
+  triggeredAt: string
+  name: string
+  hardware: string | null
+  vllmVersion: string | null
+  repository: string
+  jobUrl: string | null
+}
+export interface AnalysisRow extends EvaluatedCase {
+  model: string | null
+  createdAt: string
+  analysis: Advice
+  review: Evaluation | null
+}
+export interface InterceptionRow extends EvaluatedCase {
+  confirmedPr: number
+  prNumbers: number[]
+  reason: string
+  operator: string
+}
+type Score = { rated: number; bingo: number }
+type AnalysisPage = { total: number; items: AnalysisRow[]; classification: Score; localization: Score }
+type EvaluationFilters = { page: number; size: number; start?: string; end?: string; name?: string }
+const evaluationPath = prefix + '/agent-evaluation'
+
+export async function getAnalysisPage(params: EvaluationFilters, signal: AbortSignal) {
+  return (await api.get<AnalysisPage>(evaluationPath + '/analyses', { params, signal })).data
+}
+export async function getInterceptions(params: EvaluationFilters, signal: AbortSignal) {
+  return (await api.get<{ total: number; items: InterceptionRow[] }>(evaluationPath + '/interceptions', { params, signal })).data
+}
+export async function saveEvaluation(id: string, values: Pick<Evaluation, 'classification' | 'localization' | 'reason'>, previousUpdate?: string) {
+  return (await api.put<Evaluation | null>(evaluationPath + '/analyses/' + id, { ...values, previousUpdate })).data
+}

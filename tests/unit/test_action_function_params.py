@@ -1,11 +1,16 @@
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-from workflow_actions.function_params import build_event, normalize_params, parse_function_meta, resolve_function_meta
+from workflow_actions.function_params import (
+    build_event,
+    normalize_params,
+    parse_function_meta,
+    resolve_function_meta,
+)
 
 SOURCE = '''"""重跑指定 workflow run 中失败的 job。"""
 

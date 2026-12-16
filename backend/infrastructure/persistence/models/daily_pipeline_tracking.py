@@ -81,6 +81,21 @@ class DailyAnalysisTurn(Base):
     claim = Column(String(32))
 
 
+class DailyAnalysisEvaluation(Base):
+    """One team assessment per immutable analysis result, independent of workflow state."""
+
+    __tablename__ = "daily_pipeline_analysis_evaluations"
+    turn_id = Column(
+        BigInteger, ForeignKey("daily_pipeline_analysis_turns.id", ondelete="CASCADE"),
+        primary_key=True, autoincrement=False,
+    )
+    classification = Column(String(8))
+    localization = Column(String(8))
+    reason = Column(Text)
+    reviewer = Column(String(255), nullable=False)
+    updated_at = Column(DATETIME(fsp=6), nullable=False)
+
+
 class DailyPipelineProcessNode(Base):
     __tablename__ = "daily_pipeline_process_nodes"
     __table_args__ = (UniqueConstraint("failure_id", "stage_code"), Index("ix_daily_processing_due", "status", "next_run_at"))
