@@ -97,7 +97,14 @@ class DailyCaseService:
             await self.refresh_catalog(only_if_empty=True)
             rows = await self.repository.list_cases(is_daily=is_daily, include_recommended=True)
         failures = await self.repository.active_failure_ids()
-        return [{**case_view(row), "processingFailureId": failures.get((row.name, row.hardware.lower()))} for row in rows]
+        return [
+            {
+                **case_view(row),
+                "isAgentRecommended": is_daily and not row.is_daily,
+                "processingFailureId": failures.get((row.name, row.hardware.lower())),
+            }
+            for row in rows
+        ]
 
     async def refresh_catalog(self, *, only_if_empty: bool = False):
         started_at = time.perf_counter()
@@ -186,7 +193,7 @@ class DailyCaseService:
         added = removed = 0
         for row in rows:
             selected = case_key(row) in keys
-            if agent_recommendation_enabled is False:
+            if selected or agent_recommendation_enabled is False:
                 row.is_agent_recommended = False
             if selected != row.is_daily:
                 row.is_daily = selected

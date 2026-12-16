@@ -2,10 +2,11 @@ import json
 from collections import Counter
 from contextlib import asynccontextmanager
 
-from sqlalchemy import delete, select, text, tuple_, update
+from sqlalchemy import delete, false, select, text, tuple_, update
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from infrastructure.persistence.daily_pipeline_case_recommendation import current_recommendation
 from infrastructure.persistence.daily_pipeline_settings import read_settings, set_setting
 from infrastructure.persistence.models import DailyPipelineConfig as Config
 from infrastructure.persistence.models import DailyPipelineTestCase as Case
@@ -44,9 +45,39 @@ class DailyCaseRepository:
     async def set_recommendation_schedule(self, value: str) -> None:
         await set_setting(self.db, CASE_RECOMMENDATION_SCHEDULE_KEY, value)
 
-    async def recommended_cases(self):
+    async def clear_recommendations(self, branch: str) -> None:
+        await self.db.execute(
+            update(Case).where(Case.source_branch == branch, Case.is_agent_recommended.is_(True))
+            .values(is_agent_recommended=False)
+        )
+
+    @staticmethod
+    def _recommended_filter(batch):
+        if not batch or batch.status != "completed" or not batch.candidates:
+            return false()
+        identities = [item["caseId"].split(":", 1) for item in batch.candidates]
+        return (
+            Case.is_agent_recommended & ~Case.is_daily & (Case.source_branch == batch.branch)
+            & tuple_(Case.hardware, Case.name).in_(identities)
+        )
+
+    async def visible_recommendation(self):
+        settings = await read_settings(
+            self.db, "repository", "source_branch", "nightly_config_path", CASE_RECOMMENDATION_KEY,
+        )
+        dispatch, batch = await current_recommendation(self.db, settings)
+        enabled = bool(settings.get("repository") and settings.get("source_branch") and (
+            dispatch or settings.get(CASE_RECOMMENDATION_KEY) == "true" or (batch and batch.requested_manually)
+        ))
+        return enabled, dispatch, batch if enabled else None
+
+    async def _daily_membership(self):
+        _, _, batch = await self.visible_recommendation()
+        return Case.is_daily | self._recommended_filter(batch)
+
+    async def recommended_cases(self, batch):
         rows = await self.db.execute(
-            select(Case.name, Case.hardware).where(Case.is_agent_recommended.is_(True)).order_by(Case.hardware, Case.name)
+            select(Case.name, Case.hardware).where(self._recommended_filter(batch)).order_by(Case.hardware, Case.name)
         )
         return [{"name": name, "hardware": hardware.upper()} for name, hardware in rows]
 
@@ -72,7 +103,7 @@ class DailyCaseRepository:
     ):
         query = select(Case).order_by(Case.name, Case.hardware)
         if is_daily is not None:
-            membership = (Case.is_daily | Case.is_agent_recommended) if include_recommended else Case.is_daily
+            membership = await self._daily_membership() if include_recommended else Case.is_daily
             query = query.where(membership.is_(is_daily))
         if for_update:
             query = query.with_for_update()
@@ -85,7 +116,7 @@ class DailyCaseRepository:
             identities.append((name, hardware))
         query = (
             select(Case)
-            .where(Case.is_daily | Case.is_agent_recommended, tuple_(Case.name, Case.hardware).in_(identities))
+            .where(await self._daily_membership(), tuple_(Case.name, Case.hardware).in_(identities))
             .order_by(Case.name, Case.hardware)
             .with_for_update()
         )

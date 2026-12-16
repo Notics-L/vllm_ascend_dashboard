@@ -19,9 +19,16 @@ from infrastructure.clients.daily_pipeline_collection import (
     CollectionSourceError,
     DailyCollectionClient,
 )
-from infrastructure.clients.daily_pipeline_config import DAILY_WORKFLOW
 from infrastructure.core.github_credentials import daily_github_credential
 from infrastructure.db.base import SessionLocal
+from infrastructure.persistence.daily_pipeline_case_recommendation import (
+    DISPATCHING,
+    WAITING,
+    active_dispatch,
+    current_recommendation,
+    latest_batch,
+    window_start_for,
+)
 from infrastructure.persistence.daily_pipeline_cases import (
     CASE_RECOMMENDATION_KEY,
     CASE_RECOMMENDATION_SCHEDULE_KEY,
@@ -31,13 +38,9 @@ from infrastructure.persistence.daily_pipeline_schedules import enabled_schedule
 from infrastructure.persistence.daily_pipeline_settings import read_settings
 from infrastructure.persistence.daily_pipeline_tracking import active_daily_failure_times
 from infrastructure.persistence.models import DailyCaseRecommendationBatch as Batch
-from infrastructure.persistence.models import DailyPipelineTriggerHistory as History
 from infrastructure.persistence.models import DailyScheduledDispatch as Dispatch
 
 logger = logging.getLogger(__name__)
-WAITING = "waiting"
-DISPATCHING = "dispatching"
-IN_FLIGHT = (WAITING, DISPATCHING)
 ACTIVE_BATCH = ("queued", "running", "failed")
 STALE_DISPATCH = timedelta(minutes=5)
 PRE_DAILY_SCAN_RETRY_SECONDS = 60
@@ -57,38 +60,6 @@ async def scope_settings(db: AsyncSession) -> dict:
         db, "repository", "source_branch", "nightly_config_path", "github_token",
         CASE_RECOMMENDATION_KEY, CASE_RECOMMENDATION_SCHEDULE_KEY,
     )
-
-
-async def active_dispatch(db: AsyncSession, repository: str, branch: str):
-    return await db.scalar(select(Dispatch).where(
-        Dispatch.repository == repository, Dispatch.branch == branch,
-        Dispatch.status.in_(IN_FLIGHT),
-    ).order_by(Dispatch.scheduled_at).limit(1))
-
-
-async def latest_batch(db: AsyncSession, repository: str, branch: str, window_start: datetime | None = None):
-    query = select(Batch).where(
-        Batch.repository == repository, Batch.branch == branch, Batch.status != "superseded",
-    )
-    if window_start is not None:
-        query = query.where(Batch.window_start == window_start)
-    return await db.scalar(query.order_by(Batch.id.desc()).limit(1))
-
-
-async def window_start_for(db: AsyncSession, repository: str, branch: str, now: datetime) -> datetime:
-    covered = await db.scalar(select(Batch.scanned_at).join(Dispatch, Dispatch.batch_id == Batch.id).where(
-        Dispatch.repository == repository, Dispatch.branch == branch, Dispatch.status == "completed",
-    ).order_by(Dispatch.scheduled_at.desc()).limit(1))
-    if covered is not None:
-        return covered
-    previous = await db.scalar(select(History.triggered_at).where(
-        History.repository == repository, History.source_branch == branch, History.workflow == DAILY_WORKFLOW,
-        History.run_id.is_not(None),
-    ).order_by(History.triggered_at.desc()).limit(1))
-    if previous is not None:
-        return previous
-    latest = await latest_batch(db, repository, branch)
-    return latest.window_start if latest else now
 
 
 def next_check(policy, cron, latest, now: datetime) -> tuple[bool, datetime | None]:
@@ -211,8 +182,8 @@ async def scan_recommendations(retry: ScanRetry | None = None, *, manual: bool =
             requested_manually=manual,
         )
         db.add(batch)
-        if not pulls:
-            await publish_recommendations(db, branch, [])
+        # A replacement batch invalidates the previous selection even while analysis runs.
+        await DailyCaseRepository(db).clear_recommendations(branch)
         logger.info("Daily recommendation scan PRs=%d scope=%s@%s manual=%s", len(pulls), repository, branch, manual)
         if manual:
             return {"status": batch.status}
@@ -239,7 +210,8 @@ async def queue_scheduled_dispatch(cron: str, scheduled_at: datetime) -> bool:
         repository, branch = config.get("repository"), config.get("source_branch")
         if config.get(CASE_RECOMMENDATION_KEY) != "true" or not (repository and branch):
             return False
-        if await active_dispatch(db, repository, branch):
+        dispatch, batch = await current_recommendation(db, config, scheduled_at)
+        if dispatch:
             logger.info("Daily already has a pending scheduled dispatch scope=%s@%s", repository, branch)
             return True
         existing = await db.scalar(select(Dispatch.id).where(
@@ -247,8 +219,6 @@ async def queue_scheduled_dispatch(cron: str, scheduled_at: datetime) -> bool:
         ))
         if existing:
             return True
-        start = await window_start_for(db, repository, branch, scheduled_at)
-        batch = await latest_batch(db, repository, branch, start)
         db.add(Dispatch(
             repository=repository, branch=branch, cron=cron, scheduled_at=scheduled_at, status=WAITING,
             batch_id=batch.id if batch else None,
@@ -290,24 +260,12 @@ async def claim_scheduled_dispatch():
 
 
 async def recommendation_preview(db: AsyncSession) -> dict:
-    settings = await scope_settings(db)
-    repository, branch = settings.get("repository"), settings.get("source_branch")
-    cases = await DailyCaseRepository(db).recommended_cases()
-    if not (repository and branch):
-        return {"status": "disabled", "cases": cases, "analysisLocked": False}
-    dispatch = await active_dispatch(db, repository, branch)
-    if dispatch and dispatch.batch_id is not None:
-        current = await db.get(Batch, dispatch.batch_id)
-    else:
-        start = await window_start_for(db, repository, branch, utcnow())
-        current = await latest_batch(db, repository, branch, start)
-    if settings.get(CASE_RECOMMENDATION_KEY) != "true" and dispatch is None and not (
-        current and current.requested_manually
-    ):
-        return {"status": "disabled", "cases": cases, "analysisLocked": False}
-    completed = await db.scalar(select(Batch).where(
-        Batch.repository == repository, Batch.branch == branch, Batch.status == "completed",
-    ).order_by(Batch.id.desc()).limit(1))
+    repo = DailyCaseRepository(db)
+    enabled, dispatch, current = await repo.visible_recommendation()
+    if not enabled:
+        return {"status": "disabled", "cases": [], "analysisLocked": False}
+    completed = current if current and current.status == "completed" else None
+    cases = await repo.recommended_cases(completed) if completed else []
     reasons = {item["caseId"]: item for item in (completed.candidates or [])} if completed else {}
     for case in cases:
         candidate = reasons.get(f'{case["hardware"].lower()}:{case["name"]}')

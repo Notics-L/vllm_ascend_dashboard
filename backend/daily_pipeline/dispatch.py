@@ -144,6 +144,9 @@ async def trigger_daily_pipeline(
             dispatch.history_id = row.id
             dispatch.status = "completed" if run_id is not None else "failed"
             dispatch.error = error
+            if run_id is not None:
+                # Consume only the live flags. History and batch candidates remain immutable.
+                await case_repository.clear_recommendations(branch)
         await db.commit()
     except Exception:
         await db.rollback()

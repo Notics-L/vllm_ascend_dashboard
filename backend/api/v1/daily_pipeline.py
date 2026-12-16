@@ -258,7 +258,7 @@ async def get_case_limits(user: CurrentUser, service: CaseService):
 
 @router.get("/cases/recommendations", response_model=list[RecommendedCase])
 async def get_case_recommendations(user: CurrentUser, db: DbSession):
-    return await DailyCaseRepository(db).recommended_cases()
+    return (await recommendation_preview(db))["cases"]
 
 
 @router.get("/cases/recommendation-preview")

@@ -108,7 +108,7 @@ export interface DailyTriggerHistoryDetail extends DailyTriggerHistoryItem {
   runId: number | null
   workflow: string
   cron: string | null
-  dailyCases: Pick<DailyCase, 'id' | 'name' | 'hardware' | 'testType'>[]
+  dailyCases: (Pick<DailyCase, 'id' | 'name' | 'hardware' | 'testType'> & { selectionSource?: 'agent' })[]
   logs: { time: string; level: 'INFO' | 'ERROR'; message: string }[]
 }
 

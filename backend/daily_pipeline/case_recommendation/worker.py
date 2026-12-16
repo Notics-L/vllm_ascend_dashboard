@@ -10,15 +10,16 @@ from datetime import timedelta
 from uuid import uuid4
 
 from daily_pipeline.case_recommendation.service import (
-    active_dispatch,
-    latest_batch,
     publish_recommendations,
     scope_settings,
     utcnow,
-    window_start_for,
 )
 from daily_pipeline.harness_runtime import AnalysisError
 from infrastructure.db.base import SessionLocal
+from infrastructure.persistence.daily_pipeline_case_recommendation import (
+    active_dispatch,
+    current_recommendation,
+)
 from infrastructure.persistence.daily_pipeline_cases import (
     CASE_RECOMMENDATION_KEY,
     DailyCaseRepository,
@@ -38,15 +39,7 @@ async def claim_batch():
     async with SessionLocal.begin() as db:
         await DailyCaseRepository(db).lock_recommendation_state()
         settings = await scope_settings(db)
-        repository, branch = settings.get("repository"), settings.get("source_branch")
-        if not (repository and branch):
-            return None
-        dispatch = await active_dispatch(db, repository, branch)
-        if dispatch and dispatch.batch_id is not None:
-            batch = await db.get(Batch, dispatch.batch_id)
-        else:
-            start = await window_start_for(db, repository, branch, now)
-            batch = await latest_batch(db, repository, branch, start)
+        dispatch, batch = await current_recommendation(db, settings, now)
         automatic = settings.get(CASE_RECOMMENDATION_KEY) == "true" or (
             dispatch is not None and dispatch.batch_id is not None
         )
