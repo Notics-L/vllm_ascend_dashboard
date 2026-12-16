@@ -118,12 +118,27 @@ async def _select_runs() -> list[dict[str, Any]]:
     return selected
 
 
+async def _already_applied() -> bool:
+    try:
+        async with SessionLocal() as db:
+            row = (await db.execute(
+                text(
+                    "SELECT 1 FROM migration_history WHERE version = :version LIMIT 1"
+                ),
+                {"version": MIGRATION_VERSION},
+            )).first()
+            return row is not None
+    except Exception:
+        return False
+
+
 async def _backfill() -> dict[str, int]:
     counts = {"runs": 0, "snapshots": 0, "items": 0, "sources": 0}
     runs = await _select_runs()
     if not runs:
         return counts
 
+    seen_snapshots: set[tuple[int, str, str]] = set()
     async with SessionLocal() as db:
         for run in runs:
             versions = (
@@ -147,6 +162,11 @@ async def _backfill() -> dict[str, int]:
                 grouped[phase][key].append(version)
 
             for phase, entries in grouped.items():
+                snapshot_key = (run["workflow_id"], run["commit_sha"], phase)
+                if snapshot_key in seen_snapshots:
+                    continue
+                seen_snapshots.add(snapshot_key)
+
                 component_versions: dict[str, set[str]] = defaultdict(set)
                 component_variants: dict[str, set[str]] = defaultdict(set)
                 for name, public_version, variant in entries:
@@ -280,6 +300,9 @@ async def _backfill() -> dict[str, int]:
 
 async def run() -> dict[str, int]:
     await _create_tables()
+    if await _already_applied():
+        logger.info("Release snapshot phase model migration already applied; skipping backfill")
+        return {"skipped": 1}
     counts = await _backfill()
     async with SessionLocal() as db:
         try:
