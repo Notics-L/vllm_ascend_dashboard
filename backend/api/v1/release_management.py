@@ -972,6 +972,47 @@ async def get_third_party_run_snapshot(
     return snapshot
 
 
+@router.get("/release-management/third-party/snapshots/by-commit/{commit_sha}")
+async def list_third_party_snapshots_by_commit(
+    db: DbSession,
+    current_user: CurrentUser,
+    commit_sha: str,
+    workflow_id: int | None = Query(None),
+):
+    """按 commit 查询各阶段快照摘要（为后续预检预留）"""
+    tp = ThirdPartyService(db)
+    return await tp.list_snapshots_by_commit(commit_sha, workflow_id)
+
+
+@router.get("/release-management/third-party/snapshots/{run_id}")
+async def get_third_party_phased_snapshot(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    """获取三阶段聚合快照（与 run-snapshot 同结构，显式标注数据来源）"""
+    tp = ThirdPartyService(db)
+    snapshot = await tp.get_run_snapshot(run_id)
+    if not snapshot:
+        raise HTTPException(404, f"构建记录 {run_id} 不存在或无三方件数据")
+    return snapshot
+
+
+@router.get("/release-management/third-party/snapshots/{run_id}/{phase}")
+async def get_third_party_snapshot_phase(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+    phase: str,
+):
+    """获取指定阶段的完整快照条目与来源"""
+    tp = ThirdPartyService(db)
+    snapshot = await tp.get_snapshot_by_phase(run_id, phase)
+    if not snapshot:
+        raise HTTPException(404, f"构建记录 {run_id} 的 {phase} 阶段快照不存在")
+    return snapshot
+
+
 @router.get("/release-management/third-party/run-diff/{run_id}")
 async def get_third_party_run_diff(
     db: DbSession,

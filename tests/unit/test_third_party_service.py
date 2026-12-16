@@ -46,6 +46,10 @@ class TestCompliance:
         wheel = "1.3.1-cp312-cp312-manylinux_2_26_x86_64.whl"
         assert ThirdPartyService._check_compliance(wheel, baseline) is True
 
+    def test_variant_matches_public_baseline(self):
+        baseline = _baseline(approved=["2.13.0"])
+        assert ThirdPartyService._check_compliance("2.13.0+cpu", baseline) is True
+
     def test_approved_version_mismatch(self):
         baseline = _baseline(approved=["1.3.1"])
         assert ThirdPartyService._check_compliance("1.3.2", baseline) is False
