@@ -12,6 +12,8 @@ from typing import Any
 
 from packaging.requirements import InvalidRequirement, Requirement
 
+from release_management.version_model import parse_version
+
 logger = logging.getLogger(__name__)
 
 # 已知组件：包名小写 -> (展示名, 分类, 仓库地址)
@@ -34,6 +36,20 @@ KNOWN_COMPONENTS: dict[str, tuple[str, str, str]] = {
     "aisbench": ("AISBench", "tool", "https://github.com/AISBench/benchmark"),
     "flash-linear-attention-npu": ("生态仓", "ecosystem", ""),
     "flash-attn-npu": ("flash_attn_npu", "tool", ""),
+    "python": ("Python", "core", "https://www.python.org"),
+}
+
+# 包名别名：统一到 KNOWN_COMPONENTS 的 key
+COMPONENT_ALIASES: dict[str, str] = {
+    "pytorch": "torch",
+    "torch_npu": "torch-npu",
+    "torch-npu": "torch-npu",
+    "vllm_ascend": "vllm-ascend",
+    "vllm-ascend": "vllm-ascend",
+    "frameworkptadapter": "frameworkptadapter",
+    "framework-pt-adapter": "frameworkptadapter",
+    "flash_attn_npu": "flash-attn-npu",
+    "flashattnnpu": "flash-attn-npu",
 }
 
 # Dockerfile ARG 名称 -> 组件展示名
@@ -60,11 +76,25 @@ _CATEGORY_ORDER = {
     "library": 5,
 }
 
-_IMAGE_VERSION_RE = re.compile(r"(\d+(?:\.\d+)*)")
+_IMAGE_VERSION_RE = re.compile(r"(\d[\w.-]*)")
+
+
+def _known_key(name: str) -> str:
+    key = (name or "").strip().lower()
+    return COMPONENT_ALIASES.get(key, key)
+
+
+def canonical_component(name: str) -> tuple[str, str, str]:
+    """返回 (展示名, 分类, 仓库地址)，未识别组件保持原包名。"""
+    raw = (name or "").strip()
+    entry = KNOWN_COMPONENTS.get(_known_key(raw))
+    if entry:
+        return entry
+    return raw, _category_for(raw), ""
 
 
 def _category_for(name: str) -> str:
-    key = name.lower()
+    key = _known_key(name)
     if key in KNOWN_COMPONENTS:
         return KNOWN_COMPONENTS[key][1]
     lowered = key.replace("_", "-")
@@ -76,12 +106,12 @@ def _category_for(name: str) -> str:
 
 
 def _repo_for(name: str) -> str:
-    entry = KNOWN_COMPONENTS.get(name.lower())
+    entry = KNOWN_COMPONENTS.get(_known_key(name))
     return entry[2] if entry else ""
 
 
 def _display_name(package_name: str) -> str:
-    entry = KNOWN_COMPONENTS.get(package_name.lower())
+    entry = KNOWN_COMPONENTS.get(_known_key(package_name))
     return entry[0] if entry else package_name
 
 
@@ -95,22 +125,35 @@ def _make_item(
     source: str,
     display_name: str | None = None,
     category: str | None = None,
+    line_no: int | None = None,
+    is_pinned: bool | None = None,
 ) -> dict[str, Any]:
-    name = display_name or _display_name(package_name)
-    return {
-        "component": name,
+    canonical_name, canonical_category, canonical_repo = canonical_component(package_name)
+    if display_name:
+        canonical_name = display_name
+    if category:
+        canonical_category = category
+    ref = parse_version(version, constraint=constraint, is_pinned=is_pinned)
+    item = {
+        "component": canonical_name,
         "version": version or "unpinned",
         "constraint": constraint or None,
-        "category": category or _category_for(package_name),
-        "repository_url": _repo_for(package_name),
+        "category": canonical_category,
+        "repository_url": canonical_repo,
         "source_type": source_type,
         "source_file": source_file,
         "source": source[:500],
+        "line_no": line_no,
     }
+    item.update(ref.to_dict())
+    return item
 
 
 def _requirement_to_item(
-    raw: str, source_type: str, source_file: str
+    raw: str,
+    source_type: str,
+    source_file: str,
+    line_no: int | None = None,
 ) -> dict[str, Any] | None:
     text = raw.strip()
     if not text or text.startswith(("#", "-r", "-c", "--", "-e")):
@@ -150,16 +193,24 @@ def _requirement_to_item(
         source_type=source_type,
         source_file=source_file,
         source=text,
+        line_no=line_no,
+        is_pinned=bool(exact_version),
     )
 
 
-def parse_requirements(text: str, source_file: str) -> list[dict[str, Any]]:
+def parse_requirements(
+    text: str, source_file: str, source_type: str = "requirements"
+) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    for line in text.splitlines():
-        item = _requirement_to_item(line, "requirements", source_file)
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        item = _requirement_to_item(line, source_type, source_file, line_no=line_no)
         if item:
             items.append(item)
     return items
+
+
+def parse_constraints(text: str, source_file: str) -> list[dict[str, Any]]:
+    return parse_requirements(text, source_file, source_type="constraint")
 
 
 def parse_pyproject(text: str, source_file: str) -> list[dict[str, Any]]:
@@ -189,32 +240,57 @@ def parse_pyproject(text: str, source_file: str) -> list[dict[str, Any]]:
     for spec in specs:
         if not isinstance(spec, str):
             continue
-        item = _requirement_to_item(spec, "pyproject", source_file)
+        item = _requirement_to_item(
+            spec,
+            "pyproject",
+            source_file,
+            line_no=_find_line_no(text, spec),
+        )
         if item:
             items.append(item)
     return items
 
 
-def _logical_lines(text: str) -> list[str]:
-    """合并以反斜杠续行的 Dockerfile 逻辑行。"""
-    lines: list[str] = []
+def _find_line_no(text: str, needle: str) -> int | None:
+    """在原文中定位依赖字符串所在行，失败时返回 None。"""
+    if not needle:
+        return None
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if needle in line:
+            return line_no
+    package = re.split(r"[<>=!~\[;\s]", needle, maxsplit=1)[0]
+    if package:
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            if re.search(rf"\b{re.escape(package)}\b", line):
+                return line_no
+    return None
+
+
+def _logical_lines(text: str) -> list[tuple[int, str]]:
+    """合并以反斜杠续行的 Dockerfile 逻辑行，保留起始物理行号。"""
+    lines: list[tuple[int, str]] = []
     buffer = ""
-    for raw in text.splitlines():
+    start = 0
+    for line_no, raw in enumerate(text.splitlines(), start=1):
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
             continue
+        if not buffer:
+            start = line_no
         if stripped.endswith("\\"):
             buffer += stripped[:-1] + " "
             continue
         buffer += stripped
-        lines.append(buffer)
+        lines.append((start, buffer))
         buffer = ""
     if buffer:
-        lines.append(buffer)
+        lines.append((start, buffer))
     return lines
 
 
-def _extract_from_image(image: str, source_file: str) -> dict[str, Any] | None:
+def _extract_from_image(
+    image: str, source_file: str, line_no: int | None = None
+) -> dict[str, Any] | None:
     if not image or "$" in image:
         return None
     lower = image.lower()
@@ -232,6 +308,7 @@ def _extract_from_image(image: str, source_file: str) -> dict[str, Any] | None:
             source=f"FROM {image}",
             display_name="CANN",
             category="core",
+            line_no=line_no,
         )
     return _make_item(
         "base-image",
@@ -242,10 +319,13 @@ def _extract_from_image(image: str, source_file: str) -> dict[str, Any] | None:
         source=f"FROM {image}",
         display_name="Base Image",
         category="image",
+        line_no=line_no,
     )
 
 
-def _parse_pip_install(line: str, source_file: str) -> list[dict[str, Any]]:
+def _parse_pip_install(
+    line: str, source_file: str, line_no: int | None = None
+) -> list[dict[str, Any]]:
     if "pip install" not in line:
         return []
     segment = line.split("pip install", 1)[1]
@@ -260,7 +340,9 @@ def _parse_pip_install(line: str, source_file: str) -> list[dict[str, Any]]:
             continue
         if token.startswith(("/", "http://", "https://", "git+")) or token.endswith((".whl", ".tar.gz")):
             continue
-        item = _requirement_to_item(token, "dockerfile", source_file)
+        item = _requirement_to_item(
+            token, "dockerfile", source_file, line_no=line_no
+        )
         if item:
             item["source"] = f"pip install: {token}"[:500]
             items.append(item)
@@ -269,12 +351,12 @@ def _parse_pip_install(line: str, source_file: str) -> list[dict[str, Any]]:
 
 def parse_dockerfile(text: str, source_file: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    for line in _logical_lines(text):
+    for line_no, line in _logical_lines(text):
         upper = line.upper()
         if upper.startswith("FROM "):
             image = line.split(None, 1)[1].strip()
             image = re.sub(r"^--platform=\S+\s+", "", image)
-            item = _extract_from_image(image.split()[0], source_file)
+            item = _extract_from_image(image.split()[0], source_file, line_no)
             if item:
                 items.append(item)
         elif upper.startswith("ARG "):
@@ -291,23 +373,56 @@ def parse_dockerfile(text: str, source_file: str) -> list[dict[str, Any]]:
             if not component or not value or "$" in value:
                 continue
             version = re.sub(r"^v", "", value.strip())
-            items.append({
-                "component": component,
-                "version": version,
-                "constraint": None,
-                "category": _category_for(component),
-                "repository_url": _repo_for(component),
-                "source_type": "dockerfile",
-                "source_file": source_file,
-                "source": f"ARG {arg_name}={value}"[:500],
-            })
+            items.append(_make_item(
+                component,
+                version=version,
+                constraint=None,
+                source_type="dockerfile",
+                source_file=source_file,
+                source=f"ARG {arg_name}={value}",
+                line_no=line_no,
+            ))
         else:
-            items.extend(_parse_pip_install(line, source_file))
+            items.extend(_parse_pip_install(line, source_file, line_no))
+    return items
+
+
+def parse_lockfile(text: str, source_file: str) -> list[dict[str, Any]]:
+    """解析 uv.lock / poetry.lock 的 [[package]] 条目。"""
+    try:
+        data = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, ValueError) as exc:
+        logger.warning("Failed to parse %s: %s", source_file, exc)
+        return []
+
+    packages = data.get("package") or []
+    if not isinstance(packages, list):
+        return []
+
+    items: list[dict[str, Any]] = []
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        name = pkg.get("name")
+        version = pkg.get("version")
+        if not name or not version:
+            continue
+        items.append(_make_item(
+            str(name),
+            version=str(version),
+            constraint=None,
+            source_type="lockfile",
+            source_file=source_file,
+            source=f'{name} = "{version}"',
+            is_pinned=True,
+        ))
     return items
 
 
 _SOURCE_PARSERS = {
     "requirements": parse_requirements,
+    "constraint": parse_constraints,
+    "lockfile": parse_lockfile,
     "pyproject": parse_pyproject,
     "dockerfile": parse_dockerfile,
 }
@@ -315,6 +430,10 @@ _SOURCE_PARSERS = {
 
 def detect_source_type(path: str) -> str | None:
     basename = path.rsplit("/", 1)[-1]
+    if basename.startswith("constraints") and basename.endswith(".txt"):
+        return "constraint"
+    if basename in ("uv.lock", "poetry.lock", "requirements.lock") or basename.endswith(".lock"):
+        return "lockfile"
     if basename.startswith("requirements") and basename.endswith(".txt"):
         return "requirements"
     if basename == "pyproject.toml":

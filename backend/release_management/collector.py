@@ -473,7 +473,9 @@ class ReleaseWorkflowCollector:
             basename = path.rsplit("/", 1)[-1]
             if (
                 (basename.startswith("requirements") and basename.endswith(".txt"))
-                or basename == "pyproject.toml"
+                or (basename.startswith("constraints") and basename.endswith(".txt"))
+                or basename in ("pyproject.toml", "uv.lock", "poetry.lock", "requirements.lock")
+                or basename.endswith(".lock")
                 or basename.startswith("Dockerfile")
             ):
                 selected.append(path)

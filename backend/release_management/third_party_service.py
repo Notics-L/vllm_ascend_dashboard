@@ -145,38 +145,11 @@ CATEGORY_LABELS = {
     "library": "通用依赖",
 }
 
-_WHEEL_ARTIFACT_RE = re.compile(
-    r"^v?(\d+(?:\.\d+)*)-(cp\d+|py\d|pp\d+|abi3).*$",
-    re.IGNORECASE,
+from release_management.version_model import (
+    normalize_version,
+    split_artifact_version,
+    version_key,
 )
-
-
-def split_artifact_version(raw: str) -> tuple[str, str | None]:
-    """将原始版本拆成 (主版本, 制品后缀)。
-
-    例如 "1.3.1-cp312-cp312-manylinux_2_26_x86_64.whl"
-    -> ("1.3.1", "cp312-cp312-manylinux_2_26_x86_64.whl")
-    普通预发布版本（如 1.0.0-rc1）保持完整。
-    """
-    value = (raw or "").strip()
-    if not value:
-        return "", None
-    # 只把 wheel 制品标签（cp312/py3/abi3...）当作后缀，避免误拆 rc/alpha 等版本
-    match = _WHEEL_ARTIFACT_RE.match(value)
-    if match:
-        return match.group(1), value[len(match.group(1)) + 1:]
-    return value, None
-
-
-def normalize_version(raw: str) -> str:
-    """归一化版本号，用于去重、基线比对和差异判断。"""
-    main, _ = split_artifact_version(raw)
-    return re.sub(r"^v", "", main or (raw or "").strip(), flags=re.IGNORECASE)
-
-
-def version_key(raw: str) -> tuple[int, ...]:
-    """提取数字版本序列，用于范围比较。"""
-    return tuple(int(x) for x in re.findall(r"\d+", normalize_version(raw)))
 
 
 class ThirdPartyService:
