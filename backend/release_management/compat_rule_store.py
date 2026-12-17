@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import ReleaseCompatRule
+from release_management.compat_rule_import import build_preview, parse_import_file, row_to_payload
 from release_management.compat_rule_service import (
     detect_rule_conflicts,
     normalize_rule_payload,
@@ -270,3 +271,77 @@ class CompatRuleStore:
             "by_source": by_source,
             "by_severity": by_severity,
         }
+    async def _all_rules(self) -> list[ReleaseCompatRule]:
+        return list((await self.db.execute(select(ReleaseCompatRule))).scalars().all())
+
+    async def preview_import(self, content: bytes, filename: str) -> dict[str, Any]:
+        rows = parse_import_file(content, filename)
+        existing = await self._all_rules()
+        existing_by_name = {rule.rule_name: rule for rule in existing}
+        return build_preview(rows, existing_by_name, existing)
+
+    async def commit_import(
+        self,
+        rows: list[dict[str, Any]],
+        default_action: str = "merge",
+        username: str | None = None,
+    ) -> dict[str, Any]:
+        counts = {
+            "created": 0,
+            "updated": 0,
+            "merged": 0,
+            "skipped": 0,
+            "failed": 0,
+        }
+        errors: list[dict[str, Any]] = []
+        for row in rows:
+            row_no = row.get("row")
+            if row.get("errors"):
+                counts["skipped"] += 1
+                errors.append({"row": row_no, "errors": row["errors"]})
+                continue
+            action = str(row.get("action") or default_action)
+            payload = row_to_payload(row)
+            if row.get("env_constraints") and not payload.get("env_constraints"):
+                payload["env_constraints"] = row["env_constraints"]
+
+            rule_name = str(payload.get("rule_name") or row.get("rule_name") or "").strip()
+            existing = (
+                await self.db.execute(
+                    select(ReleaseCompatRule).where(
+                        ReleaseCompatRule.rule_name == rule_name
+                    )
+                )
+            ).scalar_one_or_none()
+
+            try:
+                if existing:
+                    if action == "skip":
+                        counts["skipped"] += 1
+                        continue
+                    if action == "merge":
+                        merged = self.to_dict(existing)
+                        env = dict(merged.get("env_constraints") or {})
+                        env.update(payload.get("env_constraints") or {})
+                        merged.update({
+                            key: value for key, value in payload.items()
+                            if value not in (None, "", [], {})
+                        })
+                        merged["env_constraints"] = env
+                        await self.update_rule(existing.id, merged, username)
+                        counts["merged"] += 1
+                    else:
+                        await self.update_rule(existing.id, payload, username)
+                        counts["updated"] += 1
+                else:
+                    if action == "skip":
+                        counts["skipped"] += 1
+                        continue
+                    await self.create_rule(payload, username)
+                    counts["created"] += 1
+            except ValueError as exc:
+                counts["failed"] += 1
+                errors.append({"row": row_no, "rule_name": rule_name, "errors": [str(exc)]})
+
+        return {**counts, "errors": errors}
+

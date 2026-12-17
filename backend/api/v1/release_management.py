@@ -24,6 +24,7 @@ from infrastructure.persistence.models import (
 )
 from release_management.ai_evaluator import TrustworthinessEvaluator
 from release_management.collector import ReleaseWorkflowCollector
+from release_management.compat_rule_import import build_template_csv
 from release_management.compat_rule_store import CompatRuleStore
 from release_management.dependency_tree_service import DependencyTreeService
 from release_management.report_generator import ReportGenerator
@@ -1397,6 +1398,58 @@ async def create_compat_rule(
         return await CompatRuleStore(db).create_rule(data, current_user.username)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+
+
+@router.get("/release-management/compat/rules/template")
+async def download_compat_rule_template(
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """下载规则导入 CSV 模板"""
+    data = build_template_csv()
+    return StreamingResponse(
+        BytesIO(data),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": "attachment; filename=release_compat_rules_template.csv"
+        },
+    )
+
+
+@router.post("/release-management/compat/rules/import/preview")
+async def preview_compat_rule_import(
+    db: DbSession,
+    current_user: CurrentUser,
+    file: UploadFile = File(...),
+):
+    """上传 CSV/XLSX 并生成预览，不落库"""
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "上传文件为空")
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(400, "文件过大，最大支持 10MB")
+    try:
+        return await CompatRuleStore(db).preview_import(content, file.filename or "")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/release-management/compat/rules/import/commit")
+async def commit_compat_rule_import(
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: dict[str, Any] = Body(...),
+):
+    """按预览结果导入规则，支持 skip/update/merge"""
+    rows = payload.get("rows") or []
+    if not rows:
+        raise HTTPException(400, "没有可导入的数据")
+    default_action = str(payload.get("default_action") or "merge")
+    return await CompatRuleStore(db).commit_import(
+        rows,
+        default_action=default_action,
+        username=current_user.username,
+    )
 
 
 @router.get("/release-management/compat/rules/{rule_id}")
