@@ -4,6 +4,7 @@ import logging
 
 from sqlalchemy import func, or_, select, update
 
+from daily_pipeline.agent_evaluation import record_interceptions
 from daily_pipeline.case_rerun import can_rerun_case
 from daily_pipeline.code_resolution import process_code_issue
 from daily_pipeline.collection_source import utc_datetime
@@ -592,6 +593,8 @@ class DailyTrackingService:
             elif child.stage_code in AUTOMATIC_STAGES and child.status == "pending":
                 automatic_node = child.id
         await sync_shared_processing(self.db, failure)
+        if success and node.stage_code == "locating" and category == "code" and execution.source == "manual":
+            await record_interceptions(self.db, failure.id)
         await reconcile_case_availability(self.db)
         return automatic_node
 

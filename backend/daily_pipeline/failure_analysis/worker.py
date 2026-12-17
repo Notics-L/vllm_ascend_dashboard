@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy import and_, or_, select, update
 
+from daily_pipeline.agent_evaluation import record_analysis
 from daily_pipeline.failure_analysis.agent import (
     TOOL_DIR,
     AnalysisError,
@@ -166,8 +167,10 @@ async def persist(turn, **values):
             update(Turn).where(Turn.id == turn.id, Turn.claim == turn.claim).values(**values)
         )
         updated = result.rowcount == 1
-        if updated and values.get("status") == "completed" and turn.kind == "analysis" and turn.operator is None:
-            note_analysis_completed(db)
+        if updated and values.get("status") == "completed":
+            record_analysis(db, turn, values.get("analysis"))
+            if turn.kind == "analysis" and turn.operator is None:
+                note_analysis_completed(db)
         await db.commit()
         return updated
 

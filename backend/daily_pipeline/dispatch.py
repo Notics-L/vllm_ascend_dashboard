@@ -28,7 +28,7 @@ from infrastructure.persistence.daily_pipeline_tracking import (
     active_daily_failure_times,
     is_case_fault_blocked,
 )
-from infrastructure.persistence.models import DailyScheduledDispatch
+from infrastructure.persistence.models import DailyCaseRecommendationBatch, DailyScheduledDispatch
 
 logger = logging.getLogger(__name__)
 WORKFLOW = DAILY_WORKFLOW
@@ -61,6 +61,17 @@ async def trigger_daily_pipeline(
         row for row in fixed if row.enabled and not is_case_fault_blocked(row, failure_times)
     ] + extra
     recommended_keys = {case_key(row) for row in extra}
+    # Freeze PR attribution with the actual selection, never infer it from older batches.
+    recommendations = {}
+    if recommended_keys and scheduled_dispatch and scheduled_dispatch.batch_id is not None:
+        batch = await db.get(DailyCaseRecommendationBatch, scheduled_dispatch.batch_id)
+        if batch and batch.status == "completed" and (batch.repository, batch.branch) == (repository, branch):
+            for candidate in batch.candidates or []:
+                if candidate["caseId"] in recommended_keys:
+                    recommendations[candidate["caseId"]] = {
+                        "recommendedPrNumbers": list(dict.fromkeys(candidate["prNumbers"])),
+                        "recommendationReason": candidate.get("reason"),
+                    }
     selected = [case_view(row) for row in enabled_rows]
     cases = {hardware: [] for hardware in HARDWARE}
     for row in enabled_rows:
@@ -69,6 +80,7 @@ async def trigger_daily_pipeline(
         {
             **{key: case[key] for key in ("id", "name", "hardware", "testType")},
             **({"selectionSource": "agent"} if case["id"] in recommended_keys else {}),
+            **recommendations.get(case["id"], {}),
         }
         for case in selected
     ]

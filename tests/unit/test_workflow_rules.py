@@ -39,6 +39,7 @@ async def test_ci_collector_filters_raw_name_before_persisting_workflow_or_jobs(
             {"id": 1, "name": "Nightly-A3 (manual)", "created_at": "2026-09-28T15:00:00Z", "event": "schedule"},
             {"id": 2, "name": "Nightly-A3 (scheduled)", "created_at": "2026-09-28T11:00:00Z", "event": "schedule"},
             {"id": 3, "name": "Nightly-A3 (scheduled)", "created_at": "2026-09-28T15:00:00Z", "event": "schedule"},
+            {"id": 4, "name": "Nightly-A3 (scheduled)", "created_at": "2026-09-28T11:00:00Z", "event": "push"},
         ])
     )
     db = SimpleNamespace(commit=AsyncMock(), flush=AsyncMock())
@@ -59,9 +60,10 @@ async def test_ci_collector_filters_raw_name_before_persisting_workflow_or_jobs(
         materialize_name_regex=r"^Nightly-A3 [(]scheduled[)]$",
     )
 
-    assert count == 1
-    assert [call.args[0]["id"] for call in collector._save_ci_result.await_args_list] == [3]
-    assert [call.args[0] for call in collector._collect_jobs.await_args_list] == [3]
+    # Scheduled runs bypass the time window but still need a matching raw name.
+    assert count == 2
+    assert [call.args[0]["id"] for call in collector._save_ci_result.await_args_list] == [2, 3]
+    assert [call.args[0] for call in collector._collect_jobs.await_args_list] == [2, 3]
 
 
 @pytest.mark.asyncio

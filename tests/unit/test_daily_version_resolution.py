@@ -202,6 +202,8 @@ async def test_closed_issue_can_share_finished_flows(monkeypatch):
     db = SimpleNamespace(
         scalar=AsyncMock(return_value=SimpleNamespace(state="closed", deleted_at=None)),
         scalars=AsyncMock(side_effect=[[first, second], [first, second], [historical_node]]),
+        flush=AsyncMock(),
+        execute=AsyncMock(return_value=[]),
         commit=AsyncMock(),
     )
     archive = AsyncMock()
@@ -224,6 +226,8 @@ async def test_active_case_can_reuse_a_resolved_flow(monkeypatch):
     db = SimpleNamespace(
         scalar=AsyncMock(side_effect=[SimpleNamespace(state="open", deleted_at=None), None]),
         scalars=AsyncMock(side_effect=[[first, second], [first, second], []]),
+        flush=AsyncMock(),
+        execute=AsyncMock(return_value=[]),
         commit=AsyncMock(),
     )
     reconcile = AsyncMock()
