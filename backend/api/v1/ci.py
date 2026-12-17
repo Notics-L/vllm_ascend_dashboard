@@ -73,7 +73,6 @@ from infrastructure.persistence.run_attempts import (
     is_current_run_attempt,
 )
 from reporting.ci_daily_report_builder import _parse_model_and_yaml
-from tooling.ci_filters import build_workflow_time_filter
 from tooling.ci_version_snapshot import (
     get_version_snapshot,
     parse_ci_version_snapshot,
@@ -1046,8 +1045,10 @@ async def list_runs(
     if not enabled_workflows:
         return []
 
-    wf_filter = build_workflow_time_filter(CIResult, wf_configs)
-    stmt = select(CIResult).where(wf_filter)
+    # 看板展示启用的 Workflow 的全部已采集运行；统计时间窗口只用于
+    # 过滤 push/pull_request 等非 Nightly 运行（在采集阶段完成），
+    # 不再在查询阶段隐藏 schedule / workflow_dispatch 运行。
+    stmt = select(CIResult).where(CIResult.workflow_name.in_(enabled_workflows))
 
     if workflow_name:
         stmt = stmt.where(CIResult.workflow_name == workflow_name)
@@ -1451,11 +1452,11 @@ async def get_ci_stats(
                 "other_runs": 0, "success_rate": 0.0, "avg_duration_seconds": None,
                 "last_7_days": {"runs": 0, "success_rate": 0.0, "avg_duration_seconds": None}}
 
-    wf_filter = build_workflow_time_filter(CIResult, wf_configs)
+    enabled_workflows = [wc[0] for wc in wf_configs]
 
     # All aggregates use the same conditions.  Keeping them in one list avoids
     # silently dropping one filter when workflow_name and hardware are combined.
-    base_conditions = [wf_filter]
+    base_conditions = [CIResult.workflow_name.in_(enabled_workflows)]
     if workflow_name:
         base_conditions.append(CIResult.workflow_name == workflow_name)
     if hardware:
@@ -1542,8 +1543,6 @@ async def get_ci_trends(
     if not enabled_workflows:
         return []
 
-    wf_filter = build_workflow_time_filter(CIResult, wf_configs)
-
     # 所属日期按 Workflow 结束时间计算，并转换为北京时间日期；运行中的
     # Workflow 暂无结束时间时回退到开始时间。
     run_belonging_time = func.coalesce(CIResult.completed_at, CIResult.started_at)
@@ -1576,7 +1575,7 @@ async def get_ci_trends(
     ).where(
         run_belonging_time >= start_date,
         run_belonging_time <= end_date,
-        wf_filter,
+        CIResult.workflow_name.in_(enabled_workflows),
     )
 
     if workflow_name:

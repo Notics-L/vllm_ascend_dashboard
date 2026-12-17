@@ -236,11 +236,44 @@ export interface ThirdPartyRunItem {
   component_count: number
 }
 
+export interface ThirdPartySnapshotSource {
+  source_type: string
+  source_file: string | null
+  source_line: string | null
+  source_ref?: string | null
+  commit_sha?: string | null
+  confidence?: number | null
+  collected_at?: string | null
+}
+
+export interface ThirdPartyPhaseDetail {
+  raw_version: string
+  public_version: string | null
+  local_version: string | null
+  variant: string
+  conflict_status: string
+}
+
+export interface ThirdPartyPhaseSummary {
+  phase: string
+  label: string
+  revision: number
+  completeness: number
+  generated_at: string | null
+}
+
 export interface ThirdPartySnapshotComponent {
   component_name: string
   component_version: string
+  raw_version?: string
   artifact?: string | null
   normalized_version?: string
+  public_version?: string | null
+  local_version?: string | null
+  variant?: string | null
+  phase?: string
+  phases?: string[]
+  phase_details?: Record<string, ThirdPartyPhaseDetail>
   version_conflict?: boolean
   detected_versions?: string[]
   component_category: string | null
@@ -251,6 +284,11 @@ export interface ThirdPartySnapshotComponent {
   repository_url: string | null
   baseline_status: 'compliant' | 'violation' | 'no_baseline'
   approved_versions: string[]
+  primary_reason?: string | null
+  confidence?: number | null
+  parse_ok?: boolean
+  parse_note?: string | null
+  sources?: ThirdPartySnapshotSource[]
 }
 
 export interface ThirdPartySnapshot {
@@ -261,6 +299,10 @@ export interface ThirdPartySnapshot {
   branch: string | null
   commit_sha: string | null
   created_at: string | null
+  data_source?: 'snapshot' | 'legacy'
+  phases?: ThirdPartyPhaseSummary[]
+  phase_summary?: Record<string, { total: number; conflicts: number; completeness: number; revision: number; generated_at: string | null }>
+  conflicts?: Array<{ component: string; status: string; phases: string[]; versions: string[]; variants: string[] }>
   components: ThirdPartySnapshotComponent[]
   components_by_category: Record<string, ThirdPartySnapshotComponent[]>
   source_files?: string[]
@@ -276,7 +318,9 @@ export interface ThirdPartyDiffItem {
   current_version: string | null
   raw_previous_version?: string | null
   raw_current_version?: string | null
-  change_type: 'unchanged' | 'added' | 'removed' | 'changed'
+  previous_variant?: string | null
+  current_variant?: string | null
+  change_type: 'unchanged' | 'added' | 'removed' | 'changed' | 'variant_changed'
 }
 
 export interface ThirdPartyRunDiff {
@@ -298,6 +342,97 @@ export interface ThirdPartyRunDiff {
   diffs: ThirdPartyDiffItem[]
   changed_count: number
   unchanged_count: number
+}
+
+export interface CompatRule {
+  id: number
+  rule_name: string
+  left_component: string
+  left_constraint: string | null
+  right_component: string
+  right_constraint: string | null
+  relation: 'requires' | 'conflicts' | 'tested_with' | 'resolves_to'
+  env_constraints: Record<string, string | string[]>
+  severity: 'block' | 'warn' | 'info'
+  status: 'draft' | 'active' | 'deprecated'
+  source: string
+  source_ref: string | null
+  confidence: number
+  effective_from: string | null
+  effective_to: string | null
+  notes: string | null
+  created_by: string | null
+  updated_by: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface CompatRuleConflict {
+  type: string
+  rule_id?: number | null
+  rule_name?: string | null
+  message: string
+}
+
+export interface CompatRuleListResult {
+  items: CompatRule[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface CompatRuleMutationResult {
+  rule: CompatRule
+  conflicts: CompatRuleConflict[]
+}
+
+export interface CompatRuleSummary {
+  total: number
+  by_status: Record<string, number>
+  by_source: Record<string, number>
+  by_severity: Record<string, number>
+}
+
+export interface CompatRuleImportRow {
+  row: number | null
+  rule_name: string
+  left_component: string
+  left_constraint: string | null
+  right_component: string
+  right_constraint: string | null
+  relation: string
+  severity: string
+  status: string
+  source: string
+  source_ref?: string | null
+  confidence?: number
+  effective_from?: string | null
+  effective_to?: string | null
+  env_constraints?: Record<string, string | string[]>
+  notes?: string | null
+  errors: string[]
+  conflicts: CompatRuleConflict[]
+  exists: boolean
+  existing_id?: number | null
+  action: 'create' | 'update' | 'skip' | 'merge'
+  [key: string]: unknown
+}
+
+export interface CompatRuleImportPreview {
+  rows: CompatRuleImportRow[]
+  total: number
+  new_count: number
+  existing_count: number
+  error_count: number
+}
+
+export interface CompatRuleImportResult {
+  created: number
+  updated: number
+  merged: number
+  skipped: number
+  failed: number
+  errors: Array<{ row: number | null; rule_name?: string; errors: string[] }>
 }
 
 export interface ThirdPartyDependencyNode {
@@ -335,7 +470,9 @@ export interface ThirdPartyDependencyDiffItem {
   current_version: string | null
   previous_constraint: string | null
   current_constraint: string | null
-  change_type: 'unchanged' | 'added' | 'removed' | 'changed'
+  previous_variant?: string | null
+  current_variant?: string | null
+  change_type: 'unchanged' | 'added' | 'removed' | 'changed' | 'variant_changed'
 }
 
 export interface ThirdPartyDependencyTreeDiff {
@@ -835,3 +972,65 @@ export function trustLevelLabel(level: string | null): string {
     default: return level || 'N/A'
   }
 }
+
+// ==================== 配套关系规则库 ====================
+
+export const getCompatRules = async (params: Record<string, unknown> = {}) => {
+  const response = await api.get<CompatRuleListResult>('/release-management/compat/rules', { params })
+  return response.data
+}
+
+export const getCompatRuleSummary = async () => {
+  const response = await api.get<CompatRuleSummary>('/release-management/compat/rules/summary')
+  return response.data
+}
+
+export const createCompatRule = async (data: Partial<CompatRule>) => {
+  const response = await api.post<CompatRuleMutationResult>('/release-management/compat/rules', data)
+  return response.data
+}
+
+export const updateCompatRule = async (id: number, data: Partial<CompatRule>) => {
+  const response = await api.put<CompatRuleMutationResult>(`/release-management/compat/rules/${id}`, data)
+  return response.data
+}
+
+export const activateCompatRule = async (id: number) => {
+  const response = await api.post<CompatRule>(`/release-management/compat/rules/${id}/activate`)
+  return response.data
+}
+
+export const deprecateCompatRule = async (id: number) => {
+  const response = await api.post<CompatRule>(`/release-management/compat/rules/${id}/deprecate`)
+  return response.data
+}
+
+export const downloadCompatRuleTemplate = async (): Promise<Blob> => {
+  const response = await api.get('/release-management/compat/rules/template', {
+    responseType: 'blob' as const,
+  })
+  return response.data as Blob
+}
+
+export const previewCompatRuleImport = async (file: File): Promise<CompatRuleImportPreview> => {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await api.post<CompatRuleImportPreview>(
+    '/release-management/compat/rules/import/preview',
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  )
+  return response.data
+}
+
+export const commitCompatRuleImport = async (
+  rows: CompatRuleImportRow[],
+  defaultAction: 'skip' | 'update' | 'merge' = 'merge',
+): Promise<CompatRuleImportResult> => {
+  const response = await api.post<CompatRuleImportResult>(
+    '/release-management/compat/rules/import/commit',
+    { rows, default_action: defaultAction },
+  )
+  return response.data
+}
+

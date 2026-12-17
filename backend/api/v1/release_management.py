@@ -24,6 +24,8 @@ from infrastructure.persistence.models import (
 )
 from release_management.ai_evaluator import TrustworthinessEvaluator
 from release_management.collector import ReleaseWorkflowCollector
+from release_management.compat_rule_import import build_template_xlsx
+from release_management.compat_rule_store import CompatRuleStore
 from release_management.dependency_tree_service import DependencyTreeService
 from release_management.report_generator import ReportGenerator
 from release_management.service import ReleaseManagementService
@@ -972,6 +974,47 @@ async def get_third_party_run_snapshot(
     return snapshot
 
 
+@router.get("/release-management/third-party/snapshots/by-commit/{commit_sha}")
+async def list_third_party_snapshots_by_commit(
+    db: DbSession,
+    current_user: CurrentUser,
+    commit_sha: str,
+    workflow_id: int | None = Query(None),
+):
+    """按 commit 查询各阶段快照摘要（为后续预检预留）"""
+    tp = ThirdPartyService(db)
+    return await tp.list_snapshots_by_commit(commit_sha, workflow_id)
+
+
+@router.get("/release-management/third-party/snapshots/{run_id}")
+async def get_third_party_phased_snapshot(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    """获取三阶段聚合快照（与 run-snapshot 同结构，显式标注数据来源）"""
+    tp = ThirdPartyService(db)
+    snapshot = await tp.get_run_snapshot(run_id)
+    if not snapshot:
+        raise HTTPException(404, f"构建记录 {run_id} 不存在或无三方件数据")
+    return snapshot
+
+
+@router.get("/release-management/third-party/snapshots/{run_id}/{phase}")
+async def get_third_party_snapshot_phase(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+    phase: str,
+):
+    """获取指定阶段的完整快照条目与来源"""
+    tp = ThirdPartyService(db)
+    snapshot = await tp.get_snapshot_by_phase(run_id, phase)
+    if not snapshot:
+        raise HTTPException(404, f"构建记录 {run_id} 的 {phase} 阶段快照不存在")
+    return snapshot
+
+
 @router.get("/release-management/third-party/run-diff/{run_id}")
 async def get_third_party_run_diff(
     db: DbSession,
@@ -1306,3 +1349,173 @@ async def export_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+# ==================== 配套关系规则库 ====================
+
+@router.get("/release-management/compat/rules/summary")
+async def get_compat_rule_summary(
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """规则数量按状态/来源/严重级别统计"""
+    return await CompatRuleStore(db).summary()
+
+
+@router.get("/release-management/compat/rules")
+async def list_compat_rules(
+    db: DbSession,
+    current_user: CurrentUser,
+    status: str | None = Query(None),
+    relation: str | None = Query(None),
+    source: str | None = Query(None),
+    severity: str | None = Query(None),
+    component: str | None = Query(None),
+    keyword: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+):
+    """规则列表，支持筛选与分页"""
+    return await CompatRuleStore(db).list_rules(
+        status=status,
+        relation=relation,
+        source=source,
+        severity=severity,
+        component=component,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/release-management/compat/rules")
+async def create_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    data: dict[str, Any] = Body(...),
+):
+    """新增规则，默认 draft；重复或非法规则返回 400"""
+    try:
+        return await CompatRuleStore(db).create_rule(data, current_user.username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/release-management/compat/rules/template")
+async def download_compat_rule_template(
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """下载规则导入 Excel 模板"""
+    data = build_template_xlsx()
+    return StreamingResponse(
+        BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": "attachment; filename=release_compat_rules_template.xlsx"
+        },
+    )
+
+
+@router.post("/release-management/compat/rules/import/preview")
+async def preview_compat_rule_import(
+    db: DbSession,
+    current_user: CurrentUser,
+    file: UploadFile = File(...),
+):
+    """上传 CSV/XLSX 并生成预览，不落库"""
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "上传文件为空")
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(400, "文件过大，最大支持 10MB")
+    try:
+        return await CompatRuleStore(db).preview_import(content, file.filename or "")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/release-management/compat/rules/import/commit")
+async def commit_compat_rule_import(
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: dict[str, Any] = Body(...),
+):
+    """按预览结果导入规则，支持 skip/update/merge"""
+    rows = payload.get("rows") or []
+    if not rows:
+        raise HTTPException(400, "没有可导入的数据")
+    default_action = str(payload.get("default_action") or "merge")
+    return await CompatRuleStore(db).commit_import(
+        rows,
+        default_action=default_action,
+        username=current_user.username,
+    )
+
+
+@router.get("/release-management/compat/rules/{rule_id}")
+async def get_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+):
+    rule = await CompatRuleStore(db).get_rule(rule_id)
+    if not rule:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return CompatRuleStore.to_dict(rule)
+
+
+@router.put("/release-management/compat/rules/{rule_id}")
+async def update_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+    data: dict[str, Any] = Body(...),
+):
+    try:
+        result = await CompatRuleStore(db).update_rule(rule_id, data, current_user.username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not result:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return result
+
+
+@router.delete("/release-management/compat/rules/{rule_id}")
+async def deprecate_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+):
+    """停用规则（软删除为 deprecated）"""
+    result = await CompatRuleStore(db).set_status(rule_id, "deprecated", current_user.username)
+    if not result:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return result
+
+
+@router.post("/release-management/compat/rules/{rule_id}/activate")
+async def activate_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+):
+    try:
+        result = await CompatRuleStore(db).set_status(rule_id, "active", current_user.username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not result:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return result
+
+
+@router.post("/release-management/compat/rules/{rule_id}/deprecate")
+async def set_compat_rule_deprecated(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+):
+    result = await CompatRuleStore(db).set_status(rule_id, "deprecated", current_user.username)
+    if not result:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return result
+

@@ -21,6 +21,12 @@ from infrastructure.persistence.models import (
     ReleaseWorkflow,
 )
 from release_management.parser import JobNameParser
+from release_management.snapshot_builder import SnapshotBuilder, build_snapshot
+from release_management.source_registry import (
+    PHASE_DECLARED,
+    PHASE_OBSERVED,
+    PHASE_RESOLVED,
+)
 from release_management.third_party_service import ThirdPartyService
 
 logger = logging.getLogger(__name__)
@@ -449,6 +455,8 @@ class ReleaseWorkflowCollector:
                     f"Failed to detect third-party repository files for run {run_record_id}: {e}"
                 )
 
+        await self._store_phase_snapshots(run_record_id, repo_items, detected)
+
         total = len(detected) + len(repo_items)
         if total:
             logger.info(
@@ -456,6 +464,61 @@ class ReleaseWorkflowCollector:
                 f"jobs {job_names} files {list(repo_files)}"
             )
         return total
+
+    async def _store_phase_snapshots(
+        self,
+        run_record_id: int,
+        repo_items: list[dict],
+        log_items: list[dict],
+    ) -> None:
+        """将多来源条目写入 declared / resolved / observed 三阶段快照。"""
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or not run.commit_sha:
+            return
+
+        lockfile_items = [
+            item for item in repo_items
+            if item.get("source_type") == "lockfile"
+        ]
+        declared_items = [
+            item for item in repo_items
+            if item.get("source_type") != "lockfile"
+        ]
+        if not declared_items:
+            declared_items = repo_items
+
+        phases: list[tuple[str, list[dict]]] = [
+            (PHASE_DECLARED, declared_items),
+            (PHASE_RESOLVED, lockfile_items),
+            (PHASE_OBSERVED, log_items),
+        ]
+
+        builder = SnapshotBuilder(self.db)
+        stored = 0
+        try:
+            for phase, items in phases:
+                if not items:
+                    continue
+                result = build_snapshot(phase, run.commit_sha, items)
+                await builder.store(
+                    workflow_id=run.workflow_id,
+                    run_id=run.id,
+                    github_run_id=run.github_run_id,
+                    commit_sha=run.commit_sha,
+                    branch=run.branch,
+                    result=result,
+                )
+                stored += 1
+            if stored:
+                await self.db.commit()
+        except Exception as e:
+            logger.warning(
+                f"Failed to store phase snapshots for run {run_record_id}: {e}"
+            )
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
 
     async def _collect_repository_files(self, run_record_id: int) -> dict[str, str]:
         """拉取该 commit 下与三方件相关的仓库文件内容。"""
@@ -473,7 +536,9 @@ class ReleaseWorkflowCollector:
             basename = path.rsplit("/", 1)[-1]
             if (
                 (basename.startswith("requirements") and basename.endswith(".txt"))
-                or basename == "pyproject.toml"
+                or (basename.startswith("constraints") and basename.endswith(".txt"))
+                or basename in ("pyproject.toml", "uv.lock", "poetry.lock", "requirements.lock")
+                or basename.endswith(".lock")
                 or basename.startswith("Dockerfile")
             ):
                 selected.append(path)

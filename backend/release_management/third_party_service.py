@@ -14,9 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
     ReleaseBuildRun,
+    ReleaseSnapshot,
+    ReleaseSnapshotItem,
+    ReleaseSnapshotItemSource,
     ReleaseThirdPartyBaseline,
     ReleaseThirdPartyVersion,
 )
+from release_management.source_registry import PHASE_LABELS, PHASE_RANK, PHASES
 
 logger = logging.getLogger(__name__)
 
@@ -145,38 +149,12 @@ CATEGORY_LABELS = {
     "library": "通用依赖",
 }
 
-_WHEEL_ARTIFACT_RE = re.compile(
-    r"^v?(\d+(?:\.\d+)*)-(cp\d+|py\d|pp\d+|abi3).*$",
-    re.IGNORECASE,
+from release_management.version_model import (
+    normalize_public_version,
+    normalize_version,
+    split_artifact_version,
+    version_key,
 )
-
-
-def split_artifact_version(raw: str) -> tuple[str, str | None]:
-    """将原始版本拆成 (主版本, 制品后缀)。
-
-    例如 "1.3.1-cp312-cp312-manylinux_2_26_x86_64.whl"
-    -> ("1.3.1", "cp312-cp312-manylinux_2_26_x86_64.whl")
-    普通预发布版本（如 1.0.0-rc1）保持完整。
-    """
-    value = (raw or "").strip()
-    if not value:
-        return "", None
-    # 只把 wheel 制品标签（cp312/py3/abi3...）当作后缀，避免误拆 rc/alpha 等版本
-    match = _WHEEL_ARTIFACT_RE.match(value)
-    if match:
-        return match.group(1), value[len(match.group(1)) + 1:]
-    return value, None
-
-
-def normalize_version(raw: str) -> str:
-    """归一化版本号，用于去重、基线比对和差异判断。"""
-    main, _ = split_artifact_version(raw)
-    return re.sub(r"^v", "", main or (raw or "").strip(), flags=re.IGNORECASE)
-
-
-def version_key(raw: str) -> tuple[int, ...]:
-    """提取数字版本序列，用于范围比较。"""
-    return tuple(int(x) for x in re.findall(r"\d+", normalize_version(raw)))
 
 
 class ThirdPartyService:
@@ -591,11 +569,12 @@ class ThirdPartyService:
 
     @staticmethod
     def _check_compliance(version: str, baseline) -> bool:
+        # 基线关注版本族，变体（+cpu/+npu）由快照 variant 单独表达
         approved = [
-            normalize_version(v)
+            normalize_public_version(v)
             for v in json.loads(baseline.approved_versions or "[]")
         ]
-        normalized = normalize_version(version)
+        normalized = normalize_public_version(version)
         if approved and normalized not in approved:
             return False
 
@@ -1011,11 +990,320 @@ class ThirdPartyService:
             for r in runs
         ]
 
+    async def _load_snapshot_bundle(
+        self, workflow_id: int, commit_sha: str
+    ) -> list[tuple[ReleaseSnapshot, list[ReleaseSnapshotItem], dict[int, list[ReleaseSnapshotItemSource]]]]:
+        snapshots = (await self.db.execute(
+            select(ReleaseSnapshot)
+            .where(
+                ReleaseSnapshot.workflow_id == workflow_id,
+                ReleaseSnapshot.commit_sha == commit_sha,
+            )
+            .order_by(ReleaseSnapshot.phase)
+        )).scalars().all()
+        if not snapshots:
+            return []
+
+        bundle = []
+        for snapshot in snapshots:
+            items = (await self.db.execute(
+                select(ReleaseSnapshotItem).where(
+                    ReleaseSnapshotItem.snapshot_id == snapshot.id
+                )
+            )).scalars().all()
+            item_ids = [item.id for item in items]
+            sources_by_item: dict[int, list[ReleaseSnapshotItemSource]] = {}
+            if item_ids:
+                sources = (await self.db.execute(
+                    select(ReleaseSnapshotItemSource).where(
+                        ReleaseSnapshotItemSource.item_id.in_(item_ids)
+                    )
+                )).scalars().all()
+                for source in sources:
+                    sources_by_item.setdefault(source.item_id, []).append(source)
+            bundle.append((snapshot, list(items), sources_by_item))
+        return bundle
+
+    @staticmethod
+    def _sources_payload(
+        sources: list[ReleaseSnapshotItemSource],
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "source_type": source.source_type,
+                "source_file": source.source_file,
+                "source_line": source.source_line,
+                "source_ref": source.source_ref,
+                "commit_sha": source.commit_sha,
+                "confidence": float(source.confidence) if source.confidence is not None else None,
+                "collected_at": source.collected_at.isoformat() if source.collected_at else None,
+            }
+            for source in sources
+        ]
+
+    def _baseline_payload(
+        self,
+        name: str,
+        version: str,
+        baseline_map: dict[str, ReleaseThirdPartyBaseline],
+    ) -> tuple[str, list[str]]:
+        baseline = baseline_map.get(name)
+        if not baseline:
+            return "no_baseline", []
+        approved_versions = json.loads(baseline.approved_versions or "[]")
+        status = (
+            "compliant"
+            if self._check_compliance(version, baseline)
+            else "violation"
+        )
+        return status, approved_versions
+
+    async def _get_snapshot_payload(
+        self, run: ReleaseBuildRun
+    ) -> dict[str, Any] | None:
+        if not run.commit_sha:
+            return None
+        bundle = await self._load_snapshot_bundle(run.workflow_id, run.commit_sha)
+        if not bundle:
+            return None
+
+        baseline_map = {
+            b.component_name: b
+            for b in (await self.db.execute(
+                select(ReleaseThirdPartyBaseline).where(ReleaseThirdPartyBaseline.is_active)
+            )).scalars().all()
+        }
+
+        states: dict[str, dict[str, Any]] = {}
+        phases: list[dict[str, Any]] = []
+        phase_summary: dict[str, dict[str, Any]] = {}
+        conflicts: dict[tuple[str, str], dict[str, Any]] = {}
+
+        for snapshot, items, sources_by_item in bundle:
+            phase = snapshot.phase
+            phase_conflicts = [i for i in items if i.conflict_status != "ok"]
+            phase_summary[phase] = {
+                "total": len(items),
+                "conflicts": len(phase_conflicts),
+                "completeness": float(snapshot.completeness or 0),
+                "revision": snapshot.revision,
+                "generated_at": snapshot.generated_at.isoformat() if snapshot.generated_at else None,
+            }
+            phases.append({
+                "phase": phase,
+                "label": PHASE_LABELS.get(phase, phase),
+                "revision": snapshot.revision,
+                "completeness": float(snapshot.completeness or 0),
+                "generated_at": snapshot.generated_at.isoformat() if snapshot.generated_at else None,
+            })
+
+            for item in items:
+                sources = sources_by_item.get(item.id, [])
+                score = (
+                    PHASE_RANK.get(phase, 0),
+                    1 if item.primary_item else 0,
+                    float(item.confidence or 0),
+                )
+                state = states.get(item.component_name)
+                if state is None:
+                    state = {
+                        "score": score,
+                        "item": item,
+                        "phase": phase,
+                        "phases": [],
+                        "phase_details": {},
+                        "sources": [],
+                        "versions": set(),
+                    }
+                    states[item.component_name] = state
+                state["phases"].append(phase)
+                state["versions"].add(item.public_version or item.raw_version)
+                state["phase_details"][phase] = {
+                    "raw_version": item.raw_version,
+                    "public_version": item.public_version,
+                    "local_version": item.local_version,
+                    "variant": item.variant,
+                    "conflict_status": item.conflict_status,
+                }
+                if score > state["score"]:
+                    state.update(
+                        {"score": score, "item": item, "phase": phase, "sources": []}
+                    )
+                if score == state["score"]:
+                    state["sources"].extend(sources)
+                if item.conflict_status != "ok":
+                    key = (item.component_name, item.conflict_status)
+                    entry = conflicts.setdefault(key, {
+                        "component": item.component_name,
+                        "status": item.conflict_status,
+                        "phases": [],
+                        "versions": set(),
+                        "variants": set(),
+                    })
+                    if phase not in entry["phases"]:
+                        entry["phases"].append(phase)
+                    entry["versions"].add(item.public_version or item.raw_version)
+                    entry["variants"].add(item.variant)
+
+        components: list[dict[str, Any]] = []
+        for name, state in states.items():
+            item: ReleaseSnapshotItem = state["item"]
+            version = item.public_version or item.raw_version
+            baseline_status, approved_versions = self._baseline_payload(
+                name, version, baseline_map
+            )
+            sources = self._sources_payload(state["sources"])
+            components.append({
+                "component_name": name,
+                "component_version": version,
+                "raw_version": item.raw_version,
+                "artifact": item.local_version,
+                "normalized_version": item.public_version,
+                "public_version": item.public_version,
+                "local_version": item.local_version,
+                "variant": item.variant,
+                "phase": state["phase"],
+                "phases": sorted(set(state["phases"]), key=lambda p: PHASE_RANK.get(p, 0)),
+                "phase_details": state["phase_details"],
+                "version_conflict": len(state["versions"]) > 1,
+                "detected_versions": sorted(state["versions"], key=version_key),
+                "component_category": item.component_category,
+                "source_line": item.raw_version,
+                "source_type": ",".join(sorted({
+                    s["source_type"] for s in sources if s.get("source_type")
+                })) or None,
+                "source_file": ",".join(sorted({
+                    s["source_file"] for s in sources if s.get("source_file")
+                })) or None,
+                "version_constraint": item.version_constraint,
+                "repository_url": item.repository_url,
+                "primary_reason": item.primary_reason,
+                "confidence": float(item.confidence) if item.confidence is not None else None,
+                "parse_ok": item.parse_ok,
+                "parse_note": item.parse_note,
+                "baseline_status": baseline_status,
+                "approved_versions": approved_versions,
+                "sources": sources,
+            })
+
+        components.sort(key=lambda c: c["component_name"])
+        by_category: dict[str, list[dict[str, Any]]] = {}
+        for component in components:
+            category = component["component_category"] or "other"
+            by_category.setdefault(category, []).append(component)
+
+        conflict_list = []
+        for entry in conflicts.values():
+            entry["versions"] = sorted(entry["versions"], key=version_key)
+            entry["variants"] = sorted(entry["variants"])
+            conflict_list.append(entry)
+
+        return {
+            "run_id": run.id,
+            "github_run_id": run.github_run_id,
+            "workflow_id": run.workflow_id,
+            "status": run.status,
+            "branch": run.branch,
+            "commit_sha": run.commit_sha,
+            "created_at": run.created_at_remote.isoformat() if run.created_at_remote else None,
+            "data_source": "snapshot",
+            "phases": phases,
+            "phase_summary": phase_summary,
+            "conflicts": conflict_list,
+            "components": components,
+            "components_by_category": by_category,
+            "source_files": sorted({
+                f for c in components for f in (c.get("source_file") or "").split(",") if f
+            }),
+            "source_types": sorted({
+                t for c in components for t in (c.get("source_type") or "").split(",") if t
+            }),
+            "category_order": CATEGORY_ORDER,
+            "category_labels": CATEGORY_LABELS,
+            "total_components": len(components),
+        }
+
+    async def get_snapshot_by_phase(
+        self, run_id: int, phase: str
+    ) -> dict[str, Any] | None:
+        run = await self.db.get(ReleaseBuildRun, run_id)
+        if not run or not run.commit_sha:
+            return None
+        if phase not in PHASES:
+            return None
+        bundle = await self._load_snapshot_bundle(run.workflow_id, run.commit_sha)
+        for snapshot, items, sources_by_item in bundle:
+            if snapshot.phase != phase:
+                continue
+            return {
+                "run_id": run.id,
+                "commit_sha": run.commit_sha,
+                "phase": phase,
+                "label": PHASE_LABELS.get(phase, phase),
+                "snapshot": {
+                    "id": snapshot.id,
+                    "revision": snapshot.revision,
+                    "snapshot_hash": snapshot.snapshot_hash,
+                    "completeness": float(snapshot.completeness or 0),
+                    "source_coverage": snapshot.source_coverage,
+                    "generated_at": snapshot.generated_at.isoformat() if snapshot.generated_at else None,
+                },
+                "items": [
+                    {
+                        "component_name": item.component_name,
+                        "raw_version": item.raw_version,
+                        "public_version": item.public_version,
+                        "local_version": item.local_version,
+                        "variant": item.variant,
+                        "is_pinned": item.is_pinned,
+                        "version_constraint": item.version_constraint,
+                        "component_category": item.component_category,
+                        "primary_item": item.primary_item,
+                        "primary_reason": item.primary_reason,
+                        "conflict_status": item.conflict_status,
+                        "confidence": float(item.confidence) if item.confidence is not None else None,
+                        "parse_ok": item.parse_ok,
+                        "parse_note": item.parse_note,
+                        "sources": self._sources_payload(sources_by_item.get(item.id, [])),
+                    }
+                    for item in items
+                ],
+            }
+        return None
+
+    async def list_snapshots_by_commit(
+        self, commit_sha: str, workflow_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        stmt = select(ReleaseSnapshot).where(ReleaseSnapshot.commit_sha == commit_sha)
+        if workflow_id is not None:
+            stmt = stmt.where(ReleaseSnapshot.workflow_id == workflow_id)
+        snapshots = (await self.db.execute(
+            stmt.order_by(ReleaseSnapshot.workflow_id, ReleaseSnapshot.phase)
+        )).scalars().all()
+        return [
+            {
+                "workflow_id": snapshot.workflow_id,
+                "run_id": snapshot.run_id,
+                "commit_sha": snapshot.commit_sha,
+                "phase": snapshot.phase,
+                "label": PHASE_LABELS.get(snapshot.phase, snapshot.phase),
+                "revision": snapshot.revision,
+                "completeness": float(snapshot.completeness or 0),
+                "source_coverage": snapshot.source_coverage,
+                "generated_at": snapshot.generated_at.isoformat() if snapshot.generated_at else None,
+            }
+            for snapshot in snapshots
+        ]
+
     async def get_run_snapshot(self, run_id: int) -> dict[str, Any] | None:
         """获取单次执行的三方件版本快照"""
         run = await self.db.get(ReleaseBuildRun, run_id)
         if not run:
             return None
+
+        snapshot_payload = await self._get_snapshot_payload(run)
+        if snapshot_payload:
+            return snapshot_payload
 
         versions = (await self.db.execute(
             select(ReleaseThirdPartyVersion).where(
@@ -1147,15 +1435,23 @@ class ThirdPartyService:
         prev_run = prev_result.scalars().first()
         prev_snapshot = await self.get_run_snapshot(prev_run.id) if prev_run else None
 
-        # 构建对比：使用归一化版本判断变化，避免制品后缀造成假变更
+        # 构建对比：优先使用 raw_version，保留 +cpu/+npu 等变体差异
         prev_versions: dict[str, str] = {}
+        prev_variants: dict[str, str | None] = {}
         if prev_snapshot:
             for c in prev_snapshot["components"]:
-                prev_versions[c["component_name"]] = c["component_version"]
+                prev_versions[c["component_name"]] = (
+                    c.get("raw_version") or c["component_version"]
+                )
+                prev_variants[c["component_name"]] = c.get("variant")
 
         cur_versions: dict[str, str] = {}
+        cur_variants: dict[str, str | None] = {}
         for c in current["components"]:
-            cur_versions[c["component_name"]] = c["component_version"]
+            cur_versions[c["component_name"]] = (
+                c.get("raw_version") or c["component_version"]
+            )
+            cur_variants[c["component_name"]] = c.get("variant")
 
         all_components = sorted(set(prev_versions) | set(cur_versions))
 
@@ -1165,12 +1461,18 @@ class ThirdPartyService:
             cur_raw = cur_versions.get(comp)
             prev_norm = normalize_version(prev_raw) if prev_raw else None
             cur_norm = normalize_version(cur_raw) if cur_raw else None
-            if prev_norm == cur_norm:
+            prev_variant = prev_variants.get(comp)
+            cur_variant = cur_variants.get(comp)
+            if prev_norm is None and cur_norm is None:
                 change_type = "unchanged"
             elif prev_norm is None:
                 change_type = "added"
             elif cur_norm is None:
                 change_type = "removed"
+            elif prev_norm == cur_norm and prev_variant == cur_variant:
+                change_type = "unchanged"
+            elif prev_norm == cur_norm:
+                change_type = "variant_changed"
             else:
                 change_type = "changed"
             diffs.append({
@@ -1179,6 +1481,8 @@ class ThirdPartyService:
                 "current_version": cur_norm,
                 "raw_previous_version": prev_raw,
                 "raw_current_version": cur_raw,
+                "previous_variant": prev_variant,
+                "current_variant": cur_variant,
                 "change_type": change_type,
             })
 

@@ -13,10 +13,12 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.types import JSON
 
 from infrastructure.persistence.models import Base
 
@@ -226,3 +228,126 @@ class ReleaseSyncSchedule(Base):
     last_triggered_at = Column(DateTime)
     created_at = Column(DateTime, default=lambda: datetime.now(UTC))
     updated_at = Column(DateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+
+class ReleaseSnapshot(Base):
+    """分阶段发布件快照（declared / resolved / observed）"""
+    __tablename__ = "release_snapshots"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=False, index=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=True, index=True)
+    github_run_id = Column(BigInteger)
+    commit_sha = Column(String(40), nullable=False, index=True)
+    branch = Column(String(255))
+    phase = Column(String(20), nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    snapshot_hash = Column(String(64), nullable=False)
+    completeness = Column(Numeric(4, 3), default=0)
+    source_coverage = Column(JSON)
+    env_context = Column(JSON)
+    generated_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(DateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "workflow_id",
+            "commit_sha",
+            "phase",
+            name="uq_release_snapshot_commit_phase",
+        ),
+        Index("ix_release_snapshot_workflow_generated", "workflow_id", "generated_at"),
+    )
+
+
+class ReleaseSnapshotItem(Base):
+    """快照条目，保留版本变体、主条目与冲突状态"""
+    __tablename__ = "release_snapshot_items"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    snapshot_id = Column(BigInteger, ForeignKey("release_snapshots.id"), nullable=False, index=True)
+    component_name = Column(String(255), nullable=False, index=True)
+    raw_version = Column(String(150), nullable=False)
+    public_version = Column(String(100))
+    local_version = Column(String(50))
+    variant = Column(String(50), default="unknown")
+    is_pinned = Column(Boolean, default=False)
+    version_constraint = Column(String(255))
+    component_category = Column(String(50))
+    repository_url = Column(String(500))
+    primary_item = Column(Boolean, default=False)
+    primary_reason = Column(String(255))
+    conflict_status = Column(String(30), default="ok")
+    confidence = Column(Numeric(4, 3), default=1)
+    parse_ok = Column(Boolean, default=True)
+    parse_note = Column(String(255))
+    extra = Column(JSON)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        Index("ix_release_snapshot_item_component_version", "component_name", "public_version"),
+    )
+
+
+class ReleaseSnapshotItemSource(Base):
+    """快照条目的来源证据"""
+    __tablename__ = "release_snapshot_item_sources"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    item_id = Column(BigInteger, ForeignKey("release_snapshot_items.id"), nullable=False, index=True)
+    source_type = Column(String(100), nullable=False)
+    source_file = Column(String(500))
+    source_line = Column(Text)
+    source_ref = Column(String(500))
+    commit_sha = Column(String(40))
+    confidence = Column(Numeric(4, 3), default=1)
+    collected_at = Column(DateTime, nullable=False)
+
+
+class ReleaseCompatRule(Base):
+    """配套关系规则库"""
+    __tablename__ = "release_compat_rules"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    rule_name = Column(String(255), nullable=False, unique=True)
+    left_component = Column(String(255), nullable=False)
+    left_constraint = Column(String(255))
+    right_component = Column(String(255), nullable=False)
+    right_constraint = Column(String(255))
+    relation = Column(String(30), nullable=False)
+    env_constraints = Column(JSON)
+    severity = Column(String(20), nullable=False, default="warn")
+    status = Column(String(20), nullable=False, default="draft")
+    source = Column(String(50), nullable=False, default="manual")
+    source_ref = Column(String(500))
+    confidence = Column(Numeric(4, 3), nullable=False, default=1)
+    effective_from = Column(DateTime)
+    effective_to = Column(DateTime)
+    notes = Column(Text)
+    created_by = Column(String(255))
+    updated_by = Column(String(255))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(DateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        Index("ix_release_compat_rule_left", "left_component", "status"),
+        Index("ix_release_compat_rule_right", "right_component", "status"),
+    )
+
+
+class ReleaseCompatFinding(Base):
+    """配套规则判定结果（P0-3 写入）"""
+    __tablename__ = "release_compat_findings"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    snapshot_id = Column(BigInteger, ForeignKey("release_snapshots.id"), nullable=False, index=True)
+    rule_id = Column(BigInteger, ForeignKey("release_compat_rules.id"), nullable=True, index=True)
+    left_component = Column(String(255))
+    right_component = Column(String(255))
+    status = Column(String(20), nullable=False)
+    severity = Column(String(20), nullable=False)
+    confidence = Column(Numeric(4, 3))
+    message = Column(Text)
+    evidence = Column(JSON)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))

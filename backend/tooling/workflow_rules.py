@@ -39,9 +39,25 @@ def matches_workflow_policy(
     start_hour: int | None,
     end_hour: int | None,
     name_regex: str | None,
+    event: str | None = None,
 ) -> bool:
-    """Apply optional time and raw GitHub name conditions before persistence."""
-    if start_hour is not None and end_hour is not None:
+    """Apply optional time and raw GitHub name conditions before persistence.
+
+    Manually dispatched runs are always kept regardless of the configured
+    statistics window / name pattern: ad-hoc validation is intentional and
+    must not be silently dropped just because it starts outside the Nightly
+    window or has a different display name. The window still applies to
+    scheduled/push runs to keep the statistics clean.
+    """
+    if event == "workflow_dispatch":
+        return True
+
+    # Nightly workflows are schedule-triggered. They may sit in the queue and
+    # start after the configured window, or be re-run much later; those runs
+    # still belong to the Nightly statistics and must not be dropped. The
+    # window remains useful for filtering push/pull_request runs that happen
+    # to use the same workflow file.
+    if event != "schedule" and start_hour is not None and end_hour is not None:
         if started_at is None:
             return False
         if started_at.tzinfo is None:
