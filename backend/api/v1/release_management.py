@@ -24,6 +24,7 @@ from infrastructure.persistence.models import (
 )
 from release_management.ai_evaluator import TrustworthinessEvaluator
 from release_management.collector import ReleaseWorkflowCollector
+from release_management.compat_rule_store import CompatRuleStore
 from release_management.dependency_tree_service import DependencyTreeService
 from release_management.report_generator import ReportGenerator
 from release_management.service import ReleaseManagementService
@@ -1347,3 +1348,121 @@ async def export_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+# ==================== 配套关系规则库 ====================
+
+@router.get("/release-management/compat/rules/summary")
+async def get_compat_rule_summary(
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """规则数量按状态/来源/严重级别统计"""
+    return await CompatRuleStore(db).summary()
+
+
+@router.get("/release-management/compat/rules")
+async def list_compat_rules(
+    db: DbSession,
+    current_user: CurrentUser,
+    status: str | None = Query(None),
+    relation: str | None = Query(None),
+    source: str | None = Query(None),
+    severity: str | None = Query(None),
+    component: str | None = Query(None),
+    keyword: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+):
+    """规则列表，支持筛选与分页"""
+    return await CompatRuleStore(db).list_rules(
+        status=status,
+        relation=relation,
+        source=source,
+        severity=severity,
+        component=component,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/release-management/compat/rules")
+async def create_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    data: dict[str, Any] = Body(...),
+):
+    """新增规则，默认 draft；重复或非法规则返回 400"""
+    try:
+        return await CompatRuleStore(db).create_rule(data, current_user.username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/release-management/compat/rules/{rule_id}")
+async def get_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+):
+    rule = await CompatRuleStore(db).get_rule(rule_id)
+    if not rule:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return CompatRuleStore.to_dict(rule)
+
+
+@router.put("/release-management/compat/rules/{rule_id}")
+async def update_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+    data: dict[str, Any] = Body(...),
+):
+    try:
+        result = await CompatRuleStore(db).update_rule(rule_id, data, current_user.username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not result:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return result
+
+
+@router.delete("/release-management/compat/rules/{rule_id}")
+async def deprecate_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+):
+    """停用规则（软删除为 deprecated）"""
+    result = await CompatRuleStore(db).set_status(rule_id, "deprecated", current_user.username)
+    if not result:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return result
+
+
+@router.post("/release-management/compat/rules/{rule_id}/activate")
+async def activate_compat_rule(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+):
+    try:
+        result = await CompatRuleStore(db).set_status(rule_id, "active", current_user.username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not result:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return result
+
+
+@router.post("/release-management/compat/rules/{rule_id}/deprecate")
+async def set_compat_rule_deprecated(
+    db: DbSession,
+    current_user: CurrentUser,
+    rule_id: int,
+):
+    result = await CompatRuleStore(db).set_status(rule_id, "deprecated", current_user.username)
+    if not result:
+        raise HTTPException(404, f"规则 {rule_id} 不存在")
+    return result
+

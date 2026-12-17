@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from typing import Any
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -144,6 +145,17 @@ def _normalize_env(env: dict[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 
+def _parse_datetime(value: Any) -> datetime | None | bool:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+
+
 def normalize_rule_payload(data: dict[str, Any]) -> dict[str, Any]:
     """规范化规则输入并收集校验错误。"""
     errors: list[str] = []
@@ -191,6 +203,15 @@ def normalize_rule_payload(data: dict[str, Any]) -> dict[str, Any]:
     if not rule_name:
         rule_name = f"{left_component}-{relation}-{right_component}".replace(" ", "-")
 
+    effective_from = _parse_datetime(data.get("effective_from"))
+    effective_to = _parse_datetime(data.get("effective_to"))
+    if effective_from is False:
+        errors.append("invalid_effective_from")
+        effective_from = None
+    if effective_to is False:
+        errors.append("invalid_effective_to")
+        effective_to = None
+
     if errors and status == "active":
         errors.append("active_rule_must_be_valid")
         status = "draft"
@@ -208,8 +229,8 @@ def normalize_rule_payload(data: dict[str, Any]) -> dict[str, Any]:
         "source": source,
         "source_ref": data.get("source_ref") or None,
         "confidence": confidence,
-        "effective_from": data.get("effective_from"),
-        "effective_to": data.get("effective_to"),
+        "effective_from": effective_from,
+        "effective_to": effective_to,
         "notes": data.get("notes") or None,
         "validation_errors": errors,
     }
