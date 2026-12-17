@@ -81,3 +81,34 @@ class TestSnapshotModels:
 
         names = {c.name for c in ReleaseSnapshot.__table__.constraints}
         assert "uq_release_snapshot_commit_phase" in names
+
+
+class TestCompatRuleModels:
+    def test_compat_tables_and_columns(self):
+        from infrastructure.persistence.models import (
+            ReleaseCompatFinding,
+            ReleaseCompatRule,
+        )
+
+        assert ReleaseCompatRule.__tablename__ == "release_compat_rules"
+        assert ReleaseCompatFinding.__tablename__ == "release_compat_findings"
+
+        rule_columns = {c.name for c in ReleaseCompatRule.__table__.columns}
+        assert {
+            "rule_name",
+            "left_component",
+            "left_constraint",
+            "right_component",
+            "right_constraint",
+            "relation",
+            "env_constraints",
+            "severity",
+            "status",
+            "source",
+            "confidence",
+        }.issubset(rule_columns)
+
+        finding_columns = {c.name for c in ReleaseCompatFinding.__table__.columns}
+        assert {"snapshot_id", "rule_id", "status", "severity", "evidence"}.issubset(
+            finding_columns
+        )

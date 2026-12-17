@@ -108,6 +108,9 @@ from database.migrations.release_third_party_dependency_tree import (
 from database.migrations.release_snapshot_phase_model import (
     run as migrate_release_snapshot_phase_model,
 )
+from database.migrations.release_compat_rules import (
+    run as migrate_release_compat_rules,
+)
 from database.migrations.failure_analysis_quality import run as migrate_failure_analysis_quality
 from database.migrations.workflow_actions import run as migrate_workflow_actions
 from database.migrations.workflow_action_schedules import run as migrate_workflow_action_schedules
@@ -180,6 +183,7 @@ async def migrate() -> None:
     await migrate_release_third_party_source_metadata()
     await migrate_release_third_party_dependency_tree()
     await migrate_release_snapshot_phase_model()
+    await migrate_release_compat_rules()
     await migrate_failure_analysis_quality()
     image_build_monitor_result = await migrate_image_build_monitor()
     await migrate_image_build_workflows()

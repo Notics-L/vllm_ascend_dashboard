@@ -303,3 +303,51 @@ class ReleaseSnapshotItemSource(Base):
     commit_sha = Column(String(40))
     confidence = Column(Numeric(4, 3), default=1)
     collected_at = Column(DateTime, nullable=False)
+
+
+class ReleaseCompatRule(Base):
+    """配套关系规则库"""
+    __tablename__ = "release_compat_rules"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    rule_name = Column(String(255), nullable=False, unique=True)
+    left_component = Column(String(255), nullable=False)
+    left_constraint = Column(String(255))
+    right_component = Column(String(255), nullable=False)
+    right_constraint = Column(String(255))
+    relation = Column(String(30), nullable=False)
+    env_constraints = Column(JSON)
+    severity = Column(String(20), nullable=False, default="warn")
+    status = Column(String(20), nullable=False, default="draft")
+    source = Column(String(50), nullable=False, default="manual")
+    source_ref = Column(String(500))
+    confidence = Column(Numeric(4, 3), nullable=False, default=1)
+    effective_from = Column(DateTime)
+    effective_to = Column(DateTime)
+    notes = Column(Text)
+    created_by = Column(String(255))
+    updated_by = Column(String(255))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(DateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        Index("ix_release_compat_rule_left", "left_component", "status"),
+        Index("ix_release_compat_rule_right", "right_component", "status"),
+    )
+
+
+class ReleaseCompatFinding(Base):
+    """配套规则判定结果（P0-3 写入）"""
+    __tablename__ = "release_compat_findings"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    snapshot_id = Column(BigInteger, ForeignKey("release_snapshots.id"), nullable=False, index=True)
+    rule_id = Column(BigInteger, ForeignKey("release_compat_rules.id"), nullable=True, index=True)
+    left_component = Column(String(255))
+    right_component = Column(String(255))
+    status = Column(String(20), nullable=False)
+    severity = Column(String(20), nullable=False)
+    confidence = Column(Numeric(4, 3))
+    message = Column(Text)
+    evidence = Column(JSON)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
