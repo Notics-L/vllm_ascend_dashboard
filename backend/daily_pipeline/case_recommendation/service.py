@@ -43,6 +43,8 @@ from infrastructure.persistence.models import DailyScheduledDispatch as Dispatch
 logger = logging.getLogger(__name__)
 ACTIVE_BATCH = ("queued", "running", "failed")
 STALE_DISPATCH = timedelta(minutes=5)
+RECOMMENDATION_WAIT_TIMEOUT = timedelta(minutes=30)
+MAX_SCHEDULED_DISPATCH_DELAY = timedelta(minutes=60)
 PRE_DAILY_SCAN_RETRY_SECONDS = 60
 MANUAL_SCAN_TIMEOUT_SECONDS = 45
 
@@ -246,16 +248,38 @@ async def claim_scheduled_dispatch():
             if (dispatch.repository, dispatch.branch) != current:
                 dispatch.status = "failed"
                 dispatch.error = "Daily 仓库或分支已变更"
+            elif now >= dispatch.scheduled_at + MAX_SCHEDULED_DISPATCH_DELAY:
+                dispatch.status = "failed"
+                dispatch.error = "已超过计划触发窗口，跳过补发"
+                logger.warning(
+                    "Skipping expired scheduled Daily dispatch id=%s scheduled_at=%s",
+                    dispatch.id, dispatch.scheduled_at,
+                )
         await db.flush()
+        wait_cutoff = now - RECOMMENDATION_WAIT_TIMEOUT
         row = (await db.execute(select(Dispatch, Batch).outerjoin(Batch, Batch.id == Dispatch.batch_id).where(
-            Dispatch.status == WAITING, or_(Dispatch.batch_id.is_(None), Batch.status == "completed"),
+            Dispatch.status == WAITING,
+            or_(
+                Dispatch.batch_id.is_(None),
+                Batch.status == "completed",
+                Dispatch.scheduled_at <= wait_cutoff,
+            ),
         ).order_by(Dispatch.scheduled_at).limit(1))).one_or_none()
         if row is None:
             return None
         dispatch, batch = row
         dispatch.status = DISPATCHING
         dispatch.claimed_at = now
-        ranked_ids = [candidate["caseId"] for candidate in batch.candidates or []] if batch else []
+        if batch is not None and batch.status == "completed":
+            ranked_ids = [candidate["caseId"] for candidate in batch.candidates or []]
+        else:
+            if dispatch.batch_id is not None:
+                logger.warning(
+                    "Recommendation batch_id=%s not ready within %s for scheduled_at=%s; dispatching without recommended cases",
+                    dispatch.batch_id, RECOMMENDATION_WAIT_TIMEOUT, dispatch.scheduled_at,
+                )
+                dispatch.batch_id = None
+            ranked_ids = []
         return dispatch, ranked_ids
 
 
