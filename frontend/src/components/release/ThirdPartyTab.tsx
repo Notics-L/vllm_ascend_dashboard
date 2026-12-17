@@ -28,6 +28,7 @@ import {
 } from 'antd'
 import type { TabsProps, TableColumnsType } from 'antd'
 import './ThirdPartyTab.css'
+import CompatRulesTab from './CompatRulesTab'
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -1982,6 +1983,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       key: 'overview',
       label: <span><FolderOpenOutlined /> 组件概览 {overviewComponents.length > 0 && <Tag style={{ marginLeft: 8 }}>{overviewComponents.length}</Tag>}</span>,
       children: overviewTab,
+    },
+    {
+      key: 'compat-rules',
+      label: <span><SafetyOutlined /> 配套关系</span>,
+      children: <CompatRulesTab />,
     },
     {
       key: 'baselines',

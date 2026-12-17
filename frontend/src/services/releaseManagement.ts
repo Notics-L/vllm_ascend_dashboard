@@ -344,6 +344,97 @@ export interface ThirdPartyRunDiff {
   unchanged_count: number
 }
 
+export interface CompatRule {
+  id: number
+  rule_name: string
+  left_component: string
+  left_constraint: string | null
+  right_component: string
+  right_constraint: string | null
+  relation: 'requires' | 'conflicts' | 'tested_with' | 'resolves_to'
+  env_constraints: Record<string, string | string[]>
+  severity: 'block' | 'warn' | 'info'
+  status: 'draft' | 'active' | 'deprecated'
+  source: string
+  source_ref: string | null
+  confidence: number
+  effective_from: string | null
+  effective_to: string | null
+  notes: string | null
+  created_by: string | null
+  updated_by: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface CompatRuleConflict {
+  type: string
+  rule_id?: number | null
+  rule_name?: string | null
+  message: string
+}
+
+export interface CompatRuleListResult {
+  items: CompatRule[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface CompatRuleMutationResult {
+  rule: CompatRule
+  conflicts: CompatRuleConflict[]
+}
+
+export interface CompatRuleSummary {
+  total: number
+  by_status: Record<string, number>
+  by_source: Record<string, number>
+  by_severity: Record<string, number>
+}
+
+export interface CompatRuleImportRow {
+  row: number | null
+  rule_name: string
+  left_component: string
+  left_constraint: string | null
+  right_component: string
+  right_constraint: string | null
+  relation: string
+  severity: string
+  status: string
+  source: string
+  source_ref?: string | null
+  confidence?: number
+  effective_from?: string | null
+  effective_to?: string | null
+  env_constraints?: Record<string, string | string[]>
+  notes?: string | null
+  errors: string[]
+  conflicts: CompatRuleConflict[]
+  exists: boolean
+  existing_id?: number | null
+  action: 'create' | 'update' | 'skip' | 'merge'
+  [key: string]: unknown
+}
+
+export interface CompatRuleImportPreview {
+  rows: CompatRuleImportRow[]
+  total: number
+  new_count: number
+  existing_count: number
+  error_count: number
+}
+
+export interface CompatRuleImportResult {
+  created: number
+  updated: number
+  merged: number
+  skipped: number
+  failed: number
+  errors: Array<{ row: number | null; rule_name?: string; errors: string[] }>
+}
+
 export interface ThirdPartyDependencyNode {
   id?: number
   name: string
@@ -881,3 +972,65 @@ export function trustLevelLabel(level: string | null): string {
     default: return level || 'N/A'
   }
 }
+
+// ==================== 配套关系规则库 ====================
+
+export const getCompatRules = async (params: Record<string, unknown> = {}) => {
+  const response = await api.get<CompatRuleListResult>('/release-management/compat/rules', { params })
+  return response.data
+}
+
+export const getCompatRuleSummary = async () => {
+  const response = await api.get<CompatRuleSummary>('/release-management/compat/rules/summary')
+  return response.data
+}
+
+export const createCompatRule = async (data: Partial<CompatRule>) => {
+  const response = await api.post<CompatRuleMutationResult>('/release-management/compat/rules', data)
+  return response.data
+}
+
+export const updateCompatRule = async (id: number, data: Partial<CompatRule>) => {
+  const response = await api.put<CompatRuleMutationResult>(`/release-management/compat/rules/${id}`, data)
+  return response.data
+}
+
+export const activateCompatRule = async (id: number) => {
+  const response = await api.post<CompatRule>(`/release-management/compat/rules/${id}/activate`)
+  return response.data
+}
+
+export const deprecateCompatRule = async (id: number) => {
+  const response = await api.post<CompatRule>(`/release-management/compat/rules/${id}/deprecate`)
+  return response.data
+}
+
+export const downloadCompatRuleTemplate = async (): Promise<Blob> => {
+  const response = await api.get('/release-management/compat/rules/template', {
+    responseType: 'blob' as const,
+  })
+  return response.data as Blob
+}
+
+export const previewCompatRuleImport = async (file: File): Promise<CompatRuleImportPreview> => {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await api.post<CompatRuleImportPreview>(
+    '/release-management/compat/rules/import/preview',
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  )
+  return response.data
+}
+
+export const commitCompatRuleImport = async (
+  rows: CompatRuleImportRow[],
+  defaultAction: 'skip' | 'update' | 'merge' = 'merge',
+): Promise<CompatRuleImportResult> => {
+  const response = await api.post<CompatRuleImportResult>(
+    '/release-management/compat/rules/import/commit',
+    { rows, default_action: defaultAction },
+  )
+  return response.data
+}
+
