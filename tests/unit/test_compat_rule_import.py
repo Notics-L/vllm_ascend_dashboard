@@ -1,12 +1,13 @@
 """Unit tests for compatibility rule import (P0-2 step D)."""
 import io
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from release_management.compat_rule_import import (
     TEMPLATE_COLUMNS,
     build_preview,
     build_template_csv,
+    build_template_xlsx,
     parse_import_file,
     row_to_payload,
 )
@@ -32,6 +33,27 @@ class TestTemplate:
 
 
 class TestParsing:
+    def test_xlsx_template_is_styled_with_chinese_headers(self):
+        data = build_template_xlsx()
+        wb = load_workbook(io.BytesIO(data))
+        ws = wb["配套规则"]
+        headers = [cell.value for cell in ws[1]]
+        assert headers[0] == "规则名称"
+        assert headers[3] == "右组件"
+        assert headers[11] == "生效开始时间"
+        assert ws["A1"].font.bold is True
+        assert "1F4E78" in str(ws["A1"].fill.fgColor.rgb)
+        assert ws.freeze_panes == "A2"
+        assert ws.column_dimensions["L"].width >= 20
+        assert "填写说明" in wb.sheetnames
+
+    def test_xlsx_template_roundtrip(self):
+        data = build_template_xlsx()
+        rows = parse_import_file(data, "template.xlsx")
+        assert len(rows) == 1
+        assert rows[0]["rule_name"] == "torch-triton-tested-with"
+        assert rows[0]["relation"] == "tested_with"
+
     def test_parse_csv_and_env(self):
         rows = parse_import_file(_csv_bytes(VALID_CSV), "rules.csv")
         assert len(rows) == 1

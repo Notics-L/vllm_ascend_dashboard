@@ -24,7 +24,7 @@ from infrastructure.persistence.models import (
 )
 from release_management.ai_evaluator import TrustworthinessEvaluator
 from release_management.collector import ReleaseWorkflowCollector
-from release_management.compat_rule_import import build_template_csv
+from release_management.compat_rule_import import build_template_xlsx
 from release_management.compat_rule_store import CompatRuleStore
 from release_management.dependency_tree_service import DependencyTreeService
 from release_management.report_generator import ReportGenerator
@@ -1405,13 +1405,13 @@ async def download_compat_rule_template(
     db: DbSession,
     current_user: CurrentUser,
 ):
-    """下载规则导入 CSV 模板"""
-    data = build_template_csv()
+    """下载规则导入 Excel 模板"""
+    data = build_template_xlsx()
     return StreamingResponse(
         BytesIO(data),
-        media_type="text/csv; charset=utf-8",
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
-            "Content-Disposition": "attachment; filename=release_compat_rules_template.csv"
+            "Content-Disposition": "attachment; filename=release_compat_rules_template.xlsx"
         },
     )
 
