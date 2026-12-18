@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Descriptions,
+  Empty,
+  Form,
+  Input,
+  InputNumber,
+  message,
+  Modal,
+  Row,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd'
+import type { TableColumnsType } from 'antd'
+import { EditOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons'
+import {
+  applyGate,
+  evaluateGate,
+  getGateConfigs,
+  listGateDecisions,
+  listPreflights,
+  listWorkflows,
+  upsertGateConfig,
+  type GateConfig,
+  type GateDecision,
+  type GateEvaluateResult,
+  type PreflightResult,
+} from '@/services/releaseManagement.ts'
+import { formatTimezone } from '@/utils/timezone'
+
+const { Text, Paragraph } = Typography
+
+const MODE_META: Record<string, { color: string; label: string }> = {
+  off: { color: 'default', label: '关闭' },
+  warn: { color: 'orange', label: '仅告警' },
+  block: { color: 'red', label: '阻断' },
+}
+
+const DECISION_META: Record<string, { color: string; label: string }> = {
+  pass: { color: 'green', label: '通过' },
+  warn: { color: 'orange', label: '告警' },
+  block: { color: 'red', label: '阻断' },
+  skipped: { color: 'default', label: '跳过' },
+  error: { color: 'purple', label: '异常' },
+}
+
+function ModeTag({ value }: { value: string }) {
+  const info = MODE_META[value] || { color: 'default', label: value }
+  return <Tag color={info.color}>{info.label}</Tag>
+}
+
+function DecisionTag({ value }: { value: string }) {
+  const info = DECISION_META[value] || { color: 'default', label: value }
+  return <Tag color={info.color}>{info.label}</Tag>
+}
+
+export default function CompatGateTab() {
+  const [configs, setConfigs] = useState<GateConfig[]>([])
+  const [decisions, setDecisions] = useState<GateDecision[]>([])
+  const [workflows, setWorkflows] = useState<Array<{ value: number; label: string }>>([])
+  const [loading, setLoading] = useState(false)
+  const [decisionLoading, setDecisionLoading] = useState(false)
+  const [filterWorkflow, setFilterWorkflow] = useState<number | undefined>()
+  const [editing, setEditing] = useState<GateConfig | null>(null)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [form] = Form.useForm()
+
+  const [preflights, setPreflights] = useState<PreflightResult[]>([])
+  const [preflightLoading, setPreflightLoading] = useState(false)
+  const [preflightId, setPreflightId] = useState<number | undefined>()
+  const [runLabels, setRunLabels] = useState<string[]>([])
+  const [evaluating, setEvaluating] = useState(false)
+  const [evalResult, setEvalResult] = useState<GateEvaluateResult | null>(null)
+  const [appliedDecision, setAppliedDecision] = useState<GateDecision | null>(null)
+
+  const loadConfigs = useCallback(async () => {
+    setLoading(true)
+    try {
+      setConfigs(await getGateConfigs(filterWorkflow))
+    } catch {
+      message.error('加载门禁配置失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [filterWorkflow])
+
+  const loadDecisions = useCallback(async () => {
+    setDecisionLoading(true)
+    try {
+      setDecisions(await listGateDecisions({ workflow_id: filterWorkflow, limit: 20 }))
+    } catch {
+      message.error('加载门禁决策失败')
+    } finally {
+      setDecisionLoading(false)
+    }
+  }, [filterWorkflow])
+
+  const loadPreflights = useCallback(async () => {
+    setPreflightLoading(true)
+    try {
+      setPreflights(await listPreflights({ workflow_id: filterWorkflow, limit: 30 }))
+    } catch {
+      message.error('加载预检结果失败')
+    } finally {
+      setPreflightLoading(false)
+    }
+  }, [filterWorkflow])
+
+  useEffect(() => {
+    void loadConfigs()
+    void loadDecisions()
+    void loadPreflights()
+  }, [loadConfigs, loadDecisions, loadPreflights])
+
+  useEffect(() => {
+    setPreflightId(undefined)
+    setEvalResult(null)
+    setAppliedDecision(null)
+  }, [filterWorkflow])
+
+  useEffect(() => {
+    listWorkflows()
+      .then((items) =>
+        setWorkflows(items.map((item) => ({ value: item.id, label: item.workflow_name }))),
+      )
+      .catch(() => setWorkflows([]))
+  }, [])
+
+  const openCreate = () => {
+    setEditing(null)
+    form.setFieldsValue({
+      workflow_id: undefined,
+      branch_pattern: '',
+      mode: 'warn',
+      min_confidence: 0.8,
+      exempt_labels: ['compat-exempt'],
+      notes: '',
+    })
+    setModalOpen(true)
+  }
+
+  const openEdit = (config: GateConfig) => {
+    setEditing(config)
+    form.setFieldsValue({
+      workflow_id: config.workflow_id ?? undefined,
+      branch_pattern: config.branch_pattern,
+      mode: config.mode,
+      min_confidence: config.min_confidence,
+      exempt_labels: config.exempt_labels,
+      notes: config.notes || '',
+    })
+    setModalOpen(true)
+  }
+
+  const handleSave = async () => {
+    const values = await form.validateFields()
+    try {
+      await upsertGateConfig({
+        workflow_id: values.workflow_id ?? null,
+        branch_pattern: values.branch_pattern || '',
+        mode: values.mode,
+        min_confidence: values.min_confidence,
+        exempt_labels: values.exempt_labels || [],
+        notes: values.notes || null,
+      })
+      message.success('门禁配置已保存')
+      setModalOpen(false)
+      await loadConfigs()
+    } catch {
+      message.error('保存失败')
+    }
+  }
+
+  const runEvaluate = async (writeback: boolean) => {
+    if (!preflightId) {
+      message.warning('请选择预检结果')
+      return
+    }
+    setEvaluating(true)
+    try {
+      if (writeback) {
+        const decision = await applyGate({ preflight_id: preflightId, writeback: true, labels: runLabels })
+        setAppliedDecision(decision)
+        message.success('门禁已评估并回写')
+        await loadDecisions()
+      } else {
+        setEvalResult(await evaluateGate({ preflight_id: preflightId, labels: runLabels }))
+        setAppliedDecision(null)
+      }
+    } catch {
+      message.error('门禁评估失败')
+    } finally {
+      setEvaluating(false)
+    }
+  }
+
+  const configColumns: TableColumnsType<GateConfig> = [
+    {
+      title: '作用范围',
+      key: 'scope',
+      width: 180,
+      render: (_, row) =>
+        row.workflow_id
+          ? workflows.find((item) => item.value === row.workflow_id)?.label || `#${row.workflow_id}`
+          : <Tag color="blue">全局默认</Tag>,
+    },
+    {
+      title: '分支',
+      dataIndex: 'branch_pattern',
+      key: 'branch_pattern',
+      width: 140,
+      render: (value: string) => (value ? <Text code>{value}</Text> : '所有分支'),
+    },
+    {
+      title: '模式',
+      dataIndex: 'mode',
+      key: 'mode',
+      width: 100,
+      render: (value: string) => <ModeTag value={value} />,
+    },
+    {
+      title: '置信度阈值',
+      dataIndex: 'min_confidence',
+      key: 'min_confidence',
+      width: 110,
+    },
+    {
+      title: '豁免标签',
+      dataIndex: 'exempt_labels',
+      key: 'exempt_labels',
+      render: (labels: string[]) =>
+        labels?.length ? labels.map((label) => <Tag key={label}>{label}</Tag>) : '—',
+    },
+    { title: '备注', dataIndex: 'notes', key: 'notes', render: (value: string) => value || '—' },
+    {
+      title: '更新时间',
+      dataIndex: 'updated_at',
+      key: 'updated_at',
+      width: 170,
+      render: (value: string) => (value ? formatTimezone(value) : '—'),
+    },
+    {
+      title: '操作',
+      key: 'action',
+      width: 90,
+      render: (_, row) => (
+        <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(row)}>
+          编辑
+        </Button>
+      ),
+    },
+  ]
+
+  const decisionColumns: TableColumnsType<GateDecision> = [
+    {
+      title: '决策',
+      dataIndex: 'decision',
+      key: 'decision',
+      width: 90,
+      render: (value: string) => <DecisionTag value={value} />,
+    },
+    {
+      title: '模式',
+      dataIndex: 'mode',
+      key: 'mode',
+      width: 90,
+      render: (value: string) => <ModeTag value={value} />,
+    },
+    {
+      title: 'Commit',
+      dataIndex: 'commit_sha',
+      key: 'commit_sha',
+      width: 110,
+      render: (value: string) => <Text code>{(value || '').slice(0, 8)}</Text>,
+    },
+    {
+      title: 'PR',
+      dataIndex: 'pr_number',
+      key: 'pr_number',
+      width: 80,
+      render: (value: number | null) => (value ? `#${value}` : '—'),
+    },
+    {
+      title: '原因',
+      dataIndex: 'reason',
+      key: 'reason',
+      ellipsis: true,
+      render: (value: string) => value || '—',
+    },
+    {
+      title: '豁免',
+      dataIndex: 'exempted',
+      key: 'exempted',
+      width: 140,
+      render: (value: boolean, row) =>
+        value ? <Tag color="gold">{row.exemption_source || '已豁免'}</Tag> : '—',
+    },
+    {
+      title: '回写',
+      key: 'writeback',
+      width: 150,
+      render: (_, row) => (
+        <Space size={4}>
+          {row.github_check_run_id ? <Tag color="geekblue">Check</Tag> : null}
+          {row.github_comment_id ? <Tag color="cyan">评论</Tag> : null}
+          {!row.github_check_run_id && !row.github_comment_id ? '—' : null}
+        </Space>
+      ),
+    },
+    {
+      title: '时间',
+      dataIndex: 'created_at',
+      key: 'created_at',
+      width: 170,
+      render: (value: string) => (value ? formatTimezone(value) : '—'),
+    },
+  ]
+
+  return (
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <Card
+        size="small"
+        title="门禁配置"
+        extra={
+          <Space>
+            <Select
+              allowClear
+              placeholder="全部工作流"
+              style={{ width: 200 }}
+              value={filterWorkflow}
+              onChange={setFilterWorkflow}
+              options={workflows}
+            />
+            <Button size="small" icon={<ReloadOutlined />} onClick={loadConfigs}>
+              刷新
+            </Button>
+            <Button size="small" type="primary" onClick={openCreate}>
+              新增配置
+            </Button>
+          </Space>
+        }
+      >
+        <Table
+          rowKey="id"
+          size="small"
+          loading={loading}
+          columns={configColumns}
+          dataSource={configs}
+          pagination={false}
+          scroll={{ x: 1000 }}
+        />
+      </Card>
+
+      <Card
+        size="small"
+        title="决策演练"
+        extra={
+          <Space>
+            <Text type="secondary">选择预检结果评估门禁，可选择性回写 GitHub</Text>
+            <Button size="small" icon={<ReloadOutlined />} onClick={loadPreflights}>
+              刷新预检
+            </Button>
+          </Space>
+        }
+      >
+        <Row gutter={[12, 12]} align="middle" style={{ marginBottom: 12 }}>
+          <Col>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              loading={preflightLoading}
+              placeholder="选择预检结果"
+              value={preflightId}
+              onChange={(value) => setPreflightId(value)}
+              style={{ width: 340 }}
+              options={preflights.map((item) => ({
+                value: item.id,
+                label: `#${item.id} · ${(item.commit_sha || '').slice(0, 8)} · ${item.status} · ${
+                  item.created_at ? formatTimezone(item.created_at) : ''
+                }`,
+              }))}
+            />
+          </Col>
+          <Col>
+            <Select
+              mode="tags"
+              placeholder="PR labels（可选）"
+              value={runLabels}
+              onChange={setRunLabels}
+              style={{ minWidth: 240 }}
+              tokenSeparators={[',']}
+            />
+          </Col>
+          <Col>
+            <Space>
+              <Button
+                size="small"
+                icon={<PlayCircleOutlined />}
+                loading={evaluating}
+                onClick={() => runEvaluate(false)}
+              >
+                评估
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                loading={evaluating}
+                onClick={() => runEvaluate(true)}
+              >
+                评估并回写
+              </Button>
+            </Space>
+          </Col>
+        </Row>
+
+        {evalResult && (
+          <Alert
+            type={evalResult.decision.decision === 'block' ? 'error' : evalResult.decision.decision === 'pass' ? 'success' : 'warning'}
+            showIcon
+            message={
+              <Space wrap>
+                <DecisionTag value={evalResult.decision.decision} />
+                <ModeTag value={evalResult.decision.mode} />
+                {evalResult.decision.exempted && (
+                  <Tag color="gold">{evalResult.decision.exemption_source}</Tag>
+                )}
+                <Text>{evalResult.decision.reason || '—'}</Text>
+              </Space>
+            }
+            description={
+              <Space wrap size={4}>
+                <Text type="secondary">阻断项：</Text>
+                {evalResult.decision.blocked_findings?.length
+                  ? evalResult.decision.blocked_findings.map((item, index) => (
+                      <Tag key={index} color="red">
+                        {String(item.rule_name || item.rule_id)}
+                      </Tag>
+                    ))
+                  : '无'}
+              </Space>
+            }
+          />
+        )}
+        {appliedDecision && (
+          <Descriptions size="small" column={3} bordered>
+            <Descriptions.Item label="决策">
+              <DecisionTag value={appliedDecision.decision} />
+            </Descriptions.Item>
+            <Descriptions.Item label="Check Run">
+              {appliedDecision.github_check_run_id || '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="PR 评论">
+              {appliedDecision.github_comment_id || '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="原因" span={3}>
+              {appliedDecision.reason || '—'}
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+      </Card>
+
+      <Card
+        size="small"
+        title="最近决策"
+        extra={
+          <Button size="small" icon={<ReloadOutlined />} onClick={loadDecisions}>
+            刷新
+          </Button>
+        }
+      >
+        {decisions.length === 0 && !decisionLoading ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无门禁决策记录" />
+        ) : (
+          <Table
+            rowKey="id"
+            size="small"
+            loading={decisionLoading}
+            columns={decisionColumns}
+            dataSource={decisions}
+            pagination={false}
+            scroll={{ x: 1000 }}
+            expandable={{
+              expandedRowRender: (row) => (
+                <Paragraph style={{ margin: 0 }}>
+                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                    {JSON.stringify(row.details || {}, null, 2)}
+                  </pre>
+                </Paragraph>
+              ),
+            }}
+          />
+        )}
+      </Card>
+
+      <Modal
+        title={editing ? '编辑门禁配置' : '新增门禁配置'}
+        open={modalOpen}
+        onOk={handleSave}
+        onCancel={() => setModalOpen(false)}
+        okText="保存"
+        cancelText="取消"
+        destroyOnClose
+      >
+        <Form form={form} layout="vertical">
+          <Form.Item name="workflow_id" label="作用范围">
+            <Select
+              allowClear
+              placeholder="留空表示全局默认"
+              options={workflows}
+            />
+          </Form.Item>
+          <Form.Item name="branch_pattern" label="分支匹配（留空=所有分支）">
+            <Input placeholder="如 release/*，留空表示所有分支" />
+          </Form.Item>
+          <Form.Item name="mode" label="门禁模式" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'off', label: '关闭（不评估）' },
+                { value: 'warn', label: '仅告警（推荐）' },
+                { value: 'block', label: '阻断（Block）' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="min_confidence" label="置信度阈值" rules={[{ required: true }]}>
+            <InputNumber min={0} max={1} step={0.05} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="exempt_labels" label="豁免标签（PR label）">
+            <Select mode="tags" tokenSeparators={[',']} placeholder="compat-exempt" />
+          </Form.Item>
+          <Form.Item name="notes" label="备注">
+            <Input.TextArea rows={2} />
+          </Form.Item>
+        </Form>
+        <Tooltip title="仅当规则置信度达标、环境明确命中且无规则冲突时才会真正阻断">
+          <Text type="secondary">阻断条件：confidence ≥ 阈值 且 环境命中 且 无规则冲突</Text>
+        </Tooltip>
+      </Modal>
+    </Space>
+  )
+}

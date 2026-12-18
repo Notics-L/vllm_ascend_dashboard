@@ -498,6 +498,55 @@ export interface PreflightRunRequest {
   env_context?: Record<string, unknown>
 }
 
+export interface GateConfig {
+  id: number
+  workflow_id: number | null
+  branch_pattern: string
+  mode: 'off' | 'warn' | 'block'
+  min_confidence: number
+  exempt_labels: string[]
+  notes?: string | null
+  created_by?: string | null
+  updated_by?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface GateDecisionDetail {
+  decision: 'pass' | 'warn' | 'block' | 'skipped' | 'error'
+  mode: 'off' | 'warn' | 'block'
+  exempted: boolean
+  exemption_source?: string | null
+  reason?: string | null
+  blocked_findings: Array<Record<string, unknown>>
+  downgraded_findings: Array<Record<string, unknown>>
+}
+
+export interface GateDecision {
+  id: number
+  preflight_id: number
+  workflow_id: number
+  run_id?: number | null
+  commit_sha: string
+  pr_number?: number | null
+  mode: string
+  decision: string
+  exempted: boolean
+  exemption_source?: string | null
+  reason?: string | null
+  details?: Record<string, unknown>
+  github_check_run_id?: number | null
+  github_comment_id?: number | null
+  created_at?: string | null
+}
+
+export interface GateEvaluateResult {
+  preflight: PreflightResult
+  config: GateConfig
+  labels: string[]
+  decision: GateDecisionDetail
+}
+
 export interface ThirdPartyDependencyNode {
   id?: number
   name: string
@@ -1125,6 +1174,50 @@ export const getSnapshotCompatFindings = async (snapshotId: number): Promise<Com
   const response = await api.get<CompatFinding[]>(
     `/release-management/snapshots/${snapshotId}/compat-findings`,
   )
+  return response.data
+}
+
+// ==================== 配套门禁 ====================
+
+export const getGateConfigs = async (workflowId?: number): Promise<GateConfig[]> => {
+  const response = await api.get<GateConfig[]>('/release-management/gate/config', {
+    params: workflowId === undefined ? {} : { workflow_id: workflowId },
+  })
+  return response.data
+}
+
+export const upsertGateConfig = async (data: Partial<GateConfig>): Promise<GateConfig> => {
+  const response = await api.put<GateConfig>('/release-management/gate/config', data)
+  return response.data
+}
+
+export const evaluateGate = async (data: {
+  preflight_id: number
+  labels?: string[]
+}): Promise<GateEvaluateResult> => {
+  const response = await api.post<GateEvaluateResult>('/release-management/gate/evaluate', data)
+  return response.data
+}
+
+export const applyGate = async (data: {
+  preflight_id: number
+  writeback?: boolean
+  labels?: string[]
+}): Promise<GateDecision> => {
+  const response = await api.post<GateDecision>('/release-management/gate/apply', data)
+  return response.data
+}
+
+export const listGateDecisions = async (
+  params: {
+    commit_sha?: string
+    pr_number?: number
+    run_id?: number
+    workflow_id?: number
+    limit?: number
+  } = {},
+): Promise<GateDecision[]> => {
+  const response = await api.get<GateDecision[]>('/release-management/gate/decisions', { params })
   return response.data
 }
 

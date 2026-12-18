@@ -30,6 +30,7 @@ import type { TabsProps, TableColumnsType } from 'antd'
 import './ThirdPartyTab.css'
 import CompatRulesTab from './CompatRulesTab'
 import CompatPreflightCard from './CompatPreflightCard'
+import CompatGateTab from './CompatGateTab'
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -1992,6 +1993,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       key: 'compat-rules',
       label: <span><SafetyOutlined /> 配套关系</span>,
       children: <CompatRulesTab />,
+    },
+    {
+      key: 'compat-gate',
+      label: <span><SafetyOutlined /> 门禁</span>,
+      children: <CompatGateTab />,
     },
     {
       key: 'baselines',
