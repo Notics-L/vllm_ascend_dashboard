@@ -21,6 +21,7 @@ from infrastructure.persistence.models import (
     ReleaseWorkflow,
 )
 from release_management.parser import JobNameParser
+from release_management.runtime_signal_service import RuntimeSignalService
 from release_management.snapshot_builder import SnapshotBuilder, build_snapshot
 from release_management.source_registry import (
     PHASE_DECLARED,
@@ -442,6 +443,12 @@ class ReleaseWorkflowCollector:
                     )
                 except Exception as e:
                     logger.warning(f"Failed to detect third-party logs for run {run_record_id}: {e}")
+                try:
+                    await RuntimeSignalService(self.db).detect(run_record_id, log_contents)
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to detect runtime signals for run {run_record_id}: {e}"
+                    )
 
         repo_files = await self._collect_repository_files(run_record_id)
         repo_items: list[dict] = []

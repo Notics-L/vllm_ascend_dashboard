@@ -34,6 +34,7 @@ from release_management.gate_service import VALID_MODES
 from release_management.gate_store import GateStore
 from release_management.preflight_service import PreflightService
 from release_management.report_generator import ReportGenerator
+from release_management.runtime_signal_service import RuntimeSignalService
 from release_management.service import ReleaseManagementService
 from release_management.third_party_service import ThirdPartyService
 
@@ -1752,4 +1753,32 @@ async def get_attribution_detail(
     if not result:
         raise HTTPException(404, f"溯源结果 {attribution_id} 不存在")
     return result
+
+
+@router.get("/release-management/runs/{run_id}/runtime-signals")
+async def get_runtime_signals(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    return await RuntimeSignalService(db).list_by_run(run_id)
+
+
+@router.post("/release-management/runs/{run_id}/runtime-signals/recompute")
+async def recompute_runtime_signals(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+    body: dict = Body(default_factory=dict),
+):
+    log_text = body.get("log_text")
+    log_texts = body.get("log_texts")
+    if log_texts is not None and not isinstance(log_texts, list):
+        raise HTTPException(400, "log_texts 必须是字符串数组")
+    texts = [str(item) for item in log_texts] if log_texts else []
+    if log_text:
+        texts.append(str(log_text))
+    if not texts:
+        raise HTTPException(400, "请提供 log_text 或 log_texts")
+    return await RuntimeSignalService(db).detect(run_id, texts)
 
