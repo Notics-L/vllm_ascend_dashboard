@@ -2,7 +2,22 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from infrastructure.persistence.models import (
+    ReleaseBuildRun,
+    ReleaseCompatFinding,
+    ReleaseSnapshot,
+    ReleaseSnapshotItem,
+    ReleaseSnapshotItemSource,
+)
+from release_management import attribution_store
+
+if TYPE_CHECKING:
+    from infrastructure.clients.github_api import GitHubAPIService
 
 SIGNAL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("no_matching_distribution", re.compile(r"no matching distribution", re.IGNORECASE)),
@@ -163,7 +178,12 @@ def score_verdict(
         counter.append("confirmed_downgraded_by_counter_evidence")
 
     if verdict == "insufficient":
-        reason = "证据不足：未命中预检或日志特征，或缺少变更信息"
+        if evidence:
+            reason = f"证据不足：置信度 {confidence} 低于 0.35"
+            if counter:
+                reason += f"；反证：{'、'.join(counter)}"
+        else:
+            reason = "证据不足：未命中预检或日志特征，或缺少变更信息"
     else:
         reason = "；".join(evidence) or "存在弱关联证据"
         if counter:
@@ -178,3 +198,204 @@ def score_verdict(
         "reason": reason[:1000],
         "score": confidence,
     }
+
+
+class AttributionService:
+    """失败溯源编排：读取快照/预检/变更，评分并落库。"""
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def get_by_run(self, run_id: int) -> list[dict[str, Any]]:
+        return await attribution_store.list_by_run(self.db, run_id)
+
+    async def get(self, attribution_id: int) -> dict[str, Any] | None:
+        return await attribution_store.get_attribution(self.db, attribution_id)
+
+    async def _component_files(self, snapshot_ids: list[int]) -> dict[str, set[str]]:
+        items = (await self.db.execute(
+            select(ReleaseSnapshotItem).where(
+                ReleaseSnapshotItem.snapshot_id.in_(snapshot_ids)
+            )
+        )).scalars().all()
+        if not items:
+            return {}
+        item_component = {item.id: item.component_name for item in items}
+        sources = (await self.db.execute(
+            select(ReleaseSnapshotItemSource).where(
+                ReleaseSnapshotItemSource.item_id.in_(list(item_component))
+            )
+        )).scalars().all()
+        result: dict[str, set[str]] = {}
+        for source in sources:
+            component = item_component.get(source.item_id)
+            if component and source.source_file:
+                result.setdefault(component, set()).add(source.source_file)
+        return result
+
+    async def _previous_success(self, run: ReleaseBuildRun) -> ReleaseBuildRun | None:
+        if not run.created_at_remote:
+            return None
+        return (await self.db.execute(
+            select(ReleaseBuildRun)
+            .where(
+                ReleaseBuildRun.workflow_id == run.workflow_id,
+                ReleaseBuildRun.status == "success",
+                ReleaseBuildRun.created_at_remote < run.created_at_remote,
+            )
+            .order_by(ReleaseBuildRun.created_at_remote.desc())
+            .limit(1)
+        )).scalars().first()
+
+    async def _github_context(
+        self,
+        run: ReleaseBuildRun,
+        previous: ReleaseBuildRun | None,
+        github: GitHubAPIService | None,
+    ) -> dict[str, Any]:
+        context: dict[str, Any] = {
+            "commits": [],
+            "changed_files": [],
+            "changed_known": False,
+            "candidate_prs": [],
+            "authors": [],
+            "reviewers": [],
+        }
+        if github is None or not run.commit_sha:
+            return context
+        if previous and previous.commit_sha and previous.commit_sha != run.commit_sha:
+            compare = await github.compare_commits(previous.commit_sha, run.commit_sha)
+            if compare:
+                context["changed_files"] = [
+                    item.get("filename")
+                    for item in (compare.get("files") or [])
+                    if item.get("filename")
+                ]
+                context["changed_known"] = True
+                context["commits"] = list(compare.get("commits") or [])
+        for commit in context["commits"][:3]:
+            sha = commit.get("sha")
+            if not sha:
+                continue
+            pulls = await github.get_commit_pulls(sha)
+            for pr in pulls[:1]:
+                context["candidate_prs"].append({
+                    "number": pr.get("number"),
+                    "title": pr.get("title"),
+                    "url": pr.get("html_url"),
+                })
+                user = (pr.get("user") or {}).get("login")
+                if user and user not in context["authors"]:
+                    context["authors"].append(user)
+                for reviewer in pr.get("requested_reviewers") or []:
+                    login = reviewer.get("login")
+                    if login and login not in context["reviewers"]:
+                        context["reviewers"].append(login)
+        return context
+
+    async def recompute(
+        self,
+        run_id: int,
+        *,
+        include_github: bool = True,
+        log_text: str | None = None,
+        github: GitHubAPIService | None = None,
+    ) -> list[dict[str, Any]] | None:
+        run = await self.db.get(ReleaseBuildRun, run_id)
+        if not run:
+            return None
+        snapshots = (await self.db.execute(
+            select(ReleaseSnapshot).where(
+                ReleaseSnapshot.workflow_id == run.workflow_id,
+                ReleaseSnapshot.commit_sha == run.commit_sha,
+            )
+        )).scalars().all()
+        if not snapshots:
+            return []
+        snapshot_ids = [snapshot.id for snapshot in snapshots]
+        component_files = await self._component_files(snapshot_ids)
+        findings = (await self.db.execute(
+            select(ReleaseCompatFinding).where(
+                ReleaseCompatFinding.snapshot_id.in_(snapshot_ids)
+            )
+        )).scalars().all()
+        signals = extract_failure_signals(log_text, list(component_files))
+
+        if include_github and github is None:
+            from infrastructure.clients.github_api import GitHubAPIService
+
+            github = GitHubAPIService()
+        previous = await self._previous_success(run)
+        context = await self._github_context(run, previous, github if include_github else None)
+        changed_files = context["changed_files"]
+
+        targets: list[dict[str, Any]] = []
+        for finding in findings:
+            targets.append({
+                "snapshot_id": finding.snapshot_id,
+                "rule_id": finding.rule_id,
+                "component": finding.left_component,
+                "right_component": finding.right_component,
+                "status": finding.status,
+                "severity": finding.severity,
+                "evidence": finding.evidence or {},
+            })
+        if not targets:
+            components = sorted({name for signal in signals for name in signal["components"]})
+            if components:
+                targets = [{"component": name} for name in components]
+            else:
+                targets = [{"component": None}]
+
+        records: list[dict[str, Any]] = []
+        for target in targets:
+            component = target.get("component")
+            right = target.get("right_component")
+            files: set[str] = set()
+            if component:
+                files |= component_files.get(component, set())
+            if right:
+                files |= component_files.get(right, set())
+            component_in_changed = bool(files & set(changed_files)) if context["changed_known"] else False
+            component_signals = [
+                signal for signal in signals
+                if not component or component.lower() in signal["line"].lower()
+                or (right and right.lower() in signal["line"].lower())
+            ] if component else signals
+            env_match = (target.get("evidence") or {}).get("env_match")
+            env_known = (
+                str((env_match or {}).get("status")) == "matched" if env_match else False
+            )
+            finding_input = target if target.get("status") else None
+            result = score_verdict(
+                finding=finding_input,
+                log_signals=component_signals,
+                component_in_changed=component_in_changed,
+                changed_known=context["changed_known"],
+                pr_found=bool(context["candidate_prs"]),
+                env_known=env_known,
+            )
+            candidate_commits = rank_candidate_commits(
+                context["commits"], sorted(files), changed_files
+            )
+            records.append({
+                "snapshot_id": target.get("snapshot_id"),
+                "rule_id": target.get("rule_id"),
+                "component_name": component,
+                "verdict": result["verdict"],
+                "confidence": result["confidence"],
+                "candidate_commits": candidate_commits,
+                "candidate_prs": context["candidate_prs"],
+                "authors": context["authors"],
+                "reviewers": context["reviewers"],
+                "evidence": {
+                    "score_evidence": result["evidence"],
+                    "log_signals": component_signals,
+                    "component_files": sorted(files),
+                    "changed_files": changed_files,
+                    "previous_success_commit": previous.commit_sha if previous else None,
+                },
+                "counter_evidence": result["counter_evidence"],
+                "verdict_reason": result["reason"],
+            })
+        return await attribution_store.replace_for_run(self.db, run_id, records)

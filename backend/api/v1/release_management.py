@@ -24,6 +24,7 @@ from infrastructure.persistence.models import (
     ReleaseWorkflow,
 )
 from release_management.ai_evaluator import TrustworthinessEvaluator
+from release_management.attribution_service import AttributionService
 from release_management.collector import ReleaseWorkflowCollector
 from release_management.compat_rule_import import build_template_xlsx
 from release_management.compat_rule_store import CompatRuleStore
@@ -1713,4 +1714,42 @@ async def list_gate_decisions(
         workflow_id=workflow_id,
         limit=limit,
     )
+
+
+@router.get("/release-management/runs/{run_id}/attribution")
+async def get_run_attribution(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    return await AttributionService(db).get_by_run(run_id)
+
+
+@router.post("/release-management/runs/{run_id}/attribution/recompute")
+async def recompute_run_attribution(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+    body: dict = Body(default_factory=dict),
+):
+    result = await AttributionService(db).recompute(
+        run_id,
+        include_github=bool(body.get("include_github", True)),
+        log_text=body.get("log_text"),
+    )
+    if result is None:
+        raise HTTPException(404, f"构建执行 {run_id} 不存在")
+    return result
+
+
+@router.get("/release-management/attribution/{attribution_id}")
+async def get_attribution_detail(
+    db: DbSession,
+    current_user: CurrentUser,
+    attribution_id: int,
+):
+    result = await AttributionService(db).get(attribution_id)
+    if not result:
+        raise HTTPException(404, f"溯源结果 {attribution_id} 不存在")
+    return result
 

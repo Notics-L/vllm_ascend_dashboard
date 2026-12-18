@@ -119,6 +119,19 @@ class GitHubAPIService:
         endpoint = f"/repos/{self.owner}/{self.repo}/pulls/{pr_number}"
         return await self._request("GET", endpoint)
 
+    async def compare_commits(self, base: str, head: str) -> dict[str, Any] | None:
+        """比较两个 commit，返回变更文件与提交列表。"""
+        endpoint = f"/repos/{self.owner}/{self.repo}/compare/{base}...{head}"
+        return await self._request("GET", endpoint)
+
+    async def get_commit_pulls(self, sha: str) -> list[dict[str, Any]]:
+        """获取某个 commit 关联的 PR 列表。"""
+        endpoint = f"/repos/{self.owner}/{self.repo}/commits/{sha}/pulls"
+        result = await self._request("GET", endpoint)
+        if isinstance(result, list):
+            return result
+        return []
+
     async def rerun_workflow_run(self, run_id: int) -> bool:
         """重新运行 workflow"""
         endpoint = f"/repos/{self.owner}/{self.repo}/actions/runs/{run_id}/rerun"
