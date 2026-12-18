@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from starlette.responses import StreamingResponse
 
 from api.deps import CurrentUser, DbSession
+from infrastructure.clients.github_api import GitHubAPIService
 from infrastructure.clients.github_client import GitHubClient
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
@@ -27,6 +28,9 @@ from release_management.collector import ReleaseWorkflowCollector
 from release_management.compat_rule_import import build_template_xlsx
 from release_management.compat_rule_store import CompatRuleStore
 from release_management.dependency_tree_service import DependencyTreeService
+from release_management.gate_apply import apply_gate, evaluate_gate
+from release_management.gate_service import VALID_MODES
+from release_management.gate_store import GateStore
 from release_management.preflight_service import PreflightService
 from release_management.report_generator import ReportGenerator
 from release_management.service import ReleaseManagementService
@@ -1598,4 +1602,115 @@ async def get_snapshot_compat_findings(
     snapshot_id: int,
 ):
     return await PreflightService(db).get_snapshot_findings(snapshot_id)
+
+
+@router.get("/release-management/gate/config")
+async def list_gate_configs(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int | None = Query(None),
+):
+    return await GateStore(db).list_configs(workflow_id)
+
+
+@router.put("/release-management/gate/config")
+async def upsert_gate_config(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(...),
+):
+    mode = str(body.get("mode") or "warn").strip().lower()
+    if mode not in VALID_MODES:
+        raise HTTPException(400, f"mode 必须是 {sorted(VALID_MODES)} 之一")
+    try:
+        min_confidence = float(body.get("min_confidence", 0.8))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "min_confidence 必须是数字")
+    if not 0 <= min_confidence <= 1:
+        raise HTTPException(400, "min_confidence 必须在 0~1 之间")
+    exempt_labels = body.get("exempt_labels") or []
+    if not isinstance(exempt_labels, list):
+        raise HTTPException(400, "exempt_labels 必须是字符串数组")
+    workflow_id = body.get("workflow_id")
+    if workflow_id is not None:
+        try:
+            workflow_id = int(workflow_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "workflow_id 必须是整数")
+    return await GateStore(db).upsert_config(
+        workflow_id=workflow_id,
+        branch_pattern=str(body.get("branch_pattern") or ""),
+        mode=mode,
+        min_confidence=min_confidence,
+        exempt_labels=[str(item) for item in exempt_labels],
+        notes=body.get("notes"),
+        user=current_user.username,
+    )
+
+
+@router.post("/release-management/gate/evaluate")
+async def evaluate_gate_decision(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(...),
+):
+    preflight_id = body.get("preflight_id")
+    if preflight_id is None:
+        raise HTTPException(400, "缺少 preflight_id")
+    labels = body.get("labels")
+    if labels is not None and not isinstance(labels, list):
+        raise HTTPException(400, "labels 必须是字符串数组")
+    result = await evaluate_gate(
+        db,
+        int(preflight_id),
+        labels=[str(item) for item in labels] if labels is not None else None,
+        github=GitHubAPIService(),
+    )
+    if not result:
+        raise HTTPException(404, f"预检结果 {preflight_id} 不存在")
+    return result
+
+
+@router.post("/release-management/gate/apply")
+async def apply_gate_decision(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(...),
+):
+    preflight_id = body.get("preflight_id")
+    if preflight_id is None:
+        raise HTTPException(400, "缺少 preflight_id")
+    labels = body.get("labels")
+    if labels is not None and not isinstance(labels, list):
+        raise HTTPException(400, "labels 必须是字符串数组")
+    result = await apply_gate(
+        db,
+        int(preflight_id),
+        writeback=bool(body.get("writeback", True)),
+        labels=[str(item) for item in labels] if labels is not None else None,
+        user=current_user.username,
+        github=GitHubAPIService(),
+    )
+    if not result:
+        raise HTTPException(404, f"预检结果 {preflight_id} 不存在")
+    return result
+
+
+@router.get("/release-management/gate/decisions")
+async def list_gate_decisions(
+    db: DbSession,
+    current_user: CurrentUser,
+    commit_sha: str | None = Query(None),
+    pr_number: int | None = Query(None),
+    run_id: int | None = Query(None),
+    workflow_id: int | None = Query(None),
+    limit: int = Query(20, ge=1, le=100),
+):
+    return await GateStore(db).list_decisions(
+        commit_sha=commit_sha,
+        pr_number=pr_number,
+        run_id=run_id,
+        workflow_id=workflow_id,
+        limit=limit,
+    )
 

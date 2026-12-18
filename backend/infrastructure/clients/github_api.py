@@ -168,6 +168,76 @@ class GitHubAPIService:
             return result.get("check_runs", [])
         return []
 
+    async def create_check_run(
+        self,
+        commit_sha: str,
+        conclusion: str,
+        title: str,
+        summary: str,
+        details_url: str | None = None,
+        name: str = "compat-preflight",
+    ) -> dict[str, Any] | None:
+        """创建完成的 check run；conclusion: success/neutral/failure。"""
+        endpoint = f"/repos/{self.owner}/{self.repo}/check-runs"
+        payload: dict[str, Any] = {
+            "name": name,
+            "head_sha": commit_sha,
+            "status": "completed",
+            "conclusion": conclusion,
+            "output": {"title": title, "summary": summary},
+        }
+        if details_url:
+            payload["details_url"] = details_url
+        try:
+            async with GitHubAsyncClient(
+                audit_source="github_api", credential=self._credential,
+                headers=self.headers, timeout=30.0,
+            ) as client:
+                response = await client.post(endpoint, json=payload)
+                response.raise_for_status()
+                return response.json()
+        except Exception as e:
+            logger.error("GitHub create check run failed (%s)", type(e).__name__)
+            return None
+
+    async def upsert_pr_comment(
+        self,
+        pr_number: int,
+        body: str,
+        marker: str = "<!-- compat-gate -->",
+    ) -> dict[str, Any] | None:
+        """按 marker 幂等创建或更新 PR 评论。"""
+        try:
+            async with GitHubAsyncClient(
+                audit_source="github_api", credential=self._credential,
+                headers=self.headers, timeout=30.0,
+            ) as client:
+                listing = await client.get(
+                    f"/repos/{self.owner}/{self.repo}/issues/{pr_number}/comments",
+                    params={"per_page": 100},
+                )
+                listing.raise_for_status()
+                existing = None
+                for comment in listing.json() or []:
+                    if marker in (comment.get("body") or ""):
+                        existing = comment
+                        break
+                if existing:
+                    response = await client.patch(
+                        f"/repos/{self.owner}/{self.repo}/issues/comments/{existing['id']}",
+                        json={"body": body},
+                    )
+                else:
+                    response = await client.post(
+                        f"/repos/{self.owner}/{self.repo}/issues/{pr_number}/comments",
+                        json={"body": body},
+                    )
+                response.raise_for_status()
+                return response.json()
+        except Exception as e:
+            logger.error("GitHub upsert PR comment failed (%s)", type(e).__name__)
+            return None
+
     async def merge_pr(
         self,
         pr_number: int,
