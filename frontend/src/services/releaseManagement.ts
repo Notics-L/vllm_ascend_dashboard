@@ -435,6 +435,69 @@ export interface CompatRuleImportResult {
   errors: Array<{ row: number | null; rule_name?: string; errors: string[] }>
 }
 
+export type PreflightStatus = 'pass' | 'warn' | 'block'
+
+export interface CompatFinding {
+  id?: number | null
+  snapshot_id?: number | null
+  phase?: string | null
+  phases?: string[]
+  rule_id?: number | null
+  rule_name?: string | null
+  left_component?: string | null
+  right_component?: string | null
+  status: 'pass' | 'violation' | 'warning' | 'unknown' | 'not_applicable'
+  severity: 'block' | 'warn' | 'info'
+  confidence?: number | null
+  message?: string | null
+  evidence?: Record<string, unknown>
+  created_at?: string | null
+}
+
+export interface PreflightPhaseSummary {
+  status: PreflightStatus
+  block_count?: number
+  warn_count?: number
+  info_count?: number
+  pass_count?: number
+  [key: string]: unknown
+}
+
+export interface PreflightPhaseResult {
+  phase: string
+  snapshot_id: number
+  summary: PreflightPhaseSummary
+  env_context: Record<string, unknown>
+}
+
+export interface PreflightResult {
+  id: number
+  workflow_id: number
+  run_id: number | null
+  commit_sha: string
+  branch: string | null
+  pr_number: number | null
+  status: PreflightStatus
+  block_count: number
+  warn_count: number
+  info_count: number
+  pass_count: number
+  phase_summary: Record<string, PreflightPhaseSummary>
+  env_context: Record<string, unknown>
+  created_by: string | null
+  created_at: string | null
+  findings?: CompatFinding[]
+  phase_results?: PreflightPhaseResult[]
+}
+
+export interface PreflightRunRequest {
+  run_id?: number
+  workflow_id?: number
+  commit_sha?: string
+  pr_number?: number
+  env_context?: Record<string, unknown>
+}
+
 export interface ThirdPartyDependencyNode {
   id?: number
   name: string
@@ -1030,6 +1093,37 @@ export const commitCompatRuleImport = async (
   const response = await api.post<CompatRuleImportResult>(
     '/release-management/compat/rules/import/commit',
     { rows, default_action: defaultAction },
+  )
+  return response.data
+}
+
+// ==================== 配套预检 ====================
+
+export const runPreflight = async (data: PreflightRunRequest): Promise<PreflightResult> => {
+  const response = await api.post<PreflightResult>('/release-management/preflight', data)
+  return response.data
+}
+
+export const listPreflights = async (
+  params: { commit_sha?: string; run_id?: number; workflow_id?: number; limit?: number } = {},
+): Promise<PreflightResult[]> => {
+  const response = await api.get<PreflightResult[]>('/release-management/preflight', { params })
+  return response.data
+}
+
+export const getPreflight = async (id: number): Promise<PreflightResult> => {
+  const response = await api.get<PreflightResult>(`/release-management/preflight/${id}`)
+  return response.data
+}
+
+export const getRunCompatFindings = async (runId: number): Promise<CompatFinding[]> => {
+  const response = await api.get<CompatFinding[]>(`/release-management/runs/${runId}/compat-findings`)
+  return response.data
+}
+
+export const getSnapshotCompatFindings = async (snapshotId: number): Promise<CompatFinding[]> => {
+  const response = await api.get<CompatFinding[]>(
+    `/release-management/snapshots/${snapshotId}/compat-findings`,
   )
   return response.data
 }

@@ -29,6 +29,7 @@ import {
 import type { TabsProps, TableColumnsType } from 'antd'
 import './ThirdPartyTab.css'
 import CompatRulesTab from './CompatRulesTab'
+import CompatPreflightCard from './CompatPreflightCard'
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -1615,6 +1616,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           ]}
         />
       )}
+
+      {/* 配套预检 */}
+      <CompatPreflightCard runId={selectedRunId} commitSha={snapshot?.commit_sha} />
 
       {/* 快照阶段摘要 */}
       {snapshot?.phases && snapshot.phases.length > 0 && (
