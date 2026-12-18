@@ -373,3 +373,51 @@ class ReleasePreflightResult(Base):
     report = Column(JSON)
     created_by = Column(String(255))
     created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)
+
+
+class ReleaseGateConfig(Base):
+    """配套门禁配置（P1-A）"""
+    __tablename__ = "release_gate_configs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=True, index=True)
+    branch_pattern = Column(String(255), nullable=False, default="")
+    mode = Column(String(20), nullable=False, default="warn")
+    min_confidence = Column(Numeric(4, 3), nullable=False, default=0.8)
+    exempt_labels = Column(JSON)
+    notes = Column(String(500))
+    created_by = Column(String(255))
+    updated_by = Column(String(255))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(
+        DateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "workflow_id", "branch_pattern", name="uq_release_gate_config_scope"
+        ),
+    )
+
+
+class ReleaseGateDecision(Base):
+    """配套门禁决策记录（P1-A）"""
+    __tablename__ = "release_gate_decisions"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    preflight_id = Column(
+        BigInteger, ForeignKey("release_preflight_results.id"), nullable=False, index=True
+    )
+    workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=False, index=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=True, index=True)
+    commit_sha = Column(String(40), nullable=False, index=True)
+    pr_number = Column(Integer, index=True)
+    mode = Column(String(20), nullable=False)
+    decision = Column(String(20), nullable=False)
+    exempted = Column(Boolean, nullable=False, default=False)
+    exemption_source = Column(String(255))
+    reason = Column(String(1000))
+    details = Column(JSON)
+    github_check_run_id = Column(BigInteger)
+    github_comment_id = Column(BigInteger)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)
