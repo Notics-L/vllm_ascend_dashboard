@@ -351,3 +351,25 @@ class ReleaseCompatFinding(Base):
     message = Column(Text)
     evidence = Column(JSON)
     created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+
+class ReleasePreflightResult(Base):
+    """配套预检结果"""
+    __tablename__ = "release_preflight_results"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=False, index=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=True, index=True)
+    commit_sha = Column(String(40), nullable=False, index=True)
+    branch = Column(String(255))
+    pr_number = Column(Integer)
+    status = Column(String(20), nullable=False)
+    block_count = Column(Integer, nullable=False, default=0)
+    warn_count = Column(Integer, nullable=False, default=0)
+    info_count = Column(Integer, nullable=False, default=0)
+    pass_count = Column(Integer, nullable=False, default=0)
+    phase_summary = Column(JSON)
+    env_context = Column(JSON)
+    report = Column(JSON)
+    created_by = Column(String(255))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)
