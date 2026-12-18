@@ -421,3 +421,34 @@ class ReleaseGateDecision(Base):
     github_check_run_id = Column(BigInteger)
     github_comment_id = Column(BigInteger)
     created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)
+
+
+class ReleaseAttributionFinding(Base):
+    """配套失败溯源结论（P1-C）"""
+    __tablename__ = "release_attribution_findings"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=False, index=True)
+    snapshot_id = Column(BigInteger, ForeignKey("release_snapshots.id"), nullable=True)
+    rule_id = Column(BigInteger, ForeignKey("release_compat_rules.id"), nullable=True)
+    component_name = Column(String(255))
+    verdict = Column(String(20), nullable=False)
+    confidence = Column(Numeric(4, 3))
+    candidate_commits = Column(JSON)
+    candidate_prs = Column(JSON)
+    authors = Column(JSON)
+    reviewers = Column(JSON)
+    evidence = Column(JSON)
+    counter_evidence = Column(JSON)
+    verdict_reason = Column(String(1000))
+    generated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id",
+            "component_name",
+            "rule_id",
+            name="uq_release_attr_run_component_rule",
+        ),
+    )

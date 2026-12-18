@@ -59,7 +59,7 @@ __all__ = [
     "ReleaseThirdPartyVersion", "ReleaseThirdPartyBaseline",
     "ReleaseSnapshot", "ReleaseSnapshotItem", "ReleaseSnapshotItemSource",
     "ReleaseCompatRule", "ReleaseCompatFinding", "ReleasePreflightResult",
-    "ReleaseGateConfig", "ReleaseGateDecision",
+    "ReleaseGateConfig", "ReleaseGateDecision", "ReleaseAttributionFinding",
     "WorkflowActionLog", "WorkflowActionPermission",
     "WorkflowActionSchedule", "WorkflowSchedulePermission",
     "ReleaseAIEvaluation", "ReleaseAnalysisTask",
@@ -97,6 +97,7 @@ from infrastructure.persistence.models.notifications import (
 from infrastructure.persistence.models.release_management import (
     ReleaseAIEvaluation,
     ReleaseAnalysisTask,
+    ReleaseAttributionFinding,
     ReleaseBuildGroup,
     ReleaseBuildRun,
     ReleaseCompatFinding,
