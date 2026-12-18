@@ -452,3 +452,24 @@ class ReleaseAttributionFinding(Base):
             name="uq_release_attr_run_component_rule",
         ),
     )
+
+
+class ReleaseRuntimeSignal(Base):
+    """运行期配套失败信号（P1-B）"""
+    __tablename__ = "release_runtime_signals"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=False, index=True)
+    snapshot_id = Column(BigInteger, ForeignKey("release_snapshots.id"), nullable=True)
+    preflight_id = Column(BigInteger, ForeignKey("release_preflight_results.id"), nullable=True)
+    finding_id = Column(BigInteger, ForeignKey("release_compat_findings.id"), nullable=True)
+    signal_type = Column(String(50), nullable=False)
+    component_name = Column(String(255), index=True)
+    matched_line = Column(String(500))
+    line_hash = Column(String(32), nullable=False)
+    predicted = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint("run_id", "line_hash", name="uq_release_runtime_run_signal"),
+    )
