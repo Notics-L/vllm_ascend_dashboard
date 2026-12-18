@@ -540,6 +540,25 @@ export interface GateDecision {
   created_at?: string | null
 }
 
+export interface AttributionFinding {
+  id: number
+  run_id: number
+  snapshot_id?: number | null
+  rule_id?: number | null
+  component_name?: string | null
+  verdict: 'confirmed' | 'likely' | 'candidate' | 'insufficient'
+  confidence?: number | null
+  candidate_commits: Array<Record<string, unknown>>
+  candidate_prs: Array<Record<string, unknown>>
+  authors: string[]
+  reviewers: string[]
+  evidence: Record<string, unknown>
+  counter_evidence: string[]
+  verdict_reason?: string | null
+  generated_at?: string | null
+  created_at?: string | null
+}
+
 export interface GateEvaluateResult {
   preflight: PreflightResult
   config: GateConfig
@@ -1218,6 +1237,31 @@ export const listGateDecisions = async (
   } = {},
 ): Promise<GateDecision[]> => {
   const response = await api.get<GateDecision[]>('/release-management/gate/decisions', { params })
+  return response.data
+}
+
+// ==================== 失败溯源 ====================
+
+export const getRunAttribution = async (runId: number): Promise<AttributionFinding[]> => {
+  const response = await api.get<AttributionFinding[]>(
+    `/release-management/runs/${runId}/attribution`,
+  )
+  return response.data
+}
+
+export const recomputeAttribution = async (
+  runId: number,
+  data: { include_github?: boolean; log_text?: string } = {},
+): Promise<AttributionFinding[]> => {
+  const response = await api.post<AttributionFinding[]>(
+    `/release-management/runs/${runId}/attribution/recompute`,
+    data,
+  )
+  return response.data
+}
+
+export const getAttributionDetail = async (id: number): Promise<AttributionFinding> => {
+  const response = await api.get<AttributionFinding>(`/release-management/attribution/${id}`)
   return response.data
 }
 
