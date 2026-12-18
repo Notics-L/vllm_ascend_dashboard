@@ -1,12 +1,15 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { message } from 'antd'
 import { isAxiosError } from 'axios'
-import { saveEvaluation, type AnalysisRow, type Evaluation, type getAnalysisPage } from '../../../services/dailyAnalysis'
+import { useCurrentUser } from '../../../hooks/useCurrentUser'
+import { saveEvaluation, type AdviceTurn, type Evaluation, type EvaluationSection, type getAnalysisPage } from '../../../services/dailyAnalysis'
 
 type Draft = Pick<Evaluation, 'classification' | 'localization' | 'reason'>
 type Page = Awaited<ReturnType<typeof getAnalysisPage>>
 const analysesKey = ['daily-pipeline', 'agent-evaluation', 'analyses']
+const adviceKey = ['daily-pipeline', 'failure-advice']
+export type Evaluatable = Pick<AdviceTurn, 'id' | 'review' | 'analysis'>
 
 function updatePage(page: Page | undefined, id: string, review: Evaluation | null) {
   const row = page?.items.find(item => item.id === id)
@@ -27,10 +30,41 @@ function updatePage(page: Page | undefined, id: string, review: Evaluation | nul
 
 export function useInlineEvaluation() {
   const client = useQueryClient()
+  const { data: user } = useCurrentUser()
+  const editable = user?.role === 'admin' || user?.role === 'super_admin'
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const pending = useRef(new Map<string, Promise<Evaluation | null>>())
+  const channel = useRef<BroadcastChannel | null>(null)
 
-  function update(row: AnalysisRow, change: Partial<Draft>) {
+  const refreshSection = useCallback((section: EvaluationSection) => {
+    void client.invalidateQueries({ queryKey: ['daily-pipeline', 'agent-evaluation', section] })
+    if (section === 'analyses') void client.invalidateQueries({ queryKey: adviceKey })
+  }, [client])
+
+  function notifyDeletion(section: EvaluationSection) {
+    refreshSection(section)
+    channel.current?.postMessage({ deletedFrom: section })
+  }
+
+  // The progress link opens another tab. Never broadcast evaluation contents.
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const updates = new BroadcastChannel('daily-agent-evaluation')
+    channel.current = updates
+    updates.onmessage = ({ data: id }) => {
+      if (id?.deletedFrom === 'analyses' || id?.deletedFrom === 'interceptions') {
+        refreshSection(id.deletedFrom)
+        return
+      }
+      if (typeof id !== 'string') return
+      void client.invalidateQueries({ queryKey: analysesKey })
+      void client.invalidateQueries({ queryKey: adviceKey, predicate: query =>
+        (query.state.data as AdviceTurn[] | undefined)?.some(turn => turn.id === id) ?? false })
+    }
+    return () => { updates.close(); channel.current = null }
+  }, [client, refreshSection])
+
+  function update(row: Evaluatable, change: Partial<Draft>) {
     const { id, review } = row
     const current = drafts[id] ?? review
     const draft = {
@@ -45,11 +79,15 @@ export function useInlineEvaluation() {
     pending.current.set(id, request)
     void request.then(saved => {
       client.setQueriesData<Page>({ queryKey: analysesKey }, page => updatePage(page, id, saved))
+      client.setQueriesData<AdviceTurn[]>({ queryKey: adviceKey }, turns =>
+        turns?.map(turn => turn.id === id ? { ...turn, review: saved } : turn))
+      if (pending.current.get(id) === request) channel.current?.postMessage(id)
     }, error => {
       if (pending.current.get(id) !== request) return
       const detail = isAxiosError(error) ? error.response?.data?.detail : null
       void message.error(typeof detail === 'string' ? detail : '评价保存失败，请稍后重试')
       void client.invalidateQueries({ queryKey: analysesKey })
+      void client.invalidateQueries({ queryKey: adviceKey })
     }).finally(() => {
       if (pending.current.get(id) !== request) return
       pending.current.delete(id)
@@ -61,5 +99,5 @@ export function useInlineEvaluation() {
     })
   }
 
-  return { drafts, update }
+  return { drafts, update, editable, notifyDeletion }
 }

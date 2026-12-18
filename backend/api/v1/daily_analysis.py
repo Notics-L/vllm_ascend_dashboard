@@ -7,8 +7,11 @@ from pydantic import BaseModel, StringConstraints
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from daily_pipeline.agent_evaluation import (
     EvaluationConflict,
+    EvaluationDelete,
     EvaluationInput,
+    EvaluationList,
     analysis_page,
+    delete_evaluations,
     interception_page,
     save_evaluation,
 )
@@ -56,6 +59,18 @@ async def recommendation_interceptions(
 ):
     try:
         return await interception_page(db, page, size, start, end, name)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/agent-evaluation/{section}")
+async def delete_agent_evaluations(
+    section: EvaluationList, body: EvaluationDelete, db: DbSession, user: CurrentAdminUser,
+):
+    try:
+        return await delete_evaluations(db, section, body)
+    except EvaluationConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

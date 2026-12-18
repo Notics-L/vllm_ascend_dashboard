@@ -94,6 +94,7 @@ class DailyAnalysisEvaluation(Base):
     reason = Column(Text)
     # Older hand-written ratings are retained without enrolling historical turns.
     recorded_at = Column(DATETIME(fsp=6))
+    deleted_at = Column(DATETIME(fsp=6))
     reviewer = Column(String(255))
     updated_at = Column(DATETIME(fsp=6), nullable=False)
 
@@ -112,6 +113,7 @@ class DailyRecommendationInterception(Base):
     confirmed_pr = Column(BigInteger, nullable=False)
     pr_numbers = Column(JSON, nullable=False)
     reason = Column(Text)
+    deleted_at = Column(DATETIME(fsp=6))
 
 
 class DailyPipelineProcessNode(Base):

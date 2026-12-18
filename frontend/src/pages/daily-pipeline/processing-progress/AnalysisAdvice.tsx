@@ -5,10 +5,12 @@ import { Button, Card, Collapse, Empty, Input, Space, Spin, Tabs, Tag, Typograph
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import type { DailyFailedCaseDetail } from '../../../types/dailyPipeline'
-import { useCurrentUser } from '../../../hooks/useCurrentUser'
+import { ResultEvaluation } from '../agent-evaluation/EvaluationControls'
+import { useInlineEvaluation } from '../agent-evaluation/useInlineEvaluation'
 import { useDailyRefreshFeedback } from '../shared/useDailyRefreshFeedback'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
 import {
+  analysisTriggerLabel,
   getAdvice,
   requestAdvice,
   type Advice,
@@ -16,6 +18,7 @@ import {
   type Comparison,
   type Evidence,
 } from '../../../services/dailyAnalysis'
+import { formatCollectionTime } from '../collection/collectionDisplay'
 
 const categories: Record<string, { label: string; color: string }> = {
   code: { label: '代码问题', color: 'blue' },
@@ -258,7 +261,8 @@ export function LocalizationFinding({ data, showTitle = true }: { data: Advice; 
 function useFailureAdvice(failureId: string) {
   return useQuery({
     queryKey: ['daily-pipeline', 'failure-advice', failureId],
-    queryFn: () => getAdvice(failureId),
+    queryFn: ({ signal }) => getAdvice(failureId, signal),
+    refetchOnWindowFocus: true,
     staleTime: 0,
     retry: false,
     refetchInterval: q => q.state.data?.some(isActive) ? 3000 : false,
@@ -271,8 +275,7 @@ export function StageRecommendation({ failureId, stage, canRequest }: {
   canRequest: boolean
 }) {
   const history = useFailureAdvice(failureId)
-  const { data: user } = useCurrentUser()
-  const admin = user?.role === 'admin' || user?.role === 'super_admin'
+  const evaluation = useInlineEvaluation()
   const isClassification = stage === 'classify'
   const title = isClassification ? 'Agent 推荐分类' : '引入问题的候选 PR'
   const turns = history.data || []
@@ -300,15 +303,20 @@ export function StageRecommendation({ failureId, stage, canRequest }: {
   return <section className="daily-processing-recommendation" aria-label={title}>
     <div className="daily-recommendation-heading daily-cases-actions">
       <Typography.Text className="daily-failure-section-title">{title}</Typography.Text>
-      {canRequest && admin && <Button size="small" type="primary"
+      {canRequest && evaluation.editable && <Button size="small" type="primary"
         loading={submit.isPending} disabled={busy || history.isLoading} onClick={() => submit.mutate()}>
         {isClassification ? '获取分类建议' : '定位 PR'}
       </Button>}
     </div>
-    {latest && <AnalysisActivity key={latest.id} turn={latest} />}
+    {latest && <>
+      <Typography.Text type="secondary">{analysisTriggerLabel(latest)} · {formatCollectionTime(latest.createdAt)}</Typography.Text>
+      <AnalysisActivity key={latest.id} turn={latest} />
+    </>}
     {content && <div className="daily-agent-conclusion" aria-live="polite">
       {latest?.status === 'completed' && data && <strong>分析结论</strong>}
       {content}
+      {latest?.canEvaluate && <ResultEvaluation key={latest.id} row={latest} evaluation={evaluation}
+        field={isClassification ? 'classification' : 'localization'} />}
     </div>}
   </section>
 }
@@ -327,8 +335,8 @@ export default function AnalysisAdvice({ failure }: { failure: DailyFailedCaseDe
 
 function AnalysisPanel({ failureId }: { failureId: string }) {
   const [question, setQuestion] = useState('')
-  const { data: user } = useCurrentUser()
-  const canAsk = user?.role === 'admin' || user?.role === 'super_admin'
+  const evaluation = useInlineEvaluation()
+  const canAsk = evaluation.editable
   const query = useFailureAdvice(failureId)
   const refresh = useDailyRefreshFeedback(query.refetch)
   const mutation = useMutation({ mutationFn: (text?: string) => requestAdvice(failureId, text), onSuccess: async () => {
@@ -348,12 +356,13 @@ function AnalysisPanel({ failureId }: { failureId: string }) {
     <Tabs items={[{ key: 'advice', label: '分析与对话', children: <>
       {!turns.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无分析建议" />}
       {turns.map(t => <section key={t.id} style={{ marginBottom: 16 }}>
-        <Space wrap><strong>{t.kind === 'chat' ? t.operator || '执行人' : ({ analysis: '失败分析', classify: '问题分类', locate: 'PR 定位' })[t.kind]}</strong><Tag>{states[t.status]}</Tag><Typography.Text type="secondary">{localTime(t.createdAt)}</Typography.Text></Space>
+        <Space wrap><strong>{t.kind === 'chat' ? t.operator || '执行人' : analysisTriggerLabel(t)}</strong><Tag>{states[t.status]}</Tag><Typography.Text type="secondary">{localTime(t.createdAt)}</Typography.Text></Space>
         {t.question && <p style={{ whiteSpace: 'pre-wrap' }}>{t.question}</p>}
         {t.kind !== 'chat' && <AnalysisActivity turn={t} />}
         {t.analysis && <Typography.Title level={5}>分析结论</Typography.Title>}
         {t.analysis?.classification && <ClassificationFinding classification={t.analysis.classification} />}
         {t.analysis && <LocalizationFinding data={t.analysis} />}
+        {t.canEvaluate && <ResultEvaluation row={t} evaluation={evaluation} />}
         {t.answer && <ReadableProse text={t.answer} collapsible={false} />}
         {t.error && <p role="alert">{t.error}</p>}
       </section>)}

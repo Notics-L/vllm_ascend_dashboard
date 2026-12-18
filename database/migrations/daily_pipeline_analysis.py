@@ -16,9 +16,17 @@ async def run():
         await conn.run_sync(table.create, checkfirst=True)
         reviews = DailyAnalysisEvaluation.__table__
         await conn.run_sync(reviews.create, checkfirst=True)
-        await conn.run_sync(DailyRecommendationInterception.__table__.create, checkfirst=True)
+        hits = DailyRecommendationInterception.__table__
+        await conn.run_sync(hits.create, checkfirst=True)
         if conn.dialect.name == "mysql":
             fields = await conn.run_sync(lambda c: {col["name"]: col for col in inspect(c).get_columns(reviews.name)})
+            if "deleted_at" not in fields:
+                await conn.execute(text("ALTER TABLE daily_pipeline_analysis_evaluations ADD deleted_at DATETIME(6) NULL"))
+            hit_fields = await conn.run_sync(lambda c: {col["name"] for col in inspect(c).get_columns(hits.name)})
+            if "deleted_at" not in hit_fields:
+                await conn.execute(text(
+                    "ALTER TABLE daily_pipeline_recommendation_interceptions ADD deleted_at DATETIME(6) NULL"
+                ))
             # No INSERT ... SELECT: only new completions should enter the evaluation queue.
             if "recorded_at" not in fields:
                 await conn.execute(text("ALTER TABLE daily_pipeline_analysis_evaluations ADD recorded_at DATETIME(6) NULL"))

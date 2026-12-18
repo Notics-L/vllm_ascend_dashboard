@@ -5,11 +5,13 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from daily_pipeline.agent_evaluation import review_info
 from daily_pipeline.harness_config import MODEL_SETTING, model_config
 from daily_pipeline.harness_config import ModelSettings as ModelSettings
 from infrastructure.core.security import encrypt_api_key
 from infrastructure.persistence.daily_pipeline_settings import set_setting
 from infrastructure.persistence.models.daily_pipeline_tracking import (
+    DailyAnalysisEvaluation,
     DailyAnalysisTurn,
     DailyPipelineFailure,
 )
@@ -86,8 +88,14 @@ async def queue_turn(db, failure_id, question, operator, *, stage=None):
 async def history(db, failure_id):
     if not await db.get(DailyPipelineFailure, failure_id):
         raise LookupError("失败用例不存在")
-    rows = await db.scalars(
-        select(DailyAnalysisTurn)
+    rows = await db.execute(
+        select(DailyAnalysisTurn, DailyAnalysisEvaluation)
+        .outerjoin(
+            DailyAnalysisEvaluation,
+            (DailyAnalysisEvaluation.turn_id == DailyAnalysisTurn.id)
+            & DailyAnalysisEvaluation.recorded_at.is_not(None)
+            & DailyAnalysisEvaluation.deleted_at.is_(None),
+        )
         .where(DailyAnalysisTurn.failure_id == failure_id)
         .order_by(DailyAnalysisTurn.id)
     )
@@ -98,12 +106,15 @@ async def history(db, failure_id):
             "status": row.status,
             "question": row.question,
             "operator": row.operator,
+            "triggerMode": "automatic" if row.operator is None else "manual",
             "model": row.model,
             "answer": row.answer,
             "analysis": row.analysis,
+            "canEvaluate": review is not None,
+            "review": review_info(review),
             "events": row.events or [],
             "error": row.error,
             "createdAt": row.created_at.isoformat() + "Z",
         }
-        for row in rows
+        for row, review in rows
     ]
