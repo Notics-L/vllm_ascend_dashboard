@@ -130,6 +130,11 @@ def _finding(
     message: str,
     evidence: dict[str, Any],
 ) -> dict[str, Any]:
+    confidence = _get(rule, "confidence")
+    try:
+        confidence_value = float(confidence) if confidence is not None else None
+    except (TypeError, ValueError):
+        confidence_value = None
     return {
         "rule_id": _get(rule, "id"),
         "rule_name": _get(rule, "rule_name"),
@@ -137,7 +142,7 @@ def _finding(
         "right_component": _get(rule, "right_component"),
         "status": status,
         "severity": severity,
-        "confidence": _get(rule, "confidence"),
+        "confidence": confidence_value,
         "message": message,
         "evidence": evidence,
     }
@@ -242,6 +247,41 @@ def evaluate_rule(
         )
 
     return None
+
+
+SEVERITY_RANK = {"info": 1, "warn": 2, "block": 3}
+STATUS_RANK = {"pass": 0, "unknown": 1, "warning": 2, "violation": 3}
+
+
+def aggregate_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """同一规则在多阶段命中时，保留最高严重级别与状态。"""
+    aggregated: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
+    for finding in findings:
+        key = (
+            finding.get("rule_id"),
+            finding.get("left_component"),
+            finding.get("right_component"),
+        )
+        current = aggregated.get(key)
+        if current is None:
+            aggregated[key] = dict(finding, phases=[finding.get("phase")])
+            continue
+        phases = current.get("phases") or []
+        phase = finding.get("phase")
+        if phase and phase not in phases:
+            phases.append(phase)
+        current["phases"] = phases
+        current_rank = (
+            SEVERITY_RANK.get(current.get("severity"), 0),
+            STATUS_RANK.get(current.get("status"), 0),
+        )
+        new_rank = (
+            SEVERITY_RANK.get(finding.get("severity"), 0),
+            STATUS_RANK.get(finding.get("status"), 0),
+        )
+        if new_rank > current_rank:
+            aggregated[key] = dict(finding, phases=phases)
+    return list(aggregated.values())
 
 
 def summarize(findings: list[dict[str, Any]]) -> dict[str, Any]:

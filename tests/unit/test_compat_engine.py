@@ -2,6 +2,7 @@
 from datetime import UTC, datetime, timedelta
 
 from release_management.compat_engine import (
+    aggregate_findings,
     build_component_index,
     evaluate_rule,
     evaluate_snapshot,
@@ -168,3 +169,26 @@ class TestEvaluateSnapshot:
         assert result["phase"] == "declared"
         assert result["findings"][0]["phase"] == "declared"
         assert result["summary"]["status"] == "pass"
+
+
+class TestAggregateFindings:
+    def test_keeps_highest_severity_and_merges_phases(self):
+        findings = [
+            {"rule_id": 1, "left_component": "torch", "right_component": "triton",
+             "status": "pass", "severity": "warn", "phase": "declared"},
+            {"rule_id": 1, "left_component": "torch", "right_component": "triton",
+             "status": "violation", "severity": "warn", "phase": "observed"},
+        ]
+        aggregated = aggregate_findings(findings)
+        assert len(aggregated) == 1
+        assert aggregated[0]["status"] == "violation"
+        assert aggregated[0]["phases"] == ["declared", "observed"]
+
+    def test_different_rules_are_kept(self):
+        findings = [
+            {"rule_id": 1, "left_component": "torch", "right_component": "triton",
+             "status": "violation", "severity": "warn", "phase": "declared"},
+            {"rule_id": 2, "left_component": "torch", "right_component": "cann",
+             "status": "warning", "severity": "info", "phase": "declared"},
+        ]
+        assert len(aggregate_findings(findings)) == 2

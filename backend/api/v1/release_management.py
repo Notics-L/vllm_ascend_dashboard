@@ -27,6 +27,7 @@ from release_management.collector import ReleaseWorkflowCollector
 from release_management.compat_rule_import import build_template_xlsx
 from release_management.compat_rule_store import CompatRuleStore
 from release_management.dependency_tree_service import DependencyTreeService
+from release_management.preflight_service import PreflightService
 from release_management.report_generator import ReportGenerator
 from release_management.service import ReleaseManagementService
 from release_management.third_party_service import ThirdPartyService
@@ -1518,4 +1519,83 @@ async def set_compat_rule_deprecated(
     if not result:
         raise HTTPException(404, f"规则 {rule_id} 不存在")
     return result
+
+# ==================== 配套预检 ====================
+
+@router.post("/release-management/preflight")
+async def run_preflight(
+    db: DbSession,
+    current_user: CurrentUser,
+    data: dict[str, Any] = Body(...),
+):
+    """按 run 或 workflow+commit 触发预检"""
+    service = PreflightService(db)
+    env_context = data.get("env_context") or None
+    run_id = data.get("run_id")
+    if run_id is not None:
+        result = await service.preflight_by_run(
+            int(run_id), env_override=env_context, created_by=current_user.username
+        )
+    else:
+        workflow_id = data.get("workflow_id")
+        commit_sha = data.get("commit_sha")
+        if workflow_id is None or not commit_sha:
+            raise HTTPException(400, "需要 run_id 或 workflow_id + commit_sha")
+        result = await service.preflight_by_commit(
+            int(workflow_id),
+            str(commit_sha),
+            env_override=env_context,
+            pr_number=data.get("pr_number"),
+            created_by=current_user.username,
+        )
+    if not result:
+        raise HTTPException(404, "未找到可用于预检的快照")
+    return result
+
+
+@router.get("/release-management/preflight")
+async def list_preflight_results(
+    db: DbSession,
+    current_user: CurrentUser,
+    commit_sha: str | None = Query(None),
+    run_id: int | None = Query(None),
+    workflow_id: int | None = Query(None),
+    limit: int = Query(20, ge=1, le=100),
+):
+    return await PreflightService(db).list_preflights(
+        commit_sha=commit_sha,
+        run_id=run_id,
+        workflow_id=workflow_id,
+        limit=limit,
+    )
+
+
+@router.get("/release-management/preflight/{preflight_id}")
+async def get_preflight_result(
+    db: DbSession,
+    current_user: CurrentUser,
+    preflight_id: int,
+):
+    result = await PreflightService(db).get_preflight(preflight_id)
+    if not result:
+        raise HTTPException(404, f"预检结果 {preflight_id} 不存在")
+    return result
+
+
+@router.get("/release-management/runs/{run_id}/compat-findings")
+async def get_run_compat_findings(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    return await PreflightService(db).get_run_findings(run_id)
+
+
+@router.get("/release-management/snapshots/{snapshot_id}/compat-findings")
+async def get_snapshot_compat_findings(
+    db: DbSession,
+    current_user: CurrentUser,
+    snapshot_id: int,
+):
+    return await PreflightService(db).get_snapshot_findings(snapshot_id)
 
