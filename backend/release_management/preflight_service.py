@@ -13,6 +13,7 @@ from infrastructure.persistence.models import (
     ReleasePreflightResult,
     ReleaseSnapshot,
     ReleaseSnapshotItem,
+    ReleaseWorkflow,
 )
 from release_management.compat_engine import (
     aggregate_findings,
@@ -20,6 +21,7 @@ from release_management.compat_engine import (
     summarize,
 )
 from release_management.preflight_store import replace_findings, save_preflight_result
+from release_management.repo_scope import filter_rules_by_scope
 
 
 class PreflightService:
@@ -51,10 +53,24 @@ class PreflightService:
             payload["phase_results"] = report.get("phase_results", [])
         return payload
 
-    async def _active_rules(self) -> list[ReleaseCompatRule]:
-        return list((await self.db.execute(
+    async def _active_rules(
+        self,
+        repo_owner: str | None = None,
+        repo_name: str | None = None,
+    ) -> list[ReleaseCompatRule]:
+        rules = list((await self.db.execute(
             select(ReleaseCompatRule).where(ReleaseCompatRule.status == "active")
         )).scalars().all())
+        return filter_rules_by_scope(rules, repo_owner, repo_name)
+
+    async def _workflow_repo(
+        self,
+        workflow_id: int,
+    ) -> tuple[str | None, str | None]:
+        workflow = await self.db.get(ReleaseWorkflow, workflow_id)
+        if not workflow:
+            return None, None
+        return workflow.repo_owner, workflow.repo_name
 
     async def _snapshots(
         self, workflow_id: int, commit_sha: str
@@ -89,7 +105,8 @@ class PreflightService:
         snapshots = await self._snapshots(workflow_id, commit_sha)
         if not snapshots:
             return None
-        rules = await self._active_rules()
+        repo_owner, repo_name = await self._workflow_repo(workflow_id)
+        rules = await self._active_rules(repo_owner, repo_name)
 
         all_findings: list[dict[str, Any]] = []
         phase_results: list[dict[str, Any]] = []

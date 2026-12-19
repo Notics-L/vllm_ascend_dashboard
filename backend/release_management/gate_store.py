@@ -60,14 +60,22 @@ class GateStore:
         rows = (await self.db.execute(stmt)).scalars().all()
         return [_config_dict(row) for row in rows]
 
-    async def resolve_config(self, workflow_id: int | None, branch: str | None) -> dict[str, Any]:
+    async def resolve_config(
+        self,
+        workflow_id: int | None,
+        branch: str | None,
+        repo_owner: str | None = None,
+        repo_name: str | None = None,
+    ) -> dict[str, Any]:
         rows = (await self.db.execute(
             select(ReleaseGateConfig).where(
                 (ReleaseGateConfig.workflow_id == workflow_id)
                 | (ReleaseGateConfig.workflow_id.is_(None))
             )
         )).scalars().all()
-        return resolve_config(list(rows), workflow_id, branch)
+        return resolve_config(
+            list(rows), workflow_id, branch, repo_owner, repo_name
+        )
 
     async def upsert_config(
         self,
