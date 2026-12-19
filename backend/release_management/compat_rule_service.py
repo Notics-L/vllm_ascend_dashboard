@@ -23,6 +23,7 @@ SOURCES = (
     "package_metadata",
     "ci_known_good",
     "failure_mining",
+    "rule_mining",
 )
 VERSION_ENV_KEYS = ("python", "cann")
 LIST_ENV_KEYS = ("arch", "os", "device", "build_variant")
