@@ -10,6 +10,7 @@ from infrastructure.persistence.models import (
     ReleaseCompatFinding,
     ReleaseCompatRule,
 )
+from release_management.compat_rule_seed import seed_compat_rules
 
 logger = logging.getLogger("release_compat_rules_migration")
 MIGRATION_VERSION = "20261216_release_compat_rules"
@@ -34,9 +35,14 @@ async def run() -> dict[str, int]:
                 lambda sync, table=table: table.create(sync, checkfirst=True)
             )
 
+    async with SessionLocal() as db:
+        seed_result = await seed_compat_rules(db)
+
     if await _already_applied():
-        logger.info("Compatibility rule migration already applied; skipping")
-        return {"skipped": 1}
+        logger.info(
+            "Compatibility rule migration already applied; seed=%s", seed_result
+        )
+        return {"skipped": 1, "seed_created": seed_result["created"]}
 
     async with SessionLocal() as db:
         await db.execute(
@@ -48,5 +54,5 @@ async def run() -> dict[str, int]:
         )
         await db.commit()
 
-    logger.info("Compatibility rule tables created")
-    return {"created": 1}
+    logger.info("Compatibility rule tables created; seed=%s", seed_result)
+    return {"created": 1, "seed_created": seed_result["created"]}

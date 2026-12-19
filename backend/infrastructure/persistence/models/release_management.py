@@ -351,3 +351,125 @@ class ReleaseCompatFinding(Base):
     message = Column(Text)
     evidence = Column(JSON)
     created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+
+class ReleasePreflightResult(Base):
+    """配套预检结果"""
+    __tablename__ = "release_preflight_results"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=False, index=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=True, index=True)
+    commit_sha = Column(String(40), nullable=False, index=True)
+    branch = Column(String(255))
+    pr_number = Column(Integer)
+    status = Column(String(20), nullable=False)
+    block_count = Column(Integer, nullable=False, default=0)
+    warn_count = Column(Integer, nullable=False, default=0)
+    info_count = Column(Integer, nullable=False, default=0)
+    pass_count = Column(Integer, nullable=False, default=0)
+    phase_summary = Column(JSON)
+    env_context = Column(JSON)
+    report = Column(JSON)
+    created_by = Column(String(255))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)
+
+
+class ReleaseGateConfig(Base):
+    """配套门禁配置（P1-A）"""
+    __tablename__ = "release_gate_configs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=True, index=True)
+    branch_pattern = Column(String(255), nullable=False, default="")
+    mode = Column(String(20), nullable=False, default="warn")
+    min_confidence = Column(Numeric(4, 3), nullable=False, default=0.8)
+    exempt_labels = Column(JSON)
+    notes = Column(String(500))
+    created_by = Column(String(255))
+    updated_by = Column(String(255))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(
+        DateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "workflow_id", "branch_pattern", name="uq_release_gate_config_scope"
+        ),
+    )
+
+
+class ReleaseGateDecision(Base):
+    """配套门禁决策记录（P1-A）"""
+    __tablename__ = "release_gate_decisions"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    preflight_id = Column(
+        BigInteger, ForeignKey("release_preflight_results.id"), nullable=False, index=True
+    )
+    workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=False, index=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=True, index=True)
+    commit_sha = Column(String(40), nullable=False, index=True)
+    pr_number = Column(Integer, index=True)
+    mode = Column(String(20), nullable=False)
+    decision = Column(String(20), nullable=False)
+    exempted = Column(Boolean, nullable=False, default=False)
+    exemption_source = Column(String(255))
+    reason = Column(String(1000))
+    details = Column(JSON)
+    github_check_run_id = Column(BigInteger)
+    github_comment_id = Column(BigInteger)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)
+
+
+class ReleaseAttributionFinding(Base):
+    """配套失败溯源结论（P1-C）"""
+    __tablename__ = "release_attribution_findings"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=False, index=True)
+    snapshot_id = Column(BigInteger, ForeignKey("release_snapshots.id"), nullable=True)
+    rule_id = Column(BigInteger, ForeignKey("release_compat_rules.id"), nullable=True)
+    component_name = Column(String(255))
+    verdict = Column(String(20), nullable=False)
+    confidence = Column(Numeric(4, 3))
+    candidate_commits = Column(JSON)
+    candidate_prs = Column(JSON)
+    authors = Column(JSON)
+    reviewers = Column(JSON)
+    evidence = Column(JSON)
+    counter_evidence = Column(JSON)
+    verdict_reason = Column(String(1000))
+    generated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id",
+            "component_name",
+            "rule_id",
+            name="uq_release_attr_run_component_rule",
+        ),
+    )
+
+
+class ReleaseRuntimeSignal(Base):
+    """运行期配套失败信号（P1-B）"""
+    __tablename__ = "release_runtime_signals"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=False, index=True)
+    snapshot_id = Column(BigInteger, ForeignKey("release_snapshots.id"), nullable=True)
+    preflight_id = Column(BigInteger, ForeignKey("release_preflight_results.id"), nullable=True)
+    finding_id = Column(BigInteger, ForeignKey("release_compat_findings.id"), nullable=True)
+    signal_type = Column(String(50), nullable=False)
+    component_name = Column(String(255), index=True)
+    matched_line = Column(String(500))
+    line_hash = Column(String(32), nullable=False)
+    predicted = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint("run_id", "line_hash", name="uq_release_runtime_run_signal"),
+    )

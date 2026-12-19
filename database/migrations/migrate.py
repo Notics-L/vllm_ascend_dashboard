@@ -109,8 +109,20 @@ from database.migrations.release_third_party_dependency_tree import (
 from database.migrations.release_snapshot_phase_model import (
     run as migrate_release_snapshot_phase_model,
 )
+from database.migrations.release_attribution_findings import (
+    run as migrate_release_attribution_findings,
+)
 from database.migrations.release_compat_rules import (
     run as migrate_release_compat_rules,
+)
+from database.migrations.release_gate_configs import (
+    run as migrate_release_gate_configs,
+)
+from database.migrations.release_preflight_results import (
+    run as migrate_release_preflight_results,
+)
+from database.migrations.release_runtime_signals import (
+    run as migrate_release_runtime_signals,
 )
 from database.migrations.failure_analysis_quality import run as migrate_failure_analysis_quality
 from database.migrations.action_python_functions import run as migrate_python_functions
@@ -187,6 +199,10 @@ async def migrate() -> None:
     await migrate_release_third_party_dependency_tree()
     await migrate_release_snapshot_phase_model()
     await migrate_release_compat_rules()
+    await migrate_release_preflight_results()
+    await migrate_release_gate_configs()
+    await migrate_release_attribution_findings()
+    await migrate_release_runtime_signals()
     await migrate_failure_analysis_quality()
     image_build_monitor_result = await migrate_image_build_monitor()
     await migrate_image_build_workflows()

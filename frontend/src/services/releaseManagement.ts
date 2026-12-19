@@ -435,6 +435,137 @@ export interface CompatRuleImportResult {
   errors: Array<{ row: number | null; rule_name?: string; errors: string[] }>
 }
 
+export type PreflightStatus = 'pass' | 'warn' | 'block'
+
+export interface CompatFinding {
+  id?: number | null
+  snapshot_id?: number | null
+  phase?: string | null
+  phases?: string[]
+  rule_id?: number | null
+  rule_name?: string | null
+  left_component?: string | null
+  right_component?: string | null
+  status: 'pass' | 'violation' | 'warning' | 'unknown' | 'not_applicable'
+  severity: 'block' | 'warn' | 'info'
+  confidence?: number | null
+  message?: string | null
+  evidence?: Record<string, unknown>
+  created_at?: string | null
+}
+
+export interface PreflightPhaseSummary {
+  status: PreflightStatus
+  block_count?: number
+  warn_count?: number
+  info_count?: number
+  pass_count?: number
+  [key: string]: unknown
+}
+
+export interface PreflightPhaseResult {
+  phase: string
+  snapshot_id: number
+  summary: PreflightPhaseSummary
+  env_context: Record<string, unknown>
+}
+
+export interface PreflightResult {
+  id: number
+  workflow_id: number
+  run_id: number | null
+  commit_sha: string
+  branch: string | null
+  pr_number: number | null
+  status: PreflightStatus
+  block_count: number
+  warn_count: number
+  info_count: number
+  pass_count: number
+  phase_summary: Record<string, PreflightPhaseSummary>
+  env_context: Record<string, unknown>
+  created_by: string | null
+  created_at: string | null
+  findings?: CompatFinding[]
+  phase_results?: PreflightPhaseResult[]
+}
+
+export interface PreflightRunRequest {
+  run_id?: number
+  workflow_id?: number
+  commit_sha?: string
+  pr_number?: number
+  env_context?: Record<string, unknown>
+}
+
+export interface GateConfig {
+  id: number
+  workflow_id: number | null
+  branch_pattern: string
+  mode: 'off' | 'warn' | 'block'
+  min_confidence: number
+  exempt_labels: string[]
+  notes?: string | null
+  created_by?: string | null
+  updated_by?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface GateDecisionDetail {
+  decision: 'pass' | 'warn' | 'block' | 'skipped' | 'error'
+  mode: 'off' | 'warn' | 'block'
+  exempted: boolean
+  exemption_source?: string | null
+  reason?: string | null
+  blocked_findings: Array<Record<string, unknown>>
+  downgraded_findings: Array<Record<string, unknown>>
+}
+
+export interface GateDecision {
+  id: number
+  preflight_id: number
+  workflow_id: number
+  run_id?: number | null
+  commit_sha: string
+  pr_number?: number | null
+  mode: string
+  decision: string
+  exempted: boolean
+  exemption_source?: string | null
+  reason?: string | null
+  details?: Record<string, unknown>
+  github_check_run_id?: number | null
+  github_comment_id?: number | null
+  created_at?: string | null
+}
+
+export interface AttributionFinding {
+  id: number
+  run_id: number
+  snapshot_id?: number | null
+  rule_id?: number | null
+  component_name?: string | null
+  verdict: 'confirmed' | 'likely' | 'candidate' | 'insufficient'
+  confidence?: number | null
+  candidate_commits: Array<Record<string, unknown>>
+  candidate_prs: Array<Record<string, unknown>>
+  authors: string[]
+  reviewers: string[]
+  evidence: Record<string, unknown>
+  counter_evidence: string[]
+  verdict_reason?: string | null
+  generated_at?: string | null
+  created_at?: string | null
+}
+
+export interface GateEvaluateResult {
+  preflight: PreflightResult
+  config: GateConfig
+  labels: string[]
+  decision: GateDecisionDetail
+}
+
 export interface ThirdPartyDependencyNode {
   id?: number
   name: string
@@ -1031,6 +1162,106 @@ export const commitCompatRuleImport = async (
     '/release-management/compat/rules/import/commit',
     { rows, default_action: defaultAction },
   )
+  return response.data
+}
+
+// ==================== 配套预检 ====================
+
+export const runPreflight = async (data: PreflightRunRequest): Promise<PreflightResult> => {
+  const response = await api.post<PreflightResult>('/release-management/preflight', data)
+  return response.data
+}
+
+export const listPreflights = async (
+  params: { commit_sha?: string; run_id?: number; workflow_id?: number; limit?: number } = {},
+): Promise<PreflightResult[]> => {
+  const response = await api.get<PreflightResult[]>('/release-management/preflight', { params })
+  return response.data
+}
+
+export const getPreflight = async (id: number): Promise<PreflightResult> => {
+  const response = await api.get<PreflightResult>(`/release-management/preflight/${id}`)
+  return response.data
+}
+
+export const getRunCompatFindings = async (runId: number): Promise<CompatFinding[]> => {
+  const response = await api.get<CompatFinding[]>(`/release-management/runs/${runId}/compat-findings`)
+  return response.data
+}
+
+export const getSnapshotCompatFindings = async (snapshotId: number): Promise<CompatFinding[]> => {
+  const response = await api.get<CompatFinding[]>(
+    `/release-management/snapshots/${snapshotId}/compat-findings`,
+  )
+  return response.data
+}
+
+// ==================== 配套门禁 ====================
+
+export const getGateConfigs = async (workflowId?: number): Promise<GateConfig[]> => {
+  const response = await api.get<GateConfig[]>('/release-management/gate/config', {
+    params: workflowId === undefined ? {} : { workflow_id: workflowId },
+  })
+  return response.data
+}
+
+export const upsertGateConfig = async (data: Partial<GateConfig>): Promise<GateConfig> => {
+  const response = await api.put<GateConfig>('/release-management/gate/config', data)
+  return response.data
+}
+
+export const evaluateGate = async (data: {
+  preflight_id: number
+  labels?: string[]
+}): Promise<GateEvaluateResult> => {
+  const response = await api.post<GateEvaluateResult>('/release-management/gate/evaluate', data)
+  return response.data
+}
+
+export const applyGate = async (data: {
+  preflight_id: number
+  writeback?: boolean
+  labels?: string[]
+}): Promise<GateDecision> => {
+  const response = await api.post<GateDecision>('/release-management/gate/apply', data)
+  return response.data
+}
+
+export const listGateDecisions = async (
+  params: {
+    commit_sha?: string
+    pr_number?: number
+    run_id?: number
+    workflow_id?: number
+    limit?: number
+  } = {},
+): Promise<GateDecision[]> => {
+  const response = await api.get<GateDecision[]>('/release-management/gate/decisions', { params })
+  return response.data
+}
+
+// ==================== 失败溯源 ====================
+
+export const getRunAttribution = async (runId: number): Promise<AttributionFinding[]> => {
+  const response = await api.get<AttributionFinding[]>(
+    `/release-management/runs/${runId}/attribution`,
+  )
+  return response.data
+}
+
+export const recomputeAttribution = async (
+  runId: number,
+  data: { include_github?: boolean; log_text?: string } = {},
+): Promise<AttributionFinding[]> => {
+  const response = await api.post<AttributionFinding[]>(
+    `/release-management/runs/${runId}/attribution/recompute`,
+    data,
+  )
+  return response.data
+}
+
+export const getAttributionDetail = async (id: number): Promise<AttributionFinding> => {
+  const response = await api.get<AttributionFinding>(`/release-management/attribution/${id}`)
   return response.data
 }
 

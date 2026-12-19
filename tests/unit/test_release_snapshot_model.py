@@ -112,3 +112,24 @@ class TestCompatRuleModels:
         assert {"snapshot_id", "rule_id", "status", "severity", "evidence"}.issubset(
             finding_columns
         )
+
+
+class TestPreflightModels:
+    def test_preflight_result_table(self):
+        from infrastructure.persistence.models import ReleasePreflightResult
+
+        assert ReleasePreflightResult.__tablename__ == "release_preflight_results"
+        columns = {c.name for c in ReleasePreflightResult.__table__.columns}
+        assert {
+            "workflow_id",
+            "run_id",
+            "commit_sha",
+            "status",
+            "block_count",
+            "warn_count",
+            "info_count",
+            "pass_count",
+            "phase_summary",
+            "env_context",
+            "report",
+        }.issubset(columns)

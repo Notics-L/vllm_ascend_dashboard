@@ -1,0 +1,268 @@
+"""配套预检服务（P0-3 step C）。"""
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from infrastructure.persistence.models import (
+    ReleaseBuildRun,
+    ReleaseCompatFinding,
+    ReleaseCompatRule,
+    ReleasePreflightResult,
+    ReleaseSnapshot,
+    ReleaseSnapshotItem,
+)
+from release_management.compat_engine import (
+    aggregate_findings,
+    evaluate_snapshot,
+    summarize,
+)
+from release_management.preflight_store import replace_findings, save_preflight_result
+
+
+class PreflightService:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    @staticmethod
+    def to_dict(row: ReleasePreflightResult, include_report: bool = True) -> dict[str, Any]:
+        payload = {
+            "id": row.id,
+            "workflow_id": row.workflow_id,
+            "run_id": row.run_id,
+            "commit_sha": row.commit_sha,
+            "branch": row.branch,
+            "pr_number": row.pr_number,
+            "status": row.status,
+            "block_count": row.block_count,
+            "warn_count": row.warn_count,
+            "info_count": row.info_count,
+            "pass_count": row.pass_count,
+            "phase_summary": row.phase_summary or {},
+            "env_context": row.env_context or {},
+            "created_by": row.created_by,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        if include_report:
+            report = row.report or {}
+            payload["findings"] = report.get("findings", [])
+            payload["phase_results"] = report.get("phase_results", [])
+        return payload
+
+    async def _active_rules(self) -> list[ReleaseCompatRule]:
+        return list((await self.db.execute(
+            select(ReleaseCompatRule).where(ReleaseCompatRule.status == "active")
+        )).scalars().all())
+
+    async def _snapshots(
+        self, workflow_id: int, commit_sha: str
+    ) -> list[ReleaseSnapshot]:
+        return list((await self.db.execute(
+            select(ReleaseSnapshot)
+            .where(
+                ReleaseSnapshot.workflow_id == workflow_id,
+                ReleaseSnapshot.commit_sha == commit_sha,
+            )
+            .order_by(ReleaseSnapshot.phase)
+        )).scalars().all())
+
+    async def _items(self, snapshot_id: int) -> list[ReleaseSnapshotItem]:
+        return list((await self.db.execute(
+            select(ReleaseSnapshotItem).where(
+                ReleaseSnapshotItem.snapshot_id == snapshot_id
+            )
+        )).scalars().all())
+
+    async def _run(
+        self,
+        *,
+        workflow_id: int,
+        commit_sha: str,
+        run_id: int | None,
+        branch: str | None,
+        pr_number: int | None,
+        env_override: dict[str, Any] | None,
+        created_by: str | None,
+    ) -> dict[str, Any] | None:
+        snapshots = await self._snapshots(workflow_id, commit_sha)
+        if not snapshots:
+            return None
+        rules = await self._active_rules()
+
+        all_findings: list[dict[str, Any]] = []
+        phase_results: list[dict[str, Any]] = []
+        phase_summary: dict[str, Any] = {}
+        merged_env: dict[str, Any] = {}
+
+        for snapshot in snapshots:
+            items = await self._items(snapshot.id)
+            result = evaluate_snapshot(snapshot, items, rules, env_override)
+            await replace_findings(self.db, snapshot.id, result["findings"])
+            phase_summary[result["phase"]] = result["summary"]
+            phase_results.append({
+                "phase": result["phase"],
+                "snapshot_id": result["snapshot_id"],
+                "summary": result["summary"],
+                "env_context": result["env_context"],
+            })
+            if result["env_context"]:
+                merged_env = result["env_context"]
+            all_findings.extend(result["findings"])
+
+        findings = aggregate_findings(all_findings)
+        summary = summarize(findings)
+        env_context = dict(merged_env)
+        env_context.update(env_override or {})
+        report = {
+            "findings": findings,
+            "phase_results": phase_results,
+            "summary": summary,
+        }
+        row = await save_preflight_result(
+            self.db,
+            workflow_id=workflow_id,
+            run_id=run_id,
+            commit_sha=commit_sha,
+            branch=branch,
+            pr_number=pr_number,
+            summary=summary,
+            phase_summary=phase_summary,
+            env_context=env_context,
+            report=report,
+            created_by=created_by,
+        )
+        await self.db.commit()
+        await self.db.refresh(row)
+        return self.to_dict(row)
+
+    async def preflight_by_run(
+        self,
+        run_id: int,
+        env_override: dict[str, Any] | None = None,
+        created_by: str | None = None,
+    ) -> dict[str, Any] | None:
+        run = await self.db.get(ReleaseBuildRun, run_id)
+        if not run or not run.commit_sha:
+            return None
+        return await self._run(
+            workflow_id=run.workflow_id,
+            commit_sha=run.commit_sha,
+            run_id=run.id,
+            branch=run.branch,
+            pr_number=None,
+            env_override=env_override,
+            created_by=created_by,
+        )
+
+    async def preflight_by_commit(
+        self,
+        workflow_id: int,
+        commit_sha: str,
+        env_override: dict[str, Any] | None = None,
+        pr_number: int | None = None,
+        created_by: str | None = None,
+    ) -> dict[str, Any] | None:
+        run = (await self.db.execute(
+            select(ReleaseBuildRun)
+            .where(
+                ReleaseBuildRun.workflow_id == workflow_id,
+                ReleaseBuildRun.commit_sha == commit_sha,
+            )
+            .order_by(ReleaseBuildRun.created_at_remote.desc())
+            .limit(1)
+        )).scalars().first()
+        return await self._run(
+            workflow_id=workflow_id,
+            commit_sha=commit_sha,
+            run_id=run.id if run else None,
+            branch=run.branch if run else None,
+            pr_number=pr_number,
+            env_override=env_override,
+            created_by=created_by,
+        )
+
+    async def get_preflight(self, preflight_id: int) -> dict[str, Any] | None:
+        row = await self.db.get(ReleasePreflightResult, preflight_id)
+        return self.to_dict(row) if row else None
+
+    async def list_preflights(
+        self,
+        *,
+        commit_sha: str | None = None,
+        run_id: int | None = None,
+        workflow_id: int | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        stmt = select(ReleasePreflightResult)
+        if commit_sha:
+            stmt = stmt.where(ReleasePreflightResult.commit_sha == commit_sha)
+        if run_id is not None:
+            stmt = stmt.where(ReleasePreflightResult.run_id == run_id)
+        if workflow_id is not None:
+            stmt = stmt.where(ReleasePreflightResult.workflow_id == workflow_id)
+        rows = (await self.db.execute(
+            stmt.order_by(ReleasePreflightResult.created_at.desc()).limit(min(limit, 100))
+        )).scalars().all()
+        return [self.to_dict(row, include_report=False) for row in rows]
+
+    async def _findings_payload(
+        self,
+        findings: list[ReleaseCompatFinding],
+        phase_by_snapshot: dict[int, str],
+    ) -> list[dict[str, Any]]:
+        rule_ids = {f.rule_id for f in findings if f.rule_id}
+        rule_names: dict[int, str] = {}
+        if rule_ids:
+            rules = (await self.db.execute(
+                select(ReleaseCompatRule).where(ReleaseCompatRule.id.in_(rule_ids))
+            )).scalars().all()
+            rule_names = {rule.id: rule.rule_name for rule in rules}
+        return [
+            {
+                "id": finding.id,
+                "snapshot_id": finding.snapshot_id,
+                "phase": phase_by_snapshot.get(finding.snapshot_id),
+                "rule_id": finding.rule_id,
+                "rule_name": rule_names.get(finding.rule_id),
+                "left_component": finding.left_component,
+                "right_component": finding.right_component,
+                "status": finding.status,
+                "severity": finding.severity,
+                "confidence": float(finding.confidence) if finding.confidence is not None else None,
+                "message": finding.message,
+                "evidence": finding.evidence or {},
+                "created_at": finding.created_at.isoformat() if finding.created_at else None,
+            }
+            for finding in findings
+        ]
+
+    async def get_run_findings(self, run_id: int) -> list[dict[str, Any]]:
+        run = await self.db.get(ReleaseBuildRun, run_id)
+        if not run or not run.commit_sha:
+            return []
+        snapshots = await self._snapshots(run.workflow_id, run.commit_sha)
+        if not snapshots:
+            return []
+        snapshot_ids = [snapshot.id for snapshot in snapshots]
+        phase_by_snapshot = {snapshot.id: snapshot.phase for snapshot in snapshots}
+        findings = list((await self.db.execute(
+            select(ReleaseCompatFinding).where(
+                ReleaseCompatFinding.snapshot_id.in_(snapshot_ids)
+            )
+        )).scalars().all())
+        return await self._findings_payload(findings, phase_by_snapshot)
+
+    async def get_snapshot_findings(self, snapshot_id: int) -> list[dict[str, Any]]:
+        snapshot = await self.db.get(ReleaseSnapshot, snapshot_id)
+        if not snapshot:
+            return []
+        findings = list((await self.db.execute(
+            select(ReleaseCompatFinding).where(
+                ReleaseCompatFinding.snapshot_id == snapshot_id
+            )
+        )).scalars().all())
+        return await self._findings_payload(
+            findings, {snapshot_id: snapshot.phase}
+        )
