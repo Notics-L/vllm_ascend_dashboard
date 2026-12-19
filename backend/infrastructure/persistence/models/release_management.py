@@ -311,6 +311,8 @@ class ReleaseCompatRule(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     rule_name = Column(String(255), nullable=False, unique=True)
+    repo_owner = Column(String(100))
+    repo_name = Column(String(100))
     left_component = Column(String(255), nullable=False)
     left_constraint = Column(String(255))
     right_component = Column(String(255), nullable=False)
@@ -333,6 +335,7 @@ class ReleaseCompatRule(Base):
     __table_args__ = (
         Index("ix_release_compat_rule_left", "left_component", "status"),
         Index("ix_release_compat_rule_right", "right_component", "status"),
+        Index("ix_release_compat_rule_repo", "repo_owner", "repo_name"),
     )
 
 
@@ -380,6 +383,8 @@ class ReleaseGateConfig(Base):
     __tablename__ = "release_gate_configs"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
+    repo_owner = Column(String(100))
+    repo_name = Column(String(100))
     workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=True, index=True)
     branch_pattern = Column(String(255), nullable=False, default="")
     mode = Column(String(20), nullable=False, default="warn")
@@ -395,8 +400,13 @@ class ReleaseGateConfig(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "workflow_id", "branch_pattern", name="uq_release_gate_config_scope"
+            "repo_owner",
+            "repo_name",
+            "workflow_id",
+            "branch_pattern",
+            name="uq_release_gate_config_scope",
         ),
+        Index("ix_release_gate_config_repo", "repo_owner", "repo_name"),
     )
 
 
