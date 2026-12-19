@@ -603,6 +603,33 @@ export interface AttributionFinding {
   created_at?: string | null
 }
 
+export interface LLMAnalysisContent {
+  summary: string
+  root_cause: string
+  confidence: number
+  evidence_sufficiency: 'sufficient' | 'partial' | 'insufficient'
+  supporting_evidence: string[]
+  counter_evidence: string[]
+  recommendations: Array<{ action: string; priority: string; rationale?: string }>
+  missing_evidence: string[]
+  disclaimer: string
+}
+
+export interface LLMAnalysis {
+  id: number
+  attribution_id: number
+  run_id: number
+  kind: string
+  provider?: string | null
+  model?: string | null
+  content: LLMAnalysisContent
+  prompt_hash?: string | null
+  status: string
+  error?: string | null
+  created_by?: string | null
+  created_at?: string | null
+}
+
 export interface GateEvaluateResult {
   preflight: PreflightResult
   config: GateConfig
@@ -1341,6 +1368,22 @@ export const recomputeAttribution = async (
 
 export const getAttributionDetail = async (id: number): Promise<AttributionFinding> => {
   const response = await api.get<AttributionFinding>(`/release-management/attribution/${id}`)
+  return response.data
+}
+
+export const explainAttribution = async (
+  id: number,
+  data: { model?: string } = {},
+): Promise<LLMAnalysis> => {
+  const response = await api.post<LLMAnalysis>(
+    `/release-management/attribution/${id}/explain`,
+    data,
+  )
+  return response.data
+}
+
+export const getAttributionExplanation = async (id: number): Promise<LLMAnalysis> => {
+  const response = await api.get<LLMAnalysis>(`/release-management/attribution/${id}/explain`)
   return response.data
 }
 

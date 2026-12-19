@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   Col,
+  Divider,
   Empty,
   Input,
   message,
@@ -17,13 +18,16 @@ import {
   Typography,
 } from 'antd'
 import type { TableColumnsType } from 'antd'
-import { DownOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { DownOutlined, ReloadOutlined, RobotOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import {
+  explainAttribution,
+  getAttributionExplanation,
   getRunAttribution,
   getThirdPartyRuns,
   listWorkflows,
   recomputeAttribution,
   type AttributionFinding,
+  type LLMAnalysis,
   type ThirdPartyRunItem,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
@@ -54,6 +58,11 @@ export default function CompatAttributionTab() {
   const [runs, setRuns] = useState<ThirdPartyRunItem[]>([])
   const [runId, setRunId] = useState<number | undefined>()
   const [runPickerOpen, setRunPickerOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiAttr, setAiAttr] = useState<AttributionFinding | null>(null)
+  const [aiResult, setAiResult] = useState<LLMAnalysis | null>(null)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiGenerating, setAiGenerating] = useState(false)
   const [rows, setRows] = useState<AttributionFinding[]>([])
   const [loading, setLoading] = useState(false)
   const [runsLoading, setRunsLoading] = useState(false)
@@ -117,6 +126,33 @@ export default function CompatAttributionTab() {
     }
   }
 
+  const openAI = async (row: AttributionFinding) => {
+    setAiAttr(row)
+    setAiOpen(true)
+    setAiResult(null)
+    setAiLoading(true)
+    try {
+      setAiResult(await getAttributionExplanation(row.id))
+    } catch {
+      setAiResult(null)
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  const generateAI = async () => {
+    if (!aiAttr) return
+    setAiGenerating(true)
+    try {
+      setAiResult(await explainAttribution(aiAttr.id))
+      message.success('AI 解释已生成')
+    } catch {
+      message.error('生成失败，请检查 LLM Provider 配置或稍后重试')
+    } finally {
+      setAiGenerating(false)
+    }
+  }
+
   const columns: TableColumnsType<AttributionFinding> = [
     {
       title: '结论',
@@ -169,6 +205,16 @@ export default function CompatAttributionTab() {
         value?.length
           ? value.map((pr, index) => <Tag key={index} color="geekblue">#{String(pr.number)}</Tag>)
           : '—',
+    },
+    {
+      title: 'AI',
+      key: 'ai',
+      width: 90,
+      render: (_, row) => (
+        <Button size="small" type="link" icon={<RobotOutlined />} onClick={() => openAI(row)}>
+          解释
+        </Button>
+      ),
     },
     {
       title: '时间',
@@ -321,6 +367,104 @@ export default function CompatAttributionTab() {
           </div>
         </Space>
       </Modal>
+      <Modal
+        title={`AI 解释${aiAttr?.component_name ? ` · ${aiAttr.component_name}` : ''}`}
+        open={aiOpen}
+        onCancel={() => setAiOpen(false)}
+        footer={null}
+        width={760}
+      >
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Space>
+            <Button
+              type="primary"
+              icon={<RobotOutlined />}
+              loading={aiGenerating}
+              onClick={generateAI}
+              disabled={aiLoading}
+            >
+              {aiResult ? '重新生成' : '生成解释'}
+            </Button>
+            {aiResult?.model && <Text type="secondary">模型：{aiResult.model}</Text>}
+          </Space>
+          {aiLoading ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="加载中" />
+          ) : !aiResult ? (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="暂无 AI 解释，点击“生成解释”"
+            />
+          ) : (
+            <>
+              <Alert
+                type={
+                  aiResult.content.evidence_sufficiency === 'insufficient'
+                    ? 'warning'
+                    : aiResult.content.evidence_sufficiency === 'sufficient'
+                      ? 'success'
+                      : 'info'
+                }
+                showIcon
+                message={
+                  <Space wrap>
+                    <Text strong>{aiResult.content.summary}</Text>
+                    <Tag color="blue">置信度 {aiResult.content.confidence.toFixed(2)}</Tag>
+                    <Tag>{aiResult.content.evidence_sufficiency}</Tag>
+                  </Space>
+                }
+                description={aiResult.content.root_cause}
+              />
+              {aiResult.content.recommendations?.length > 0 && (
+                <div>
+                  <Text strong>修复建议</Text>
+                  <ul style={{ margin: '4px 0 0 20px' }}>
+                    {aiResult.content.recommendations.map((item, index) => (
+                      <li key={index}>
+                        <Tag color="red">{item.priority}</Tag>
+                        {item.action}
+                        {item.rationale ? <Text type="secondary">（{item.rationale}）</Text> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiResult.content.supporting_evidence?.length > 0 && (
+                <div>
+                  <Text strong>支持证据</Text>
+                  <ul style={{ margin: '4px 0 0 20px' }}>
+                    {aiResult.content.supporting_evidence.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiResult.content.counter_evidence?.length > 0 && (
+                <div>
+                  <Text strong>反证</Text>
+                  <ul style={{ margin: '4px 0 0 20px' }}>
+                    {aiResult.content.counter_evidence.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiResult.content.missing_evidence?.length > 0 && (
+                <div>
+                  <Text strong>仍需补充证据</Text>
+                  <ul style={{ margin: '4px 0 0 20px' }}>
+                    {aiResult.content.missing_evidence.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <Divider style={{ margin: '4px 0' }} />
+              <Text type="secondary">{aiResult.content.disclaimer}</Text>
+            </>
+          )}
+        </Space>
+      </Modal>
+
       <RunPickerModal
         open={runPickerOpen}
         runs={runs}
