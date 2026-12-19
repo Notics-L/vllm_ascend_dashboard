@@ -34,6 +34,7 @@ from release_management.gate_service import VALID_MODES
 from release_management.gate_store import GateStore
 from release_management.preflight_service import PreflightService
 from release_management.report_generator import ReportGenerator
+from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
 from release_management.service import ReleaseManagementService
 from release_management.third_party_service import ThirdPartyService
@@ -1457,6 +1458,66 @@ async def commit_compat_rule_import(
         default_action=default_action,
         username=current_user.username,
     )
+
+
+@router.post("/release-management/compat/rules/mine")
+async def mine_compat_rules(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    workflow_id = body.get("workflow_id")
+    if workflow_id is not None:
+        try:
+            workflow_id = int(workflow_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "workflow_id 必须是整数")
+    try:
+        days = int(body.get("days", 90))
+        min_support = int(body.get("min_support", 5))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "days 和 min_support 必须是整数")
+    if days < 1 or min_support < 1:
+        raise HTTPException(400, "days 和 min_support 必须大于 0")
+    return await RuleMiningService(db).mine(
+        workflow_id=workflow_id,
+        days=days,
+        min_support=min_support,
+    )
+
+
+@router.get("/release-management/compat/rules/candidates")
+async def list_rule_candidates(
+    db: DbSession,
+    current_user: CurrentUser,
+    status: str | None = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+):
+    return await RuleMiningService(db).list_candidates(status=status, limit=limit)
+
+
+@router.post("/release-management/compat/rules/candidates/{candidate_id}/accept")
+async def accept_rule_candidate(
+    db: DbSession,
+    current_user: CurrentUser,
+    candidate_id: int,
+):
+    try:
+        return await RuleMiningService(db).accept(candidate_id, current_user.username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/release-management/compat/rules/candidates/{candidate_id}/reject")
+async def reject_rule_candidate(
+    db: DbSession,
+    current_user: CurrentUser,
+    candidate_id: int,
+):
+    try:
+        return await RuleMiningService(db).reject(candidate_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @router.get("/release-management/compat/rules/{rule_id}")
