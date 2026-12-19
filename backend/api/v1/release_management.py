@@ -30,6 +30,11 @@ from release_management.compat_rule_import import build_template_xlsx
 from release_management.compat_rule_store import CompatRuleStore
 from release_management.dependency_tree_service import DependencyTreeService
 from release_management.gate_apply import apply_gate, evaluate_gate
+from release_management.llm_analysis_service import (
+    LLMAnalysisService,
+    LLMOutputError,
+    LLMUnavailable,
+)
 from release_management.gate_service import VALID_MODES
 from release_management.gate_store import GateStore
 from release_management.preflight_service import PreflightService
@@ -1813,6 +1818,40 @@ async def get_attribution_detail(
     result = await AttributionService(db).get(attribution_id)
     if not result:
         raise HTTPException(404, f"溯源结果 {attribution_id} 不存在")
+    return result
+
+
+@router.post("/release-management/attribution/{attribution_id}/explain")
+async def explain_attribution(
+    db: DbSession,
+    current_user: CurrentUser,
+    attribution_id: int,
+    body: dict = Body(default_factory=dict),
+):
+    try:
+        result = await LLMAnalysisService(db).analyze(
+            attribution_id,
+            user=current_user.username,
+            model=body.get("model"),
+        )
+    except LLMUnavailable as exc:
+        raise HTTPException(400, str(exc))
+    except LLMOutputError as exc:
+        raise HTTPException(502, str(exc))
+    if not result:
+        raise HTTPException(404, f"溯源结果 {attribution_id} 不存在")
+    return result
+
+
+@router.get("/release-management/attribution/{attribution_id}/explain")
+async def get_attribution_explanation(
+    db: DbSession,
+    current_user: CurrentUser,
+    attribution_id: int,
+):
+    result = await LLMAnalysisService(db).get_latest(attribution_id)
+    if not result:
+        raise HTTPException(404, "暂无 LLM 分析结果")
     return result
 
 

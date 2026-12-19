@@ -44,6 +44,15 @@ def _get(obj: Any, key: str, default: Any = None) -> Any:
     return getattr(obj, key, default)
 
 
+def _number(value: Any) -> Any:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return value
+
+
 def _text(value: Any, limit: int = EVIDENCE_MAX_TEXT) -> str:
     text = str(value or "")
     return text if len(text) <= limit else text[:limit] + "…"
@@ -92,7 +101,7 @@ def build_evidence(attribution: Any) -> dict[str, Any]:
     """只保留白名单证据并截断长文本。"""
     return {
         "verdict": _get(attribution, "verdict"),
-        "confidence": _get(attribution, "confidence"),
+        "confidence": _number(_get(attribution, "confidence")),
         "verdict_reason": _text(_get(attribution, "verdict_reason")),
         "component_name": _get(attribution, "component_name"),
         "rule_id": _get(attribution, "rule_id"),

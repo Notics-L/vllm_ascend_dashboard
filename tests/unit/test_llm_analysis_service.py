@@ -1,5 +1,6 @@
 """P2-B LLM 辅助纯函数测试。"""
 import json
+from decimal import Decimal
 
 from release_management.llm_analysis_service import (
     build_evidence,
@@ -47,6 +48,12 @@ def test_build_evidence_whitelist_and_truncation():
     assert evidence["verdict_reason"].endswith("…")
     assert evidence["evidence"]["log"].endswith("…")
     assert evidence["evidence"]["count"] == 3
+
+
+def test_build_evidence_serializes_decimal_confidence():
+    evidence = build_evidence({"verdict": "likely", "confidence": Decimal("0.700")})
+    assert evidence["confidence"] == 0.7
+    json.dumps(evidence)
 
 
 def test_build_user_prompt_contains_evidence_json():
