@@ -507,3 +507,24 @@ class ReleaseRuleCandidate(Base):
     __table_args__ = (
         Index("ix_release_rule_candidate_status", "status"),
     )
+
+
+class ReleaseLLMAnalysis(Base):
+    """LLM 辅助失败解释结果（P2-B）"""
+    __tablename__ = "release_llm_analyses"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    attribution_id = Column(
+        BigInteger, ForeignKey("release_attribution_findings.id"), nullable=True, index=True
+    )
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=False, index=True)
+    kind = Column(String(50), nullable=False, default="attribution_explain")
+    provider = Column(String(50))
+    model = Column(String(100))
+    content = Column(JSON)
+    raw_content = Column(Text)
+    prompt_hash = Column(String(32))
+    status = Column(String(20), nullable=False)
+    error = Column(String(500))
+    created_by = Column(String(255))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)
