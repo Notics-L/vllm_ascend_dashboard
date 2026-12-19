@@ -13,6 +13,8 @@ from release_management.gate_service import normalize_mode, resolve_config
 def _config_dict(row: ReleaseGateConfig) -> dict[str, Any]:
     return {
         "id": row.id,
+        "repo_owner": row.repo_owner,
+        "repo_name": row.repo_name,
         "workflow_id": row.workflow_id,
         "branch_pattern": row.branch_pattern or "",
         "mode": row.mode,
@@ -50,12 +52,27 @@ class GateStore:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def list_configs(self, workflow_id: int | None = None) -> list[dict[str, Any]]:
+    async def list_configs(
+        self,
+        workflow_id: int | None = None,
+        repo_owner: str | None = None,
+        repo_name: str | None = None,
+    ) -> list[dict[str, Any]]:
         stmt = select(ReleaseGateConfig).order_by(ReleaseGateConfig.id)
         if workflow_id is not None:
             stmt = stmt.where(
                 (ReleaseGateConfig.workflow_id == workflow_id)
                 | (ReleaseGateConfig.workflow_id.is_(None))
+            )
+        if repo_owner:
+            stmt = stmt.where(
+                (ReleaseGateConfig.repo_owner == repo_owner)
+                | (ReleaseGateConfig.repo_owner.is_(None))
+            )
+        if repo_name:
+            stmt = stmt.where(
+                (ReleaseGateConfig.repo_name == repo_name)
+                | (ReleaseGateConfig.repo_name.is_(None))
             )
         rows = (await self.db.execute(stmt)).scalars().all()
         return [_config_dict(row) for row in rows]
@@ -80,6 +97,8 @@ class GateStore:
     async def upsert_config(
         self,
         *,
+        repo_owner: str | None = None,
+        repo_name: str | None = None,
         workflow_id: int | None,
         branch_pattern: str,
         mode: str,
@@ -89,9 +108,19 @@ class GateStore:
         user: str | None,
     ) -> dict[str, Any]:
         branch_pattern = (branch_pattern or "").strip()
+        repo_owner = (repo_owner or "").strip() or None
+        repo_name = (repo_name or "").strip() or None
         stmt = select(ReleaseGateConfig).where(
             ReleaseGateConfig.branch_pattern == branch_pattern
         )
+        if repo_owner is None:
+            stmt = stmt.where(ReleaseGateConfig.repo_owner.is_(None))
+        else:
+            stmt = stmt.where(ReleaseGateConfig.repo_owner == repo_owner)
+        if repo_name is None:
+            stmt = stmt.where(ReleaseGateConfig.repo_name.is_(None))
+        else:
+            stmt = stmt.where(ReleaseGateConfig.repo_name == repo_name)
         if workflow_id is None:
             stmt = stmt.where(ReleaseGateConfig.workflow_id.is_(None))
         else:
@@ -100,6 +129,8 @@ class GateStore:
 
         if row is None:
             row = ReleaseGateConfig(
+                repo_owner=repo_owner,
+                repo_name=repo_name,
                 workflow_id=workflow_id,
                 branch_pattern=branch_pattern,
                 created_by=user,

@@ -30,13 +30,13 @@ from release_management.compat_rule_import import build_template_xlsx
 from release_management.compat_rule_store import CompatRuleStore
 from release_management.dependency_tree_service import DependencyTreeService
 from release_management.gate_apply import apply_gate, evaluate_gate
+from release_management.gate_service import VALID_MODES
+from release_management.gate_store import GateStore
 from release_management.llm_analysis_service import (
     LLMAnalysisService,
     LLMOutputError,
     LLMUnavailable,
 )
-from release_management.gate_service import VALID_MODES
-from release_management.gate_store import GateStore
 from release_management.preflight_service import PreflightService
 from release_management.report_generator import ReportGenerator
 from release_management.rule_mining_service import RuleMiningService
@@ -1677,8 +1677,10 @@ async def list_gate_configs(
     db: DbSession,
     current_user: CurrentUser,
     workflow_id: int | None = Query(None),
+    repo_owner: str | None = Query(None),
+    repo_name: str | None = Query(None),
 ):
-    return await GateStore(db).list_configs(workflow_id)
+    return await GateStore(db).list_configs(workflow_id, repo_owner, repo_name)
 
 
 @router.put("/release-management/gate/config")
@@ -1705,7 +1707,13 @@ async def upsert_gate_config(
             workflow_id = int(workflow_id)
         except (TypeError, ValueError):
             raise HTTPException(400, "workflow_id 必须是整数")
+    repo_owner = str(body.get("repo_owner") or "").strip() or None
+    repo_name = str(body.get("repo_name") or "").strip() or None
+    if repo_name and not repo_owner:
+        raise HTTPException(400, "repo_name 需要同时提供 repo_owner")
     return await GateStore(db).upsert_config(
+        repo_owner=repo_owner,
+        repo_name=repo_name,
         workflow_id=workflow_id,
         branch_pattern=str(body.get("branch_pattern") or ""),
         mode=mode,
