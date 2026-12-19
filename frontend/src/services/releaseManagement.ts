@@ -347,6 +347,8 @@ export interface ThirdPartyRunDiff {
 export interface CompatRule {
   id: number
   rule_name: string
+  repo_owner?: string | null
+  repo_name?: string | null
   left_component: string
   left_constraint: string | null
   right_component: string
@@ -523,6 +525,8 @@ export interface PreflightRunRequest {
 
 export interface GateConfig {
   id: number
+  repo_owner?: string | null
+  repo_name?: string | null
   workflow_id: number | null
   branch_pattern: string
   mode: 'off' | 'warn' | 'block'
@@ -1304,10 +1308,16 @@ export const getSnapshotCompatFindings = async (snapshotId: number): Promise<Com
 
 // ==================== 配套门禁 ====================
 
-export const getGateConfigs = async (workflowId?: number): Promise<GateConfig[]> => {
-  const response = await api.get<GateConfig[]>('/release-management/gate/config', {
-    params: workflowId === undefined ? {} : { workflow_id: workflowId },
-  })
+export const getGateConfigs = async (
+  workflowId?: number,
+  repoOwner?: string,
+  repoName?: string,
+): Promise<GateConfig[]> => {
+  const params: Record<string, unknown> = {}
+  if (workflowId !== undefined) params.workflow_id = workflowId
+  if (repoOwner) params.repo_owner = repoOwner
+  if (repoName) params.repo_name = repoName
+  const response = await api.get<GateConfig[]>('/release-management/gate/config', { params })
   return response.data
 }
 

@@ -50,6 +50,11 @@ function StatusTag({ value }: { value: string }) {
   const info = statusLabels[value] || { color: 'default', label: value }
   return <Tag color={info.color}>{info.label}</Tag>
 }
+function ScopeTag({ owner, repo }: { owner?: string | null; repo?: string | null }) {
+  if (repo) return <Tag color="purple">{owner ? `${owner}/${repo}` : repo}</Tag>
+  if (owner) return <Tag color="geekblue">{owner}/*</Tag>
+  return <Tag color="blue">全局</Tag>
+}
 function envSummary(env?: Record<string, unknown> | null) {
   if (!env) return '—'
   const parts = Object.entries(env)
@@ -130,6 +135,7 @@ export default function CompatRulesTab() {
     const env = envToForm(rule?.env_constraints)
     form.setFieldsValue(rule ? {
       rule_name: rule.rule_name, left_component: rule.left_component,
+      repo_owner: rule.repo_owner ?? '', repo_name: rule.repo_name ?? '',
       left_constraint: rule.left_constraint, right_component: rule.right_component,
       right_constraint: rule.right_constraint, relation: rule.relation,
       severity: rule.severity, status: rule.status, source: rule.source,
@@ -138,6 +144,7 @@ export default function CompatRulesTab() {
       device: env.device, build_variant: env.build_variant,
     } : {
       relation: 'tested_with', severity: 'warn', status: 'draft', source: 'manual', confidence: 1,
+      repo_owner: '', repo_name: '',
     })
     setEditorOpen(true)
   }
@@ -146,6 +153,8 @@ export default function CompatRulesTab() {
     const values = await form.validateFields()
     const payload: Partial<CompatRule> = {
       rule_name: values.rule_name, left_component: values.left_component,
+      repo_owner: (values.repo_owner || '').trim() || null,
+      repo_name: (values.repo_name || '').trim() || null,
       left_constraint: values.left_constraint || null,
       right_component: values.right_component,
       right_constraint: values.right_constraint || null,
@@ -241,6 +250,10 @@ export default function CompatRulesTab() {
           <Text type="secondary" style={{ fontSize: 12 }}>{rule.source}</Text>
         </Space>
       ),
+    },
+    {
+      title: '作用域', width: 150,
+      render: (_: unknown, rule) => <ScopeTag owner={rule.repo_owner} repo={rule.repo_name} />,
     },
     {
       title: '左边', width: 220,
@@ -372,6 +385,16 @@ export default function CompatRulesTab() {
         <Form form={form} layout="vertical">
           <Row gutter={16}>
             <Col span={12}><Form.Item name="rule_name" label="规则名" rules={[{ required: true, message: '请输入规则名' }]}><Input placeholder="torch-triton-tested-with" /></Form.Item></Col>
+            <Col span={6}><Form.Item name="repo_owner" label="作用域·组织"><Input placeholder="留空=全局，如 vllm-project" /></Form.Item></Col>
+            <Col span={6}><Form.Item name="repo_name" label="作用域·仓库" dependencies={['repo_owner']}
+              rules={[({ getFieldValue }) => ({
+                validator(_, value) {
+                  if (value && !getFieldValue('repo_owner')) {
+                    return Promise.reject(new Error('填写仓库需同时填写组织'))
+                  }
+                  return Promise.resolve()
+                },
+              })]}><Input placeholder="留空=组织/全局，如 vllm-ascend" /></Form.Item></Col>
             <Col span={6}><Form.Item name="relation" label="关系" rules={[{ required: true }]}><Select options={Object.entries(relationLabels).map(([value, info]) => ({ value, label: info.label }))} /></Form.Item></Col>
             <Col span={6}><Form.Item name="severity" label="级别"><Select options={Object.entries(severityLabels).map(([value, info]) => ({ value, label: info.label }))} /></Form.Item></Col>
             <Col span={6}><Form.Item name="left_component" label="左组件" rules={[{ required: true, message: '请输入左组件' }]}><Input placeholder="torch" /></Form.Item></Col>
