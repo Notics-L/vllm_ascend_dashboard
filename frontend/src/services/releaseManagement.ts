@@ -540,6 +540,27 @@ export interface GateDecision {
   created_at?: string | null
 }
 
+export interface RuntimeSignal {
+  id: number
+  run_id: number
+  snapshot_id?: number | null
+  preflight_id?: number | null
+  finding_id?: number | null
+  signal_type: string
+  component_name?: string | null
+  matched_line?: string | null
+  line_hash: string
+  predicted: boolean
+  created_at?: string | null
+}
+
+export interface RuntimeSignalSummary {
+  total: number
+  predicted: number
+  by_type: Record<string, number>
+  by_component: Record<string, number>
+}
+
 export interface AttributionFinding {
   id: number
   run_id: number
@@ -1262,6 +1283,26 @@ export const recomputeAttribution = async (
 
 export const getAttributionDetail = async (id: number): Promise<AttributionFinding> => {
   const response = await api.get<AttributionFinding>(`/release-management/attribution/${id}`)
+  return response.data
+}
+
+// ==================== 运行期信号 ====================
+
+export const getRuntimeSignals = async (runId: number): Promise<RuntimeSignal[]> => {
+  const response = await api.get<RuntimeSignal[]>(
+    `/release-management/runs/${runId}/runtime-signals`,
+  )
+  return response.data
+}
+
+export const recomputeRuntimeSignals = async (
+  runId: number,
+  data: { log_text?: string; log_texts?: string[] },
+): Promise<RuntimeSignal[]> => {
+  const response = await api.post<RuntimeSignal[]>(
+    `/release-management/runs/${runId}/runtime-signals/recompute`,
+    data,
+  )
   return response.data
 }
 

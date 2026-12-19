@@ -32,6 +32,7 @@ import CompatRulesTab from './CompatRulesTab'
 import CompatPreflightCard from './CompatPreflightCard'
 import CompatGateTab from './CompatGateTab'
 import CompatAttributionTab from './CompatAttributionTab'
+import RuntimeSignalsCard from './RuntimeSignalsCard'
 import RunPickerModal from './RunPickerModal'
 import RunStatusTag from './RunStatusTag'
 import {
@@ -1589,6 +1590,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
       {/* 配套预检 */}
       <CompatPreflightCard runId={selectedRunId} commitSha={snapshot?.commit_sha} />
+
+      {/* 运行期信号 */}
+      <RuntimeSignalsCard runId={selectedRunId} />
 
       {/* 快照阶段摘要 */}
       {snapshot?.phases && snapshot.phases.length > 0 && (
