@@ -16,6 +16,7 @@ import {
   type CompatRuleSummary,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
+import RuleCandidatesCard from './RuleCandidatesCard'
 
 const { Text } = Typography
 const LIST_ENV_KEYS = ['arch', 'os', 'device', 'build_variant']
@@ -360,6 +361,10 @@ export default function CompatRulesTab() {
           columns={columns}
           locale={{ emptyText: <Empty description="暂无配套规则，请新增或导入" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }} />
       </Card>
+
+      <div style={{ marginTop: 16 }}>
+        <RuleCandidatesCard onAccepted={loadRules} />
+      </div>
 
       <Modal title={editing ? '编辑配套规则' : '新增配套规则'} open={editorOpen}
         onCancel={() => setEditorOpen(false)} onOk={submitEditor}

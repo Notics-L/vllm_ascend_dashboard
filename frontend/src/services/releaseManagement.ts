@@ -393,6 +393,29 @@ export interface CompatRuleSummary {
   by_severity: Record<string, number>
 }
 
+export interface RuleCandidate {
+  id: number
+  rule_name: string
+  candidate_hash: string
+  left_component: string
+  right_component: string
+  relation: string
+  left_constraint?: string | null
+  right_constraint?: string | null
+  env_constraints?: Record<string, unknown> | null
+  severity: string
+  confidence?: number | null
+  support: number
+  left_count: number
+  consistency?: number | null
+  evidence: Record<string, unknown>
+  status: 'pending' | 'accepted' | 'rejected'
+  source: string
+  accepted_rule_id?: number | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
 export interface CompatRuleImportRow {
   row: number | null
   rule_name: string
@@ -1134,6 +1157,41 @@ export const getCompatRules = async (params: Record<string, unknown> = {}) => {
 
 export const getCompatRuleSummary = async () => {
   const response = await api.get<CompatRuleSummary>('/release-management/compat/rules/summary')
+  return response.data
+}
+
+export const mineRuleCandidates = async (
+  data: { workflow_id?: number; days?: number; min_support?: number } = {},
+): Promise<RuleCandidate[]> => {
+  const response = await api.post<RuleCandidate[]>(
+    '/release-management/compat/rules/mine',
+    data,
+  )
+  return response.data
+}
+
+export const listRuleCandidates = async (
+  status?: string,
+  limit = 100,
+): Promise<RuleCandidate[]> => {
+  const response = await api.get<RuleCandidate[]>(
+    '/release-management/compat/rules/candidates',
+    { params: { ...(status ? { status } : {}), limit } },
+  )
+  return response.data
+}
+
+export const acceptRuleCandidate = async (
+  id: number,
+): Promise<{ candidate: RuleCandidate; rule: CompatRule; conflicts: unknown[] }> => {
+  const response = await api.post(`/release-management/compat/rules/candidates/${id}/accept`)
+  return response.data
+}
+
+export const rejectRuleCandidate = async (id: number): Promise<RuleCandidate> => {
+  const response = await api.post<RuleCandidate>(
+    `/release-management/compat/rules/candidates/${id}/reject`,
+  )
   return response.data
 }
 

@@ -333,7 +333,9 @@ export default function CompatGateTab() {
           <Space>
             <Select
               allowClear
-              placeholder="全部工作流"
+              showSearch
+              optionFilterProp="label"
+              placeholder="搜索或选择工作流"
               style={{ width: 200 }}
               value={filterWorkflow}
               onChange={setFilterWorkflow}
@@ -514,6 +516,8 @@ export default function CompatGateTab() {
           <Form.Item name="workflow_id" label="作用范围">
             <Select
               allowClear
+              showSearch
+              optionFilterProp="label"
               placeholder="留空表示全局默认"
               options={workflows}
             />
