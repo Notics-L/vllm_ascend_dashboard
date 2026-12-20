@@ -1,0 +1,433 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Input, Select, Space, Tag, Typography, message } from 'antd'
+import { SyncOutlined } from '@ant-design/icons'
+import { ProTable, type ProColumns } from '@ant-design/pro-components'
+import DailyCasePage from '../pages/daily-pipeline/cases/DailyCasePage'
+import { dailyTableRefresh } from '../pages/daily-pipeline/shared/dailyTableRefresh'
+import { formatTimezone } from '../utils/timezone'
+import {
+  getNightlyConfigCases,
+  syncNightlyConfigCases,
+  updateNightlyConfigCaseModelFo,
+  type NightlyConfigCaseItem,
+  type NightlyConfigCasesResponse,
+} from '../services/ci'
+
+const HARDWARE_COLORS: Record<string, string> = {
+  A2: 'cyan',
+  A3: 'geekblue',
+  'A3-560T': 'purple',
+  A5: 'volcano',
+  '310P': 'default',
+}
+
+const NODE_SIZE_LABELS: Record<number, string> = {
+  2: '双机',
+  3: '三机',
+  4: '四机',
+  8: '八机',
+}
+
+function formatCoverageModel(item: NightlyConfigCaseItem): string {
+  const hw = item.hardware
+  if (item.section === 'double_node' || item.section === 'multi_node') {
+    if (item.size > 1) return `${hw}${NODE_SIZE_LABELS[item.size] || `${item.size}机`}`
+    return `${hw}多机`
+  }
+  return `${hw}单机`
+}
+
+interface InlineFoCellProps {
+  value: string
+  saving: boolean
+  onSave: (nextValue: string) => void
+}
+
+function InlineFoCell({ value, saving, onSave }: InlineFoCellProps) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value)
+  const cancelledRef = useRef(false)
+
+  const commit = () => {
+    if (cancelledRef.current) {
+      cancelledRef.current = false
+      return
+    }
+    setEditing(false)
+    const next = draft.trim()
+    if (next !== value.trim()) {
+      onSave(next)
+    }
+  }
+
+  if (editing) {
+    return (
+      <Input
+        size="small"
+        autoFocus
+        maxLength={100}
+        value={draft}
+        disabled={saving}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onPressEnter={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            cancelledRef.current = true
+            setDraft(value)
+            setEditing(false)
+          }
+        }}
+        placeholder="输入模型FO"
+        style={{ width: '100%' }}
+      />
+    )
+  }
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => {
+        cancelledRef.current = false
+        setDraft(value)
+        setEditing(true)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          cancelledRef.current = false
+          setDraft(value)
+          setEditing(true)
+        }
+      }}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 6,
+        minHeight: 24,
+        padding: '1px 6px',
+        margin: '-1px -6px',
+        borderRadius: 4,
+        cursor: 'pointer',
+      }}
+      className="nightly-fo-cell"
+    >
+      <Typography.Text
+        ellipsis={{ tooltip: value || undefined }}
+        style={{ color: value ? undefined : '#94a3b8' }}
+      >
+        {value || '—'}
+      </Typography.Text>
+    </div>
+  )
+}
+
+export default function NightlyCasesPanel() {
+  const queryClient = useQueryClient()
+  const location = useLocation()
+  const [branch, setBranch] = useState('')
+  const [coverageFilter, setCoverageFilter] = useState<string | undefined>(undefined)
+  const [keywordInput, setKeywordInput] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [savingKey, setSavingKey] = useState<string | null>(null)
+  const lastLocationKeyRef = useRef(location.key)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = keywordInput.trim()
+      setKeyword((prev) => {
+        if (prev !== next) setPage(1)
+        return next
+      })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [keywordInput])
+
+  const queryKey = useMemo(
+    () => ['ci-nightly-config-cases', branch, coverageFilter || '', keyword, page, pageSize] as const,
+    [branch, coverageFilter, keyword, page, pageSize],
+  )
+
+  const query = useQuery({
+    queryKey,
+    queryFn: () => getNightlyConfigCases({
+      branch: branch || undefined,
+      coverage: coverageFilter || undefined,
+      keyword: keyword || undefined,
+      page,
+      page_size: pageSize,
+    }),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    placeholderData: (prev) => prev,
+  })
+
+  const { refetch } = query
+
+  useEffect(() => {
+    if (lastLocationKeyRef.current !== location.key) {
+      lastLocationKeyRef.current = location.key
+      void refetch()
+    }
+  }, [location.key, refetch])
+
+  const syncMutation = useMutation({
+    mutationFn: () => syncNightlyConfigCases({ branch }),
+    onSuccess: (synced) => {
+      const nextBranch = synced.branch || ''
+      if (nextBranch !== branch) setBranch(nextBranch)
+      setPage(1)
+      void queryClient.invalidateQueries({ queryKey: ['ci-nightly-config-cases'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
+      if (synced.source === 'unconfigured') {
+        message.warning('请先在配置中设置代码仓和同步分支')
+      } else if (synced.source === 'missing') {
+        message.warning('未找到匹配分支的 nightly_config.yaml')
+      } else {
+        message.success(`已同步 ${synced.branches.length} 个分支（当前 ${synced.total} 条用例）`)
+      }
+    },
+    onError: () => {
+      message.error('同步失败')
+    },
+  })
+
+  const updateFoMutation = useMutation({
+    mutationFn: (vars: { row: NightlyConfigCaseItem; model_fo: string }) =>
+      updateNightlyConfigCaseModelFo({
+        name: vars.row.name,
+        model_path: vars.row.model_path,
+        section: vars.row.section,
+        branch,
+        model_fo: vars.model_fo,
+      }),
+    onMutate: ({ row }) => {
+      setSavingKey(row.key)
+    },
+    onSuccess: (res, { row }) => {
+      queryClient.setQueryData<NightlyConfigCasesResponse>(
+        queryKey,
+        (prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            items: prev.items.map((item) => (
+              item.name === row.name ? { ...item, model_fo: res.model_fo } : item
+            )),
+          }
+        },
+      )
+      void queryClient.invalidateQueries({ queryKey: ['ci-nightly-config-cases'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
+      message.success('模型FO已保存')
+    },
+    onError: () => {
+      message.error('保存模型FO失败')
+    },
+    onSettled: () => {
+      setSavingKey(null)
+    },
+  })
+
+  const data = query.data
+  const items = useMemo(() => data?.items ?? [], [data?.items])
+
+  useEffect(() => {
+    if (!query.isPlaceholderData && data && data.branch && data.branch !== branch) {
+      setBranch(data.branch)
+    }
+  }, [branch, data, query.isPlaceholderData])
+
+  const coverageOptions = useMemo(() => {
+    const raw = data?.coverage_options?.length
+      ? data.coverage_options
+      : [...new Set(items.map(formatCoverageModel))]
+    return raw.map(v => ({ label: v, value: v }))
+  }, [data?.coverage_options, items])
+
+  const columns: ProColumns<NightlyConfigCaseItem>[] = [
+    {
+      title: '用例名称',
+      dataIndex: 'name',
+      width: 280,
+      ellipsis: true,
+      render: (_, row) => <Typography.Text>{row.name}</Typography.Text>,
+    },
+    {
+      title: '覆盖机型',
+      key: 'coverage',
+      width: 132,
+      render: (_, row) => (
+        <Tag color={HARDWARE_COLORS[row.hardware] || 'blue'} style={{ marginInlineEnd: 0 }}>
+          {formatCoverageModel(row)}
+        </Tag>
+      ),
+    },
+    {
+      title: '测试配置',
+      dataIndex: 'model_path',
+      width: 340,
+      render: (_, row) => {
+        const values = row.models && row.models.length > 0
+          ? row.models
+          : (row.model_path ? [row.model_path] : [])
+        if (values.length === 0) return '—'
+        return (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, maxWidth: '100%', minWidth: 0 }}>
+            {values.map(val => (
+              <Tag
+                key={val}
+                style={{
+                  marginInlineEnd: 0,
+                  maxWidth: '100%',
+                  whiteSpace: 'normal',
+                  wordBreak: 'break-all',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                {val}
+              </Tag>
+            ))}
+          </div>
+        )
+      },
+    },
+    {
+      title: 'Runner',
+      dataIndex: 'runner_os',
+      width: 170,
+      ellipsis: true,
+      render: (_, row) => row.runner_os || '—',
+    },
+    {
+      title: '模型FO',
+      dataIndex: 'model_fo',
+      width: 160,
+      render: (_, row) => (
+        <InlineFoCell
+          value={row.model_fo || ''}
+          saving={savingKey === row.key}
+          onSave={(next) => updateFoMutation.mutate({ row, model_fo: next })}
+        />
+      ),
+    },
+  ]
+
+  return (
+    <DailyCasePage>
+      <ProTable<NightlyConfigCaseItem>
+        className="daily-cases-pro-table"
+        tableClassName="daily-cases-table"
+        size="small"
+        rowKey="key"
+        columns={columns}
+        dataSource={items}
+        loading={query.isLoading}
+        search={false}
+        cardProps={false}
+        tableAlertRender={false}
+        headerTitle={(
+          <Space size={8} wrap>
+            <Select
+              size="small"
+              value={branch || undefined}
+              placeholder="选择分支"
+              onChange={(nextBranch) => {
+                setBranch(nextBranch)
+                setCoverageFilter(undefined)
+                setPage(1)
+              }}
+              style={{ width: 170 }}
+              showSearch
+              options={(data?.branches ?? []).map(b => ({ label: b, value: b }))}
+            />
+            <Select
+              size="small"
+              allowClear
+              showSearch
+              placeholder="覆盖机型"
+              value={coverageFilter}
+              onChange={(nextCoverage) => {
+                setCoverageFilter(nextCoverage)
+                setPage(1)
+              }}
+              style={{ width: 140 }}
+              options={coverageOptions}
+            />
+            <Input
+              size="small"
+              allowClear
+              placeholder="搜索用例 / 配置 / FO"
+              value={keywordInput}
+              onChange={(e) => {
+                const val = e.target.value
+                setKeywordInput(val)
+                if (!val) {
+                  setKeyword('')
+                  setPage(1)
+                }
+              }}
+              onPressEnter={() => {
+                const next = keywordInput.trim()
+                const unchanged = next === keyword && page === 1
+                setKeyword(next)
+                setPage(1)
+                if (unchanged) {
+                  void refetch()
+                }
+              }}
+              style={{ width: 220 }}
+            />
+          </Space>
+        )}
+        toolBarRender={() => [
+          data?.synced_at ? (
+            <Typography.Text
+              key="synced-at"
+              type="secondary"
+              style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+            >
+              同步时间：{formatTimezone(data.synced_at, 'YYYY-MM-DD HH:mm:ss')}
+            </Typography.Text>
+          ) : null,
+          <Button
+            key="sync"
+            size="small"
+            icon={<SyncOutlined />}
+            loading={syncMutation.isPending}
+            onClick={() => syncMutation.mutate()}
+          >
+            同步
+          </Button>,
+        ]}
+        {...dailyTableRefresh(
+          async () => {
+            await query.refetch()
+          },
+          query.isFetching || syncMutation.isPending,
+          {
+            current: page,
+            pageSize,
+            total: data?.total ?? 0,
+            showSizeChanger: true,
+            pageSizeOptions: ['10', '20', '50', '100'],
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: (nextPage, nextPageSize) => {
+              setPage(nextPageSize === pageSize ? nextPage : 1)
+              setPageSize(nextPageSize)
+            },
+          },
+        )}
+        scroll={{ x: 980 }}
+      />
+    </DailyCasePage>
+  )
+}
