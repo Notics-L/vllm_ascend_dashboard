@@ -78,8 +78,19 @@ function Results({ isAnalysis }: { isAnalysis: boolean }) {
   const [modal, contextHolder] = Modal.useModal()
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(10)
+  const [nameInput, setNameInput] = useState('')
   const [name, setName] = useState('')
   const [range, setRange] = useState<string[]>([])
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = nameInput.trim()
+      setName((prev) => {
+        if (prev !== next) setPage(1)
+        return next
+      })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [nameInput])
   const filters = { page, size, name, start: range[0], end: range[1] }
   const analyses = useQuery({
     queryKey: ['daily-pipeline', 'agent-evaluation', 'analyses', filters],
@@ -153,7 +164,27 @@ function Results({ isAnalysis }: { isAnalysis: boolean }) {
       <DatePicker.RangePicker aria-label="Daily 轮次日期" placeholder={['开始日期', '结束日期']}
         onChange={(dates, values) => { setSelected([]); setRange(dates ? values : []); setPage(1) }} />
       <Input.Search placeholder="输入用例名称" allowClear style={{ width: 230 }}
-        onSearch={value => { setSelected([]); setName(value.trim()); setPage(1) }} />
+        value={nameInput}
+        onChange={(e) => {
+          const val = e.target.value
+          setNameInput(val)
+          if (!val) {
+            setSelected([])
+            setName('')
+            setPage(1)
+          }
+        }}
+        onSearch={value => {
+          const next = value.trim()
+          const unchanged = page === 1 && next === name
+          setSelected([])
+          setNameInput(value)
+          setName(next)
+          setPage(1)
+          if (unchanged) {
+            void query.refetch()
+          }
+        }} />
     </Space>
     {isAnalysis ? <ProTable<AnalysisRow> {...table} dataSource={analyses.data?.items ?? []}
       columns={analysisColumns(row => setActiveId(row.id), evaluation)} scroll={{ x: 1370 }} /> :

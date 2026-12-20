@@ -5,6 +5,48 @@ import type { DailyNotificationConsumptionPage, DailyNotificationConsumptionResu
 export type { DailyCase, DailyCaseInput, DailyCaseUpdate, DailySelectionResult, NightlyCase } from '../types/dailyPipeline'
 
 
+export interface DailyCasePageFilterOptions {
+  hardware: string[]
+  testType: string[]
+  tags: string[]
+  status: DailyCase['status'][]
+}
+
+export interface DailyCasePageParams {
+  isDaily?: boolean
+  name?: string
+  hardware?: string[]
+  testType?: string[]
+  tags?: string[]
+  status?: DailyCase['status'][]
+  page?: number
+  pageSize?: number
+}
+
+export interface DailyCasePageResponse {
+  items: DailyCase[]
+  total: number
+  page: number
+  pageSize: number
+  filterOptions: DailyCasePageFilterOptions
+}
+
+export async function getDailyCasesPage(params: DailyCasePageParams): Promise<DailyCasePageResponse> {
+  const query = new URLSearchParams()
+  query.set('is_daily', String(params.isDaily ?? true))
+  if (params.name?.trim()) query.set('name', params.name.trim())
+  params.hardware?.forEach((v) => { if (v) query.append('hardware', v) })
+  params.testType?.forEach((v) => { if (v) query.append('test_type', v) })
+  params.tags?.forEach((v) => { if (v) query.append('tags', v) })
+  params.status?.forEach((v) => { if (v) query.append('status', v) })
+  if (params.page) query.set('page', String(params.page))
+  if (params.pageSize) query.set('page_size', String(params.pageSize))
+  const response = await api.get<DailyCasePageResponse>(`/daily-pipeline/cases/paginated?${query.toString()}`, {
+    headers: { 'Cache-Control': 'no-cache' },
+  })
+  return response.data
+}
+
 export async function getDailyCases(isDaily: boolean): Promise<DailyCase[]> {
   const response = await api.get<DailyCase[]>('/daily-pipeline/cases', {
     params: { is_daily: isDaily },
@@ -120,6 +162,33 @@ export const deleteDailyTriggerHistory = async (ids: string[]): Promise<{ delete
   return response.data
 }
 
+export interface DailyCollectionRunsPageParams {
+  results?: string[]
+  page?: number
+  pageSize?: number
+}
+
+export interface DailyCollectionRunsPageResponse {
+  items: DailyCollectionRun[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export const getDailyCollectionRunsPage = async (
+  params: DailyCollectionRunsPageParams,
+): Promise<DailyCollectionRunsPageResponse> => {
+  const query = new URLSearchParams()
+  params.results?.forEach((v) => { if (v) query.append('results', v) })
+  if (params.page) query.set('page', String(params.page))
+  if (params.pageSize) query.set('page_size', String(params.pageSize))
+  const qs = query.toString()
+  return (await api.get<DailyCollectionRunsPageResponse>(
+    qs ? `/daily-pipeline/collection/runs/paginated?${qs}` : '/daily-pipeline/collection/runs/paginated',
+    { headers: { 'Cache-Control': 'no-cache' } },
+  )).data
+}
+
 export const getDailyCollectionRuns = async (): Promise<DailyCollectionRun[]> => {
   return (await api.get('/daily-pipeline/collection/runs')).data
 }
@@ -136,12 +205,98 @@ export const deleteDailyCollectionRuns = async (runIds: number[]): Promise<{ del
   return (await api.delete<{ deleted: number }>('/daily-pipeline/collection/runs', { data: { runIds } })).data
 }
 
+export interface DailyFailedCasesPageFilterOptions {
+  hardware: string[]
+  problemCategory: string[]
+  issue: string[]
+  processingProgress: string[]
+}
+
+export interface DailyFailedCasesPageParams {
+  runId?: string
+  name?: string
+  hardware?: string[]
+  group?: string[]
+  problemCategory?: string[]
+  collectedStart?: string
+  collectedEnd?: string
+  issue?: string[]
+  processingProgress?: string[]
+  processingResult?: string[]
+  page?: number
+  pageSize?: number
+}
+
+export interface DailyFailedCasesPageResponse {
+  items: DailyFailedCase[]
+  total: number
+  page: number
+  pageSize: number
+  filterOptions: DailyFailedCasesPageFilterOptions
+}
+
+export const getDailyFailedCasesPage = async (
+  params: DailyFailedCasesPageParams,
+): Promise<DailyFailedCasesPageResponse> => {
+  const query = new URLSearchParams()
+  if (params.runId?.trim()) query.set('run_id', params.runId.trim())
+  if (params.name?.trim()) query.set('name', params.name.trim())
+  params.hardware?.forEach((v) => { if (v) query.append('hardware', v) })
+  params.group?.forEach((v) => { if (v) query.append('group', v) })
+  params.problemCategory?.forEach((v) => { if (v) query.append('problem_category', v) })
+  if (params.collectedStart) query.set('collected_start', params.collectedStart)
+  if (params.collectedEnd) query.set('collected_end', params.collectedEnd)
+  params.issue?.forEach((v) => { if (v) query.append('issue', v) })
+  params.processingProgress?.forEach((v) => { if (v) query.append('processing_progress', v) })
+  params.processingResult?.forEach((v) => { if (v) query.append('processing_result', v) })
+  if (params.page) query.set('page', String(params.page))
+  if (params.pageSize) query.set('page_size', String(params.pageSize))
+  const qs = query.toString()
+  return (await api.get<DailyFailedCasesPageResponse>(
+    qs ? `/daily-pipeline/failed-cases/paginated?${qs}` : '/daily-pipeline/failed-cases/paginated',
+    { headers: { 'Cache-Control': 'no-cache' } },
+  )).data
+}
+
 export const getDailyFailedCases = async (): Promise<DailyFailedCase[]> => {
   return (await api.get<DailyFailedCase[]>('/daily-pipeline/failed-cases')).data
 }
 
 export const getDailyIssueDetail = async (number: number): Promise<DailyIssueDetail> => {
   return (await api.get<DailyIssueDetail>(`/daily-pipeline/issues/${number}`)).data
+}
+
+export interface DailyIssuesPageParams {
+  number?: string
+  title?: string
+  state?: DailyIssueItem['state'][]
+  runId?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface DailyIssuesPageResponse {
+  items: DailyIssueItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export const getDailyIssuesPage = async (
+  params: DailyIssuesPageParams,
+): Promise<DailyIssuesPageResponse> => {
+  const query = new URLSearchParams()
+  if (params.number?.trim()) query.set('number', params.number.trim())
+  if (params.title?.trim()) query.set('title', params.title.trim())
+  params.state?.forEach((v) => { if (v) query.append('state', v) })
+  if (params.runId?.trim()) query.set('run_id', params.runId.trim())
+  if (params.page) query.set('page', String(params.page))
+  if (params.pageSize) query.set('page_size', String(params.pageSize))
+  const qs = query.toString()
+  return (await api.get<DailyIssuesPageResponse>(
+    qs ? `/daily-pipeline/issues/paginated?${qs}` : '/daily-pipeline/issues/paginated',
+    { headers: { 'Cache-Control': 'no-cache' } },
+  )).data
 }
 
 export const getDailyIssues = async (): Promise<DailyIssueItem[]> => {

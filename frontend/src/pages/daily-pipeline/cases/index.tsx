@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, ConfigProvider, Modal, Space, Switch, Tag, Tooltip, Typography, message, theme } from 'antd'
 import { CheckCircleOutlined, DeleteOutlined, EditOutlined, SettingOutlined, StopOutlined } from '@ant-design/icons'
@@ -8,10 +8,9 @@ import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
 import type { SelectProps } from 'antd'
-import { filterDailyCases } from './dailyCaseFilters'
 import type { DailyCaseFilters } from './dailyCaseFilters'
-import { useDailyCaseMutations, useDailyCases } from '../../../hooks/useDailyPipeline'
-import type { DailyCase } from '../../../services/dailyPipeline'
+import { useDailyCaseMutations, useDailyCasesPage } from '../../../hooks/useDailyPipeline'
+import type { DailyCase, DailyCasePageFilterOptions } from '../../../services/dailyPipeline'
 import DailyCaseTag from './DailyCaseTag'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import './DailyCases.css'
@@ -30,10 +29,11 @@ interface DailyCaseStatusControls {
   onChange: (record: DailyCase, checked: boolean) => void
 }
 
-function getDailyCaseColumns(cases: DailyCase[], statusControls: DailyCaseStatusControls): ProColumns<DailyCase>[] {
-  const optionsFor = (field: 'hardware' | 'testType' | 'status') => (
-    [...new Set(cases.map((item) => item[field]))].map((value) => ({ label: value, value }))
-  )
+function getDailyCaseColumns(
+  filterOptions: DailyCasePageFilterOptions,
+  statusControls: DailyCaseStatusControls,
+): ProColumns<DailyCase>[] {
+  const toOpts = (values: string[]) => values.map((value) => ({ label: value, value }))
 
   return [
     {
@@ -53,7 +53,7 @@ function getDailyCaseColumns(cases: DailyCase[], statusControls: DailyCaseStatus
       formItemProps: { className: 'daily-cases-filter-hardware' },
       width: 130,
       valueType: 'select',
-      fieldProps: { mode: 'multiple', options: optionsFor('hardware'), placeholder: '全部硬件', allowClear: true, style: { width: '100%' } },
+      fieldProps: { mode: 'multiple', options: toOpts(filterOptions.hardware), placeholder: '全部硬件', allowClear: true, style: { width: '100%' } },
       render: (_, record) => <Tag color="blue">{record.hardware}</Tag>,
     },
     {
@@ -63,7 +63,7 @@ function getDailyCaseColumns(cases: DailyCase[], statusControls: DailyCaseStatus
       formItemProps: { className: 'daily-cases-filter-type' },
       width: 120,
       valueType: 'select',
-      fieldProps: { mode: 'multiple', options: optionsFor('testType'), placeholder: '全部类型', allowClear: true, style: { width: '100%' } },
+      fieldProps: { mode: 'multiple', options: toOpts(filterOptions.testType), placeholder: '全部类型', allowClear: true, style: { width: '100%' } },
       render: (_, record) => <DailyCaseText value={record.testType} />,
     },
     {
@@ -75,8 +75,7 @@ function getDailyCaseColumns(cases: DailyCase[], statusControls: DailyCaseStatus
       valueType: 'select',
       fieldProps: {
         mode: 'multiple',
-        options: [...new Set(cases.flatMap((item) => item.tags || []))]
-          .map((value) => ({ label: value, value })),
+        options: toOpts(filterOptions.tags),
         placeholder: '全部标签',
         tagRender: (props: TagRenderProps) => <DailyCaseTag label={String(props.value)} closable={props.closable} onClose={props.onClose} />,
         optionRender: (option: TagOption) => <DailyCaseTag label={String(option.data.value)} />,
@@ -98,7 +97,7 @@ function getDailyCaseColumns(cases: DailyCase[], statusControls: DailyCaseStatus
       formItemProps: { className: 'daily-cases-filter-status' },
       width: 170,
       valueType: 'select',
-      fieldProps: { mode: 'multiple', options: optionsFor('status'), placeholder: '全部状态', allowClear: true, style: { width: '100%' } },
+      fieldProps: { mode: 'multiple', options: toOpts(filterOptions.status), placeholder: '全部状态', allowClear: true, style: { width: '100%' } },
       render: (_, record) => (
         <Space size={6}>
         <Switch
@@ -158,19 +157,61 @@ function getMutationError(error: unknown, fallback: string) {
 
 function DailyPipelineCases() {
   const navigate = useNavigate()
-  const casesQuery = useDailyCases(true, { staleTime: 0 })
-  const opening = useDailyTabOpening(true)
-  useDailyQueryError(casesQuery, 'Daily 用例加载失败')
-  const { data: cases = [], isFetching, refetch } = casesQuery
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([])
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null)
   const [filters, setFilters] = useState<DailyCaseFilters>({})
   const [searchCollapsed, setSearchCollapsed] = useState(true)
   const [currentPage, setCurrentPage] = useState(1)
-  const filteredCases = useMemo(() => filterDailyCases(cases, filters), [cases, filters])
+  const [pageSize, setPageSize] = useState(10)
+  const debounceRef = useRef<number | null>(null)
+
+  useEffect(() => () => {
+    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current)
+  }, [])
+
+  const queryParams = useMemo(() => ({
+    isDaily: true,
+    name: filters.name?.trim() || undefined,
+    hardware: filters.hardware?.length ? filters.hardware : undefined,
+    testType: filters.testType?.length ? filters.testType : undefined,
+    tags: filters.tags?.length ? filters.tags : undefined,
+    status: filters.status?.length ? filters.status : undefined,
+    page: currentPage,
+    pageSize,
+  }), [currentPage, filters, pageSize])
+
+  const casesQuery = useDailyCasesPage(queryParams, { staleTime: 0 })
+  const opening = useDailyTabOpening(true)
+  useDailyQueryError(casesQuery, 'Daily 用例加载失败')
+  const { data: pageData, isFetching, refetch } = casesQuery
+  const cases = pageData?.items ?? []
+  const filterOptions: DailyCasePageFilterOptions = pageData?.filterOptions ?? {
+    hardware: [],
+    testType: [],
+    tags: [],
+    status: [],
+  }
   const { updateCase, updateStatuses, deleteCases } = useDailyCaseMutations()
   const [modal, contextHolder] = Modal.useModal()
   const busy = deleteCases.isPending || updateCase.isPending || updateStatuses.isPending
+
+  const normalizeCaseFilters = useCallback((values: DailyCaseFilters): DailyCaseFilters => ({
+    name: values.name?.trim() || undefined,
+    hardware: values.hardware?.length ? values.hardware : undefined,
+    testType: values.testType?.length ? values.testType : undefined,
+    tags: values.tags?.length ? values.tags : undefined,
+    status: values.status?.length ? values.status : undefined,
+  }), [])
+
+  const applyCaseFilters = useCallback((values: DailyCaseFilters, forceRefetch = false) => {
+    const normalized = normalizeCaseFilters(values)
+    const unchanged = currentPage === 1 && JSON.stringify(normalized) === JSON.stringify(filters)
+    setFilters(normalized)
+    setCurrentPage(1)
+    if (unchanged && forceRefetch) {
+      void refetch()
+    }
+  }, [currentPage, filters, normalizeCaseFilters, refetch])
 
   const handleStatusChange = async (record: DailyCase, checked: boolean) => {
     if (busy) return
@@ -185,7 +226,7 @@ function DailyPipelineCases() {
     }
   }
 
-  const columns = getDailyCaseColumns(cases, {
+  const columns = getDailyCaseColumns(filterOptions, {
     pendingId: pendingStatusId,
     disabled: busy,
     onChange: (record, checked) => { void handleStatusChange(record, checked) },
@@ -207,8 +248,8 @@ function DailyPipelineCases() {
   }
 
   const handleEdit = () => {
-    const record = cases.find((item) => item.id === selectedRowKeys[0])
-    if (record) navigate(`/daily-pipeline/cases/${encodeURIComponent(record.id)}/edit`)
+    const selectedId = selectedRowKeys[0]
+    if (selectedId) navigate(`/daily-pipeline/cases/${encodeURIComponent(selectedId)}/edit`)
   }
 
   const handleDelete = () => {
@@ -272,11 +313,15 @@ function DailyPipelineCases() {
           toolBarRender={false}
           {...dailyTableRefresh(refetch, opening || isFetching || busy, {
             current: currentPage,
-            onChange: (page) => setCurrentPage(page),
-            defaultPageSize: 10,
+            pageSize,
+            total: pageData?.total ?? 0,
+            onChange: (page, nextPageSize) => {
+              setCurrentPage(nextPageSize === pageSize ? page : 1)
+              setPageSize(nextPageSize)
+            },
             showSizeChanger: true,
             pageSizeOptions: [10, 20, 50],
-            showTotal: (total, range) => `第 ${range[0]}–${range[1]} 条，共 ${total} 条`,
+            showTotal: (total, range) => total > 0 ? `第 ${range[0]}–${range[1]} 条，共 ${total} 条` : '共 0 条',
             position: ['bottomRight'],
             responsive: true,
           })}
@@ -290,17 +335,42 @@ function DailyPipelineCases() {
             searchText: '查询',
             resetText: '重置',
           }}
+          form={{
+            onValuesChange: (changedValues, allValues) => {
+              if (debounceRef.current !== null) {
+                window.clearTimeout(debounceRef.current)
+                debounceRef.current = null
+              }
+              const keys = Object.keys(changedValues)
+              const textOnly = keys.length > 0 && keys.every((k) => k === 'name')
+              const cleared = textOnly && (!changedValues.name || String(changedValues.name).trim() === '')
+              if (!textOnly || cleared) {
+                applyCaseFilters(allValues as DailyCaseFilters)
+              } else {
+                debounceRef.current = window.setTimeout(() => {
+                  debounceRef.current = null
+                  applyCaseFilters(allValues as DailyCaseFilters)
+                }, 300)
+              }
+            },
+          }}
           onSubmit={(values) => {
-            setFilters(values)
-            setCurrentPage(1)
+            if (debounceRef.current !== null) {
+              window.clearTimeout(debounceRef.current)
+              debounceRef.current = null
+            }
+            applyCaseFilters(values, true)
           }}
           onReset={() => {
-            setFilters({})
-            setCurrentPage(1)
+            if (debounceRef.current !== null) {
+              window.clearTimeout(debounceRef.current)
+              debounceRef.current = null
+            }
+            applyCaseFilters({}, true)
           }}
           rowKey="id"
           columns={columns}
-          dataSource={filteredCases}
+          dataSource={cases}
           rowSelection={{
             type: 'checkbox',
             columnWidth: 48,

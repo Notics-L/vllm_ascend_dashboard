@@ -1,7 +1,7 @@
 import type { DailyNotificationConsumptionResult, DailyNotificationConsumptionStatus } from '../types/dailyPipeline'
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getDailyCaseSelectionConfig, syncDailyTriggerWorkflow, rerunDailyWorkflow, rollbackDailyProcessing, shareDailyProcessingFlow, unshareDailyProcessingFlow, updateDailyVersionFlow } from '../services/dailyPipeline'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getDailyCaseSelectionConfig, syncDailyTriggerWorkflow, rerunDailyWorkflow, rollbackDailyProcessing, shareDailyProcessingFlow, unshareDailyProcessingFlow, updateDailyVersionFlow, getDailyCasesPage, getDailyCollectionRunsPage, getDailyFailedCasesPage, getDailyIssuesPage, type DailyCasePageParams, type DailyCollectionRunsPageParams, type DailyFailedCasesPageParams, type DailyIssuesPageParams } from '../services/dailyPipeline'
 import { getDailyFailureNotificationConfig, saveDailyFailureNotificationConfig, getDailyNotificationRecipients, saveDailyNotificationRecipient, deleteDailyNotificationRecipient, getDailyNotificationRecords, retryDailyProcessing, manuallyCompleteDailyNode, getDailyOverview, closeDailyIssues, deleteDailyIssues, addDailyCasesFromNightly, deleteDailyCases, deleteDailyTriggerHistory, deleteDailyCollectionRuns, getDailyCases, getDailySchedule, getDailyCollectionRuns, getDailyCollectionDetail, getDailyFailedCases, getDailyFailedCase, getDailyIssueDetail, getDailyIssues, recollectDailyRun, getDailyTriggerConfig, getDailyTriggerHistory, getDailyTriggerHistoryDetail, previewDailySchedule, saveDailyTriggerConfig, testDailyTriggerConnection, triggerDailyPipeline, saveDailySchedule, saveDailyCaseSelection, updateDailyCase, updateDailyCaseStatuses } from '../services/dailyPipeline'
 
 const DAILY_CASES_QUERY_KEY = ['daily-pipeline', 'cases']
@@ -14,6 +14,18 @@ export const useDailyCases = (
 ) => useQuery({
   queryKey: [...DAILY_CASES_QUERY_KEY, isDaily],
   queryFn: () => getDailyCases(isDaily),
+  retry: false,
+  ...options,
+})
+
+export const useDailyCasesPage = (
+  params: DailyCasePageParams,
+  options?: DailyListQueryOptions,
+) => useQuery({
+  queryKey: [...DAILY_CASES_QUERY_KEY, 'page', params],
+  queryFn: () => getDailyCasesPage(params),
+  placeholderData: keepPreviousData,
+  staleTime: 0,
   retry: false,
   ...options,
 })
@@ -150,6 +162,18 @@ export const useDailyCollectionRuns = () => useQuery({
   retry: false,
 })
 
+export const useDailyCollectionRunsPage = (
+  params: DailyCollectionRunsPageParams,
+  options?: DailyListQueryOptions,
+) => useQuery({
+  queryKey: ['daily-pipeline', 'collection-runs', 'page', params],
+  queryFn: () => getDailyCollectionRunsPage(params),
+  placeholderData: keepPreviousData,
+  staleTime: 0,
+  retry: false,
+  ...options,
+})
+
 export const useDailyCollectionDetail = (id: string | null) => useQuery({
   queryKey: ['daily-pipeline', 'collection-detail', id],
   queryFn: () => getDailyCollectionDetail(id!), enabled: Boolean(id),
@@ -191,6 +215,18 @@ export const useDailyFailedCases = (options?: DailyListQueryOptions) => useQuery
   ...options,
 })
 
+export const useDailyFailedCasesPage = (
+  params: DailyFailedCasesPageParams,
+  options?: DailyListQueryOptions,
+) => useQuery({
+  queryKey: ['daily-pipeline', 'failed-cases', 'page', params],
+  queryFn: () => getDailyFailedCasesPage(params),
+  placeholderData: keepPreviousData,
+  staleTime: 0,
+  retry: false,
+  ...options,
+})
+
 export const useDailyIssueDetail = (number: number, enabled: boolean) => useQuery({
   queryKey: ['daily-pipeline', 'issue-detail', number],
   queryFn: () => getDailyIssueDetail(number),
@@ -200,6 +236,18 @@ export const useDailyIssueDetail = (number: number, enabled: boolean) => useQuer
 export const useDailyIssues = (options?: DailyListQueryOptions) => useQuery({
   queryKey: ['daily-pipeline', 'issues'],
   queryFn: getDailyIssues,
+  retry: false,
+  ...options,
+})
+
+export const useDailyIssuesPage = (
+  params: DailyIssuesPageParams,
+  options?: DailyListQueryOptions,
+) => useQuery({
+  queryKey: ['daily-pipeline', 'issues', 'page', params],
+  queryFn: () => getDailyIssuesPage(params),
+  placeholderData: keepPreviousData,
+  staleTime: 0,
   retry: false,
   ...options,
 })

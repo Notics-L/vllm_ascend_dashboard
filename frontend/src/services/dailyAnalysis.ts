@@ -49,8 +49,19 @@ const path = (id: string) => prefix + '/failed-cases/' + encodeURIComponent(id) 
 export async function getAnalysisConfig() {
   return (await api.get<Partial<AnalysisConfig>>(prefix + '/analysis/model')).data
 }
+export interface AnalysisConnectivityResult {
+  ok: boolean
+  latencyMs: number
+  statusCode: number | null
+  model: string
+  message: string
+}
+
 export async function saveAnalysisConfig(values: AnalysisConfig) {
   return (await api.put<AnalysisConfig>(prefix + '/analysis/model', values)).data
+}
+export async function testAnalysisConfig(values: AnalysisConfig) {
+  return (await api.post<AnalysisConnectivityResult>(prefix + '/analysis/model/test', values)).data
 }
 export async function getAdvice(id: string, signal?: AbortSignal) {
   return (await api.get<AdviceTurn[]>(path(id), { signal })).data

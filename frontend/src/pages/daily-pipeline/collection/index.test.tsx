@@ -19,7 +19,10 @@ const fixtures: DailyCollectionRun[] = [
 
 it('shows Run ID in record cells and keeps it as the internal row key', () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-  client.setQueryData(['daily-pipeline', 'collection-runs'], fixtures)
+  client.setQueryData(
+    ['daily-pipeline', 'collection-runs', 'page', { results: undefined, page: 1, pageSize: 10 }],
+    { items: fixtures, total: fixtures.length, page: 1, pageSize: 10 },
+  )
   const originalError = console.error
   const error = vi.spyOn(console, 'error').mockImplementation((message, ...args) => {
     if (typeof message === 'string' && message.includes('useLayoutEffect does nothing on the server')) return
