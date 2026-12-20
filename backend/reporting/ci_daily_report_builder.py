@@ -31,12 +31,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
 from infrastructure.persistence.models import (
+    CIAnalysisEvaluation,
     CIJob,
     CIResult,
     DailyFailureRecord,
     JobFailureAnalysis,
     ModelFoMaster,
     TestRun,
+)
+from infrastructure.persistence.run_attempts import (
+    extract_run_attempt,
+    is_current_run_attempt,
 )
 
 logger = logging.getLogger(__name__)
@@ -62,13 +67,101 @@ PASSED_RESULTS = {"pass", "passed", "success", "succeeded", "ok"}
 SKIPPED_RESULTS = {"skip", "skipped"}
 FAILED_RESULTS = {"fail", "failed", "error", "failure"}
 
-# Problem-category label palette (for charts / PDF).
-CATEGORY_COLORS = {
-    "基础设施": "#dc2626",
-    "测试用例": "#f59e0b",
-    "开发代码": "#2563eb",
-    "其他": "#6b7280",
+# Problem-category label normalization & palette (standard 6 CI categories).
+CATEGORY_ALIASES: dict[str, str] = {
+    "code": "代码问题",
+    "开发代码": "代码问题",
+    "代码问题": "代码问题",
+    "version_compatibility": "版本配套问题",
+    "版本配套问题": "版本配套问题",
+    "environment": "环境问题",
+    "基础设施": "环境问题",
+    "环境问题": "环境问题",
+    "test_case": "用例问题",
+    "测试用例": "用例问题",
+    "用例问题": "用例问题",
+    "workflow_execution": "workflow执行问题",
+    "workflow执行问题": "workflow执行问题",
+    "unclassified": "未能分类",
+    "insufficient_evidence": "未能分类",
+    "其他": "未能分类",
+    "未能分类": "未能分类",
 }
+
+CATEGORY_COLORS = {
+    "代码问题": "#1677ff",
+    "版本配套问题": "#722ed1",
+    "环境问题": "#fa8c16",
+    "用例问题": "#13c2c2",
+    "workflow执行问题": "#eb2f96",
+    "未能分类": "#8c8c8c",
+    "未分类": "#94a3b8",
+    "待分析": "#94a3b8",
+}
+
+_WORKFLOW_INFRA_JOB_KEYWORDS = (
+    "build",
+    "parse",
+    "setup",
+    "merge",
+    "export",
+    "generate",
+    "remove",
+    "clear",
+)
+
+
+def _is_infra_job_name(job_name: str | None) -> bool:
+    lowered = str(job_name or "").lower()
+    return any(keyword in lowered for keyword in _WORKFLOW_INFRA_JOB_KEYWORDS)
+
+
+def _parse_json_obj(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            return {}
+    return {}
+
+
+def _run_display_title(run: CIResult) -> str:
+    payload = _parse_json_obj(run.data)
+    name = payload.get("name") or payload.get("display_title")
+    return str(name) if name else (run.workflow_name or "")
+
+
+def _classify_run_category(run: CIResult) -> str:
+    display_name = _run_display_title(run)
+    lowered = display_name.lower()
+    if "(pr)" in lowered or (run.event or "").lower() == "pull_request":
+        return "PR"
+    if "(daily)" in lowered or "schedule daily" in lowered:
+        return "Daily"
+    if display_name.startswith("Image") or "image build" in lowered:
+        return "Image"
+    if display_name.startswith("Nightly-"):
+        return "scheduled"
+    if display_name.startswith("Weekly"):
+        return "Weekly"
+    if "build" in lowered:
+        return "Image"
+    return "其他"
+
+
+def _extract_pr_number(url: str | None) -> int | None:
+    if not url:
+        return None
+    match = re.search(r"/pull/(\d+)", url)
+    if not match:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -1603,6 +1696,164 @@ class CIDailyReportBuilder:
         return report
 
     # ---- stats ------------------------------------------------------------
+
+    async def _resolve_tracked_run_ids(self, runs: list[CIResult]) -> set[int]:
+        """Return run_ids belonging to tracked pipelines (trackFailures=True).
+
+        仅收集不跟踪的流水线（如镜像构建、trackFailures=False 规则匹配的流水线）
+        不参与用例执行通过率统计。
+        """
+        if not runs:
+            return set()
+        from services.ci_workflow_watch import (
+            _eval_rule_group,
+            _match_value,
+            effective_rule_groups,
+            get_watch_config,
+            rule_matches_workflow,
+        )
+
+        watch_config = await get_watch_config(self.db)
+        active_rules = [rule for rule in watch_config.rules if rule.enabled]
+
+        tracked: set[int] = set()
+        for run in runs:
+            if not run.run_id:
+                continue
+            payload = _parse_json_obj(run.data)
+            display_name = str(payload.get("name") or payload.get("display_title") or run.workflow_name or "")
+            workflow_path = payload.get("path")
+            if not active_rules:
+                if _classify_run_category(run) != "Image":
+                    tracked.add(run.run_id)
+                continue
+
+            matched_rules = []
+            for rule in active_rules:
+                if not rule_matches_workflow(
+                    rule,
+                    workflow_name=run.workflow_name,
+                    display_name=display_name,
+                    workflow_path=workflow_path,
+                ):
+                    continue
+                if rule.workflowBranch and rule.workflowBranch != "*":
+                    if not _match_value(run.branch or "", "equals", rule.workflowBranch):
+                        continue
+                groups = effective_rule_groups(rule)
+                if groups:
+                    # 仅对无需外部 inputs 的条件做本地校验；涉及 input.* 时放行交给 workflow 维度判定
+                    non_input_groups = [
+                        g for g in groups
+                        if not any(c.field == "input" for c in g.conditions)
+                    ]
+                    if non_input_groups:
+                        results = [
+                            _eval_rule_group(
+                                g,
+                                head_branch=run.branch,
+                                event=run.event,
+                                inputs_map={},
+                            )
+                            for g in non_input_groups
+                        ]
+                        matched = all(results) if rule.groupLogic == "AND" else any(results)
+                        if not matched:
+                            continue
+                matched_rules.append(rule)
+
+            if matched_rules and any(rule.trackFailures for rule in matched_rules):
+                tracked.add(run.run_id)
+        return tracked
+
+    def _compute_case_stats(
+        self,
+        runs: list[CIResult],
+        jobs: list[CIJob],
+        case_runs: list[TestRun],
+        tracked_run_ids: set[int] | None = None,
+    ) -> dict[str, Any]:
+        """Compute case pass rate strictly from tracked pipelines' succeeded + failed jobs.
+
+        跳过（skipped/neutral）与未开启失败跟踪的流水线（如镜像构建）均不参与统计。
+        """
+        run_by_id = {
+            r.run_id: r
+            for r in runs
+            if r.run_id and (tracked_run_ids is None or r.run_id in tracked_run_ids)
+        }
+        attempt_by_run = {rid: extract_run_attempt(run.data) for rid, run in run_by_id.items()}
+
+        passed = 0
+        failed = 0
+        for job in jobs:
+            if job.run_id not in run_by_id:
+                continue
+            if _is_infra_job_name(job.job_name):
+                continue
+            if not is_current_run_attempt(job.data, attempt_by_run.get(job.run_id)):
+                continue
+            concl = (job.conclusion or "").lower()
+            if concl == "success":
+                passed += 1
+            elif concl in FAILED_CONCLUSIONS:
+                failed += 1
+            # skipped / neutral / in-progress 不参与用例成功率统计
+
+        executed = passed + failed
+        if executed > 0 or run_by_id:
+            return {
+                "total": executed,
+                "executed": executed,
+                "passed": passed,
+                "failed": failed,
+                "skipped": 0,
+                "running": 0,
+                "tracked_runs": len(run_by_id),
+                "pass_rate": round(passed / executed * 100, 1) if executed else 0.0,
+            }
+
+        legacy = self._case_stats(case_runs)
+        exec_total = legacy["passed"] + legacy["failed"]
+        return {
+            "total": exec_total,
+            "executed": exec_total,
+            "passed": legacy["passed"],
+            "failed": legacy["failed"],
+            "skipped": 0,
+            "running": 0,
+            "tracked_runs": 0,
+            "pass_rate": round(legacy["passed"] / exec_total * 100, 1) if exec_total else 0.0,
+        }
+
+    async def _query_evaluation_summary(self, request: ReportRequest) -> dict[str, Any]:
+        from services.ci_agent_evaluation import summarize_ci_evaluations
+
+        stmt = select(CIAnalysisEvaluation)
+        if not request.all_time:
+            stmt = stmt.where(
+                CIAnalysisEvaluation.failure_date >= request.start_utc,
+                CIAnalysisEvaluation.failure_date < request.end_utc,
+            )
+        if request.hardware:
+            stmt = stmt.where(func.lower(CIAnalysisEvaluation.hardware) == request.hardware.lower())
+        if request.branch and request.branch != "all":
+            stmt = stmt.where(CIAnalysisEvaluation.branch.like(f"{request.branch}%"))
+        rows = list((await self.db.execute(stmt)).scalars().all())
+        return summarize_ci_evaluations(rows)
+
+    async def _query_filter_options(self) -> dict[str, list[str]]:
+        run_hws = (await self.db.execute(select(CIResult.hardware).distinct())).scalars().all()
+        rec_hws = (await self.db.execute(select(DailyFailureRecord.hardware).distinct())).scalars().all()
+        run_brs = (await self.db.execute(select(CIResult.branch).distinct())).scalars().all()
+        rec_brs = (await self.db.execute(select(DailyFailureRecord.source_branch).distinct())).scalars().all()
+
+        hardwares = sorted({str(h).strip() for h in [*run_hws, *rec_hws] if h and str(h).strip()})
+        branches = sorted({str(b).strip() for b in [*run_brs, *rec_brs] if b and str(b).strip()})
+        return {
+            "hardwares": hardwares,
+            "branches": branches,
+        }
 
     def _build_summary(self, runs_data, failures_data, case_runs) -> dict[str, Any]:
         total_runs = len(runs_data)
