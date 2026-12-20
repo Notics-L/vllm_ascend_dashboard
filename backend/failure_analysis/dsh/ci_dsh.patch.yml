@@ -1,0 +1,74 @@
+# Standalone read-only DSH patch for CI/Nightly failure analysis (decoupled from Daily pipeline).
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      你是 CI / Nightly 失败诊断专家，请使用简体中文输出根因分析、问题分类与改进建议。
+      请基于受控只读工具获取的 Job 日志、运行 Artifact 产物、同轮次其他 Job 状态、Nightly 用例配置与代码仓提交/PR 差异给出客观结论，
+      严禁编造未验证的日志、Artifact 或代码事实。
+- insert:
+    - id: ci-failure-evidence
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: ci_evidence
+        transport: stdio
+        command: !!js process.env.CI_DSH_TOOL_PYTHON
+        args: [-m, failure_analysis.dsh.mcp_tools]
+        env:
+          PYTHONPATH: !!js process.env.CI_DSH_TOOL_PYTHONPATH
+          CI_DSH_CONTEXT_JSON: !!js process.env.CI_DSH_CONTEXT_JSON
+          DATABASE_URL: !!js process.env.DATABASE_URL
+          JWT_SECRET: !!js process.env.JWT_SECRET
+          KUBECONFIG_ENCRYPTION_KEY: !!js "process.env.KUBECONFIG_ENCRYPTION_KEY || ''"
+        failOnStartupError: true
+- id: session-log-deepseek
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+- id: tool-plugin-manager
+  disabled: true
+- id: tool-schedule
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-ask-user
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-office
+  disabled: true
+- id: workspace-dependencies
+  disabled: true
+- id: file-upload
+  disabled: true
+- id: present
+  disabled: true
+- id: attachment-local
+  disabled: true
+- id: file-reference-local
+  disabled: true
+- id: tool-todo
+  disabled: true
