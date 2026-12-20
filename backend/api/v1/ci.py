@@ -9,8 +9,8 @@ import json
 import logging
 import re
 import zipfile
-from datetime import UTC, datetime, timedelta, timezone
-from typing import Any
+from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any, Literal
 from xml.sax.saxutils import escape as xml_escape
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,7 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, Response, Up
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from sqlalchemy import case, false, func, or_, select, text
+from sqlalchemy import case, delete, false, func, or_, select, text
 
 from api.deps import CurrentAdminUser, CurrentSuperAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
@@ -44,13 +44,17 @@ from contracts.schemas import (
     ModelFoMasterImportRowError,
     ModelFoMasterResponse,
     ModelFoMasterUpdate,
+    NightlyConfigModelFoUpdateRequest,
     NightlyGanttResponse,
     NightlyTestCaseCreate,
     NightlyTestCaseResponse,
     NightlyTestCaseUpdate,
     WorkflowCaseStats,
     WorkflowLatestResult,
+    WorkflowStatusDeleteRequest,
+    WorkflowStatusPageResponse,
     WorkflowStatusRun,
+    WorkflowStatusSummary,
 )
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
@@ -77,7 +81,20 @@ from services.ci_nightly_config import (
     hardware_from_workflow_name,
     sync_nightly_cases_from_yaml_content,
 )
-from services.ci_workflow_watch import get_watch_config
+from services.ci_run_sync import (
+    refresh_active_runs_from_github,
+    refresh_single_run_from_github,
+)
+from services.ci_workflow_watch import (
+    WorkflowWatchConfigSchema,
+    evaluate_watch_rules,
+    fetch_workflow_yaml_inputs,
+    get_watch_config,
+    load_or_fetch_run_inputs,
+    rule_matches_workflow,
+    rules_need_inputs,
+    save_watch_config,
+)
 from tooling.ci_version_snapshot import (
     get_version_snapshot,
     parse_ci_version_snapshot,
@@ -1251,82 +1268,298 @@ def _build_workflow_status_run(
     )
 
 
-@router.get("/workflow-status", response_model=list[WorkflowStatusRun])
+@router.get("/workflow-watch-config", response_model=WorkflowWatchConfigSchema)
+async def get_workflow_watch_config(
+    db: DbSession,
+    _: CurrentUser,
+):
+    """获取 CI Workflow Status 关注规则配置。"""
+    return await get_watch_config(db)
+
+
+@router.put("/workflow-watch-config", response_model=WorkflowWatchConfigSchema)
+async def update_workflow_watch_config(
+    payload: WorkflowWatchConfigSchema,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """保存 CI Workflow Status 关注规则配置。"""
+    return await save_watch_config(db, payload, updated_by=current_user.username)
+
+
+@router.get("/workflow-watch-config/workflow-inputs")
+async def get_workflow_yaml_inputs(
+    db: DbSession,
+    _: CurrentUser,
+    workflow_file: str = Query(..., min_length=1),
+    repository: str | None = Query(None),
+    branch: str = Query("main"),
+):
+    """从 GitHub 同步指定代码仓/分支下 Workflow YAML 中定义的 inputs 参数列表。"""
+    cfg = await get_watch_config(db)
+    target_repo = (repository or cfg.defaultRepository).strip()
+    try:
+        workflow_name, inputs = await fetch_workflow_yaml_inputs(
+            db, target_repo, workflow_file, branch
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"读取 Workflow YAML 失败: {exc}",
+        ) from exc
+    return {
+        "repository": target_repo,
+        "workflowFile": workflow_file,
+        "branch": branch,
+        "workflowName": workflow_name,
+        "inputs": [item.model_dump() for item in inputs],
+    }
+
+
+def _workflow_status_state(item: WorkflowStatusRun) -> str:
+    if item.conclusion == "success":
+        return "success"
+    if item.conclusion in ("skipped", "neutral"):
+        return "skipped"
+    if item.status not in ("completed", "success"):
+        return "running"
+    return "failure"
+
+
+@router.get("/workflow-status", response_model=WorkflowStatusPageResponse)
 async def list_workflow_status_runs(
     db: DbSession,
     _: CurrentUser,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
-    limit: int = Query(1000, ge=1, le=5000),
+    categories: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
 ):
-    """Workflow Status 统一列表：CI Run + 镜像构建 Run。"""
-    stmt = select(CIResult)
-    belonging_time = func.coalesce(CIResult.started_at, CIResult.created_at)
-    if start_time:
-        stmt = stmt.where(belonging_time >= start_time)
-    if end_time:
-        stmt = stmt.where(belonging_time <= end_time)
-    stmt = stmt.order_by(CIResult.started_at.desc(), CIResult.id.desc()).limit(limit)
-    ci_runs = list((await db.execute(stmt)).scalars().all())
+    """Workflow Status 分页列表：CI Run + 镜像构建 Run，服务端分页与统计，仅按当前页加载 Job 用例明细。"""
+    selected_categories: set[str] | None = None
+    if categories is not None:
+        parsed_categories = {c.strip() for c in categories.split(",") if c.strip()}
+        selected_categories = parsed_categories or None
 
-    run_ids = [run.run_id for run in ci_runs]
-    jobs_by_run: dict[int, list[CIJob]] = {run_id: [] for run_id in run_ids}
-    if run_ids:
-        job_rows = (await db.execute(
-            select(CIJob).where(CIJob.run_id.in_(run_ids))
-        )).scalars().all()
-        attempt_by_run = {run.run_id: extract_run_attempt(run.data) for run in ci_runs}
+    watch_config = await get_watch_config(db)
+    active_rules = [r for r in watch_config.rules if r.enabled]
+    apply_watch_filter = bool(watch_config.filterEnabled and active_rules)
+    need_input_rules = rules_need_inputs(active_rules) if apply_watch_filter else False
+
+    ci_runs_by_id: dict[int, CIResult] = {}
+    items: dict[int, WorkflowStatusRun] = {}
+    run_meta: dict[int, dict[str, Any]] = {}
+
+    need_ci_runs = selected_categories is None or bool(selected_categories - {"Image"})
+    if need_ci_runs:
+        stmt = select(CIResult)
+        belonging_time = func.coalesce(CIResult.started_at, CIResult.created_at)
+        if start_time:
+            stmt = stmt.where(belonging_time >= start_time)
+        if end_time:
+            stmt = stmt.where(belonging_time <= end_time)
+        stmt = stmt.order_by(CIResult.started_at.desc(), CIResult.id.desc())
+        ci_runs = list((await db.execute(stmt)).scalars().all())
+
+        for run in ci_runs:
+            display_name = _workflow_run_display_name(run)
+            item = _build_workflow_status_run(run, display_name=display_name, cases=None)
+            if selected_categories is not None and item.category not in selected_categories:
+                continue
+            raw_data = run.data if isinstance(run.data, dict) else {}
+            ci_runs_by_id[run.run_id] = run
+            items[run.run_id] = item
+            run_meta[run.run_id] = {
+                "workflow_name": run.workflow_name,
+                "display_name": display_name,
+                "workflow_path": raw_data.get("path"),
+                "head_branch": raw_data.get("head_branch") or run.branch,
+                "event": raw_data.get("event") or run.event,
+                "sample_job_id": None,
+            }
+
+    need_image_runs = selected_categories is None or "Image" in selected_categories
+    if need_image_runs:
+        image_stmt = (
+            select(ReleaseBuildRun, ReleaseWorkflow)
+            .join(ReleaseWorkflow, ReleaseWorkflow.id == ReleaseBuildRun.workflow_id)
+            .where(ReleaseWorkflow.enabled.is_(True))
+        )
+        if start_time:
+            image_stmt = image_stmt.where(ReleaseBuildRun.created_at_remote >= start_time)
+        if end_time:
+            image_stmt = image_stmt.where(ReleaseBuildRun.created_at_remote <= end_time)
+        image_stmt = image_stmt.order_by(ReleaseBuildRun.created_at_remote.desc())
+        image_rows = (await db.execute(image_stmt)).all()
+        for run, workflow in image_rows:
+            if run.github_run_id in items:
+                continue
+            status_value = run.status or ""
+            if status_value in {"success", "failure", "cancelled", "skipped", "neutral", "timed_out"}:
+                normalized_status = "completed"
+                conclusion = status_value
+            else:
+                normalized_status = status_value or "in_progress"
+                conclusion = None
+            items[run.github_run_id] = WorkflowStatusRun(
+                run_id=run.github_run_id,
+                workflow_name=workflow.workflow_name,
+                display_name=workflow.workflow_name,
+                category="Image",
+                status=normalized_status,
+                conclusion=conclusion,
+                created_at=run.created_at_remote or run.created_at,
+                html_url=_github_run_url(run.github_run_id),
+                cases=None,
+            )
+            run_meta[run.github_run_id] = {
+                "workflow_name": workflow.workflow_name,
+                "display_name": workflow.workflow_name,
+                "workflow_path": workflow.workflow_path,
+                "head_branch": getattr(run, "branch", None) or "main",
+                "event": getattr(run, "event", None) or "workflow_dispatch",
+                "sample_job_id": None,
+            }
+
+    if apply_watch_filter:
+        candidate_meta = {
+            rid: meta for rid, meta in run_meta.items()
+            if any(
+                rule_matches_workflow(
+                    rule,
+                    workflow_name=meta["workflow_name"],
+                    display_name=meta["display_name"],
+                    workflow_path=meta.get("workflow_path"),
+                )
+                for rule in active_rules
+            )
+        }
+        if need_input_rules and candidate_meta:
+            sample_rows = (
+                await db.execute(
+                    select(CIJob.run_id, func.min(CIJob.job_id))
+                    .where(CIJob.run_id.in_(list(candidate_meta.keys())))
+                    .group_by(CIJob.run_id)
+                )
+            ).all()
+            for rid, sample_job_id in sample_rows:
+                if rid in candidate_meta:
+                    candidate_meta[rid]["sample_job_id"] = sample_job_id
+        inputs_cache = await load_or_fetch_run_inputs(
+            db,
+            watch_config.defaultRepository,
+            candidate_meta,
+            fetch_missing=need_input_rules,
+        )
+        filtered_items: list[WorkflowStatusRun] = []
+        for rid, item in items.items():
+            meta = run_meta.get(rid, {})
+            cached = inputs_cache.get(rid)
+            if evaluate_watch_rules(
+                watch_config,
+                workflow_name=meta.get("workflow_name", item.workflow_name),
+                display_name=meta.get("display_name", item.display_name),
+                workflow_path=meta.get("workflow_path") or (cached.workflow_path if cached else None),
+                head_branch=meta.get("head_branch") or (cached.head_branch if cached else None),
+                event=meta.get("event") or (cached.event if cached else None),
+                inputs=cached.inputs_json if cached and isinstance(cached.inputs_json, dict) else {},
+            ):
+                filtered_items.append(item)
+        result_values = filtered_items
+    else:
+        result_values = list(items.values())
+
+    sorted_items = sorted(
+        result_values,
+        key=lambda item: item.created_at.timestamp() if item.created_at else 0,
+        reverse=True,
+    )
+
+    success_count = 0
+    failure_count = 0
+    running_count = 0
+    for item in sorted_items:
+        state = _workflow_status_state(item)
+        if state == "success":
+            success_count += 1
+        elif state == "running":
+            running_count += 1
+        elif state == "failure":
+            failure_count += 1
+
+    total = len(sorted_items)
+    offset = (page - 1) * page_size
+    page_items = sorted_items[offset : offset + page_size]
+
+    # Only load CIJob details for CI runs on the current page
+    page_ci_run_ids = [item.run_id for item in page_items if item.run_id in ci_runs_by_id]
+    if page_ci_run_ids:
+        job_rows = (
+            await db.execute(select(CIJob).where(CIJob.run_id.in_(page_ci_run_ids)))
+        ).scalars().all()
+        attempt_by_run = {
+            rid: extract_run_attempt(ci_runs_by_id[rid].data)
+            for rid in page_ci_run_ids
+        }
+        jobs_by_run: dict[int, list[CIJob]] = {rid: [] for rid in page_ci_run_ids}
         for job in job_rows:
             if is_current_run_attempt(job.data, attempt_by_run.get(job.run_id)):
                 jobs_by_run.setdefault(job.run_id, []).append(job)
+        for item in page_items:
+            if item.run_id in jobs_by_run:
+                item.cases = _workflow_case_stats(jobs_by_run[item.run_id])
 
-    items: dict[int, WorkflowStatusRun] = {}
-    for run in ci_runs:
-        display_name = _workflow_run_display_name(run)
-        items[run.run_id] = _build_workflow_status_run(
-            run,
-            display_name=display_name,
-            cases=_workflow_case_stats(jobs_by_run.get(run.run_id, [])),
-        )
-
-    image_stmt = (
-        select(ReleaseBuildRun, ReleaseWorkflow)
-        .join(ReleaseWorkflow, ReleaseWorkflow.id == ReleaseBuildRun.workflow_id)
-        .where(ReleaseWorkflow.enabled.is_(True))
+    return WorkflowStatusPageResponse(
+        items=page_items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        stats=WorkflowStatusSummary(
+            total=total,
+            success=success_count,
+            failure=failure_count,
+            running=running_count,
+        ),
     )
-    if start_time:
-        image_stmt = image_stmt.where(ReleaseBuildRun.created_at_remote >= start_time)
-    if end_time:
-        image_stmt = image_stmt.where(ReleaseBuildRun.created_at_remote <= end_time)
-    image_stmt = image_stmt.order_by(ReleaseBuildRun.created_at_remote.desc()).limit(limit)
-    image_rows = (await db.execute(image_stmt)).all()
-    for run, workflow in image_rows:
-        if run.github_run_id in items:
-            continue
-        status_value = run.status or ""
-        if status_value in {"success", "failure", "cancelled", "skipped", "neutral", "timed_out"}:
-            normalized_status = "completed"
-            conclusion = status_value
-        else:
-            normalized_status = status_value or "in_progress"
-            conclusion = None
-        items[run.github_run_id] = WorkflowStatusRun(
-            run_id=run.github_run_id,
-            workflow_name=workflow.workflow_name,
-            display_name=workflow.workflow_name,
-            category="Image",
-            status=normalized_status,
-            conclusion=conclusion,
-            created_at=run.created_at_remote or run.created_at,
-            html_url=_github_run_url(run.github_run_id),
-            cases=None,
-        )
 
-    return sorted(
-        items.values(),
-        key=lambda item: item.created_at.timestamp() if item.created_at else 0,
-        reverse=True,
-    )[:limit]
+
+@router.post("/workflow-status/refresh-active")
+async def refresh_active_workflow_runs(
+    db: DbSession,
+    _: CurrentUser,
+    limit: int = Query(20, ge=1, le=50),
+):
+    """刷新已采集的非成功活跃 Run（不做新 Run 发现采集，已成功 Run 直接跳过）。"""
+    return await refresh_active_runs_from_github(db, limit=limit)
+
+
+@router.post("/workflow-status/delete")
+async def delete_workflow_status_runs(
+    payload: WorkflowStatusDeleteRequest,
+    db: DbSession,
+    _: CurrentAdminUser,
+):
+    """批量删除指定的 Workflow Run 及关联的 Job、Inputs 缓存和失败追踪记录（需管理员）。"""
+    from infrastructure.persistence.models import CINpuJobFact, CIRunInputsCache
+
+    unique_ids = sorted({int(rid) for rid in payload.run_ids if rid})
+    if not unique_ids:
+        return {"deleted_runs": 0, "deleted_jobs": 0, "deleted_failures": 0}
+
+    fr = await db.execute(delete(DailyFailureRecord).where(DailyFailureRecord.run_id.in_(unique_ids)))
+    await db.execute(delete(JobFailureAnalysis).where(JobFailureAnalysis.run_id.in_(unique_ids)))
+    await db.execute(delete(CINpuJobFact).where(CINpuJobFact.run_id.in_(unique_ids)))
+    await db.execute(delete(CIRunInputsCache).where(CIRunInputsCache.run_id.in_(unique_ids)))
+    jr = await db.execute(delete(CIJob).where(CIJob.run_id.in_(unique_ids)))
+    rr = await db.execute(delete(CIResult).where(CIResult.run_id.in_(unique_ids)))
+    ir = await db.execute(delete(ReleaseBuildRun).where(ReleaseBuildRun.github_run_id.in_(unique_ids)))
+    await db.commit()
+    return {
+        "deleted_runs": int((rr.rowcount or 0) + (ir.rowcount or 0)),
+        "deleted_jobs": int(jr.rowcount or 0),
+        "deleted_failures": int(fr.rowcount or 0),
+    }
 
 
 @router.get("/runs/{run_id}/live-status", response_model=WorkflowStatusRun)
@@ -1335,49 +1568,127 @@ async def get_run_live_status(
     db: DbSession,
     _: CurrentUser,
 ):
-    """实时刷新单个 CI Run 的状态、结论与用例统计。"""
-    from infrastructure.clients.github_client import GitHubClient
-
-    run = (await db.execute(select(CIResult).where(CIResult.run_id == run_id))).scalar_one_or_none()
-    if run is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Run {run_id} 不存在")
-
-    client = GitHubClient(
-        owner=settings.GITHUB_OWNER,
-        repo=settings.GITHUB_REPO,
-    )
+    """实时刷新单个已采集 CI Run 并完整落库 CIResult/CIJob 及失败追踪（已成功 Run 直接跳过 GitHub 请求）。"""
     try:
-        live_run = await client.get_workflow_run(run_id)
-        live_jobs = await client.get_job_list(run_id)
+        run, all_jobs, _, _ = await refresh_single_run_from_github(db, run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub 刷新失败: {exc}") from exc
-    finally:
-        await client.close()
 
-    run.status = live_run.get("status") or run.status
-    run.conclusion = live_run.get("conclusion")
-    completed_at = live_run.get("updated_at") or live_run.get("completed_at")
-    if isinstance(completed_at, str) and completed_at:
-        try:
-            run.completed_at = datetime.fromisoformat(completed_at.replace("Z", "+00:00"))
-        except ValueError:
-            pass
-    await db.commit()
-
-    display_name = str(live_run.get("name") or _workflow_run_display_name(run))
-    live_job_rows = [
-        type("_LiveJob", (), {
-            "job_name": job.get("name"),
-            "status": job.get("status"),
-            "conclusion": job.get("conclusion"),
-        })()
-        for job in live_jobs
-    ]
+    run_attempt = extract_run_attempt(run.data)
+    current_jobs = [job for job in all_jobs if is_current_run_attempt(job.data, run_attempt)]
     return _build_workflow_status_run(
         run,
-        display_name=display_name,
-        cases=_workflow_case_stats(live_job_rows),
+        display_name=_workflow_run_display_name(run),
+        cases=_workflow_case_stats(current_jobs),
     )
+
+
+def _resolve_ci_run_repository(run: CIResult, fallback_repo: str) -> str:
+    if run.data:
+        try:
+            payload = json.loads(run.data)
+            if isinstance(payload, dict):
+                repo_obj = payload.get("repository")
+                if isinstance(repo_obj, dict) and isinstance(repo_obj.get("full_name"), str):
+                    full_name = repo_obj["full_name"].strip()
+                    if "/" in full_name:
+                        return full_name
+                html_url = payload.get("html_url")
+                if isinstance(html_url, str):
+                    match = re.search(r"github\.com/([^/]+/[^/]+)/actions/runs/", html_url)
+                    if match:
+                        return match.group(1)
+        except (ValueError, TypeError):
+            pass
+    return fallback_repo
+
+
+@router.post("/runs/{run_id}/rerun-failed-jobs")
+async def rerun_ci_run_failed_jobs(
+    run_id: int,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """联动 Actions 模块重跑指定 CI Run 的失败用例，并在 Actions 操作日志留痕。"""
+    from services.ci_workflow_watch import get_watch_config
+    from workflow_actions.service import rerun_ci_failed_jobs
+
+    run = (
+        await db.execute(select(CIResult).where(CIResult.run_id == run_id))
+    ).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"未找到 Run #{run_id}")
+
+    if run.status != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该 Workflow Run 仍在运行中，暂不支持重跑失败用例",
+        )
+
+    all_jobs = list(
+        (await db.execute(select(CIJob).where(CIJob.run_id == run_id))).scalars().all()
+    )
+    run_attempt = extract_run_attempt(run.data)
+    current_jobs = [job for job in all_jobs if is_current_run_attempt(job.data, run_attempt)]
+    cases = _workflow_case_stats(current_jobs)
+    has_failure = (cases.failure > 0) or (run.conclusion in ("failure", "timed_out", "cancelled"))
+    if not has_failure:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该 Workflow Run 没有需要重跑的失败用例",
+        )
+
+    default_repo = f"{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}"
+    try:
+        watch_cfg = await get_watch_config(db)
+        if watch_cfg.defaultRepository and "/" in watch_cfg.defaultRepository:
+            default_repo = watch_cfg.defaultRepository.strip()
+    except Exception:  # noqa: BLE001
+        pass
+
+    repository = _resolve_ci_run_repository(run, default_repo)
+    workflow_label = _workflow_run_display_name(run) or run.workflow_name
+
+    try:
+        result = await rerun_ci_failed_jobs(
+            db,
+            current_user,
+            repository=repository,
+            run_id=run_id,
+            workflow_label=workflow_label,
+            failed_count=cases.failure,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if not result["success"]:
+        code = result.get("status_code")
+        http_status = code if isinstance(code, int) and 400 <= code < 600 else status.HTTP_502_BAD_GATEWAY
+        raise HTTPException(
+            status_code=http_status,
+            detail=result.get("output") or "GitHub 失败用例重跑请求失败（已记录到 Actions 操作日志）",
+        )
+
+    # Best-effort refresh so status immediately reflects queued/in_progress if GitHub updated it.
+    try:
+        await refresh_single_run_from_github(db, run_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Post-rerun refresh skipped for run %s: %s", run_id, exc)
+
+    return {
+        "success": True,
+        "run_id": run_id,
+        "repository": repository,
+        "workflow": workflow_label,
+        "status_code": result.get("status_code"),
+        "action_log_id": result.get("action_log_id"),
+        "run_url": result.get("run_url"),
+        "message": f"已提交 Run #{run_id} 的失败用例重跑，并已记录到 Actions 操作日志",
+    }
 
 
 @router.get("/workflows/latest", response_model=list[WorkflowLatestResult])
@@ -4284,47 +4595,79 @@ async def get_nightly_gantt(
 
 # ============ Nightly Test Case CRUD ============
 
+@router.get("/nightly-config-cases")
+async def list_nightly_config_cases(
+    db: DbSession,
+    _: CurrentUser,
+    branch: str = Query("", description="分支名，默认首个匹配分支"),
+    coverage: str = Query("", description="按覆盖机型筛选"),
+    keyword: str = Query("", description="按用例名称 / 配置 / FO 搜索"),
+    page: int = Query(1, ge=1, description="页码"),
+    page_size: int = Query(20, ge=1, le=200, description="每页条数"),
+):
+    """直接从数据库 nightly_test_cases 分页并按条件筛选查询最新 Nightly 用例表。"""
+    from services.ci_nightly_config import get_nightly_config_cases
+
+    return await get_nightly_config_cases(
+        db,
+        branch=branch,
+        coverage=coverage,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/nightly-config-cases/sync")
+async def sync_nightly_config_cases_endpoint(
+    db: DbSession,
+    _: CurrentUser,
+    branch: str = Query("main", description="分支名，默认 main"),
+):
+    """从 GitHub 同步指定分支的 nightly_config.yaml 入库并返回最新用例表。"""
+    from services.ci_nightly_config import sync_nightly_config_cases
+
+    return await sync_nightly_config_cases(db, branch=branch)
+
+
+@router.put("/nightly-config-cases/model-fo")
+async def update_nightly_config_case_model_fo(
+    payload: NightlyConfigModelFoUpdateRequest,
+    db: DbSession,
+    _: CurrentUser,
+):
+    """更新 Nightly 用例的模型 FO，持久化到映射表与当日快照。"""
+    from services.ci_nightly_config import update_nightly_case_model_fo
+
+    return await update_nightly_case_model_fo(
+        db,
+        name=payload.name,
+        model_path=payload.model_path,
+        section=payload.section,
+        branch=payload.branch,
+        model_fo=payload.model_fo,
+    )
+
+
 @router.get("/nightly-test-cases", response_model=list[NightlyTestCaseResponse])
 async def list_nightly_test_cases(
     db: DbSession,
-    report_date: str | None = Query(None, description="快照日期 YYYY-MM-DD，默认最新"),
-    start_date: str | None = Query(None, description="开始日期 YYYY-MM-DD（含）"),
-    end_date: str | None = Query(None, description="结束日期 YYYY-MM-DD（含）"),
-    source_branch: str | None = Query(None, description="来源分支，默认 main"),
-    workflow_name: str | None = Query(None, description="按 workflow 筛选"),
-    enabled: bool | None = Query(None, description="按启用状态筛选"),
+    source_branch: str | None = Query(None, description="来源分支，默认全部"),
+    hardware: str | None = Query(None, description="按硬件筛选"),
+    workflow_name: str | None = Query(None, description="按 workflow 筛选（兼容参数）"),
 ):
-    """列出 Nightly 用例，支持按日期和分支筛选"""
+    """列出最新 Nightly 用例，支持按分支和硬件筛选"""
     stmt = select(NightlyTestCase).order_by(
-        NightlyTestCase.report_date.desc(),
-        NightlyTestCase.workflow_name,
+        NightlyTestCase.source_branch,
+        NightlyTestCase.hardware,
         NightlyTestCase.job_name,
     )
-    if report_date and (start_date or end_date):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="report_date 不能与 start_date/end_date 同时使用",
-        )
-    if report_date:
-        stmt = stmt.where(NightlyTestCase.report_date == report_date)
-    if start_date:
-        try:
-            datetime.strptime(start_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="start_date 格式须为 YYYY-MM-DD")
-        stmt = stmt.where(NightlyTestCase.report_date >= start_date)
-    if end_date:
-        try:
-            datetime.strptime(end_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="end_date 格式须为 YYYY-MM-DD")
-        stmt = stmt.where(NightlyTestCase.report_date <= end_date)
     if source_branch:
         stmt = stmt.where(NightlyTestCase.source_branch == source_branch)
-    if workflow_name:
-        stmt = stmt.where(NightlyTestCase.workflow_name == workflow_name)
-    if enabled is not None:
-        stmt = stmt.where(NightlyTestCase.enabled == enabled)
+    if hardware:
+        stmt = stmt.where(NightlyTestCase.hardware == hardware)
+    elif workflow_name:
+        stmt = stmt.where(NightlyTestCase.hardware == hardware_from_workflow_name(workflow_name))
     result = await db.execute(stmt)
     return result.scalars().all()
 
@@ -4928,3 +5271,109 @@ async def list_model_fo_master_suites(db: DbSession, current_user: CurrentUser):
         select(ModelFoMaster.suite).where(ModelFoMaster.enabled.is_(True)).distinct()
     )).scalars().all()
     return sorted([s for s in rows if s])
+
+
+# ============ CI Agent 评价（与 Daily 流水线完全解耦）============
+
+
+@router.get("/agent-evaluation/analyses")
+async def get_ci_agent_evaluations(
+    db: DbSession,
+    _user: CurrentUser,
+    page: int = Query(1, ge=1, description="页码（从 1 开始）"),
+    page_size: int = Query(20, ge=1, le=100, description="每页条数"),
+    start_date: date | None = Query(None, description="开始日期 YYYY-MM-DD（北京时间）"),
+    end_date: date | None = Query(None, description="结束日期 YYYY-MM-DD（北京时间）"),
+    keyword: str = Query("", max_length=255, description="用例名称 / Workflow / Run ID 模糊搜索"),
+    category: str | None = Query(None, description="按问题分类筛选"),
+    rating_status: Literal["all", "rated", "unrated", "garbage"] = Query(
+        "all", description="按评价状态筛选: all / rated / unrated / garbage"
+    ),
+):
+    """服务端分页查询已完成 CI 失败分析及其人工评价与准确率统计。"""
+    from services.ci_agent_evaluation import list_ci_evaluations
+
+    try:
+        return await list_ci_evaluations(
+            db,
+            page=page,
+            page_size=page_size,
+            start_date=start_date,
+            end_date=end_date,
+            keyword=keyword,
+            category=category,
+            rating_status=rating_status,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.put("/agent-evaluation/analyses/{eval_id}")
+async def update_ci_agent_evaluation(
+    eval_id: int,
+    body: dict[str, Any],
+    db: DbSession,
+    user: CurrentAdminUser,
+):
+    """保存或清空单条 CI Agent 评价记录（仅管理员/超级管理员可操作）。"""
+    from pydantic import ValidationError
+
+    from services.ci_agent_evaluation import (
+        CIEvaluationConflict,
+        CIEvaluationInput,
+        save_ci_evaluation,
+    )
+
+    try:
+        parsed = CIEvaluationInput.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=exc.errors(),
+        ) from exc
+
+    try:
+        return await save_ci_evaluation(
+            db,
+            eval_id=eval_id,
+            body=parsed,
+            reviewer=user.username,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CIEvaluationConflict as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.delete("/agent-evaluation/analyses")
+async def delete_ci_agent_evaluations_batch(
+    db: DbSession,
+    _user: CurrentAdminUser,
+    ids: list[int] = Query(..., description="要删除的评价记录 ID 列表"),
+):
+    """删除选中的 CI Agent 评价记录（仅删除评价表记录，不影响每日失败追踪报告）。"""
+    from services.ci_agent_evaluation import delete_ci_evaluations
+
+    if not ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="ids 不能为空")
+    if len(ids) > 200:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="单次最多删除 200 条")
+    deleted = await delete_ci_evaluations(db, ids=ids)
+    return {"deleted": deleted, "message": f"已删除 {deleted} 条评价记录"}
+
+
+@router.delete("/agent-evaluation/analyses/{eval_id}")
+async def delete_ci_agent_evaluation_one(
+    eval_id: int,
+    db: DbSession,
+    _user: CurrentAdminUser,
+):
+    """删除单条 CI Agent 评价记录。"""
+    from services.ci_agent_evaluation import delete_ci_evaluations
+
+    deleted = await delete_ci_evaluations(db, ids=[eval_id])
+    if deleted == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="评价记录不存在")
+    return {"deleted": deleted, "message": "已删除评价记录"}
