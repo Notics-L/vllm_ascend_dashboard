@@ -52,6 +52,56 @@ def lookup_model_fo(mapping: Mapping[str, str], model_path: str | None) -> str |
     return None
 
 
+def normalize_case_name_key(case_name: str | None) -> str:
+    """Return the canonical database key for a Nightly case name."""
+
+    return (case_name or "").strip().casefold()
+
+
+def lookup_case_model_fo(mapping: Mapping[str, str], case_name: str | None) -> str | None:
+    """Resolve a model FO strictly by Nightly case name."""
+
+    key = normalize_case_name_key(case_name)
+    if not key:
+        return None
+    value = mapping.get(key)
+    if value and value.strip():
+        return value.strip()
+    return None
+
+
+async def set_case_model_fo_mapping(
+    db: AsyncSession,
+    case_name: str | None,
+    model_fo: str | None,
+) -> bool:
+    """Create/update a case-name-keyed FO mapping, or remove it when cleared."""
+
+    model_key = normalize_case_name_key(case_name)
+    if not model_key:
+        return False
+
+    result = await db.execute(
+        select(ModelFoMapping).where(ModelFoMapping.model_key == model_key)
+    )
+    mapping = result.scalar_one_or_none()
+    cleaned_fo = model_fo.strip() if isinstance(model_fo, str) else ""
+
+    if not cleaned_fo:
+        if mapping is not None:
+            await db.delete(mapping)
+            return True
+        return False
+
+    if mapping is None:
+        db.add(ModelFoMapping(model_key=model_key, model_fo=cleaned_fo))
+        return True
+    if mapping.model_fo != cleaned_fo:
+        mapping.model_fo = cleaned_fo
+        return True
+    return False
+
+
 async def load_model_fo_mappings(db: AsyncSession) -> dict[str, str]:
     """Load the current mapping table into a normalized lookup dictionary."""
 
@@ -67,12 +117,7 @@ async def seed_missing_model_fo_mappings(
     db: AsyncSession,
     file_mapping: Mapping[str, str],
 ) -> int:
-    """Synchronize the versioned JSON mapping into the runtime mapping table.
-
-    The JSON file is the source of truth for its own model keys.  Updating a
-    mapped FO therefore repairs an existing stale mapping as well as adding a
-    missing one; runtime-only keys are deliberately left untouched.
-    """
+    """Insert missing mappings from the static JSON without overwriting DB edits."""
 
     normalized: dict[str, str] = {}
     for model_path, model_fo in file_mapping.items():
@@ -87,18 +132,12 @@ async def seed_missing_model_fo_mappings(
     result = await db.execute(
         select(ModelFoMapping).where(ModelFoMapping.model_key.in_(normalized))
     )
-    existing = {row.model_key: row for row in result.scalars().all()}
+    existing = {row.model_key for row in result.scalars().all()}
     changed = 0
     for model_key, model_fo in normalized.items():
-        mapping = existing.get(model_key)
-        if mapping is None:
+        if model_key not in existing:
             db.add(ModelFoMapping(model_key=model_key, model_fo=model_fo))
             changed += 1
-            continue
-        if mapping.model_fo == model_fo:
-            continue
-        mapping.model_fo = model_fo
-        changed += 1
     return changed
 
 

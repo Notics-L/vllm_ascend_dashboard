@@ -22,6 +22,7 @@ from daily_pipeline.failure_analysis.dashboard import (
     public_config,
     queue_turn,
     save_model_config,
+    test_model_config,
 )
 
 router = APIRouter()
@@ -84,6 +85,14 @@ async def get_model(db: DbSession, user: CurrentUser):
 async def save_model(body: ModelSettings, db: DbSession, user: CurrentAdminUser):
     try:
         return await save_model_config(db, body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/analysis/model/test")
+async def test_model(body: ModelSettings, db: DbSession, user: CurrentAdminUser):
+    try:
+        return await test_model_config(db, body)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

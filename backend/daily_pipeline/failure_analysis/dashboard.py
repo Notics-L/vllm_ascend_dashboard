@@ -8,7 +8,8 @@ from sqlalchemy import select
 from daily_pipeline.agent_evaluation import review_info
 from daily_pipeline.harness_config import MODEL_SETTING, model_config
 from daily_pipeline.harness_config import ModelSettings as ModelSettings
-from infrastructure.core.security import encrypt_api_key
+from infrastructure.clients.llm_connectivity import probe_llm_connectivity
+from infrastructure.core.security import decrypt_api_key, encrypt_api_key
 from infrastructure.persistence.daily_pipeline_settings import set_setting
 from infrastructure.persistence.models.daily_pipeline_tracking import (
     DailyAnalysisEvaluation,
@@ -41,6 +42,28 @@ async def save_model_config(db, body):
     await set_setting(db, MODEL_SETTING, json.dumps(values))
     await db.commit()
     return public_config(values)
+
+
+async def test_model_config(db, body: ModelSettings) -> dict[str, object]:
+    """Verify Daily's analysis model endpoint, auth, and model ID without persisting changes."""
+    values = body.model_dump(mode="json", exclude={"apiKey"})
+    target_url = str(values["baseURL"]).strip().rstrip("/")
+    secret = body.apiKey.get_secret_value().strip() if body.apiKey else ""
+    if not secret:
+        previous = await model_config(db)
+        previous_url = str(previous.get("baseURL") or "").strip().rstrip("/")
+        if previous.get("key") and previous_url == target_url:
+            secret = decrypt_api_key(previous["key"])
+        else:
+            raise ValueError("首次测试或变更模型地址时，请填写 API Key")
+
+    result = await probe_llm_connectivity(
+        api=values["api"],
+        base_url=target_url,
+        model=values["model"],
+        api_key=secret,
+    )
+    return result.to_dict()
 
 
 def new_turn(failure_id, kind, *, question=None, operator=None):
