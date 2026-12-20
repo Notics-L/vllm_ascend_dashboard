@@ -5,7 +5,11 @@ import { getWorkflowActionLogs, type WorkflowActionLog } from '../services/workf
 import { formatTimezone } from '../utils/timezone'
 import ActionFunctions from '../components/ActionFunctions'
 
-const triggerEvents: Record<string, string> = { '运行函数': '手动运行', '定时运行函数': 'Cron 触发' }
+const triggerEvents: Record<string, string> = {
+  '运行函数': '手动运行',
+  '定时运行函数': 'Cron 触发',
+  '失败用例重跑': '失败用例重跑',
+}
 
 const functionStates = {
   queued: { label: '排队中', color: 'default' },
@@ -46,7 +50,7 @@ export function WorkflowActionLogs() {
             },
             { title: '操作内容', dataIndex: 'command_text' },
             {
-              title: '函数状态', key: 'status', width: 110,
+              title: '执行状态', key: 'status', width: 110,
               render: (_, row) => {
                 const state = row.function_status && functionStates[row.function_status]
                 return state ? <Tag color={state.color}>{state.label}</Tag> : '—'
