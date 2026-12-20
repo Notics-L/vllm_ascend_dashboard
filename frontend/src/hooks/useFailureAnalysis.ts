@@ -15,6 +15,9 @@ export const useFailureAnalysisList = (params?: {
   analysis_status?: string
   workflow_name?: string
   days_back?: number
+  job_ids?: number[]
+  page?: number
+  page_size?: number
 }, enabled = true, options: FailureAnalysisListOptions = {}) => {
   const pollIntervalMs = options.pollIntervalMs && options.pollIntervalMs > 0
     ? options.pollIntervalMs
@@ -32,7 +35,7 @@ export const useFailureAnalysisList = (params?: {
       // The analysis POST returns immediately while work continues in the
       // backend. Keep the workflow table fresh until every active item exits.
       return data?.items?.some(item => item.analysis_status === 'analyzing')
-        ? 5000
+        ? 3000
         : false
     }),
     refetchOnWindowFocus: true,
@@ -46,8 +49,8 @@ export const useFailureAnalysis = (analysisId: number | null) => {
     enabled: !!analysisId,
     refetchInterval: (query) => {
       const data = query.state.data as { analysis_status?: string } | null
-      // 分析进行中时每 5 秒轮询一次，完成后停止
-      if (data?.analysis_status === 'analyzing') return 5000
+      // 分析进行中时每 3 秒轮询一次，完成后停止
+      if (data?.analysis_status === 'analyzing') return 3000
       return false
     },
   })
@@ -76,7 +79,7 @@ export const useJobFailureAnalysis = (jobId: number | null) => {
     enabled: !!jobId,
     refetchInterval: (query) => {
       const data = query.state.data as { analysis_status?: string } | null
-      if (data?.analysis_status === 'analyzing') return 5000
+      if (data?.analysis_status === 'analyzing') return 3000
       return false
     },
   })
@@ -107,6 +110,21 @@ export const useCancelAnalysis = () => {
       queryClient.invalidateQueries({ queryKey: ['failure-analysis-list'] })
       queryClient.invalidateQueries({ queryKey: ['job-failure-analysis'] })
       queryClient.invalidateQueries({ queryKey: ['failure-analysis'] })
+    },
+  })
+}
+
+export const useBatchAnalyzeDailyFailures = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (ids: number[]) => faApi.batchAnalyzeDailyFailures(ids),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['failure-analysis-list'] })
+      queryClient.invalidateQueries({ queryKey: ['job-failure-analysis'] })
+      queryClient.invalidateQueries({ queryKey: ['failure-analysis'] })
+      queryClient.invalidateQueries({ queryKey: ['ci-comprehensive-report'] })
+      queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
     },
   })
 }
