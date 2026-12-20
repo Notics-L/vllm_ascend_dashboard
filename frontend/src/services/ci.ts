@@ -57,6 +57,30 @@ export interface WorkflowStatusRun {
   cases: WorkflowCaseStats | null
 }
 
+export interface WorkflowStatusSummary {
+  total: number
+  success: number
+  failure: number
+  running: number
+}
+
+export interface WorkflowStatusPageResponse {
+  items: WorkflowStatusRun[]
+  total: number
+  page: number
+  page_size: number
+  stats: WorkflowStatusSummary
+}
+
+export interface ActiveRunsRefreshResult {
+  checked: number
+  updated: number
+  skipped: number
+  failures_inserted: number
+  failures_deleted: number
+  throttled: boolean
+}
+
 export interface CIJob {
   id: number
   job_id: number
@@ -271,9 +295,11 @@ export const getRuns = async (params?: {
 export const getWorkflowStatusRuns = async (params?: {
   start_time?: string
   end_time?: string
-  limit?: number
-}): Promise<WorkflowStatusRun[]> => {
-  const response = await api.get<WorkflowStatusRun[]>('/ci/workflow-status', { params })
+  categories?: string
+  page?: number
+  page_size?: number
+}): Promise<WorkflowStatusPageResponse> => {
+  const response = await api.get<WorkflowStatusPageResponse>('/ci/workflow-status', { params })
   return response.data
 }
 
@@ -282,6 +308,51 @@ export const getWorkflowStatusRuns = async (params?: {
  */
 export const refreshWorkflowRun = async (runId: number): Promise<WorkflowStatusRun> => {
   const response = await api.get<WorkflowStatusRun>(`/ci/runs/${runId}/live-status`)
+  return response.data
+}
+
+export interface RerunFailedJobsResponse {
+  success: boolean
+  run_id: number
+  repository: string
+  workflow: string
+  status_code?: number | null
+  action_log_id?: number | null
+  run_url?: string | null
+  message: string
+}
+
+/**
+ * 联动 Actions 模块重跑指定 CI Run 的失败用例，并在 Actions 操作日志留痕
+ */
+export const rerunWorkflowRunFailedJobs = async (runId: number): Promise<RerunFailedJobsResponse> => {
+  const response = await api.post<RerunFailedJobsResponse>(`/ci/runs/${runId}/rerun-failed-jobs`)
+  return response.data
+}
+
+/**
+ * 批量刷新已采集的非成功活跃 Run（不做新 Run 采集，已成功 Run 直接跳过）
+ */
+export const refreshActiveWorkflowRuns = async (limit = 20): Promise<ActiveRunsRefreshResult> => {
+  const response = await api.post<ActiveRunsRefreshResult>('/ci/workflow-status/refresh-active', null, {
+    params: { limit },
+  })
+  return response.data
+}
+
+/**
+ * 批量删除 Workflow Status 运行记录（级联清理关联 Jobs 与失败追踪）
+ */
+export const deleteWorkflowStatusRuns = async (runIds: number[]): Promise<{
+  deleted_runs: number
+  deleted_jobs: number
+  deleted_failures: number
+}> => {
+  const response = await api.post<{
+    deleted_runs: number
+    deleted_jobs: number
+    deleted_failures: number
+  }>('/ci/workflow-status/delete', { run_ids: runIds })
   return response.data
 }
 
@@ -408,6 +479,8 @@ export interface DailyFailureJob {
   id: number
   job_id: number
   run_id: number
+  report_date?: string | null
+  source_branch?: string | null
   workflow_name: string
   job_name: string
   conclusion: string | null
@@ -430,6 +503,20 @@ export interface DailyFailureJob {
   updated_by: string | null
   status_updated_at: string | null
   github_job_url: string | null
+  // 扩展失败追踪字段（前端先行展示，后端持久化逐步接入）
+  branch?: string | null
+  test_yaml?: string | null
+  progress?: string | null
+  problem_description?: string | null
+  is_ci_issue?: boolean | null
+  ai_analysis_report?: string | null
+  dts_ticket?: string | null
+  owner_group_pl?: string | null
+  tags?: string[] | string | null
+  helper?: string | null
+  consecutive_failure_days?: number | null
+  introduced_pr?: string | null
+  fixed_pr?: string | null
 }
 
 export interface DailyFailureStats {
@@ -449,9 +536,10 @@ export interface DailyFailureListResponse {
 }
 
 export interface DailyFailureUpdateRequest {
-  processing_status: string
+  processing_status?: string
   owner?: string | null
   problem_category?: string | null
+  is_ci_issue?: boolean | null
   related_pr?: string | null
   notes?: string | null
   processing_time?: string | null
@@ -466,6 +554,72 @@ export interface DailyFailureQueryParams {
   workflow_name?: string
   processing_status?: string
   notes_search?: string
+}
+
+export interface DailyFailureFilterOptions {
+  branches: string[]
+  hardwares: string[]
+  model_fos: string[]
+  owners: string[]
+}
+
+export interface DailyFailurePageResponse {
+  items: DailyFailureJob[]
+  total: number
+  page: number
+  page_size: number
+  filter_options: DailyFailureFilterOptions
+}
+
+export interface DailyFailurePageQueryParams {
+  start_date?: string
+  end_date?: string
+  branches?: string[]
+  keyword?: string
+  run_id?: string
+  hardwares?: string[]
+  model_fos?: string[]
+  owners?: string[]
+  is_ci_issue?: 'yes' | 'no' | 'unset'
+  problem_categories?: string[]
+  page?: number
+  page_size?: number
+}
+
+/**
+ * 服务端筛选与分页获取每日失败追踪列表
+ */
+export const getDailyFailuresPage = async (
+  params?: DailyFailurePageQueryParams,
+): Promise<DailyFailurePageResponse> => {
+  const query = new URLSearchParams()
+  if (params?.start_date) query.set('start_date', params.start_date)
+  if (params?.end_date) query.set('end_date', params.end_date)
+  params?.branches?.forEach((v) => {
+    if (v) query.append('branches', v)
+  })
+  if (params?.keyword?.trim()) query.set('keyword', params.keyword.trim())
+  if (params?.run_id?.trim()) query.set('run_id', params.run_id.trim())
+  params?.hardwares?.forEach((v) => {
+    if (v) query.append('hardwares', v)
+  })
+  params?.model_fos?.forEach((v) => {
+    if (v) query.append('model_fos', v)
+  })
+  params?.owners?.forEach((v) => {
+    if (v) query.append('owners', v)
+  })
+  if (params?.is_ci_issue) query.set('is_ci_issue', params.is_ci_issue)
+  params?.problem_categories?.forEach((v) => {
+    if (v) query.append('problem_categories', v)
+  })
+  if (params?.page) query.set('page', String(params.page))
+  if (params?.page_size) query.set('page_size', String(params.page_size))
+  const qs = query.toString()
+  const response = await api.get<DailyFailurePageResponse>(
+    qs ? `/ci/daily-failures/paginated?${qs}` : '/ci/daily-failures/paginated',
+  )
+  return response.data
 }
 
 /**
@@ -534,6 +688,69 @@ export const batchAnalyzeDailyFailures = async (
 }
 
 // ============ Nightly Test Case Management ============
+
+export interface NightlyConfigCaseItem {
+  key: string
+  workflow: string
+  hardware: string
+  section: string
+  section_label: string
+  deployment: string
+  name: string
+  model_path: string
+  models?: string[]
+  runner_os: string
+  size: number
+  model_fo: string
+}
+
+export interface NightlyConfigCasesResponse {
+  repository: string
+  branch: string
+  config_path: string
+  github_url: string
+  source: string
+  fetched_at?: string
+  synced_at?: string | null
+  branches: string[]
+  coverage_options?: string[]
+  page?: number
+  page_size?: number
+  total: number
+  items: NightlyConfigCaseItem[]
+}
+
+export const getNightlyConfigCases = async (params?: {
+  branch?: string
+  coverage?: string
+  keyword?: string
+  page?: number
+  page_size?: number
+}): Promise<NightlyConfigCasesResponse> => {
+  const response = await api.get<NightlyConfigCasesResponse>('/ci/nightly-config-cases', { params })
+  return response.data
+}
+
+export const syncNightlyConfigCases = async (params?: {
+  branch?: string
+}): Promise<NightlyConfigCasesResponse> => {
+  const response = await api.post<NightlyConfigCasesResponse>('/ci/nightly-config-cases/sync', undefined, { params })
+  return response.data
+}
+
+export const updateNightlyConfigCaseModelFo = async (payload: {
+  name: string
+  model_path?: string
+  section?: string
+  branch?: string
+  model_fo: string
+}): Promise<{ name: string; model_fo: string }> => {
+  const response = await api.put<{ name: string; model_fo: string }>(
+    '/ci/nightly-config-cases/model-fo',
+    payload,
+  )
+  return response.data
+}
 
 export interface NightlyTestCase {
   id: number
@@ -808,32 +1025,105 @@ export interface ComprehensiveReportWindow {
   end_beijing: string
   start_date: string
   end_date: string
+  all_time?: boolean
   hardware: string | null
   branch: string | null
   generated_at: string
+}
+
+export interface ComprehensiveReportFoItem {
+  fo: string
+  total: number
+  ci_issue: number
+  non_ci: number
+  unset: number
+}
+
+export interface ComprehensiveReportDimensionBreakdown {
+  name: string
+  total: number
+  ci_issue: number
+  non_ci: number
+  unset: number
+}
+
+export interface ComprehensiveReportCaseRank {
+  name: string
+  count: number
+  category: string
+  hardware: string
+  model_fo: string
+}
+
+export interface ComprehensiveReportCandidatePr {
+  url: string
+  pr_number: number | null
+  title: string
+  confidence: string
+}
+
+export interface ComprehensiveReportCulpritPr {
+  url: string
+  pr_number: number | null
+  title: string
+  confidence: string
+  confirmed: boolean
+  count: number
+  cases: string[]
+}
+
+export interface ComprehensiveReportEvaluationSummary {
+  total_records: number
+  counted: number
+  accurate: number
+  inaccurate: number
+  unlocated: number
+  pending: number
+  accuracy_rate: number | null
+  classification_rated: number
+  classification_accuracy: number | null
+  localization_rated: number
+  localization_accuracy: number | null
 }
 
 export interface ComprehensiveReportSummary {
   total_runs: number
   passed_runs: number
   failed_runs: number
+  running_runs?: number
   skipped_runs: number
   other_runs: number
   success_rate: number
+  workflow_by_category?: Record<string, number>
   total_failed: number
   failure_by_category: Record<string, number>
   failure_by_branch: Record<string, number>
   failure_by_hardware: Record<string, number>
   failure_by_model: Record<string, number>
+  failure_by_fo?: Record<string, number>
+  fo_breakdown?: ComprehensiveReportFoItem[]
+  hardware_breakdown?: ComprehensiveReportDimensionBreakdown[]
+  branch_breakdown?: ComprehensiveReportDimensionBreakdown[]
+  case_ranking?: ComprehensiveReportCaseRank[]
+  ci_issue_distribution?: Record<string, number>
+  top_culprit_prs?: ComprehensiveReportCulpritPr[]
   processing_distribution: Record<string, number>
   analysis_distribution: Record<string, number>
   unprocessed_failures: number
+  processing_failures?: number
+  closed_failures?: number
+  cancelled_failures?: number
+  closure_rate?: number
+  ai_analyzed_count?: number
+  ai_coverage_rate?: number
   top_failure_category: string | null
   top_failure_category_count: number
+  evaluation_summary?: ComprehensiveReportEvaluationSummary | null
   avg_duration_seconds: number | null
   p90_duration_seconds: number | null
   max_duration_seconds: number | null
   case_total: number
+  case_executed?: number
   case_pass_rate: number
 }
 
@@ -851,10 +1141,13 @@ export interface ComprehensiveReportFailure {
   source_branch: string
   workflow_name: string
   job_name: string
+  case_name?: string
   run_id: number
   job_id: number | null
   /** 若该行已按最新重跑结果更新，记录被替代的旧 run_id */
   rerun_of_run_id?: number | null
+  /** 若该用例在后续其他轮次中已通过，记录恢复的 run_id */
+  recovered_by_run_id?: number | null
   display_name: string | null
   test_model: string | null
   model_name?: string | null
@@ -869,6 +1162,14 @@ export interface ComprehensiveReportFailure {
   duration_seconds: number | null
   duration_text: string
   problem_category: string | null
+  secondary_categories?: string[]
+  is_ci_issue?: 'yes' | 'no' | null
+  ci_issue_reason?: string | null
+  reached_test_step?: boolean | null
+  headline?: string | null
+  pr_verdict?: string | null
+  culprit_pr_url?: string | null
+  candidate_prs?: ComprehensiveReportCandidatePr[]
   error_line: string | null
   problem_line: string
   root_cause_summary: string | null
@@ -886,9 +1187,12 @@ export interface ComprehensiveReportRun {
   run_id: number
   run_number?: number
   workflow_name: string
+  display_title?: string
+  category?: string
   branch: string
   hardware: string
   event: string
+  status?: string
   conclusion: string | null
   result: string
   started_at: string
@@ -905,6 +1209,13 @@ export interface ComprehensiveReportTrend {
   passed: number
   failed: number
   success_rate: number
+  case_pass_rate?: number
+  failure_total?: number
+  failure_ci_issue?: number
+  failure_non_ci?: number
+  failure_unset?: number
+  category_counts?: Record<string, number>
+  non_ci_category_counts?: Record<string, number>
 }
 
 export interface ComprehensiveReport {
@@ -914,8 +1225,21 @@ export interface ComprehensiveReport {
   runs: ComprehensiveReportRun[]
   failures: ComprehensiveReportFailure[]
   slowest_failed_jobs: ComprehensiveReportFailure[]
-  case_stats: { total: number; passed: number; failed: number; skipped: number; pass_rate: number }
+  case_stats: {
+    total: number
+    executed?: number
+    passed: number
+    failed: number
+    skipped: number
+    running?: number
+    tracked_runs?: number
+    pass_rate: number
+  }
   trends: ComprehensiveReportTrend[]
+  filter_options?: {
+    hardwares: string[]
+    branches: string[]
+  }
   charts?: Record<string, string>
   /** collect-raw-logs 端点返回的抓取统计（targets/collected/skipped_no_token）。 */
   _raw_log_stats?: { targets: number; collected: number; skipped_no_token?: boolean }
@@ -924,13 +1248,18 @@ export interface ComprehensiveReport {
 export function buildComprehensiveReportQueryString(params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
   collectRawLogs?: boolean
 }): string {
   const query = new URLSearchParams()
-  if (params?.start) query.set('start', params.start)
-  if (params?.end) query.set('end', params.end)
+  if (params?.allTime) {
+    query.set('all_time', 'true')
+  } else {
+    if (params?.start) query.set('start', params.start)
+    if (params?.end) query.set('end', params.end)
+  }
   if (params?.hardware && params.hardware !== 'all') query.set('hardware', params.hardware)
   if (params?.branch && params.branch !== 'all') query.set('branch', params.branch)
   if (params?.collectRawLogs) query.set('collect_raw_logs', 'true')
@@ -941,6 +1270,7 @@ export function buildComprehensiveReportQueryString(params?: {
 export const getComprehensiveReport = async (params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
   collectRawLogs?: boolean
@@ -956,6 +1286,7 @@ export const getComprehensiveReport = async (params?: {
 export const collectComprehensiveRawLogs = async (params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
 }): Promise<ComprehensiveReport> => {
@@ -979,6 +1310,7 @@ export interface AutoAnalyzeResult {
 export const autoAnalyzeComprehensiveReport = async (params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
 }): Promise<AutoAnalyzeResult> => {
@@ -994,19 +1326,14 @@ export const autoAnalyzeComprehensiveReport = async (params?: {
 export const downloadComprehensiveReport = async (format: 'pdf' | 'excel', params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
   collectRawLogs?: boolean
 }): Promise<void> => {
-  const query = new URLSearchParams()
-  if (params?.start) query.set('start', params.start)
-  if (params?.end) query.set('end', params.end)
-  if (params?.hardware && params.hardware !== 'all') query.set('hardware', params.hardware)
-  if (params?.branch && params.branch !== 'all') query.set('branch', params.branch)
-  if (params?.collectRawLogs) query.set('collect_raw_logs', 'true')
-  const qs = query.toString()
+  const qs = buildComprehensiveReportQueryString(params)
   const ext = format === 'pdf' ? 'pdf' : 'xlsx'
-  const response = await api.get<Blob>(`/ci/reports/comprehensive/export.${ext}${qs ? `?${qs}` : ''}`, {
+  const response = await api.get<Blob>(`/ci/reports/comprehensive/export.${ext}${qs}`, {
     responseType: 'blob',
     timeout: 300000,
   })

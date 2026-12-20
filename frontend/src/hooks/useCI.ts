@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as ciApi from '../services/ci'
 
 /**
@@ -35,11 +35,16 @@ export const useRuns = (params?: {
 export const useWorkflowStatusRuns = (params?: {
   start_time?: string
   end_time?: string
-  limit?: number
+  categories?: string
+  page?: number
+  page_size?: number
 }, enabled = true) => {
   return useQuery({
     queryKey: ['ci-workflow-status', params],
     queryFn: () => ciApi.getWorkflowStatusRuns(params),
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+    refetchOnMount: 'always',
     enabled,
   })
 }
@@ -52,12 +57,53 @@ export const useRefreshWorkflowRun = () => {
   return useMutation({
     mutationFn: ciApi.refreshWorkflowRun,
     onSuccess: (updatedRun) => {
-      queryClient.setQueriesData<ciApi.WorkflowStatusRun[]>(
+      queryClient.setQueriesData<ciApi.WorkflowStatusPageResponse>(
         { queryKey: ['ci-workflow-status'] },
-        (previous) => previous?.map((run) => (
-          run.run_id === updatedRun.run_id ? updatedRun : run
-        )),
+        (previous) => (
+          previous
+            ? {
+                ...previous,
+                items: previous.items.map((run) => (
+                  run.run_id === updatedRun.run_id ? updatedRun : run
+                )),
+              }
+            : previous
+        ),
       )
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
+    },
+  })
+}
+
+/**
+ * 联动 Actions 重跑指定 CI Run 的失败用例
+ */
+export const useRerunWorkflowFailedJobs = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ciApi.rerunWorkflowRunFailedJobs,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
+      void queryClient.invalidateQueries({ queryKey: ['workflow-action-logs'] })
+    },
+  })
+}
+
+/**
+ * 批量删除 Workflow Status 运行记录
+ */
+export const useDeleteWorkflowStatusRuns = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ciApi.deleteWorkflowStatusRuns,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
     },
   })
 }
@@ -174,7 +220,7 @@ export const useSyncProgress = (enabled: boolean = false) => {
 }
 
 /**
- * 获取每日失败 Job 列表
+ * 获取每日失败 Job 列表（按天分组，供图表分析与全量导出按需使用）
  */
 export const useDailyFailures = (params?: {
   start_date?: string
@@ -182,10 +228,30 @@ export const useDailyFailures = (params?: {
   workflow_name?: string
   processing_status?: string
   notes_search?: string
-}) => {
+}, enabled = true) => {
   return useQuery({
     queryKey: ['daily-failures', params],
     queryFn: () => ciApi.getDailyFailures(params),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    enabled,
+  })
+}
+
+/**
+ * 服务端筛选与分页获取每日失败追踪列表
+ */
+export const useDailyFailuresPage = (
+  params?: ciApi.DailyFailurePageQueryParams,
+  enabled = true,
+) => {
+  return useQuery({
+    queryKey: ['daily-failures-page', params],
+    queryFn: () => ciApi.getDailyFailuresPage(params),
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    enabled,
   })
 }
 
@@ -200,6 +266,7 @@ export const useUpdateFailureStatus = () => {
       ciApi.updateFailureStatus(jobDbId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
     },
   })
 }
@@ -211,6 +278,7 @@ export const useBatchUpdateFailureStatus = () => {
       ciApi.batchUpdateFailureStatus(ids, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
     },
   })
 }
@@ -221,6 +289,7 @@ export const useBatchAnalyzeDailyFailures = () => {
     mutationFn: (ids: number[]) => ciApi.batchAnalyzeDailyFailures(ids),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
       queryClient.invalidateQueries({ queryKey: ['failure-analysis-list'] })
       queryClient.invalidateQueries({ queryKey: ['job-failure-analysis'] })
     },
@@ -306,6 +375,7 @@ export const useNightlyGantt = (runNumber: number | null, hardware: string = 'a3
 export const useComprehensiveReport = (params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
   collectRawLogs?: boolean
