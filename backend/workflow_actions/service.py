@@ -23,6 +23,8 @@ from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import GitHubCredential
 from infrastructure.persistence.models import User, WorkflowActionLog, WorkflowActionPermission
 from workflow_actions.credentials import get_github_credential
+from workflow_actions.function_policy import check_github_request_allowed, get_github_policy
+from workflow_actions.permissions import require_actions_permission
 from workflow_actions.schemas import WorkflowActionRequest
 
 _SENSITIVE_KEY_RE = re.compile(
@@ -351,3 +353,74 @@ async def test_github_credential(db: AsyncSession) -> dict[str, Any]:
             f"可访问 {settings.GITHUB_OWNER}/{settings.GITHUB_REPO} 的 Actions。"
         )
     return result
+
+
+async def rerun_ci_failed_jobs(
+    db: AsyncSession,
+    user: User,
+    *,
+    repository: str,
+    run_id: int,
+    workflow_label: str,
+    failed_count: int = 0,
+) -> dict[str, Any]:
+    """Trigger GitHub Actions ``rerun-failed-jobs`` via Actions credentials & audit log."""
+    await require_actions_permission(db, user)
+
+    endpoint = f"/repos/{repository}/actions/runs/{run_id}/rerun-failed-jobs"
+    policy = await get_github_policy(db)
+    check_github_request_allowed("POST", endpoint, policy)
+
+    credential = await get_github_credential(db)
+    status_code, body, error = await _github_request(
+        credential,
+        "POST",
+        endpoint,
+        audit_source="workflow_actions",
+    )
+    result = _result(status_code, body, error)
+
+    count_suffix = f"，{failed_count} 个失败用例" if failed_count > 0 else ""
+    base_cmd = f"CI 失败用例重跑 · {workflow_label} (Run #{run_id}{count_suffix})"
+    if result["success"]:
+        command_text = base_cmd
+    else:
+        reason = ""
+        if isinstance(body, dict) and body.get("message"):
+            reason = _redact_text(str(body["message"]))
+        elif error:
+            reason = _redact_text(
+                str(error.message if isinstance(error, _UncertainSubmission) else error)
+            )
+        elif status_code is not None:
+            reason = f"HTTP {status_code}"
+        command_text = f"{base_cmd} · 失败：{reason[:200]}" if reason else f"{base_cmd} · 执行失败"
+
+    meta_payload = json.dumps(
+        {
+            "repository": repository,
+            "workflow": workflow_label[:200],
+            "run_id": str(run_id),
+            "status": "succeeded" if result["success"] else "failed",
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )[:500]
+    log_row = WorkflowActionLog(
+        username=user.username,
+        action="失败用例重跑",
+        workflow_path=meta_payload,
+        command_text=command_text,
+    )
+    db.add(log_row)
+    await db.commit()
+    await db.refresh(log_row)
+
+    return {
+        **result,
+        "run_id": run_id,
+        "repository": repository,
+        "workflow": workflow_label,
+        "action_log_id": log_row.id,
+        "run_url": f"https://github.com/{repository}/actions/runs/{run_id}",
+    }

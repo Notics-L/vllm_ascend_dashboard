@@ -69,6 +69,28 @@ def _github_run_links(output: str | None) -> list[dict]:
     ]
 
 
+def _rerun_log_meta(raw: str | None) -> tuple[str | None, list[dict]]:
+    if not raw or not raw.startswith("{"):
+        return None, []
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None, []
+    if not isinstance(data, dict):
+        return None, []
+    status_val = data.get("status")
+    func_status = status_val if status_val in {"succeeded", "failed", "running", "queued"} else None
+    repo = data.get("repository")
+    workflow = data.get("workflow")
+    run_id = data.get("run_id")
+    runs = (
+        [{"repository": repo, "workflow": workflow, "run_id": str(run_id) if run_id is not None else None}]
+        if isinstance(repo, str) and isinstance(workflow, str)
+        else []
+    )
+    return func_status, runs
+
+
 @router.get("/logs")
 async def list_action_logs(
     db: DbSession,
@@ -101,14 +123,19 @@ async def list_action_logs(
     entries = []
     for item in items:
         run = runs.get((run_ids.get(item.id), item.username))
+        if item.action == "失败用例重跑":
+            func_status, gh_runs = _rerun_log_meta(item.workflow_path)
+        else:
+            func_status = run.status if run else None
+            gh_runs = _github_run_links(run.output) if run else []
         entries.append({
             "id": item.id,
             "username": item.username,
             "action": item.action,
             "command_text": item.command_text,
             "created_at": item.created_at,
-            "function_status": run.status if run else None,
-            "github_runs": _github_run_links(run.output) if run else [],
+            "function_status": func_status,
+            "github_runs": gh_runs,
         })
     return {"total": total or 0, "page": page, "page_size": page_size, "items": entries}
 

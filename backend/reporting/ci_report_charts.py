@@ -49,6 +49,15 @@ plt.rcParams.update({
 })
 
 CATEGORY_COLORS = {
+    "代码问题": "#1677ff",
+    "版本配套问题": "#722ed1",
+    "环境问题": "#fa8c16",
+    "用例问题": "#13c2c2",
+    "workflow执行问题": "#eb2f96",
+    "未能分类": "#8c8c8c",
+    "未分类": "#94a3b8",
+    "待分析": "#94a3b8",
+    # Legacy fallbacks
     "基础设施": RED,
     "测试用例": YELLOW,
     "开发代码": "#2563eb",
