@@ -8,6 +8,7 @@ import {
   Modal,
   Space,
   Spin,
+  Switch,
   Table,
   Tag,
   Tooltip,
@@ -42,6 +43,14 @@ const FINDING_TAG: Record<string, string> = {
   not_applicable: 'default',
 }
 
+const FINDING_LABEL: Record<string, string> = {
+  violation: '冲突',
+  warning: '警告',
+  unknown: '未知',
+  pass: '通过',
+  not_applicable: '不适用',
+}
+
 const SEVERITY_TAG: Record<string, string> = {
   block: 'red',
   warn: 'orange',
@@ -59,6 +68,7 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
   const [result, setResult] = useState<PreflightResult | null>(null)
   const [envOpen, setEnvOpen] = useState(false)
   const [envText, setEnvText] = useState('')
+  const [showAll, setShowAll] = useState(false)
 
   const loadLatest = useCallback(async () => {
     if (!runId) {
@@ -105,9 +115,14 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
   }
 
   const meta = STATUS_META[result?.status ?? 'pass']
-  const findings = (result?.findings || []).filter(
+  const allFindings = result?.findings || []
+  const findings = allFindings.filter(
     (f) => f.status !== 'pass' && f.status !== 'not_applicable',
   )
+  const displayedFindings = showAll ? allFindings : findings
+  const totalCount = result
+    ? result.block_count + result.warn_count + result.info_count + result.pass_count
+    : 0
 
   const columns: TableColumnsType<CompatFinding> = [
     {
@@ -135,7 +150,7 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
       dataIndex: 'status',
       key: 'status',
       width: 90,
-      render: (value: string) => <Tag color={FINDING_TAG[value]}>{value}</Tag>,
+      render: (value: string) => <Tag color={FINDING_TAG[value]}>{FINDING_LABEL[value] || value}</Tag>,
     },
     {
       title: '级别',
@@ -201,12 +216,20 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
         ) : (
           <>
             <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="预检说明"
+              description="预检 = 用【当前规则库】对这次已执行构建的快照做配套重放校验，不重新执行构建。适合：规则更新后复核历史构建、或对同一 commit 的 PR 做合入前门禁。下方列出命中的规则与结论。"
+            />
+            <Alert
               type={meta.type}
               showIcon
               style={{ marginBottom: 12 }}
               message={
                 <Space wrap>
                   <Text strong>{meta.label}</Text>
+                  <Text type="secondary">已按 {totalCount} 条规则校验</Text>
                   <Tag color="red">阻断 {result.block_count}</Tag>
                   <Tag color="orange">警告 {result.warn_count}</Tag>
                   <Tag color="blue">提示 {result.info_count}</Tag>
@@ -228,14 +251,23 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
                 ))}
               </Space>
             )}
-            {findings.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有需要关注的配套问题" />
+            <Space align="center" style={{ marginBottom: 12 }}>
+              <Switch size="small" checked={showAll} onChange={setShowAll} />
+              <Text type="secondary">显示通过/不适用项（共 {allFindings.length} 条规则命中，通过 {result.pass_count}）</Text>
+            </Space>
+            {displayedFindings.length === 0 ? (
+              <Alert
+                type="success"
+                showIcon
+                message={`已按 ${totalCount} 条规则校验当前快照，未发现配套冲突`}
+                description="可通过上方开关查看每条规则的校验结论。"
+              />
             ) : (
               <Table
                 rowKey={(row, index) => `${row.rule_id}-${row.left_component}-${row.right_component}-${index}`}
                 size="small"
                 columns={columns}
-                dataSource={findings}
+                dataSource={displayedFindings}
                 pagination={false}
                 scroll={{ x: 900 }}
                 expandable={{
