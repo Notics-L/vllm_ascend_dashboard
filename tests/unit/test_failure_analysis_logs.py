@@ -452,19 +452,25 @@ async def test_log_preparation_failure_marks_existing_analysis_failed():
     db.commit = AsyncMock()
 
     service = FailureAnalysisService()
-    service._get_llm_config = AsyncMock(
-        return_value=SimpleNamespace(
-            provider="zhipu",
-            decrypted_api_key="masked",
-            api_base_url="https://example.test",
-            default_model="glm-5.2",
+    service._get_agent_runtime_config = AsyncMock(
+        return_value=(
+            {
+                "provider": "zhipu",
+                "api_key": "masked",
+                "base_url": "https://example.test",
+                "default_model": "glm-5.2",
+            },
+            {
+                "provider": "zhipu",
+                "model": "glm-5.2",
+                "base_url": "https://example.test",
+                "api_key": "masked",
+                "max_turns": 3,
+                "timeout_seconds": 60,
+            },
         )
     )
-    service._get_agent_config = AsyncMock(
-        return_value={"runtime": "claude_cli", "max_turns": 3, "timeout_seconds": 60}
-    )
-    service._get_system_prompt = AsyncMock(return_value="prompt")
-    service._build_job_context = AsyncMock(
+    service._build_ci_analysis_context = AsyncMock(
         side_effect=RuntimeError("Required GitHub job log unavailable")
     )
 

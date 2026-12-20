@@ -183,8 +183,19 @@ class CollectorRunner:
                 return
 
     async def _run_ci_sync(self, ctx: TaskContext, task_params: dict):
-        """CI 数据同步。"""
-        github = GitHubClient()
+        """CI 数据同步（使用 CI 配置中的代码仓与启用 Workflow 规则）。"""
+        from services.ci_run_sync import parse_repo_owner_name
+        from services.ci_workflow_watch import get_watch_config
+
+        async with SessionLocal() as cfg_db:
+            watch_cfg = await get_watch_config(cfg_db)
+        repo_str = (watch_cfg.defaultRepository or "").strip()
+        active_rules = [r for r in watch_cfg.rules if r.enabled]
+        if not repo_str or not active_rules:
+            logger.info("Skipping ci_sync: CI repository or watch rules not configured")
+            return {"collected": 0, "skipped": True}
+        owner, repo = parse_repo_owner_name(repo_str)
+        github = GitHubClient(owner=owner, repo=repo)
         try:
             async def persist_progress(progress: dict):
                 await self.worker._write_checkpoint(
@@ -200,10 +211,23 @@ class CollectorRunner:
                     progress_callback=persist_progress,
                     sync_progress=SyncProgress(),
                 )
+                use_db_window = bool(task_params.get("use_db_sync_window")) or ("days_back" not in task_params)
+                since_override = None
+                if use_db_window:
+                    cfg_days_back = int(watch_cfg.syncDaysBack or 0)
+                    if cfg_days_back <= 0:
+                        days_back = 0
+                        since_override = watch_cfg.syncSinceAt or datetime.now(UTC).replace(tzinfo=None)
+                    else:
+                        days_back = cfg_days_back
+                else:
+                    days_back = int(task_params.get("days_back", settings.CI_SYNC_DAYS_BACK))
+
                 collected = await collector.collect_workflow_runs(
-                    days_back=int(task_params.get("days_back", settings.CI_SYNC_DAYS_BACK)),
+                    days_back=days_back,
                     max_runs_per_workflow=int(task_params.get("max_runs", settings.CI_SYNC_MAX_RUNS_PER_WORKFLOW)),
                     force_full_refresh=bool(task_params.get("force_full_refresh", False)),
+                    since_override=since_override,
                 )
                 # CI collection must remain successful even when the optional
                 # repository cache is temporarily unavailable.  The durable
@@ -270,6 +294,7 @@ class CollectorRunner:
         fingerprint cache is reserved for explicit non-forced requests.
         """
         from infrastructure.tasks.task_manager import TaskManager
+        from services.ci_agent_config import is_ci_auto_analysis_ready
 
         if not getattr(settings, "CI_AUTO_FAILURE_ANALYSIS_ENABLED", True):
             return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
@@ -277,6 +302,9 @@ class CollectorRunner:
         failure_conclusions = ("failure", "timed_out", "startup_failure", "cancelled")
         new_job_ids = {int(job_id) for job_id in job_ids if job_id is not None}
         if not new_job_ids:
+            return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
+
+        if not await is_ci_auto_analysis_ready(db):
             return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
 
         # A queued failure-analysis task has no JobFailureAnalysis row until
@@ -412,8 +440,10 @@ class CollectorRunner:
         force = triggered_by == "scheduler" or bool(task_params.get("force", False))
         async with SessionLocal() as db:
             if triggered_by == "scheduler":
-                if not settings.CI_AUTO_FAILURE_ANALYSIS_ENABLED:
-                    logger.info("Skipping automatic failure analysis for job %d while globally disabled", job_id)
+                from services.ci_agent_config import is_ci_auto_analysis_ready
+
+                if not await is_ci_auto_analysis_ready(db):
+                    logger.info("Skipping automatic failure analysis for job %d: CI Agent auto_analysis not ready", job_id)
                     return
                 eligible = await db.scalar(
                     select(CIJob.job_id)
