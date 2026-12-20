@@ -78,6 +78,39 @@ _CATEGORY_ORDER = {
 
 _IMAGE_VERSION_RE = re.compile(r"(\d[\w.-]*)")
 
+# CANN 镜像 tag 中的机器型号段，如 ..._20261217171500-910b-ubuntu22.04
+_CANN_TAG_MODEL_RE = re.compile(r"-([a-z0-9]+)-(?:ubuntu|openeuler|euler)", re.IGNORECASE)
+_CANN_TAG_VER_RE = re.compile(r"^(.*?)-[a-z0-9]+-(?:ubuntu|openeuler|euler)", re.IGNORECASE)
+_CANN_MODEL_ALIASES = {
+    "910b": "A2",
+    "a3": "A3",
+    "950": "A5",
+    "a5": "A5",
+    "310p": "310P",
+    "560t": "A3-560T",
+}
+_CANN_FILE_MODEL = (
+    ("dockerfile.310p", "310P"),
+    ("dockerfile.a3", "A3"),
+    ("dockerfile.a5", "A5"),
+    ("dockerfile", "A2"),
+)
+
+
+def cann_device_model(image: str, source_file: str | None = None) -> str | None:
+    """从 CANN 镜像 tag 或 Dockerfile 文件名推断机器型号（镜像 tag 优先）。"""
+    match = _CANN_TAG_MODEL_RE.search(image or "")
+    if match:
+        token = match.group(1).lower()
+        # 排除 ubuntu 版本等非型号段
+        if token not in {"ubuntu", "py"}:
+            return _CANN_MODEL_ALIASES.get(token, token.upper())
+    name = (source_file or "").rsplit("/", 1)[-1].lower()
+    for prefix, model in _CANN_FILE_MODEL:
+        if name.startswith(prefix):
+            return model
+    return None
+
 
 def _known_key(name: str) -> str:
     key = (name or "").strip().lower()
@@ -127,6 +160,7 @@ def _make_item(
     category: str | None = None,
     line_no: int | None = None,
     is_pinned: bool | None = None,
+    device_model: str | None = None,
 ) -> dict[str, Any]:
     canonical_name, canonical_category, canonical_repo = canonical_component(package_name)
     if display_name:
@@ -145,6 +179,8 @@ def _make_item(
         "source": source[:500],
         "line_no": line_no,
     }
+    if device_model:
+        item["device_model"] = device_model
     item.update(ref.to_dict())
     return item
 
@@ -297,8 +333,13 @@ def _extract_from_image(
     img_name = image.rsplit("/", 1)[-1]
     tag = img_name.split(":", 1)[1] if ":" in img_name else ""
     if "cann" in lower:
-        match = _IMAGE_VERSION_RE.search(tag)
-        version = match.group(1) if match else tag
+        device_model = cann_device_model(image, source_file)
+        ver_source = tag
+        stripped = _CANN_TAG_VER_RE.match(tag)
+        if stripped:
+            ver_source = stripped.group(1)
+        match = _IMAGE_VERSION_RE.search(ver_source)
+        version = match.group(1) if match else ver_source
         return _make_item(
             "cann",
             version=version or image,
@@ -309,6 +350,7 @@ def _extract_from_image(
             display_name="CANN",
             category="core",
             line_no=line_no,
+            device_model=device_model,
         )
     return _make_item(
         "base-image",

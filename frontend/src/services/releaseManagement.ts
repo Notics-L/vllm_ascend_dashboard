@@ -271,6 +271,8 @@ export interface ThirdPartySnapshotComponent {
   public_version?: string | null
   local_version?: string | null
   variant?: string | null
+  variants?: string[]
+  device_model?: string | null
   phase?: string
   phases?: string[]
   phase_details?: Record<string, ThirdPartyPhaseDetail>
@@ -314,6 +316,7 @@ export interface ThirdPartySnapshot {
 
 export interface ThirdPartyDiffItem {
   component_name: string
+  device_model?: string | null
   previous_version: string | null
   current_version: string | null
   raw_previous_version?: string | null

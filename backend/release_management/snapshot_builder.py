@@ -51,6 +51,7 @@ class SnapshotGroup:
     parse_ok: bool
     parse_note: str | None
     confidence: float
+    device_model: str | None = None
     primary_score: tuple[int, int, tuple[int, ...]] = (0, 0, ())
     primary: bool = False
     primary_reason: str | None = None
@@ -96,7 +97,7 @@ def _snapshot_hash(
             phase,
             commit_sha,
             *sorted(
-                f"{group.component}|{group.public_version}|{group.variant}"
+                f"{group.component}|{group.device_model or ''}|{group.public_version}|{group.variant}"
                 for group in groups
             ),
         ]
@@ -111,7 +112,7 @@ def build_snapshot(
     env_context: dict[str, Any] | None = None,
 ) -> SnapshotBuildResult:
     """纯函数：构建快照结构，不触碰数据库。"""
-    grouped: dict[tuple[str, str, str], SnapshotGroup] = {}
+    grouped: dict[tuple[str, str, str, str | None], SnapshotGroup] = {}
     component_versions: dict[str, set[str]] = defaultdict(set)
     component_variants: dict[str, set[str]] = defaultdict(set)
 
@@ -126,7 +127,8 @@ def build_snapshot(
             constraint=item.get("constraint"),
             is_pinned=item.get("is_pinned"),
         )
-        key = (component, ref.public_version, ref.variant)
+        device_model = item.get("device_model") or None
+        key = (component, ref.public_version, ref.variant, device_model)
         component_versions[component].add(ref.public_version)
         component_variants[component].add(ref.variant)
 
@@ -145,6 +147,7 @@ def build_snapshot(
                 parse_ok=ref.parse_ok,
                 parse_note=ref.parse_note,
                 confidence=0.0,
+                device_model=device_model,
             )
             grouped[key] = group
         source = _item_source(item, phase)
@@ -156,7 +159,7 @@ def build_snapshot(
 
     groups = sorted(
         grouped.values(),
-        key=lambda g: (g.component, g.public_version, g.variant),
+        key=lambda g: (g.component, g.device_model or "", g.public_version, g.variant),
     )
 
     conflicts: list[dict[str, Any]] = []
@@ -310,7 +313,7 @@ class SnapshotBuilder:
                 confidence=group.confidence,
                 parse_ok=group.parse_ok,
                 parse_note=group.parse_note,
-                extra={},
+                extra={"device_model": group.device_model} if group.device_model else {},
             )
             self.db.add(item)
             await self.db.flush()

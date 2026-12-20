@@ -1095,11 +1095,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       width: 180,
       ellipsis: true,
       render: (name: string, r: ThirdPartySnapshot['components'][0]) => (
-        <Space size={4}>
+        <Space size={4} wrap>
           <a onClick={() => { setHistoryComponent(name); setHistoryDrawerOpen(true); }}>
             <SafetyOutlined style={{ marginRight: 4, color: '#1890ff' }} />
             {name}
           </a>
+          {r.device_model && (
+            <Tag color="gold" style={subtleStyle}>{r.device_model}</Tag>
+          )}
           {r.repository_url && (
             <Tooltip title="打开仓库">
               <a
@@ -1268,7 +1271,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 差异对比列 ─── */
   const diffColumns = [
-    { title: '组件', dataIndex: 'component_name', width: 180, render: (v: string) => <strong>{v}</strong> },
+    {
+      title: '组件',
+      dataIndex: 'component_name',
+      width: 210,
+      render: (v: string, r: ThirdPartyDiffItem) => (
+        <Space size={4} wrap>
+          <strong>{v}</strong>
+          {r.device_model && <Tag color="gold" style={subtleStyle}>{r.device_model}</Tag>}
+        </Space>
+      ),
+    },
     {
       title: '上次版本',
       dataIndex: 'previous_version',
