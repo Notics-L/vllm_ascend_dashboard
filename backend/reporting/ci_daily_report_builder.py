@@ -37,6 +37,7 @@ from infrastructure.persistence.models import (
     DailyFailureRecord,
     JobFailureAnalysis,
     ModelFoMaster,
+    NightlyTestCase,
     TestRun,
 )
 from infrastructure.persistence.run_attempts import (
@@ -171,6 +172,7 @@ class ReportRequest:
     branch: 过滤来源分支（DailyFailureRecord.source_branch / CIResult.branch）。
              传 "all" 表示不过滤。
     hardware: 过滤硬件。
+    all_time: 为 True 时不限制起止时间窗口，聚合全部已保留记录。
     """
 
     start_utc: datetime
@@ -178,6 +180,7 @@ class ReportRequest:
     hardware: str | None = None
     branch: str | None = None
     generated_at: datetime | None = None
+    all_time: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -311,10 +314,31 @@ def _classify_conclusion(conclusion: str | None) -> str:
     return "other"
 
 
-def _normalize_category(category: str | None) -> str:
-    """Normalize the AI category label (strip whitespace, fallback)."""
+def _normalize_category_optional(category: str | None) -> str | None:
+    """Map legacy or English AI category names onto the 6 standard Chinese CI categories."""
     c = (category or "").strip()
-    return c if c else "未定界"
+    if not c or c in ("未定界", "未分类", "待分析"):
+        return None
+    return CATEGORY_ALIASES.get(c) or CATEGORY_ALIASES.get(c.lower()) or c
+
+
+def _normalize_category(category: str | None) -> str:
+    """Normalize the actual problem category label for grouping/charts (fallback to 未分类)."""
+    return _normalize_category_optional(category) or "未分类"
+
+
+def _split_actual_categories(category: str | None) -> list[str]:
+    """Split a comma-separated actual problem_category field into canonical unique category labels."""
+    if not category:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in re.split(r"[,，;；]+", str(category)):
+        norm = _normalize_category_optional(part)
+        if norm and norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -392,20 +416,17 @@ _CODE_KEYWORDS = (
 def _infer_problem_category(error_text: str | None, failed_step: str | None) -> str | None:
     """Infer a rough problem_category from error text/step name when missing.
 
-    Returns one of "基础设施"/"测试用例"/"开发代码" or None if no confidence.
+    Returns one of the standard 6 CI categories or None if no confidence.
     """
     text = ((error_text or "") + " " + (failed_step or "")).lower()
     if not text.strip():
         return None
-    # Infrastructure: hardware / OOM / driver / timeout
     if any(kw in text for kw in _INFRA_KEYWORDS):
-        return "基础设施"
-    # Test case: benchmark / verification / assertion against expected
+        return "环境问题"
     if any(kw in text for kw in _TEST_KEYWORDS):
-        return "测试用例"
-    # Code: Python exceptions / tracebacks
+        return "用例问题"
     if any(kw in text for kw in _CODE_KEYWORDS):
-        return "开发代码"
+        return "代码问题"
     return None
 
 
@@ -519,13 +540,13 @@ class CIDailyReportBuilder:
         start, end = request.start_utc, request.end_utc
 
         runs = await self._query_runs(request)
-        failed_run_ids = [r.run_id for r in runs if _classify_conclusion(r.conclusion) == "failed"]
-        jobs = await self._query_jobs(start, end, failed_run_ids)
+        window_run_ids = [r.run_id for r in runs if r.run_id]
+        jobs = await self._query_jobs(start, end, window_run_ids, all_time=request.all_time)
         failure_records = await self._query_failure_records(request)
+        tracked_run_ids = await self._resolve_tracked_run_ids(runs)
 
-        # Re-run awareness: a newer attempt of the same workflow/job replaces
-        # the earlier failed attempt. The newest successful attempt removes the
-        # stale failure row entirely.
+        # Re-run awareness: ONLY genuinely executed non-PR runs (success/failed, never skipped)
+        # can resolve an earlier failure.
         run_by_id = {r.run_id: r for r in runs}
         rerun_keys = {
             (rec.workflow_name, rec.job_name, rec.source_branch or "main")
@@ -534,7 +555,7 @@ class CIDailyReportBuilder:
         for job in jobs:
             run = run_by_id.get(job.run_id)
             rerun_keys.add((job.workflow_name, job.job_name, (run.branch if run else "main") or "main"))
-        rerun_map = await self._query_rerun_jobs(rerun_keys, start)
+        rerun_map = await self._query_rerun_jobs(rerun_keys, start, all_time=request.all_time)
         rerun_jobs = [job for values in rerun_map.values() for job in values]
         rerun_run_ids = {job.run_id for job in rerun_jobs} - set(run_by_id)
         extra_runs: list[CIResult] = []
@@ -546,33 +567,57 @@ class CIDailyReportBuilder:
             )
         all_runs = runs + extra_runs
         job_ids = {j.job_id for j in jobs if j.job_id}
-        jobs = jobs + [j for j in rerun_jobs if j.job_id not in job_ids]
-        analyses = await self._query_analyses({j.job_id for j in jobs if j.job_id})
+        all_jobs = jobs + [j for j in rerun_jobs if j.job_id not in job_ids]
+        analysis_job_ids = {j.job_id for j in all_jobs if j.job_id} | {
+            rec.job_id for rec in failure_records if rec.job_id
+        }
+        analyses = await self._query_analyses(analysis_job_ids)
 
-        case_runs = await self._query_case_runs(start, end)
-
-        # Case-level detail (test run -> test case) for the "which case failed" view.
+        case_runs = [] if request.all_time else await self._query_case_runs(start, end)
         case_detail_by_run_job = await self._case_detail_map(case_runs)
 
         runs_data = [self._run_to_dict(r) for r in runs]
         failures_data = await self._build_failures(
             failure_records,
             all_runs,
-            jobs,
+            all_jobs,
             analyses,
             case_detail_by_run_job,
             request,
             rerun_map,
         )
-        summary = self._build_summary(runs_data, failures_data, case_runs)
+        case_stats = self._compute_case_stats(runs, jobs, case_runs, tracked_run_ids)
+        evaluation_summary = await self._query_evaluation_summary(request)
+        summary = self._build_summary(
+            runs_data,
+            failures_data,
+            case_stats,
+            evaluation_summary,
+        )
+        filter_options = await self._query_filter_options()
+        trends = await self._build_trends(start, end, request, runs, failure_records)
+
+        if request.all_time:
+            timestamps = [
+                _to_utc(r.started_at) for r in runs if r.started_at
+            ] + [
+                _to_utc(rec.started_at or rec.completed_at)
+                for rec in failure_records
+                if (rec.started_at or rec.completed_at)
+            ]
+            win_start_dt = min(timestamps) if timestamps else start
+            win_end_dt = max(timestamps) if timestamps else _to_utc(_now_shanghai())
+        else:
+            win_start_dt, win_end_dt = start, end
 
         return {
             "all_green": not failures_data,
             "window": {
-                "start_beijing": format_beijing(start),
-                "end_beijing": format_beijing(end),
-                "start_date": format_beijing_date(start),
-                "end_date": format_beijing_date(end),
+                "start_beijing": format_beijing(win_start_dt),
+                "end_beijing": format_beijing(win_end_dt),
+                "start_date": format_beijing_date(win_start_dt),
+                "end_date": format_beijing_date(win_end_dt),
+                "all_time": request.all_time,
                 "hardware": request.hardware,
                 "branch": request.branch,
                 "generated_at": format_beijing(request.generated_at or _now_shanghai()),
@@ -580,28 +625,52 @@ class CIDailyReportBuilder:
             "summary": summary,
             "runs": runs_data,
             "failures": failures_data,
-            "slowest_failed_jobs": [
-                f for f in failures_data if f["duration_seconds"] is not None
-            ][-SLOW_TOP_N:][::-1],
-            "case_stats": self._case_stats(case_runs),
-            "trends": await self._build_trends(start, end, request),
+            "slowest_failed_jobs": sorted(
+                [f for f in failures_data if f["duration_seconds"] is not None],
+                key=lambda item: item["duration_seconds"] or 0,
+                reverse=True,
+            )[:SLOW_TOP_N],
+            "case_stats": case_stats,
+            "trends": trends,
+            "filter_options": filter_options,
         }
 
     # ---- queries ----------------------------------------------------------
 
     async def _query_runs(self, request: ReportRequest) -> list[CIResult]:
-        start, end = request.start_utc, request.end_utc
-        stmt = select(CIResult).where(CIResult.started_at >= start, CIResult.started_at < end)
+        stmt = select(CIResult)
+        if not request.all_time:
+            stmt = stmt.where(
+                CIResult.started_at >= request.start_utc,
+                CIResult.started_at < request.end_utc,
+            )
         if request.hardware:
             stmt = stmt.where(func.lower(CIResult.hardware) == request.hardware.lower())
         if request.branch and request.branch != "all":
             stmt = stmt.where(CIResult.branch.like(f"{request.branch}%"))
+        stmt = stmt.order_by(CIResult.started_at.desc())
         return list((await self.db.execute(stmt)).scalars().all())
 
-    async def _query_jobs(self, start, end, failed_run_ids) -> list[CIJob]:
-        # 时间窗口内的 job + 窗口内失败 run 的全部 job（跨窗口兜底）
+    async def _query_jobs(
+        self,
+        start: datetime,
+        end: datetime,
+        run_ids: list[int],
+        *,
+        all_time: bool = False,
+    ) -> list[CIJob]:
+        # 窗口内所有 run 的 jobs（用于准确统计用例通过率与失败明细）
+        if all_time:
+            if not run_ids:
+                return []
+            stmt = (
+                select(CIJob)
+                .where(CIJob.run_id.in_(run_ids))
+                .order_by(CIJob.started_at.asc())
+            )
+            return list((await self.db.execute(stmt)).scalars().all())
         time_cond = and_(CIJob.started_at >= start, CIJob.started_at < end)
-        run_cond = CIJob.run_id.in_(failed_run_ids) if failed_run_ids else false()
+        run_cond = CIJob.run_id.in_(run_ids) if run_ids else false()
         stmt = (
             select(CIJob)
             .where(or_(time_cond, run_cond))
@@ -610,20 +679,36 @@ class CIDailyReportBuilder:
         return list((await self.db.execute(stmt)).scalars().all())
 
     async def _query_failure_records(self, request: ReportRequest) -> list[DailyFailureRecord]:
-        start_utc, end_utc = request.start_utc, request.end_utc
-        # 宽泛日期范围（覆盖跨午夜窗口），再用时间戳二次过滤
-        start_date = start_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date() - timedelta(days=1)
-        end_date = end_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date() + timedelta(days=1)
-        stmt = select(DailyFailureRecord).where(
-            DailyFailureRecord.report_date >= start_date,
-            DailyFailureRecord.report_date <= end_date,
-        )
+        stmt = select(DailyFailureRecord)
+        if not request.all_time:
+            start_utc, end_utc = request.start_utc, request.end_utc
+            # 宽泛日期范围（覆盖跨午夜窗口），再用时间戳二次过滤
+            start_date = start_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date() - timedelta(days=1)
+            end_date = end_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date() + timedelta(days=1)
+            stmt = stmt.where(
+                DailyFailureRecord.report_date >= start_date,
+                DailyFailureRecord.report_date <= end_date,
+            )
         # 分支过滤在 SQL 层做（source_branch 直接存储在 record 上）
         if request.branch and request.branch != "all":
             stmt = stmt.where(DailyFailureRecord.source_branch.like(f"{request.branch}%"))
-        # 硬件过滤不在 SQL 层做：rec.hardware 可能为 NULL（fallback 到 CIResult.hardware），
-        # 需在 Python 层利用 run_by_id 做 fallback 后过滤。
         records = list((await self.db.execute(stmt)).scalars().all())
+
+        # 按 (run_id, workflow_name, job_name) 去重，与「每日失败追踪」口径保持一致
+        latest_by_key: dict[tuple[int, str, str], DailyFailureRecord] = {}
+        for rec in records:
+            key = (rec.run_id, rec.workflow_name, rec.job_name)
+            prev = latest_by_key.get(key)
+            if prev is None:
+                latest_by_key[key] = rec
+                continue
+            prev_dt = prev.completed_at or prev.started_at
+            curr_dt = rec.completed_at or rec.started_at
+            prev_ts = prev_dt.replace(tzinfo=None).isoformat() if prev_dt else ""
+            curr_ts = curr_dt.replace(tzinfo=None).isoformat() if curr_dt else ""
+            if curr_ts > prev_ts or (curr_ts == prev_ts and rec.id > prev.id):
+                latest_by_key[key] = rec
+        records = list(latest_by_key.values())
 
         # 批量查 CIResult.hardware 作为 fallback
         run_ids = {rec.run_id for rec in records if rec.run_id}
@@ -638,18 +723,22 @@ class CIDailyReportBuilder:
         def _effective_hw(rec) -> str | None:
             if rec.hardware:
                 return rec.hardware.lower()
-            return run_hw.get(rec.run_id)
+            hw_val = run_hw.get(rec.run_id)
+            return hw_val.lower() if hw_val else None
 
         def _in_window(rec) -> bool:
-            ts = rec.started_at or rec.completed_at
-            if ts is None:
-                # 无时间戳时按失败日期兜底，避免把窗口前/后的日期带进来
-                rd = rec.report_date
-                if isinstance(rd, datetime):
-                    rd = rd.date()
-                start_date_bj = start_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
-                end_date_bj = end_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
-                return rd is not None and start_date_bj <= rd <= end_date_bj
+            if request.all_time:
+                return True
+            start_utc, end_utc = request.start_utc, request.end_utc
+            start_date_bj = start_utc.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
+            end_inclusive = (end_utc - timedelta(microseconds=1)) if end_utc > start_utc else end_utc
+            end_date_bj = end_inclusive.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
+            rd = rec.report_date
+            if isinstance(rd, datetime):
+                rd = rd.date()
+            if rd is not None:
+                return start_date_bj <= rd <= end_date_bj
+            ts = rec.completed_at or rec.started_at
             return _within_window(ts, start_utc, end_utc)
 
         result = []
@@ -674,8 +763,10 @@ class CIDailyReportBuilder:
     async def _query_analyses(self, job_ids: set[int]) -> dict[int, JobFailureAnalysis]:
         if not job_ids:
             return {}
-        stmt = select(JobFailureAnalysis).where(
-            JobFailureAnalysis.job_id.in_(list(job_ids)),
+        stmt = (
+            select(JobFailureAnalysis)
+            .where(JobFailureAnalysis.job_id.in_(list(job_ids)))
+            .order_by(JobFailureAnalysis.id.asc())
         )
         result = await self.db.execute(stmt)
         return {a.job_id: a for a in result.scalars().all() if a.job_id}
@@ -684,13 +775,10 @@ class CIDailyReportBuilder:
         self,
         keys: set[tuple[str, str, str]],
         start: datetime,
+        *,
+        all_time: bool = False,
     ) -> dict[tuple[str, str, str], list[CIJob]]:
-        """Load recent jobs that may be manual/scheduled re-runs of failures.
-
-        A GitHub re-run can either keep the same ``run_id`` (new attempt) or
-        create a brand-new run. In both cases the newer job has the same
-        workflow/job/branch identity, so the latest one decides the row.
-        """
+        """Load genuinely executed non-PR jobs (success/failure, never skipped) for rerun resolution."""
         if not keys:
             return {}
         wf_names = {k[0] for k in keys if k[0]}
@@ -698,19 +786,25 @@ class CIDailyReportBuilder:
         if not wf_names or not job_names:
             return {}
         now_naive = datetime.now(UTC).replace(tzinfo=None)
+        executed_conclusions = list(FAILED_CONCLUSIONS) + ["success"]
         stmt = (
-            select(CIJob, CIResult.branch)
+            select(CIJob, CIResult)
             .join(CIResult, CIResult.run_id == CIJob.run_id)
             .where(
                 CIJob.workflow_name.in_(list(wf_names)),
                 CIJob.job_name.in_(list(job_names)),
-                CIJob.started_at >= start - timedelta(days=2),
+                CIJob.conclusion.in_(executed_conclusions),
                 CIJob.started_at <= now_naive,
             )
         )
+        if not all_time:
+            stmt = stmt.where(CIJob.started_at >= start - timedelta(days=2))
         grouped: dict[tuple[str, str, str], list[CIJob]] = {}
-        for job, branch in (await self.db.execute(stmt)).all():
-            key = (job.workflow_name, job.job_name, branch or "main")
+        for job, run in (await self.db.execute(stmt)).all():
+            # PR presmoke runs must never resolve or overwrite scheduled/Daily failures
+            if _classify_run_category(run) == "PR":
+                continue
+            key = (job.workflow_name, job.job_name, (run.branch or "main"))
             if key not in keys:
                 continue
             grouped.setdefault(key, []).append(job)
@@ -865,21 +959,45 @@ class CIDailyReportBuilder:
     # ---- dict builders ----------------------------------------------------
 
     def _run_to_dict(self, run: CIResult) -> dict[str, Any]:
+        is_running = (run.status or "").lower() != "completed" and not run.conclusion
         return {
             "run_id": run.run_id,
             "run_number": run.run_number,
             "workflow_name": run.workflow_name,
+            "display_title": _run_display_title(run),
+            "category": _classify_run_category(run),
             "branch": run.branch or "main",
             "hardware": run.hardware or "未知",
             "event": run.event or "",
+            "status": run.status or "",
             "conclusion": run.conclusion,
-            "result": _classify_conclusion(run.conclusion),
+            "result": "running" if is_running else _classify_conclusion(run.conclusion),
             "started_at": format_beijing(run.started_at),
             "completed_at": format_beijing(run.completed_at),
             "duration_seconds": run.duration_seconds,
             "duration_text": format_duration(run.duration_seconds),
             "github_url": self._github_run_url(run.run_id),
         }
+
+    async def _load_live_fo_lookup(self) -> tuple[dict[str, str], dict[str, str], set[str]]:
+        """Load NightlyTestCase & model_fo_mappings for live case_name -> model_fo lookup."""
+        from tooling.model_fo_mapping import load_model_fo_mappings
+
+        fo_map = await load_model_fo_mappings(self.db)
+        rows = (
+            await self.db.execute(select(NightlyTestCase.job_name, NightlyTestCase.model_fo))
+        ).all()
+        nightly_case_names: set[str] = set()
+        nightly_fo_by_case: dict[str, str] = {}
+        for job_name, model_fo in rows:
+            cleaned_name = (job_name or "").strip()
+            if not cleaned_name:
+                continue
+            nightly_case_names.add(cleaned_name)
+            cleaned_fo = (model_fo or "").strip()
+            if cleaned_fo and cleaned_name not in nightly_fo_by_case:
+                nightly_fo_by_case[cleaned_name] = cleaned_fo
+        return fo_map, nightly_fo_by_case, nightly_case_names
 
     async def _build_failures(
         self,
@@ -891,12 +1009,15 @@ class CIDailyReportBuilder:
         request: ReportRequest,
         rerun_map: dict[tuple[str, str, str], list[CIJob]] | None = None,
     ) -> list[dict[str, Any]]:
+        from services.ci_run_sync import _extract_case_name_from_job
+        from tooling.model_fo_mapping import lookup_case_model_fo
+
         run_by_id = {r.run_id: r for r in runs}
-        # Index: job identity keys -> CIJob (for duration / hardware).
         job_by_key = {(j.run_id, j.job_id): j for j in jobs if j.job_id}
 
-        # 责任人 JobOwner：(workflow_name, job_name) -> (owner, email)
-        # 从 CIJob / DailyFailureRecord 中出现过的 (workflow, job_name) 组合去重后一次性查询。
+        # 实时关联 Nightly 用例与 model_fo_mappings，与「每日失败追踪」口径 100% 一致
+        live_fo_map, nightly_fo_by_case, nightly_case_names = await self._load_live_fo_lookup()
+
         owner_pairs = set()
         for rec in failure_records:
             owner_pairs.add((rec.workflow_name, rec.job_name))
@@ -908,7 +1029,6 @@ class CIDailyReportBuilder:
             for (wf, jn, owner, _email) in owners:
                 owner_map[(wf, jn)] = owner
 
-        # 模型-FO 主库：收集所有 failure 的 test_yaml / model_name，批量查一次
         master_test_yamls: set[str] = set()
         master_model_names: set[str] = set()
         for rec in failure_records:
@@ -923,7 +1043,6 @@ class CIDailyReportBuilder:
                 master_model_names.add(m_job)
             if t_job:
                 master_test_yamls.add(t_job)
-        # case detail 里的 test_name 也可能携带 yaml
         for _key, case in case_detail.items():
             mn_c, ty_c = _parse_model_and_yaml(case.get("test_name"))
             if mn_c:
@@ -934,155 +1053,133 @@ class CIDailyReportBuilder:
         if master_test_yamls or master_model_names:
             master_map = await self._query_model_fo_master(master_test_yamls, master_model_names)
 
-        def _resolve_owner(
+        def _resolve_live_fo(
             wf: str,
             jn: str,
+            case_name: str | None,
             model_fo_direct: str | None,
             test_model: str | None,
         ) -> str | None:
-            """owner / 模型FO fallback 链：
-            1) DailyFailureRecord.model_fo（人工维护）
-            2) JobOwner.owner（workflow+job 维度）
-            3) ModelFoMaster 按 test_yaml / model_name 匹配
-            """
+            cleaned_case = (case_name or "").strip()
+            if cleaned_case:
+                live = lookup_case_model_fo(live_fo_map, cleaned_case) or nightly_fo_by_case.get(cleaned_case)
+                if live:
+                    return live
+                if cleaned_case in nightly_case_names:
+                    return model_fo_direct or None
             if model_fo_direct:
                 return model_fo_direct
             owner = owner_map.get((wf, jn))
             if owner:
                 return owner
             mn, ty = _parse_model_and_yaml(test_model)
-            fo = self._lookup_model_fo(master_map, ty, mn)
-            return fo or owner
+            return self._lookup_model_fo(master_map, ty, mn) or None
 
         items: list[dict[str, Any]] = []
         seen_run_job: set[tuple[int, int | None]] = set()
         seen_run: set[int] = set()
 
-        # 1) Materialized daily-failure records (preferred: they carry branch /
-        #    model / case / processing status).
+        # 1) Materialized daily-failure records (authoritative source aligned with 每日失败追踪).
         for rec in failure_records:
             run = run_by_id.get(rec.run_id)
             job = job_by_key.get((rec.run_id, rec.job_id)) if rec.job_id else None
             analysis = analyses.get(rec.job_id) if rec.job_id else None
             case = case_detail.get((rec.run_id, rec.job_id)) or case_detail.get((rec.run_id, -1))
 
-            # 重跑感知：以最后一次尝试为准。最新一次成功/取消则不再展示旧失败，
-            # 最新一次仍失败则使用最新 run/job 的错误与链接。
+            # 重跑感知：仅同 Run 重试（run_id 相同）成功时才隐藏旧失败；
+            # 若是后续其他轮次（不同 run_id）通过，则保留该追踪记录并标记 recovered_by_run_id，
+            # 既保持与「每日失败追踪」和趋势数据 100% 一致，又直观提示该用例后续已恢复。
             rerun_job = (
                 self._latest_rerun_for_record(rec, rerun_map)
                 if rerun_map
                 else None
             )
-            rerun_of_run_id = rec.run_id if rerun_job is not None else None
-            effective_conclusion = rec.conclusion
-            effective_started_at = rec.started_at
-            effective_completed_at = rec.completed_at
-            effective_run_id = rec.run_id
-            effective_job_id = rec.job_id
-            if rerun_job is not None:
-                rerun_conclusion = (rerun_job.conclusion or "").lower()
-                if rerun_conclusion not in FAILED_CONCLUSIONS:
-                    # 最新一次不是失败（成功/取消/进行中），旧失败已失效。
+            recovered_by_run_id: int | None = None
+            if rerun_job is not None and (rerun_job.conclusion or "").lower() == "success":
+                if rerun_job.run_id == rec.run_id:
                     continue
-                effective_conclusion = rerun_job.conclusion
-                effective_started_at = rerun_job.started_at
-                effective_completed_at = rerun_job.completed_at
-                effective_run_id = rerun_job.run_id
-                effective_job_id = rerun_job.job_id
-                job = rerun_job
-                run = run_by_id.get(rerun_job.run_id) or run
-                analysis = analyses.get(rerun_job.job_id) if rerun_job.job_id else None
-                case = (
-                    case_detail.get((rerun_job.run_id, rerun_job.job_id))
-                    or case_detail.get((rerun_job.run_id, -1))
-                )
-
-            # 重跑可能把有效时间替换成窗口外的时间，必须再次校验窗口。
-            effective_ts = effective_started_at or effective_completed_at
-            if effective_ts is not None and not _within_window(
-                effective_ts, request.start_utc, request.end_utc
-            ):
-                continue
+                recovered_by_run_id = rerun_job.run_id
 
             branch = rec.source_branch or (run.branch if run else None) or "main"
-            # hardware: rec.hardware 为空时 fallback 到 CIResult.hardware（workflow 级），再 fallback 到 CIJob
             hw = rec.hardware or (run.hardware if run else None) or (job.hardware if job else None) or "未知"
-            hardware = hw
             duration = rec.duration_seconds if rec.duration_seconds is not None else (
                 job.duration_seconds if job else None
             )
-            if rerun_job is not None:
-                duration = rerun_job.duration_seconds
-            error_line = self._error_line_for(
-                analysis, None if rerun_job is not None else rec, case
-            )
-            category = rec.problem_category or (analysis.problem_category if analysis else None)
-            # 责任人：DailyFailureRecord.owner（人工维护）优先，缺失时回退 JobOwner
-            owner = rec.owner or owner_map.get((rec.workflow_name, rec.job_name))
-            # 失败关键步骤：从 CIJob.steps_data 提取首个失败 step
+            error_line = self._error_line_for(analysis, rec, case)
+            # 实际问题分类仅取 DailyFailureRecord.problem_category，不用未确认的 AI 预测替代
+            actual_category = rec.problem_category
             failed_step = _extract_first_failed_step(job.steps_data if job else None)
-
             model_name = rec.test_model or (case or {}).get("test_name")
-            owner = _resolve_owner(
-                rec.workflow_name, rec.job_name, rec.model_fo, model_name,
+            case_name = (
+                (rec.display_name or "").strip()
+                or (_extract_case_name_from_job(rec.job_name) or "").strip()
+                or _parse_model_and_yaml(model_name)[0]
+                or rec.job_name
             )
+            resolved_fo = _resolve_live_fo(
+                rec.workflow_name, rec.job_name, case_name, rec.model_fo, model_name,
+            )
+            owner = rec.owner or resolved_fo or owner_map.get((rec.workflow_name, rec.job_name))
+
             items.append(self._failure_item(
                 id=rec.id,
                 report_date=str(rec.report_date),
                 source_branch=branch,
                 workflow_name=rec.workflow_name,
                 job_name=rec.job_name,
-                run_id=effective_run_id,
-                job_id=effective_job_id,
-                display_name=rec.display_name,
+                case_name=case_name,
+                run_id=rec.run_id,
+                job_id=rec.job_id,
+                display_name=rec.display_name or case_name,
                 test_model=model_name,
-                model_fo=rec.model_fo,
+                model_fo=resolved_fo,
                 deployment_type=rec.deployment_type,
-                hardware=hardware,
+                hardware=hw,
                 owner=owner,
                 failed_step=failed_step,
                 job=job,
-                conclusion=effective_conclusion,
-                started_at=effective_started_at,
-                completed_at=effective_completed_at,
+                conclusion=rec.conclusion,
+                started_at=rec.started_at,
+                completed_at=rec.completed_at,
                 duration=duration,
-                category=category,
+                category=actual_category,
+                is_ci_issue=rec.is_ci_issue,
                 error_line=error_line,
                 analysis=analysis,
                 related_pr=rec.related_pr,
                 processing_status=rec.processing_status or "未处理",
                 notes=rec.notes,
-                github_url=(
-                    self._github_job_url(effective_run_id, effective_job_id)
-                    if rerun_job is not None
-                    else rec.github_job_url
-                ),
-                rerun_of_run_id=rerun_of_run_id,
+                github_url=rec.github_job_url,
+                rerun_of_run_id=None,
+                recovered_by_run_id=recovered_by_run_id,
             ))
-            if effective_job_id:
-                seen_run_job.add((effective_run_id, effective_job_id))
-            seen_run.add(effective_run_id)
+            if rec.job_id:
+                seen_run_job.add((rec.run_id, rec.job_id))
+            seen_run.add(rec.run_id)
 
-        # 2) Failed jobs / runs inside the window not covered above (e.g. the
-        #    materialized table is not yet populated).
+        # 2) Fallback: non-PR, non-infra failed jobs not yet materialized in daily_failure_records.
         for job in jobs:
             if _classify_conclusion(job.conclusion) != "failed":
+                continue
+            if _is_infra_job_name(job.job_name):
                 continue
             if job.job_id and (job.run_id, job.job_id) in seen_run_job:
                 continue
             run = run_by_id.get(job.run_id)
+            if run is not None and _classify_run_category(run) == "PR":
+                continue
+            if run is not None:
+                run_attempt = extract_run_attempt(run.data)
+                if not is_current_run_attempt(job.data, run_attempt):
+                    continue
             job_ts = job.started_at or job.completed_at or (run.started_at if run else None)
-            if not _within_window(job_ts, request.start_utc, request.end_utc):
-                # rerun_map 会加载窗口前 2 天的作业用于重跑感知，
-                # 这些旧作业不能直接进入报告。
+            if not request.all_time and not _within_window(job_ts, request.start_utc, request.end_utc):
                 continue
             branch = (run.branch if run else "main") or "main"
             if rerun_map:
                 newer = self._latest_rerun_for_job(job, branch, rerun_map)
-                if newer is not None:
-                    # 只保留这一组重跑中的最后一次尝试。
+                if newer is not None and (newer.conclusion or "").lower() == "success":
                     continue
-            # 硬件过滤：仅保留归属当前硬件过滤范围的 job
             if request.hardware:
                 job_hw = (job.hardware or (run.hardware if run else None) or "").lower()
                 if job_hw != request.hardware.lower():
@@ -1090,29 +1187,34 @@ class CIDailyReportBuilder:
             analysis = analyses.get(job.job_id) if job.job_id else None
             case = case_detail.get((job.run_id, job.job_id)) or case_detail.get((job.run_id, -1))
             error_line = self._error_line_for(analysis, None, case)
-            category = analysis.problem_category if analysis else None
-            branch = (run.branch if run else "main") or "main"
-            # 责任人：无 DailyFailureRecord，fallback 链 JobOwner → ModelFoMaster
+            category = None
             job_test_model = case.get("test_name") if case else None
-            owner = _resolve_owner(job.workflow_name, job.job_name, None, job_test_model)
-            # 失败关键步骤：从 CIJob.steps_data 提取首个失败 step
+            case_name = (
+                (_extract_case_name_from_job(job.job_name) or "").strip()
+                or _parse_model_and_yaml(job_test_model)[0]
+                or job.job_name
+            )
+            resolved_fo = _resolve_live_fo(job.workflow_name, job.job_name, case_name, None, job_test_model)
+            owner = resolved_fo or owner_map.get((job.workflow_name, job.job_name))
             failed_step = _extract_first_failed_step(job.steps_data)
-            # Avoid duplicating an already-covered failed run.
             if not job.job_id and job.run_id in seen_run:
                 continue
             items.append(self._failure_item(
                 id=None,
-                report_date=format_beijing_date(job.started_at),
+                report_date=format_beijing_date(
+                    (run.completed_at if run else None) or job.completed_at or job.started_at
+                ),
                 source_branch=branch,
                 workflow_name=job.workflow_name,
                 job_name=job.job_name,
+                case_name=case_name,
                 run_id=job.run_id,
                 job_id=job.job_id,
-                display_name=None,
-                test_model=case.get("test_name") if case else None,
-                model_fo=None,
+                display_name=case_name,
+                test_model=job_test_model,
+                model_fo=resolved_fo,
                 deployment_type=None,
-                hardware=job.hardware or "未知",
+                hardware=job.hardware or (run.hardware if run else None) or "未知",
                 owner=owner,
                 failed_step=failed_step,
                 job=job,
@@ -1121,6 +1223,7 @@ class CIDailyReportBuilder:
                 completed_at=job.completed_at,
                 duration=job.duration_seconds,
                 category=category,
+                is_ci_issue=None,
                 error_line=error_line,
                 analysis=analysis,
                 related_pr=None,
@@ -1132,20 +1235,14 @@ class CIDailyReportBuilder:
                 seen_run_job.add((job.run_id, job.job_id))
             seen_run.add(job.run_id)
 
-        items.sort(key=lambda i: (i["report_date"], i["workflow_name"], i["job_name"]), reverse=True)
+        items.sort(
+            key=lambda i: (i["report_datetime"] or i["report_date"], i["workflow_name"], i["case_name"]),
+            reverse=True,
+        )
         return items
 
     def _failure_item(self, **kwargs: Any) -> dict[str, Any]:
-        category = kwargs.get("category")
-        if not category:
-            category = _infer_problem_category(
-                kwargs.get("error_line") or (kwargs.get("analysis").root_cause_summary if kwargs.get("analysis") else None),
-                kwargs.get("failed_step"),
-            )
-        error_line = kwargs.get("error_line")
         analysis = kwargs.get("analysis")
-        # Status must reflect in-flight/failed analyses, but only a completed
-        # (or degraded) report may contribute AI conclusions to the report.
         reportable = (
             analysis
             if analysis is not None
@@ -1158,22 +1255,101 @@ class CIDailyReportBuilder:
             if analysis is not None and isinstance(analysis.evidence_ledger, dict)
             else {}
         )
+        cls = ledger.get("classification") if isinstance(ledger.get("classification"), dict) else {}
+        loc = ledger.get("localization") if isinstance(ledger.get("localization"), dict) else {}
+
+        # 实际问题分类严格来自 DailyFailureRecord.problem_category（支持逗号分隔多选），不再回退 AI 预测分类
+        actual_categories = _split_actual_categories(kwargs.get("category"))
+        category = actual_categories[0] if actual_categories else None
+        ai_category = _normalize_category_optional(
+            (reportable.problem_category if reportable else None)
+            or (cls.get("category") if reportable else None)
+        )
+
+        raw_secondary = cls.get("secondary_categories") if reportable else None
+        secondary_categories: list[str] = []
+        if isinstance(raw_secondary, list):
+            for sec in raw_secondary:
+                norm = _normalize_category_optional(str(sec))
+                if norm and norm != category and norm not in secondary_categories:
+                    secondary_categories.append(norm)
+
+        # CI 问题判定：DailyFailureRecord.is_ci_issue 为 Boolean (True/False/None)，
+        # 人工/回填字段优先，其次 AI classification.is_ci_issue
+        explicit_ci_issue = kwargs.get("is_ci_issue")
+        ai_ci_issue = cls.get("is_ci_issue") if reportable else None
+        if isinstance(explicit_ci_issue, bool):
+            is_ci_issue: str | None = "yes" if explicit_ci_issue else "no"
+        elif explicit_ci_issue in ("yes", "no"):
+            is_ci_issue = explicit_ci_issue
+        elif isinstance(ai_ci_issue, bool):
+            is_ci_issue = "yes" if ai_ci_issue else "no"
+        else:
+            is_ci_issue = None
+        ci_issue_reason = str(cls.get("ci_issue_reason") or "").strip() or None if reportable else None
+        reached_test_step = (
+            cls.get("reached_test_step")
+            if reportable and isinstance(cls.get("reached_test_step"), bool)
+            else None
+        )
+
+        # PR 定位提取
+        pr_verdict = str(cls.get("pr_verdict") or "").strip() or None if reportable else None
+        culprit_pr_url = str(cls.get("culprit_pr_url") or "").strip() or None if reportable else None
+        candidate_prs: list[dict[str, Any]] = []
+        raw_prs = loc.get("candidate_prs") if reportable else None
+        if isinstance(raw_prs, list):
+            for pr in raw_prs:
+                if not isinstance(pr, dict):
+                    continue
+                url = str(pr.get("url") or "").strip()
+                if not url:
+                    continue
+                title = str(pr.get("title") or "").strip()
+                if not title:
+                    detail_txt = str(pr.get("detail") or pr.get("reason") or "").strip()
+                    if detail_txt:
+                        title = re.split(r"[。；\n]|（提交|\(提交", detail_txt, maxsplit=1)[0].strip()[:140]
+                candidate_prs.append({
+                    "url": url,
+                    "pr_number": _extract_pr_number(url),
+                    "title": title,
+                    "confidence": str(pr.get("confidence") or "").strip() or "medium",
+                })
+        if culprit_pr_url and not any(p["url"] == culprit_pr_url for p in candidate_prs):
+            candidate_prs.insert(0, {
+                "url": culprit_pr_url,
+                "pr_number": _extract_pr_number(culprit_pr_url),
+                "title": "",
+                "confidence": "high",
+            })
+
+        # 精炼一句话核心结论
+        raw_headline = str(cls.get("headline") or "").strip() if reportable else ""
+        if not raw_headline and reportable and reportable.root_cause_summary:
+            first_part = re.split(r"[\n。]", reportable.root_cause_summary.strip(), maxsplit=1)[0].strip()
+            raw_headline = first_part[:200] if first_part else reportable.root_cause_summary.strip()[:200]
+        headline = raw_headline or None
+
+        error_line = kwargs.get("error_line")
         if not error_line:
             error_line = ledger.get("error_line")
         raw_log_lines = kwargs.get("raw_log_lines") or ledger.get("raw_log_lines")
         error_brief = kwargs.get("error_brief") or ledger.get("error_brief")
         started_at: datetime | None = kwargs.get("started_at")
-        # 失败日期需精确到秒以便定位（仅有日期无法区分同一天的多次失败）
         if isinstance(started_at, datetime):
             report_date_display = format_beijing(started_at)
         elif started_at and not isinstance(started_at, datetime):
-            # DailyFailureRecord.report_date 是纯日期字符串时，回退展示原始值
             report_date_display = f"{started_at} 00:00:00"
         else:
             report_date_display = kwargs.get("report_date") or ""
-        # 模型/测试内容拆分
         model_name, test_yaml = _parse_model_and_yaml(kwargs.get("test_model"))
-        # 所有失败 steps
+        case_name = (
+            kwargs.get("case_name")
+            or kwargs.get("display_name")
+            or model_name
+            or kwargs.get("job_name")
+        )
         steps_data = None
         job = kwargs.get("job")
         if job is not None and hasattr(job, "steps_data"):
@@ -1188,10 +1364,12 @@ class CIDailyReportBuilder:
             "source_branch": kwargs.get("source_branch") or "main",
             "workflow_name": kwargs.get("workflow_name"),
             "job_name": kwargs.get("job_name"),
+            "case_name": case_name,
             "run_id": kwargs.get("run_id"),
             "job_id": kwargs.get("job_id"),
             "rerun_of_run_id": kwargs.get("rerun_of_run_id"),
-            "display_name": kwargs.get("display_name"),
+            "recovered_by_run_id": kwargs.get("recovered_by_run_id"),
+            "display_name": kwargs.get("display_name") or case_name,
             "test_model": kwargs.get("test_model"),
             "model_name": model_name,
             "test_yaml": test_yaml,
@@ -1208,15 +1386,23 @@ class CIDailyReportBuilder:
             "duration_seconds": kwargs.get("duration"),
             "duration_text": format_duration(kwargs.get("duration")),
             "problem_category": category,
+            "problem_categories": actual_categories,
+            "ai_problem_category": ai_category,
+            "secondary_categories": secondary_categories,
+            "is_ci_issue": is_ci_issue,
+            "ci_issue_reason": ci_issue_reason,
+            "reached_test_step": reached_test_step,
+            "headline": headline,
+            "pr_verdict": pr_verdict,
+            "culprit_pr_url": culprit_pr_url,
+            "candidate_prs": candidate_prs,
             "error_line": error_line,
             "problem_line": _format_problem_line(category, error_line),
             "raw_log_lines": raw_log_lines,
             "error_brief": error_brief,
-            # AI 分析状态：有分析记录时透出（供前端判断是否可点「AI分析」查看详情）
             "analysis_status": (
                 analysis.analysis_status if analysis else kwargs.get("analysis_status")
             ) or ledger.get("analysis_status"),
-            # AI 分析详情 Modal 需要 analysisId（JobFailureAnalysis.id）
             "analysis_id": analysis.id if analysis else None,
             "analysis_phase": analysis.analysis_phase if analysis else None,
             "analysis_share_token": analysis.share_token if analysis else None,
@@ -1855,57 +2041,231 @@ class CIDailyReportBuilder:
             "branches": branches,
         }
 
-    def _build_summary(self, runs_data, failures_data, case_runs) -> dict[str, Any]:
+    def _build_summary(
+        self,
+        runs_data: list[dict[str, Any]],
+        failures_data: list[dict[str, Any]],
+        case_stats: dict[str, Any],
+        evaluation_summary: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         total_runs = len(runs_data)
         by_result = _count_by([r["result"] for r in runs_data])
         passed = by_result.get("passed", 0)
         failed = by_result.get("failed", 0)
+        running = by_result.get("running", 0)
         skipped = by_result.get("skipped", 0)
-        other = max(total_runs - passed - failed - skipped, 0)
-        success_rate = round(passed / total_runs * 100, 1) if total_runs else 0.0
+        other = max(total_runs - passed - failed - running - skipped, 0)
+        completed_runs = passed + failed
+        success_rate = round(passed / completed_runs * 100, 1) if completed_runs else 0.0
 
+        workflow_by_category = _count_by([r.get("category") or "其他" for r in runs_data])
         durations = [r["duration_seconds"] for r in runs_data if r["duration_seconds"] is not None]
         durations_sorted = sorted(durations)
 
-        # Failure-side distribution (primary focus).
-        failure_by_category = _count_by([_normalize_category(f["problem_category"]) for f in failures_data])
+        # Failure-side distributions (standard 6 categories + 未分类; supports multi-selected categories).
+        all_actual_cats: list[str] = []
+        for f in failures_data:
+            cats = f.get("problem_categories") or []
+            if cats:
+                all_actual_cats.extend(cats)
+            else:
+                all_actual_cats.append(_normalize_category(f.get("problem_category")))
+        failure_by_category = _count_by(all_actual_cats)
         failure_by_branch = _count_by([f["source_branch"] for f in failures_data])
         failure_by_hardware = _count_by([f["hardware"] for f in failures_data])
         failure_by_model: dict[str, int] = {}
         for f in failures_data:
-            model = f["test_model"] or f["display_name"] or f["job_name"] or "未知"
-            failure_by_model[str(model)] = failure_by_model.get(str(model), 0) + 1
+            label = f.get("case_name") or f.get("display_name") or f.get("model_name") or f.get("job_name") or "未知"
+            failure_by_model[str(label)] = failure_by_model.get(str(label), 0) + 1
         failure_by_model = dict(sorted(failure_by_model.items(), key=lambda kv: kv[1], reverse=True))
+
+        # CI 问题分布
+        ci_yes = sum(1 for f in failures_data if f.get("is_ci_issue") == "yes")
+        ci_no = sum(1 for f in failures_data if f.get("is_ci_issue") == "no")
+        ci_unset = len(failures_data) - ci_yes - ci_no
+        ci_issue_distribution = {
+            "CI 问题": ci_yes,
+            "非 CI 问题": ci_no,
+            "未标记": ci_unset,
+        }
+
+        # 模型 FO 分布（按总失败 + CI/非CI 拆解，不使用已废弃的待处理状态）
+        fo_stats: dict[str, dict[str, int]] = {}
+        for f in failures_data:
+            fo = (f.get("model_fo") or "").strip() or "未分配"
+            bucket = fo_stats.setdefault(fo, {"total": 0, "ci_issue": 0, "non_ci": 0, "unset": 0})
+            bucket["total"] += 1
+            ci_flag = f.get("is_ci_issue")
+            if ci_flag == "yes":
+                bucket["ci_issue"] += 1
+            elif ci_flag == "no":
+                bucket["non_ci"] += 1
+            else:
+                bucket["unset"] += 1
+        fo_breakdown = [
+            {"fo": fo, **stats}
+            for fo, stats in sorted(
+                fo_stats.items(),
+                key=lambda kv: (kv[1]["total"], kv[0] != "未分配"),
+                reverse=True,
+            )
+        ]
+        failure_by_fo = {item["fo"]: item["total"] for item in fo_breakdown}
+
+        # 覆盖机型 & 分支 按 CI/非CI 堆叠拆解
+        def _ci_breakdown(key_name: str) -> list[dict[str, Any]]:
+            grouped: dict[str, dict[str, int]] = {}
+            for f in failures_data:
+                label = str(f.get(key_name) or "未知")
+                b = grouped.setdefault(label, {"total": 0, "ci_issue": 0, "non_ci": 0, "unset": 0})
+                b["total"] += 1
+                flag = f.get("is_ci_issue")
+                if flag == "yes":
+                    b["ci_issue"] += 1
+                elif flag == "no":
+                    b["non_ci"] += 1
+                else:
+                    b["unset"] += 1
+            return [
+                {"name": name, **vals}
+                for name, vals in sorted(grouped.items(), key=lambda kv: kv[1]["total"], reverse=True)
+            ]
+
+        hardware_breakdown = _ci_breakdown("hardware")
+        branch_breakdown = _ci_breakdown("source_branch")
+
+        # 高频失败用例排行（带主因类别、机型、FO）
+        case_agg: dict[str, dict[str, Any]] = {}
+        for f in failures_data:
+            label = str(f.get("case_name") or f.get("display_name") or f.get("model_name") or f.get("job_name") or "未知")
+            entry = case_agg.setdefault(label, {
+                "name": label,
+                "count": 0,
+                "categories": {},
+                "hardware": f.get("hardware") or "未知",
+                "model_fo": f.get("model_fo") or "未分配",
+            })
+            entry["count"] += 1
+            cats = f.get("problem_categories") or [_normalize_category(f.get("problem_category"))]
+            for cat in cats:
+                entry["categories"][cat] = entry["categories"].get(cat, 0) + 1
+        case_ranking = []
+        for entry in sorted(case_agg.values(), key=lambda x: x["count"], reverse=True)[:12]:
+            cats_sorted = sorted(entry["categories"].items(), key=lambda kv: kv[1], reverse=True)
+            primary_cat = next((c for c, _ in cats_sorted if c != "未分类"), cats_sorted[0][0] if cats_sorted else "未分类")
+            case_ranking.append({
+                "name": entry["name"],
+                "count": entry["count"],
+                "category": primary_cat,
+                "hardware": entry["hardware"],
+                "model_fo": entry["model_fo"],
+            })
+
+        # 疑似 / 确认引入 PR 汇总
+        pr_agg: dict[str, dict[str, Any]] = {}
+        conf_rank = {"high": 3, "medium": 2, "low": 1}
+        for f in failures_data:
+            case_label = str(f.get("case_name") or f.get("job_name") or "")
+            verdict = f.get("pr_verdict")
+            culprit_url = f.get("culprit_pr_url")
+            prs = f.get("candidate_prs") or []
+            seen_urls_in_row: set[str] = set()
+            for idx, pr in enumerate(prs[:3]):
+                url = str(pr.get("url") or "").strip()
+                if not url or url in seen_urls_in_row:
+                    continue
+                seen_urls_in_row.add(url)
+                is_confirmed = bool(culprit_url and url == culprit_url and verdict == "confirmed")
+                conf = str(pr.get("confidence") or ("high" if idx == 0 else "medium")).lower()
+                entry = pr_agg.get(url)
+                if entry is None:
+                    entry = {
+                        "url": url,
+                        "pr_number": pr.get("pr_number") or _extract_pr_number(url),
+                        "title": pr.get("title") or "",
+                        "confidence": conf,
+                        "confirmed": is_confirmed,
+                        "count": 0,
+                        "cases": [],
+                    }
+                    pr_agg[url] = entry
+                entry["count"] += 1
+                if is_confirmed:
+                    entry["confirmed"] = True
+                if conf_rank.get(conf, 0) > conf_rank.get(entry["confidence"], 0):
+                    entry["confidence"] = conf
+                if not entry["title"] and pr.get("title"):
+                    entry["title"] = pr["title"]
+                if case_label and case_label not in entry["cases"]:
+                    entry["cases"].append(case_label)
+        top_culprit_prs = sorted(
+            pr_agg.values(),
+            key=lambda p: (
+                1 if p["confirmed"] else 0,
+                p["count"],
+                conf_rank.get(p["confidence"], 0),
+            ),
+            reverse=True,
+        )[:8]
 
         processing_distribution = _count_by([f["processing_status"] for f in failures_data])
         unprocessed = processing_distribution.get("未处理", 0)
+        processing_cnt = processing_distribution.get("处理中", 0)
+        closed_cnt = processing_distribution.get("已关闭", 0) + processing_distribution.get("已修复", 0)
+        cancelled_cnt = sum(1 for f in failures_data if (f.get("conclusion") or "").lower() == "cancelled")
+        total_failed = len(failures_data)
+        closure_rate = round(closed_cnt / total_failed * 100, 1) if total_failed else 100.0
+
         analysis_distribution = _count_by([f.get("analysis_status") or "未分析" for f in failures_data])
-        top_category = next(iter(failure_by_category), None)
+        ai_analyzed_count = sum(
+            1 for f in failures_data if (f.get("analysis_status") or "") in ("completed", "reused")
+        )
+        ai_coverage_rate = round(ai_analyzed_count / total_failed * 100, 1) if total_failed else 100.0
+
+        classified_cats = {k: v for k, v in failure_by_category.items() if k != "未分类"}
+        top_category = next(iter(classified_cats), None) or next(iter(failure_by_category), None)
 
         return {
             "total_runs": total_runs,
             "passed_runs": passed,
             "failed_runs": failed,
+            "running_runs": running,
             "skipped_runs": skipped,
             "other_runs": other,
             "success_rate": success_rate,
+            "workflow_by_category": workflow_by_category,
             # Failure focus (primary).
-            "total_failed": len(failures_data),
+            "total_failed": total_failed,
             "failure_by_category": failure_by_category,
             "failure_by_branch": failure_by_branch,
             "failure_by_hardware": failure_by_hardware,
             "failure_by_model": failure_by_model,
+            "failure_by_fo": failure_by_fo,
+            "fo_breakdown": fo_breakdown,
+            "hardware_breakdown": hardware_breakdown,
+            "branch_breakdown": branch_breakdown,
+            "case_ranking": case_ranking,
+            "ci_issue_distribution": ci_issue_distribution,
+            "top_culprit_prs": top_culprit_prs,
             "processing_distribution": processing_distribution,
             "analysis_distribution": analysis_distribution,
             "unprocessed_failures": unprocessed,
+            "processing_failures": processing_cnt,
+            "closed_failures": closed_cnt,
+            "cancelled_failures": cancelled_cnt,
+            "closure_rate": closure_rate,
+            "ai_analyzed_count": ai_analyzed_count,
+            "ai_coverage_rate": ai_coverage_rate,
             "top_failure_category": top_category,
             "top_failure_category_count": failure_by_category.get(top_category, 0) if top_category else 0,
-            # Run-level context (secondary).
+            "evaluation_summary": evaluation_summary,
+            # Run-level context.
             "avg_duration_seconds": round(_mean(durations_sorted), 0) if durations_sorted else None,
             "p90_duration_seconds": _percentile(durations_sorted, 90),
             "max_duration_seconds": durations_sorted[-1] if durations_sorted else None,
-            "case_total": len(case_runs),
-            "case_pass_rate": self._case_stats(case_runs)["pass_rate"],
+            "case_total": case_stats["total"],
+            "case_executed": case_stats.get("executed", 0),
+            "case_pass_rate": case_stats["pass_rate"],
         }
 
     @staticmethod
@@ -1924,35 +2284,175 @@ class CIDailyReportBuilder:
             "pass_rate": round(passed_exec / exec_total * 100, 1) if exec_total else 0.0,
         }
 
-    async def _build_trends(self, start, end, request) -> list[dict[str, Any]]:
-        """Daily success-rate trend for N days preceding the window end date."""
-        end_date = end.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
-        runs = await self._query_runs(request)
+    async def _build_trends(
+        self,
+        start: datetime,
+        end: datetime,
+        request: ReportRequest,
+        window_runs: list[CIResult],
+        window_failures: list[DailyFailureRecord],
+    ) -> list[dict[str, Any]]:
+        """Daily run success rate & failure/closure trend over at least 7 days (up to 30 days)."""
+        today_bj = _now_shanghai().date()
+        if request.all_time:
+            dates = [
+                r.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
+                for r in window_runs
+                if r.started_at
+            ] + [
+                (rec.report_date.date() if isinstance(rec.report_date, datetime) else rec.report_date)
+                for rec in window_failures
+                if rec.report_date
+            ]
+            end_date = max(dates) if dates else today_bj
+            earliest = min(dates) if dates else end_date - timedelta(days=6)
+            start_date = min(earliest, end_date - timedelta(days=6))
+            if (end_date - start_date).days > 29:
+                start_date = end_date - timedelta(days=29)
+            trend_runs = window_runs
+            trend_failures = window_failures
+        else:
+            start_bj_date = start.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
+            end_inclusive = (end - timedelta(microseconds=1)) if end > start else end
+            end_date = end_inclusive.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
+            start_date = min(start_bj_date, end_date - timedelta(days=6))
+            if (end_date - start_date).days > 29:
+                start_date = end_date - timedelta(days=29)
+            trend_start_utc = _to_utc(datetime.combine(start_date, time.min, tzinfo=SHANGHAI_TZ))
+            trend_end_utc = _to_utc(datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=SHANGHAI_TZ))
+            trend_req = ReportRequest(
+                start_utc=trend_start_utc,
+                end_utc=trend_end_utc,
+                hardware=request.hardware,
+                branch=request.branch,
+                all_time=False,
+            )
+            trend_runs = await self._query_runs(trend_req)
+            trend_failures = await self._query_failure_records(trend_req)
+
         by_date: dict[str, dict[str, int]] = {}
-        for r in runs:
+        cat_by_date: dict[str, dict[str, int]] = {}
+        non_ci_cat_by_date: dict[str, dict[str, int]] = {}
+        for r in trend_runs:
             if not r.started_at:
                 continue
             dstr = r.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
-            bucket = by_date.setdefault(dstr, {"total": 0, "passed": 0, "failed": 0})
+            bucket = by_date.setdefault(dstr, {
+                "total": 0,
+                "passed": 0,
+                "failed": 0,
+                "failure_total": 0,
+                "failure_ci_issue": 0,
+                "failure_non_ci": 0,
+                "failure_unset": 0,
+            })
             bucket["total"] += 1
             cls = _classify_conclusion(r.conclusion)
             if cls == "passed":
                 bucket["passed"] += 1
             elif cls == "failed":
                 bucket["failed"] += 1
+
+        for rec in trend_failures:
+            if rec.report_date:
+                rd = rec.report_date.date() if isinstance(rec.report_date, datetime) else rec.report_date
+                dstr = rd.strftime("%Y-%m-%d")
+            elif rec.completed_at:
+                dstr = rec.completed_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+            elif rec.started_at:
+                dstr = rec.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+            else:
+                continue
+            bucket = by_date.setdefault(dstr, {
+                "total": 0,
+                "passed": 0,
+                "failed": 0,
+                "failure_total": 0,
+                "failure_ci_issue": 0,
+                "failure_non_ci": 0,
+                "failure_unset": 0,
+            })
+            bucket["failure_total"] += 1
+            if rec.is_ci_issue is True:
+                bucket["failure_ci_issue"] += 1
+            elif rec.is_ci_issue is False:
+                bucket["failure_non_ci"] += 1
+            else:
+                bucket["failure_unset"] += 1
+            cats = _split_actual_categories(rec.problem_category) or ["未分类"]
+            cat_bucket = cat_by_date.setdefault(dstr, {})
+            for cat in cats:
+                cat_bucket[cat] = cat_bucket.get(cat, 0) + 1
+            if rec.is_ci_issue is False:
+                non_ci_bucket = non_ci_cat_by_date.setdefault(dstr, {})
+                for cat in cats:
+                    non_ci_bucket[cat] = non_ci_bucket.get(cat, 0) + 1
+
+        # 仅统计开启失败跟踪流水线中的成功与失败用例（跳过与非跟踪流水线不参与统计）
+        trend_tracked_ids = await self._resolve_tracked_run_ids(trend_runs)
+        trend_tracked_run_by_id = {r.run_id: r for r in trend_runs if r.run_id in trend_tracked_ids}
+        trend_attempt_by_run = {
+            rid: extract_run_attempt(run.data) for rid, run in trend_tracked_run_by_id.items()
+        }
+        trend_case_by_date: dict[str, dict[str, int]] = {}
+        if trend_tracked_ids:
+            trend_jobs = (
+                await self.db.execute(
+                    select(CIJob).where(
+                        CIJob.run_id.in_(list(trend_tracked_ids)),
+                        CIJob.conclusion.in_(list(FAILED_CONCLUSIONS) + ["success"]),
+                    )
+                )
+            ).scalars().all()
+            for job in trend_jobs:
+                run = trend_tracked_run_by_id.get(job.run_id)
+                if run is None or _is_infra_job_name(job.job_name):
+                    continue
+                if not is_current_run_attempt(job.data, trend_attempt_by_run.get(job.run_id)):
+                    continue
+                ts = job.started_at or run.started_at
+                if not ts:
+                    continue
+                dstr = ts.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+                cb = trend_case_by_date.setdefault(dstr, {"passed": 0, "failed": 0})
+                if (job.conclusion or "").lower() == "success":
+                    cb["passed"] += 1
+                else:
+                    cb["failed"] += 1
+
         trends: list[dict[str, Any]] = []
-        for i in range(TREND_LOOKBACK_DAYS - 1, -1, -1):
-            d = end_date - timedelta(days=i)
+        span = (end_date - start_date).days + 1
+        for i in range(span):
+            d = start_date + timedelta(days=i)
             dstr = d.strftime("%Y-%m-%d")
-            bucket = by_date.get(dstr, {"total": 0, "passed": 0, "failed": 0})
-            rate = round(bucket["passed"] / bucket["total"] * 100, 1) if bucket["total"] else 0.0
+            bucket = by_date.get(dstr, {
+                "total": 0,
+                "passed": 0,
+                "failed": 0,
+                "failure_total": 0,
+                "failure_ci_issue": 0,
+                "failure_non_ci": 0,
+                "failure_unset": 0,
+            })
+            completed = bucket["passed"] + bucket["failed"]
+            rate = round(bucket["passed"] / completed * 100, 1) if completed else 0.0
+            cb = trend_case_by_date.get(dstr, {"passed": 0, "failed": 0})
+            case_exec = cb["passed"] + cb["failed"]
+            case_rate = round(cb["passed"] / case_exec * 100, 1) if case_exec else 0.0
             trends.append({
                 "date": dstr,
-                "label": d.strftime("%m/%d"),
+                "label": d.strftime("%m-%d"),
                 "total": bucket["total"],
                 "passed": bucket["passed"],
                 "failed": bucket["failed"],
                 "success_rate": rate,
+                "case_pass_rate": case_rate,
+                "failure_total": bucket["failure_total"],
+                "failure_ci_issue": bucket["failure_ci_issue"],
+                "failure_non_ci": bucket["failure_non_ci"],
+                "failure_unset": bucket["failure_unset"],
+                "category_counts": cat_by_date.get(dstr, {}),
+                "non_ci_category_counts": non_ci_cat_by_date.get(dstr, {}),
             })
         return trends
 
