@@ -1116,10 +1116,13 @@ class ThirdPartyService:
                         "phase_details": {},
                         "sources": [],
                         "versions": set(),
+                        "variant_set": set(),
                     }
                     states[item.component_name] = state
                 state["phases"].append(phase)
                 state["versions"].add(item.public_version or item.raw_version)
+                if item.variant and item.variant != "unknown":
+                    state["variant_set"].add(item.variant)
                 state["phase_details"][phase] = {
                     "raw_version": item.raw_version,
                     "public_version": item.public_version,
@@ -1164,6 +1167,7 @@ class ThirdPartyService:
                 "public_version": item.public_version,
                 "local_version": item.local_version,
                 "variant": item.variant,
+                "variants": sorted(state["variant_set"]),
                 "phase": state["phase"],
                 "phases": sorted(set(state["phases"]), key=lambda p: PHASE_RANK.get(p, 0)),
                 "phase_details": state["phase_details"],
@@ -1439,21 +1443,25 @@ class ThirdPartyService:
 
         # 构建对比：优先使用 raw_version，保留 +cpu/+npu 等变体差异
         prev_versions: dict[str, str] = {}
-        prev_variants: dict[str, str | None] = {}
+        prev_variants: dict[str, set[str]] = {}
         if prev_snapshot:
             for c in prev_snapshot["components"]:
                 prev_versions[c["component_name"]] = (
                     c.get("raw_version") or c["component_version"]
                 )
-                prev_variants[c["component_name"]] = c.get("variant")
+                prev_variants[c["component_name"]] = {
+                    v for v in (c.get("variants") or []) if v and v != "unknown"
+                }
 
         cur_versions: dict[str, str] = {}
-        cur_variants: dict[str, str | None] = {}
+        cur_variants: dict[str, set[str]] = {}
         for c in current["components"]:
             cur_versions[c["component_name"]] = (
                 c.get("raw_version") or c["component_version"]
             )
-            cur_variants[c["component_name"]] = c.get("variant")
+            cur_variants[c["component_name"]] = {
+                v for v in (c.get("variants") or []) if v and v != "unknown"
+            }
 
         all_components = sorted(set(prev_versions) | set(cur_versions))
 
@@ -1463,8 +1471,8 @@ class ThirdPartyService:
             cur_raw = cur_versions.get(comp)
             prev_norm = normalize_version(prev_raw) if prev_raw else None
             cur_norm = normalize_version(cur_raw) if cur_raw else None
-            prev_variant = prev_variants.get(comp)
-            cur_variant = cur_variants.get(comp)
+            prev_variant = prev_variants.get(comp) or set()
+            cur_variant = cur_variants.get(comp) or set()
             if prev_norm is None and cur_norm is None:
                 change_type = "unchanged"
             elif prev_norm is None:
@@ -1483,8 +1491,8 @@ class ThirdPartyService:
                 "current_version": cur_norm,
                 "raw_previous_version": prev_raw,
                 "raw_current_version": cur_raw,
-                "previous_variant": prev_variant,
-                "current_variant": cur_variant,
+                "previous_variant": ",".join(sorted(prev_variant)) or None,
+                "current_variant": ",".join(sorted(cur_variant)) or None,
                 "change_type": change_type,
             })
 

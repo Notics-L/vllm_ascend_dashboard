@@ -1290,8 +1290,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       title: '变化',
       dataIndex: 'change_type',
-      width: 100,
-      render: (type: string) => <ChangeTypeTag type={type as ThirdPartyDiffItem['change_type']} />,
+      width: 130,
+      render: (type: string, r: ThirdPartyDiffItem) => (
+        <Space direction="vertical" size={2}>
+          <ChangeTypeTag type={type as ThirdPartyDiffItem['change_type']} />
+          {r.change_type === 'variant_changed' && (
+            <Text type="secondary" style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}>
+              {r.previous_variant || '—'} → {r.current_variant || '—'}
+            </Text>
+          )}
+        </Space>
+      ),
     },
   ]
 
