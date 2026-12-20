@@ -48,12 +48,24 @@ def match_branch(pattern: str | None, branch: str | None) -> bool:
     return branch == pattern
 
 
+def _config_repo_rank(config: Any, owner: str | None, repo: str | None) -> int:
+    from release_management.repo_scope import RULE_SCOPE_GLOBAL, rule_scope_rank
+
+    cfg_owner = _get(config, "repo_owner")
+    cfg_repo = _get(config, "repo_name")
+    if not cfg_owner and not cfg_repo:
+        return RULE_SCOPE_GLOBAL
+    return rule_scope_rank(config, owner, repo)
+
+
 def resolve_config(
     configs: list[Any],
     workflow_id: int | None,
     branch: str | None,
+    repo_owner: str | None = None,
+    repo_name: str | None = None,
 ) -> dict[str, Any]:
-    """按精确 > 工作流通配 > 全局 > 内置默认解析配置。"""
+    """按 仓库 > 工作流 > 分支具体度 > 全局 > 内置默认 解析配置。"""
     candidates: list[Any] = []
     for config in configs:
         cfg_workflow = _get(config, "workflow_id")
@@ -61,14 +73,17 @@ def resolve_config(
             continue
         if not match_branch(_get(config, "branch_pattern"), branch):
             continue
+        if _config_repo_rank(config, repo_owner, repo_name) == 0:
+            continue
         candidates.append(config)
 
-    def priority(config: Any) -> tuple[int, int]:
+    def priority(config: Any) -> tuple[int, int, int]:
         cfg_workflow = _get(config, "workflow_id")
         pattern = (_get(config, "branch_pattern") or "").strip()
+        repo_rank = _config_repo_rank(config, repo_owner, repo_name)
         workflow_rank = 1 if cfg_workflow is not None else 0
         branch_rank = 2 if pattern and pattern != "*" else (1 if pattern else 0)
-        return (workflow_rank, branch_rank)
+        return (repo_rank, workflow_rank, branch_rank)
 
     if not candidates:
         return dict(DEFAULT_CONFIG)

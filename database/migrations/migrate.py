@@ -121,6 +121,15 @@ from database.migrations.release_gate_configs import (
 from database.migrations.release_preflight_results import (
     run as migrate_release_preflight_results,
 )
+from database.migrations.release_llm_analyses import (
+    run as migrate_release_llm_analyses,
+)
+from database.migrations.release_multi_repo_scope import (
+    run as migrate_release_multi_repo_scope,
+)
+from database.migrations.release_rule_candidates import (
+    run as migrate_release_rule_candidates,
+)
 from database.migrations.release_runtime_signals import (
     run as migrate_release_runtime_signals,
 )
@@ -203,6 +212,9 @@ async def migrate() -> None:
     await migrate_release_gate_configs()
     await migrate_release_attribution_findings()
     await migrate_release_runtime_signals()
+    await migrate_release_rule_candidates()
+    await migrate_release_llm_analyses()
+    await migrate_release_multi_repo_scope()
     await migrate_failure_analysis_quality()
     image_build_monitor_result = await migrate_image_build_monitor()
     await migrate_image_build_workflows()

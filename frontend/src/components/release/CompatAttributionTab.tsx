@@ -1,29 +1,50 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
   Alert,
+  Avatar,
   Button,
   Card,
   Col,
+  Divider,
+  Drawer,
   Empty,
   Input,
   message,
   Modal,
+  Progress,
   Row,
   Select,
   Space,
   Switch,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd'
 import type { TableColumnsType } from 'antd'
-import { DownOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import {
+  BranchesOutlined,
+  DownOutlined,
+  EyeOutlined,
+  FileSearchOutlined,
+  PullRequestOutlined,
+  ReloadOutlined,
+  RobotOutlined,
+  SearchOutlined,
+  TeamOutlined,
+  ThunderboltOutlined,
+  UserOutlined,
+  WarningOutlined,
+} from '@ant-design/icons'
+import {
+  explainAttribution,
+  getAttributionExplanation,
   getRunAttribution,
   getThirdPartyRuns,
   listWorkflows,
   recomputeAttribution,
   type AttributionFinding,
+  type LLMAnalysis,
   type ThirdPartyRunItem,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
@@ -43,9 +64,223 @@ function VerdictTag({ value }: { value: string }) {
   return <Tag color={info.color}>{info.label}</Tag>
 }
 
-function joinNames(values?: unknown): string {
-  if (!Array.isArray(values) || values.length === 0) return '—'
-  return values.map((item) => String(item)).join('、')
+const AVATAR_COLORS = ['#1677ff', '#722ed1', '#13c2c2', '#fa8c16', '#eb2f96', '#52c41a']
+function avatarColor(name: string) {
+  let hash = 0
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) % 997
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length]
+}
+
+function Section({
+  icon,
+  title,
+  accent = '#1677ff',
+  extra,
+  children,
+}: {
+  icon: ReactNode
+  title: string
+  accent?: string
+  extra?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div style={{ border: '1px solid #f0f0f0', borderRadius: 10, overflow: 'hidden', background: '#fff' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '8px 12px',
+          background: 'linear-gradient(90deg, #fafafa, #fff)',
+          borderBottom: '1px solid #f0f0f0',
+        }}
+      >
+        <span style={{ color: accent, display: 'inline-flex' }}>{icon}</span>
+        <Text strong style={{ flex: 1 }}>{title}</Text>
+        {extra}
+      </div>
+      <div style={{ padding: 12 }}>{children}</div>
+    </div>
+  )
+}
+
+function PersonAvatars({ values }: { values?: unknown }) {
+  if (!Array.isArray(values) || values.length === 0) {
+    return <Text type="secondary">暂无</Text>
+  }
+  return (
+    <Space size={[8, 8]} wrap>
+      {values.map((item) => {
+        const name = String(item)
+        return (
+          <Space key={name} size={6}>
+            <Avatar size={26} style={{ backgroundColor: avatarColor(name), fontSize: 12 }}>
+              {name.slice(0, 1).toUpperCase()}
+            </Avatar>
+            <Text>{name}</Text>
+          </Space>
+        )
+      })}
+    </Space>
+  )
+}
+
+function PersonList({ values }: { values?: unknown }) {
+  if (!Array.isArray(values) || values.length === 0) return <>—</>
+  return (
+    <Space size={[4, 4]} wrap>
+      {values.map((item) => {
+        const name = String(item)
+        return (
+          <Tag key={name} style={{ marginInlineEnd: 0 }}>
+            <Avatar size={16} style={{ marginRight: 4, fontSize: 10 }}>
+              {name.slice(0, 1).toUpperCase()}
+            </Avatar>
+            {name}
+          </Tag>
+        )
+      })}
+    </Space>
+  )
+}
+
+function PrLinks({ value }: { value?: Array<Record<string, unknown>> }) {
+  if (!Array.isArray(value) || value.length === 0) return <Text type="secondary">—</Text>
+  return (
+    <Space direction="vertical" size={6} style={{ width: '100%' }}>
+      {value.map((pr, index) => {
+        const url = String(pr.url || '')
+        const number = String(pr.number ?? '')
+        const title = pr.title ? String(pr.title) : ''
+        const body = (
+          <Space size={6} align="center" style={{ width: '100%' }}>
+            <Avatar
+              size={20}
+              shape="square"
+              style={{ backgroundColor: '#722ed1', fontSize: 10, flex: 'none' }}
+            >
+              <PullRequestOutlined />
+            </Avatar>
+            <Text strong style={{ color: '#722ed1', flex: 'none' }}>#{number}</Text>
+            <Text ellipsis={{ tooltip: title }} style={{ flex: 1, minWidth: 0 }}>{title || '详情'}</Text>
+          </Space>
+        )
+        return url ? (
+          <Typography.Link
+            key={`${number}-${index}`}
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ display: 'block' }}
+          >
+            {body}
+          </Typography.Link>
+        ) : (
+          <div key={index}>{body}</div>
+        )
+      })}
+    </Space>
+  )
+}
+
+function CommitLinks({ value }: { value?: Array<Record<string, unknown>> }) {
+  if (!Array.isArray(value) || value.length === 0) return <Text type="secondary">暂无</Text>
+  return (
+    <Space direction="vertical" size={8} style={{ width: '100%' }}>
+      {value.map((commit, index) => {
+        const sha = String(commit.sha || '')
+        const url = String(commit.html_url || '')
+        const message = String(
+          (commit.commit as Record<string, unknown> | undefined)?.message || '',
+        ).split('\n')[0]
+        const author = String(
+          ((commit.author as Record<string, unknown> | undefined)?.login) || '',
+        )
+        const shaNode = url ? (
+          <Typography.Link href={url} target="_blank" rel="noopener noreferrer">
+            <Tag color="geekblue" style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>
+              {sha.slice(0, 8)}
+            </Tag>
+          </Typography.Link>
+        ) : (
+          <Tag style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>{sha.slice(0, 8)}</Tag>
+        )
+        return (
+          <div
+            key={`${sha}-${index}`}
+            style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}
+          >
+            <span style={{ color: '#8c8c8c', marginTop: 2 }}><BranchesOutlined /></span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Space size={6} wrap>
+                {shaNode}
+                {author && (
+                  <Space size={4}>
+                    <Avatar size={18} style={{ backgroundColor: avatarColor(author), fontSize: 10 }}>
+                      {author.slice(0, 1).toUpperCase()}
+                    </Avatar>
+                    <Text type="secondary" style={{ fontSize: 12 }}>{author}</Text>
+                  </Space>
+                )}
+              </Space>
+              {message && (
+                <div style={{ marginTop: 2 }}>
+                  <Text ellipsis={{ tooltip: message }} style={{ fontSize: 13 }}>{message}</Text>
+                </div>
+              )}
+            </div>
+          </div>
+        )
+      })}
+    </Space>
+  )
+}
+
+function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
+  const entries = Object.entries(evidence || {})
+  if (entries.length === 0) return <Text type="secondary">暂无证据</Text>
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+        gap: 10,
+      }}
+    >
+      {entries.map(([key, value]) => (
+        <div
+          key={key}
+          style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '8px 10px', background: '#fafafa' }}
+        >
+          <div style={{ marginBottom: 6 }}>
+            <Tag color="blue" bordered={false} style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>
+              {key}
+            </Tag>
+          </div>
+          {Array.isArray(value) ? (
+            <Space size={[4, 4]} wrap>
+              {value.length === 0 ? (
+                <Text type="secondary">—</Text>
+              ) : (
+                value.map((item, index) => (
+                  <Tag key={index} style={{ marginInlineEnd: 0 }}>
+                    {typeof item === 'object' ? JSON.stringify(item) : String(item)}
+                  </Tag>
+                ))
+              )}
+            </Space>
+          ) : value !== null && typeof value === 'object' ? (
+            <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12 }}>
+              {JSON.stringify(value, null, 2)}
+            </pre>
+          ) : (
+            <Text strong>{value == null || value === '' ? '—' : String(value)}</Text>
+          )}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 export default function CompatAttributionTab() {
@@ -54,12 +289,18 @@ export default function CompatAttributionTab() {
   const [runs, setRuns] = useState<ThirdPartyRunItem[]>([])
   const [runId, setRunId] = useState<number | undefined>()
   const [runPickerOpen, setRunPickerOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiAttr, setAiAttr] = useState<AttributionFinding | null>(null)
+  const [aiResult, setAiResult] = useState<LLMAnalysis | null>(null)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiGenerating, setAiGenerating] = useState(false)
   const [rows, setRows] = useState<AttributionFinding[]>([])
   const [loading, setLoading] = useState(false)
   const [runsLoading, setRunsLoading] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const [includeGithub, setIncludeGithub] = useState(true)
   const [logText, setLogText] = useState('')
+  const [detailRow, setDetailRow] = useState<AttributionFinding | null>(null)
 
   useEffect(() => {
     listWorkflows()
@@ -117,6 +358,33 @@ export default function CompatAttributionTab() {
     }
   }
 
+  const openAI = async (row: AttributionFinding) => {
+    setAiAttr(row)
+    setAiOpen(true)
+    setAiResult(null)
+    setAiLoading(true)
+    try {
+      setAiResult(await getAttributionExplanation(row.id))
+    } catch {
+      setAiResult(null)
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  const generateAI = async () => {
+    if (!aiAttr) return
+    setAiGenerating(true)
+    try {
+      setAiResult(await explainAttribution(aiAttr.id))
+      message.success('AI 解释已生成')
+    } catch {
+      message.error('生成失败，请检查 LLM Provider 配置或稍后重试')
+    } finally {
+      setAiGenerating(false)
+    }
+  }
+
   const columns: TableColumnsType<AttributionFinding> = [
     {
       title: '结论',
@@ -150,25 +418,32 @@ export default function CompatAttributionTab() {
       title: '作者',
       dataIndex: 'authors',
       key: 'authors',
-      width: 140,
-      render: (value: string[]) => joinNames(value),
+      width: 200,
+      render: (value: string[]) => <PersonList values={value} />,
     },
     {
       title: '评审人',
       dataIndex: 'reviewers',
       key: 'reviewers',
-      width: 140,
-      render: (value: string[]) => joinNames(value),
+      width: 200,
+      render: (value: string[]) => <PersonList values={value} />,
     },
     {
       title: '候选 PR',
       dataIndex: 'candidate_prs',
       key: 'candidate_prs',
-      width: 180,
-      render: (value: Array<Record<string, unknown>>) =>
-        value?.length
-          ? value.map((pr, index) => <Tag key={index} color="geekblue">#{String(pr.number)}</Tag>)
-          : '—',
+      width: 220,
+      render: (value: Array<Record<string, unknown>>) => <PrLinks value={value} />,
+    },
+    {
+      title: 'AI',
+      key: 'ai',
+      width: 90,
+      render: (_, row) => (
+        <Button size="small" type="link" icon={<RobotOutlined />} onClick={() => openAI(row)}>
+          解释
+        </Button>
+      ),
     },
     {
       title: '时间',
@@ -176,6 +451,17 @@ export default function CompatAttributionTab() {
       key: 'generated_at',
       width: 170,
       render: (value: string | null) => (value ? formatTimezone(value) : '—'),
+    },
+    {
+      title: '操作',
+      key: 'detail',
+      width: 100,
+      fixed: 'right',
+      render: (_, row) => (
+        <Button size="small" type="link" icon={<EyeOutlined />} onClick={() => setDetailRow(row)}>
+          详情
+        </Button>
+      ),
     },
   ]
 
@@ -262,37 +548,7 @@ export default function CompatAttributionTab() {
           columns={columns}
           dataSource={rows}
           pagination={false}
-          scroll={{ x: 1200 }}
-          expandable={{
-            expandedRowRender: (row) => (
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                <div>
-                  <Text strong>证据</Text>
-                  <Paragraph style={{ margin: 0 }}>
-                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                      {JSON.stringify(row.evidence || {}, null, 2)}
-                    </pre>
-                  </Paragraph>
-                </div>
-                <div>
-                  <Text strong>反证</Text>
-                  <Paragraph style={{ margin: 0 }}>
-                    {row.counter_evidence?.length ? row.counter_evidence.join('、') : '无'}
-                  </Paragraph>
-                </div>
-                <div>
-                  <Text strong>候选提交</Text>
-                  <Paragraph style={{ margin: 0 }}>
-                    {row.candidate_commits?.length
-                      ? row.candidate_commits
-                          .map((commit) => String(commit.sha || '').slice(0, 8))
-                          .join('、')
-                      : '无'}
-                  </Paragraph>
-                </div>
-              </Space>
-            ),
-          }}
+          scroll={{ x: 1420 }}
         />
       )}
 
@@ -321,6 +577,104 @@ export default function CompatAttributionTab() {
           </div>
         </Space>
       </Modal>
+      <Modal
+        title={`AI 解释${aiAttr?.component_name ? ` · ${aiAttr.component_name}` : ''}`}
+        open={aiOpen}
+        onCancel={() => setAiOpen(false)}
+        footer={null}
+        width={760}
+      >
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Space>
+            <Button
+              type="primary"
+              icon={<RobotOutlined />}
+              loading={aiGenerating}
+              onClick={generateAI}
+              disabled={aiLoading}
+            >
+              {aiResult ? '重新生成' : '生成解释'}
+            </Button>
+            {aiResult?.model && <Text type="secondary">模型：{aiResult.model}</Text>}
+          </Space>
+          {aiLoading ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="加载中" />
+          ) : !aiResult ? (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="暂无 AI 解释，点击“生成解释”"
+            />
+          ) : (
+            <>
+              <Alert
+                type={
+                  aiResult.content.evidence_sufficiency === 'insufficient'
+                    ? 'warning'
+                    : aiResult.content.evidence_sufficiency === 'sufficient'
+                      ? 'success'
+                      : 'info'
+                }
+                showIcon
+                message={
+                  <Space wrap>
+                    <Text strong>{aiResult.content.summary}</Text>
+                    <Tag color="blue">置信度 {aiResult.content.confidence.toFixed(2)}</Tag>
+                    <Tag>{aiResult.content.evidence_sufficiency}</Tag>
+                  </Space>
+                }
+                description={aiResult.content.root_cause}
+              />
+              {aiResult.content.recommendations?.length > 0 && (
+                <div>
+                  <Text strong>修复建议</Text>
+                  <ul style={{ margin: '4px 0 0 20px' }}>
+                    {aiResult.content.recommendations.map((item, index) => (
+                      <li key={index}>
+                        <Tag color="red">{item.priority}</Tag>
+                        {item.action}
+                        {item.rationale ? <Text type="secondary">（{item.rationale}）</Text> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiResult.content.supporting_evidence?.length > 0 && (
+                <div>
+                  <Text strong>支持证据</Text>
+                  <ul style={{ margin: '4px 0 0 20px' }}>
+                    {aiResult.content.supporting_evidence.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiResult.content.counter_evidence?.length > 0 && (
+                <div>
+                  <Text strong>反证</Text>
+                  <ul style={{ margin: '4px 0 0 20px' }}>
+                    {aiResult.content.counter_evidence.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiResult.content.missing_evidence?.length > 0 && (
+                <div>
+                  <Text strong>仍需补充证据</Text>
+                  <ul style={{ margin: '4px 0 0 20px' }}>
+                    {aiResult.content.missing_evidence.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <Divider style={{ margin: '4px 0' }} />
+              <Text type="secondary">{aiResult.content.disclaimer}</Text>
+            </>
+          )}
+        </Space>
+      </Modal>
+
       <RunPickerModal
         open={runPickerOpen}
         runs={runs}
@@ -339,6 +693,112 @@ export default function CompatAttributionTab() {
           }
         }}
       />
+
+      <Drawer
+        title="溯源详情"
+        open={!!detailRow}
+        onClose={() => setDetailRow(null)}
+        width={640}
+        destroyOnClose
+      >
+        {detailRow && (
+          <Space direction="vertical" size={14} style={{ width: '100%' }}>
+            <div
+              style={{
+                borderRadius: 12,
+                padding: 16,
+                background:
+                  detailRow.verdict === 'confirmed'
+                    ? 'linear-gradient(135deg, #fff1f0, #fff)'
+                    : detailRow.verdict === 'likely'
+                      ? 'linear-gradient(135deg, #fff7e6, #fff)'
+                      : 'linear-gradient(135deg, #f0f5ff, #fff)',
+                border: '1px solid #f0f0f0',
+              }}
+            >
+              <Space size={8} wrap align="center">
+                <VerdictTag value={detailRow.verdict} />
+                {detailRow.component_name && (
+                  <Tag color="geekblue" style={{ fontSize: 13 }}>{detailRow.component_name}</Tag>
+                )}
+                {detailRow.generated_at && (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {formatTimezone(detailRow.generated_at)}
+                  </Text>
+                )}
+              </Space>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 12 }}>
+                <Progress
+                  type="circle"
+                  size={64}
+                  percent={Math.round((detailRow.confidence ?? 0) * 100)}
+                  strokeColor={detailRow.verdict === 'confirmed' ? '#ff4d4f' : '#1677ff'}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>结论原因</Text>
+                  <Paragraph style={{ margin: '2px 0 0' }}>
+                    {detailRow.verdict_reason || '—'}
+                  </Paragraph>
+                </div>
+              </div>
+            </div>
+
+            <Section icon={<UserOutlined />} title="作者">
+              <PersonAvatars values={detailRow.authors} />
+            </Section>
+
+            <Section icon={<TeamOutlined />} title="评审人" accent="#722ed1">
+              <PersonAvatars values={detailRow.reviewers} />
+            </Section>
+
+            <Section
+              icon={<PullRequestOutlined />}
+              title="候选 PR"
+              accent="#722ed1"
+              extra={
+                <Tag bordered={false} color="purple">
+                  {detailRow.candidate_prs?.length ?? 0}
+                </Tag>
+              }
+            >
+              <PrLinks value={detailRow.candidate_prs} />
+            </Section>
+
+            <Section
+              icon={<BranchesOutlined />}
+              title="候选提交"
+              accent="#13c2c2"
+              extra={
+                <Tag bordered={false} color="cyan">
+                  {detailRow.candidate_commits?.length ?? 0}
+                </Tag>
+              }
+            >
+              <CommitLinks value={detailRow.candidate_commits} />
+            </Section>
+
+            <Section icon={<FileSearchOutlined />} title="证据" accent="#fa8c16">
+              <EvidenceView evidence={detailRow.evidence} />
+            </Section>
+
+            <Section
+              icon={<WarningOutlined />}
+              title="反证"
+              accent={detailRow.counter_evidence?.length ? '#faad14' : '#8c8c8c'}
+            >
+              {detailRow.counter_evidence?.length ? (
+                <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                  {detailRow.counter_evidence.map((item, index) => (
+                    <Alert key={index} type="warning" showIcon message={item} />
+                  ))}
+                </Space>
+              ) : (
+                <Text type="secondary">无</Text>
+              )}
+            </Section>
+          </Space>
+        )}
+      </Drawer>
 
     </Card>
   )

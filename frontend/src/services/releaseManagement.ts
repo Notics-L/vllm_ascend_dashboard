@@ -271,6 +271,8 @@ export interface ThirdPartySnapshotComponent {
   public_version?: string | null
   local_version?: string | null
   variant?: string | null
+  variants?: string[]
+  device_model?: string | null
   phase?: string
   phases?: string[]
   phase_details?: Record<string, ThirdPartyPhaseDetail>
@@ -314,6 +316,7 @@ export interface ThirdPartySnapshot {
 
 export interface ThirdPartyDiffItem {
   component_name: string
+  device_model?: string | null
   previous_version: string | null
   current_version: string | null
   raw_previous_version?: string | null
@@ -347,6 +350,8 @@ export interface ThirdPartyRunDiff {
 export interface CompatRule {
   id: number
   rule_name: string
+  repo_owner?: string | null
+  repo_name?: string | null
   left_component: string
   left_constraint: string | null
   right_component: string
@@ -391,6 +396,29 @@ export interface CompatRuleSummary {
   by_status: Record<string, number>
   by_source: Record<string, number>
   by_severity: Record<string, number>
+}
+
+export interface RuleCandidate {
+  id: number
+  rule_name: string
+  candidate_hash: string
+  left_component: string
+  right_component: string
+  relation: string
+  left_constraint?: string | null
+  right_constraint?: string | null
+  env_constraints?: Record<string, unknown> | null
+  severity: string
+  confidence?: number | null
+  support: number
+  left_count: number
+  consistency?: number | null
+  evidence: Record<string, unknown>
+  status: 'pending' | 'accepted' | 'rejected'
+  source: string
+  accepted_rule_id?: number | null
+  created_at?: string | null
+  updated_at?: string | null
 }
 
 export interface CompatRuleImportRow {
@@ -500,6 +528,8 @@ export interface PreflightRunRequest {
 
 export interface GateConfig {
   id: number
+  repo_owner?: string | null
+  repo_name?: string | null
   workflow_id: number | null
   branch_pattern: string
   mode: 'off' | 'warn' | 'block'
@@ -540,6 +570,27 @@ export interface GateDecision {
   created_at?: string | null
 }
 
+export interface RuntimeSignal {
+  id: number
+  run_id: number
+  snapshot_id?: number | null
+  preflight_id?: number | null
+  finding_id?: number | null
+  signal_type: string
+  component_name?: string | null
+  matched_line?: string | null
+  line_hash: string
+  predicted: boolean
+  created_at?: string | null
+}
+
+export interface RuntimeSignalSummary {
+  total: number
+  predicted: number
+  by_type: Record<string, number>
+  by_component: Record<string, number>
+}
+
 export interface AttributionFinding {
   id: number
   run_id: number
@@ -556,6 +607,33 @@ export interface AttributionFinding {
   counter_evidence: string[]
   verdict_reason?: string | null
   generated_at?: string | null
+  created_at?: string | null
+}
+
+export interface LLMAnalysisContent {
+  summary: string
+  root_cause: string
+  confidence: number
+  evidence_sufficiency: 'sufficient' | 'partial' | 'insufficient'
+  supporting_evidence: string[]
+  counter_evidence: string[]
+  recommendations: Array<{ action: string; priority: string; rationale?: string }>
+  missing_evidence: string[]
+  disclaimer: string
+}
+
+export interface LLMAnalysis {
+  id: number
+  attribution_id: number
+  run_id: number
+  kind: string
+  provider?: string | null
+  model?: string | null
+  content: LLMAnalysisContent
+  prompt_hash?: string | null
+  status: string
+  error?: string | null
+  created_by?: string | null
   created_at?: string | null
 }
 
@@ -871,9 +949,11 @@ export const getThirdPartyOverview = async (
   return response.data
 }
 
-export const getVersionHistory = async (componentName: string, limit = 50) => {
+export const getVersionHistory = async (componentName: string, limit = 50, branch?: string) => {
+  const params: Record<string, unknown> = { component_name: componentName, limit }
+  if (branch) params.branch = branch
   const response = await api.get<ThirdPartyVersionHistory[]>('/release-management/third-party/version-history', {
-    params: { component_name: componentName, limit },
+    params,
   })
   return response.data
 }
@@ -1116,6 +1196,41 @@ export const getCompatRuleSummary = async () => {
   return response.data
 }
 
+export const mineRuleCandidates = async (
+  data: { workflow_id?: number; days?: number; min_support?: number } = {},
+): Promise<RuleCandidate[]> => {
+  const response = await api.post<RuleCandidate[]>(
+    '/release-management/compat/rules/mine',
+    data,
+  )
+  return response.data
+}
+
+export const listRuleCandidates = async (
+  status?: string,
+  limit = 100,
+): Promise<RuleCandidate[]> => {
+  const response = await api.get<RuleCandidate[]>(
+    '/release-management/compat/rules/candidates',
+    { params: { ...(status ? { status } : {}), limit } },
+  )
+  return response.data
+}
+
+export const acceptRuleCandidate = async (
+  id: number,
+): Promise<{ candidate: RuleCandidate; rule: CompatRule; conflicts: unknown[] }> => {
+  const response = await api.post(`/release-management/compat/rules/candidates/${id}/accept`)
+  return response.data
+}
+
+export const rejectRuleCandidate = async (id: number): Promise<RuleCandidate> => {
+  const response = await api.post<RuleCandidate>(
+    `/release-management/compat/rules/candidates/${id}/reject`,
+  )
+  return response.data
+}
+
 export const createCompatRule = async (data: Partial<CompatRule>) => {
   const response = await api.post<CompatRuleMutationResult>('/release-management/compat/rules', data)
   return response.data
@@ -1198,10 +1313,16 @@ export const getSnapshotCompatFindings = async (snapshotId: number): Promise<Com
 
 // ==================== 配套门禁 ====================
 
-export const getGateConfigs = async (workflowId?: number): Promise<GateConfig[]> => {
-  const response = await api.get<GateConfig[]>('/release-management/gate/config', {
-    params: workflowId === undefined ? {} : { workflow_id: workflowId },
-  })
+export const getGateConfigs = async (
+  workflowId?: number,
+  repoOwner?: string,
+  repoName?: string,
+): Promise<GateConfig[]> => {
+  const params: Record<string, unknown> = {}
+  if (workflowId !== undefined) params.workflow_id = workflowId
+  if (repoOwner) params.repo_owner = repoOwner
+  if (repoName) params.repo_name = repoName
+  const response = await api.get<GateConfig[]>('/release-management/gate/config', { params })
   return response.data
 }
 
@@ -1262,6 +1383,42 @@ export const recomputeAttribution = async (
 
 export const getAttributionDetail = async (id: number): Promise<AttributionFinding> => {
   const response = await api.get<AttributionFinding>(`/release-management/attribution/${id}`)
+  return response.data
+}
+
+export const explainAttribution = async (
+  id: number,
+  data: { model?: string } = {},
+): Promise<LLMAnalysis> => {
+  const response = await api.post<LLMAnalysis>(
+    `/release-management/attribution/${id}/explain`,
+    data,
+  )
+  return response.data
+}
+
+export const getAttributionExplanation = async (id: number): Promise<LLMAnalysis> => {
+  const response = await api.get<LLMAnalysis>(`/release-management/attribution/${id}/explain`)
+  return response.data
+}
+
+// ==================== 运行期信号 ====================
+
+export const getRuntimeSignals = async (runId: number): Promise<RuntimeSignal[]> => {
+  const response = await api.get<RuntimeSignal[]>(
+    `/release-management/runs/${runId}/runtime-signals`,
+  )
+  return response.data
+}
+
+export const recomputeRuntimeSignals = async (
+  runId: number,
+  data: { log_text?: string; log_texts?: string[] },
+): Promise<RuntimeSignal[]> => {
+  const response = await api.post<RuntimeSignal[]>(
+    `/release-management/runs/${runId}/runtime-signals/recompute`,
+    data,
+  )
   return response.data
 }
 

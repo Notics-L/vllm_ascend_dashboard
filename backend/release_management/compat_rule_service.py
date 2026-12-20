@@ -23,6 +23,7 @@ SOURCES = (
     "package_metadata",
     "ci_known_good",
     "failure_mining",
+    "rule_mining",
 )
 VERSION_ENV_KEYS = ("python", "cann")
 LIST_ENV_KEYS = ("arch", "os", "device", "build_variant")
@@ -216,8 +217,15 @@ def normalize_rule_payload(data: dict[str, Any]) -> dict[str, Any]:
         errors.append("active_rule_must_be_valid")
         status = "draft"
 
+    repo_owner = str(data.get("repo_owner") or "").strip() or None
+    repo_name = str(data.get("repo_name") or "").strip() or None
+    if repo_name and not repo_owner:
+        errors.append("repo_name_requires_owner")
+
     return {
         "rule_name": rule_name,
+        "repo_owner": repo_owner,
+        "repo_name": repo_name,
         "left_component": left_component,
         "left_constraint": left_constraint["normalized"],
         "right_component": right_component,

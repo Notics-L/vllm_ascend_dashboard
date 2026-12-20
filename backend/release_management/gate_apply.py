@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from infrastructure.persistence.models import ReleaseWorkflow
 from release_management.gate_service import decide_gate
 from release_management.gate_store import GateStore
 from release_management.preflight_service import PreflightService
@@ -71,6 +72,18 @@ async def _resolve_labels(
     return [str(item.get("name")) for item in (pr.get("labels") or []) if item.get("name")]
 
 
+async def _workflow_repo(
+    db: AsyncSession,
+    workflow_id: int | None,
+) -> tuple[str | None, str | None]:
+    if workflow_id is None:
+        return None, None
+    workflow = await db.get(ReleaseWorkflow, workflow_id)
+    if not workflow:
+        return None, None
+    return workflow.repo_owner, workflow.repo_name
+
+
 async def evaluate_gate(
     db: AsyncSession,
     preflight_id: int,
@@ -81,8 +94,11 @@ async def evaluate_gate(
     preflight = await PreflightService(db).get_preflight(preflight_id)
     if not preflight:
         return None
+    owner, repo = await _workflow_repo(db, preflight.get("workflow_id"))
     store = GateStore(db)
-    config = await store.resolve_config(preflight["workflow_id"], preflight.get("branch"))
+    config = await store.resolve_config(
+        preflight["workflow_id"], preflight.get("branch"), owner, repo
+    )
     resolved_labels = await _resolve_labels(preflight.get("pr_number"), labels, github)
     decision = decide_gate(preflight, config, resolved_labels)
     return {

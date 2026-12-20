@@ -32,6 +32,7 @@ import CompatRulesTab from './CompatRulesTab'
 import CompatPreflightCard from './CompatPreflightCard'
 import CompatGateTab from './CompatGateTab'
 import CompatAttributionTab from './CompatAttributionTab'
+import RuntimeSignalsCard from './RuntimeSignalsCard'
 import RunPickerModal from './RunPickerModal'
 import RunStatusTag from './RunStatusTag'
 import {
@@ -121,11 +122,12 @@ function ChangeTypeTag({ type }: { type: ThirdPartyDiffItem['change_type'] }) {
 /* ===================== 版本历史 Drawer ===================== */
 
 function VersionHistoryDrawer({
-  open, onClose, componentName,
+  open, onClose, componentName, branch,
 }: {
   open: boolean
   onClose: () => void
   componentName: string | null
+  branch?: string | null
 }) {
   const [loading, setLoading] = useState(false)
   const [history, setHistory] = useState<ThirdPartyVersionHistory[]>([])
@@ -133,15 +135,21 @@ function VersionHistoryDrawer({
   useEffect(() => {
     if (!open || !componentName) return
     setLoading(true)
-    getVersionHistory(componentName, 50)
+    getVersionHistory(componentName, 50, branch || undefined)
       .then((data) => setHistory(data))
       .catch(() => message.error('加载版本历史失败'))
       .finally(() => setLoading(false))
-  }, [open, componentName])
+  }, [open, componentName, branch])
 
   return (
     <Modal
-      title={<span><SafetyOutlined style={{ marginRight: 6, color: '#1890ff' }} />版本历史 — {componentName}</span>}
+      title={
+        <span>
+          <SafetyOutlined style={{ marginRight: 6, color: '#1890ff' }} />
+          版本历史 — {componentName}
+          {branch && <Tag color="blue" style={{ marginLeft: 8 }}>仅 {branch}</Tag>}
+        </span>
+      }
       open={open}
       onCancel={onClose}
       footer={null}
@@ -1087,11 +1095,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       width: 180,
       ellipsis: true,
       render: (name: string, r: ThirdPartySnapshot['components'][0]) => (
-        <Space size={4}>
+        <Space size={4} wrap>
           <a onClick={() => { setHistoryComponent(name); setHistoryDrawerOpen(true); }}>
             <SafetyOutlined style={{ marginRight: 4, color: '#1890ff' }} />
             {name}
           </a>
+          {r.device_model && (
+            <Tag color="gold" style={subtleStyle}>{r.device_model}</Tag>
+          )}
           {r.repository_url && (
             <Tooltip title="打开仓库">
               <a
@@ -1260,7 +1271,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 差异对比列 ─── */
   const diffColumns = [
-    { title: '组件', dataIndex: 'component_name', width: 180, render: (v: string) => <strong>{v}</strong> },
+    {
+      title: '组件',
+      dataIndex: 'component_name',
+      width: 210,
+      render: (v: string, r: ThirdPartyDiffItem) => (
+        <Space size={4} wrap>
+          <strong>{v}</strong>
+          {r.device_model && <Tag color="gold" style={subtleStyle}>{r.device_model}</Tag>}
+        </Space>
+      ),
+    },
     {
       title: '上次版本',
       dataIndex: 'previous_version',
@@ -1282,8 +1303,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       title: '变化',
       dataIndex: 'change_type',
-      width: 100,
-      render: (type: string) => <ChangeTypeTag type={type as ThirdPartyDiffItem['change_type']} />,
+      width: 130,
+      render: (type: string, r: ThirdPartyDiffItem) => (
+        <Space direction="vertical" size={2}>
+          <ChangeTypeTag type={type as ThirdPartyDiffItem['change_type']} />
+          {r.change_type === 'variant_changed' && (
+            <Text type="secondary" style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}>
+              {r.previous_variant || '—'} → {r.current_variant || '—'}
+            </Text>
+          )}
+        </Space>
+      ),
     },
   ]
 
@@ -1589,6 +1619,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
       {/* 配套预检 */}
       <CompatPreflightCard runId={selectedRunId} commitSha={snapshot?.commit_sha} />
+
+      {/* 运行期信号 */}
+      <RuntimeSignalsCard runId={selectedRunId} />
 
       {/* 快照阶段摘要 */}
       {snapshot?.phases && snapshot.phases.length > 0 && (
@@ -2001,6 +2034,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         open={historyDrawerOpen}
         onClose={() => setHistoryDrawerOpen(false)}
         componentName={historyComponent}
+        branch={snapshot?.branch}
       />
 
       {/* 基线 Modal */}

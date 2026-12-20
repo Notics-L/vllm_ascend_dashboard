@@ -32,8 +32,14 @@ from release_management.dependency_tree_service import DependencyTreeService
 from release_management.gate_apply import apply_gate, evaluate_gate
 from release_management.gate_service import VALID_MODES
 from release_management.gate_store import GateStore
+from release_management.llm_analysis_service import (
+    LLMAnalysisService,
+    LLMOutputError,
+    LLMUnavailable,
+)
 from release_management.preflight_service import PreflightService
 from release_management.report_generator import ReportGenerator
+from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
 from release_management.service import ReleaseManagementService
 from release_management.third_party_service import ThirdPartyService
@@ -850,9 +856,10 @@ async def get_version_history(
     current_user: CurrentUser,
     component_name: str = Query(...),
     limit: int = Query(50, ge=1, le=200),
+    branch: str | None = Query(None),
 ):
     tp = ThirdPartyService(db)
-    return await tp.get_version_history(component_name, limit=limit)
+    return await tp.get_version_history(component_name, limit=limit, branch=branch)
 
 
 @router.get("/release-management/third-party/baselines")
@@ -1459,6 +1466,66 @@ async def commit_compat_rule_import(
     )
 
 
+@router.post("/release-management/compat/rules/mine")
+async def mine_compat_rules(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    workflow_id = body.get("workflow_id")
+    if workflow_id is not None:
+        try:
+            workflow_id = int(workflow_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "workflow_id 必须是整数")
+    try:
+        days = int(body.get("days", 90))
+        min_support = int(body.get("min_support", 5))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "days 和 min_support 必须是整数")
+    if days < 1 or min_support < 1:
+        raise HTTPException(400, "days 和 min_support 必须大于 0")
+    return await RuleMiningService(db).mine(
+        workflow_id=workflow_id,
+        days=days,
+        min_support=min_support,
+    )
+
+
+@router.get("/release-management/compat/rules/candidates")
+async def list_rule_candidates(
+    db: DbSession,
+    current_user: CurrentUser,
+    status: str | None = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+):
+    return await RuleMiningService(db).list_candidates(status=status, limit=limit)
+
+
+@router.post("/release-management/compat/rules/candidates/{candidate_id}/accept")
+async def accept_rule_candidate(
+    db: DbSession,
+    current_user: CurrentUser,
+    candidate_id: int,
+):
+    try:
+        return await RuleMiningService(db).accept(candidate_id, current_user.username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/release-management/compat/rules/candidates/{candidate_id}/reject")
+async def reject_rule_candidate(
+    db: DbSession,
+    current_user: CurrentUser,
+    candidate_id: int,
+):
+    try:
+        return await RuleMiningService(db).reject(candidate_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @router.get("/release-management/compat/rules/{rule_id}")
 async def get_compat_rule(
     db: DbSession,
@@ -1611,8 +1678,10 @@ async def list_gate_configs(
     db: DbSession,
     current_user: CurrentUser,
     workflow_id: int | None = Query(None),
+    repo_owner: str | None = Query(None),
+    repo_name: str | None = Query(None),
 ):
-    return await GateStore(db).list_configs(workflow_id)
+    return await GateStore(db).list_configs(workflow_id, repo_owner, repo_name)
 
 
 @router.put("/release-management/gate/config")
@@ -1639,7 +1708,13 @@ async def upsert_gate_config(
             workflow_id = int(workflow_id)
         except (TypeError, ValueError):
             raise HTTPException(400, "workflow_id 必须是整数")
+    repo_owner = str(body.get("repo_owner") or "").strip() or None
+    repo_name = str(body.get("repo_name") or "").strip() or None
+    if repo_name and not repo_owner:
+        raise HTTPException(400, "repo_name 需要同时提供 repo_owner")
     return await GateStore(db).upsert_config(
+        repo_owner=repo_owner,
+        repo_name=repo_name,
         workflow_id=workflow_id,
         branch_pattern=str(body.get("branch_pattern") or ""),
         mode=mode,
@@ -1752,6 +1827,40 @@ async def get_attribution_detail(
     result = await AttributionService(db).get(attribution_id)
     if not result:
         raise HTTPException(404, f"溯源结果 {attribution_id} 不存在")
+    return result
+
+
+@router.post("/release-management/attribution/{attribution_id}/explain")
+async def explain_attribution(
+    db: DbSession,
+    current_user: CurrentUser,
+    attribution_id: int,
+    body: dict = Body(default_factory=dict),
+):
+    try:
+        result = await LLMAnalysisService(db).analyze(
+            attribution_id,
+            user=current_user.username,
+            model=body.get("model"),
+        )
+    except LLMUnavailable as exc:
+        raise HTTPException(400, str(exc))
+    except LLMOutputError as exc:
+        raise HTTPException(502, str(exc))
+    if not result:
+        raise HTTPException(404, f"溯源结果 {attribution_id} 不存在")
+    return result
+
+
+@router.get("/release-management/attribution/{attribution_id}/explain")
+async def get_attribution_explanation(
+    db: DbSession,
+    current_user: CurrentUser,
+    attribution_id: int,
+):
+    result = await LLMAnalysisService(db).get_latest(attribution_id)
+    if not result:
+        raise HTTPException(404, "暂无 LLM 分析结果")
     return result
 
 

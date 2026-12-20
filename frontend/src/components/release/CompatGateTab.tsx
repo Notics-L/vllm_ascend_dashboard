@@ -137,6 +137,8 @@ export default function CompatGateTab() {
   const openCreate = () => {
     setEditing(null)
     form.setFieldsValue({
+      repo_owner: '',
+      repo_name: '',
       workflow_id: undefined,
       branch_pattern: '',
       mode: 'warn',
@@ -150,6 +152,8 @@ export default function CompatGateTab() {
   const openEdit = (config: GateConfig) => {
     setEditing(config)
     form.setFieldsValue({
+      repo_owner: config.repo_owner ?? '',
+      repo_name: config.repo_name ?? '',
       workflow_id: config.workflow_id ?? undefined,
       branch_pattern: config.branch_pattern,
       mode: config.mode,
@@ -164,6 +168,8 @@ export default function CompatGateTab() {
     const values = await form.validateFields()
     try {
       await upsertGateConfig({
+        repo_owner: (values.repo_owner || '').trim() || null,
+        repo_name: (values.repo_name || '').trim() || null,
         workflow_id: values.workflow_id ?? null,
         branch_pattern: values.branch_pattern || '',
         mode: values.mode,
@@ -206,11 +212,23 @@ export default function CompatGateTab() {
     {
       title: '作用范围',
       key: 'scope',
-      width: 180,
-      render: (_, row) =>
-        row.workflow_id
-          ? workflows.find((item) => item.value === row.workflow_id)?.label || `#${row.workflow_id}`
-          : <Tag color="blue">全局默认</Tag>,
+      width: 220,
+      render: (_, row) => (
+        <Space direction="vertical" size={2}>
+          {row.repo_owner ? (
+            <Tag color={row.repo_name ? 'purple' : 'geekblue'}>
+              {row.repo_name ? `${row.repo_owner}/${row.repo_name}` : `${row.repo_owner}/*`}
+            </Tag>
+          ) : (
+            <Tag color="blue">全局</Tag>
+          )}
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {row.workflow_id
+              ? workflows.find((item) => item.value === row.workflow_id)?.label || `#${row.workflow_id}`
+              : '全部工作流'}
+          </Text>
+        </Space>
+      ),
     },
     {
       title: '分支',
@@ -333,7 +351,9 @@ export default function CompatGateTab() {
           <Space>
             <Select
               allowClear
-              placeholder="全部工作流"
+              showSearch
+              optionFilterProp="label"
+              placeholder="搜索或选择工作流"
               style={{ width: 200 }}
               value={filterWorkflow}
               onChange={setFilterWorkflow}
@@ -511,9 +531,31 @@ export default function CompatGateTab() {
         destroyOnClose
       >
         <Form form={form} layout="vertical">
-          <Form.Item name="workflow_id" label="作用范围">
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item name="repo_owner" label="作用域·组织（留空=全局）">
+                <Input placeholder="如 vllm-project" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="repo_name" label="作用域·仓库（留空=组织/全局）" dependencies={['repo_owner']}
+                rules={[({ getFieldValue }) => ({
+                  validator(_, value) {
+                    if (value && !getFieldValue('repo_owner')) {
+                      return Promise.reject(new Error('填写仓库需同时填写组织'))
+                    }
+                    return Promise.resolve()
+                  },
+                })]}>
+                <Input placeholder="如 vllm-ascend" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="workflow_id" label="工作流范围">
             <Select
               allowClear
+              showSearch
+              optionFilterProp="label"
               placeholder="留空表示全局默认"
               options={workflows}
             />

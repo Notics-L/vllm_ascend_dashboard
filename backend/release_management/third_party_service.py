@@ -397,9 +397,9 @@ class ThirdPartyService:
         }
 
     async def get_version_history(
-        self, component_name: str, limit: int = 50
+        self, component_name: str, limit: int = 50, branch: str | None = None
     ) -> list[dict[str, Any]]:
-        """获取指定组件的版本变迁历史"""
+        """获取指定组件的版本变迁历史（可按分支过滤）"""
         stmt = (
             select(
                 ReleaseThirdPartyVersion.component_version,
@@ -416,6 +416,8 @@ class ThirdPartyService:
             .order_by(ReleaseBuildRun.created_at_remote.desc())
             .limit(limit)
         )
+        if branch:
+            stmt = stmt.where(ReleaseBuildRun.branch == branch)
         result = await self.db.execute(stmt)
         rows = result.all()
 
@@ -1074,7 +1076,7 @@ class ThirdPartyService:
             )).scalars().all()
         }
 
-        states: dict[str, dict[str, Any]] = {}
+        states: dict[tuple[str, str | None], dict[str, Any]] = {}
         phases: list[dict[str, Any]] = []
         phase_summary: dict[str, dict[str, Any]] = {}
         conflicts: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1104,20 +1106,28 @@ class ThirdPartyService:
                     1 if item.primary_item else 0,
                     float(item.confidence or 0),
                 )
-                state = states.get(item.component_name)
+                extra = item.extra if isinstance(item.extra, dict) else {}
+                device_model = extra.get("device_model") or None
+                state_key = (item.component_name, device_model)
+                state = states.get(state_key)
                 if state is None:
                     state = {
                         "score": score,
                         "item": item,
+                        "component_name": item.component_name,
+                        "device_model": device_model,
                         "phase": phase,
                         "phases": [],
                         "phase_details": {},
                         "sources": [],
                         "versions": set(),
+                        "variant_set": set(),
                     }
-                    states[item.component_name] = state
+                    states[state_key] = state
                 state["phases"].append(phase)
                 state["versions"].add(item.public_version or item.raw_version)
+                if item.variant and item.variant != "unknown":
+                    state["variant_set"].add(item.variant)
                 state["phase_details"][phase] = {
                     "raw_version": item.raw_version,
                     "public_version": item.public_version,
@@ -1146,7 +1156,8 @@ class ThirdPartyService:
                     entry["variants"].add(item.variant)
 
         components: list[dict[str, Any]] = []
-        for name, state in states.items():
+        for _state_key, state in states.items():
+            name = state.get("component_name") or _state_key[0]
             item: ReleaseSnapshotItem = state["item"]
             version = item.public_version or item.raw_version
             baseline_status, approved_versions = self._baseline_payload(
@@ -1162,6 +1173,8 @@ class ThirdPartyService:
                 "public_version": item.public_version,
                 "local_version": item.local_version,
                 "variant": item.variant,
+                "variants": sorted(state["variant_set"]),
+                "device_model": state.get("device_model"),
                 "phase": state["phase"],
                 "phases": sorted(set(state["phases"]), key=lambda p: PHASE_RANK.get(p, 0)),
                 "phase_details": state["phase_details"],
@@ -1435,34 +1448,44 @@ class ThirdPartyService:
         prev_run = prev_result.scalars().first()
         prev_snapshot = await self.get_run_snapshot(prev_run.id) if prev_run else None
 
-        # 构建对比：优先使用 raw_version，保留 +cpu/+npu 等变体差异
-        prev_versions: dict[str, str] = {}
-        prev_variants: dict[str, str | None] = {}
+        # 构建对比：优先使用 raw_version，保留 +cpu/+npu 等变体差异；
+        # CANN 按 device_model 拆分为独立行（如 A2/A3/A5/310P）
+        def _comp_key(c: dict[str, Any]) -> tuple[str, str | None]:
+            return (c["component_name"], c.get("device_model"))
+
+        prev_versions: dict[tuple[str, str | None], str] = {}
+        prev_variants: dict[tuple[str, str | None], set[str]] = {}
         if prev_snapshot:
             for c in prev_snapshot["components"]:
-                prev_versions[c["component_name"]] = (
-                    c.get("raw_version") or c["component_version"]
-                )
-                prev_variants[c["component_name"]] = c.get("variant")
+                k = _comp_key(c)
+                prev_versions[k] = c.get("raw_version") or c["component_version"]
+                prev_variants[k] = {
+                    v for v in (c.get("variants") or []) if v and v != "unknown"
+                }
 
-        cur_versions: dict[str, str] = {}
-        cur_variants: dict[str, str | None] = {}
+        cur_versions: dict[tuple[str, str | None], str] = {}
+        cur_variants: dict[tuple[str, str | None], set[str]] = {}
         for c in current["components"]:
-            cur_versions[c["component_name"]] = (
-                c.get("raw_version") or c["component_version"]
-            )
-            cur_variants[c["component_name"]] = c.get("variant")
+            k = _comp_key(c)
+            cur_versions[k] = c.get("raw_version") or c["component_version"]
+            cur_variants[k] = {
+                v for v in (c.get("variants") or []) if v and v != "unknown"
+            }
 
-        all_components = sorted(set(prev_versions) | set(cur_versions))
+        all_components = sorted(
+            set(prev_versions) | set(cur_versions),
+            key=lambda k: (k[0], k[1] or ""),
+        )
 
         diffs: list[dict[str, Any]] = []
-        for comp in all_components:
-            prev_raw = prev_versions.get(comp)
-            cur_raw = cur_versions.get(comp)
+        for comp, device_model in all_components:
+            k = (comp, device_model)
+            prev_raw = prev_versions.get(k)
+            cur_raw = cur_versions.get(k)
             prev_norm = normalize_version(prev_raw) if prev_raw else None
             cur_norm = normalize_version(cur_raw) if cur_raw else None
-            prev_variant = prev_variants.get(comp)
-            cur_variant = cur_variants.get(comp)
+            prev_variant = prev_variants.get(k) or set()
+            cur_variant = cur_variants.get(k) or set()
             if prev_norm is None and cur_norm is None:
                 change_type = "unchanged"
             elif prev_norm is None:
@@ -1477,12 +1500,13 @@ class ThirdPartyService:
                 change_type = "changed"
             diffs.append({
                 "component_name": comp,
+                "device_model": device_model,
                 "previous_version": prev_norm,
                 "current_version": cur_norm,
                 "raw_previous_version": prev_raw,
                 "raw_current_version": cur_raw,
-                "previous_variant": prev_variant,
-                "current_variant": cur_variant,
+                "previous_variant": ",".join(sorted(prev_variant)) or None,
+                "current_variant": ",".join(sorted(cur_variant)) or None,
                 "change_type": change_type,
             })
 

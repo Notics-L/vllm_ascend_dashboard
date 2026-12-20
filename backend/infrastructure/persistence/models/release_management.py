@@ -311,6 +311,8 @@ class ReleaseCompatRule(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     rule_name = Column(String(255), nullable=False, unique=True)
+    repo_owner = Column(String(100))
+    repo_name = Column(String(100))
     left_component = Column(String(255), nullable=False)
     left_constraint = Column(String(255))
     right_component = Column(String(255), nullable=False)
@@ -333,6 +335,7 @@ class ReleaseCompatRule(Base):
     __table_args__ = (
         Index("ix_release_compat_rule_left", "left_component", "status"),
         Index("ix_release_compat_rule_right", "right_component", "status"),
+        Index("ix_release_compat_rule_repo", "repo_owner", "repo_name"),
     )
 
 
@@ -380,6 +383,8 @@ class ReleaseGateConfig(Base):
     __tablename__ = "release_gate_configs"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
+    repo_owner = Column(String(100))
+    repo_name = Column(String(100))
     workflow_id = Column(BigInteger, ForeignKey("release_workflows.id"), nullable=True, index=True)
     branch_pattern = Column(String(255), nullable=False, default="")
     mode = Column(String(20), nullable=False, default="warn")
@@ -395,8 +400,13 @@ class ReleaseGateConfig(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "workflow_id", "branch_pattern", name="uq_release_gate_config_scope"
+            "repo_owner",
+            "repo_name",
+            "workflow_id",
+            "branch_pattern",
+            name="uq_release_gate_config_scope",
         ),
+        Index("ix_release_gate_config_repo", "repo_owner", "repo_name"),
     )
 
 
@@ -473,3 +483,58 @@ class ReleaseRuntimeSignal(Base):
     __table_args__ = (
         UniqueConstraint("run_id", "line_hash", name="uq_release_runtime_run_signal"),
     )
+
+
+class ReleaseRuleCandidate(Base):
+    """从历史快照挖掘的候选配套规则（P2-A）"""
+    __tablename__ = "release_rule_candidates"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    rule_name = Column(String(255), nullable=False)
+    candidate_hash = Column(String(32), nullable=False, unique=True)
+    left_component = Column(String(255), nullable=False)
+    right_component = Column(String(255), nullable=False)
+    relation = Column(String(30), nullable=False)
+    left_constraint = Column(String(255))
+    right_constraint = Column(String(255))
+    env_constraints = Column(JSON)
+    severity = Column(String(20), nullable=False, default="warn")
+    confidence = Column(Numeric(4, 3), nullable=False, default=0.5)
+    support = Column(Integer, nullable=False, default=0)
+    left_count = Column(Integer, nullable=False, default=0)
+    consistency = Column(Numeric(4, 3))
+    evidence = Column(JSON)
+    status = Column(String(20), nullable=False, default="pending")
+    source = Column(String(50), nullable=False, default="mining")
+    accepted_rule_id = Column(
+        BigInteger, ForeignKey("release_compat_rules.id"), nullable=True
+    )
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(
+        DateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        Index("ix_release_rule_candidate_status", "status"),
+    )
+
+
+class ReleaseLLMAnalysis(Base):
+    """LLM 辅助失败解释结果（P2-B）"""
+    __tablename__ = "release_llm_analyses"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    attribution_id = Column(
+        BigInteger, ForeignKey("release_attribution_findings.id"), nullable=True, index=True
+    )
+    run_id = Column(BigInteger, ForeignKey("release_build_runs.id"), nullable=False, index=True)
+    kind = Column(String(50), nullable=False, default="attribution_explain")
+    provider = Column(String(50))
+    model = Column(String(100))
+    content = Column(JSON)
+    raw_content = Column(Text)
+    prompt_hash = Column(String(32))
+    status = Column(String(20), nullable=False)
+    error = Column(String(500))
+    created_by = Column(String(255))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), index=True)

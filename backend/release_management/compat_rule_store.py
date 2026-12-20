@@ -15,6 +15,8 @@ from release_management.compat_rule_service import (
 
 EDITABLE_FIELDS = (
     "rule_name",
+    "repo_owner",
+    "repo_name",
     "left_component",
     "left_constraint",
     "right_component",
@@ -41,6 +43,8 @@ class CompatRuleStore:
         return {
             "id": rule.id,
             "rule_name": rule.rule_name,
+            "repo_owner": rule.repo_owner,
+            "repo_name": rule.repo_name,
             "left_component": rule.left_component,
             "left_constraint": rule.left_constraint,
             "right_component": rule.right_component,
@@ -179,6 +183,8 @@ class CompatRuleStore:
 
         rule = ReleaseCompatRule(
             rule_name=payload["rule_name"],
+            repo_owner=payload.get("repo_owner"),
+            repo_name=payload.get("repo_name"),
             left_component=payload["left_component"],
             left_constraint=payload["left_constraint"],
             right_component=payload["right_component"],

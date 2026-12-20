@@ -189,3 +189,28 @@ class TestHelpers:
     def test_rule_name_validation(self):
         assert is_valid_rule_name("torch-triton-tested-with") is True
         assert is_valid_rule_name("bad name") is False
+
+
+def test_normalize_rule_payload_repo_scope():
+    payload = normalize_rule_payload({
+        "rule_name": "scoped-rule",
+        "left_component": "torch",
+        "right_component": "triton",
+        "relation": "tested_with",
+        "repo_owner": "vllm-project",
+        "repo_name": "vllm-ascend",
+    })
+    assert payload["repo_owner"] == "vllm-project"
+    assert payload["repo_name"] == "vllm-ascend"
+    assert payload["validation_errors"] == []
+
+
+def test_normalize_rule_payload_repo_name_requires_owner():
+    payload = normalize_rule_payload({
+        "rule_name": "scoped-rule",
+        "left_component": "torch",
+        "right_component": "triton",
+        "relation": "tested_with",
+        "repo_name": "vllm-ascend",
+    })
+    assert "repo_name_requires_owner" in payload["validation_errors"]
