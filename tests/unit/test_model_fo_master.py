@@ -13,7 +13,6 @@ DB 相关用例需要可用 MySQL（tests/mysql_test_db.py 的 TEST_DATABASE_URL
 from __future__ import annotations
 
 import io
-from datetime import date
 
 import pytest
 from openpyxl import Workbook
@@ -75,14 +74,15 @@ def _nightly_case(
     test_model: str | None = None,
     model_fo: str | None = None,
 ) -> NightlyTestCase:
+    hardware = workflow_name.removeprefix("Nightly-") if workflow_name.startswith("Nightly-") else workflow_name
     return NightlyTestCase(
-        report_date=date(2026, 11, 1),
         source_branch="main",
-        workflow_name=workflow_name,
+        hardware=hardware,
+        section="single_node",
+        node_size=1,
         job_name=job_name,
         test_model=test_model,
         model_fo=model_fo,
-        enabled=True,
     )
 
 

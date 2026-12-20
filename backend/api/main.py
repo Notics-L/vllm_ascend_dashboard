@@ -214,34 +214,13 @@ async def _cleanup_stale_analyses():
 
 
 async def _migrate_nightly_test_cases_columns():
-    """Add report_date + source_branch to nightly_test_cases, update unique constraint"""
+    """Ensure nightly_test_cases uses the latest-only simplified schema."""
     try:
-        from sqlalchemy import inspect, text
-        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+        from database.migrations.simplify_nightly_test_cases import (
+            run as migrate_simplify_nightly_test_cases,
+        )
 
-        async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-        async with async_session() as db:
-            def _get_columns(sync_session):
-                return {c["name"] for c in inspect(sync_session.connection()).get_columns("nightly_test_cases")}
-            existing = await db.run_sync(_get_columns)
-            for name, sql_type in [("report_date", "DATE"), ("source_branch", "VARCHAR(100) DEFAULT 'main'")]:
-                if name not in existing:
-                    await db.execute(text(f"ALTER" f" TABLE nightly_test_cases ADD COLUMN {name} {sql_type}"))
-                    await db.commit()
-            # Drop old unique constraint, add new one
-            try:
-                await db.execute(text("ALTER" " TABLE nightly_test_cases DROP INDEX uq_nightly_test_case_workflow_job"))
-                await db.commit()
-            except Exception:
-                pass
-            try:
-                await db.execute(text(
-                    "ALTER" " TABLE nightly_test_cases ADD UNIQUE INDEX uq_nightly_test_case_date_branch_wf_job"
-                    " (report_date, source_branch, workflow_name, job_name)"
-                ))
-                await db.commit()
-            except Exception:
-                pass
+        await migrate_simplify_nightly_test_cases()
     except Exception as e:
         logger.warning("Nightly test case columns migration skipped (non-fatal): %s", e)
 

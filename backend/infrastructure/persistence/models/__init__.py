@@ -524,28 +524,60 @@ class DailyPipelineTestCase(Base):
 
 
 class NightlyTestCase(Base):
-    """Nightly 时序快照表 — 每天从各分支的 nightly_config.yaml 快照一份"""
+    """Nightly 用例最新配置表 — 按分支保留最新一份 nightly_config.yaml 解析结果"""
     __tablename__ = "nightly_test_cases"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    report_date = Column(Date, nullable=False, index=True)  # 快照日期（北京时间）
     source_branch = Column(String(100), nullable=False, default="main", index=True)  # 来源分支
-    workflow_name = Column(String(100), nullable=False, index=True)  # Nightly-A2 / Nightly-A3
-    job_name = Column(String(500), nullable=False, index=True)  # job 名称
-    display_name = Column(String(200))  # 显示名
-    test_model = Column(String(200))  # 测试的模型名称
-    model_fo = Column(String(100))  # 模型 FO
-    owner = Column(String(100))  # 测试负责人
-    deployment_type = Column(String(100))  # 部署方式
-    notes = Column(Text)  # 备注
-    enabled = Column(Boolean, default=True, index=True)  # 是否启用
+    job_name = Column(String(500), nullable=False, index=True)  # 用例名称
+    hardware = Column(String(50), nullable=False, default="", index=True)  # 硬件：A2 / A3 / A3-560T / A5 / 310P
+    section = Column(String(50), nullable=False, default="single_node")  # single_node / double_node / multi_node / multi_card / accuracy
+    node_size = Column(Integer, nullable=False, default=1)  # 节点数
+    test_model = Column(Text)  # 测试配置（yaml/py 路径，精度组存逗号分隔的模型列表）
+    runner_os = Column(String(150))  # Runner 标签
+    model_fo = Column(String(100))  # 模型 FO（与 model_fo_mappings 按用例名双向联动）
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 
     __table_args__ = (
-        UniqueConstraint('report_date', 'source_branch', 'workflow_name', 'job_name',
-                         name='uq_nightly_test_case_date_branch_wf_job'),
+        UniqueConstraint(
+            "source_branch",
+            "hardware",
+            "job_name",
+            name="uq_nightly_test_case_branch_hw_job",
+        ),
     )
+
+    @property
+    def workflow_name(self) -> str:
+        """按硬件推导归属 workflow 名（兼容下游失败追踪与导出匹配）。"""
+        return f"Nightly-{self.hardware}" if self.hardware else ""
+
+    @property
+    def display_name(self) -> str:
+        return self.job_name
+
+    @property
+    def deployment_type(self) -> str:
+        if self.section in ("double_node", "multi_node") and (self.node_size or 1) > 1:
+            return f"multi-node-{self.node_size}"
+        return "single-node"
+
+    @property
+    def enabled(self) -> bool:
+        return True
+
+    @property
+    def report_date(self) -> None:
+        return None
+
+    @property
+    def owner(self) -> None:
+        return None
+
+    @property
+    def notes(self) -> None:
+        return None
 
 
 class ModelFoMapping(Base):

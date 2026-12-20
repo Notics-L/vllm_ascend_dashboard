@@ -560,6 +560,37 @@ class DailyFailurePageResponse(BaseModel):
     filter_options: DailyFailureFilterOptions = Field(default_factory=DailyFailureFilterOptions)
 
 
+# ============ Nightly Test Case Schemas ============
+
+class NightlyTestCaseBase(BaseModel):
+    """Nightly 用例基础字段"""
+    source_branch: str = "main"
+    job_name: str = Field(..., max_length=500)
+    hardware: str = Field("", max_length=50)
+    section: str = Field("single_node", max_length=50)
+    node_size: int = 1
+    test_model: str | None = None
+    runner_os: str | None = Field(None, max_length=150)
+    model_fo: str | None = Field(None, max_length=100)
+
+
+class NightlyTestCaseCreate(NightlyTestCaseBase):
+    """创建用例"""
+    workflow_name: str | None = Field(None, max_length=100)
+
+
+class NightlyTestCaseUpdate(BaseModel):
+    """更新用例（所有字段可选）"""
+    source_branch: str | None = None
+    job_name: str | None = Field(None, max_length=500)
+    hardware: str | None = Field(None, max_length=50)
+    section: str | None = Field(None, max_length=50)
+    node_size: int | None = None
+    test_model: str | None = None
+    runner_os: str | None = Field(None, max_length=150)
+    model_fo: str | None = Field(None, max_length=100)
+
+
 class NightlyConfigModelFoUpdateRequest(BaseModel):
     """更新 Nightly 用例表中的模型 FO（仅按用例名称绑定）"""
     name: str = Field(..., min_length=1, max_length=500)
@@ -569,57 +600,14 @@ class NightlyConfigModelFoUpdateRequest(BaseModel):
     model_fo: str | None = Field(None, max_length=100)
 
 
-# ============ Nightly Test Case Schemas ============
-
-class NightlyTestCaseBase(BaseModel):
-    """Nightly 用例基础字段"""
-    report_date: date | str | None = None
-    source_branch: str = "main"
-    workflow_name: str = Field(..., max_length=100)
-    job_name: str = Field(..., max_length=500)
-    display_name: str | None = Field(None, max_length=200)
-    test_model: str | None = Field(None, max_length=200)
-    model_fo: str | None = Field(None, max_length=100)
-    owner: str | None = Field(None, max_length=100)
-    deployment_type: str | None = Field(None, max_length=100)
-    notes: str | None = None
-    enabled: bool = True
-
-
-class NightlyTestCaseCreate(NightlyTestCaseBase):
-    """创建用例"""
-    pass
-
-
-class NightlyTestCaseUpdate(BaseModel):
-    """更新用例（所有字段可选）"""
-    report_date: str | None = None
-    source_branch: str | None = None
-    workflow_name: str | None = Field(None, max_length=100)
-    job_name: str | None = Field(None, max_length=500)
-    display_name: str | None = Field(None, max_length=200)
-    test_model: str | None = Field(None, max_length=200)
-    model_fo: str | None = Field(None, max_length=100)
-    owner: str | None = Field(None, max_length=100)
-    deployment_type: str | None = Field(None, max_length=100)
-    notes: str | None = None
-    enabled: bool | None = None
-
-
 class NightlyTestCaseResponse(NightlyTestCaseBase):
     """用例响应"""
     model_config = ConfigDict(from_attributes=True)
     id: int
+    workflow_name: str = ""
+    deployment_type: str = "single-node"
     created_at: datetime
     updated_at: datetime | None = None
-
-    @field_serializer('report_date')
-    def serialize_report_date(self, value: date | str | None) -> str | None:
-        if value is None:
-            return None
-        if isinstance(value, date):
-            return value.isoformat()
-        return value
 
 
 # ============ ModelFoMaster Schemas（模型-FO 映射主库）============

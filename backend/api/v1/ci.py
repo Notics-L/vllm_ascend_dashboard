@@ -73,6 +73,11 @@ from infrastructure.persistence.run_attempts import (
     is_current_run_attempt,
 )
 from reporting.ci_daily_report_builder import _parse_model_and_yaml
+from services.ci_nightly_config import (
+    hardware_from_workflow_name,
+    sync_nightly_cases_from_yaml_content,
+)
+from services.ci_workflow_watch import get_watch_config
 from tooling.ci_version_snapshot import (
     get_version_snapshot,
     parse_ci_version_snapshot,
@@ -80,9 +85,8 @@ from tooling.ci_version_snapshot import (
 )
 from tooling.model_fo_mapping import (
     load_model_fo_mappings,
-    lookup_model_fo,
-    seed_missing_model_fo_mappings,
-    set_model_fo_mapping,
+    lookup_case_model_fo,
+    set_case_model_fo_mapping,
 )
 from tooling.official_ci_scope import build_official_ci_filter
 
@@ -631,17 +635,14 @@ def _serialize_job_log_summary(record: JobLogSummary) -> dict[str, Any]:
 
 
 _NIGHTLY_TEST_CASE_EXPORT_FIELDS = (
-    "report_date",
     "source_branch",
-    "workflow_name",
+    "hardware",
+    "section",
+    "node_size",
     "job_name",
-    "display_name",
     "test_model",
+    "runner_os",
     "model_fo",
-    "owner",
-    "deployment_type",
-    "notes",
-    "enabled",
 )
 
 
@@ -691,19 +692,17 @@ async def _build_job_model_fo_map(db: DbSession, jobs: list[CIJob]) -> dict[int,
     if not jobs:
         return {}
 
-    # 1) 批量查 NightlyTestCase 快照：按出现过的 (workflow_name, job_name) 去重查询
-    wf_names = {job.workflow_name for job in jobs if job.workflow_name}
+    # 1) 批量查 NightlyTestCase：按出现过的 (hardware, job_name) 去重查询
+    hw_names = {hardware_from_workflow_name(job.workflow_name) for job in jobs if job.workflow_name}
     jn_names = {job.job_name for job in jobs if job.job_name}
     snapshot_by_wf_job: dict[tuple[str, str], NightlyTestCase] = {}
-    if wf_names and jn_names:
+    if hw_names and jn_names:
         snaps = list((await db.execute(
             select(NightlyTestCase).where(
-                NightlyTestCase.workflow_name.in_(list(wf_names)),
+                NightlyTestCase.hardware.in_(list(hw_names)),
                 NightlyTestCase.job_name.in_(list(jn_names)),
-                NightlyTestCase.enabled.is_(True),
             )
         )).scalars().all())
-        # 每个 (wf, job) 取最新一条
         for snap in snaps:
             snapshot_by_wf_job[(snap.workflow_name, snap.job_name)] = snap
 
@@ -816,9 +815,15 @@ def _nightly_export_run_time_bounds(
 
 
 def _nightly_export_model_fo(snapshot: NightlyTestCase, fo_map: dict[str, str]) -> str:
-    """Keep old snapshot exports complete without overriding stored values."""
+    """Resolve exported Model FO by case name with fallback to normalized model path."""
+    from tooling.model_fo_mapping import lookup_model_fo
 
-    return snapshot.model_fo or lookup_model_fo(fo_map, snapshot.test_model) or ""
+    return (
+        getattr(snapshot, "model_fo", None)
+        or lookup_case_model_fo(fo_map, getattr(snapshot, "job_name", None))
+        or lookup_model_fo(fo_map, getattr(snapshot, "test_model", None))
+        or ""
+    )
 
 
 def _xlsx_column_name(index: int) -> str:
@@ -4328,59 +4333,24 @@ async def list_nightly_test_cases(
 async def export_nightly_test_cases(
     current_user: CurrentAdminUser,
     db: DbSession,
-    report_date: str | None = Query(None, description="快照日期 YYYY-MM-DD"),
-    start_date: str | None = Query(None, description="开始日期 YYYY-MM-DD（含）"),
-    end_date: str | None = Query(None, description="结束日期 YYYY-MM-DD（含）"),
     source_branch: str | None = Query(None, description="来源分支"),
-    workflow_name: str | None = Query(None, description="按 workflow 筛选"),
-    enabled: bool | None = Query(None, description="按启用状态筛选"),
+    hardware: str | None = Query(None, description="按硬件筛选"),
+    workflow_name: str | None = Query(None, description="按 workflow 筛选（兼容参数）"),
 ):
     """Download filtered Nightly cases as an import-compatible JSON file."""
     del current_user  # authorization is enforced by CurrentAdminUser
 
     stmt = select(NightlyTestCase).order_by(
-        NightlyTestCase.report_date.desc(),
-        NightlyTestCase.workflow_name,
+        NightlyTestCase.source_branch,
+        NightlyTestCase.hardware,
         NightlyTestCase.job_name,
     )
-    if report_date and (start_date or end_date):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="report_date 不能与 start_date/end_date 同时使用",
-        )
-    if report_date:
-        try:
-            datetime.strptime(report_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="report_date 格式须为 YYYY-MM-DD",
-            ) from None
-        stmt = stmt.where(NightlyTestCase.report_date == report_date)
-    if start_date:
-        try:
-            datetime.strptime(start_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="start_date 格式须为 YYYY-MM-DD",
-            ) from None
-        stmt = stmt.where(NightlyTestCase.report_date >= start_date)
-    if end_date:
-        try:
-            datetime.strptime(end_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="end_date 格式须为 YYYY-MM-DD",
-            ) from None
-        stmt = stmt.where(NightlyTestCase.report_date <= end_date)
     if source_branch:
         stmt = stmt.where(NightlyTestCase.source_branch == source_branch)
-    if workflow_name:
-        stmt = stmt.where(NightlyTestCase.workflow_name == workflow_name)
-    if enabled is not None:
-        stmt = stmt.where(NightlyTestCase.enabled == enabled)
+    if hardware:
+        stmt = stmt.where(NightlyTestCase.hardware == hardware)
+    elif workflow_name:
+        stmt = stmt.where(NightlyTestCase.hardware == hardware_from_workflow_name(workflow_name))
 
     result = await db.execute(stmt)
     records = result.scalars().all()
@@ -4406,13 +4376,7 @@ async def export_nightly_test_case_runs(
     source_branch: str | None = Query(None, description="来源分支"),
     workflow_names: list[str] | None = Query(None, description="可重复传入的 Workflow 名称"),
 ):
-    """Export executed Nightly cases, enriched from snapshots and failure analysis.
-
-    The legacy endpoint above deliberately remains an import-compatible
-    configuration snapshot export.  This endpoint is for the user-facing
-    run-history report, so it can include GitHub links and an AI report link
-    without embedding the full report in the exported file.
-    """
+    """Export executed Nightly cases, enriched from latest Nightly definitions and failure analysis."""
     del current_user
     if start_date:
         try:
@@ -4425,24 +4389,17 @@ async def export_nightly_test_case_runs(
         except ValueError:
             raise HTTPException(status_code=400, detail="end_date 格式须为 YYYY-MM-DD") from None
 
-    # Exports must not depend on a later collector pass to materialize FO on
-    # old snapshots.  The persisted mapping is authoritative; the packaged
-    # JSON keeps exports complete while an older database has not yet been
-    # backfilled.
-    from tooling.parsers.nightly_config_parser import load_model_fo_map
-
-    fo_map = load_model_fo_map()
-    fo_map.update(await load_model_fo_mappings(db))
-    snapshots_stmt = select(NightlyTestCase).order_by(NightlyTestCase.report_date.desc())
+    fo_map = await load_model_fo_mappings(db)
+    snapshots_stmt = select(NightlyTestCase).order_by(
+        NightlyTestCase.hardware, NightlyTestCase.job_name
+    )
     if scope == "filtered":
-        if start_date:
-            snapshots_stmt = snapshots_stmt.where(NightlyTestCase.report_date >= start_date)
-        if end_date:
-            snapshots_stmt = snapshots_stmt.where(NightlyTestCase.report_date <= end_date)
         if source_branch:
             snapshots_stmt = snapshots_stmt.where(NightlyTestCase.source_branch == source_branch)
         if workflow_names:
-            snapshots_stmt = snapshots_stmt.where(NightlyTestCase.workflow_name.in_(workflow_names))
+            hw_list = [hardware_from_workflow_name(w) for w in workflow_names if w]
+            if hw_list:
+                snapshots_stmt = snapshots_stmt.where(NightlyTestCase.hardware.in_(hw_list))
     snapshots = list((await db.execute(snapshots_stmt)).scalars().all())
     if not snapshots:
         rows: list[dict[str, str]] = []
@@ -4548,18 +4505,23 @@ async def create_nightly_test_case(
     db: DbSession,
 ):
     """创建 Nightly 用例（需 admin）"""
+    del current_user
+    hardware = (data.hardware or "").strip() or hardware_from_workflow_name(data.workflow_name)
     existing = await db.execute(
         select(NightlyTestCase).where(
-            NightlyTestCase.workflow_name == data.workflow_name,
+            NightlyTestCase.source_branch == data.source_branch,
+            NightlyTestCase.hardware == hardware,
             NightlyTestCase.job_name == data.job_name,
         )
     )
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="该用例已存在")
-    tc = NightlyTestCase(**data.model_dump())
+    payload = data.model_dump(exclude={"workflow_name"})
+    payload["hardware"] = hardware
+    tc = NightlyTestCase(**payload)
     db.add(tc)
     if data.model_fo:
-        await set_model_fo_mapping(db, data.test_model, data.model_fo)
+        await set_case_model_fo_mapping(db, data.job_name, data.model_fo)
     await db.commit()
     await db.refresh(tc)
     return tc
@@ -4572,7 +4534,8 @@ async def update_nightly_test_case(
     current_user: CurrentAdminUser,
     db: DbSession,
 ):
-    """更新 Nightly 用例（需 admin）"""
+    """更新 Nightly 用例（需 admin），修改 model_fo 时按用例名同步反馈到 model_fo_mappings"""
+    del current_user
     stmt = select(NightlyTestCase).where(NightlyTestCase.id == tc_id)
     result = await db.execute(stmt)
     tc = result.scalar_one_or_none()
@@ -4581,12 +4544,8 @@ async def update_nightly_test_case(
     changes = data.model_dump(exclude_unset=True)
     for field, value in changes.items():
         setattr(tc, field, value)
-    if "model_fo" in changes or "test_model" in changes:
-        await set_model_fo_mapping(
-            db,
-            changes.get("test_model", tc.test_model),
-            changes.get("model_fo", tc.model_fo),
-        )
+    if "model_fo" in changes:
+        await set_case_model_fo_mapping(db, tc.job_name, tc.model_fo)
     await db.commit()
     await db.refresh(tc)
     return tc
@@ -4599,6 +4558,7 @@ async def delete_nightly_test_case(
     db: DbSession,
 ):
     """删除 Nightly 用例（需 admin）"""
+    del current_user
     stmt = select(NightlyTestCase).where(NightlyTestCase.id == tc_id)
     result = await db.execute(stmt)
     tc = result.scalar_one_or_none()
@@ -4614,22 +4574,15 @@ async def sync_test_cases_from_yaml(
     current_user: CurrentAdminUser,
     db: DbSession,
 ):
-    """从本地 vllm-ascend 仓库的 nightly YAML 配置同步用例到静态表"""
+    """从本地 vllm-ascend 仓库的 nightly YAML 配置同步最新用例到 nightly_test_cases"""
+    del current_user
     from infrastructure.clients.github_cache import get_github_cache_for_repo
     from infrastructure.core.config import settings
     from tooling.parsers.nightly_config_parser import (
         CONFIG_PATH,
         NightlyConfigParser,
-        load_model_fo_map,
     )
 
-    seed_count = await seed_missing_model_fo_mappings(db, load_model_fo_map())
-    # This session has autoflush disabled.  Without an explicit flush, a
-    # first JSON import is not visible to the lookup below, leaving today's
-    # existing Nightly rows blank until a later synchronization.
-    if seed_count:
-        await db.flush()
-    fo_map = await load_model_fo_mappings(db)
     cache = get_github_cache_for_repo(settings.GITHUB_OWNER, settings.GITHUB_REPO)
     if not cache._is_repo_cloned():
         raise HTTPException(
@@ -4649,68 +4602,47 @@ async def sync_test_cases_from_yaml(
             detail=f"vllm-ascend 仓库未找到，nightly_dir={info['nightly_dir']}。请设置 VLLM_ASCEND_REPO_PATH 环境变量"
         )
 
-    from datetime import date as date_type
+    from services.ci_nightly_config import (
+        prune_unmatched_nightly_branches,
+        resolve_nightly_sync_branches,
+    )
 
-    today = str(date_type.today())
-
-    # 先做快照：从各活跃分支拉取 YAML
-    branches = cache.get_remote_branches("releases/")
-    target_branches = ["main"] + [b for b in branches if b.startswith("releases/")]
+    watch_cfg = await get_watch_config(db)
+    target_branches = await resolve_nightly_sync_branches(
+        db,
+        watch_cfg.defaultRepository,
+        watch_cfg.nightlySyncBranchPatterns,
+        fetch_github=False,
+    )
     total_created = 0
     total_updated = 0
+    total_deleted = 0
 
     for branch in target_branches:
         content = cache.get_file_content(CONFIG_PATH, branch)
         if content is None:
             continue
-        cases = NightlyConfigParser.parse_content(
-            content, report_date=today, source_branch=branch
+        stats = await sync_nightly_cases_from_yaml_content(
+            db,
+            branch=branch,
+            raw_yaml=content,
         )
-        if not cases:
-            continue
+        total_created += stats["created"]
+        total_updated += stats["updated"]
+        total_deleted += stats["deleted"]
 
-        for c in cases:
-            # 检查当天该分支是否已有
-            existing = await db.execute(
-                select(NightlyTestCase).where(
-                    NightlyTestCase.report_date == today,
-                    NightlyTestCase.source_branch == branch,
-                    NightlyTestCase.workflow_name == c.workflow,
-                    NightlyTestCase.job_name == c.name,
-                )
-            )
-            existing = existing.scalar_one_or_none()
+    total_deleted += await prune_unmatched_nightly_branches(db, watch_cfg.nightlySyncBranchPatterns)
 
-            if existing:
-                existing.test_model = c.model_path
-                existing.deployment_type = c.deployment
-                # Keep an explicit, manually maintained FO.  Otherwise a
-                # re-sync must repair older blank snapshots immediately.
-                if not (existing.model_fo or "").strip():
-                    existing.model_fo = lookup_model_fo(fo_map, c.model_path)
-                total_updated += 1
-            else:
-                db.add(NightlyTestCase(
-                    report_date=today,
-                    source_branch=branch,
-                    workflow_name=c.workflow,
-                    job_name=c.name,
-                    display_name=c.name,
-                    test_model=c.model_path,
-                    model_fo=lookup_model_fo(fo_map, c.model_path),
-                    deployment_type=c.deployment,
-                ))
-                total_created += 1
-
-    if total_created > 0 or total_updated > 0 or seed_count:
+    if total_created > 0 or total_updated > 0 or total_deleted > 0:
         await db.commit()
 
     return {
-        "message": f"YAML 同步完成（{today}，{len(target_branches)} 个分支）",
+        "message": f"YAML 同步完成（{len(target_branches)} 个分支）",
         "repo_info": info,
         "branches": target_branches,
         "created": total_created,
         "updated": total_updated,
+        "deleted": total_deleted,
     }
 
 

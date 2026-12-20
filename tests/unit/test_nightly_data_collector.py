@@ -9,11 +9,12 @@ from infrastructure.persistence.models import DailyFailureRecord
 from tooling.parsers.nightly_config_parser import NightlyConfigParser
 
 
-def _snapshot(*, report_date: str, branch: str = "main", workflow: str = "Nightly-A3", job_name: str, test_model: str):
+def _snapshot(*, branch: str = "main", hardware: str = "A3", section: str = "single_node", job_name: str, test_model: str):
     return SimpleNamespace(
-        report_date=report_date,
         source_branch=branch,
-        workflow_name=workflow,
+        hardware=hardware,
+        section=section,
+        workflow_name=f"Nightly-{hardware}",
         job_name=job_name,
         test_model=test_model,
     )
@@ -185,24 +186,16 @@ def test_sync_retries_transient_mysql_lock_timeout():
 
 def test_match_snapshot_prefers_exact_report_date():
     old = _snapshot(
-        report_date="2026-08-13",
         job_name="old-model",
         test_model="old-model.yaml",
     )
     exact = _snapshot(
-        report_date="2026-08-14",
         job_name="new-model",
         test_model="new-model.yaml",
     )
-    snapshot_map = {
-        ("2026-08-13", "main", "Nightly-A3", old.job_name): old,
-        ("2026-08-14", "main", "Nightly-A3", exact.job_name): exact,
-    }
 
     result = NightlyDataCollector._match_snapshot(
-        snapshot_map,
-        {("main", "Nightly-A3"): [exact, old]},
-        report_date="2026-08-14",
+        {("main", "A3"): [exact, old]},
         source_branch="main",
         workflow_name="Nightly-A3",
         job_name="single-node (main, new-model.yaml) / new-model",
@@ -213,17 +206,12 @@ def test_match_snapshot_prefers_exact_report_date():
 
 def test_match_snapshot_falls_back_for_historical_job_without_exact_snapshot():
     current = _snapshot(
-        report_date="2026-08-14",
         job_name="MiniMax-M3-W8A8-A3",
         test_model="MiniMax-M3-W8A8-A3.yaml",
     )
 
     result = NightlyDataCollector._match_snapshot(
-        {
-            ("2026-08-14", "main", "Nightly-A3", current.job_name): current,
-        },
-        {("main", "Nightly-A3"): [current]},
-        report_date="2026-08-12",
+        {("main", "A3"): [current]},
         source_branch="main",
         workflow_name="Nightly-A3",
         job_name="single-node (main, MiniMax-M3-W8A8-A3.yaml) / MiniMax-M3-W8A8-A3",
@@ -292,7 +280,7 @@ def test_materialization_excludes_job_without_matching_persisted_workflow():
     )
     for workflow_rows in (
         [],
-        [(456, "Nightly-A2", now, "main", {"run_attempt": 1}, "schedule")],
+        [(456, "Nightly-A2", now, now, "main", {"run_attempt": 1}, "schedule")],
     ):
         db = _FakeSession([[job], workflow_rows, [], []])
         count = asyncio.run(NightlyDataCollector(db).populate_daily_failure_records())
@@ -374,6 +362,8 @@ def test_populate_daily_failure_records_uses_persisted_workflow_not_job_raw_name
     snapshot = SimpleNamespace(
         report_date=report_date,
         source_branch="main",
+        hardware="A3",
+        section="single_node",
         workflow_name="Nightly-A3",
         job_name="MiniMax-M3-W8A8-A3",
         test_model="MiniMax-M3-W8A8-A3.yaml",
@@ -385,7 +375,7 @@ def test_populate_daily_failure_records_uses_persisted_workflow_not_job_raw_name
     db = _FakeSession(
         [
             [job],
-            [(456, "Nightly-A3", now, "main", {"run_attempt": 1}, "workflow_dispatch")],
+            [(456, "Nightly-A3", now, now, "main", {"run_attempt": 1}, "workflow_dispatch")],
             [snapshot],
             [],
             [],
@@ -421,6 +411,8 @@ def test_populate_daily_failure_records_marks_existing_jobs_for_auto_analysis():
     snapshot = SimpleNamespace(
         report_date=report_date,
         source_branch="main",
+        hardware="A3",
+        section="single_node",
         workflow_name="Nightly-A3",
         job_name="MiniMax-M3-W8A8-A3",
         test_model="MiniMax-M3-W8A8-A3.yaml",
@@ -440,7 +432,7 @@ def test_populate_daily_failure_records_marks_existing_jobs_for_auto_analysis():
     )
     db = _FakeSession([
         [job],
-        [(456, "Nightly-A3", now, "main", {"run_attempt": 1}, "workflow_dispatch")],
+        [(456, "Nightly-A3", now, now, "main", {"run_attempt": 1}, "workflow_dispatch")],
         [snapshot],
         [existing],
         [],
@@ -472,6 +464,8 @@ def test_populate_daily_failure_records_replaces_cancelled_with_failure():
     snapshot = SimpleNamespace(
         report_date=report_date,
         source_branch="main",
+        hardware="A3",
+        section="single_node",
         workflow_name="Nightly-A3",
         job_name="MiniMax-M3-W8A8-A3",
         test_model="MiniMax-M3-W8A8-A3.yaml",
@@ -497,7 +491,7 @@ def test_populate_daily_failure_records_replaces_cancelled_with_failure():
     )
     db = _FakeSession([
         [job],
-        [(457, "Nightly-A3", now, "main", {"run_attempt": 1}, "workflow_dispatch")],
+        [(457, "Nightly-A3", now, now, "main", {"run_attempt": 1}, "workflow_dispatch")],
         [snapshot],
         [existing],
         [],
@@ -533,6 +527,8 @@ def test_populate_daily_failure_records_deduplicates_pending_records_by_key():
     snapshot = SimpleNamespace(
         report_date=report_date,
         source_branch="main",
+        hardware="A3",
+        section="single_node",
         workflow_name="Nightly-A3",
         job_name="MiniMax-M3-W8A8-A3",
         test_model="MiniMax-M3-W8A8-A3.yaml",
@@ -544,7 +540,7 @@ def test_populate_daily_failure_records_deduplicates_pending_records_by_key():
     db = _FakeSession(
         [
             [job, duplicate_job],
-            [(456, "Nightly-A3", now, "main", {"run_attempt": 1}, "workflow_dispatch")],
+            [(456, "Nightly-A3", now, now, "main", {"run_attempt": 1}, "workflow_dispatch")],
             [snapshot],
             [],
             [],
@@ -582,7 +578,7 @@ def test_populate_daily_failure_records_purges_legacy_pr_nightly_rows():
     db = _FakeSession(
         [
             [job],
-            [(31858609426, "Nightly-A3", now, "main", {"run_attempt": 1}, "workflow_dispatch")],
+            [(31858609426, "Nightly-A3", now, now, "main", {"run_attempt": 1}, "workflow_dispatch")],
             ("rowcount", 7),
             [],
             [],
