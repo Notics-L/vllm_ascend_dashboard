@@ -8,7 +8,8 @@ import Login from './pages/Login'
 import Landing from './pages/Landing'
 import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
-import CIBoard from './pages/CIBoard'
+import CIBoard, { CIRouteLayout } from './pages/CIBoard'
+import WorkflowRuleEditorPage from './components/WorkflowRuleEditorPage'
 import WorkflowDetail from './pages/WorkflowDetail'
 import { WorkflowCreatePage } from './components/ActionFunctions'
 import { WorkflowCommands, WorkflowActionLogs } from './pages/WorkflowActions'
@@ -113,7 +114,8 @@ function ProtectedRoute({ children, allowLanding = false }: { children: React.Re
   // 首先检查 token 是否存在
   if (!token) {
     if (allowLanding && location.pathname === '/') return <Landing />
-    return <Navigate to="/login" replace />
+    const target = `${location.pathname}${location.search}`
+    return <Navigate to="/login" replace state={{ from: target }} />
   }
 
   // 使用 React Query 获取最新用户信息
@@ -237,7 +239,21 @@ function App() {
               </ProtectedRoute>
             }>
               <Route index element={<Dashboard />} />
-              <Route path="ci" element={<CIBoard />} />
+              <Route path="ci" element={<CIRouteLayout />}>
+                <Route index element={<CIBoard />} />
+                <Route path="workflow-status" element={<CIBoard section="workflow-status" />} />
+                <Route path="nightly-cases" element={<CIBoard section="nightly-cases" />} />
+                <Route path="daily-failure" element={<CIBoard section="daily-failure" />} />
+                <Route path="agent-evaluation" element={<CIBoard section="agent-evaluation" />} />
+                <Route path="daily-report" element={<CIBoard section="daily-report" />} />
+                <Route path="config" element={<CIBoard section="config" />} />
+                <Route path="config/rules/new" element={<WorkflowRuleEditorPage />} />
+                <Route path="config/rules/:ruleId/edit" element={<WorkflowRuleEditorPage />} />
+                <Route path="runs/:runId" element={<WorkflowDetail />} />
+                <Route path="jobs/:jobId" element={<JobDetail />} />
+                <Route path="jobs/:workflowName/:jobName" element={<JobRuns />} />
+                <Route path="reports/:date" element={<CIDailyReport />} />
+              </Route>
               <Route path="workflow-actions">
                 <Route index element={<Navigate to="commands" replace />} />
                 <Route path="commands" element={<WorkflowCommands />} />
@@ -269,12 +285,6 @@ function App() {
               {/* Contributor Board - super_admin only */}
               <Route path="contributor-board" element={<SuperAdminRoute><ContributorBoard /></SuperAdminRoute>} />
               <Route path="contributor-board/detail/:login" element={<SuperAdminRoute><ContributorDetailPage /></SuperAdminRoute>} />
-              {/* CI 详情页面 */}
-              <Route path="ci/runs/:runId" element={<WorkflowDetail />} />
-              <Route path="ci/jobs/:jobId" element={<JobDetail />} />
-              <Route path="ci/jobs/:workflowName/:jobName" element={<JobRuns />} />
-              {/* CI 每日报告页面 */}
-              <Route path="ci/reports/:date" element={<CIDailyReport />} />
               {/* 模型管理页面 */}
               <Route path="models" element={<Models />} />
               <Route path="models/:id" element={<ModelDetail />} />

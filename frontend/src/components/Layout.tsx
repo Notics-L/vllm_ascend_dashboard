@@ -64,7 +64,19 @@ const primaryNavigation: NavigationItem[] = [
     children: [
       { key: '/project', icon: <GithubOutlined />, label: '项目动态' },
       { key: '/pr-pipeline', icon: <PullRequestOutlined />, label: 'PR 流水线' },
-      { key: '/ci', icon: <CheckCircleOutlined />, label: 'CI 运行' },
+      {
+        key: '/ci',
+        icon: <CheckCircleOutlined />,
+        label: 'CI 运行',
+        children: [
+          { key: '/ci/config', label: '配置' },
+          { key: '/ci/daily-report', label: '综合报告' },
+          { key: '/ci/nightly-cases', label: 'Nightly 用例' },
+          { key: '/ci/workflow-status', label: 'Workflow 状态' },
+          { key: '/ci/daily-failure', label: '每日失败追踪' },
+          { key: '/ci/agent-evaluation', label: 'Agent 评价' },
+        ],
+      },
       {
         key: '/workflow-actions',
         icon: <PlayCircleOutlined />,
@@ -148,6 +160,12 @@ const routeMeta = [
   { prefix: '/models', title: '模型验证', section: '质量与模型' },
   { prefix: '/project', title: '项目动态', section: '研发交付' },
   { prefix: '/contributor-board', title: '贡献者分析', section: '研发交付' },
+  { prefix: '/ci/workflow-status', title: 'CI 运行 · Workflow 状态', section: '研发交付' },
+  { prefix: '/ci/nightly-cases', title: 'CI 运行 · Nightly 用例', section: '研发交付' },
+  { prefix: '/ci/daily-failure', title: 'CI 运行 · 每日失败追踪', section: '研发交付' },
+  { prefix: '/ci/agent-evaluation', title: 'CI 运行 · Agent 评价', section: '研发交付' },
+  { prefix: '/ci/daily-report', title: 'CI 运行 · 综合报告', section: '研发交付' },
+  { prefix: '/ci/config', title: 'CI 运行 · 配置', section: '研发交付' },
   { prefix: '/ci', title: 'CI 运行', section: '研发交付' },
   { prefix: '/workflow-actions/commands', title: 'Actions · 命令触发', section: '研发交付' },
   { prefix: '/workflow-actions/logs', title: 'Actions · 操作日志', section: '研发交付' },
@@ -229,6 +247,7 @@ function Layout() {
   }, [hasAdminRole, isSuperAdmin])
   const selectedKey = getSelectedNavigation(location.pathname)
   const defaultOpenKeys = [
+    ...(selectedKey.startsWith('/ci') ? ['/ci'] : []),
     ...(selectedKey.startsWith('/workflow-actions/') ? ['/workflow-actions'] : []),
     ...(selectedKey.startsWith('/daily-pipeline') ? ['/daily-pipeline'] : []),
     ...(['/image-build', '/image-build-monitor'].includes(selectedKey) ? [imageMenuKey] : []),
@@ -380,6 +399,11 @@ function Layout() {
         <Content
           id="main-content"
           className={[
+            '/ci/workflow-status',
+            '/ci/nightly-cases',
+            '/ci/daily-failure',
+            '/ci/daily-report',
+            '/ci/config',
             '/workflow-actions/commands',
             '/image-build',
             '/daily-pipeline/overview',
@@ -391,7 +415,7 @@ function Layout() {
             '/daily-pipeline/processing-progress',
             '/admin/github-operations',
           ]
-            .includes(location.pathname.replace(/\/+$/, '')) || location.pathname.startsWith('/image-build/collection/runs/') || location.pathname.startsWith('/daily-pipeline/cases/') || location.pathname.startsWith('/daily-pipeline/collection/runs/') || location.pathname.startsWith('/daily-pipeline/issue-tracking/')
+            .includes(location.pathname.replace(/\/+$/, '')) || location.pathname.startsWith('/ci/config/') || location.pathname.startsWith('/image-build/collection/runs/') || location.pathname.startsWith('/daily-pipeline/cases/') || location.pathname.startsWith('/daily-pipeline/collection/runs/') || location.pathname.startsWith('/daily-pipeline/issue-tracking/')
             ? 'app-content app-content-wide'
             : 'app-content'}
         >
