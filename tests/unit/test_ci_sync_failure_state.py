@@ -10,7 +10,9 @@ from infrastructure.tasks.sync_progress import SyncProgress
 
 
 @pytest.mark.asyncio
-async def test_ci_sync_with_a_failed_workflow_is_not_reported_as_complete() -> None:
+async def test_ci_sync_with_a_failed_workflow_is_not_reported_as_complete(monkeypatch) -> None:
+    from services.ci_workflow_watch import WorkflowWatchConfigSchema, WorkflowWatchRuleSchema
+
     config = SimpleNamespace(
         workflow_file="nightly-a3.yml",
         hardware="A3",
@@ -19,6 +21,23 @@ async def test_ci_sync_with_a_failed_workflow_is_not_reported_as_complete() -> N
         stats_start_hour=21,
         stats_end_hour=3,
         materialize_name_regex=r"^Nightly-A3 [(]scheduled[)]$",
+    )
+    monkeypatch.setattr(
+        "collector.ci.get_watch_config",
+        AsyncMock(
+            return_value=WorkflowWatchConfigSchema(
+                defaultRepository="vllm-project/vllm-ascend",
+                syncIntervalMinutes=30,
+                rules=[
+                    WorkflowWatchRuleSchema(
+                        id="rule-a3",
+                        workflowFile="nightly-a3.yml",
+                        displayName="Nightly-A3",
+                        enabled=True,
+                    )
+                ],
+            )
+        ),
     )
     db = SimpleNamespace(
         execute=AsyncMock(

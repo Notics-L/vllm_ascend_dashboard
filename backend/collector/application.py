@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import socket
 import sys
 
 from infrastructure.core.github_audit import github_audit_writer
@@ -27,7 +28,7 @@ logger = logging.getLogger("collector")
 
 @github_audit_writer("collector")
 async def main():
-    node_id = os.environ.get("NODE_ID", f"collector-{os.uname().nodename}")
+    node_id = os.environ.get("NODE_ID") or f"collector-{socket.gethostname()}"
     capabilities_str = os.environ.get("CAPABILITIES", "python")
     capabilities = [c.strip() for c in capabilities_str.split(",") if c.strip()]
 
