@@ -1,159 +1,579 @@
-/**
- * CI Board Page - Stripe Design System
+﻿/**
+ * CI Board Page - Aligned with Daily Pipeline Design System
  */
 
-/* CI Page Container */
-.stripe-ci-page {
-  padding: var(--space-24);
-  background-color: #ffffff;
-  min-height: 100vh;
+.app-content:has(.ci-board-page) {
+  background: #f4f6fa;
 }
 
-/* Page Header */
-.stripe-page-header {
-  margin-bottom: var(--space-32);
-  padding-bottom: var(--space-24);
-  border-bottom: 1px solid var(--border-default);
-  text-align: left;
+.ci-board-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+  color: #1f2937;
 }
 
-.stripe-page-title {
-  font-family: var(--font-primary);
-  font-size: var(--text-section-heading);
-  font-weight: var(--weight-light);
-  color: var(--deep-navy);
-  margin-bottom: var(--space-8) !important;
-  font-feature-settings: "ss01" on;
-  letter-spacing: var(--tracking-section);
+/* Right-aligned action bar for Workflow 杩愯 */
+.ci-board-toolbar-end {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+
+.ci-board-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Unified Daily-style Cards across all CI tabs */
+.ci-board-page .ant-card {
+  min-width: 0;
+  border: 1px solid #e8edf5;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 2px #172b4d06;
+}
+
+.ci-board-page .ant-card:hover {
+  transform: none;
+  box-shadow: 0 1px 2px #172b4d06;
+}
+
+.ci-board-page .ant-card-head {
+  min-height: 50px;
+  padding: 0 20px;
+  border-bottom: 1px solid #edf0f5;
+}
+
+.ci-board-page .ant-card-head-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.ci-board-page .ant-card-body {
+  padding: 16px 20px;
+}
+
+.ci-board-page .ant-card-small > .ant-card-body {
+  padding: 12px 16px;
+}
+
+/* Daily-style KPI Stat Cards (mirrors .daily-overview-stat) */
+.ci-stat-card {
+  height: 100%;
+}
+
+.ci-stat-card .ant-card-body {
+  padding: 16px 20px 12px;
+}
+
+.ci-stat-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 8px;
+  color: #475467;
+  font-size: 14px;
+}
+
+.ci-stat-heading small {
+  color: #667085;
+  font-size: 12px;
+}
+
+.ci-stat-value {
+  margin-top: 4px;
+  font-size: 32px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 40px;
+  color: #1f2937;
+}
+
+.ci-stat-visual {
   display: flex;
   align-items: center;
-  gap: var(--space-12);
-  justify-content: flex-start;
+  width: 100%;
+  min-height: 30px;
+  margin-top: 4px;
 }
 
-.stripe-page-icon {
-  color: var(--stripe-purple);
-  font-size: 28px;
+.ci-stat-visual > .ant-progress {
+  margin: 0;
 }
 
-.stripe-page-description {
-  font-family: var(--font-primary);
-  font-size: var(--text-body);
-  color: var(--color-body);
-  font-feature-settings: "ss01" on;
+.ci-stat-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
-/* Tabs */
-.stripe-ci-page .ant-tabs {
-  font-family: var(--font-primary);
-  font-feature-settings: "ss01" on;
+.ci-stat-footer {
+  min-height: 28px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #edf0f5;
+  color: #475467;
+  font-size: 13px;
+  line-height: 20px;
 }
 
-.stripe-ci-page .ant-tabs-tab {
-  font-family: var(--font-primary);
-  font-weight: var(--weight-regular);
-  font-size: var(--text-body);
-  color: var(--deep-navy);
+/* Unified Filter Card & Controls */
+.ci-filter-card .ant-card-body {
+  padding: 12px 16px;
 }
 
-.stripe-ci-page .ant-tabs-tab-active {
-  color: var(--stripe-purple);
+.ci-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
 }
 
-.stripe-ci-page .ant-tabs-ink-bar {
-  background-color: var(--stripe-purple);
+.ci-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
 }
 
-/* Cards */
-.stripe-ci-page .ant-card {
-  background: #ffffff;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-comfortable);
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 30px 45px -30px,
-    rgba(0, 0, 0, 0.1) 0px 18px 36px -18px;
-  margin-bottom: var(--space-24);
+.ci-filter-label {
+  color: #475467;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: nowrap;
 }
 
-.stripe-ci-page .ant-card:hover {
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 35px 50px -25px,
-    rgba(0, 0, 0, 0.1) 0px 20px 40px -15px;
+.ci-date-range-picker.ant-picker {
+  width: 248px;
+  height: 30px;
+  padding: 2px 10px;
+  border-color: #d9e1ec;
+  border-radius: 6px;
+  font-size: 13px;
+  background: #fff;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.stripe-ci-page .ant-card-head {
-  font-family: var(--font-primary);
-  font-weight: var(--weight-regular);
-  color: var(--deep-navy);
-  border-bottom: 1px solid var(--border-default);
+.ci-date-range-picker.ant-picker:hover {
+  border-color: #4096ff;
 }
 
-.stripe-ci-page .ant-card-head-title {
-  font-family: var(--font-primary);
-  font-weight: var(--weight-regular);
-  font-size: var(--text-sub-heading);
-  letter-spacing: var(--tracking-sub);
+.ci-date-range-picker.ant-picker-focused {
+  border-color: #1677ff;
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.12);
 }
 
-/* Table */
-.stripe-ci-page .ant-table {
-  font-family: var(--font-primary);
-  font-feature-settings: "ss01" on;
+.ci-date-range-picker .ant-picker-input > input {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
-.stripe-ci-page .ant-table-thead > tr > th {
-  background-color: #fafafa;
-  font-family: var(--font-primary);
-  font-weight: var(--weight-regular);
-  color: var(--deep-navy);
-  font-feature-settings: "ss01" on;
-  border-bottom: 1px solid var(--border-default);
+.ci-date-quick-btn.ant-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-color: #d9e1ec;
+  border-radius: 6px;
+  color: #475467;
+  font-size: 13px;
+  font-weight: 400;
+  background: #fff;
 }
 
-.stripe-ci-page .ant-table-tbody > tr > td {
-  font-family: var(--font-primary);
-  font-weight: var(--weight-regular);
-  color: var(--deep-navy);
-  font-feature-settings: "ss01" on;
-  border-bottom: 1px solid var(--border-default);
+.ci-date-quick-btn.ant-btn:hover {
+  border-color: #4096ff;
+  color: #1677ff;
+  background: #f5f9ff;
 }
 
-.stripe-ci-page .ant-table-tbody > tr:hover {
-  background-color: rgba(83, 58, 253, 0.02);
+.ci-date-quick-btn.ant-btn.is-active {
+  border-color: #91caff;
+  color: #1677ff;
+  background: #e6f4ff;
+  font-weight: 500;
 }
 
-/* Statistic Cards */
-.stripe-ci-page .ant-statistic {
-  font-family: var(--font-primary);
-  font-feature-settings: "tnum" on;
+.ci-auto-refresh-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.stripe-ci-page .ant-statistic-title {
-  font-family: var(--font-primary);
-  font-weight: var(--weight-regular);
-  font-size: var(--text-caption);
-  color: var(--color-body);
+.ci-auto-refresh-control .ant-input-number-sm {
+  height: 28px;
+  border-radius: 6px;
 }
 
-.stripe-ci-page .ant-statistic-content {
-  font-family: var(--font-primary);
-  font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+.ci-filter-divider {
+  margin: 10px 0;
+  border-top: 1px solid #edf0f5;
+}
+
+/* Tables (aligned with DailyCases / DailyTableRefresh) */
+.ci-board-page .ant-table-wrapper .ant-table,
+.ci-board-page .ant-table-wrapper .ant-table-container {
+  background: #fff;
+  border-radius: 6px;
+}
+
+.ci-board-page .ant-table {
+  font-size: 13px;
+  font-weight: 400;
+  border: 1px solid #e8edf5;
+}
+
+.ci-board-page .ant-table-thead > tr > th {
+  background: #f8fafc;
+  color: #475467;
+  font-size: 13px;
+  font-weight: 500;
+  border-bottom: 1px solid #edf0f5;
+}
+
+.ci-board-page .ant-table-thead > tr:first-child > th:first-child {
+  border-start-start-radius: 6px;
+}
+
+.ci-board-page .ant-table-thead > tr:first-child > th:last-child {
+  border-start-end-radius: 6px;
+}
+
+.ci-board-page .ant-table-tbody > tr > td {
+  color: #1f2937;
+  font-size: 13px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid #edf0f5;
+}
+
+.ci-board-page .ant-table-tbody > tr:hover > td {
+  background: #f8fafc;
+}
+
+.ci-board-page .ant-table-pagination {
+  margin: 14px 0 2px !important;
+  font-size: 13px;
+}
+
+/* Buttons, Inputs, Tags, Badges (flat Daily Pipeline style, including portaled Drawers/Modals/Popovers) */
+.ci-board-page .ant-btn,
+body.ci-board-theme .ant-drawer .ant-btn,
+body.ci-board-theme .ant-modal .ant-btn,
+body.ci-board-theme .ant-popover .ant-btn,
+body.ci-board-theme .ant-popconfirm .ant-btn {
+  font-size: 13px;
+  font-weight: 400;
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.ci-board-page .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous),
+body.ci-board-theme .ant-drawer .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous),
+body.ci-board-theme .ant-modal .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous),
+body.ci-board-theme .ant-popover .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous),
+body.ci-board-theme .ant-popconfirm .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous) {
+  background: #1677ff;
+  border-color: #1677ff;
+  box-shadow: none;
+}
+
+.ci-board-page .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):hover,
+body.ci-board-theme .ant-drawer .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):hover,
+body.ci-board-theme .ant-modal .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):hover,
+body.ci-board-theme .ant-popover .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):hover,
+body.ci-board-theme .ant-popconfirm .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):hover {
+  background: #4096ff;
+  border-color: #4096ff;
+  box-shadow: none;
+  transform: none;
+}
+
+.ci-board-page .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):active,
+body.ci-board-theme .ant-drawer .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):active,
+body.ci-board-theme .ant-modal .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):active,
+body.ci-board-theme .ant-popover .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):active,
+body.ci-board-theme .ant-popconfirm .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):active {
+  background: #0958d9;
+  border-color: #0958d9;
+}
+
+.ci-board-page .ant-btn-primary:not(:disabled)::after,
+body.ci-board-theme .ant-drawer .ant-btn-primary:not(:disabled)::after,
+body.ci-board-theme .ant-modal .ant-btn-primary:not(:disabled)::after,
+body.ci-board-theme .ant-popover .ant-btn-primary:not(:disabled)::after,
+body.ci-board-theme .ant-popconfirm .ant-btn-primary:not(:disabled)::after {
+  display: none;
+}
+
+.ci-board-page .ant-btn-link:not(:disabled):not(.ant-btn-dangerous),
+body.ci-board-theme .ant-drawer .ant-btn-link:not(:disabled):not(.ant-btn-dangerous),
+body.ci-board-theme .ant-modal .ant-btn-link:not(:disabled):not(.ant-btn-dangerous),
+body.ci-board-theme .ant-popover .ant-btn-link:not(:disabled):not(.ant-btn-dangerous) {
+  color: #1677ff;
+}
+
+.ci-board-page .ant-btn-link:not(:disabled):not(.ant-btn-dangerous):hover,
+body.ci-board-theme .ant-drawer .ant-btn-link:not(:disabled):not(.ant-btn-dangerous):hover,
+body.ci-board-theme .ant-modal .ant-btn-link:not(:disabled):not(.ant-btn-dangerous):hover,
+body.ci-board-theme .ant-popover .ant-btn-link:not(:disabled):not(.ant-btn-dangerous):hover {
+  color: #4096ff;
+}
+
+.ci-board-page a,
+body.ci-board-theme .ant-drawer a,
+body.ci-board-theme .ant-modal a,
+body.ci-board-theme .ant-popover a {
+  color: #1677ff;
+}
+
+.ci-board-page a:hover,
+body.ci-board-theme .ant-drawer a:hover,
+body.ci-board-theme .ant-modal a:hover,
+body.ci-board-theme .ant-popover a:hover {
+  color: #4096ff;
+}
+
+.ci-board-page .ant-tag {
+  font-size: 12px;
+  font-weight: 400;
+  border-radius: 4px;
+}
+
+.ci-board-page .ant-badge-status-text {
+  color: #475467;
+  font-size: 13px;
+}
+
+.ci-board-page .ant-statistic-title {
+  color: #475467;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.ci-board-page .ant-statistic-content {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #1f2937;
+}
+
+/* Duration Chart Card */
+.ci-duration-card .ant-card-body {
+  padding: 16px 20px;
+}
+
+.ci-duration-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.ci-duration-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.ci-duration-title {
+  color: #1f2937;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ci-duration-meta {
+  color: #667085;
+  font-size: 13px;
+}
+
+.ci-duration-tooltip {
+  min-width: 240px;
+  background: #fff;
+  border: 1px solid #e8edf5;
+  border-radius: 8px;
+  padding: 12px 14px;
+  box-shadow: 0 4px 12px rgba(23, 43, 77, 0.08);
+  font-size: 13px;
+}
+
+/* Time Range Popover */
+.ci-time-range-panel {
+  width: 280px;
+}
+
+.ci-time-range-presets {
+  margin-bottom: 12px;
+}
+
+.ci-time-range-date-input {
+  width: 100%;
+  height: 30px;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #1f2937;
+}
+
+.ci-time-range-date-input:focus {
+  outline: none;
+  border-color: #1677ff;
+}
+
+/* Execution Table Card */
+.ci-execution-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ci-execution-hint {
+  display: block;
+  margin-bottom: 12px;
+  color: #667085;
+  font-size: 13px;
+}
+
+/* Daily Failure Sheet Table (merged date cells, auto-wrap & resolved highlight) */
+.ci-failure-sheet-table .ant-table-tbody > tr > td {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.ci-failure-wrap-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.ci-failure-sheet-table .ant-table-cell.ci-failure-date-cell {
+  background: #fafcff !important;
+  vertical-align: middle;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+
+.ci-failure-sheet-table .ant-table-cell.ci-failure-date-cell:hover {
+  background: #edf4ff !important;
+}
+
+.ci-failure-sheet-table .ant-table-cell.ci-failure-date-cell-selected {
+  background: #e6f4ff !important;
+}
+
+.ci-failure-date-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.ci-failure-sheet-table .ant-table-cell.ci-failure-progress-resolved {
+  background: #e8f7ec !important;
+}
+
+.ci-failure-inline-cell {
+  min-height: 28px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: text;
+  transition: background-color 0.15s ease;
+}
+
+.ci-failure-inline-cell:hover {
+  background: rgba(22, 119, 255, 0.06);
+}
+
+.ci-failure-inline-placeholder {
+  color: #98a2b3;
+  font-size: 12px;
+}
+
+
+/* Only show horizontal scrollbar when table genuinely overflows; prevent AntD empty-state false scrollbar */
+.ci-board-page .ant-table-content {
+  overflow-x: auto !important;
+}
+
+.ci-board-page .ant-table-placeholder .ant-table-expanded-row-fixed {
+  width: auto !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+  padding-inline: 0 !important;
 }
 
 /* Responsive */
+.ci-inline-tag-placeholder {
+  cursor: pointer;
+  margin-inline-end: 0 !important;
+  border-style: dashed !important;
+  border-color: #d9d9d9 !important;
+  background: #fafafa !important;
+  color: #94a3b8 !important;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.ci-inline-tag-placeholder:hover {
+  border-color: #1677ff !important;
+  color: #1677ff !important;
+  background: #f0f7ff !important;
+}
+
+.ci-inline-multi-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 168px;
+}
+
+.ci-inline-multi-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.ci-inline-multi-option:hover {
+  background: #f5f7fa;
+}
+
+.ci-inline-multi-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #f0f0f0;
+  font-size: 12px;
+  color: #64748b;
+}
+
 @media (max-width: 768px) {
-  .stripe-ci-page {
-    padding: var(--space-16);
-  }
-
-  .stripe-page-title {
-    font-size: var(--text-section-heading);
-    flex-direction: column;
-    text-align: center;
-  }
-
-  .stripe-container {
-    padding: 0 var(--space-8);
+  .ci-board-page .ant-card-body {
+    padding: 14px;
   }
 }
