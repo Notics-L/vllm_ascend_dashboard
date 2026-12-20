@@ -946,9 +946,11 @@ export const getThirdPartyOverview = async (
   return response.data
 }
 
-export const getVersionHistory = async (componentName: string, limit = 50) => {
+export const getVersionHistory = async (componentName: string, limit = 50, branch?: string) => {
+  const params: Record<string, unknown> = { component_name: componentName, limit }
+  if (branch) params.branch = branch
   const response = await api.get<ThirdPartyVersionHistory[]>('/release-management/third-party/version-history', {
-    params: { component_name: componentName, limit },
+    params,
   })
   return response.data
 }

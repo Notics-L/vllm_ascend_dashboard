@@ -122,11 +122,12 @@ function ChangeTypeTag({ type }: { type: ThirdPartyDiffItem['change_type'] }) {
 /* ===================== 版本历史 Drawer ===================== */
 
 function VersionHistoryDrawer({
-  open, onClose, componentName,
+  open, onClose, componentName, branch,
 }: {
   open: boolean
   onClose: () => void
   componentName: string | null
+  branch?: string | null
 }) {
   const [loading, setLoading] = useState(false)
   const [history, setHistory] = useState<ThirdPartyVersionHistory[]>([])
@@ -134,15 +135,21 @@ function VersionHistoryDrawer({
   useEffect(() => {
     if (!open || !componentName) return
     setLoading(true)
-    getVersionHistory(componentName, 50)
+    getVersionHistory(componentName, 50, branch || undefined)
       .then((data) => setHistory(data))
       .catch(() => message.error('加载版本历史失败'))
       .finally(() => setLoading(false))
-  }, [open, componentName])
+  }, [open, componentName, branch])
 
   return (
     <Modal
-      title={<span><SafetyOutlined style={{ marginRight: 6, color: '#1890ff' }} />版本历史 — {componentName}</span>}
+      title={
+        <span>
+          <SafetyOutlined style={{ marginRight: 6, color: '#1890ff' }} />
+          版本历史 — {componentName}
+          {branch && <Tag color="blue" style={{ marginLeft: 8 }}>仅 {branch}</Tag>}
+        </span>
+      }
       open={open}
       onCancel={onClose}
       footer={null}
@@ -2005,6 +2012,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         open={historyDrawerOpen}
         onClose={() => setHistoryDrawerOpen(false)}
         componentName={historyComponent}
+        branch={snapshot?.branch}
       />
 
       {/* 基线 Modal */}

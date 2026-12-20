@@ -397,9 +397,9 @@ class ThirdPartyService:
         }
 
     async def get_version_history(
-        self, component_name: str, limit: int = 50
+        self, component_name: str, limit: int = 50, branch: str | None = None
     ) -> list[dict[str, Any]]:
-        """获取指定组件的版本变迁历史"""
+        """获取指定组件的版本变迁历史（可按分支过滤）"""
         stmt = (
             select(
                 ReleaseThirdPartyVersion.component_version,
@@ -416,6 +416,8 @@ class ThirdPartyService:
             .order_by(ReleaseBuildRun.created_at_remote.desc())
             .limit(limit)
         )
+        if branch:
+            stmt = stmt.where(ReleaseBuildRun.branch == branch)
         result = await self.db.execute(stmt)
         rows = result.all()
 
