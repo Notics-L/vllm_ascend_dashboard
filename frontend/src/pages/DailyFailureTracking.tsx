@@ -5,10 +5,17 @@ import {
   Table,
   Space,
   Button,
+  Modal,
   message,
   Segmented,
 } from 'antd'
-import { EditOutlined } from '@ant-design/icons'
+import {
+  DeleteOutlined,
+  EditOutlined,
+  DownloadOutlined,
+  RobotOutlined,
+} from '@ant-design/icons'
+import type { ProFormInstance } from '@ant-design/pro-components'
 import dayjs, { type Dayjs } from 'dayjs'
 import {
   useBatchUpdateFailureStatus,
@@ -16,7 +23,12 @@ import {
   useDailyFailuresPage,
   useUpdateFailureStatus,
 } from '../hooks/useCI'
-import { useFailureAnalysisList } from '../hooks/useFailureAnalysis'
+import {
+  useAnalyzeFailedJob,
+  useBatchAnalyzeDailyFailures,
+  useCancelAnalysis,
+  useFailureAnalysisList,
+} from '../hooks/useFailureAnalysis'
 import type { FailureAnalysis } from '../services/failureAnalysis'
 import { CIAnalysisDrawer } from '../components/CIAnalysisDrawer'
 import {
@@ -27,40 +39,60 @@ import {
 } from '../components/workflowDateRanges'
 import type { DailyFailureBatchUpdateRequest, DailyFailureJob } from '../services/ci'
 import { responseErrorText } from '../utils/requestError'
+import { RefreshButton, RefreshLayout } from './daily-pipeline/shared/DailyTableRefreshLayout'
 import './daily-pipeline/cases/DailyCases.css'
+import { buildJobColumns } from './DailyFailureColumns'
+import { DailyFailureFilterBar } from './DailyFailureFilterBar'
 import {
   DailyFailureAnalysisView,
   DailyFailureBatchEditModal,
+  DailyFailureExportModal,
   DailyFailureSingleEditModal,
 } from './DailyFailureModals'
 import {
+  DAILY_FAILURE_EXPORT_COLS_KEY,
+  DAILY_FAILURE_EXPORT_REUSE_KEY,
   DAILY_FAILURE_PREFERENCES_KEY,
+  DAILY_FAILURE_VISIBLE_COLS_KEY,
+  EXPORT_COLUMNS,
+  buildDailyFailureXlsxBlob,
+  computeGroupRowSpans,
   dedupeLatestPerRun,
   filterDailyFailureJobs,
   formatAnalysisExportCell,
   formatProblemCategories,
   isReleaseBranch,
-  resolveBranch,
-  resolveModelName,
-  type InlineRowUpdates,
+  loadVisibleColumnKeys,
+  mapVisibleColsToExportCols,
   parseProblemCategories,
   readDailyFailurePreferences,
+  readStoredExportColumns,
+  readStoredReuseTableCols,
+  resolveBranch,
+  resolveHardwareInfo,
+  resolveModelName,
   type DailyFailurePreferences,
   type DailyFailureRow,
+  type ExportColumnFilter,
   type FailureDetailFilter,
   type FailureTrackingFilters,
+  type GroupRowIds,
+  type InlineRowUpdates,
+  type PageRowSpans,
 } from './dailyFailureHelpers'
 
 function DailyFailureTracking() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [savedPreferences] = useState(readDailyFailurePreferences)
   const initialDateFilterMode = getInitialDateFilterMode(savedPreferences)
-  const [dateFilterMode] = useState<DateFilterMode>(initialDateFilterMode)
-  const [customDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(() => (
+  const [dateFilterMode, setDateFilterMode] = useState<DateFilterMode>(initialDateFilterMode)
+  const [customDateRange, setCustomDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(() => (
     getInitialCustomDateRange(savedPreferences, initialDateFilterMode)
   ))
   const [currentDay, setCurrentDay] = useState(() => dayjs().format('YYYY-MM-DD'))
-  const [filters] = useState<FailureTrackingFilters>({})
+  const [filterForm] = useState(() => ({ ref: { current: undefined as ProFormInstance<FailureTrackingFilters> | undefined } }))
+  const [filters, setFilters] = useState<FailureTrackingFilters>({})
+  const [filterCollapsed, setFilterCollapsed] = useState(true)
   const [editingJob, setEditingJob] = useState<DailyFailureJob | null>(null)
   const [editStatus, setEditStatus] = useState<string>('未处理')
   const [editOwner, setEditOwner] = useState<string>('')
@@ -75,10 +107,16 @@ function DailyFailureTracking() {
     savedPreferences.breakdownDimension === 'owner' ? 'owner' : 'workflow'
   ))
   const [detailFilter, setDetailFilter] = useState<FailureDetailFilter | null>(null)
+  const [exportModalOpen, setExportModalOpen] = useState(false)
+  const [reuseTableColumns, setReuseTableColumns] = useState<boolean>(readStoredReuseTableCols)
+  const [exportColumns, setExportColumns] = useState<string[]>(readStoredExportColumns)
+  const [exportScope, setExportScope] = useState<'selected' | 'all'>('all')
+  const [exportFilters, setExportFilters] = useState<ExportColumnFilter[]>([])
+  const exportFilterSeq = useRef(1)
   const [currentPage, setCurrentPage] = useState(1)
-  const pageSize = 30
-  const [deletedIds] = useState<number[]>([])
-  const [fieldDrafts] = useState<Record<number, InlineRowUpdates>>({})
+  const [pageSize, setPageSize] = useState(30)
+  const [deletedIds, setDeletedIds] = useState<number[]>([])
+  const [fieldDrafts, setFieldDrafts] = useState<Record<number, InlineRowUpdates>>({})
   const tableWrapperRef = useRef<HTMLDivElement | null>(null)
 
   const getScrollContainer = useCallback((): HTMLElement | null => {
@@ -200,9 +238,10 @@ function DailyFailureTracking() {
     refetch: refetchPage,
   } = useDailyFailuresPage(pageQueryParams, displayMode === 'list')
 
-  const needFullData = displayMode === 'analysis'
+  const needFullData = displayMode === 'analysis' || exportModalOpen
   const {
     data,
+    isFetching: isFullFetching,
   } = useDailyFailures({
     start_date: startDate,
     end_date: endDate,
@@ -215,11 +254,32 @@ function DailyFailureTracking() {
     return Array.from(new Set(ids)).sort((a, b) => a - b)
   }, [pageData?.items])
 
-  const { data: analysisListData } = useFailureAnalysisList(
+  const { data: analysisListData, refetch: refetchAnalyses } = useFailureAnalysisList(
     { job_ids: currentPageJobIds },
     displayMode === 'list' && currentPageJobIds.length > 0,
   )
 
+  const exportJobIds = useMemo(() => {
+    if (!exportModalOpen || !data) return []
+    const ids = data
+      .flatMap((day) => day.jobs.map((j) => j.job_id))
+      .filter((id): id is number => typeof id === 'number' && id > 0)
+    return Array.from(new Set(ids)).sort((a, b) => a - b)
+  }, [data, exportModalOpen])
+
+  const {
+    data: exportAnalysisListData,
+    isFetching: isExportAnalysesFetching,
+  } = useFailureAnalysisList(
+    exportJobIds.length <= 150 ? { job_ids: exportJobIds } : { days_back: 0 },
+    exportModalOpen && exportJobIds.length > 0,
+  )
+
+  const analyzeMutation = useAnalyzeFailedJob()
+  const cancelMutation = useCancelAnalysis()
+  const batchAnalyzeMutation = useBatchAnalyzeDailyFailures()
+  const [submittingJobIds, setSubmittingJobIds] = useState<Set<number>>(() => new Set())
+  const [cancellingJobIds, setCancellingJobIds] = useState<Set<number>>(() => new Set())
   const [analysisModalState, setAnalysisModalState] = useState<{
     open: boolean
     jobId: number | null
@@ -234,6 +294,7 @@ function DailyFailureTracking() {
     const map = new Map<number, FailureAnalysis>()
     const allItems = [
       ...(analysisListData?.items || []),
+      ...(exportAnalysisListData?.items || []),
     ]
     for (const item of allItems) {
       const prev = map.get(item.job_id)
@@ -242,7 +303,7 @@ function DailyFailureTracking() {
       }
     }
     return map
-  }, [analysisListData])
+  }, [analysisListData, exportAnalysisListData])
 
   const prevAnalysisStatusRef = useRef<Map<number, string>>(new Map())
   useEffect(() => {
@@ -364,6 +425,7 @@ function DailyFailureTracking() {
 
   const pageJobs = useMemo<DailyFailureRow[]>(() => {
     if (!pageData?.items) return []
+    const deletedSet = new Set(deletedIds)
     return pageData.items
       .map((job) => {
         const draft = fieldDrafts[job.id]
@@ -377,6 +439,7 @@ function DailyFailureTracking() {
           ...(draft ? { ...draft, ...(draft.progress !== undefined ? { notes: draft.progress } : {}) } : {}),
         }
       })
+      .filter((job) => !deletedSet.has(job.id))
   }, [analysisByJobId, deletedIds, fieldDrafts, pageData])
 
   const totalPageItems = deletedIds.length > 0
@@ -385,6 +448,7 @@ function DailyFailureTracking() {
 
   const baseJobs = useMemo(() => {
     if (!data) return []
+    const deletedSet = new Set(deletedIds)
     const flattened = data
       .flatMap(day => day.jobs.map(job => {
         const draft = fieldDrafts[job.id]
@@ -398,7 +462,7 @@ function DailyFailureTracking() {
           ...(draft ? { ...draft, ...(draft.progress !== undefined ? { notes: draft.progress } : {}) } : {}),
         }
       }))
-      .filter(job => !isReleaseBranch(job) && !deletedIds.includes(job.id))
+      .filter(job => !isReleaseBranch(job) && !deletedSet.has(job.id))
     return dedupeLatestPerRun(flattened).sort((a, b) => {
       if (a._date !== b._date) return b._date.localeCompare(a._date)
       const branchCmp = (resolveBranch(a) || '').localeCompare(resolveBranch(b) || '')
@@ -484,9 +548,45 @@ function DailyFailureTracking() {
     : []
   const breakdownField = { workflow: 'workflow_name', owner: 'owner' }[breakdownDimension] as keyof DailyFailureJob
 
+  const filterFieldOptions = useMemo(() => {
+    const toOpts = (values: string[]) => values.map(v => ({ label: v, value: v }))
+    if (pageData?.filter_options) {
+      return {
+        branches: toOpts(pageData.filter_options.branches),
+        hardwares: toOpts(pageData.filter_options.hardwares),
+        modelFos: toOpts(pageData.filter_options.model_fos),
+        owners: toOpts(pageData.filter_options.owners),
+      }
+    }
+    const branches = new Set<string>()
+    const hardwares = new Set<string>()
+    const modelFos = new Set<string>()
+    const owners = new Set<string>()
+    baseJobs.forEach((job) => {
+      const br = resolveBranch(job)
+      if (br) branches.add(br)
+      const hw = resolveHardwareInfo(job)?.label || job.hardware
+      if (hw) hardwares.add(hw)
+      if (job.model_fo?.trim()) modelFos.add(job.model_fo.trim())
+      if (job.owner?.trim()) owners.add(job.owner.trim())
+    })
+    return {
+      branches: toOpts(Array.from(branches).sort()),
+      hardwares: toOpts(Array.from(hardwares).sort()),
+      modelFos: toOpts(Array.from(modelFos).sort()),
+      owners: toOpts(Array.from(owners).sort()),
+    }
+  }, [baseJobs, pageData])
+
   useEffect(() => {
     setCurrentPage(1)
   }, [startDate, endDate, filters])
+
+  const pageRowSpans = useMemo<PageRowSpans>(() => ({
+    date: computeGroupRowSpans(pageJobs, (row) => row._date),
+    branch: computeGroupRowSpans(pageJobs, (row) => `${row._date}::${resolveBranch(row) || ''}`),
+    run: computeGroupRowSpans(pageJobs, (row) => `${row._date}::${resolveBranch(row) || ''}::${row.run_id}`),
+  }), [pageJobs])
 
   const urlAnalysisJobIdParam = searchParams.get('analysisJobId')
   const urlAnalysisIdParam = searchParams.get('analysisId')
@@ -530,13 +630,446 @@ function DailyFailureTracking() {
     }
   }, [searchParams, setSearchParams])
 
+  const handleOpenAnalysis = useCallback((record: DailyFailureRow) => {
+    const existing = record.job_id ? analysisByJobId.get(record.job_id) || null : null
+    setAnalysisModalState({
+      open: true,
+      jobId: record.job_id || null,
+      analysisId: existing?.id || null,
+      caseName: resolveModelName(record) || record.job_name,
+      runId: record.run_id,
+      jobUrl: record.github_job_url,
+      analysis: existing,
+    })
+  }, [analysisByJobId])
+
+  const handleAnalyzeRow = useCallback(async (record: DailyFailureRow) => {
+    if (!record.job_id) {
+      message.warning('该记录缺少关联的 Job ID，无法触发分析')
+      return
+    }
+    const existing = analysisByJobId.get(record.job_id)
+    if (existing?.analysis_status === 'analyzing') {
+      handleOpenAnalysis(record)
+      return
+    }
+    const force = Boolean(
+      existing && (existing.analysis_status === 'completed' || existing.analysis_status === 'reused'),
+    )
+    setSubmittingJobIds((prev) => {
+      const next = new Set(prev)
+      next.add(record.job_id)
+      return next
+    })
+    try {
+      await analyzeMutation.mutateAsync({ jobId: record.job_id, force })
+      message.success('已提交分析任务，可在「AI分析报告（仅供参考）」列查看实时进展')
+    } catch (error) {
+      message.error(responseErrorText(error) || '触发分析失败')
+    } finally {
+      setSubmittingJobIds((prev) => {
+        const next = new Set(prev)
+        next.delete(record.job_id)
+        return next
+      })
+    }
+  }, [analysisByJobId, analyzeMutation, handleOpenAnalysis])
+
+  const handleCancelRow = useCallback(async (record: DailyFailureRow) => {
+    if (!record.job_id) return
+    setCancellingJobIds((prev) => {
+      const next = new Set(prev)
+      next.add(record.job_id)
+      return next
+    })
+    try {
+      await cancelMutation.mutateAsync(record.job_id)
+      message.success('已取消分析任务')
+    } catch (error) {
+      message.error(responseErrorText(error) || '取消分析失败')
+    } finally {
+      setCancellingJobIds((prev) => {
+        const next = new Set(prev)
+        next.delete(record.job_id)
+        return next
+      })
+    }
+  }, [cancelMutation])
+
+  const handleBatchAnalyze = async () => {
+    const ids = selectedRowKeys.map(Number)
+    if (ids.length === 0) return
+    try {
+      const res = await batchAnalyzeMutation.mutateAsync(ids)
+      if (res.queued === 0 && res.analyzing === 0 && res.errors?.length > 0) {
+        message.error(res.errors[0])
+        return
+      }
+      const parts: string[] = []
+      if (res.queued > 0) parts.push(`已提交 ${res.queued} 条`)
+      if (res.analyzing > 0) parts.push(`${res.analyzing} 条分析中`)
+      if (res.completed > 0) parts.push(`${res.completed} 条已有报告`)
+      if (res.skipped > 0) parts.push(`跳过 ${res.skipped} 条`)
+      message.success(parts.length > 0 ? `分析任务：${parts.join('，')}` : '分析任务已处理')
+      if (res.errors?.length > 0) {
+        message.warning(res.errors[0])
+      }
+    } catch (error) {
+      message.error(responseErrorText(error) || '批量触发分析失败')
+    }
+  }
+
+  const handleDeleteRows = (ids: number[]) => {
+    if (ids.length === 0) return
+    setDeletedIds(prev => Array.from(new Set([...prev, ...ids])))
+    setSelectedRowKeys(prev => prev.filter(key => !ids.includes(Number(key))))
+    message.success(`已删除 ${ids.length} 条记录（前端预览，待接入后端删除接口）`)
+  }
+
+  const handleBatchDelete = () => {
+    const ids = selectedRowKeys.map(Number)
+    if (ids.length === 0) return
+    Modal.confirm({
+      title: `确认删除选中的 ${ids.length} 条失败记录？`,
+      content: '删除后将从当前每日失败追踪列表中移除。',
+      okText: '确认删除',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: () => handleDeleteRows(ids),
+    })
+  }
+
+  const handleUpdateProgress = async (record: DailyFailureRow, nextText: string) => {
+    setFieldDrafts(prev => ({ ...prev, [record.id]: { ...prev[record.id], progress: nextText } }))
+    try {
+      await updateMutation.mutateAsync({
+        jobDbId: record.id,
+        data: {
+          processing_status: record.processing_status,
+          owner: record.owner,
+          problem_category: record.problem_category,
+          related_pr: record.related_pr,
+          notes: nextText || null,
+          processing_time: record.processing_time,
+          closure_time: record.closure_time,
+        },
+      })
+      message.success('进展已保存')
+    } catch (error) {
+      message.error(responseErrorText(error) || '进展保存失败')
+    }
+  }
+
+  const handleUpdateInlineField = async (record: DailyFailureRow, patch: InlineRowUpdates) => {
+    if ('is_ci_issue' in patch) {
+      const prevDraftValue = fieldDrafts[record.id]?.is_ci_issue
+      setFieldDrafts(prev => ({
+        ...prev,
+        [record.id]: { ...prev[record.id], is_ci_issue: patch.is_ci_issue },
+      }))
+      try {
+        await updateMutation.mutateAsync({
+          jobDbId: record.id,
+          data: { is_ci_issue: patch.is_ci_issue ?? null },
+        })
+        setFieldDrafts(prev => {
+          const existing = prev[record.id]
+          if (!existing) return prev
+          const { is_ci_issue: _removed, ...rest } = existing
+          void _removed
+          if (Object.keys(rest).length === 0) {
+            const next = { ...prev }
+            delete next[record.id]
+            return next
+          }
+          return { ...prev, [record.id]: rest }
+        })
+        message.success('已保存')
+      } catch (error) {
+        setFieldDrafts(prev => {
+          const existing = prev[record.id]
+          if (!existing) return prev
+          if (prevDraftValue === undefined) {
+            const { is_ci_issue: _removed, ...rest } = existing
+            void _removed
+            const next = { ...prev }
+            if (Object.keys(rest).length === 0) delete next[record.id]
+            else next[record.id] = rest
+            return next
+          }
+          return { ...prev, [record.id]: { ...existing, is_ci_issue: prevDraftValue } }
+        })
+        message.error(responseErrorText(error) || '保存失败')
+      }
+      return
+    }
+    if ('problem_category' in patch) {
+      const prevDraftValue = fieldDrafts[record.id]?.problem_category
+      setFieldDrafts(prev => ({
+        ...prev,
+        [record.id]: { ...prev[record.id], problem_category: patch.problem_category },
+      }))
+      try {
+        await updateMutation.mutateAsync({
+          jobDbId: record.id,
+          data: { problem_category: patch.problem_category ?? null },
+        })
+        setFieldDrafts(prev => {
+          const existing = prev[record.id]
+          if (!existing || existing.problem_category !== patch.problem_category) return prev
+          const { problem_category: _removed, ...rest } = existing
+          void _removed
+          if (Object.keys(rest).length === 0) {
+            const next = { ...prev }
+            delete next[record.id]
+            return next
+          }
+          return { ...prev, [record.id]: rest }
+        })
+        message.success('已保存')
+      } catch (error) {
+        setFieldDrafts(prev => {
+          const existing = prev[record.id]
+          if (!existing) return prev
+          if (prevDraftValue === undefined) {
+            const { problem_category: _removed, ...rest } = existing
+            void _removed
+            const next = { ...prev }
+            if (Object.keys(rest).length === 0) delete next[record.id]
+            else next[record.id] = rest
+            return next
+          }
+          return { ...prev, [record.id]: { ...existing, problem_category: prevDraftValue } }
+        })
+        message.error(responseErrorText(error) || '保存失败')
+      }
+      return
+    }
+    setFieldDrafts(prev => ({
+      ...prev,
+      [record.id]: { ...prev[record.id], ...patch },
+    }))
+    message.success('已更新（前端预览，待接入后端持久化）')
+  }
+
+  const groupRowIds = useMemo<GroupRowIds>(() => {
+    const date = new Map<string, number[]>()
+    const branch = new Map<string, number[]>()
+    const run = new Map<string, number[]>()
+    const push = (map: Map<string, number[]>, key: string, id: number) => {
+      const list = map.get(key)
+      if (list) list.push(id)
+      else map.set(key, [id])
+    }
+    for (const row of pageJobs) {
+      const branchKey = `${row._date}::${resolveBranch(row) || ''}`
+      const runKey = `${branchKey}::${row.run_id}`
+      push(date, row._date, row.id)
+      push(branch, branchKey, row.id)
+      push(run, runKey, row.id)
+    }
+    return { date, branch, run }
+  }, [pageJobs])
+
+  const selectedIdSet = useMemo(() => new Set(selectedRowKeys.map(Number)), [selectedRowKeys])
+
+  const exportColumnValueOptions = useMemo(() => {
+    const map = new Map<string, string[]>()
+    for (const col of EXPORT_COLUMNS) {
+      const values = new Set<string>()
+      for (const row of allJobs) {
+        const val = col.valueOf(row).trim()
+        if (val) values.add(val)
+      }
+      map.set(col.key, Array.from(values).sort((a, b) => (col.key === 'date' ? b.localeCompare(a) : a.localeCompare(b))))
+    }
+    return map
+  }, [allJobs])
+
+  const exportMatchedRows = useMemo(() => {
+    const baseRows = exportScope === 'selected' && selectedIdSet.size > 0
+      ? allJobs.filter(row => selectedIdSet.has(row.id))
+      : allJobs
+
+    const activeFilters = exportFilters.filter(f => f.columnKey && f.values.length > 0)
+    if (activeFilters.length === 0) return baseRows
+
+    return baseRows.filter(row => activeFilters.every(filter => {
+      const col = EXPORT_COLUMNS.find(c => c.key === filter.columnKey)
+      if (!col) return true
+      const cellValue = col.valueOf(row).trim().toLowerCase()
+      return filter.values.some(target => {
+        const normalized = target.trim().toLowerCase()
+        if (!normalized) return false
+        return cellValue === normalized || cellValue.includes(normalized)
+      })
+    }))
+  }, [allJobs, exportFilters, exportScope, selectedIdSet])
+
+  const [visibleColumnKeys, setVisibleColumnKeys] = useState<string[]>(loadVisibleColumnKeys)
+  const visibleColumnKeySet = useMemo(() => new Set(visibleColumnKeys), [visibleColumnKeys])
+
+  const openExportModal = () => {
+    setExportScope(selectedRowKeys.length > 0 ? 'selected' : 'all')
+    if (reuseTableColumns) {
+      setExportColumns(mapVisibleColsToExportCols(visibleColumnKeys))
+    }
+    setExportModalOpen(true)
+  }
+
+  const updateExportColumnsManual = (next: string[]) => {
+    if (reuseTableColumns) {
+      setReuseTableColumns(false)
+      window.localStorage.setItem(DAILY_FAILURE_EXPORT_REUSE_KEY, 'false')
+    }
+    setExportColumns(next)
+  }
+
+  const handleConfirmExport = () => {
+    const chosenCols = EXPORT_COLUMNS.filter(col => exportColumns.includes(col.key))
+    if (chosenCols.length === 0) {
+      message.warning('请至少勾选一列需要导出的字段')
+      return
+    }
+    const rowsToExport = exportMatchedRows
+    if (rowsToExport.length === 0) {
+      message.warning('当前条件下没有匹配的记录可导出')
+      return
+    }
+    window.localStorage.setItem(DAILY_FAILURE_EXPORT_COLS_KEY, JSON.stringify(exportColumns))
+    const blob = buildDailyFailureXlsxBlob(rowsToExport, chosenCols)
+    const objectUrl = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = `每日失败追踪_${startDate || '全部'}_${endDate || '全部'}.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(objectUrl)
+    setExportModalOpen(false)
+    message.success(`已导出 ${rowsToExport.length} 条记录（${chosenCols.length} 列）`)
+  }
+
+  const handleToggleGroupSelect = useCallback((ids: number[]) => {
+    if (ids.length === 0) return
+    setSelectedRowKeys(prev => {
+      const next = new Set(prev.map(Number))
+      const allSelected = ids.every(id => next.has(id))
+      if (allSelected) {
+        ids.forEach(id => next.delete(id))
+      } else {
+        ids.forEach(id => next.add(id))
+      }
+      return Array.from(next)
+    })
+  }, [])
+
+  const updateVisibleColumnKeys = useCallback((next: string[]) => {
+    if (next.length === 0) {
+      message.warning('请至少保留一列展示')
+      return
+    }
+    setVisibleColumnKeys(next)
+    try {
+      window.localStorage.setItem(DAILY_FAILURE_VISIBLE_COLS_KEY, JSON.stringify(next))
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [])
+
+  const tableColumns = useMemo(() => {
+    const allCols = buildJobColumns(
+      pageRowSpans,
+      groupRowIds,
+      selectedIdSet,
+      analysisByJobId,
+      submittingJobIds,
+      cancellingJobIds,
+      handleToggleGroupSelect,
+      (record) => { void handleAnalyzeRow(record) },
+      (record) => { void handleCancelRow(record) },
+      handleOpenAnalysis,
+      (record) => handleDeleteRows([record.id]),
+      (record, nextText) => { void handleUpdateProgress(record, nextText) },
+      (record, patch) => { void handleUpdateInlineField(record, patch) },
+    )
+    return allCols.filter((col) => visibleColumnKeySet.has(String(col.key)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageRowSpans, groupRowIds, selectedIdSet, analysisByJobId, submittingJobIds, cancellingJobIds, visibleColumnKeySet, handleToggleGroupSelect, handleAnalyzeRow, handleCancelRow, handleOpenAnalysis])
+
+  const normalizeFilters = useCallback((values: FailureTrackingFilters): FailureTrackingFilters => ({
+    branches: values.branches?.length ? values.branches : undefined,
+    keyword: values.keyword?.trim() || undefined,
+    runId: values.runId?.trim() || undefined,
+    hardwares: values.hardwares?.length ? values.hardwares : undefined,
+    modelFos: values.modelFos?.length ? values.modelFos : undefined,
+    owners: values.owners?.length ? values.owners : undefined,
+    isCiIssue: values.isCiIssue || undefined,
+    problemCategories: values.problemCategories?.length ? values.problemCategories : undefined,
+  }), [])
+
+  const applyFilters = useCallback((
+    values: FailureTrackingFilters,
+    options?: { forceRefetch?: boolean },
+  ) => {
+    const normalized = normalizeFilters(values)
+    const unchanged = currentPage === 1 && JSON.stringify(normalized) === JSON.stringify(filters)
+    setCurrentPage(1)
+    setFilters(normalized)
+    if (unchanged && options?.forceRefetch && displayMode === 'list') {
+      void refetchPage()
+    }
+  }, [currentPage, displayMode, filters, normalizeFilters, refetchPage])
+
+  const handleDateChange = (nextStart: Dayjs | null, nextEnd: Dayjs | null) => {
+    const nextStartStr = nextStart?.format('YYYY-MM-DD')
+    const nextEndStr = nextEnd?.format('YYYY-MM-DD')
+    const unchanged = currentPage === 1 && nextStartStr === startDate && nextEndStr === endDate
+    setCurrentPage(1)
+    if (!nextStart && !nextEnd) {
+      setCustomDateRange(null)
+      setDateFilterMode('all')
+    } else {
+      setDateFilterMode('custom')
+      setCustomDateRange([nextStart, nextEnd])
+    }
+    if (unchanged && displayMode === 'list') {
+      void refetchPage()
+    }
+  }
+
+  const handleToday = () => {
+    const today = dayjs()
+    const todayStr = today.format('YYYY-MM-DD')
+    const unchanged = currentPage === 1 && startDate === todayStr && endDate === todayStr
+    setCurrentPage(1)
+    setDateFilterMode('custom')
+    setCustomDateRange([today.startOf('day'), today.endOf('day')])
+    if (unchanged && displayMode === 'list') {
+      void refetchPage()
+    }
+  }
 
   return (
-    <div className="daily-failure-tracking-page" ref={tableWrapperRef}>
+    <div className="ci-board-section daily-cases-pro-table">
+      <DailyFailureFilterBar
+        dateRange={dateRange}
+        handleDateChange={handleDateChange}
+        handleToday={handleToday}
+        visibleColumnKeys={visibleColumnKeys}
+        visibleColumnKeySet={visibleColumnKeySet}
+        updateVisibleColumnKeys={updateVisibleColumnKeys}
+        filterFormRef={filterForm.ref}
+        filterCollapsed={filterCollapsed}
+        setFilterCollapsed={setFilterCollapsed}
+        filterFieldOptions={filterFieldOptions}
+        applyFilters={applyFilters}
+      />
+
       <DailyFailureAnalysisView
         displayMode={displayMode}
         setDisplayMode={setDisplayMode}
-        openExportModal={() => {}}
+        openExportModal={openExportModal}
         chartData={chartData}
         breakdownDimension={breakdownDimension}
         setBreakdownDimension={setBreakdownDimension}
@@ -549,71 +1082,130 @@ function DailyFailureTracking() {
       />
 
       {displayMode === 'list' && (
-        <Card
-          bordered={false}
-          title={
-            <Space>
-              <Button size="small" icon={<EditOutlined />} disabled={selectedRowKeys.length === 0} onClick={openBatchUpdate}>
+        <Card bordered={false}>
+          <div style={{ marginBottom: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <Space wrap size={8}>
+              <Button
+                type="primary"
+                size="small"
+                icon={<EditOutlined />}
+                disabled={selectedRowKeys.length === 0}
+                onClick={openBatchUpdate}
+              >
                 批量更新
               </Button>
-              <span>共 {totalStats.total} 条</span>
+              <Button
+                danger
+                size="small"
+                icon={<DeleteOutlined />}
+                disabled={selectedRowKeys.length === 0}
+                onClick={handleBatchDelete}
+              >
+                删除
+              </Button>
+              <Button
+                size="small"
+                icon={<RobotOutlined />}
+                disabled={selectedRowKeys.length === 0}
+                loading={batchAnalyzeMutation.isPending}
+                onClick={() => { void handleBatchAnalyze() }}
+              >
+                分析
+              </Button>
+              {selectedRowKeys.length > 0 && (
+                <Button size="small" onClick={() => setSelectedRowKeys([])}>取消选择</Button>
+              )}
             </Space>
-          }
-          extra={
-            <Segmented
-              size="small"
-              value={displayMode}
-              onChange={(value) => setDisplayMode(value as 'list' | 'analysis')}
-              options={[
-                { label: '列表', value: 'list' },
-                { label: '视图', value: 'analysis' },
-              ]}
+            <Space size={8}>
+              <Button size="small" icon={<DownloadOutlined />} onClick={openExportModal}>
+                导出 Excel
+              </Button>
+              <Segmented
+                size="small"
+                value={displayMode}
+                onChange={(value) => setDisplayMode(value as 'list' | 'analysis')}
+                options={[{ label: '列表', value: 'list' }, { label: '视图', value: 'analysis' }]}
+              />
+            </Space>
+          </div>
+          <div ref={tableWrapperRef}>
+            <RefreshLayout
+              refresh={() => Promise.all([refetchPage(), refetchAnalyses()])}
+              refreshing={isPageFetching}
+              table={(
+                <Table
+                  className="ci-failure-sheet-table"
+                  bordered
+                  columns={tableColumns}
+                  dataSource={pageJobs}
+                  loading={isPageLoading}
+                  rowKey="id"
+                  rowSelection={{
+                    selectedRowKeys,
+                    preserveSelectedRowKeys: true,
+                    onChange: setSelectedRowKeys,
+                  }}
+                  pagination={{
+                    current: currentPage,
+                    pageSize,
+                    total: totalPageItems,
+                    hideOnSinglePage: false,
+                    showSizeChanger: true,
+                    showQuickJumper: true,
+                    pageSizeOptions: ['10', '20', '30', '50', '100'],
+                    onChange: (page, nextPageSize) => {
+                      setCurrentPage(nextPageSize !== pageSize ? 1 : page)
+                      if (nextPageSize !== pageSize) {
+                        setPageSize(nextPageSize)
+                      }
+                    },
+                    showTotal: (total, range) => (
+                      <span className="daily-table-pagination-total">
+                        <RefreshButton disabled={isPageFetching} />
+                        <span>
+                          {total > 0 ? `第 ${range[0]}-${range[1]} 条 / 共 ${total} 条` : '共 0 条'}
+                        </span>
+                      </span>
+                    ),
+                  }}
+                  scroll={{ x: 'max-content' }}
+                  size="middle"
+                />
+              )}
             />
-          }
-        >
-          <Table
-            rowKey="id"
-            dataSource={pageJobs}
-            loading={isPageLoading || isPageFetching}
-            rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
-            columns={[
-              { title: '日期', dataIndex: '_date', width: 110 },
-              { title: '用例名称', dataIndex: 'job_name', render: (v: string, r: DailyFailureRow) => r.display_name || v },
-              {
-                title: '操作',
-                key: 'action',
-                width: 100,
-                render: (_: unknown, r: DailyFailureRow) => (
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => {
-                      setEditingJob(r)
-                      setEditStatus(r.processing_status || '未处理')
-                      setEditOwner(r.owner || '')
-                      setEditProblemCategory(parseProblemCategories(r.problem_category))
-                      setEditIsCiIssue(r.is_ci_issue === true ? 'yes' : r.is_ci_issue === false ? 'no' : undefined)
-                      setEditRelatedPr(r.related_pr || '')
-                      setEditNotes(r.notes || '')
-                      setEditProcessingTime(r.processing_time ? dayjs(r.processing_time) : null)
-                      setEditClosureTime(r.closure_time ? dayjs(r.closure_time) : null)
-                    }}
-                  >
-                    编辑
-                  </Button>
-                ),
-              },
-            ]}
-            pagination={{
-              current: currentPage,
-              pageSize,
-              total: totalPageItems,
-              onChange: (page) => setCurrentPage(page),
-            }}
-            size="middle"
-          />
+          </div>
         </Card>
       )}
+
+      <DailyFailureExportModal
+        open={exportModalOpen}
+        onCancel={() => setExportModalOpen(false)}
+        isFullFetching={isFullFetching}
+        isExportAnalysesFetching={isExportAnalysesFetching}
+        exportMatchedCount={exportMatchedRows.length}
+        exportColumns={exportColumns}
+        reuseTableColumns={reuseTableColumns}
+        onToggleReuse={(checked) => {
+          setReuseTableColumns(checked)
+          window.localStorage.setItem(DAILY_FAILURE_EXPORT_REUSE_KEY, String(checked))
+          if (checked) {
+            setExportColumns(mapVisibleColsToExportCols(visibleColumnKeys))
+          }
+        }}
+        onConfirm={handleConfirmExport}
+        exportScope={exportScope}
+        onChangeScope={setExportScope}
+        selectedCount={selectedRowKeys.length}
+        allJobsCount={allJobs.length}
+        exportFilters={exportFilters}
+        setExportFilters={setExportFilters}
+        exportColumnValueOptions={exportColumnValueOptions}
+        onAddFilter={() => {
+          const id = exportFilterSeq.current++
+          setExportFilters(prev => [...prev, { id, columnKey: 'hardware', values: [] }])
+        }}
+        updateExportColumnsManual={updateExportColumnsManual}
+      />
 
       <DailyFailureBatchEditModal
         open={batchEditing}
