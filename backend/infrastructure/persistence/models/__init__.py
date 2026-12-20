@@ -37,7 +37,7 @@ __all__ = [
     "WorkflowConfig", "PerformanceData", "JobOwner", "NightlyTestCase", "ModelFoMapping", "ModelFoMaster",
     "ModelSyncConfig", "ProjectDashboardConfig", "KubernetesClusterConfig",
     "DailyPR", "DailyIssue", "DailyCommit", "DailySummary", "LLMProviderConfig",
-    "DailyReportHistory", "ResourceNpuMetrics", "JobFailureAnalysis",
+    "DailyReportHistory", "ResourceNpuMetrics", "JobFailureAnalysis", "CIAnalysisEvaluation",
     "ResourceNodeMetrics",
     "AlertRule", "AlertConditionGroup", "AlertCondition", "AlertHistory",
     "JobFailureAnalysis",
@@ -69,6 +69,10 @@ __all__ = [
 ]
 
 
+from infrastructure.persistence.models.ci_workflow_watch import (
+    CIRunInputsCache,
+    CIWorkflowWatchConfig,
+)
 from infrastructure.persistence.models.daily_pipeline_collection import (
     DailyPipelineCollectionNode,
     DailyPipelineCollectionRun,
@@ -353,6 +357,7 @@ class DailyFailureRecord(Base):
     # 人工处理状态
     processing_status = Column(String(20), default="未处理", index=True)
     problem_category = Column(String(50))  # 问题分类
+    is_ci_issue = Column(Boolean, nullable=True, index=True)  # 是否为 CI 问题导致失败（AI 回填 + 人工可修改）
     related_pr = Column(String(20))  # 关联 PR 号
     notes = Column(Text)
     updated_by = Column(String(50))
@@ -764,6 +769,45 @@ class JobFailureAnalysis(Base):
     share_token = Column(String(64), unique=True)  # 公开分享 token
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+
+class CIAnalysisEvaluation(Base):
+    """CI 失败分析 Agent 评价记录表（独立主表，与 Daily 流水线及每日失败追踪解耦）"""
+    __tablename__ = "ci_analysis_evaluations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    analysis_id = Column(
+        Integer,
+        ForeignKey("job_failure_analysis.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    job_id = Column(BigInteger, nullable=False, index=True)
+    run_id = Column(BigInteger, nullable=False, index=True)
+    workflow_name = Column(String(100), nullable=False, index=True)
+    job_name = Column(String(500), nullable=False)
+    case_name = Column(String(255), nullable=False)
+    branch = Column(String(100), nullable=True)
+    hardware = Column(String(50), nullable=True)
+    job_url = Column(String(500), nullable=True)
+    failure_date = Column(TIMESTAMP, nullable=False, index=True)
+    analyzed_at = Column(TIMESTAMP, nullable=False, default=lambda: datetime.now(UTC), index=True)
+    llm_model = Column(String(100), nullable=True)
+    problem_category = Column(String(50), nullable=True, index=True)
+    secondary_categories = Column(JSON, nullable=True)
+    headline = Column(String(500), nullable=True)
+    pr_verdict = Column(String(32), nullable=True)
+    culprit_pr_url = Column(String(500), nullable=True)
+    candidate_prs = Column(JSON, nullable=True)
+    has_classification = Column(Boolean, nullable=False, default=False)
+    has_localization = Column(Boolean, nullable=False, default=False)
+    # 人工评价字段
+    classification = Column(String(16), nullable=True)  # bingo / garbage
+    localization = Column(String(16), nullable=True)    # bingo / garbage
+    reason = Column(Text, nullable=True)                # 不准确原因分析
+    reviewer = Column(String(255), nullable=True)       # 评价人
+    evaluated_at = Column(TIMESTAMP, nullable=True)     # 最近评价时间（并发乐观锁）
+    created_at = Column(TIMESTAMP, nullable=False, default=lambda: datetime.now(UTC))
 
 
 class JobLogSummary(Base):

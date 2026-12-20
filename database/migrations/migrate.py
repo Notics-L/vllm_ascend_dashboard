@@ -23,11 +23,18 @@ if not application_root.is_dir():
 sys.path.insert(0, str(application_root))
 
 from database.bootstrap import create_tables_with_latest_schema
+from database.migrations.add_daily_failure_is_ci_issue import (
+    run as migrate_add_daily_failure_is_ci_issue,
+)
+from database.migrations.ci_analysis_evaluations import (
+    run as migrate_ci_analysis_evaluations,
+)
 from database.migrations.ci_npu_facts import run as migrate_ci_npu_facts
 from database.migrations.ci_npu_queue_snapshot_physical_running import (
     run as migrate_ci_npu_queue_snapshot_physical_running,
 )
 from database.migrations.ci_npu_queue_snapshots import run as migrate_ci_npu_queue_snapshots
+from database.migrations.ci_workflow_watch_config import run as migrate_ci_workflow_watch_config
 from database.migrations.daily_pipeline_case_counts import run as migrate_daily_case_counts
 from database.migrations.daily_pipeline_case_recommendation import run as migrate_daily_case_recommendation
 from database.migrations.daily_pipeline_collection import run as migrate_daily_collection
@@ -230,6 +237,9 @@ async def migrate() -> None:
     await migrate_workflow_actions()
     await migrate_workflow_action_schedules()
     await migrate_python_functions()
+    await migrate_ci_workflow_watch_config()
+    await migrate_add_daily_failure_is_ci_issue()
+    await migrate_ci_analysis_evaluations()
     notifications_result = await migrate_notifications()
     await migrate_users_email_optional()
     users_after = await _user_count()

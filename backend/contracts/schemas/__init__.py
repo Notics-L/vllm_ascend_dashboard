@@ -351,6 +351,25 @@ class WorkflowStatusRun(BaseModel):
     cases: WorkflowCaseStats | None = None
 
 
+class WorkflowStatusSummary(BaseModel):
+    total: int = 0
+    success: int = 0
+    failure: int = 0
+    running: int = 0
+
+
+class WorkflowStatusPageResponse(BaseModel):
+    items: list[WorkflowStatusRun]
+    total: int
+    page: int
+    page_size: int
+    stats: WorkflowStatusSummary
+
+
+class WorkflowStatusDeleteRequest(BaseModel):
+    run_ids: list[int] = Field(..., min_length=1, max_length=500)
+
+
 class CIJobBase(BaseModel):
     """CI Job 基础 Schema"""
     job_id: int
@@ -467,6 +486,7 @@ class DailyFailureJob(BaseModel):
     closure_time: datetime | None = None
     processing_status: str = "未处理"
     problem_category: str | None = None
+    is_ci_issue: bool | None = None
     related_pr: str | None = None
     notes: str | None = None
     updated_by: str | None = None
@@ -487,9 +507,13 @@ class DailyFailureStats(BaseModel):
 
 class DailyFailureUpdateRequest(BaseModel):
     """更新处理状态请求"""
-    processing_status: str = Field(..., pattern="^(未处理|处理中|已关闭)$")
+    processing_status: str | None = Field(
+        default=None,
+        pattern="^(未处理|处理中|已关闭)$",
+    )
     owner: str | None = Field(default=None, max_length=100)
     problem_category: str | None = None
+    is_ci_issue: bool | None = None
     related_pr: str | None = None
     notes: str | None = None
     processing_time: datetime | None = None
@@ -505,6 +529,7 @@ class DailyFailureBatchUpdateRequest(BaseModel):
     )
     owner: str | None = Field(default=None, max_length=100)
     problem_category: str | None = None
+    is_ci_issue: bool | None = None
     related_pr: str | None = None
     notes: str | None = None
     processing_time: datetime | None = None
@@ -516,6 +541,32 @@ class DailyFailureListResponse(BaseModel):
     date: str
     stats: DailyFailureStats
     jobs: list[DailyFailureJob]
+
+
+class DailyFailureFilterOptions(BaseModel):
+    """每日失败追踪筛选项"""
+    branches: list[str] = Field(default_factory=list)
+    hardwares: list[str] = Field(default_factory=list)
+    model_fos: list[str] = Field(default_factory=list)
+    owners: list[str] = Field(default_factory=list)
+
+
+class DailyFailurePageResponse(BaseModel):
+    """每日失败追踪服务端分页响应"""
+    items: list[DailyFailureJob]
+    total: int
+    page: int
+    page_size: int
+    filter_options: DailyFailureFilterOptions = Field(default_factory=DailyFailureFilterOptions)
+
+
+class NightlyConfigModelFoUpdateRequest(BaseModel):
+    """更新 Nightly 用例表中的模型 FO（仅按用例名称绑定）"""
+    name: str = Field(..., min_length=1, max_length=500)
+    model_path: str | None = Field(None, max_length=500)
+    section: str | None = Field(None, max_length=64)
+    branch: str | None = Field(None, max_length=100)
+    model_fo: str | None = Field(None, max_length=100)
 
 
 # ============ Nightly Test Case Schemas ============
