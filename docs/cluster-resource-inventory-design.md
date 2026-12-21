@@ -145,6 +145,20 @@
 - `310P3` → `310p3`
 - 只汇总 `target_clusters` 内且在清单中存在的机型卡片。
 
+### 5.3 POST `/inventory/refresh`（管理员）
+
+从上游快照（默认 `ascend-gha-runners/docs` 的 `docs/assets/cluster-resources.json`，可用环境变量 `CLUSTER_INVENTORY_SOURCE_URL` 覆盖）重新拉取并转换台账：
+
+- 转换时保留本地已维护的地域、名称别名、机型名与架构。
+- 以原子写方式覆盖 `backend/resource_dashboard/cluster_inventory.json`，并清空进程内缓存。
+- 失败返回 `502`，本地旧台账继续可用。
+
+也可通过脚本离线刷新：
+
+```bash
+python scripts/sync_cluster_inventory.py
+```
+
 ## 6. 前端设计
 
 ### 6.1 入口
@@ -192,7 +206,7 @@
 3. 增加 schema 与 API，确认 OpenAPI 输出与鉴权一致。
 4. 前端服务层与组件，接入 Tab。
 5. 验证：后端 `uv run pytest` + `uv run ruff check .`；前端 `pnpm build` / `pnpm lint`。
-6. 后续阶段（不在本期）：从对方仓库 `cluster-inventory.yaml` 自动同步；将矩阵单元格叠加实时 NPU 利用率；迁移到数据库表并做管理端编辑。
+6. 后续阶段：将矩阵单元格叠加实时 NPU 利用率；迁移到数据库表并做管理端编辑；把 `scripts/sync_cluster_inventory.py` 接入定时任务。
 
 ## 9. 风险与对策
 

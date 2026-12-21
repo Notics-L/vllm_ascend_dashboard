@@ -23,7 +23,7 @@ from infrastructure.clients.kubernetes_client import encrypt_kubeconfig
 from infrastructure.core.config import settings
 from infrastructure.persistence.models import KubernetesClusterConfig
 from npu_queue.replay import load_dashboard_replay
-from resource_dashboard.cluster_inventory import build_inventory, query_routes
+from resource_dashboard.cluster_inventory import build_inventory, query_routes, refresh_inventory
 from resource_dashboard.metrics_query import PersistedResourceMetricsService
 from resource_dashboard.node_utilization import query_node_utilization_heatmap
 from resource_dashboard.service import ResourceDashboardService
@@ -343,3 +343,16 @@ async def get_cluster_inventory_routes(
     """Return Karmada routes matching a repository substring."""
 
     return query_routes(repository)
+
+
+@router.post("/inventory/refresh", response_model=ClusterInventoryResponse)
+async def refresh_cluster_inventory(current_user: CurrentAdminUser):
+    """Pull the upstream ledger snapshot and rewrite the local inventory."""
+
+    try:
+        return await refresh_inventory()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"上游台账刷新失败：{exc}",
+        ) from exc
