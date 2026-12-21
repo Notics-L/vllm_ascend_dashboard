@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import logging
 import re
 from datetime import UTC, datetime
@@ -10,6 +12,9 @@ from typing import Any
 
 import httpx
 import yaml
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 from sqlalchemy import and_, delete, distinct, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +28,7 @@ from tooling.model_fo_mapping import (
     load_model_fo_and_pl_mappings,
     lookup_case_model_fo,
     lookup_case_pl,
+    set_case_model_fo_and_pl_mapping,
     set_case_model_fo_mapping,
     set_case_pl_mapping,
 )
@@ -47,6 +53,26 @@ SECTION_LABELS = {
     "double_node": "双机",
     "multi_card": "多卡",
     "accuracy": "精度",
+}
+
+NIGHTLY_CASE_EXPORT_HEADERS = (
+    "用例名称",
+    "覆盖机型",
+    "测试配置",
+    "Runner",
+    "模型FO",
+    "PL",
+)
+
+_IMPORT_HEADER_ALIASES: dict[str, str] = {
+    "用例名称": "name",
+    "模型fo": "model_fo",
+    "模型 fo": "model_fo",
+    "model_fo": "model_fo",
+    "pl": "pl",
+    "责任组pl": "pl",
+    "责任组 pl": "pl",
+    "owner_group_pl": "pl",
 }
 
 
@@ -425,6 +451,127 @@ def _serialize_case_row(
     }
 
 
+async def _query_filtered_nightly_cases(
+    db: AsyncSession,
+    *,
+    ref: str,
+    coverage: str,
+    keyword: str,
+    fo_map: dict[str, str],
+    pl_map: dict[str, str],
+) -> tuple[list[str], str | None, list[Any], bool]:
+    """Build coverage options, synced_at, and SQLAlchemy WHERE clauses for a Nightly branch."""
+    coverage_options: list[str] = []
+    seen_coverages: set[str] = set()
+    combos_by_cov: dict[str, list[tuple[str, str, int]]] = {}
+    synced_at: str | None = None
+    where_clauses: list[Any] = [NightlyTestCase.source_branch == ref]
+    empty_result = False
+
+    if not ref:
+        return coverage_options, synced_at, where_clauses, True
+
+    combo_rows = (
+        await db.execute(
+            select(
+                NightlyTestCase.hardware,
+                NightlyTestCase.section,
+                NightlyTestCase.node_size,
+            )
+            .where(NightlyTestCase.source_branch == ref)
+            .distinct()
+            .order_by(
+                NightlyTestCase.hardware,
+                NightlyTestCase.section,
+                NightlyTestCase.node_size,
+            )
+        )
+    ).all()
+    for hw, sec, sz in combo_rows:
+        combo = (hw or "", sec or "single_node", int(sz or 1))
+        cov = _format_coverage_model({"hardware": combo[0], "section": combo[1], "size": combo[2]})
+        if cov not in seen_coverages:
+            seen_coverages.add(cov)
+            coverage_options.append(cov)
+        combos_by_cov.setdefault(cov, []).append(combo)
+
+    latest_ts = (
+        await db.execute(
+            select(
+                func.max(func.coalesce(NightlyTestCase.updated_at, NightlyTestCase.created_at))
+            ).where(NightlyTestCase.source_branch == ref)
+        )
+    ).scalar_one_or_none()
+    if latest_ts is not None:
+        synced_at = (
+            latest_ts.replace(tzinfo=UTC)
+            if latest_ts.tzinfo is None
+            else latest_ts.astimezone(UTC)
+        ).isoformat()
+
+    cov_filter = (coverage or "").strip()
+    kw_filter = (keyword or "").strip().lower()
+
+    if cov_filter:
+        matched_combos = combos_by_cov.get(cov_filter, [])
+        if not matched_combos:
+            empty_result = True
+        else:
+            where_clauses.append(
+                or_(
+                    *(
+                        and_(
+                            NightlyTestCase.hardware == hw,
+                            NightlyTestCase.section == sec,
+                            NightlyTestCase.node_size == sz,
+                        )
+                        for hw, sec, sz in matched_combos
+                    )
+                )
+            )
+
+    if not empty_result and kw_filter:
+        kw_clauses: list[Any] = [
+            func.lower(NightlyTestCase.job_name).contains(kw_filter, autoescape=True),
+            func.lower(func.coalesce(NightlyTestCase.test_model, "")).contains(
+                kw_filter, autoescape=True
+            ),
+            func.lower(func.coalesce(NightlyTestCase.model_fo, "")).contains(
+                kw_filter, autoescape=True
+            ),
+            func.lower(func.coalesce(NightlyTestCase.pl, "")).contains(
+                kw_filter, autoescape=True
+            ),
+            func.lower(func.coalesce(NightlyTestCase.runner_os, "")).contains(
+                kw_filter, autoescape=True
+            ),
+        ]
+        for cov_label, combos in combos_by_cov.items():
+            if kw_filter in cov_label.lower():
+                for hw, sec, sz in combos:
+                    kw_clauses.append(
+                        and_(
+                            NightlyTestCase.hardware == hw,
+                            NightlyTestCase.section == sec,
+                            NightlyTestCase.node_size == sz,
+                        )
+                    )
+        matched_case_keys = sorted(
+            {
+                *(k for k, v in fo_map.items() if kw_filter in (v or "").lower()),
+                *(k for k, v in pl_map.items() if kw_filter in (v or "").lower()),
+            }
+        )
+        if matched_case_keys:
+            for i in range(0, len(matched_case_keys), 500):
+                kw_clauses.append(
+                    func.lower(NightlyTestCase.job_name).in_(matched_case_keys[i : i + 500])
+                )
+        where_clauses.append(or_(*kw_clauses))
+
+    return coverage_options, synced_at, where_clauses, empty_result
+
+
 async def get_nightly_config_cases(
     db: AsyncSession,
     *,
@@ -469,140 +616,43 @@ async def get_nightly_config_cases(
         ref = ""
 
     fo_map, pl_map = await load_model_fo_and_pl_mappings(db)
-    coverage_options: list[str] = []
-    seen_coverages: set[str] = set()
-    combos_by_cov: dict[str, list[tuple[str, str, int]]] = {}
-    synced_at: str | None = None
+    coverage_options, synced_at, where_clauses, empty_result = await _query_filtered_nightly_cases(
+        db,
+        ref=ref,
+        coverage=coverage,
+        keyword=keyword,
+        fo_map=fo_map,
+        pl_map=pl_map,
+    )
     total = 0
     paged_items: list[dict[str, Any]] = []
 
-    if ref:
-        combo_rows = (
-            await db.execute(
-                select(
-                    NightlyTestCase.hardware,
-                    NightlyTestCase.section,
-                    NightlyTestCase.node_size,
+    if not empty_result:
+        total = int(
+            (
+                await db.execute(
+                    select(func.count(NightlyTestCase.id)).where(*where_clauses)
                 )
-                .where(NightlyTestCase.source_branch == ref)
-                .distinct()
-                .order_by(
-                    NightlyTestCase.hardware,
-                    NightlyTestCase.section,
-                    NightlyTestCase.node_size,
+            ).scalar_one()
+            or 0
+        )
+        offset = (safe_page - 1) * safe_page_size
+        page_rows = list(
+            (
+                await db.execute(
+                    select(NightlyTestCase)
+                    .where(*where_clauses)
+                    .order_by(
+                        NightlyTestCase.hardware,
+                        NightlyTestCase.job_name,
+                        NightlyTestCase.id,
+                    )
+                    .offset(offset)
+                    .limit(safe_page_size)
                 )
-            )
-        ).all()
-        for hw, sec, sz in combo_rows:
-            combo = (hw or "", sec or "single_node", int(sz or 1))
-            cov = _format_coverage_model({"hardware": combo[0], "section": combo[1], "size": combo[2]})
-            if cov not in seen_coverages:
-                seen_coverages.add(cov)
-                coverage_options.append(cov)
-            combos_by_cov.setdefault(cov, []).append(combo)
-
-        latest_ts = (
-            await db.execute(
-                select(
-                    func.max(func.coalesce(NightlyTestCase.updated_at, NightlyTestCase.created_at))
-                ).where(NightlyTestCase.source_branch == ref)
-            )
-        ).scalar_one_or_none()
-        if latest_ts is not None:
-            synced_at = (
-                latest_ts.replace(tzinfo=UTC)
-                if latest_ts.tzinfo is None
-                else latest_ts.astimezone(UTC)
-            ).isoformat()
-
-        where_clauses: list[Any] = [NightlyTestCase.source_branch == ref]
-        cov_filter = (coverage or "").strip()
-        kw_filter = (keyword or "").strip().lower()
-        empty_result = False
-
-        if cov_filter:
-            matched_combos = combos_by_cov.get(cov_filter, [])
-            if not matched_combos:
-                empty_result = True
-            else:
-                where_clauses.append(
-                    or_(
-                        *(
-                            and_(
-                                NightlyTestCase.hardware == hw,
-                                NightlyTestCase.section == sec,
-                                NightlyTestCase.node_size == sz,
-                            )
-                            for hw, sec, sz in matched_combos
-                        )
-                    )
-                )
-
-        if not empty_result and kw_filter:
-            kw_clauses: list[Any] = [
-                func.lower(NightlyTestCase.job_name).contains(kw_filter, autoescape=True),
-                func.lower(func.coalesce(NightlyTestCase.test_model, "")).contains(
-                    kw_filter, autoescape=True
-                ),
-                func.lower(func.coalesce(NightlyTestCase.model_fo, "")).contains(
-                    kw_filter, autoescape=True
-                ),
-                func.lower(func.coalesce(NightlyTestCase.pl, "")).contains(
-                    kw_filter, autoescape=True
-                ),
-                func.lower(func.coalesce(NightlyTestCase.runner_os, "")).contains(
-                    kw_filter, autoescape=True
-                ),
-            ]
-            for cov_label, combos in combos_by_cov.items():
-                if kw_filter in cov_label.lower():
-                    for hw, sec, sz in combos:
-                        kw_clauses.append(
-                            and_(
-                                NightlyTestCase.hardware == hw,
-                                NightlyTestCase.section == sec,
-                                NightlyTestCase.node_size == sz,
-                            )
-                        )
-            matched_case_keys = sorted(
-                {
-                    *(k for k, v in fo_map.items() if kw_filter in (v or "").lower()),
-                    *(k for k, v in pl_map.items() if kw_filter in (v or "").lower()),
-                }
-            )
-            if matched_case_keys:
-                for i in range(0, len(matched_case_keys), 500):
-                    kw_clauses.append(
-                        func.lower(NightlyTestCase.job_name).in_(matched_case_keys[i : i + 500])
-                    )
-            where_clauses.append(or_(*kw_clauses))
-
-        if not empty_result:
-            total = int(
-                (
-                    await db.execute(
-                        select(func.count(NightlyTestCase.id)).where(*where_clauses)
-                    )
-                ).scalar_one()
-                or 0
-            )
-            offset = (safe_page - 1) * safe_page_size
-            page_rows = list(
-                (
-                    await db.execute(
-                        select(NightlyTestCase)
-                        .where(*where_clauses)
-                        .order_by(
-                            NightlyTestCase.hardware,
-                            NightlyTestCase.job_name,
-                            NightlyTestCase.id,
-                        )
-                        .offset(offset)
-                        .limit(safe_page_size)
-                    )
-                ).scalars().all()
-            )
-            paged_items = [_serialize_case_row(row, fo_map, pl_map) for row in page_rows]
+            ).scalars().all()
+        )
+        paged_items = [_serialize_case_row(row, fo_map, pl_map) for row in page_rows]
 
     return {
         "repository": repository,
@@ -618,6 +668,451 @@ async def get_nightly_config_cases(
         "page_size": safe_page_size,
         "total": total,
         "items": paged_items,
+    }
+
+
+async def export_nightly_config_cases_xlsx(
+    db: AsyncSession,
+    *,
+    branch: str = "",
+    coverage: str = "",
+    keyword: str = "",
+) -> tuple[bytes, str, int]:
+    """Export all matching Nightly config cases to an Excel (.xlsx) workbook."""
+    watch_cfg = await get_watch_config(db)
+    repository = (watch_cfg.defaultRepository or "").strip()
+    patterns_str = watch_cfg.nightlySyncBranchPatterns
+
+    ref = ""
+    if repository and parse_branch_patterns(patterns_str):
+        branches = await resolve_nightly_sync_branches(db, repository, patterns_str, fetch_github=False)
+        requested = (branch or "").strip()
+        if requested and requested in branches:
+            ref = requested
+        elif branches:
+            ref = branches[0]
+    elif (branch or "").strip():
+        ref = branch.strip()
+    else:
+        first_branch = (
+            await db.execute(select(NightlyTestCase.source_branch).distinct().limit(1))
+        ).scalar_one_or_none()
+        ref = str(first_branch or "main")
+
+    fo_map, pl_map = await load_model_fo_and_pl_mappings(db)
+    _, _, where_clauses, empty_result = await _query_filtered_nightly_cases(
+        db,
+        ref=ref,
+        coverage=coverage,
+        keyword=keyword,
+        fo_map=fo_map,
+        pl_map=pl_map,
+    )
+    items: list[dict[str, Any]] = []
+    if not empty_result:
+        rows = list(
+            (
+                await db.execute(
+                    select(NightlyTestCase)
+                    .where(*where_clauses)
+                    .order_by(
+                        NightlyTestCase.hardware,
+                        NightlyTestCase.job_name,
+                        NightlyTestCase.id,
+                    )
+                )
+            ).scalars().all()
+        )
+        items = [_serialize_case_row(row, fo_map, pl_map) for row in rows]
+
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Nightly用例"
+    ws.freeze_panes = "A2"
+    ws.views.sheetView[0].showGridLines = True
+
+    font_family = "Microsoft YaHei"
+    thin_side = Side(style="thin", color="CBD5E1")
+    header_bottom = Side(style="medium", color="1E3A8A")
+    header_side = Side(style="thin", color="334155")
+    cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    header_border = Border(left=header_side, right=header_side, top=header_side, bottom=header_bottom)
+
+    header_font = Font(name=font_family, bold=True, size=10.5, color="FFFFFF")
+    readonly_header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    editable_header_fill = PatternFill(start_color="2563EB", end_color="2563EB", fill_type="solid")
+
+    name_font = Font(name=font_family, bold=True, size=10, color="0F172A")
+    body_font = Font(name=font_family, size=10, color="1E293B")
+    muted_font = Font(name=font_family, size=9.5, color="475569")
+    owner_font = Font(name=font_family, size=10, color="0F172A")
+
+    zebra_even_fill = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+    zebra_odd_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    editable_even_fill = PatternFill(start_color="F8FBFF", end_color="F8FBFF", fill_type="solid")
+    editable_odd_fill = PatternFill(start_color="EFF6FF", end_color="EFF6FF", fill_type="solid")
+
+    hw_styles: dict[str, tuple[PatternFill, Font]] = {
+        "A2": (
+            PatternFill(start_color="ECFEFF", end_color="ECFEFF", fill_type="solid"),
+            Font(name=font_family, bold=True, size=9.5, color="0E7490"),
+        ),
+        "A3-560T": (
+            PatternFill(start_color="F5F3FF", end_color="F5F3FF", fill_type="solid"),
+            Font(name=font_family, bold=True, size=9.5, color="6D28D9"),
+        ),
+        "A3": (
+            PatternFill(start_color="EFF6FF", end_color="EFF6FF", fill_type="solid"),
+            Font(name=font_family, bold=True, size=9.5, color="1D4ED8"),
+        ),
+        "A5": (
+            PatternFill(start_color="FFF7ED", end_color="FFF7ED", fill_type="solid"),
+            Font(name=font_family, bold=True, size=9.5, color="C2410C"),
+        ),
+        "310P": (
+            PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid"),
+            Font(name=font_family, bold=True, size=9.5, color="475569"),
+        ),
+    }
+
+    def _display_width(text: str) -> int:
+        width = 0
+        for ch in text:
+            width += 2 if ord(ch) > 127 else 1
+        return width
+
+    ws.append(list(NIGHTLY_CASE_EXPORT_HEADERS))
+    ws.row_dimensions[1].height = 30
+    header_align_center = Alignment(horizontal="center", vertical="center")
+    header_align_left = Alignment(horizontal="left", vertical="center", indent=1)
+    for col_idx in range(1, len(NIGHTLY_CASE_EXPORT_HEADERS) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.font = header_font
+        cell.fill = editable_header_fill if col_idx in (5, 6) else readonly_header_fill
+        cell.border = header_border
+        cell.alignment = header_align_center if col_idx in (2, 5, 6) else header_align_left
+
+    align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    align_left_indent = Alignment(horizontal="left", vertical="center", indent=1, wrap_text=True)
+    align_center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    col_bounds = (
+        (26, 42),  # 用例名称
+        (13, 16),  # 覆盖机型
+        (34, 54),  # 测试配置
+        (22, 32),  # Runner
+        (15, 22),  # 模型FO
+        (15, 22),  # PL
+    )
+    max_widths = [_display_width(h) + 6 for h in NIGHTLY_CASE_EXPORT_HEADERS]
+
+    row_values_list: list[tuple[str, str, str, str, str, str, str]] = []
+    for item in items:
+        coverage_label = _format_coverage_model(item)
+        models = item.get("models") or []
+        config_text = ", ".join(models) if models else (item.get("model_path") or "")
+        row_tuple = (
+            str(item.get("name") or ""),
+            coverage_label,
+            config_text,
+            str(item.get("runner_os") or ""),
+            str(item.get("model_fo") or ""),
+            str(item.get("pl") or ""),
+            str(item.get("hardware") or "").upper(),
+        )
+        row_values_list.append(row_tuple)
+        for idx in range(6):
+            max_widths[idx] = max(max_widths[idx], _display_width(row_tuple[idx]) + 4)
+
+    final_widths = [
+        max(bounds[0], min(bounds[1], w))
+        for w, bounds in zip(max_widths, col_bounds, strict=True)
+    ]
+    for col_idx, width in enumerate(final_widths, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    config_col_width = max(20, final_widths[2] - 2)
+    name_col_width = max(16, final_widths[0] - 2)
+
+    for row_offset, (name_val, cov_val, cfg_val, runner_val, fo_val, pl_val, hw_code) in enumerate(
+        row_values_list, start=2
+    ):
+        ws.append([name_val, cov_val, cfg_val, runner_val, fo_val, pl_val])
+        is_odd = (row_offset % 2) == 1
+        base_fill = zebra_odd_fill if is_odd else zebra_even_fill
+        edit_fill = editable_odd_fill if is_odd else editable_even_fill
+        hw_fill, hw_font = hw_styles.get(hw_code, (base_fill, body_font))
+
+        for col_idx in range(1, 7):
+            c = ws.cell(row=row_offset, column=col_idx)
+            c.border = cell_border
+            if col_idx == 1:
+                c.font = name_font
+                c.fill = base_fill
+                c.alignment = align_left_indent
+            elif col_idx == 2:
+                c.font = hw_font
+                c.fill = hw_fill
+                c.alignment = align_center
+            elif col_idx == 3:
+                c.font = body_font
+                c.fill = base_fill
+                c.alignment = align_left
+            elif col_idx == 4:
+                c.font = muted_font
+                c.fill = base_fill
+                c.alignment = align_left
+            else:
+                c.font = owner_font
+                c.fill = edit_fill
+                c.alignment = align_center
+
+        # Dynamic row height so wrapped test configs never clip vertically
+        cfg_lines = max(1, (_display_width(cfg_val) + config_col_width - 1) // config_col_width)
+        name_lines = max(1, (_display_width(name_val) + name_col_width - 1) // name_col_width)
+        max_lines = min(6, max(cfg_lines, name_lines))
+        ws.row_dimensions[row_offset].height = max(24, 10 + max_lines * 16)
+
+    last_row = max(1, len(row_values_list) + 1)
+    ws.auto_filter.ref = f"A1:F{last_row}"
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    safe_branch = re.sub(r"[^a-zA-Z0-9._-]+", "_", ref or "all").strip("_") or "all"
+    filename = f"nightly_cases_{safe_branch}.xlsx"
+    return buf.getvalue(), filename, len(row_values_list)
+
+
+def _normalize_import_header(raw: Any) -> str:
+    text = str(raw or "").strip().lstrip("\ufeff")
+    return _IMPORT_HEADER_ALIASES.get(text.lower(), "")
+
+
+def parse_nightly_cases_import_file(
+    content: bytes,
+    filename: str = "",
+) -> tuple[bool, bool, list[dict[str, str]]]:
+    """Parse an exported Nightly cases Excel (.xlsx) or CSV file for FO/PL batch updates."""
+    lower_name = (filename or "").strip().lower()
+    raw_rows: list[list[Any]] = []
+    if lower_name.endswith(".csv"):
+        decoded: str | None = None
+        for enc in ("utf-8-sig", "utf-8", "gb18030"):
+            try:
+                decoded = content.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if decoded is None:
+            raise ValueError("CSV 文件编码无法识别，请使用 UTF-8 编码保存")
+        raw_rows = [list(row) for row in csv.reader(io.StringIO(decoded))]
+    else:
+        try:
+            wb = load_workbook(filename=io.BytesIO(content), read_only=True, data_only=True)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"无法解析 Excel 文件，请上传有效的 .xlsx 文件: {exc}") from exc
+        try:
+            ws = wb.active
+            if ws is None:
+                raise ValueError("Excel 缺少有效工作表")
+            raw_rows = [list(row) for row in ws.iter_rows(values_only=True) if row is not None]
+        finally:
+            wb.close()
+
+    if not raw_rows:
+        raise ValueError("导入文件为空")
+
+    header_row = raw_rows[0]
+    col_indices: dict[str, int] = {}
+    for idx, cell in enumerate(header_row):
+        canonical = _normalize_import_header(cell)
+        if canonical and canonical not in col_indices:
+            col_indices[canonical] = idx
+
+    if "name" not in col_indices:
+        raise ValueError(
+            f"缺少必需列「用例名称」，请使用导出的模板格式（表头：{' / '.join(NIGHTLY_CASE_EXPORT_HEADERS)}）"
+        )
+    has_fo_col = "model_fo" in col_indices
+    has_pl_col = "pl" in col_indices
+    if not has_fo_col and not has_pl_col:
+        raise ValueError("导入文件至少需要包含「模型FO」或「PL」列")
+
+    def _cell_str(row: list[Any], idx: int | None) -> str:
+        if idx is None or idx >= len(row) or row[idx] is None:
+            return ""
+        val = str(row[idx]).strip()
+        return "" if val in ("—", "-") else val
+
+    parsed_rows: list[dict[str, str]] = []
+    for row in raw_rows[1:]:
+        if all(v is None or (isinstance(v, str) and not v.strip()) for v in row):
+            continue
+        case_name = _cell_str(row, col_indices["name"])
+        if not case_name:
+            continue
+        entry: dict[str, str] = {"name": case_name}
+        if has_fo_col:
+            entry["model_fo"] = _cell_str(row, col_indices["model_fo"])[:100]
+        if has_pl_col:
+            entry["pl"] = _cell_str(row, col_indices["pl"])[:100]
+        parsed_rows.append(entry)
+
+    return has_fo_col, has_pl_col, parsed_rows
+
+
+async def import_nightly_config_cases_file(
+    db: AsyncSession,
+    *,
+    content: bytes,
+    filename: str = "",
+) -> dict[str, Any]:
+    """Batch-update Nightly cases' `model_fo` and `pl` from an exported `.xlsx`/`.csv` file."""
+    has_fo_col, has_pl_col, parsed_rows = parse_nightly_cases_import_file(content, filename=filename)
+    if not parsed_rows:
+        return {
+            "total_rows": 0,
+            "updated_cases": 0,
+            "updated_fo": 0,
+            "updated_pl": 0,
+            "unchanged": 0,
+            "unmatched_count": 0,
+            "unmatched_names": [],
+        }
+
+    fo_map, pl_map = await load_model_fo_and_pl_mappings(db)
+    case_rows = (
+        await db.execute(select(NightlyTestCase.job_name, NightlyTestCase.model_fo, NightlyTestCase.pl))
+    ).all()
+    canonical_name_by_key: dict[str, str] = {}
+    current_fo_by_key: dict[str, str] = {}
+    current_pl_by_key: dict[str, str] = {}
+    for job_name, row_fo, row_pl in case_rows:
+        cleaned = (job_name or "").strip()
+        if not cleaned:
+            continue
+        key = cleaned.casefold()
+        canonical_name_by_key.setdefault(key, cleaned)
+        eff_fo = lookup_case_model_fo(fo_map, cleaned)
+        if eff_fo is None:
+            eff_fo = (row_fo or "").strip()
+        eff_pl = lookup_case_pl(pl_map, cleaned)
+        if eff_pl is None:
+            eff_pl = (row_pl or "").strip()
+        if eff_fo and key not in current_fo_by_key:
+            current_fo_by_key[key] = eff_fo
+        if eff_pl and key not in current_pl_by_key:
+            current_pl_by_key[key] = eff_pl
+
+    # Deduplicate by case key: when the same case name appears on multiple hardware
+    # rows in an exported file and the user only edited one of them, prefer the edited value.
+    merged_updates: dict[str, dict[str, str]] = {}
+    unmatched_names: list[str] = []
+    unmatched_seen: set[str] = set()
+
+    for row in parsed_rows:
+        raw_name = row["name"]
+        key = raw_name.casefold()
+        canonical = canonical_name_by_key.get(key)
+        if canonical is None:
+            if raw_name not in unmatched_seen:
+                unmatched_seen.add(raw_name)
+                unmatched_names.append(raw_name)
+            continue
+        prev = merged_updates.get(key)
+        cur_fo = current_fo_by_key.get(key, "")
+        cur_pl = current_pl_by_key.get(key, "")
+        if prev is None:
+            merged_updates[key] = {"name": canonical}
+            if has_fo_col:
+                merged_updates[key]["model_fo"] = row["model_fo"]
+            if has_pl_col:
+                merged_updates[key]["pl"] = row["pl"]
+        else:
+            if has_fo_col and row["model_fo"] != cur_fo:
+                prev["model_fo"] = row["model_fo"]
+            if has_pl_col and row["pl"] != cur_pl:
+                prev["pl"] = row["pl"]
+
+    updated_fo_map: dict[str, str] = {}
+    updated_pl_map: dict[str, str] = {}
+    updated_cases = 0
+    unchanged = 0
+
+    for key, entry in merged_updates.items():
+        canonical = entry["name"]
+        cur_fo = current_fo_by_key.get(key, "")
+        cur_pl = current_pl_by_key.get(key, "")
+        fo_changed = has_fo_col and entry["model_fo"] != cur_fo
+        pl_changed = has_pl_col and entry["pl"] != cur_pl
+
+        if not fo_changed and not pl_changed:
+            unchanged += 1
+            continue
+
+        updated_cases += 1
+        values_to_update: dict[str, Any] = {"updated_at": NightlyTestCase.updated_at}
+        if fo_changed:
+            next_fo = entry["model_fo"]
+            values_to_update["model_fo"] = next_fo or None
+            updated_fo_map[canonical] = next_fo
+        if pl_changed:
+            next_pl = entry["pl"]
+            values_to_update["pl"] = next_pl or None
+            updated_pl_map[canonical] = next_pl
+
+        await set_case_model_fo_and_pl_mapping(
+            db,
+            canonical,
+            model_fo=entry.get("model_fo"),
+            pl=entry.get("pl"),
+            update_fo=fo_changed,
+            update_pl=pl_changed,
+        )
+
+        await db.execute(
+            update(NightlyTestCase)
+            .where(NightlyTestCase.job_name == canonical)
+            .values(**values_to_update)
+        )
+
+    # Batch-propagate changed FO / PL values to daily_failure_records in one pass
+    if updated_fo_map or updated_pl_map:
+        fo_by_lower = {k.casefold(): v for k, v in updated_fo_map.items()}
+        pl_by_lower = {k.casefold(): v for k, v in updated_pl_map.items()}
+        failure_rows = (await db.execute(select(DailyFailureRecord))).scalars().all()
+        for f_row in failure_rows:
+            candidate_keys = [
+                k
+                for k in (
+                    (f_row.display_name or "").strip().casefold(),
+                    (_extract_case_name_from_job(f_row.job_name) or "").strip().casefold(),
+                )
+                if k
+            ]
+            for c_key in candidate_keys:
+                if c_key in fo_by_lower:
+                    f_row.model_fo = fo_by_lower[c_key] or None
+                    break
+            for c_key in candidate_keys:
+                if c_key in pl_by_lower:
+                    f_row.owner_group_pl = pl_by_lower[c_key] or None
+                    break
+
+    await db.commit()
+    return {
+        "total_rows": len(parsed_rows),
+        "updated_cases": updated_cases,
+        "updated_fo": len(updated_fo_map),
+        "updated_pl": len(updated_pl_map),
+        "unchanged": unchanged,
+        "unmatched_count": len(unmatched_names),
+        "unmatched_names": unmatched_names[:20],
     }
 
 

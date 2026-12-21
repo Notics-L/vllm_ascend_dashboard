@@ -5262,6 +5262,57 @@ async def update_nightly_config_case_pl(
     )
 
 
+@router.get("/nightly-config-cases/export")
+async def export_nightly_config_cases_endpoint(
+    db: DbSession,
+    _: CurrentUser,
+    branch: str = Query("", description="分支名，默认首个匹配分支"),
+    coverage: str = Query("", description="按覆盖机型筛选"),
+    keyword: str = Query("", description="按用例名称 / 配置 / FO / PL 搜索"),
+):
+    """按当前筛选条件导出全部 Nightly 用例为 Excel（.xlsx），可直接编辑模型FO/PL后回导。"""
+    from services.ci_nightly_config import export_nightly_config_cases_xlsx
+
+    content, filename, row_count = await export_nightly_config_cases_xlsx(
+        db,
+        branch=branch,
+        coverage=coverage,
+        keyword=keyword,
+    )
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-Row-Count": str(row_count),
+        },
+    )
+
+
+@router.post("/nightly-config-cases/import")
+async def import_nightly_config_cases_endpoint(
+    db: DbSession,
+    _: CurrentUser,
+    file: UploadFile = File(..., description="与导出格式一致的 .xlsx 或 .csv 文件"),
+):
+    """导入与导出格式一致的 Nightly 用例文件，批量同步更新模型FO与PL。"""
+    from services.ci_nightly_config import import_nightly_config_cases_file
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="上传文件为空")
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件大小不能超过 5MB")
+    try:
+        return await import_nightly_config_cases_file(
+            db,
+            content=content,
+            filename=file.filename or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
 @router.get("/nightly-test-cases", response_model=list[NightlyTestCaseResponse])
 async def list_nightly_test_cases(
     db: DbSession,

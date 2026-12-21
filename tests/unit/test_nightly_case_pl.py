@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 from datetime import date
 
 import pytest
+from openpyxl import load_workbook
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -15,7 +17,10 @@ from infrastructure.persistence.models import (
     NightlyTestCase,
 )
 from services.ci_nightly_config import (
+    NIGHTLY_CASE_EXPORT_HEADERS,
     _serialize_case_row,
+    export_nightly_config_cases_xlsx,
+    import_nightly_config_cases_file,
     sync_nightly_cases_from_yaml_content,
     update_nightly_case_model_fo,
     update_nightly_case_pl,
@@ -165,6 +170,138 @@ a2:
         ).scalar_one()
         assert branch_case.model_fo == "薛桐垚"
         assert branch_case.pl == "王PL"
+    finally:
+        await db.close()
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_export_and_import_nightly_cases_roundtrip() -> None:
+    engine, db = _create_sqlite_session()
+    try:
+        yaml_text = """
+a2:
+  single_node:
+    test_config:
+      - name: gemma4
+        os: linux-aarch64-a2b3-4
+        config_file_path: Gemma4.yaml
+      - name: qwen3-vl-32b
+        os: linux-aarch64-a2b3-4
+        config_file_path: Qwen3-VL-32B.yaml
+"""
+        await sync_nightly_cases_from_yaml_content(db, branch="main", raw_yaml=yaml_text)  # type: ignore[arg-type]
+        await sync_nightly_cases_from_yaml_content(db, branch="releases/v0.35.0rc", raw_yaml=yaml_text)  # type: ignore[arg-type]
+        await db.commit()
+
+        await update_nightly_case_model_fo(db, name="gemma4", model_fo="旧FO")  # type: ignore[arg-type]
+        await update_nightly_case_pl(db, name="gemma4", pl="旧PL")  # type: ignore[arg-type]
+
+        db.add(
+            DailyFailureRecord(
+                report_date=date(2026, 12, 21),
+                source_branch="main",
+                workflow_name="Nightly-A2",
+                job_name="single-node (main, Gemma4.yaml) / gemma4",
+                run_id=50001,
+                job_id=60001,
+                conclusion="failure",
+                hardware="A2",
+                display_name="gemma4",
+                test_model="Gemma4.yaml",
+            )
+        )
+        await db.commit()
+
+        # 1) Export Excel and verify headers + data
+        xlsx_bytes, filename, row_count = await export_nightly_config_cases_xlsx(
+            db,  # type: ignore[arg-type]
+            branch="main",
+        )
+        assert filename == "nightly_cases_main.xlsx"
+        assert row_count == 2
+
+        wb = load_workbook(io.BytesIO(xlsx_bytes))
+        ws = wb.active
+        assert ws is not None
+        rows = list(ws.iter_rows(values_only=True))
+        assert tuple(rows[0]) == NIGHTLY_CASE_EXPORT_HEADERS
+        assert rows[1][0] == "gemma4"
+        assert rows[1][4] == "旧FO"
+        assert rows[1][5] == "旧PL"
+        assert rows[2][0] == "qwen3-vl-32b"
+        assert rows[2][4] in (None, "")
+        assert rows[2][5] in (None, "")
+
+        # 2) Importing unmodified export is an idempotent no-op
+        noop_res = await import_nightly_config_cases_file(
+            db,  # type: ignore[arg-type]
+            content=xlsx_bytes,
+            filename=filename,
+        )
+        assert noop_res["updated_cases"] == 0
+        assert noop_res["unchanged"] == 2
+        assert noop_res["unmatched_count"] == 0
+
+        # 3) Modify exported Excel: update gemma4 FO/PL, fill BOTH FO and PL on brand-new qwen3-vl-32b (autoflush=False regression), add unknown typo row
+        ws.cell(row=2, column=5, value="新FO")
+        ws.cell(row=2, column=6, value="新PL")
+        ws.cell(row=3, column=5, value="李FO")
+        ws.cell(row=3, column=6, value="李PL")
+        ws.append(["nonexistent-case", "A2单机", "x.yaml", "runner", "某FO", "某PL"])
+        edited_buf = io.BytesIO()
+        wb.save(edited_buf)
+        wb.close()
+
+        res = await import_nightly_config_cases_file(
+            db,  # type: ignore[arg-type]
+            content=edited_buf.getvalue(),
+            filename="edited.xlsx",
+        )
+        assert res["updated_cases"] == 2
+        assert res["updated_fo"] == 2
+        assert res["updated_pl"] == 2
+        assert res["unchanged"] == 0
+        assert res["unmatched_count"] == 1
+        assert res["unmatched_names"] == ["nonexistent-case"]
+
+        # Verify DB & cross-branch & DailyFailureRecord propagation
+        fo_map, pl_map = await load_model_fo_and_pl_mappings(db)  # type: ignore[arg-type]
+        assert fo_map == {"gemma4": "新FO", "qwen3-vl-32b": "李FO"}
+        assert pl_map == {"gemma4": "新PL", "qwen3-vl-32b": "李PL"}
+        assert "nonexistent-case" not in fo_map
+
+        gemma_rows = (
+            await db.execute(select(NightlyTestCase).where(NightlyTestCase.job_name == "gemma4"))
+        ).scalars().all()
+        assert len(gemma_rows) == 2
+        assert all(r.model_fo == "新FO" and r.pl == "新PL" for r in gemma_rows)
+
+        failure_row = (await db.execute(select(DailyFailureRecord))).scalar_one()
+        assert failure_row.model_fo == "新FO"
+        assert failure_row.owner_group_pl == "新PL"
+
+        # 4) CSV import with only PL column preserves existing FO
+        csv_bytes = "用例名称,PL\ngemma4,张PL\n".encode("utf-8-sig")
+        csv_res = await import_nightly_config_cases_file(
+            db,  # type: ignore[arg-type]
+            content=csv_bytes,
+            filename="partial.csv",
+        )
+        assert csv_res["updated_cases"] == 1
+        assert csv_res["updated_fo"] == 0
+        assert csv_res["updated_pl"] == 1
+        fo_map2, pl_map2 = await load_model_fo_and_pl_mappings(db)  # type: ignore[arg-type]
+        assert fo_map2 == {"gemma4": "新FO", "qwen3-vl-32b": "李FO"}
+        assert pl_map2["gemma4"] == "张PL"
+
+        # 5) Invalid header raises ValueError
+        with pytest.raises(ValueError, match="用例名称"):
+            await import_nightly_config_cases_file(
+                db,  # type: ignore[arg-type]
+                content=b"bad_col,PL\nx,y\n",
+                filename="bad.csv",
+            )
     finally:
         await db.close()
         engine.dispose()
