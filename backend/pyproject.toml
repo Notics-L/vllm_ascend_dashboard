@@ -97,6 +97,7 @@ packages = [
     "reporting",
     "scheduler",
     "seeds",
+    "services",
     "support_matrix",
     "test_board",
     "tooling",

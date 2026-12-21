@@ -113,6 +113,24 @@ def test_schema_altering_migrations_precede_orm_seed_migrations():
     )
 
 
+def test_backend_dockerfile_copies_all_runtime_backend_packages():
+    dockerfile = (ROOT / "backend" / "api" / "Dockerfile").read_text(encoding="utf-8")
+    required_packages = (
+        "api",
+        "collector",
+        "failure_analysis",
+        "infrastructure",
+        "reporting",
+        "scheduler",
+        "services",
+        "tooling",
+    )
+    for pkg in required_packages:
+        assert f"COPY backend/{pkg}/ ./{pkg}/" in dockerfile, (
+            f"backend/api/Dockerfile must copy backend/{pkg}/"
+        )
+
+
 def test_ci_publishes_versioned_images_with_supply_chain_metadata():
     workflow = (ROOT / ".github" / "workflows" / "build-and-push.yml").read_text(
         encoding="utf-8"

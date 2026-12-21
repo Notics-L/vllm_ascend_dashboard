@@ -104,6 +104,7 @@ RUN mkdir -p /home/appuser/.claude/skills \
 
 # Keep database bootstrap and migrations under their source-aligned package.
 COPY database/ ./database/
+COPY backend/services/ ./services/
 
 # Copy entrypoint script
 COPY backend/api/docker-entrypoint.sh /docker-entrypoint.sh
