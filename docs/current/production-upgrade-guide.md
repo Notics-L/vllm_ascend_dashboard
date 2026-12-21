@@ -27,7 +27,7 @@
 bash operations/production/deploy.sh
 ```
 
-该脚本自动执行以下 9 个步骤。默认部署在任何一步失败时都会保留现场并安全退出；数据库恢复只能通过显式恢复命令触发。
+脚本先输出发布范围，代码版本、配置与镜像引用均未变化时直接结束。实际发布执行以下 9 个步骤，并输出每步和累计耗时。数据库恢复只能通过显式恢复命令触发。
 
 ```
 ┌─────────────────────────────────────────────────┐
@@ -44,7 +44,7 @@ bash operations/production/deploy.sh
 │                                                  │
 │  Step 7  健康检查                                  │
 │  Step 8  admin 登录、用户数和表数校验              │
-│    └─ 失败 → 保留现场并退出                        │
+│    └─ 应用更新失败 → 尝试恢复上版镜像并报错        │
 │  Step 9  输出部署状态和备份路径                    │
 └─────────────────────────────────────────────────┘
 ```
@@ -55,8 +55,14 @@ bash operations/production/deploy.sh
 # 标准部署（拉取代码 + 部署）
 bash operations/production/deploy.sh
 
-# 不拉取代码，仅重新部署当前版本
+# 不拉取代码或镜像，按当前检出的版本和已有镜像计算变更
 bash operations/production/deploy.sh --no-pull
+
+# 只读预览发布计划（会 fetch 和检查备份，不切换服务）
+bash operations/production/deploy.sh --dry-run
+
+# 仅回退上一次兼容的应用镜像，不回退 Git、外部配置或数据库
+bash operations/production/deploy.sh --rollback
 
 # 快速代码部署：复用最近一次已验证备份，不重新导出数据库，
 # 跳过迁移
@@ -69,7 +75,21 @@ bash operations/production/deploy.sh --fast
 bash operations/production/deploy.sh --recover-failed-migration
 ```
 
+### 镜像构建与缓存
+
+- GitHub Actions 使用 Debian 和 npm 默认源。后端系统包、Node 工具和 Python 环境单独发布到 `<后端镜像名>-base:deps-<哈希>`。首次发布需要 GHCR 新建包的权限。生产仍只使用原来的应用镜像，不需要配置基础镜像。
+- 仓库根目录运行 `bash scripts/backend_base_tag.sh` 可计算依赖标签。标签取决于 Dockerfile 中 production 之前的指令、构建忽略规则、pyproject.toml、uv.lock 和后端 README。新增基础层输入时同步更新脚本。普通业务代码变更复用已有基础镜像；本地不传 `BACKEND_BASE` 时从源码构建全部依赖。
+- 更新系统包或未锁定的 npm 工具时，手动运行 **Build and Push Docker Images**，勾选 `rebuild_backend_base` 并指定新的应用版本。会刷新该依赖标签，并构建两端应用。固定摘要的 Python、uv 镜像仍需修改 Dockerfile 才能升级。
+- 前端按 pnpm 锁文件安装。两端分开缓存依赖阶段，不向 Actions 缓存导出业务代码和前端打包产物。首次构建或缓存失效时会较慢。构建摘要中的 `rebuilt: false` 表示本次直接复用了 GHCR 后端基础镜像。
+
 ### 自动选择部署模式
+
+CI 对 main 推送按前后提交选择构建目标；手动发布、标签和历史不足时构建两端。生产从最后成功发布计算累计差异，而不是只看最新 PR。仍由运维提供对应的 `DASHBOARD_BACKEND_IMAGE` 和 `DASHBOARD_FRONTEND_IMAGE`；未构建的一端沿用原值，跨多次发布时分别选择两端最近需要的镜像。不要复用可变标签。代码更新不会自动修改镜像配置。
+
+- 仅前端、独立 Scheduler 或 Collector 代码：只更新对应服务。共享模块、被其他进程导入的采集代码：更新使用后端镜像的全部已启用角色。变更外部运行配置或 Compose 定义时保守处理。旧状态没有配置摘要时首次会核对全部应用。
+- 普通持久层查询变更不触发迁移；表模型、迁移脚本及 MySQL 配置模板变化仍走完整模式。新增模型目录或跨进程导入时同步更新 `release-plan.sh` 与用例。
+- 仅快速应用发布保存一份上一版镜像引用，启动或验证失败时尝试自动回退并返回失败。手动回退要求检出版本和运行配置仍匹配。旧镜像被清理后必须能从仓库重新拉取。迁移和运行配置更新不自动回退；失败后先检查实际服务、登录与数据。
+- 清理任务不随发布重复安装。首次配置主机、修改清理策略或更换数据卷时，单独运行 `bash operations/production/install-cleanup-cron.sh`，由定时任务清理旧镜像和过期下载。已有定时任务继续运行。
 
 部署只调用 `backup.sh --check-latest`，不会启动导出和试恢复。`--dry-run` 可做预检。即使 `--no-pull` 也会比较上次健康检查及登录通过的提交和目标提交。务必使用与提交对应的镜像。
 

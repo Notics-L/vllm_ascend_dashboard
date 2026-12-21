@@ -18,6 +18,10 @@ on:
       version:
         description: '镜像版本号 (留空则自动生成 YYYYMMDD-N)'
         required: false
+      rebuild_backend_base:
+        description: '强制刷新后端基础镜像（系统包、Node 工具、Python 依赖）'
+        type: boolean
+        default: false
       skip_quality:
         description: '仅用于临时镜像构建验证：跳过质量检查（不会用于普通 push）'
         type: boolean
@@ -32,6 +36,9 @@ env:
 jobs:
   github-audit-boundary:
     name: GitHub audit boundary
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+      frontend: ${{ steps.scope.outputs.frontend }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,8 +46,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Check for GitHub audit bypasses
         run: python3 scripts/check_github_audit_boundary.py
+      - name: Select images for this push
+        id: scope
+        if: github.event_name != 'pull_request'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Tags, manual releases and missing history build both images.
+          backend=true frontend=true
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            PROJECT_ROOT="$GITHUB_WORKSPACE"
+            source operations/production/release-plan.sh
+            plan_release "$BEFORE" "$GITHUB_SHA"
+          fi
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
 
   quality:
     needs: github-audit-boundary
@@ -132,7 +155,7 @@ jobs:
 
   build-backend:
     needs: github-audit-boundary
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.github-audit-boundary.outputs.backend == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -165,40 +188,64 @@ jobs:
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "Publishing as: $VER"
-      - name: Diagnose Docker registry DNS
+      - name: Resolve backend base
+        id: base
+        env:
+          REFRESH: ${{ inputs.rebuild_backend_base == true }}
         run: |
-          echo "=== DNS: DaoCloud ==="
-          getent hosts docker.m.daocloud.io || true
+          tag="$(bash scripts/backend_base_tag.sh)"
+          ref="$REGISTRY/${IMAGE_NAME_BACKEND,,}-base:$tag"
+          echo "image=$ref" >> "$GITHUB_OUTPUT"
+          build=true
+          if [[ "$REFRESH" != true ]]; then
+            if docker buildx imagetools inspect "$ref" >/dev/null; then
+              build=false
+            else
+              echo "::notice::Base image unavailable; building dependencies."
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
-          echo "=== DNS: Docker Hub ==="
-          getent hosts registry-1.docker.io || true
+      - name: Build and push backend base
+        if: steps.base.outputs.build == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./backend/api/Dockerfile
+          target: dashboard-base
+          tags: ${{ steps.base.outputs.image }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          push: true
+          pull: true
+          no-cache: ${{ inputs.rebuild_backend_base == true }}
+          cache-from: type=gha,scope=dashboard-backend-base
+          cache-to: type=gha,scope=dashboard-backend-base,mode=min,ignore-error=true,timeout=2m
+          provenance: mode=max
+          sbom: true
 
-          echo "=== HTTP: DaoCloud ==="
-          curl -Iv --connect-timeout 10 --max-time 20 https://docker.m.daocloud.io/v2/ || true
-
-          echo "=== HTTP: Docker Hub ==="
-          curl -Iv --connect-timeout 10 --max-time 20 https://registry-1.docker.io/v2/ || true
       - name: Build and push backend
         id: backend_image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./backend/api/Dockerfile
+          target: production
+          build-args: |
+            BACKEND_BASE=${{ steps.base.outputs.image }}
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_BACKEND }}:${{ steps.version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           provenance: mode=max
           sbom: true
 
       - name: Summary
         run: |
+          echo "- Backend base: ${{ steps.base.outputs.image }} (rebuilt: ${{ steps.base.outputs.build }})" >> "$GITHUB_STEP_SUMMARY"
           echo "- \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME_BACKEND }}@${{ steps.backend_image.outputs.digest }}\`" >> "$GITHUB_STEP_SUMMARY"
 
   build-frontend:
     needs: github-audit-boundary
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.github-audit-boundary.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -231,6 +278,17 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "Publishing as: $VER"
 
+      # Export the dependency stage only. The release build reuses the same builder.
+      - name: Cache frontend dependencies
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile.prod
+          target: dependencies
+          outputs: type=cacheonly
+          cache-from: type=gha,scope=dashboard-frontend-deps
+          cache-to: type=gha,scope=dashboard-frontend-deps,mode=min,ignore-error=true,timeout=2m
+
       - name: Build and push frontend
         id: frontend_image
         uses: docker/build-push-action@v6
@@ -244,8 +302,6 @@ jobs:
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_FRONTEND }}:${{ steps.version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           provenance: mode=max
           sbom: true
 

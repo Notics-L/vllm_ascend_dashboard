@@ -46,12 +46,47 @@ def test_plan_uses_last_healthy_commit_even_when_checkout_already_advanced(tmp_p
     assert plan(modeled) == "full"
 
 
+@pytest.mark.parametrize("path,images,scope", [
+    ("docs/deploy.md", "false false", ""),
+    ("frontend/src/login.tsx", "false true", "frontend"),
+    ("scripts/backend_base_tag.sh", "true false", "backend scheduler collector"),
+    ("backend/collector/worker.py", "true false", "collector"),
+    ("backend/scheduler/service.py", "true false", "scheduler"),
+    ("backend/collector/ci.py", "true false", "backend scheduler collector"),
+    ("backend/scheduler/leadership.py", "true false", "backend scheduler collector"),
+    ("backend/.agents/skills/example/SKILL.md", "true false", "backend scheduler collector"),
+    ("deploy/compose/production/litellm-entrypoint.sh", "false false", "litellm"),
+])
+def test_ci_and_deploy_agree_on_consumers(path, images, scope):
+    services = (ROOT / "operations/production/release-services.sh").read_text(encoding="utf-8")
+    harness = """
+set -eu
+PROJECT_ROOT=.
+git() {
+    if [[ "$*" == *merge-base* ]]; then return 0; fi
+    echo "$fixture"
+}
+fixture=$1
+DATABASE_WRITERS=(backend scheduler collector)
+plan_release 1111111111111111111111111111111111111111 HEAD
+echo "$backend $frontend"
+FAST=true
+select_services
+echo "${start_services[*]}"
+"""
+    output = subprocess.check_output(
+        [BASH, "--noprofile", "--norc", "-c", SCRIPT + "\n" + services + "\n" + harness, "test", path],
+        text=True, timeout=10,
+    )
+    assert output.splitlines() == [images, scope]
+
+
 @pytest.mark.parametrize("available,expected", [
     ("core", ["--core"]), ("full", ["--core", "--full"]), ("none", ["--core", "--full"]),
 ])
 def test_migration_preflight_reuses_snapshots_without_creating_one(tmp_path, available, expected):
     deploy = (ROOT / "operations/production/deploy.sh").read_text(encoding="utf-8")
-    preflight = deploy[deploy.index('if [[ "$MODE" = fast && "$plan"'):deploy.index('step "2/9')]
+    preflight = deploy[deploy.index('step "1/9'):deploy.index('step "2/9')]
     (tmp_path / "snapshot").write_text("fixture", encoding="utf-8")
     (tmp_path / "snapshot.meta").write_text(
         f"scope={available}\nserver_uuid=test\nrestore_verified=true\n", encoding="utf-8"
