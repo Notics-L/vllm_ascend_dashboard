@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
-from sqlalchemy import and_, desc, select
+from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from failure_analysis.dsh import (
@@ -2622,29 +2622,69 @@ class FailureAnalysisService:
         return analysis
 
     async def list_analyses(self, filters: dict | None = None, db: AsyncSession = None):
-        stmt = select(JobFailureAnalysis)
+        conditions = []
+        join_ci_result = False
         page: int | None = None
         page_size: int | None = None
         if filters:
             if filters.get("job_ids"):
-                stmt = stmt.where(JobFailureAnalysis.job_id.in_(filters["job_ids"]))
+                conditions.append(JobFailureAnalysis.job_id.in_(filters["job_ids"]))
             if filters.get("problem_category"):
-                stmt = stmt.where(JobFailureAnalysis.problem_category == filters["problem_category"])
+                conditions.append(JobFailureAnalysis.problem_category == filters["problem_category"])
             if filters.get("analysis_status"):
-                stmt = stmt.where(JobFailureAnalysis.analysis_status == filters["analysis_status"])
+                conditions.append(JobFailureAnalysis.analysis_status == filters["analysis_status"])
             if filters.get("workflow_name"):
                 # Older analysis rows may contain GitHub's decorated Job
                 # display name.  The associated Run owns the stable workflow
                 # identity used by the page-level filter.
-                stmt = stmt.join(
-                    CIResult, CIResult.run_id == JobFailureAnalysis.run_id
-                ).where(CIResult.workflow_name == filters["workflow_name"])
+                join_ci_result = True
+                conditions.append(CIResult.workflow_name == filters["workflow_name"])
             if filters.get("days_back"):
                 cutoff = datetime.now(UTC) - timedelta(days=filters["days_back"])
-                stmt = stmt.where(JobFailureAnalysis.failure_date >= cutoff)
+                conditions.append(JobFailureAnalysis.failure_date >= cutoff)
             page = filters.get("page")
             page_size = filters.get("page_size")
-        stmt = stmt.order_by(JobFailureAnalysis.failure_date.desc())
+
+        if page is not None and page_size is not None:
+            count_stmt = select(func.count(JobFailureAnalysis.id))
+            page_stmt = select(JobFailureAnalysis)
+            if join_ci_result:
+                count_stmt = count_stmt.join(
+                    CIResult, CIResult.run_id == JobFailureAnalysis.run_id
+                )
+                page_stmt = page_stmt.join(
+                    CIResult, CIResult.run_id == JobFailureAnalysis.run_id
+                )
+            if conditions:
+                count_stmt = count_stmt.where(*conditions)
+                page_stmt = page_stmt.where(*conditions)
+            total = int((await db.execute(count_stmt)).scalar_one() or 0)
+            offset = (page - 1) * page_size
+            page_stmt = (
+                page_stmt.order_by(
+                    JobFailureAnalysis.failure_date.desc(),
+                    JobFailureAnalysis.id.desc(),
+                )
+                .offset(offset)
+                .limit(page_size)
+            )
+            items = list((await db.execute(page_stmt)).scalars().all())
+            if await self._normalize_completed_status(items, db):
+                for item in items:
+                    await db.refresh(item)
+            if filters and filters.get("analysis_status"):
+                items = [
+                    item for item in items
+                    if item.analysis_status == filters["analysis_status"]
+                ]
+            return {"total": total, "items": items}
+
+        stmt = select(JobFailureAnalysis)
+        if join_ci_result:
+            stmt = stmt.join(CIResult, CIResult.run_id == JobFailureAnalysis.run_id)
+        if conditions:
+            stmt = stmt.where(*conditions)
+        stmt = stmt.order_by(JobFailureAnalysis.failure_date.desc(), JobFailureAnalysis.id.desc())
         result = await db.execute(stmt)
         items = list(result.scalars().all())
         if await self._normalize_completed_status(items, db):
@@ -2655,11 +2695,7 @@ class FailureAnalysisService:
                 item for item in items
                 if item.analysis_status == filters["analysis_status"]
             ]
-        total = len(items)
-        if page is not None and page_size is not None:
-            offset = (page - 1) * page_size
-            items = items[offset : offset + page_size]
-        return {"total": total, "items": items}
+        return {"total": len(items), "items": items}
 
     async def _get_ci_result(self, db: AsyncSession, run_id: int):
         """Get CIResult including branch and head_sha."""

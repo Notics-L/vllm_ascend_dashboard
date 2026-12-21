@@ -19,7 +19,7 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, Response, Up
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from sqlalchemy import case, delete, false, func, or_, select, text
+from sqlalchemy import String, and_, case, cast, delete, false, func, or_, select, text, tuple_
 from sqlalchemy.orm import defer
 
 from api.deps import CurrentAdminUser, CurrentSuperAdminUser, CurrentUser, DbSession
@@ -1317,6 +1317,24 @@ async def get_workflow_yaml_inputs(
     }
 
 
+def _unquote_json_scalar(value: Any) -> str | None:
+    """Normalize MySQL JSON_EXTRACT quoted scalars and SQLite raw scalars."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text_val = value.strip()
+        if not text_val or text_val == "null":
+            return None
+        if len(text_val) >= 2 and text_val[0] == '"' and text_val[-1] == '"':
+            try:
+                parsed = json.loads(text_val)
+                return str(parsed) if parsed is not None else None
+            except Exception:  # noqa: BLE001
+                return text_val[1:-1]
+        return text_val
+    return str(value)
+
+
 def _workflow_status_state(item: WorkflowStatusRun) -> str:
     if item.conclusion == "success":
         return "success"
@@ -1400,28 +1418,71 @@ async def list_workflow_status_runs(
             for run in page_ci_runs
         ]
     else:
-        items: dict[int, WorkflowStatusRun] = {}
-        run_meta: dict[int, dict[str, Any]] = {}
-        stmt = select(CIResult)
+        # 筛选模式（规则/分类筛选）：仅抽取轻量标量列与 JSON 路径，避免把整表 CIResult.data 大 JSON 拉入内存；
+        # 确定当前页的 run_id 后再按页加载完整 CIResult 行。
+        valid_json = func.json_valid(CIResult.data)
+        light_stmt = select(
+            CIResult.id,
+            CIResult.run_id,
+            CIResult.workflow_name,
+            CIResult.status,
+            CIResult.conclusion,
+            CIResult.event,
+            CIResult.branch,
+            CIResult.started_at,
+            CIResult.created_at,
+            case((valid_json, func.json_extract(CIResult.data, "$.name")), else_=None).label("json_name"),
+            case((valid_json, func.json_extract(CIResult.data, "$.path")), else_=None).label("json_path"),
+            case((valid_json, func.json_extract(CIResult.data, "$.head_branch")), else_=None).label("json_head_branch"),
+            case((valid_json, func.json_extract(CIResult.data, "$.event")), else_=None).label("json_event"),
+        )
         if base_conditions:
-            stmt = stmt.where(*base_conditions)
-        stmt = stmt.order_by(belonging_time.desc(), CIResult.id.desc())
-        ci_runs = list((await db.execute(stmt)).scalars().all())
+            light_stmt = light_stmt.where(*base_conditions)
+        light_stmt = light_stmt.order_by(belonging_time.desc(), CIResult.id.desc())
+        light_rows = (await db.execute(light_stmt)).all()
 
-        for run in ci_runs:
-            display_name = _workflow_run_display_name(run)
-            item = _build_workflow_status_run(run, display_name=display_name, cases=None)
-            if selected_categories is not None and item.category not in selected_categories:
+        candidates: list[dict[str, Any]] = []
+        run_meta: dict[int, dict[str, Any]] = {}
+        for row in light_rows:
+            display_name = _unquote_json_scalar(row.json_name) or row.workflow_name
+            lowered = display_name.lower()
+            if "(pr)" in lowered or row.event == "pull_request":
+                category = "PR"
+            elif "(daily)" in lowered or "schedule daily" in lowered:
+                category = "Daily"
+            elif display_name.startswith("Image") or "image build" in lowered:
+                category = "Image"
+            elif display_name.startswith("Nightly-"):
+                category = "scheduled"
+            elif display_name.startswith("Weekly"):
+                category = "Weekly"
+            elif "build" in lowered:
+                category = "Image"
+            else:
+                category = "Other"
+
+            if selected_categories is not None and category not in selected_categories:
                 continue
-            raw_data = run.data if isinstance(run.data, dict) else {}
-            ci_runs_by_id[run.run_id] = run
-            items[run.run_id] = item
-            run_meta[run.run_id] = {
-                "workflow_name": run.workflow_name,
+
+            wf_path = _unquote_json_scalar(row.json_path)
+            head_branch = _unquote_json_scalar(row.json_head_branch) or row.branch
+            ev = _unquote_json_scalar(row.json_event) or row.event
+            candidates.append(
+                {
+                    "run_id": row.run_id,
+                    "workflow_name": row.workflow_name,
+                    "display_name": display_name,
+                    "status": row.status,
+                    "conclusion": row.conclusion,
+                    "created_at": row.started_at or row.created_at,
+                }
+            )
+            run_meta[row.run_id] = {
+                "workflow_name": row.workflow_name,
                 "display_name": display_name,
-                "workflow_path": raw_data.get("path"),
-                "head_branch": raw_data.get("head_branch") or run.branch,
-                "event": raw_data.get("event") or run.event,
+                "workflow_path": wf_path,
+                "head_branch": head_branch,
+                "event": ev,
                 "sample_job_id": None,
             }
 
@@ -1455,42 +1516,58 @@ async def list_workflow_status_runs(
                 candidate_meta,
                 fetch_missing=need_input_rules,
             )
-            filtered_items: list[WorkflowStatusRun] = []
-            for rid, item in items.items():
+            matched_candidates: list[dict[str, Any]] = []
+            for entry in candidates:
+                rid = entry["run_id"]
                 meta = run_meta.get(rid, {})
                 cached = inputs_cache.get(rid)
                 if evaluate_watch_rules(
                     watch_config,
-                    workflow_name=meta.get("workflow_name", item.workflow_name),
-                    display_name=meta.get("display_name", item.display_name),
+                    workflow_name=meta.get("workflow_name", entry["workflow_name"]),
+                    display_name=meta.get("display_name", entry["display_name"]),
                     workflow_path=meta.get("workflow_path") or (cached.workflow_path if cached else None),
                     head_branch=meta.get("head_branch") or (cached.head_branch if cached else None),
                     event=meta.get("event") or (cached.event if cached else None),
                     inputs=cached.inputs_json if cached and isinstance(cached.inputs_json, dict) else {},
                 ):
-                    filtered_items.append(item)
-            result_values = filtered_items
+                    matched_candidates.append(entry)
         else:
-            result_values = list(items.values())
+            matched_candidates = candidates
 
-        sorted_items = sorted(
-            result_values,
-            key=lambda item: item.created_at.timestamp() if item.created_at else 0,
-            reverse=True,
-        )
-
-        for item in sorted_items:
-            state = _workflow_status_state(item)
-            if state == "success":
+        for entry in matched_candidates:
+            concl = entry["conclusion"]
+            st = entry["status"]
+            if concl == "success":
                 success_count += 1
-            elif state == "running":
+            elif concl in ("skipped", "neutral"):
+                continue
+            elif st not in ("completed", "success"):
                 running_count += 1
-            elif state == "failure":
+            else:
                 failure_count += 1
 
-        total = len(sorted_items)
+        total = len(matched_candidates)
         offset = (page - 1) * page_size
-        page_items = sorted_items[offset : offset + page_size]
+        page_run_ids = [entry["run_id"] for entry in matched_candidates[offset : offset + page_size]]
+        page_items = []
+        if page_run_ids:
+            fetched_runs = list(
+                (await db.execute(select(CIResult).where(CIResult.run_id.in_(page_run_ids))))
+                .scalars()
+                .all()
+            )
+            ci_runs_by_id = {run.run_id: run for run in fetched_runs}
+            for rid in page_run_ids:
+                run = ci_runs_by_id.get(rid)
+                if run is None:
+                    continue
+                page_items.append(
+                    _build_workflow_status_run(
+                        run,
+                        display_name=_workflow_run_display_name(run),
+                        cases=None,
+                    )
+                )
 
     # Only load CIJob details for CI runs on the current page (excluding large steps_data/runner_labels)
     page_ci_run_ids = [item.run_id for item in page_items if item.run_id in ci_runs_by_id]
@@ -4487,37 +4564,72 @@ async def list_daily_failures_paginated(
     page: int = Query(1, ge=1, description="页码（从 1 开始）"),
     page_size: int = Query(30, ge=1, le=200, description="每页条数"),
 ):
-    """服务端筛选与分页查询每日失败追踪列表，并实时关联 Nightly 用例模型FO。"""
-    stmt = _daily_failure_query(
-        start_date=start_date,
-        end_date=end_date,
-        workflow_name=None,
-        processing_status=None,
-        notes_search=None,
-    )
-    records = list((await db.execute(stmt)).scalars().all())
-    non_release = [rec for rec in records if not _is_release_daily_failure(rec)]
-    deduped = _dedupe_latest_daily_failures(non_release)
-    live_fos = await _resolve_live_daily_failure_fos(db, deduped)
+    """数据库侧去重、筛选与真正 LIMIT/OFFSET 分页查询每日失败追踪列表，仅按当前页关联 Nightly 用例模型FO。"""
+    from services.ci_run_sync import _extract_case_name_from_job
+    from tooling.model_fo_mapping import load_model_fo_mappings, lookup_case_model_fo
 
-    # 先基于当前日期范围全量数据生成下拉筛选项，避免选择某一筛选项后其他选项消失
+    date_conditions: list[Any] = []
+    if start_date:
+        try:
+            parsed_start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="start_date 格式须为 YYYY-MM-DD",
+            ) from None
+        date_conditions.append(DailyFailureRecord.report_date >= parsed_start_date)
+    if end_date:
+        try:
+            parsed_end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="end_date 格式须为 YYYY-MM-DD",
+            ) from None
+        date_conditions.append(DailyFailureRecord.report_date <= parsed_end_date)
+
+    non_release_cond = and_(
+        ~func.lower(func.coalesce(DailyFailureRecord.source_branch, "")).like("release%"),
+        ~func.lower(func.coalesce(DailyFailureRecord.job_name, "")).like("%(release/%"),
+        ~func.lower(func.coalesce(DailyFailureRecord.job_name, "")).like("%(releases/%"),
+    )
+
+    # 1) 仅按轻量 DISTINCT 元数据生成当前日期范围的下拉筛选项（不加载整表 ORM 行）
+    meta_rows = (
+        await db.execute(
+            select(
+                DailyFailureRecord.source_branch,
+                DailyFailureRecord.workflow_name,
+                DailyFailureRecord.hardware,
+                DailyFailureRecord.deployment_type,
+                DailyFailureRecord.job_name,
+                DailyFailureRecord.display_name,
+                DailyFailureRecord.model_fo,
+                DailyFailureRecord.owner,
+            )
+            .where(*date_conditions, non_release_cond)
+            .distinct()
+        )
+    ).all()
+
+    fo_map = await load_model_fo_mappings(db)
+    nightly_res = await db.execute(select(NightlyTestCase.job_name, NightlyTestCase.model_fo))
+    nightly_rows = nightly_res.all() if hasattr(nightly_res, "all") else []
+    nightly_case_names: set[str] = set()
+    nightly_fo_by_case: dict[str, str] = {}
+    for n_job_name, n_model_fo in nightly_rows:
+        cleaned_name = (n_job_name or "").strip()
+        if not cleaned_name:
+            continue
+        nightly_case_names.add(cleaned_name)
+        cleaned_fo = (n_model_fo or "").strip()
+        if cleaned_fo and cleaned_name not in nightly_fo_by_case:
+            nightly_fo_by_case[cleaned_name] = cleaned_fo
+
     branch_options: set[str] = set()
     hardware_options: set[str] = set()
     fo_options: set[str] = set()
     owner_options: set[str] = set()
-    for rec in deduped:
-        br = _resolve_daily_failure_branch(rec)
-        if br:
-            branch_options.add(br)
-        hw = _resolve_daily_failure_hardware_label(rec) or (rec.hardware or "").strip()
-        if hw:
-            hardware_options.add(hw)
-        fo = (live_fos.get(rec.id, rec.model_fo) or "").strip()
-        if fo:
-            fo_options.add(fo)
-        owner = (rec.owner or "").strip()
-        if owner:
-            owner_options.add(owner)
 
     branch_set = {b.strip() for b in (branches or []) if b and b.strip()}
     hardware_set = {h.strip() for h in (hardwares or []) if h and h.strip()}
@@ -4528,62 +4640,229 @@ async def list_daily_failures_paginated(
     ci_issue_filter = (is_ci_issue or "").strip().lower()
     category_set = {c.strip() for c in (problem_categories or []) if c and c.strip()}
 
-    filtered: list[DailyFailureRecord] = []
-    for rec in deduped:
-        if branch_set:
-            if (_resolve_daily_failure_branch(rec) or "") not in branch_set:
-                continue
-        if run_id_query and run_id_query not in str(rec.run_id):
+    matched_branch_pairs: set[tuple[str, str]] = set()
+    matched_hw_tuples: set[tuple[str, str, str, str]] = set()
+    matched_fo_tuples: set[tuple[str, str, str]] = set()
+
+    for m_branch, m_wf, m_hw, m_dep, m_job, m_disp, m_fo, m_owner in meta_rows:
+        # 复用与展示完全一致的分支 / 机型 / 实时 FO 推导规则
+        b_match = re.search(r"\(\s*([^,()]+)\s*,", m_job or "")
+        resolved_br = (
+            b_match.group(1).strip()
+            if (b_match and b_match.group(1).strip())
+            else ((m_branch or "").strip() or None)
+        )
+        if resolved_br and re.match(r"^(?:releases?\b|releases?/)", resolved_br, re.IGNORECASE):
             continue
-        if hardware_set:
-            hw_label = _resolve_daily_failure_hardware_label(rec) or (rec.hardware or "").strip()
-            if hw_label not in hardware_set:
-                continue
-        if fo_set:
-            fo_val = (live_fos.get(rec.id, rec.model_fo) or "").strip()
-            if fo_val not in fo_set:
-                continue
-        if owner_set:
-            owner_val = (rec.owner or "").strip()
-            if owner_val not in owner_set:
-                continue
-        if ci_issue_filter:
-            rec_ci_issue = getattr(rec, "is_ci_issue", None)
-            if ci_issue_filter == "yes" and rec_ci_issue is not True:
-                continue
-            if ci_issue_filter == "no" and rec_ci_issue is not False:
-                continue
-            if ci_issue_filter == "unset" and rec_ci_issue is not None:
-                continue
-        if category_set:
-            rec_cats = _split_problem_categories(rec.problem_category)
-            matched_unset = "__unset__" in category_set and not rec_cats
-            matched_any = any(c in category_set for c in rec_cats)
-            if not matched_unset and not matched_any:
-                continue
-        if kw:
-            hay = " ".join(
-                part for part in (
-                    rec.job_name,
-                    rec.display_name,
-                    rec.test_model,
-                    rec.notes,
+        if resolved_br:
+            branch_options.add(resolved_br)
+        if branch_set and (resolved_br or "") in branch_set:
+            matched_branch_pairs.add((m_branch or "", m_job or ""))
+
+        is_560t = bool(
+            re.search(r"560t", m_wf or "", re.IGNORECASE)
+            or re.search(r"560t", m_hw or "", re.IGNORECASE)
+            or re.search(r"560t", m_job or "", re.IGNORECASE)
+        )
+        hw_base = "A3-560T" if is_560t else (m_hw or "").strip()
+        hw_label = ""
+        if hw_base:
+            low_job = (m_job or "").lower()
+            low_dep = (m_dep or "").lower()
+            if "multi-node" in low_job or "multi" in low_dep:
+                nm = re.search(r",\s*(\d+)\s*\)", m_job or "")
+                hw_suffix = f"{nm.group(1)}机" if nm else "多机"
+            elif "single-node" in low_job or "single" in low_dep:
+                hw_suffix = "单机"
+            else:
+                hw_suffix = ""
+            hw_label = f"{hw_base}{hw_suffix}"
+        hw_label = hw_label or (m_hw or "").strip()
+        if hw_label:
+            hardware_options.add(hw_label)
+        if hardware_set and hw_label in hardware_set:
+            matched_hw_tuples.add((m_wf or "", m_hw or "", m_dep or "", m_job or ""))
+
+        case_name = (m_disp or "").strip() or (_extract_case_name_from_job(m_job) or "").strip()
+        live_fo = lookup_case_model_fo(fo_map, case_name) or nightly_fo_by_case.get(case_name)
+        if live_fo:
+            eff_fo = live_fo
+        elif case_name in nightly_case_names:
+            eff_fo = ""
+        else:
+            eff_fo = (m_fo or "").strip()
+        if eff_fo:
+            fo_options.add(eff_fo)
+        if fo_set and eff_fo in fo_set:
+            matched_fo_tuples.add((m_job or "", m_disp or "", m_fo or ""))
+
+        cleaned_owner = (m_owner or "").strip()
+        if cleaned_owner:
+            owner_options.add(cleaned_owner)
+
+    # 2) 构建纯 SQL 去重 CTE + 筛选条件 + COUNT + LIMIT/OFFSET 分页
+    empty_result = (
+        (bool(branch_set) and not matched_branch_pairs)
+        or (bool(hardware_set) and not matched_hw_tuples)
+        or (bool(fo_set) and not matched_fo_tuples)
+    )
+
+    page_records: list[DailyFailureRecord] = []
+    total = 0
+    if not empty_result:
+        ranked_cte = (
+            select(
+                DailyFailureRecord.id.label("id"),
+                func.row_number()
+                .over(
+                    partition_by=(
+                        DailyFailureRecord.run_id,
+                        DailyFailureRecord.workflow_name,
+                        DailyFailureRecord.job_name,
+                    ),
+                    order_by=(
+                        func.coalesce(
+                            DailyFailureRecord.completed_at,
+                            DailyFailureRecord.started_at,
+                        ).desc(),
+                        DailyFailureRecord.id.desc(),
+                    ),
                 )
-                if part
-            ).lower()
-            if kw not in hay:
-                continue
-        filtered.append(rec)
+                .label("rn"),
+            )
+            .where(*date_conditions, non_release_cond)
+            .cte("daily_failure_latest_ranked")
+        )
 
-    # 保持与前端合并单元格一致的排序：日期降序 -> 分支升序 -> Run ID 降序 -> Job 名称升序
-    filtered.sort(key=lambda r: (r.job_name or "", -r.id))
-    filtered.sort(key=lambda r: r.run_id, reverse=True)
-    filtered.sort(key=lambda r: (_resolve_daily_failure_branch(r) or ""))
-    filtered.sort(key=lambda r: str(r.report_date), reverse=True)
+        filter_clauses: list[Any] = [ranked_cte.c.rn == 1]
 
-    total = len(filtered)
-    offset = (page - 1) * page_size
-    page_records = filtered[offset : offset + page_size]
+        if branch_set:
+            bp_list = sorted(matched_branch_pairs)
+            filter_clauses.append(
+                or_(
+                    *(
+                        tuple_(
+                            func.coalesce(DailyFailureRecord.source_branch, ""),
+                            func.coalesce(DailyFailureRecord.job_name, ""),
+                        ).in_(bp_list[i : i + 500])
+                        for i in range(0, len(bp_list), 500)
+                    )
+                )
+            )
+        if run_id_query:
+            filter_clauses.append(
+                cast(DailyFailureRecord.run_id, String).contains(run_id_query, autoescape=True)
+            )
+        if hardware_set:
+            hw_list = sorted(matched_hw_tuples)
+            filter_clauses.append(
+                or_(
+                    *(
+                        tuple_(
+                            func.coalesce(DailyFailureRecord.workflow_name, ""),
+                            func.coalesce(DailyFailureRecord.hardware, ""),
+                            func.coalesce(DailyFailureRecord.deployment_type, ""),
+                            func.coalesce(DailyFailureRecord.job_name, ""),
+                        ).in_(hw_list[i : i + 500])
+                        for i in range(0, len(hw_list), 500)
+                    )
+                )
+            )
+        if fo_set:
+            fo_list = sorted(matched_fo_tuples)
+            filter_clauses.append(
+                or_(
+                    *(
+                        tuple_(
+                            func.coalesce(DailyFailureRecord.job_name, ""),
+                            func.coalesce(DailyFailureRecord.display_name, ""),
+                            func.coalesce(DailyFailureRecord.model_fo, ""),
+                        ).in_(fo_list[i : i + 500])
+                        for i in range(0, len(fo_list), 500)
+                    )
+                )
+            )
+        if owner_set:
+            filter_clauses.append(DailyFailureRecord.owner.in_(sorted(owner_set)))
+        if ci_issue_filter == "yes":
+            filter_clauses.append(DailyFailureRecord.is_ci_issue.is_(True))
+        elif ci_issue_filter == "no":
+            filter_clauses.append(DailyFailureRecord.is_ci_issue.is_(False))
+        elif ci_issue_filter == "unset":
+            filter_clauses.append(DailyFailureRecord.is_ci_issue.is_(None))
+        if category_set:
+            cat_clauses: list[Any] = []
+            for cat in sorted(category_set):
+                if cat == "__unset__":
+                    cat_clauses.append(
+                        or_(
+                            DailyFailureRecord.problem_category.is_(None),
+                            func.trim(DailyFailureRecord.problem_category) == "",
+                        )
+                    )
+                else:
+                    cat_clauses.append(
+                        or_(
+                            DailyFailureRecord.problem_category == cat,
+                            DailyFailureRecord.problem_category.like(f"{cat},%"),
+                            DailyFailureRecord.problem_category.like(f"%,{cat}"),
+                            DailyFailureRecord.problem_category.like(f"%,{cat},%"),
+                            DailyFailureRecord.problem_category.like(f"{cat}，%"),
+                            DailyFailureRecord.problem_category.like(f"%，{cat}"),
+                            DailyFailureRecord.problem_category.like(f"%，{cat}，%"),
+                        )
+                    )
+            filter_clauses.append(or_(*cat_clauses))
+        if kw:
+            filter_clauses.append(
+                or_(
+                    func.lower(func.coalesce(DailyFailureRecord.job_name, "")).contains(
+                        kw, autoescape=True
+                    ),
+                    func.lower(func.coalesce(DailyFailureRecord.display_name, "")).contains(
+                        kw, autoescape=True
+                    ),
+                    func.lower(func.coalesce(DailyFailureRecord.test_model, "")).contains(
+                        kw, autoescape=True
+                    ),
+                    func.lower(func.coalesce(DailyFailureRecord.notes, "")).contains(
+                        kw, autoescape=True
+                    ),
+                )
+            )
+
+        total = int(
+            (
+                await db.execute(
+                    select(func.count(DailyFailureRecord.id))
+                    .join(ranked_cte, DailyFailureRecord.id == ranked_cte.c.id)
+                    .where(*filter_clauses)
+                )
+            ).scalar_one()
+            or 0
+        )
+
+        offset = (page - 1) * page_size
+        page_records = list(
+            (
+                await db.execute(
+                    select(DailyFailureRecord)
+                    .join(ranked_cte, DailyFailureRecord.id == ranked_cte.c.id)
+                    .where(*filter_clauses)
+                    .order_by(
+                        DailyFailureRecord.report_date.desc(),
+                        DailyFailureRecord.source_branch.asc(),
+                        DailyFailureRecord.run_id.desc(),
+                        DailyFailureRecord.job_name.asc(),
+                        DailyFailureRecord.id.desc(),
+                    )
+                    .offset(offset)
+                    .limit(page_size)
+                )
+            ).scalars().all()
+        )
+
+    live_fos = await _resolve_live_daily_failure_fos(db, page_records)
 
     return DailyFailurePageResponse(
         items=[_serialize_daily_failure_job(rec, live_fos) for rec in page_records],

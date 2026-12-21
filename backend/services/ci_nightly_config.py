@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 import yaml
-from sqlalchemy import delete, distinct, select, update
+from sqlalchemy import and_, delete, distinct, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.clients.github_cache import get_github_cache_for_repo
@@ -454,60 +454,135 @@ async def get_nightly_config_cases(
     else:
         ref = ""
 
-    rows: list[NightlyTestCase] = []
-    if ref:
-        rows = list(
-            (
-                await db.execute(
-                    select(NightlyTestCase)
-                    .where(NightlyTestCase.source_branch == ref)
-                    .order_by(NightlyTestCase.hardware, NightlyTestCase.job_name)
-                )
-            ).scalars().all()
-        )
-
     fo_map = await load_model_fo_mappings(db)
-    all_items = [_serialize_case_row(row, fo_map) for row in rows]
     coverage_options: list[str] = []
     seen_coverages: set[str] = set()
-    for item in all_items:
-        cov = _format_coverage_model(item)
-        if cov not in seen_coverages:
-            seen_coverages.add(cov)
-            coverage_options.append(cov)
+    combos_by_cov: dict[str, list[tuple[str, str, int]]] = {}
+    synced_at: str | None = None
+    total = 0
+    paged_items: list[dict[str, Any]] = []
 
-    cov_filter = (coverage or "").strip()
-    kw_filter = (keyword or "").strip().lower()
-    filtered_items: list[dict[str, Any]] = []
-    for item in all_items:
-        cov = _format_coverage_model(item)
-        if cov_filter and cov != cov_filter:
-            continue
-        if kw_filter:
-            hay = f"{item['name']} {cov} {item['model_path']} {item['model_fo']} {item['runner_os']}".lower()
-            if kw_filter not in hay:
-                continue
-        filtered_items.append(item)
+    if ref:
+        combo_rows = (
+            await db.execute(
+                select(
+                    NightlyTestCase.hardware,
+                    NightlyTestCase.section,
+                    NightlyTestCase.node_size,
+                )
+                .where(NightlyTestCase.source_branch == ref)
+                .distinct()
+                .order_by(
+                    NightlyTestCase.hardware,
+                    NightlyTestCase.section,
+                    NightlyTestCase.node_size,
+                )
+            )
+        ).all()
+        for hw, sec, sz in combo_rows:
+            combo = (hw or "", sec or "single_node", int(sz or 1))
+            cov = _format_coverage_model({"hardware": combo[0], "section": combo[1], "size": combo[2]})
+            if cov not in seen_coverages:
+                seen_coverages.add(cov)
+                coverage_options.append(cov)
+            combos_by_cov.setdefault(cov, []).append(combo)
 
-    total = len(filtered_items)
-    offset = (safe_page - 1) * safe_page_size
-    paged_items = filtered_items[offset : offset + safe_page_size]
+        latest_ts = (
+            await db.execute(
+                select(
+                    func.max(func.coalesce(NightlyTestCase.updated_at, NightlyTestCase.created_at))
+                ).where(NightlyTestCase.source_branch == ref)
+            )
+        ).scalar_one_or_none()
+        if latest_ts is not None:
+            synced_at = (
+                latest_ts.replace(tzinfo=UTC)
+                if latest_ts.tzinfo is None
+                else latest_ts.astimezone(UTC)
+            ).isoformat()
 
-    timestamps = [
-        ts
-        for row in rows
-        if (ts := (row.updated_at or row.created_at)) is not None
-    ]
-    latest_ts = max(timestamps) if timestamps else None
-    synced_at = (
-        (
-            latest_ts.replace(tzinfo=UTC)
-            if latest_ts.tzinfo is None
-            else latest_ts.astimezone(UTC)
-        ).isoformat()
-        if latest_ts is not None
-        else None
-    )
+        where_clauses: list[Any] = [NightlyTestCase.source_branch == ref]
+        cov_filter = (coverage or "").strip()
+        kw_filter = (keyword or "").strip().lower()
+        empty_result = False
+
+        if cov_filter:
+            matched_combos = combos_by_cov.get(cov_filter, [])
+            if not matched_combos:
+                empty_result = True
+            else:
+                where_clauses.append(
+                    or_(
+                        *(
+                            and_(
+                                NightlyTestCase.hardware == hw,
+                                NightlyTestCase.section == sec,
+                                NightlyTestCase.node_size == sz,
+                            )
+                            for hw, sec, sz in matched_combos
+                        )
+                    )
+                )
+
+        if not empty_result and kw_filter:
+            kw_clauses: list[Any] = [
+                func.lower(NightlyTestCase.job_name).contains(kw_filter, autoescape=True),
+                func.lower(func.coalesce(NightlyTestCase.test_model, "")).contains(
+                    kw_filter, autoescape=True
+                ),
+                func.lower(func.coalesce(NightlyTestCase.model_fo, "")).contains(
+                    kw_filter, autoescape=True
+                ),
+                func.lower(func.coalesce(NightlyTestCase.runner_os, "")).contains(
+                    kw_filter, autoescape=True
+                ),
+            ]
+            for cov_label, combos in combos_by_cov.items():
+                if kw_filter in cov_label.lower():
+                    for hw, sec, sz in combos:
+                        kw_clauses.append(
+                            and_(
+                                NightlyTestCase.hardware == hw,
+                                NightlyTestCase.section == sec,
+                                NightlyTestCase.node_size == sz,
+                            )
+                        )
+            matched_fo_keys = [
+                k for k, v in fo_map.items() if kw_filter in (v or "").lower()
+            ]
+            if matched_fo_keys:
+                for i in range(0, len(matched_fo_keys), 500):
+                    kw_clauses.append(
+                        func.lower(NightlyTestCase.job_name).in_(matched_fo_keys[i : i + 500])
+                    )
+            where_clauses.append(or_(*kw_clauses))
+
+        if not empty_result:
+            total = int(
+                (
+                    await db.execute(
+                        select(func.count(NightlyTestCase.id)).where(*where_clauses)
+                    )
+                ).scalar_one()
+                or 0
+            )
+            offset = (safe_page - 1) * safe_page_size
+            page_rows = list(
+                (
+                    await db.execute(
+                        select(NightlyTestCase)
+                        .where(*where_clauses)
+                        .order_by(
+                            NightlyTestCase.hardware,
+                            NightlyTestCase.job_name,
+                            NightlyTestCase.id,
+                        )
+                        .offset(offset)
+                        .limit(safe_page_size)
+                    )
+                ).scalars().all()
+            )
+            paged_items = [_serialize_case_row(row, fo_map) for row in page_rows]
 
     return {
         "repository": repository,
