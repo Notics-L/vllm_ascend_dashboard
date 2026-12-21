@@ -20,6 +20,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from sqlalchemy import case, delete, false, func, or_, select, text
+from sqlalchemy.orm import defer
 
 from api.deps import CurrentAdminUser, CurrentSuperAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
@@ -69,8 +70,6 @@ from infrastructure.persistence.models import (
     JobOwner,
     ModelFoMaster,
     NightlyTestCase,
-    ReleaseBuildRun,
-    ReleaseWorkflow,
     WorkflowConfig,
 )
 from infrastructure.persistence.run_attempts import (
@@ -1338,7 +1337,7 @@ async def list_workflow_status_runs(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
 ):
-    """Workflow Status 分页列表：CI Run + 镜像构建 Run，服务端分页与统计，仅按当前页加载 Job 用例明细。"""
+    """Workflow Status 分页列表：仅查询 CI 运行自身采集的 CIResult，服务端分页与统计，仅按当前页加载 Job 用例明细。"""
     selected_categories: set[str] | None = None
     if categories is not None:
         parsed_categories = {c.strip() for c in categories.split(",") if c.strip()}
@@ -1349,19 +1348,64 @@ async def list_workflow_status_runs(
     apply_watch_filter = bool(watch_config.filterEnabled and active_rules)
     need_input_rules = rules_need_inputs(active_rules) if apply_watch_filter else False
 
-    ci_runs_by_id: dict[int, CIResult] = {}
-    items: dict[int, WorkflowStatusRun] = {}
-    run_meta: dict[int, dict[str, Any]] = {}
+    belonging_time = func.coalesce(CIResult.started_at, CIResult.created_at)
+    base_conditions = []
+    if start_time:
+        base_conditions.append(belonging_time >= start_time)
+    if end_time:
+        base_conditions.append(belonging_time <= end_time)
 
-    need_ci_runs = selected_categories is None or bool(selected_categories - {"Image"})
-    if need_ci_runs:
+    ci_runs_by_id: dict[int, CIResult] = {}
+    success_count = 0
+    failure_count = 0
+    running_count = 0
+
+    if not apply_watch_filter and selected_categories is None:
+        # 真正的数据库侧聚合 + LIMIT/OFFSET 分页，避免把全表 CIResult.data 拉进内存
+        summary_stmt = select(CIResult.status, CIResult.conclusion, func.count(CIResult.id))
+        if base_conditions:
+            summary_stmt = summary_stmt.where(*base_conditions)
+        summary_stmt = summary_stmt.group_by(CIResult.status, CIResult.conclusion)
+        summary_rows = (await db.execute(summary_stmt)).all()
+        total = 0
+        for row_status, row_conclusion, cnt in summary_rows:
+            c = int(cnt or 0)
+            total += c
+            if row_conclusion == "success":
+                success_count += c
+            elif row_conclusion in ("skipped", "neutral"):
+                continue
+            elif row_status not in ("completed", "success"):
+                running_count += c
+            else:
+                failure_count += c
+
+        offset = (page - 1) * page_size
+        page_stmt = select(CIResult)
+        if base_conditions:
+            page_stmt = page_stmt.where(*base_conditions)
+        page_stmt = (
+            page_stmt.order_by(belonging_time.desc(), CIResult.id.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+        page_ci_runs = list((await db.execute(page_stmt)).scalars().all())
+        ci_runs_by_id = {run.run_id: run for run in page_ci_runs}
+        page_items = [
+            _build_workflow_status_run(
+                run,
+                display_name=_workflow_run_display_name(run),
+                cases=None,
+            )
+            for run in page_ci_runs
+        ]
+    else:
+        items: dict[int, WorkflowStatusRun] = {}
+        run_meta: dict[int, dict[str, Any]] = {}
         stmt = select(CIResult)
-        belonging_time = func.coalesce(CIResult.started_at, CIResult.created_at)
-        if start_time:
-            stmt = stmt.where(belonging_time >= start_time)
-        if end_time:
-            stmt = stmt.where(belonging_time <= end_time)
-        stmt = stmt.order_by(CIResult.started_at.desc(), CIResult.id.desc())
+        if base_conditions:
+            stmt = stmt.where(*base_conditions)
+        stmt = stmt.order_by(belonging_time.desc(), CIResult.id.desc())
         ci_runs = list((await db.execute(stmt)).scalars().all())
 
         for run in ci_runs:
@@ -1381,124 +1425,82 @@ async def list_workflow_status_runs(
                 "sample_job_id": None,
             }
 
-    need_image_runs = selected_categories is None or "Image" in selected_categories
-    if need_image_runs:
-        image_stmt = (
-            select(ReleaseBuildRun, ReleaseWorkflow)
-            .join(ReleaseWorkflow, ReleaseWorkflow.id == ReleaseBuildRun.workflow_id)
-            .where(ReleaseWorkflow.enabled.is_(True))
-        )
-        if start_time:
-            image_stmt = image_stmt.where(ReleaseBuildRun.created_at_remote >= start_time)
-        if end_time:
-            image_stmt = image_stmt.where(ReleaseBuildRun.created_at_remote <= end_time)
-        image_stmt = image_stmt.order_by(ReleaseBuildRun.created_at_remote.desc())
-        image_rows = (await db.execute(image_stmt)).all()
-        for run, workflow in image_rows:
-            if run.github_run_id in items:
-                continue
-            status_value = run.status or ""
-            if status_value in {"success", "failure", "cancelled", "skipped", "neutral", "timed_out"}:
-                normalized_status = "completed"
-                conclusion = status_value
-            else:
-                normalized_status = status_value or "in_progress"
-                conclusion = None
-            items[run.github_run_id] = WorkflowStatusRun(
-                run_id=run.github_run_id,
-                workflow_name=workflow.workflow_name,
-                display_name=workflow.workflow_name,
-                category="Image",
-                status=normalized_status,
-                conclusion=conclusion,
-                created_at=run.created_at_remote or run.created_at,
-                html_url=_github_run_url(run.github_run_id),
-                cases=None,
-            )
-            run_meta[run.github_run_id] = {
-                "workflow_name": workflow.workflow_name,
-                "display_name": workflow.workflow_name,
-                "workflow_path": workflow.workflow_path,
-                "head_branch": getattr(run, "branch", None) or "main",
-                "event": getattr(run, "event", None) or "workflow_dispatch",
-                "sample_job_id": None,
+        if apply_watch_filter:
+            candidate_meta = {
+                rid: meta for rid, meta in run_meta.items()
+                if any(
+                    rule_matches_workflow(
+                        rule,
+                        workflow_name=meta["workflow_name"],
+                        display_name=meta["display_name"],
+                        workflow_path=meta.get("workflow_path"),
+                    )
+                    for rule in active_rules
+                )
             }
-
-    if apply_watch_filter:
-        candidate_meta = {
-            rid: meta for rid, meta in run_meta.items()
-            if any(
-                rule_matches_workflow(
-                    rule,
-                    workflow_name=meta["workflow_name"],
-                    display_name=meta["display_name"],
-                    workflow_path=meta.get("workflow_path"),
-                )
-                for rule in active_rules
+            if need_input_rules and candidate_meta:
+                sample_rows = (
+                    await db.execute(
+                        select(CIJob.run_id, func.min(CIJob.job_id))
+                        .where(CIJob.run_id.in_(list(candidate_meta.keys())))
+                        .group_by(CIJob.run_id)
+                    )
+                ).all()
+                for rid, sample_job_id in sample_rows:
+                    if rid in candidate_meta:
+                        candidate_meta[rid]["sample_job_id"] = sample_job_id
+            inputs_cache = await load_or_fetch_run_inputs(
+                db,
+                watch_config.defaultRepository,
+                candidate_meta,
+                fetch_missing=need_input_rules,
             )
-        }
-        if need_input_rules and candidate_meta:
-            sample_rows = (
-                await db.execute(
-                    select(CIJob.run_id, func.min(CIJob.job_id))
-                    .where(CIJob.run_id.in_(list(candidate_meta.keys())))
-                    .group_by(CIJob.run_id)
-                )
-            ).all()
-            for rid, sample_job_id in sample_rows:
-                if rid in candidate_meta:
-                    candidate_meta[rid]["sample_job_id"] = sample_job_id
-        inputs_cache = await load_or_fetch_run_inputs(
-            db,
-            watch_config.defaultRepository,
-            candidate_meta,
-            fetch_missing=need_input_rules,
+            filtered_items: list[WorkflowStatusRun] = []
+            for rid, item in items.items():
+                meta = run_meta.get(rid, {})
+                cached = inputs_cache.get(rid)
+                if evaluate_watch_rules(
+                    watch_config,
+                    workflow_name=meta.get("workflow_name", item.workflow_name),
+                    display_name=meta.get("display_name", item.display_name),
+                    workflow_path=meta.get("workflow_path") or (cached.workflow_path if cached else None),
+                    head_branch=meta.get("head_branch") or (cached.head_branch if cached else None),
+                    event=meta.get("event") or (cached.event if cached else None),
+                    inputs=cached.inputs_json if cached and isinstance(cached.inputs_json, dict) else {},
+                ):
+                    filtered_items.append(item)
+            result_values = filtered_items
+        else:
+            result_values = list(items.values())
+
+        sorted_items = sorted(
+            result_values,
+            key=lambda item: item.created_at.timestamp() if item.created_at else 0,
+            reverse=True,
         )
-        filtered_items: list[WorkflowStatusRun] = []
-        for rid, item in items.items():
-            meta = run_meta.get(rid, {})
-            cached = inputs_cache.get(rid)
-            if evaluate_watch_rules(
-                watch_config,
-                workflow_name=meta.get("workflow_name", item.workflow_name),
-                display_name=meta.get("display_name", item.display_name),
-                workflow_path=meta.get("workflow_path") or (cached.workflow_path if cached else None),
-                head_branch=meta.get("head_branch") or (cached.head_branch if cached else None),
-                event=meta.get("event") or (cached.event if cached else None),
-                inputs=cached.inputs_json if cached and isinstance(cached.inputs_json, dict) else {},
-            ):
-                filtered_items.append(item)
-        result_values = filtered_items
-    else:
-        result_values = list(items.values())
 
-    sorted_items = sorted(
-        result_values,
-        key=lambda item: item.created_at.timestamp() if item.created_at else 0,
-        reverse=True,
-    )
+        for item in sorted_items:
+            state = _workflow_status_state(item)
+            if state == "success":
+                success_count += 1
+            elif state == "running":
+                running_count += 1
+            elif state == "failure":
+                failure_count += 1
 
-    success_count = 0
-    failure_count = 0
-    running_count = 0
-    for item in sorted_items:
-        state = _workflow_status_state(item)
-        if state == "success":
-            success_count += 1
-        elif state == "running":
-            running_count += 1
-        elif state == "failure":
-            failure_count += 1
+        total = len(sorted_items)
+        offset = (page - 1) * page_size
+        page_items = sorted_items[offset : offset + page_size]
 
-    total = len(sorted_items)
-    offset = (page - 1) * page_size
-    page_items = sorted_items[offset : offset + page_size]
-
-    # Only load CIJob details for CI runs on the current page
+    # Only load CIJob details for CI runs on the current page (excluding large steps_data/runner_labels)
     page_ci_run_ids = [item.run_id for item in page_items if item.run_id in ci_runs_by_id]
     if page_ci_run_ids:
         job_rows = (
-            await db.execute(select(CIJob).where(CIJob.run_id.in_(page_ci_run_ids)))
+            await db.execute(
+                select(CIJob)
+                .options(defer(CIJob.steps_data), defer(CIJob.runner_labels))
+                .where(CIJob.run_id.in_(page_ci_run_ids))
+            )
         ).scalars().all()
         attempt_by_run = {
             rid: extract_run_attempt(ci_runs_by_id[rid].data)
@@ -1555,10 +1557,9 @@ async def delete_workflow_status_runs(
     await db.execute(delete(CIRunInputsCache).where(CIRunInputsCache.run_id.in_(unique_ids)))
     jr = await db.execute(delete(CIJob).where(CIJob.run_id.in_(unique_ids)))
     rr = await db.execute(delete(CIResult).where(CIResult.run_id.in_(unique_ids)))
-    ir = await db.execute(delete(ReleaseBuildRun).where(ReleaseBuildRun.github_run_id.in_(unique_ids)))
     await db.commit()
     return {
-        "deleted_runs": int((rr.rowcount or 0) + (ir.rowcount or 0)),
+        "deleted_runs": int(rr.rowcount or 0),
         "deleted_jobs": int(jr.rowcount or 0),
         "deleted_failures": int(fr.rowcount or 0),
     }

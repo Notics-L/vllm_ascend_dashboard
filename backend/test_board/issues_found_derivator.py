@@ -50,16 +50,8 @@ class IssuesFoundDerivator:
         Returns:
             统计字典：{updated, issues_total, suspected_total, skipped_override}
         """
-        # 1. 加载所有 BugFix / Test PR，构建 head_sha -> 类别 映射
-        pr_index = await self._build_pr_index()
-
-        # 2. 加载所有 BugFix PR 的合入时间，用于 schedule 运行的弱关联
-        bugfix_merged_at = await self._load_bugfix_merged_timeline()
-
-        # 3. 加载所有测试用例
+        # 1. 加载所有测试用例与失败 runs，按 test_case_id 分组（避免 N+1 查询）
         cases = list((await self.db.execute(select(TestCase))).scalars().all())
-
-        # 4. 一次性加载所有失败 runs，按 test_case_id 分组（避免 N+1 查询）
         all_failed_runs = list(
             (await self.db.execute(
                 select(TestRun)
@@ -68,8 +60,18 @@ class IssuesFoundDerivator:
             )).scalars().all()
         )
         failed_runs_by_case: dict[int, list[TestRun]] = {}
+        target_shas: set[str] = set()
         for run in all_failed_runs:
             failed_runs_by_case.setdefault(run.test_case_id, []).append(run)
+            sha = (run.head_sha or "").strip()
+            if sha:
+                target_shas.add(sha)
+
+        # 2. 仅按失败 runs 实际涉及的 head_sha 批量查询 PR，避免全表扫描 pull_requests.data
+        pr_index = await self._build_pr_index(target_shas)
+
+        # 3. 加载已合入 BugFix PR 的合入时间，用于 schedule 运行的弱关联
+        bugfix_merged_at = await self._load_bugfix_merged_timeline()
 
         updated = 0
         skipped_override = 0
@@ -151,9 +153,14 @@ class IssuesFoundDerivator:
                 "skipped": "issues_found_override=True（人工值优先）",
             }
 
-        pr_index = await self._build_pr_index()
-        bugfix_merged_at = await self._load_bugfix_merged_timeline()
         failed_runs = await self._get_failed_runs(case_id)
+        target_shas = {
+            (run.head_sha or "").strip()
+            for run in (failed_runs or [])
+            if (run.head_sha or "").strip()
+        }
+        pr_index = await self._build_pr_index(target_shas)
+        bugfix_merged_at = await self._load_bugfix_merged_timeline()
 
         linked_bugfix: set[str] = set()
         linked_test: set[str] = set()
@@ -186,18 +193,38 @@ class IssuesFoundDerivator:
             "linked_test_shas": sorted(linked_test),
         }
 
-    async def _build_pr_index(self) -> dict[str, set[str]]:
+    async def _build_pr_index(
+        self,
+        target_shas: set[str] | None = None,
+    ) -> dict[str, set[str]]:
         """构建 head_sha -> {类别集合} 映射。
 
         类别：'bugfix'（BugFix PR）或 'test'（Test PR）。
+        仅查询目标 head_sha 且延迟按需读取 PullRequest.data，避免全表扫描大 JSON。
         """
-        stmt = select(PullRequest.head_sha, PullRequest.title, PullRequest.data).where(
-            PullRequest.head_sha.isnot(None),
-            PullRequest.head_sha != "",
-        )
-        rows = (await self.db.execute(stmt)).all()
+        if target_shas is not None and not target_shas:
+            return {}
+
+        title_rows: list[tuple[int, str | None, str | None]] = []
+        if target_shas is not None:
+            sha_list = sorted(target_shas)
+            chunk_size = 500
+            for i in range(0, len(sha_list), chunk_size):
+                chunk = sha_list[i : i + chunk_size]
+                stmt = select(PullRequest.id, PullRequest.head_sha, PullRequest.title).where(
+                    PullRequest.head_sha.in_(chunk)
+                )
+                title_rows.extend((await self.db.execute(stmt)).all())
+        else:
+            stmt = select(PullRequest.id, PullRequest.head_sha, PullRequest.title).where(
+                PullRequest.head_sha.isnot(None),
+                PullRequest.head_sha != "",
+            )
+            title_rows.extend((await self.db.execute(stmt)).all())
+
         index: dict[str, set[str]] = {}
-        for sha, title, data_json in rows:
+        need_body_ids: list[int] = []
+        for pr_id, sha, title in title_rows:
             if not sha:
                 continue
             sha = sha.strip()
@@ -206,13 +233,28 @@ class IssuesFoundDerivator:
                 cats.add("bugfix")
             if title and TEST_TITLE_RE.search(title):
                 cats.add("test")
-            # 补充：PR body 中明确提到 fix bug 的，也视为 bugfix（次级信号）
-            if "bugfix" not in cats and data_json:
-                body = self._extract_body(data_json)
-                if body and self._body_indicates_bugfix(body):
-                    cats.add("bugfix")
             if cats:
                 index.setdefault(sha, set()).update(cats)
+            if "bugfix" not in cats:
+                need_body_ids.append(int(pr_id))
+
+        # 补充：仅对标题未命中 bugfix 的候选 PR 读取 data JSON 检查 body 次级信号
+        chunk_size = 500
+        for i in range(0, len(need_body_ids), chunk_size):
+            id_chunk = need_body_ids[i : i + chunk_size]
+            body_rows = (
+                await self.db.execute(
+                    select(PullRequest.head_sha, PullRequest.data).where(
+                        PullRequest.id.in_(id_chunk)
+                    )
+                )
+            ).all()
+            for sha, data_json in body_rows:
+                if not sha or not data_json:
+                    continue
+                body = self._extract_body(data_json)
+                if body and self._body_indicates_bugfix(body):
+                    index.setdefault(sha.strip(), set()).add("bugfix")
         return index
 
     async def _load_bugfix_merged_timeline(self) -> list[tuple[datetime, str, str]]:

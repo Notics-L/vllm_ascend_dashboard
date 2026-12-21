@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
@@ -2398,7 +2399,9 @@ class CIDailyReportBuilder:
         if trend_tracked_ids:
             trend_jobs = (
                 await self.db.execute(
-                    select(CIJob).where(
+                    select(CIJob)
+                    .options(defer(CIJob.steps_data), defer(CIJob.runner_labels))
+                    .where(
                         CIJob.run_id.in_(list(trend_tracked_ids)),
                         CIJob.conclusion.in_(list(FAILED_CONCLUSIONS) + ["success"]),
                     )
