@@ -574,7 +574,7 @@ class CIDailyReportBuilder:
         }
         analyses = await self._query_analyses(analysis_job_ids)
 
-        case_runs = [] if request.all_time else await self._query_case_runs(start, end)
+        case_runs = [] if (request.all_time or not failure_records) else await self._query_case_runs(start, end)
         case_detail_by_run_job = await self._case_detail_map(case_runs)
 
         runs_data = [self._run_to_dict(r) for r in runs]
@@ -1988,29 +1988,15 @@ class CIDailyReportBuilder:
             # skipped / neutral / in-progress 不参与用例成功率统计
 
         executed = passed + failed
-        if executed > 0 or run_by_id:
-            return {
-                "total": executed,
-                "executed": executed,
-                "passed": passed,
-                "failed": failed,
-                "skipped": 0,
-                "running": 0,
-                "tracked_runs": len(run_by_id),
-                "pass_rate": round(passed / executed * 100, 1) if executed else 0.0,
-            }
-
-        legacy = self._case_stats(case_runs)
-        exec_total = legacy["passed"] + legacy["failed"]
         return {
-            "total": exec_total,
-            "executed": exec_total,
-            "passed": legacy["passed"],
-            "failed": legacy["failed"],
+            "total": executed,
+            "executed": executed,
+            "passed": passed,
+            "failed": failed,
             "skipped": 0,
             "running": 0,
-            "tracked_runs": 0,
-            "pass_rate": round(legacy["passed"] / exec_total * 100, 1) if exec_total else 0.0,
+            "tracked_runs": len(run_by_id),
+            "pass_rate": round(passed / executed * 100, 1) if executed else 0.0,
         }
 
     async def _query_evaluation_summary(self, request: ReportRequest) -> dict[str, Any]:
