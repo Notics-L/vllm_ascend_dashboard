@@ -769,6 +769,49 @@ export const updateNightlyConfigCasePl = async (payload: {
   return response.data
 }
 
+export interface NightlyConfigImportResult {
+  total_rows: number
+  updated_cases: number
+  updated_fo: number
+  updated_pl: number
+  unchanged: number
+  unmatched_count: number
+  unmatched_names: string[]
+}
+
+export const exportNightlyConfigCases = async (params?: {
+  branch?: string
+  coverage?: string
+  keyword?: string
+}): Promise<{ blob: Blob; filename: string; rowCount: number }> => {
+  const response = await api.get<Blob>('/ci/nightly-config-cases/export', {
+    params,
+    responseType: 'blob',
+  })
+  const disposition = String(response.headers['content-disposition'] || '')
+  const match = disposition.match(/filename="?([^";]+)"?/i)
+  const fallbackName = `nightly_cases_${(params?.branch || 'all').replace(/[^a-zA-Z0-9._-]+/g, '_')}.xlsx`
+  const rowCount = Number(response.headers['x-export-row-count'] || 0)
+  return {
+    blob: response.data,
+    filename: match?.[1] || fallbackName,
+    rowCount,
+  }
+}
+
+export const importNightlyConfigCases = async (
+  file: File,
+): Promise<NightlyConfigImportResult> => {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.post<NightlyConfigImportResult>(
+    '/ci/nightly-config-cases/import',
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  )
+  return response.data
+}
+
 export interface NightlyTestCase {
   id: number
   report_date: string | null

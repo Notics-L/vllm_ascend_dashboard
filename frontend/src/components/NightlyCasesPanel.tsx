@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Input, Select, Space, Tag, Typography, message } from 'antd'
-import { SyncOutlined } from '@ant-design/icons'
+import { Button, Input, Select, Space, Tag, Typography, Upload, message } from 'antd'
+import { DownloadOutlined, SyncOutlined, UploadOutlined } from '@ant-design/icons'
 import { ProTable, type ProColumns } from '@ant-design/pro-components'
 import DailyCasePage from '../pages/daily-pipeline/cases/DailyCasePage'
 import { dailyTableRefresh } from '../pages/daily-pipeline/shared/dailyTableRefresh'
 import { formatTimezone } from '../utils/timezone'
 import {
+  exportNightlyConfigCases,
   getNightlyConfigCases,
+  importNightlyConfigCases,
   syncNightlyConfigCases,
   updateNightlyConfigCaseModelFo,
   updateNightlyConfigCasePl,
@@ -202,6 +204,49 @@ export default function NightlyCasesPanel() {
     },
     onError: () => {
       message.error('同步失败')
+    },
+  })
+
+  const exportMutation = useMutation({
+    mutationFn: () => exportNightlyConfigCases({
+      branch: activeBranch || undefined,
+      coverage: coverageFilter || undefined,
+      keyword: keyword || undefined,
+    }),
+    onSuccess: ({ blob, filename, rowCount }) => {
+      const url = window.URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = filename
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.URL.revokeObjectURL(url)
+      message.success(rowCount > 0 ? `已导出 ${rowCount} 条用例` : '已导出模板文件')
+    },
+    onError: () => {
+      message.error('导出失败')
+    },
+  })
+
+  const importMutation = useMutation({
+    mutationFn: (file: File) => importNightlyConfigCases(file),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['ci-nightly-config-cases'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
+      const summary = `导入完成：更新 ${res.updated_cases} 条用例（模型FO ${res.updated_fo}，PL ${res.updated_pl}），未变更 ${res.unchanged} 条`
+      if (res.unmatched_count > 0) {
+        const sample = res.unmatched_names.slice(0, 3).join('、')
+        const more = res.unmatched_count > 3 ? ` 等 ${res.unmatched_count} 条` : ''
+        message.warning(`${summary}；跳过未匹配用例：${sample}${more}`, 6)
+      } else {
+        message.success(summary)
+      }
+    },
+    onError: (err: unknown) => {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '导入失败')
     },
   })
 
@@ -454,6 +499,33 @@ export default function NightlyCasesPanel() {
               同步时间：{formatTimezone(data.synced_at, 'YYYY-MM-DD HH:mm:ss')}
             </Typography.Text>
           ) : null,
+          <Upload
+            key="import"
+            accept=".xlsx,.csv"
+            showUploadList={false}
+            disabled={importMutation.isPending}
+            beforeUpload={(file) => {
+              importMutation.mutate(file)
+              return false
+            }}
+          >
+            <Button
+              size="small"
+              icon={<UploadOutlined />}
+              loading={importMutation.isPending}
+            >
+              导入
+            </Button>
+          </Upload>,
+          <Button
+            key="export"
+            size="small"
+            icon={<DownloadOutlined />}
+            loading={exportMutation.isPending}
+            onClick={() => exportMutation.mutate()}
+          >
+            导出
+          </Button>,
           <Button
             key="sync"
             size="small"
