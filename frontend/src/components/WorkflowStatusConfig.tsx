@@ -13,6 +13,7 @@ import {
   Switch,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from 'antd'
@@ -322,19 +323,39 @@ export default function WorkflowStatusConfig() {
     {
       title: 'Workflow 文件',
       dataIndex: 'workflowFile',
-      width: 240,
-      ellipsis: true,
-      render: (_, row) => <Typography.Text>{row.workflowFile}</Typography.Text>,
+      width: 260,
+      ellipsis: { showTitle: false },
+      render: (_, row) => (
+        <Typography.Text ellipsis={{ tooltip: row.workflowFile }} style={{ maxWidth: '100%' }}>
+          {row.workflowFile}
+        </Typography.Text>
+      ),
     },
     {
       title: 'Workflow 分支',
       dataIndex: 'workflowBranch',
-      width: 116,
-      render: (_, row) => (
-        <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
-          {row.workflowBranch || 'main'}
-        </Tag>
-      ),
+      width: 220,
+      ellipsis: { showTitle: false },
+      render: (_, row) => {
+        const branchText = row.workflowBranch || 'main'
+        return (
+          <Tooltip title={branchText}>
+            <Tag
+              color="geekblue"
+              style={{
+                display: 'inline-block',
+                marginInlineEnd: 0,
+                maxWidth: '100%',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                verticalAlign: 'bottom',
+              }}
+            >
+              {branchText}
+            </Tag>
+          </Tooltip>
+        )
+      },
     },
     {
       title: '规则',
@@ -393,7 +414,7 @@ export default function WorkflowStatusConfig() {
                       )}
                       <Tag
                         color={isNegativeRule(cond) ? 'orange' : 'blue'}
-                        style={{ marginInlineEnd: 0 }}
+                        style={{ marginInlineEnd: 0, maxWidth: '100%', whiteSpace: 'normal', wordBreak: 'break-word' }}
                       >
                         {formatRuleItem(cond)}
                       </Tag>
@@ -680,7 +701,7 @@ export default function WorkflowStatusConfig() {
                   pageSizeOptions: ['10', '20', '50'],
                   showTotal: (total) => `共 ${total} 条`,
                 }}
-                scroll={{ x: 1020 }}
+                scroll={{ x: 1140 }}
               />
             ),
           },
