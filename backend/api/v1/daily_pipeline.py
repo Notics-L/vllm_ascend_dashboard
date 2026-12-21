@@ -1,6 +1,4 @@
-from datetime import UTC, datetime
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
@@ -61,57 +59,6 @@ from tooling.parsers.workflow_dispatch import WorkflowInputValue
 
 router = APIRouter(prefix="/daily-pipeline", tags=["Daily 流水线"])
 router.include_router(analysis_router)
-
-_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-
-
-def _parse_daily_filter_timestamp(value: str | None) -> float | None:
-    text = (value or "").strip()
-    if not text:
-        return None
-    normalized = text.replace("Z", "+00:00") if text.endswith("Z") else text
-    try:
-        dt = datetime.fromisoformat(normalized)
-    except ValueError:
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-            try:
-                dt = datetime.strptime(text, fmt)
-                break
-            except ValueError:
-                continue
-        else:
-            return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=_SHANGHAI_TZ)
-    return dt.astimezone(UTC).timestamp()
-
-
-def _failed_case_display_name(row: dict) -> str:
-    name = str(row.get("name") or "")
-    hardware = str(row.get("hardware") or "")
-    vllm_version = row.get("vllmVersion")
-    if hardware.upper() == "CPU" and vllm_version:
-        return f"{name} ({vllm_version})"
-    return name
-
-
-def _failed_case_issue_value(row: dict) -> str:
-    issue = row.get("issue")
-    if not isinstance(issue, dict) or issue.get("number") is None:
-        return "—"
-    state_label = "open" if issue.get("state") == "open" else "close"
-    return f"#{issue['number']}-{state_label}"
-
-
-def _failed_case_processing_result(row: dict) -> str:
-    progress = row.get("processingProgress")
-    if progress == "已结束":
-        return "已结束"
-    if progress == "已解决":
-        return "成功"
-    if progress == "未解决":
-        return "失败"
-    return "执行中"
 
 
 @router.get("/overview")
@@ -475,32 +422,19 @@ async def tracking_issues_paginated(
     db: DbSession,
     number: str | None = None,
     title: str | None = None,
-    state: list[str] | None = Query(default=None),
+    state: Annotated[list[str] | None, Query()] = None,
     run_id: str | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 10,
 ):
-    all_issues = await DailyTrackingService(db).issues()
-    num_q = (number or "").strip().lstrip("#")
-    title_q = (title or "").strip().lower()
-    run_q = (run_id or "").strip()
-    state_set = {v.strip() for v in (state or []) if v and v.strip()}
-
-    filtered = [
-        row for row in all_issues
-        if (not num_q or num_q in str(row.get("number") or ""))
-        and (not title_q or title_q in str(row.get("title") or "").lower())
-        and (not state_set or str(row.get("state") or "") in state_set)
-        and (not run_q or (row.get("runId") is not None and run_q in str(row.get("runId"))))
-    ]
-    total = len(filtered)
-    offset = (page - 1) * page_size
-    return {
-        "items": filtered[offset : offset + page_size],
-        "total": total,
-        "page": page,
-        "pageSize": page_size,
-    }
+    return await DailyTrackingService(db).issues_paginated(
+        number=number,
+        title=title,
+        state=state,
+        run_id=run_id,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get("/issues/{number}")
@@ -526,74 +460,31 @@ async def failed_cases_paginated(
     db: DbSession,
     run_id: str | None = None,
     name: str | None = None,
-    hardware: list[str] | None = Query(default=None),
-    group: list[str] | None = Query(default=None),
-    problem_category: list[str] | None = Query(default=None),
+    hardware: Annotated[list[str] | None, Query()] = None,
+    group: Annotated[list[str] | None, Query()] = None,
+    problem_category: Annotated[list[str] | None, Query()] = None,
     collected_start: str | None = None,
     collected_end: str | None = None,
-    issue: list[str] | None = Query(default=None),
-    processing_progress: list[str] | None = Query(default=None),
-    processing_result: list[str] | None = Query(default=None),
+    issue: Annotated[list[str] | None, Query()] = None,
+    processing_progress: Annotated[list[str] | None, Query()] = None,
+    processing_result: Annotated[list[str] | None, Query()] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 10,
 ):
-    all_rows = await DailyTrackingService(db).failures()
-
-    filter_options = {
-        "hardware": sorted({str(row.get("hardware") or "") for row in all_rows if row.get("hardware")}),
-        "problemCategory": sorted({str(row.get("problemCategory") or "未分类") for row in all_rows}),
-        "issue": sorted({_failed_case_issue_value(row) for row in all_rows}),
-        "processingProgress": sorted({str(row.get("processingProgress") or "") for row in all_rows if row.get("processingProgress")}),
-    }
-
-    name_q = (name or "").strip().lower()
-    run_q = (run_id or "").strip()
-    hw_set = {v.strip() for v in (hardware or []) if v and v.strip()}
-    group_set = {v.strip() for v in (group or []) if v and v.strip()}
-    cat_set = {v.strip() for v in (problem_category or []) if v and v.strip()}
-    issue_set = {v.strip() for v in (issue or []) if v and v.strip()}
-    progress_set = {v.strip() for v in (processing_progress or []) if v and v.strip()}
-    result_set = {v.strip() for v in (processing_result or []) if v and v.strip()}
-    start_ts = _parse_daily_filter_timestamp(collected_start)
-    end_ts = _parse_daily_filter_timestamp(collected_end)
-
-    filtered: list[dict] = []
-    for row in all_rows:
-        if name_q and name_q not in _failed_case_display_name(row).lower():
-            continue
-        if run_q and run_q not in str(row.get("runId") or ""):
-            continue
-        if hw_set and str(row.get("hardware") or "") not in hw_set:
-            continue
-        if group_set and str(row.get("group") or "") not in group_set:
-            continue
-        if cat_set and str(row.get("problemCategory") or "未分类") not in cat_set:
-            continue
-        if issue_set and _failed_case_issue_value(row) not in issue_set:
-            continue
-        if progress_set and str(row.get("processingProgress") or "") not in progress_set:
-            continue
-        if result_set and _failed_case_processing_result(row) not in result_set:
-            continue
-        if start_ts is not None or end_ts is not None:
-            row_ts = _parse_daily_filter_timestamp(row.get("collectedAt"))
-            if row_ts is None:
-                continue
-            if start_ts is not None and row_ts < start_ts:
-                continue
-            if end_ts is not None and row_ts > end_ts:
-                continue
-        filtered.append(row)
-
-    total = len(filtered)
-    offset = (page - 1) * page_size
-    return {
-        "items": filtered[offset : offset + page_size],
-        "total": total,
-        "page": page,
-        "pageSize": page_size,
-        "filterOptions": filter_options,
-    }
+    return await DailyTrackingService(db).failures_paginated(
+        run_id=run_id,
+        name=name,
+        hardware=hardware,
+        group=group,
+        problem_category=problem_category,
+        collected_start=collected_start,
+        collected_end=collected_end,
+        issue=issue,
+        processing_progress=processing_progress,
+        processing_result=processing_result,
+        page=page,
+        page_size=page_size,
+    )
 
 
 class ProcessingFlowShareInput(BaseModel):

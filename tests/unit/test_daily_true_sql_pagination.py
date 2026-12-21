@@ -11,9 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.mysql_test_db import create_test_engine, reset_tables
 
 from api.v1.daily_pipeline import (
+    failed_cases_paginated,
     list_cases_paginated,
     list_collection_runs_paginated,
     list_notification_recipients_paginated,
+    tracking_issues_paginated,
 )
 from daily_pipeline.cases import DailyCaseService
 from daily_pipeline.collection import DailyCollectionService
@@ -28,9 +30,11 @@ from infrastructure.persistence.models import (
     DailyPipelineCollectionRun,
     DailyPipelineConfig,
     DailyPipelineFailure,
+    DailyPipelineIssue,
     DailyPipelineNotificationRecipient,
     DailyPipelineTestCase,
     DailyPipelineTriggerHistory,
+    DailyPipelineVersionFlow,
 )
 from infrastructure.persistence.models.daily_pipeline_case_recommendation import (
     DailyCaseRecommendationBatch,
@@ -49,6 +53,8 @@ async def daily_mysql_session():
         DailyPipelineTriggerHistory.__table__,
         DailyPipelineCollectionRun.__table__,
         DailyPipelineCollectionNode.__table__,
+        DailyPipelineIssue.__table__,
+        DailyPipelineVersionFlow.__table__,
         DailyPipelineFailure.__table__,
         DailyPipelineNotificationRecipient.__table__,
     ]
@@ -325,3 +331,214 @@ async def test_daily_notification_recipients_true_sql_pagination(
     )
     assert filtered["total"] == 2
     assert [item["githubName"] for item in filtered["items"]] == ["alice"]
+
+
+@pytest.mark.asyncio
+async def test_daily_issues_true_sql_pagination(daily_mysql_session: AsyncSession) -> None:
+    daily_mysql_session.add_all(
+        [
+            DailyPipelineIssue(
+                repository="vllm-project/vllm-ascend",
+                number=101,
+                run_id=3001,
+                title="[Daily] DeepSeek Failure",
+                state="open",
+            ),
+            DailyPipelineIssue(
+                repository="vllm-project/vllm-ascend",
+                number=102,
+                run_id=3002,
+                title="[Daily] Qwen3 Failure",
+                state="closed",
+            ),
+            DailyPipelineIssue(
+                repository="vllm-project/vllm-ascend",
+                number=201,
+                run_id=3010,
+                title="[Daily] DeepSeek OOM",
+                state="open",
+            ),
+            DailyPipelineIssue(
+                repository="vllm-project/vllm-ascend",
+                number=202,
+                run_id=3011,
+                title="[Daily] Deleted Issue",
+                state="open",
+                deleted_at=datetime(2026, 12, 20, 5, 0, 0),
+            ),
+        ]
+    )
+    await daily_mysql_session.commit()
+
+    statements, listener = _capture_sql(daily_mysql_session)
+    try:
+        res = await tracking_issues_paginated(
+            user=None,
+            db=daily_mysql_session,
+            number="#01",
+            title="deepseek",
+            state=["open"],
+            run_id="30",
+            page=1,
+            page_size=1,
+        )
+    finally:
+        event.remove(daily_mysql_session.bind.sync_engine, "before_cursor_execute", listener)
+
+    assert res["total"] == 2
+    assert [item["number"] for item in res["items"]] == [201]
+    assert any("LIMIT" in sql.upper() for sql in statements)
+
+    page2 = await tracking_issues_paginated(
+        user=None,
+        db=daily_mysql_session,
+        number="#01",
+        title="deepseek",
+        state=["open"],
+        run_id="30",
+        page=2,
+        page_size=1,
+    )
+    assert page2["total"] == 2
+    assert [item["number"] for item in page2["items"]] == [101]
+
+
+@pytest.mark.asyncio
+async def test_daily_failed_cases_true_sql_pagination(daily_mysql_session: AsyncSession) -> None:
+    run1 = DailyPipelineCollectionRun(
+        run_id=4001,
+        repository="vllm-project/vllm-ascend",
+        workflow="schedule_daily_test.yaml",
+        result="failure",
+    )
+    run2 = DailyPipelineCollectionRun(
+        run_id=4002,
+        repository="vllm-project/vllm-ascend",
+        workflow="schedule_daily_test.yaml",
+        result="failure",
+    )
+    daily_mysql_session.add_all([run1, run2])
+    await daily_mysql_session.flush()
+
+    issue_open = DailyPipelineIssue(
+        repository="vllm-project/vllm-ascend",
+        number=501,
+        run_id=4001,
+        title="Open Issue",
+        state="open",
+    )
+    vflow = DailyPipelineVersionFlow(
+        status="waiting_resolution",
+        updated_at=datetime(2026, 12, 20, 2, 0, 0),
+    )
+    daily_mysql_session.add_all([issue_open, vflow])
+    await daily_mysql_session.flush()
+
+    n1 = DailyPipelineCollectionNode(
+        run_id=4001,
+        node_type="test_job",
+        source_id=1,
+        name="test_cpu_runner",
+        result="failure",
+        case_type="UT",
+        hardware="CPU",
+        vllm_version="v0.11.0",
+    )
+    n2 = DailyPipelineCollectionNode(
+        run_id=4001,
+        node_type="test_job",
+        source_id=2,
+        name="DeepSeek-R1-Case",
+        result="failure",
+        case_type="Daily",
+        hardware="A3",
+    )
+    n3 = DailyPipelineCollectionNode(
+        run_id=4002,
+        node_type="test_job",
+        source_id=3,
+        name="NoHardware_Case",
+        result="failure",
+        case_type="E2E",
+        hardware=None,
+    )
+    daily_mysql_session.add_all([n1, n2, n3])
+    await daily_mysql_session.flush()
+
+    f1 = DailyPipelineFailure(
+        node_id=n1.id,
+        issue_id=issue_open.id,
+        version_flow_id=vflow.id,
+        problem_category="version",
+        processing_status="running",
+        discovered_at=datetime(2026, 12, 19, 17, 0, 0),
+    )
+    f2 = DailyPipelineFailure(
+        node_id=n2.id,
+        issue_id=issue_open.id,
+        version_flow_id=vflow.id,
+        problem_category="code",
+        processing_status="resolved",
+        discovered_at=datetime(2026, 12, 20, 2, 0, 0),
+    )
+    f3 = DailyPipelineFailure(
+        node_id=n3.id,
+        issue_id=None,
+        problem_category=None,
+        processing_status="unresolved",
+        discovered_at=datetime(2026, 12, 20, 12, 0, 0),
+    )
+    daily_mysql_session.add_all([f1, f2, f3])
+    await daily_mysql_session.commit()
+
+    statements, listener = _capture_sql(daily_mysql_session)
+    try:
+        page1 = await failed_cases_paginated(
+            user=None, db=daily_mysql_session, page=1, page_size=2
+        )
+    finally:
+        event.remove(daily_mysql_session.bind.sync_engine, "before_cursor_execute", listener)
+
+    assert page1["total"] == 3
+    assert [item["name"] for item in page1["items"]] == ["NoHardware_Case", "DeepSeek-R1-Case"]
+    assert page1["items"][1]["versionFlowSize"] == 2
+    assert page1["items"][1]["processFlowSize"] == 2
+    assert page1["filterOptions"] == {
+        "hardware": ["A3", "CPU", "—"],
+        "problemCategory": ["代码问题", "未分类", "版本配套问题"],
+        "issue": ["#501-open", "—"],
+        "processingProgress": ["处理中", "已解决", "未解决"],
+    }
+    assert any("LIMIT" in sql.upper() for sql in statements)
+
+    cpu_match = await failed_cases_paginated(
+        user=None,
+        db=daily_mysql_session,
+        name="test_cpu_runner (v0.11.0)",
+        hardware=["CPU"],
+        group=["UT"],
+        problem_category=["版本配套问题"],
+        issue=["#501-open"],
+        processing_progress=["处理中"],
+        processing_result=["执行中"],
+        collected_start="2026-12-20 00:00:00",
+        collected_end="2026-12-20 05:00:00",
+        page=1,
+        page_size=10,
+    )
+    assert cpu_match["total"] == 1
+    assert cpu_match["items"][0]["id"] == str(f1.id)
+
+    null_match = await failed_cases_paginated(
+        user=None,
+        db=daily_mysql_session,
+        hardware=["—"],
+        problem_category=["未分类"],
+        issue=["—"],
+        processing_result=["失败"],
+        run_id="4002",
+        page=1,
+        page_size=10,
+    )
+    assert null_match["total"] == 1
+    assert null_match["items"][0]["id"] == str(f3.id)
