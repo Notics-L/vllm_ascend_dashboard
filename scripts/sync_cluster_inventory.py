@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(ROOT / "backend"))
 
-from resource_dashboard.cluster_inventory import refresh_inventory  # noqa: E402
+from resource_dashboard.cluster_inventory import refresh_inventory
 
 
 def main() -> int:

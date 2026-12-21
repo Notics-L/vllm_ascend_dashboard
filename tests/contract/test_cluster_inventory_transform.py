@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from resource_dashboard.cluster_inventory import build_inventory_matrix, transform_upstream
+from resource_dashboard.cluster_inventory import (
+    build_inventory_matrix,
+    transform_upstream,
+)
 
 
 def test_transform_upstream_builds_clusters_matrix_and_routes() -> None:
