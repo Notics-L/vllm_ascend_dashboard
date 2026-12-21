@@ -1,23 +1,32 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button, Form, Input, Modal, Space, message } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
 import { isAxiosError } from 'axios'
-import { useDailyNotificationRecipients, useDailyNotificationRecipientMutations } from '../../../hooks/useDailyPipeline'
+import { useDailyNotificationRecipientsPage, useDailyNotificationRecipientMutations } from '../../../hooks/useDailyPipeline'
 import type { DailyNotificationRecipient, DailyNotificationRecipientInput } from '../../../types/dailyPipeline'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import { useCurrentUser } from '../../../hooks/useCurrentUser'
 import './NotificationRecipients.css'
 
 export default function NotificationRecipients() {
-  const query = useDailyNotificationRecipients()
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(5)
+  const [githubNameFilters, setGithubNameFilters] = useState<string[]>([])
+  const [nameFilters, setNameFilters] = useState<string[]>([])
+  const queryParams = useMemo(() => ({
+    githubName: githubNameFilters.length ? githubNameFilters : undefined,
+    name: nameFilters.length ? nameFilters : undefined,
+    page,
+    pageSize,
+  }), [githubNameFilters, nameFilters, page, pageSize])
+  const query = useDailyNotificationRecipientsPage(queryParams)
   const mutations = useDailyNotificationRecipientMutations()
   const { data: user } = useCurrentUser()
   const editable = user?.role === 'admin' || user?.role === 'super_admin'
   const [open, setOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
-  const [page, setPage] = useState(1)
   const [form] = Form.useForm<DailyNotificationRecipientInput>()
   const [modal, holder] = Modal.useModal()
   const busy = mutations.save.isPending || mutations.remove.isPending
@@ -48,25 +57,65 @@ export default function NotificationRecipients() {
     const result = await query.refetch()
     if (result.isError) void message.error('刷新失败，请稍后重试')
   }
-  const filterOptions = (field: 'githubName' | 'name') => [...new Set((query.data ?? []).map((row) => row[field]))]
+  const filterOptions = (field: 'githubName' | 'name') => (query.data?.filterOptions?.[field] ?? [])
     .map((value) => ({ text: value, value }))
   const columns: ProColumns<DailyNotificationRecipient>[] = [
     { title: 'ID', dataIndex: 'id', width: 70, search: false },
-    { title: 'GitHub 用户', dataIndex: 'githubName', width: 220, ellipsis: true, filters: filterOptions('githubName'), filterSearch: true, onFilter: (value, row) => row.githubName === value },
-    { title: '姓名', dataIndex: 'name', width: 180, ellipsis: true, filters: filterOptions('name'), filterSearch: true, onFilter: (value, row) => row.name === value },
+    {
+      title: 'GitHub 用户',
+      dataIndex: 'githubName',
+      width: 220,
+      ellipsis: true,
+      filters: filterOptions('githubName'),
+      filteredValue: githubNameFilters.length ? githubNameFilters : null,
+      filterSearch: true,
+    },
+    {
+      title: '姓名',
+      dataIndex: 'name',
+      width: 180,
+      ellipsis: true,
+      filters: filterOptions('name'),
+      filteredValue: nameFilters.length ? nameFilters : null,
+      filterSearch: true,
+    },
   ]
   return <div className="daily-notification-recipients">
     {holder}
-    <ProTable<DailyNotificationRecipient> size="small" rowKey="id" columns={columns} dataSource={query.data ?? []}
+    <ProTable<DailyNotificationRecipient> size="small" rowKey="id" columns={columns} dataSource={query.data?.items ?? []}
       loading={query.isFetching || busy} search={false}
-      onChange={(_pagination, _filters, _sorter, extra) => { if (extra.action === 'filter') setPage(1) }} cardProps={false} tableAlertRender={false}
+      onChange={(_pagination, filters, _sorter, extra) => {
+        if (extra.action === 'filter') {
+          const nextGithubNames = (filters.githubName ?? []).map(String)
+          const nextNames = (filters.name ?? []).map(String)
+          const unchanged = page === 1
+            && JSON.stringify(nextGithubNames) === JSON.stringify(githubNameFilters)
+            && JSON.stringify(nextNames) === JSON.stringify(nameFilters)
+          setGithubNameFilters(nextGithubNames)
+          setNameFilters(nextNames)
+          setPage(1)
+          if (unchanged) {
+            void query.refetch()
+          }
+        }
+      }} cardProps={false} tableAlertRender={false}
       headerTitle={<Space className="daily-cases-actions" size={8}>
         <Button className="daily-trigger-refresh" size="small" icon={<PlusOutlined />} disabled={!editable || busy} onClick={add}>新增</Button>
         <Button danger size="small" icon={<DeleteOutlined />} disabled={!editable || busy || selectedIds.length === 0} onClick={() => remove(selectedIds)}>删除</Button>
       </Space>}
       rowSelection={{ columnWidth: 48, selectedRowKeys: selectedIds, preserveSelectedRowKeys: true,
         onChange: (keys) => setSelectedIds(keys.map(Number)), getCheckboxProps: () => ({ disabled: busy || !editable }) }}
-      {...dailyTableRefresh(refresh, query.isFetching || busy, { current: page, onChange: setPage, defaultPageSize: 5, showSizeChanger: true, pageSizeOptions: ['5', '10', '20'] })}
+      {...dailyTableRefresh(refresh, query.isFetching || busy, {
+        current: page,
+        pageSize,
+        total: query.data?.total ?? 0,
+        onChange: (nextPage, nextPageSize) => {
+          setPage(nextPageSize === pageSize ? nextPage : 1)
+          setPageSize(nextPageSize)
+        },
+        showSizeChanger: true,
+        pageSizeOptions: ['5', '10', '20'],
+      })}
       scroll={{ x: 'max-content', y: 280 }} />
     <Modal title="新增映射" open={open} width={480} okText="保存" cancelText="取消"
       confirmLoading={mutations.save.isPending} onOk={() => form.submit()} onCancel={() => { if (!mutations.save.isPending) setOpen(false) }} destroyOnHidden>

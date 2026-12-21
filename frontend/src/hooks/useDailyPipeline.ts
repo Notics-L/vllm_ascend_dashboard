@@ -2,7 +2,8 @@ import type { DailyNotificationConsumptionResult, DailyNotificationConsumptionSt
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDailyCaseSelectionConfig, syncDailyTriggerWorkflow, rerunDailyWorkflow, rollbackDailyProcessing, shareDailyProcessingFlow, unshareDailyProcessingFlow, updateDailyVersionFlow, getDailyCasesPage, getDailyCollectionRunsPage, getDailyFailedCasesPage, getDailyIssuesPage, type DailyCasePageParams, type DailyCollectionRunsPageParams, type DailyFailedCasesPageParams, type DailyIssuesPageParams } from '../services/dailyPipeline'
-import { getDailyFailureNotificationConfig, saveDailyFailureNotificationConfig, getDailyNotificationRecipients, saveDailyNotificationRecipient, deleteDailyNotificationRecipient, getDailyNotificationRecords, retryDailyProcessing, manuallyCompleteDailyNode, getDailyOverview, closeDailyIssues, deleteDailyIssues, addDailyCasesFromNightly, deleteDailyCases, deleteDailyTriggerHistory, deleteDailyCollectionRuns, getDailyCases, getDailySchedule, getDailyCollectionRuns, getDailyCollectionDetail, getDailyFailedCases, getDailyFailedCase, getDailyIssueDetail, getDailyIssues, recollectDailyRun, getDailyTriggerConfig, getDailyTriggerHistory, getDailyTriggerHistoryDetail, previewDailySchedule, saveDailyTriggerConfig, testDailyTriggerConnection, triggerDailyPipeline, saveDailySchedule, saveDailyCaseSelection, updateDailyCase, updateDailyCaseStatuses } from '../services/dailyPipeline'
+import { getDailyFailureNotificationConfig, saveDailyFailureNotificationConfig, getDailyNotificationRecipients, getDailyNotificationRecipientsPage, saveDailyNotificationRecipient, deleteDailyNotificationRecipient, getDailyNotificationRecords, retryDailyProcessing, manuallyCompleteDailyNode, getDailyOverview, closeDailyIssues, deleteDailyIssues, addDailyCasesFromNightly, deleteDailyCases, deleteDailyTriggerHistory, deleteDailyCollectionRuns, getDailyCases, getDailySchedule, getDailyCollectionRuns, getDailyCollectionDetail, getDailyFailedCases, getDailyFailedCase, getDailyIssueDetail, getDailyIssues, recollectDailyRun, getDailyTriggerConfig, getDailyTriggerHistory, getDailyTriggerHistoryDetail, previewDailySchedule, saveDailyTriggerConfig, testDailyTriggerConnection, triggerDailyPipeline, saveDailySchedule, saveDailyCaseSelection, updateDailyCase, updateDailyCaseStatuses } from '../services/dailyPipeline'
+import type { DailyNotificationRecipientsPageParams } from '../services/dailyPipeline'
 
 const DAILY_CASES_QUERY_KEY = ['daily-pipeline', 'cases']
 
@@ -329,6 +330,13 @@ export const useRetryDailyProcessing = () => {
 
 export const useDailyNotificationRecipients = () => useQuery({
   queryKey: ['daily-pipeline', 'notification-recipients'], queryFn: getDailyNotificationRecipients, retry: false,
+})
+
+export const useDailyNotificationRecipientsPage = (params: DailyNotificationRecipientsPageParams) => useQuery({
+  queryKey: ['daily-pipeline', 'notification-recipients', 'paginated', params],
+  queryFn: () => getDailyNotificationRecipientsPage(params),
+  placeholderData: (previousData) => previousData,
+  retry: false,
 })
 
 export const useDailyNotificationRecipientMutations = () => {

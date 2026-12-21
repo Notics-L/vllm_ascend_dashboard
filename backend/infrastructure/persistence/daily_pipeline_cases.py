@@ -2,7 +2,7 @@ import json
 from collections import Counter
 from contextlib import asynccontextmanager
 
-from sqlalchemy import delete, false, select, text, tuple_, update
+from sqlalchemy import and_, delete, false, func, or_, select, text, tuple_, update
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -81,12 +81,31 @@ class DailyCaseRepository:
         )
         return [{"name": name, "hardware": hardware.upper()} for name, hardware in rows]
 
-    async def active_failure_ids(self):
+    async def daily_membership(self):
+        return await self._daily_membership()
+
+    async def active_failure_ids(self, case_keys: set[tuple[str, str]] | None = None):
+        if case_keys is not None and not case_keys:
+            return {}
         from infrastructure.persistence.models import DailyPipelineCollectionNode as Node
         from infrastructure.persistence.models import DailyPipelineCollectionRun as Run
         from infrastructure.persistence.models import DailyPipelineFailure as Failure
         settings = await read_settings(self.db, "repository")
-        rows = await self.db.execute(select(Node.name, Node.hardware, Failure.id).join(Failure, Failure.node_id == Node.id).join(Run, Run.run_id == Node.run_id).where(Run.repository == settings.get("repository"), Node.case_type == "Daily", Failure.processing_status.in_(("pending", "running", "unresolved"))).order_by(Failure.discovered_at, Failure.id))
+        query = (
+            select(Node.name, Node.hardware, Failure.id)
+            .join(Failure, Failure.node_id == Node.id)
+            .join(Run, Run.run_id == Node.run_id)
+            .where(
+                Run.repository == settings.get("repository"),
+                Node.case_type == "Daily",
+                Failure.processing_status.in_(("pending", "running", "unresolved")),
+            )
+        )
+        if case_keys is not None:
+            query = query.where(
+                tuple_(Node.name, func.lower(func.coalesce(Node.hardware, ""))).in_(sorted(case_keys))
+            )
+        rows = await self.db.execute(query.order_by(Failure.discovered_at, Failure.id))
         return {(name, (hardware or "").lower()): str(identity) for name, hardware, identity in rows}
 
     async def catalog_source(self):
@@ -108,6 +127,98 @@ class DailyCaseRepository:
         if for_update:
             query = query.with_for_update()
         return (await self.db.scalars(query)).all()
+
+    async def list_cases_paginated(
+        self,
+        *,
+        is_daily: bool,
+        name: str | None = None,
+        hardware: list[str] | None = None,
+        test_type_codes: list[str] | None = None,
+        test_type_unmatched: bool = False,
+        tags: list[str] | None = None,
+        status: list[str] | None = None,
+        page: int = 1,
+        page_size: int = 10,
+    ) -> tuple[list[Case], int, dict[str, list]]:
+        membership = await self._daily_membership()
+        base_where = membership.is_(is_daily)
+
+        raw_hardwares = (await self.db.scalars(select(Case.hardware).distinct().where(base_where))).all()
+        raw_test_types = (await self.db.scalars(select(Case.test_type).distinct().where(base_where))).all()
+        raw_statuses = (
+            await self.db.execute(select(Case.enabled, Case.auto_disabled).distinct().where(base_where))
+        ).all()
+        raw_tag_lists = (
+            await self.db.scalars(
+                select(Case.tags).where(
+                    base_where,
+                    Case.tags.is_not(None),
+                    func.json_length(Case.tags) > 0,
+                )
+            )
+        ).all()
+        raw_filter_options = {
+            "hardware": list(raw_hardwares),
+            "test_type": list(raw_test_types),
+            "status_pairs": list(raw_statuses),
+            "tag_lists": list(raw_tag_lists),
+        }
+
+        filters = [base_where]
+        kw = (name or "").strip().lower()
+        if kw:
+            escaped = kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            filters.append(func.lower(Case.name).like(f"%{escaped}%", escape="\\"))
+
+        hw_set = {v.strip() for v in (hardware or []) if v and v.strip()}
+        if hw_set:
+            filters.append(func.upper(Case.hardware).in_(sorted(hw_set)))
+
+        if test_type_unmatched:
+            filters.append(false())
+        elif test_type_codes is not None:
+            filters.append(Case.test_type.in_(sorted(test_type_codes)))
+
+        status_set = {v.strip() for v in (status or []) if v and v.strip()}
+        if status_set:
+            want_enabled = "启用" in status_set
+            want_disabled = "禁用" in status_set
+            if want_enabled and not want_disabled:
+                filters.append(and_(Case.enabled.is_(True), Case.auto_disabled.is_(False)))
+            elif want_disabled and not want_enabled:
+                filters.append(or_(Case.enabled.is_(False), Case.auto_disabled.is_(True)))
+            elif not want_enabled and not want_disabled:
+                filters.append(false())
+
+        tag_set = {v.strip() for v in (tags or []) if v and v.strip()}
+        if tag_set:
+            filters.append(
+                or_(
+                    *(
+                        func.json_contains(Case.tags, json.dumps(tag, ensure_ascii=False)) == 1
+                        for tag in sorted(tag_set)
+                    )
+                )
+            )
+
+        total = int((await self.db.scalar(select(func.count()).select_from(Case).where(*filters))) or 0)
+        offset = (page - 1) * page_size
+        if total == 0 or offset >= total:
+            return [], total, raw_filter_options
+
+        rows = list(
+            (
+                await self.db.scalars(
+                    select(Case)
+                    .where(*filters)
+                    .order_by(Case.name, Case.hardware)
+                    .offset(offset)
+                    .limit(page_size)
+                )
+            ).all()
+        )
+        return rows, total, raw_filter_options
 
     async def lock_daily_cases(self, keys: set[str]):
         identities = []

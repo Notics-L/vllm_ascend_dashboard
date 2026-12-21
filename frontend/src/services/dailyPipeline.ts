@@ -370,6 +370,41 @@ export async function retryDailyProcessing({ nodeId }: { nodeId: string }) {
 }
 
 
+export interface DailyNotificationRecipientsPageFilterOptions {
+  githubName: string[]
+  name: string[]
+}
+
+export interface DailyNotificationRecipientsPageParams {
+  githubName?: string[]
+  name?: string[]
+  page?: number
+  pageSize?: number
+}
+
+export interface DailyNotificationRecipientsPageResponse {
+  items: DailyNotificationRecipient[]
+  total: number
+  page: number
+  pageSize: number
+  filterOptions: DailyNotificationRecipientsPageFilterOptions
+}
+
+export async function getDailyNotificationRecipientsPage(
+  params: DailyNotificationRecipientsPageParams,
+): Promise<DailyNotificationRecipientsPageResponse> {
+  const query = new URLSearchParams()
+  params.githubName?.forEach((v) => { if (v) query.append('github_name', v) })
+  params.name?.forEach((v) => { if (v) query.append('name', v) })
+  if (params.page) query.set('page', String(params.page))
+  if (params.pageSize) query.set('page_size', String(params.pageSize))
+  const qs = query.toString()
+  return (await api.get<DailyNotificationRecipientsPageResponse>(
+    qs ? `/daily-pipeline/notification-recipients/paginated?${qs}` : '/daily-pipeline/notification-recipients/paginated',
+    { headers: { 'Cache-Control': 'no-cache' } },
+  )).data
+}
+
 export async function getDailyNotificationRecipients(): Promise<DailyNotificationRecipient[]> {
   return (await api.get('/daily-pipeline/notification-recipients')).data
 }

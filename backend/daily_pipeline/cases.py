@@ -106,6 +106,69 @@ class DailyCaseService:
             for row in rows
         ]
 
+    async def list_cases_paginated(
+        self,
+        *,
+        is_daily: bool,
+        name: str | None = None,
+        hardware: list[str] | None = None,
+        test_type: list[str] | None = None,
+        tags: list[str] | None = None,
+        status: list[str] | None = None,
+        page: int = 1,
+        page_size: int = 10,
+    ) -> dict:
+        if not is_daily and not await self.repository.has_cases():
+            await self.refresh_catalog(only_if_empty=True)
+
+        tt_set = {v.strip() for v in (test_type or []) if v and v.strip()}
+        test_type_codes: list[str] | None = None
+        test_type_unmatched = False
+        if tt_set:
+            matched_codes = [code for code, label in TEST_TYPES.items() if label in tt_set]
+            if matched_codes:
+                test_type_codes = matched_codes
+            else:
+                test_type_unmatched = True
+
+        rows, total, raw_opts = await self.repository.list_cases_paginated(
+            is_daily=is_daily,
+            name=name,
+            hardware=hardware,
+            test_type_codes=test_type_codes,
+            test_type_unmatched=test_type_unmatched,
+            tags=tags,
+            status=status,
+            page=page,
+            page_size=page_size,
+        )
+        case_keys = {(row.name, row.hardware.lower()) for row in rows}
+        failures = await self.repository.active_failure_ids(case_keys=case_keys)
+        filter_options = {
+            "hardware": sorted({str(hw).upper() for hw in raw_opts["hardware"] if hw}),
+            "testType": sorted({TEST_TYPES[tt] for tt in raw_opts["test_type"] if tt in TEST_TYPES}),
+            "tags": sorted(
+                {str(tag) for tag_list in raw_opts["tag_lists"] for tag in (tag_list or []) if tag}
+            ),
+            "status": sorted(
+                {"启用" if enabled and not auto_disabled else "禁用" for enabled, auto_disabled in raw_opts["status_pairs"]}
+            ),
+        }
+        return {
+            "items": [
+                {
+                    **case_view(row),
+                    "isAgentRecommended": is_daily and not row.is_daily,
+                    "processingFailureId": failures.get((row.name, row.hardware.lower())),
+                }
+                for row in rows
+            ],
+            "total": total,
+            "page": page,
+            "pageSize": page_size,
+            "filterOptions": filter_options,
+        }
+
     async def refresh_catalog(self, *, only_if_empty: bool = False):
         started_at = time.perf_counter()
         logger.info("Starting Daily catalog sync (only_if_empty=%s)", only_if_empty)

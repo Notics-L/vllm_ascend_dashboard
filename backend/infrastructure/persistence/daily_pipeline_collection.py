@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import false, func, or_, select, text, update
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
@@ -141,6 +141,38 @@ class DailyCollectionRepository:
 
     async def list_roots(self) -> list[Run]:
         return list(await self.db.scalars(select(Run).where(Run.deleted_at.is_(None)).order_by(Run.run_id.desc())))
+
+    async def list_roots_paginated(
+        self,
+        *,
+        result_codes: list[str] | None = None,
+        include_unknown_result: bool = False,
+        unmatched_result: bool = False,
+        known_result_codes: tuple[str, ...] = (),
+        page: int = 1,
+        page_size: int = 10,
+    ) -> tuple[list[Run], int]:
+        filters = [Run.deleted_at.is_(None)]
+        if unmatched_result:
+            filters.append(false())
+        elif result_codes is not None or include_unknown_result:
+            clauses = []
+            if result_codes:
+                clauses.append(Run.result.in_(sorted(result_codes)))
+            if include_unknown_result:
+                clauses.append(or_(Run.result.is_(None), Run.result.not_in(list(known_result_codes))))
+            filters.append(or_(*clauses) if clauses else false())
+
+        total = int((await self.db.scalar(select(func.count()).select_from(Run).where(*filters))) or 0)
+        offset = (page - 1) * page_size
+        if total == 0 or offset >= total:
+            return [], total
+        rows = list(
+            await self.db.scalars(
+                select(Run).where(*filters).order_by(Run.run_id.desc()).offset(offset).limit(page_size)
+            )
+        )
+        return rows, total
 
     async def get_root(self, run_id: int) -> Run | None:
         return await self.db.scalar(select(Run).where(Run.run_id == run_id, Run.deleted_at.is_(None)))

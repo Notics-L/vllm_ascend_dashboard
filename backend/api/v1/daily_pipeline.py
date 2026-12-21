@@ -310,48 +310,26 @@ async def list_cases_paginated(
     service: CaseService,
     is_daily: bool = True,
     name: str | None = None,
-    hardware: list[str] | None = Query(default=None),
-    test_type: list[str] | None = Query(default=None),
-    tags: list[str] | None = Query(default=None),
-    status: list[str] | None = Query(default=None),
+    hardware: Annotated[list[str] | None, Query()] = None,
+    test_type: Annotated[list[str] | None, Query()] = None,
+    tags: Annotated[list[str] | None, Query()] = None,
+    status: Annotated[list[str] | None, Query()] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 10,
 ):
     try:
-        all_items = await service.list_cases(is_daily=is_daily)
+        return await service.list_cases_paginated(
+            is_daily=is_daily,
+            name=name,
+            hardware=hardware,
+            test_type=test_type,
+            tags=tags,
+            status=status,
+            page=page,
+            page_size=page_size,
+        )
     except CatalogSourceError as exc:
         raise HTTPException(502, "无法读取 Nightly 用例配置") from exc
-
-    filter_options = {
-        "hardware": sorted({str(item["hardware"]) for item in all_items if item.get("hardware")}),
-        "testType": sorted({str(item["testType"]) for item in all_items if item.get("testType")}),
-        "tags": sorted({str(tag) for item in all_items for tag in (item.get("tags") or []) if tag}),
-        "status": sorted({str(item["status"]) for item in all_items if item.get("status")}),
-    }
-
-    kw = (name or "").strip().lower()
-    hw_set = {v.strip() for v in (hardware or []) if v and v.strip()}
-    tt_set = {v.strip() for v in (test_type or []) if v and v.strip()}
-    tag_set = {v.strip() for v in (tags or []) if v and v.strip()}
-    status_set = {v.strip() for v in (status or []) if v and v.strip()}
-
-    filtered = [
-        item for item in all_items
-        if (not kw or kw in str(item.get("name") or "").lower())
-        and (not hw_set or str(item.get("hardware") or "") in hw_set)
-        and (not tt_set or str(item.get("testType") or "") in tt_set)
-        and (not status_set or str(item.get("status") or "") in status_set)
-        and (not tag_set or any(t in (item.get("tags") or []) for t in tag_set))
-    ]
-    total = len(filtered)
-    offset = (page - 1) * page_size
-    return {
-        "items": filtered[offset : offset + page_size],
-        "total": total,
-        "page": page,
-        "pageSize": page_size,
-        "filterOptions": filter_options,
-    }
 
 
 @router.get("/cases/limits")
@@ -442,24 +420,11 @@ async def list_collection_runs(user: CurrentUser, service: CollectionService):
 async def list_collection_runs_paginated(
     user: CurrentUser,
     service: CollectionService,
-    results: list[str] | None = Query(default=None),
+    results: Annotated[list[str] | None, Query()] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 10,
 ):
-    all_runs = await service.list_runs()
-    result_set = {v.strip() for v in (results or []) if v and v.strip()}
-    filtered = [
-        run for run in all_runs
-        if not result_set or str(run.get("result") or "") in result_set
-    ]
-    total = len(filtered)
-    offset = (page - 1) * page_size
-    return {
-        "items": filtered[offset : offset + page_size],
-        "total": total,
-        "page": page,
-        "pageSize": page_size,
-    }
+    return await service.list_runs_paginated(results=results, page=page, page_size=page_size)
 
 
 @router.get("/collection/runs/{run_id}")
@@ -911,6 +876,23 @@ RecipientService = Annotated[DailyNotificationRecipientService, Depends(get_reci
 @router.get("/notification-recipients")
 async def list_notification_recipients(user: CurrentUser, service: RecipientService):
     return await service.list()
+
+
+@router.get("/notification-recipients/paginated")
+async def list_notification_recipients_paginated(
+    user: CurrentUser,
+    service: RecipientService,
+    github_name: Annotated[list[str] | None, Query()] = None,
+    name: Annotated[list[str] | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 5,
+):
+    return await service.list_paginated(
+        github_names=github_name,
+        names=name,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.post("/notification-recipients")
