@@ -238,11 +238,24 @@ export interface ClusterInventoryModel {
   karmada_member: boolean
 }
 
+export interface ClusterInventoryLive {
+  cluster_id: number
+  cluster_name: string
+  npu_total: number
+  npu_used: number
+  npu_available: number
+  utilization: number
+  executing_pods_count: number
+  collected_at?: string | null
+  matched_by: string
+}
+
 export interface ClusterInventoryCluster {
   cluster_name: string
   region?: string | null
   alias?: string | null
   models: ClusterInventoryModel[]
+  live?: ClusterInventoryLive | null
 }
 
 export interface ClusterInventoryStats {
@@ -273,6 +286,7 @@ export interface ClusterInventoryMatrixRow {
   cells: Record<string, ClusterInventoryMatrixCell>
   total_nodes: number
   total_cards: number
+  live?: ClusterInventoryLive | null
 }
 
 export interface ClusterInventoryMatrixTotals {

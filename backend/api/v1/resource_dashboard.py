@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Annotated
@@ -24,9 +25,15 @@ from infrastructure.core.config import settings
 from infrastructure.persistence.models import KubernetesClusterConfig
 from npu_queue.replay import load_dashboard_replay
 from resource_dashboard.cluster_inventory import build_inventory, query_routes, refresh_inventory
+from resource_dashboard.cluster_inventory_live import (
+    attach_live_metrics,
+    load_latest_cluster_metrics,
+)
 from resource_dashboard.metrics_query import PersistedResourceMetricsService
 from resource_dashboard.node_utilization import query_node_utilization_heatmap
 from resource_dashboard.service import ResourceDashboardService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _HEATMAP_CACHE_TTL_SECONDS = 60
@@ -329,10 +336,21 @@ async def test_cluster(db: DbSession, cluster_id: int, current_user: CurrentAdmi
 
 
 @router.get("/inventory", response_model=ClusterInventoryResponse)
-async def get_cluster_inventory(current_user: CurrentUser):
+async def get_cluster_inventory(
+    db: DbSession,
+    current_user: CurrentUser,
+    include_live: bool = Query(True, description="叠加最新持久化 NPU 快照"),
+):
     """Return the static hardware ledger and federated runner topology."""
 
-    return build_inventory()
+    inventory = build_inventory()
+    if include_live:
+        try:
+            metrics = await load_latest_cluster_metrics(db)
+            attach_live_metrics(inventory, metrics)
+        except Exception as exc:
+            logger.warning("Failed to attach live inventory metrics: %s", exc)
+    return inventory
 
 
 @router.get("/inventory/routes", response_model=ClusterInventoryRouteResponse)

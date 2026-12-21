@@ -113,6 +113,8 @@
 }
 ```
 
+`/inventory` 默认 `include_live=true`，会读取 `resource_npu_metrics` 每个集群最新快照，按集群名或别名匹配后写入 `clusters[].live` 与 `matrix.rows[].live`；匹配不到时 `live=null`，不影响静态台账。字段包含 `npu_total / npu_used / npu_available / utilization / executing_pods_count / collected_at / matched_by`。
+
 ### 5.2 GET `/inventory/routes?repository=`
 
 按仓库子串过滤（忽略大小写），返回每条路由及其在目标集群内的可用资源汇总（按 `chip_types` 匹配）。
@@ -176,6 +178,7 @@ python scripts/sync_cluster_inventory.py
    - 采用 antd `Table`，首列固定（集群 + 地域）。
    - 列按 `A2 / A3 / A5 / 310P` 分组，通过列 `title` 与 `children` 实现两级表头。
    - 单元格展示 `台数 / 卡数`；`karmada_member=false` 或全 0 使用灰色 `–`。
+   - 集群名下方叠加实时快照：利用率标签 + 空闲卡数，悬停显示已用/总量、执行中 Pod 与采集时间。
    - `summary` 渲染底部合计行。
 3. **集群/机型明细**：可展开 `Table`，列 `Model / Arch / Nodes / Cards per node / Cards / 联邦`。
 4. **仓库路由查询**：`Select`（showSearch）+ 结果表，展示仓库、runner 标签、scale set、目标集群、芯片、可用机器/卡数。

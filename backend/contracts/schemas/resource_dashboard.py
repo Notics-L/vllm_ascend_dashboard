@@ -203,11 +203,26 @@ class ClusterInventoryModel(BaseModel):
     karmada_member: bool = False
 
 
+class ClusterInventoryLive(BaseModel):
+    """Latest persisted NPU snapshot matched to an inventory cluster."""
+
+    cluster_id: int
+    cluster_name: str
+    npu_total: float = 0
+    npu_used: float = 0
+    npu_available: float = 0
+    utilization: float = 0
+    executing_pods_count: int = 0
+    collected_at: str | None = None
+    matched_by: str = "name"
+
+
 class ClusterInventoryCluster(BaseModel):
     cluster_name: str
     region: str | None = None
     alias: str | None = None
     models: list[ClusterInventoryModel] = Field(default_factory=list)
+    live: ClusterInventoryLive | None = None
 
 
 class ClusterInventoryStats(BaseModel):
@@ -238,6 +253,7 @@ class ClusterInventoryMatrixRow(BaseModel):
     cells: dict[str, ClusterInventoryMatrixCell] = Field(default_factory=dict)
     total_nodes: int = 0
     total_cards: int = 0
+    live: ClusterInventoryLive | None = None
 
 
 class ClusterInventoryMatrixTotals(BaseModel):

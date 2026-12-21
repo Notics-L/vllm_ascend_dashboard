@@ -6,6 +6,7 @@ from resource_dashboard.cluster_inventory import (
     build_inventory_matrix,
     transform_upstream,
 )
+from resource_dashboard.cluster_inventory_live import attach_live_metrics
 
 
 def test_transform_upstream_builds_clusters_matrix_and_routes() -> None:
@@ -45,3 +46,30 @@ def test_transform_upstream_builds_clusters_matrix_and_routes() -> None:
     matrix = build_inventory_matrix(data["clusters"])
     assert matrix["totals"]["total_nodes"] == 2
     assert matrix["totals"]["total_cards"] == 16
+
+
+def test_attach_live_metrics_matches_alias_and_matrix_row() -> None:
+    inventory = {
+        "clusters": [
+            {"cluster_name": "cn12-001", "alias": "ascend-cn12-001-cluster", "models": []},
+        ],
+        "matrix": {"rows": [{"cluster_name": "cn12-001", "cells": {}}]},
+    }
+    metrics = [
+        {
+            "cluster_id": 7,
+            "cluster_name": "ascend-cn12-001-cluster",
+            "npu_total": 160,
+            "npu_used": 40,
+            "npu_available": 120,
+            "utilization": 25.0,
+            "executing_pods_count": 3,
+            "collected_at": "2026-12-21T00:00:00",
+        }
+    ]
+
+    attach_live_metrics(inventory, metrics)
+
+    assert inventory["clusters"][0]["live"]["npu_available"] == 120
+    assert inventory["clusters"][0]["live"]["matched_by"] == "alias"
+    assert inventory["matrix"]["rows"][0]["live"]["cluster_id"] == 7

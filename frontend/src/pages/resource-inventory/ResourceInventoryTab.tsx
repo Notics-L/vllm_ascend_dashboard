@@ -3,6 +3,7 @@ import { Alert, Button, Card, Col, Input, Row, Skeleton, Space, Statistic, Table
 import type { ColumnsType } from 'antd/es/table'
 import { useQuery } from '@tanstack/react-query'
 import {
+  ClusterInventoryLive,
   ClusterInventoryMatrixColumn,
   ClusterInventoryMatrixRow,
   ClusterInventoryResponse,
@@ -30,6 +31,20 @@ const MatrixCell = ({ nodes, cards, karmadaMember }: { nodes: number; cards: num
   )
 }
 
+const LiveClusterBadge = ({ live }: { live: ClusterInventoryLive }) => {
+  const color = live.utilization >= 90 ? 'red' : live.utilization >= 70 ? 'orange' : 'green'
+  return (
+    <Tooltip
+      title={`实时 NPU ${live.npu_used.toFixed(0)} / ${live.npu_total.toFixed(0)} 卡 · 执行中 Pod ${live.executing_pods_count} · ${live.collected_at || '时间未知'}`}
+    >
+      <Text style={{ fontSize: 12 }} type="secondary">
+        <Tag color={color} style={{ marginInlineEnd: 4 }}>{live.utilization.toFixed(1)}%</Tag>
+        空闲 {live.npu_available.toFixed(0)} 卡
+      </Text>
+    </Tooltip>
+  )
+}
+
 const buildMatrixColumns = (columns: ClusterInventoryMatrixColumn[]): ColumnsType<ClusterInventoryMatrixRow> => {
   const families = FAMILY_ORDER.filter(family => columns.some(column => column.family === family))
   return [
@@ -42,6 +57,7 @@ const buildMatrixColumns = (columns: ClusterInventoryMatrixColumn[]): ColumnsTyp
         <Space direction="vertical" size={0}>
           <Text strong>{row.cluster_name}</Text>
           <Text type="secondary">{row.region || '未知地域'}</Text>
+          {row.live && <LiveClusterBadge live={row.live} />}
         </Space>
       ),
     },
@@ -274,6 +290,9 @@ export default function ResourceInventoryTab() {
         <Space wrap size="large">
           <Text type="secondary">生成时间：{data.generated_at || '未知'}</Text>
           <Text type="secondary">物理盘点：{data.physical_inventory_at || '未知'}</Text>
+          <Text type="secondary">
+            已匹配实时集群：{data.clusters.filter(cluster => cluster.live).length} / {data.stats.clusters}
+          </Text>
         </Space>
       </Card>
 

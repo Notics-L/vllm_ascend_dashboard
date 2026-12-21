@@ -1332,6 +1332,7 @@ from .pr_pipeline import (
 )
 from .resource_dashboard import (
     ClusterInventoryCluster,
+    ClusterInventoryLive,
     ClusterInventoryMatrix,
     ClusterInventoryMatrixCell,
     ClusterInventoryMatrixColumn,
