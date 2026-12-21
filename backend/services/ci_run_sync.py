@@ -31,10 +31,10 @@ from services.ci_workflow_watch import (
     WorkflowWatchRuleSchema,
     _eval_rule_group,
     _eval_rule_item,
-    _match_value,
     effective_rule_groups,
     get_watch_config,
     load_or_fetch_run_inputs,
+    rule_matches_branch,
     rule_matches_workflow,
 )
 from tooling.model_fo_mapping import load_model_fo_mappings, lookup_case_model_fo
@@ -192,9 +192,8 @@ def rule_could_match_without_inputs(
         workflow_path=workflow_path,
     ):
         return False
-    if rule.workflowBranch and rule.workflowBranch != "*":
-        if not _match_value(head_branch or "", "equals", rule.workflowBranch):
-            return False
+    if not rule_matches_branch(rule.workflowBranch, head_branch):
+        return False
 
     groups = effective_rule_groups(rule)
     if not groups:
@@ -243,9 +242,8 @@ def match_watch_rules_for_run(
             workflow_path=workflow_path,
         ):
             continue
-        if rule.workflowBranch and rule.workflowBranch != "*":
-            if not _match_value(head_branch or "", "equals", rule.workflowBranch):
-                continue
+        if not rule_matches_branch(rule.workflowBranch, head_branch):
+            continue
         groups = effective_rule_groups(rule)
         if not groups:
             matched_rules.append(rule)

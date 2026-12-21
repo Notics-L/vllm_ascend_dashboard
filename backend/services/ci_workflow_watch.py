@@ -12,6 +12,35 @@ from typing import Any, Literal
 import httpx
 import yaml
 from pydantic import BaseModel, Field, field_validator
+
+_REGEX_META_RE = re.compile(r"[\^$()\[\]{}|+\\]|\.\*|\.\+")
+
+
+def _is_regex_pattern(pattern: str) -> bool:
+    return bool(_REGEX_META_RE.search(pattern))
+
+
+def is_workflow_file_pattern(pattern: str) -> bool:
+    cleaned = (pattern or "").strip()
+    if not cleaned:
+        return False
+    return _is_regex_pattern(cleaned) or "*" in cleaned or "?" in cleaned
+
+
+def rule_matches_branch(rule_branch: str | None, actual_branch: str | None) -> bool:
+    """Match a workflow run's head_branch against literal, glob (*, ?), or regex rule_branch."""
+    pattern = (rule_branch or "").strip()
+    if not pattern or pattern == "*":
+        return True
+    actual = (actual_branch or "").strip()
+    if _is_regex_pattern(pattern):
+        try:
+            return re.search(pattern, actual, re.IGNORECASE) is not None
+        except re.error:
+            return False
+    if "*" in pattern or "?" in pattern:
+        return fnmatch.fnmatchcase(actual.lower(), pattern.lower())
+    return actual.lower() == pattern.lower()
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -122,6 +151,28 @@ class WorkflowWatchRuleSchema(BaseModel):
     rules: list[WorkflowRuleItemSchema] = Field(default_factory=list)
     trackFailures: bool = True
     enabled: bool = True
+
+    @field_validator("workflowFile")
+    @classmethod
+    def validate_workflow_file_pattern(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if cleaned and _is_regex_pattern(cleaned):
+            try:
+                re.compile(cleaned)
+            except re.error as exc:
+                raise ValueError(f"Workflow 文件正则表达式无效: {exc}") from exc
+        return cleaned
+
+    @field_validator("workflowBranch")
+    @classmethod
+    def validate_workflow_branch_pattern(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if cleaned and _is_regex_pattern(cleaned):
+            try:
+                re.compile(cleaned)
+            except re.error as exc:
+                raise ValueError(f"Workflow 分支正则表达式无效: {exc}") from exc
+        return cleaned
 
 
 def effective_rule_groups(rule: WorkflowWatchRuleSchema) -> list[WorkflowRuleGroupSchema]:
@@ -629,11 +680,38 @@ def rule_matches_workflow(
     display_name: str,
     workflow_path: str | None,
 ) -> bool:
-    wf_file = rule.workflowFile.strip().lower()
+    wf_raw = rule.workflowFile.strip()
+    if not wf_raw:
+        return False
+    path_raw = (workflow_path or "").strip()
+    basename = path_raw.rsplit("/", 1)[-1] if path_raw else ""
+    wf_raw_name = workflow_name.strip()
+    disp_raw_name = display_name.strip()
+
+    if _is_regex_pattern(wf_raw):
+        try:
+            compiled = re.compile(wf_raw, re.IGNORECASE)
+        except re.error:
+            return False
+        return any(
+            compiled.search(candidate) is not None
+            for candidate in (basename, path_raw, wf_raw_name, disp_raw_name)
+            if candidate
+        )
+
+    if "*" in wf_raw or "?" in wf_raw:
+        pat_low = wf_raw.lower()
+        return any(
+            fnmatch.fnmatchcase(candidate.lower(), pat_low)
+            for candidate in (basename, path_raw, wf_raw_name, disp_raw_name)
+            if candidate
+        )
+
+    wf_file = wf_raw.lower()
     wf_stem = re.sub(r"\.ya?ml$", "", wf_file)
-    path_low = (workflow_path or "").strip().lower()
-    wf_low = workflow_name.strip().lower()
-    disp_low = display_name.strip().lower()
+    path_low = path_raw.lower()
+    wf_low = wf_raw_name.lower()
+    disp_low = disp_raw_name.lower()
 
     if path_low and (path_low == wf_file or path_low.endswith(f"/{wf_file}")):
         return True
@@ -711,10 +789,9 @@ def evaluate_watch_rules(
         ):
             continue
 
-        # Workflow branch constraint (which branch's workflow file was used)
-        if rule.workflowBranch and rule.workflowBranch != "*":
-            if not _match_value(head_branch or "", "equals", rule.workflowBranch):
-                continue
+        # Workflow branch constraint (supports exact, glob *, and regex)
+        if not rule_matches_branch(rule.workflowBranch, head_branch):
+            continue
 
         # Evaluate configured rule groups with AND / OR combinators
         groups = effective_rule_groups(rule)

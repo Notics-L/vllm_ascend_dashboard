@@ -1894,9 +1894,9 @@ class CIDailyReportBuilder:
             return set()
         from services.ci_workflow_watch import (
             _eval_rule_group,
-            _match_value,
             effective_rule_groups,
             get_watch_config,
+            rule_matches_branch,
             rule_matches_workflow,
         )
 
@@ -1924,9 +1924,8 @@ class CIDailyReportBuilder:
                     workflow_path=workflow_path,
                 ):
                     continue
-                if rule.workflowBranch and rule.workflowBranch != "*":
-                    if not _match_value(run.branch or "", "equals", rule.workflowBranch):
-                        continue
+                if not rule_matches_branch(rule.workflowBranch, run.branch):
+                    continue
                 groups = effective_rule_groups(rule)
                 if groups:
                     # 仅对无需外部 inputs 的条件做本地校验；涉及 input.* 时放行交给 workflow 维度判定

@@ -141,6 +141,15 @@ export async function fetchWorkflowWatchConfig(): Promise<WorkflowStatusWatchCon
   return response.data
 }
 
+export async function fetchWorkflowWatchConfigSection(
+  section: 'general' | 'rules',
+): Promise<WorkflowStatusWatchConfig> {
+  const response = await api.get<WorkflowStatusWatchConfig>('/ci/workflow-watch-config', {
+    params: { section },
+  })
+  return response.data
+}
+
 export async function updateWorkflowWatchConfig(
   payload: WorkflowStatusWatchConfig,
 ): Promise<WorkflowStatusWatchConfig> {

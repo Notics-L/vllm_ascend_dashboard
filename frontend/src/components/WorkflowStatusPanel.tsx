@@ -25,10 +25,6 @@ import {
 import { refreshActiveWorkflowRuns, type WorkflowStatusCategory, type WorkflowStatusRun } from '../services/ci'
 import { getMyActionsPermission } from '../services/workflowActions'
 import { formatTimezone } from '../utils/timezone'
-import {
-  WORKFLOW_WATCH_CONFIG_QUERY_KEY,
-  fetchWorkflowWatchConfig,
-} from '../utils/workflowStatusConfig'
 import CIDateRefreshBar from './CIDateRefreshBar'
 import { RefreshButton, RefreshLayout } from '../pages/daily-pipeline/shared/DailyTableRefreshLayout'
 
@@ -122,13 +118,9 @@ export default function WorkflowStatusPanel() {
   const actionsPermissionQuery = useQuery({
     queryKey: ['workflow-actions', 'permission'],
     queryFn: getMyActionsPermission,
+    staleTime: 5 * 60_000,
   })
   const canOperateActions = actionsPermissionQuery.data === true
-  const watchConfigQuery = useQuery({
-    queryKey: WORKFLOW_WATCH_CONFIG_QUERY_KEY,
-    queryFn: fetchWorkflowWatchConfig,
-  })
-  const watchConfig = watchConfigQuery.data
 
   const queryParams = useMemo(() => ({
     start_time: dateRange[0] ? dateRange[0].startOf('day').toISOString() : undefined,
@@ -499,9 +491,9 @@ export default function WorkflowStatusPanel() {
             </Button>
           </Space>
           <Space size={8}>
-            {watchConfig?.filterEnabled && watchConfig.rules.some(r => r.enabled) && (
+            {runsQuery.data?.filter_enabled && (runsQuery.data?.enabled_rule_count ?? 0) > 0 && (
               <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                已启用规则过滤（{watchConfig.rules.filter(r => r.enabled).length} 条）
+                已启用规则过滤（{runsQuery.data.enabled_rule_count} 条）
               </Tag>
             )}
             <Link to="/ci/config">

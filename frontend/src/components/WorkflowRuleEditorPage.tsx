@@ -56,6 +56,19 @@ function createEmptyGroup(index: number, logic: RuleLogic = 'AND'): WorkflowRule
 }
 
 const INPUT_KEY_OPTIONS = COMMON_INPUT_KEYS.map(k => ({ value: k, label: k }))
+const REGEX_META_PATTERN = /[\^$()[\]{}|+\\]|\.\*|\.\+/
+
+function validateOptionalRegex(label: string) {
+  return async (_: unknown, value?: string) => {
+    const cleaned = (value || '').trim()
+    if (!cleaned || !REGEX_META_PATTERN.test(cleaned)) return
+    try {
+      new RegExp(cleaned)
+    } catch {
+      throw new Error(`${label}正则表达式格式不正确`)
+    }
+  }
+}
 
 export default function WorkflowRuleEditorPage() {
   const navigate = useNavigate()
@@ -230,18 +243,27 @@ export default function WorkflowRuleEditorPage() {
             <Form.Item
               name="workflowFile"
               label="Workflow 文件"
-              rules={[{ required: true, whitespace: true, message: '请输入 Workflow 文件名' }]}
+              rules={[
+                { required: true, whitespace: true, message: '请输入 Workflow 文件名或正则' },
+                { validator: validateOptionalRegex('Workflow 文件') },
+              ]}
+              extra="支持精确文件名、通配符（如 schedule_nightly_test_*.yaml）或正则（如 ^schedule_nightly_test_.*\.ya?ml$）"
             >
-              <Input style={{ maxWidth: 440 }} />
+              <Input placeholder="如 schedule_nightly_test_a2.yaml 或 ^schedule_nightly_.*\.yaml$" style={{ maxWidth: 440 }} />
             </Form.Item>
             <Form.Item
               name="workflowBranch"
               label="Workflow 分支"
-              rules={[{ required: true, whitespace: true, message: '请输入分支名' }]}
+              rules={[
+                { required: true, whitespace: true, message: '请输入分支名、通配符或正则' },
+                { validator: validateOptionalRegex('Workflow 分支') },
+              ]}
+              extra="支持精确分支名、通配符（* / releases/*）或正则（如 ^(main|releases/v0\.3.*)$）"
             >
               <AutoComplete
                 style={{ maxWidth: 440 }}
-                options={['main', 'releases/*', '*'].map(v => ({ value: v }))}
+                placeholder="如 main、releases/*、* 或 ^(main|releases/v0\.3.*)$"
+                options={['main', 'releases/*', '*', '^(main|releases/v0\\.3.*)$'].map(v => ({ value: v }))}
               />
             </Form.Item>
 

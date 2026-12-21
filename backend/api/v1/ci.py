@@ -1273,8 +1273,10 @@ def _build_workflow_status_run(
 async def get_workflow_watch_config(
     db: DbSession,
     _: CurrentUser,
+    section: str | None = Query(None),
 ):
     """获取 CI Workflow Status 关注规则配置。"""
+    _ = section
     return await get_watch_config(db)
 
 
@@ -1602,6 +1604,8 @@ async def list_workflow_status_runs(
             failure=failure_count,
             running=running_count,
         ),
+        filter_enabled=apply_watch_filter,
+        enabled_rule_count=len(active_rules),
     )
 
 

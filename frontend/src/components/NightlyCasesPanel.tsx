@@ -177,11 +177,15 @@ export default function NightlyCasesPanel() {
     }
   }, [location.key, refetch])
 
+  const data = query.data
+  const items = useMemo(() => data?.items ?? [], [data?.items])
+  const activeBranch = branch || data?.branch || ''
+
   const syncMutation = useMutation({
-    mutationFn: () => syncNightlyConfigCases({ branch }),
+    mutationFn: () => syncNightlyConfigCases({ branch: activeBranch }),
     onSuccess: (synced) => {
       const nextBranch = synced.branch || ''
-      if (nextBranch !== branch) setBranch(nextBranch)
+      if (branch && nextBranch && nextBranch !== branch) setBranch(nextBranch)
       setPage(1)
       void queryClient.invalidateQueries({ queryKey: ['ci-nightly-config-cases'] })
       void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
@@ -205,7 +209,7 @@ export default function NightlyCasesPanel() {
         name: vars.row.name,
         model_path: vars.row.model_path,
         section: vars.row.section,
-        branch,
+        branch: activeBranch,
         model_fo: vars.model_fo,
       }),
     onMutate: ({ row }) => {
@@ -237,11 +241,8 @@ export default function NightlyCasesPanel() {
     },
   })
 
-  const data = query.data
-  const items = useMemo(() => data?.items ?? [], [data?.items])
-
   useEffect(() => {
-    if (!query.isPlaceholderData && data && data.branch && data.branch !== branch) {
+    if (!query.isPlaceholderData && branch && data && data.branch && data.branch !== branch) {
       setBranch(data.branch)
     }
   }, [branch, data, query.isPlaceholderData])
@@ -338,9 +339,10 @@ export default function NightlyCasesPanel() {
           <Space size={8} wrap>
             <Select
               size="small"
-              value={branch || undefined}
+              value={activeBranch || undefined}
               placeholder="选择分支"
               onChange={(nextBranch) => {
+                if (nextBranch === activeBranch) return
                 setBranch(nextBranch)
                 setCoverageFilter(undefined)
                 setPage(1)

@@ -70,6 +70,8 @@ export interface WorkflowStatusPageResponse {
   page: number
   page_size: number
   stats: WorkflowStatusSummary
+  filter_enabled?: boolean
+  enabled_rule_count?: number
 }
 
 export interface ActiveRunsRefreshResult {

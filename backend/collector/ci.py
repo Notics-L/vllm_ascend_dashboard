@@ -317,30 +317,64 @@ class CICollector:
                 return 0
             existing_cfg_rows = (await self.db.execute(select(WorkflowConfig))).scalars().all()
             cfg_by_file = {cfg.workflow_file: cfg for cfg in existing_cfg_rows}
+            from services.ci_workflow_watch import is_workflow_file_pattern, rule_matches_workflow
+
+            repo_workflows: list[dict[str, Any]] | None = None
+            if any(is_workflow_file_pattern(r.workflowFile) for r in active_watch_rules):
+                try:
+                    listed = await self.github.list_workflows()
+                    repo_workflows = [
+                        wf for wf in (listed.get("workflows") or [])
+                        if isinstance(wf, dict) and wf.get("path")
+                    ]
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Failed to list GitHub workflows for regex rule expansion: %s", exc)
+                    repo_workflows = []
+
             seen_files: set[str] = set()
             workflow_files = []
             for rule in active_watch_rules:
-                wf_file = rule.workflowFile.strip()
-                if not wf_file or wf_file in seen_files:
+                wf_pattern = rule.workflowFile.strip()
+                if not wf_pattern:
                     continue
-                seen_files.add(wf_file)
-                legacy_cfg = cfg_by_file.get(wf_file)
-                hardware = (
-                    legacy_cfg.hardware
-                    if legacy_cfg is not None and legacy_cfg.hardware
-                    else infer_hardware_from_workflow(wf_file, rule.displayName)
-                )
-                # 严格按「CI 运行 -> 配置 -> Workflow 规则」过滤，不再继承旧 workflow_configs 的 actor / 时间窗口等隐形过滤条件
-                workflow_files.append((
-                    wf_file,
-                    hardware,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    rule.displayName,
-                ))
+                if is_workflow_file_pattern(wf_pattern):
+                    matched_files = []
+                    for wf in (repo_workflows or []):
+                        wf_path = str(wf.get("path") or "").strip()
+                        wf_name = str(wf.get("name") or "").strip()
+                        if rule_matches_workflow(
+                            rule,
+                            workflow_name=wf_name,
+                            display_name=wf_name,
+                            workflow_path=wf_path,
+                        ):
+                            base_name = wf_path.rsplit("/", 1)[-1]
+                            if base_name:
+                                matched_files.append((base_name, None))
+                else:
+                    matched_files = [(wf_pattern, rule.displayName)]
+
+                for wf_file, custom_display in matched_files:
+                    if not wf_file or wf_file in seen_files:
+                        continue
+                    seen_files.add(wf_file)
+                    legacy_cfg = cfg_by_file.get(wf_file)
+                    hardware = (
+                        legacy_cfg.hardware
+                        if legacy_cfg is not None and legacy_cfg.hardware
+                        else infer_hardware_from_workflow(wf_file, custom_display)
+                    )
+                    # 严格按「CI 运行 -> 配置 -> Workflow 规则」过滤，不再继承旧 workflow_configs 的 actor / 时间窗口等隐形过滤条件
+                    workflow_files.append((
+                        wf_file,
+                        hardware,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        custom_display,
+                    ))
             logger.info(
                 "Loaded %d workflows from enabled watch rules (repo=%s)",
                 len(workflow_files),

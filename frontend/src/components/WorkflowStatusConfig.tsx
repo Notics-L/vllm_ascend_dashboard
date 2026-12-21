@@ -27,7 +27,7 @@ import {
   CI_AGENT_CONFIG_QUERY_KEY,
   WORKFLOW_WATCH_CONFIG_QUERY_KEY,
   fetchCIAgentConfig,
-  fetchWorkflowWatchConfig,
+  fetchWorkflowWatchConfigSection,
   formatRuleItem,
   getEffectiveRuleGroups,
   isNegativeRule,
@@ -82,9 +82,18 @@ export default function WorkflowStatusConfig() {
   const [agentForm] = Form.useForm<AgentConfigFormValues>()
   const [modal, holder] = Modal.useModal()
 
-  const configQuery = useQuery({
-    queryKey: WORKFLOW_WATCH_CONFIG_QUERY_KEY,
-    queryFn: fetchWorkflowWatchConfig,
+  const generalConfigQuery = useQuery({
+    queryKey: [...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'general'],
+    queryFn: () => fetchWorkflowWatchConfigSection('general'),
+    enabled: activeTab === 'general',
+    staleTime: 0,
+    refetchOnMount: 'always',
+  })
+
+  const rulesConfigQuery = useQuery({
+    queryKey: [...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'rules'],
+    queryFn: () => fetchWorkflowWatchConfigSection('rules'),
+    enabled: activeTab === 'rules',
     staleTime: 0,
     refetchOnMount: 'always',
   })
@@ -92,13 +101,14 @@ export default function WorkflowStatusConfig() {
   const agentConfigQuery = useQuery({
     queryKey: CI_AGENT_CONFIG_QUERY_KEY,
     queryFn: fetchCIAgentConfig,
+    enabled: activeTab === 'agent',
     staleTime: 0,
     refetchOnMount: 'always',
   })
 
   const agentConfig: CIAgentConfig = agentConfigQuery.data ?? DEFAULT_AGENT_CONFIG
 
-  const config: WorkflowStatusWatchConfig = configQuery.data ?? {
+  const fallbackConfig: WorkflowStatusWatchConfig = {
     defaultRepository: null,
     syncIntervalMinutes: 0,
     nightlySyncIntervalMinutes: 0,
@@ -109,24 +119,28 @@ export default function WorkflowStatusConfig() {
     filterEnabled: false,
     rules: [],
   }
+  const generalConfig: WorkflowStatusWatchConfig = generalConfigQuery.data ?? fallbackConfig
+  const rulesConfig: WorkflowStatusWatchConfig = rulesConfigQuery.data ?? fallbackConfig
 
   useEffect(() => {
-    if (configQuery.data) {
+    if (activeTab === 'general' && generalConfigQuery.data) {
       generalForm.setFieldsValue({
-        defaultRepository: configQuery.data.defaultRepository ?? '',
-        syncIntervalMinutes: configQuery.data.syncIntervalMinutes ?? 0,
-        nightlySyncIntervalMinutes: configQuery.data.nightlySyncIntervalMinutes ?? 0,
-        nightlySyncBranchPatterns: configQuery.data.nightlySyncBranchPatterns ?? '',
-        syncDaysBack: configQuery.data.syncDaysBack ?? 0,
-        retentionDays: configQuery.data.retentionDays ?? 1,
-        failureTrackingRetentionDays: configQuery.data.failureTrackingRetentionDays ?? 1,
+        defaultRepository: generalConfigQuery.data.defaultRepository ?? '',
+        syncIntervalMinutes: generalConfigQuery.data.syncIntervalMinutes ?? 0,
+        nightlySyncIntervalMinutes: generalConfigQuery.data.nightlySyncIntervalMinutes ?? 0,
+        nightlySyncBranchPatterns: generalConfigQuery.data.nightlySyncBranchPatterns ?? '',
+        syncDaysBack: generalConfigQuery.data.syncDaysBack ?? 0,
+        retentionDays: generalConfigQuery.data.retentionDays ?? 1,
+        failureTrackingRetentionDays: generalConfigQuery.data.failureTrackingRetentionDays ?? 1,
       })
     }
-  }, [configQuery.data, generalForm])
+  }, [activeTab, generalConfigQuery.data, generalForm])
 
   const saveMutation = useMutation({
     mutationFn: updateWorkflowWatchConfig,
     onSuccess: (saved) => {
+      queryClient.setQueryData([...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'general'], saved)
+      queryClient.setQueryData([...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'rules'], saved)
       queryClient.setQueryData(WORKFLOW_WATCH_CONFIG_QUERY_KEY, saved)
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
       void queryClient.invalidateQueries({ queryKey: ['ci-nightly-config-cases'] })
@@ -150,7 +164,7 @@ export default function WorkflowStatusConfig() {
     }
     void persist(
       {
-        ...config,
+        ...generalConfig,
         defaultRepository: repo || null,
         syncIntervalMinutes: clampInt(values.syncIntervalMinutes, 0, 1440, 0),
         nightlySyncIntervalMinutes: clampInt(values.nightlySyncIntervalMinutes, 0, 1440, 0),
@@ -164,7 +178,7 @@ export default function WorkflowStatusConfig() {
   }
 
   const refreshFeedback = useDailyRefreshFeedback(async () => {
-    const res = await configQuery.refetch()
+    const res = await generalConfigQuery.refetch()
     if (res.data) {
       generalForm.setFieldsValue({
         defaultRepository: res.data.defaultRepository ?? '',
@@ -179,7 +193,7 @@ export default function WorkflowStatusConfig() {
   })
 
   useEffect(() => {
-    if (agentConfigQuery.data) {
+    if (activeTab === 'agent' && agentConfigQuery.data) {
       agentForm.setFieldsValue({
         provider: agentConfigQuery.data.provider || 'ci-model',
         api: agentConfigQuery.data.api || 'openai-completions',
@@ -190,7 +204,7 @@ export default function WorkflowStatusConfig() {
         automatic: Boolean(agentConfigQuery.data.automatic),
       })
     }
-  }, [agentConfigQuery.data, agentForm])
+  }, [activeTab, agentConfigQuery.data, agentForm])
 
   const saveAgentMutation = useMutation({
     mutationFn: updateCIAgentConfig,
@@ -266,7 +280,7 @@ export default function WorkflowStatusConfig() {
 
   const agentBusy = agentConfigQuery.isFetching || agentRefreshFeedback.pending || saveAgentMutation.isPending
 
-  const generalBusy = configQuery.isFetching || refreshFeedback.pending || saveMutation.isPending
+  const generalBusy = generalConfigQuery.isFetching || refreshFeedback.pending || saveMutation.isPending
 
   const openCreate = () => navigate('/ci/config/rules/new')
 
@@ -282,7 +296,7 @@ export default function WorkflowStatusConfig() {
       onOk: async () => {
         const idSet = new Set(ids)
         await persist(
-          { ...config, rules: config.rules.filter(item => !idSet.has(item.id)) },
+          { ...rulesConfig, rules: rulesConfig.rules.filter(item => !idSet.has(item.id)) },
           '已删除',
         )
         setSelectedIds(prev => prev.filter(id => !idSet.has(id)))
@@ -292,8 +306,8 @@ export default function WorkflowStatusConfig() {
 
   const toggleRuleEnabled = (id: string, enabled: boolean) => {
     void persist({
-      ...config,
-      rules: config.rules.map(item => (item.id === id ? { ...item, enabled } : item)),
+      ...rulesConfig,
+      rules: rulesConfig.rules.map(item => (item.id === id ? { ...item, enabled } : item)),
     })
   }
 
@@ -435,7 +449,6 @@ export default function WorkflowStatusConfig() {
           {
             key: 'general',
             label: '配置',
-            forceRender: true,
             children: (
               <div className="daily-trigger-settings" aria-busy={generalBusy}>
                 <Form
@@ -448,13 +461,13 @@ export default function WorkflowStatusConfig() {
                   colon
                   size="small"
                   initialValues={{
-                    defaultRepository: config.defaultRepository ?? '',
-                    syncIntervalMinutes: config.syncIntervalMinutes ?? 0,
-                    nightlySyncIntervalMinutes: config.nightlySyncIntervalMinutes ?? 0,
-                    nightlySyncBranchPatterns: config.nightlySyncBranchPatterns ?? '',
-                    syncDaysBack: config.syncDaysBack ?? 0,
-                    retentionDays: config.retentionDays ?? 1,
-                    failureTrackingRetentionDays: config.failureTrackingRetentionDays ?? 1,
+                    defaultRepository: generalConfig.defaultRepository ?? '',
+                    syncIntervalMinutes: generalConfig.syncIntervalMinutes ?? 0,
+                    nightlySyncIntervalMinutes: generalConfig.nightlySyncIntervalMinutes ?? 0,
+                    nightlySyncBranchPatterns: generalConfig.nightlySyncBranchPatterns ?? '',
+                    syncDaysBack: generalConfig.syncDaysBack ?? 0,
+                    retentionDays: generalConfig.retentionDays ?? 1,
+                    failureTrackingRetentionDays: generalConfig.failureTrackingRetentionDays ?? 1,
                   }}
                   onFinish={saveGeneral}
                   style={{ maxWidth: 560, paddingTop: 4 }}
@@ -626,7 +639,6 @@ export default function WorkflowStatusConfig() {
           {
             key: 'rules',
             label: 'Workflow 规则',
-            forceRender: true,
             children: (
               <ProTable<WorkflowWatchRule>
                 className="daily-cases-pro-table"
@@ -634,8 +646,8 @@ export default function WorkflowStatusConfig() {
                 size="small"
                 rowKey="id"
                 columns={columns}
-                dataSource={config.rules}
-                loading={configQuery.isLoading || saveMutation.isPending}
+                dataSource={rulesConfig.rules}
+                loading={rulesConfigQuery.isFetching || saveMutation.isPending}
                 search={false}
                 options={false}
                 cardProps={false}
@@ -675,7 +687,6 @@ export default function WorkflowStatusConfig() {
           {
             key: 'agent',
             label: '分析模型',
-            forceRender: true,
             children: (
               <div className="daily-trigger-settings" aria-busy={agentBusy}>
                 <Form

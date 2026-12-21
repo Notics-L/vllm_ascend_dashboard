@@ -364,6 +364,8 @@ class WorkflowStatusPageResponse(BaseModel):
     page: int
     page_size: int
     stats: WorkflowStatusSummary
+    filter_enabled: bool = False
+    enabled_rule_count: int = 0
 
 
 class WorkflowStatusDeleteRequest(BaseModel):
