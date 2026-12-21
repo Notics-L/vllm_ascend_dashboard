@@ -7,7 +7,6 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 MIGRATE_SCRIPT="$SCRIPT_DIR/migrate.sh"
 COMPOSE_FILE="${DASHBOARD_COMPOSE_FILE:-$PROJECT_ROOT/deploy/compose/production/compose.yml}"
 ENV_FILE="${DASHBOARD_ENV_FILE:-/etc/vllm-ascend-dashboard/production.env}"
-BACKUP_DIR="${DASHBOARD_BACKUP_DIR:-$PROJECT_ROOT/backups}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 MAX_WAIT=120
 DATABASE_WRITERS=(backend scheduler collector daily-catalog image-build-scheduler)
@@ -17,7 +16,7 @@ DO_PULL=true
 DRY_RUN=false
 RECOVER_FAILED_MIGRATION=false
 FAST=false
-FAST_BACKUP_MAX_AGE_HOURS="${DASHBOARD_FAST_BACKUP_MAX_AGE_HOURS:-24}"
+MODE=auto
 LOCK_DRAIN_SECONDS="${DASHBOARD_SCHEMA_LOCK_DRAIN_SECONDS:-30}"
 PRUNE_RELEASE_IMAGES="${DASHBOARD_PRUNE_RELEASE_IMAGES:-true}"
 
@@ -26,12 +25,14 @@ while [[ $# -gt 0 ]]; do
         --no-pull) DO_PULL=false; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         --recover-failed-migration) RECOVER_FAILED_MIGRATION=true; shift ;;
-        --fast) FAST=true; shift ;;
+        --fast|--full)
+            [[ "$MODE" = auto ]] || { echo "Choose only one deployment mode" >&2; exit 2; }
+            MODE="${1#--}"; shift ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
-if $FAST && $RECOVER_FAILED_MIGRATION; then
+if [[ "$MODE" == fast ]] && $RECOVER_FAILED_MIGRATION; then
     echo "[ERROR] --fast cannot be combined with --recover-failed-migration" >&2
     exit 2
 fi
@@ -169,7 +170,7 @@ stream_backup_without_gtid() {
 
 latest_verified_backup() {
     local output
-    output="$(bash "$SCRIPT_DIR/backup.sh" --check-latest 2>&1)" || die "no verified backup is available: $output"
+    output="$(bash "$SCRIPT_DIR/backup.sh" --check-latest --full 2>&1)" || die "no verified full backup is available: $output"
     printf '%s\n' "$output" | tail -1
 }
 
@@ -282,6 +283,7 @@ wait_for_health() {
 restore_database() {
     local backup_file="$1"
     [[ -s "$backup_file" ]] || die "restore backup is missing: $backup_file"
+    grep -Fxq 'scope=full' "$backup_file.meta" || die "recovery requires a full archive"
     compose exec -T mysql sh -c \
         'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "DROP DATABASE IF EXISTS \`$1\`; CREATE DATABASE \`$1\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"' sh "$DATABASE_NAME"
     # Every restore targets an already-running MySQL instance.  Strip the
@@ -303,6 +305,8 @@ recover_failed_migration() {
     echo "[RECOVERY] verified backup: $backup_file"
     echo "[RECOVERY] backup metadata: users=$backup_users tables=$backup_tables"
     confirm_failed_migration_recovery
+    rm -f -- "$state"
+    touch "$BACKUP_DIR/.schema-$server_uuid"
     mapfile -t writer_ips < <(database_writer_ips)
     stop_database_writers
     terminate_owned_schema_lock_holders "${writer_ips[@]}"
@@ -368,10 +372,21 @@ mysql_container="$(service_container mysql)"
 DATABASE_NAME="$(compose exec -T mysql sh -c 'printf %s "$MYSQL_DATABASE"')"
 [[ "$DATABASE_NAME" =~ ^[a-zA-Z0-9_]+$ ]] || die "unsafe MySQL database name"
 
+BACKUP_DIR="${DASHBOARD_BACKUP_DIR:-$PROJECT_ROOT/backups}"
+read -ra backup_dbs <<< "${DASHBOARD_BACKUP_DATABASES:-${MYSQL_DATABASE:-vllm_dashboard}}"
+[[ " ${backup_dbs[*]} " == *" $DATABASE_NAME "* ]] || die "backup scope excludes the live database"
+mkdir -p "$BACKUP_DIR"
+exec 8>"$BACKUP_DIR/.deploy.lock"
+flock -n 8 || die "another deployment is in progress"
+server_uuid="$(mysql_root 'SELECT @@server_uuid')"
+[[ "$server_uuid" =~ ^[a-fA-F0-9-]{36}$ ]] || die "invalid MySQL server UUID"
+state="$BACKUP_DIR/.release-$server_uuid-$DATABASE_NAME"
 if $RECOVER_FAILED_MIGRATION; then
+    ! $DRY_RUN || die "recovery cannot be combined with dry run"
     latest_backup="$(latest_verified_backup)"
     [[ -s "$latest_backup" && -s "$latest_backup.meta" ]] || die "verified recovery backup artifacts are missing"
     grep -q '^restore_verified=true$' "$latest_backup.meta" || die "selected recovery backup is not restore-verified"
+    grep -Fxq 'scope=full' "$latest_backup.meta" || die "recovery requires a full backup"
     recover_failed_migration "$latest_backup"
     exit 0
 fi
@@ -381,24 +396,57 @@ if ! $DRY_RUN; then
         || die "DEPLOY_ADMIN_USERNAME and DEPLOY_ADMIN_PASSWORD are required for login verification"
 fi
 
+[[ -z "$(git -C "$PROJECT_ROOT" status --porcelain)" ]] || die "production checkout has local changes"
+pre_git_full="$(git -C "$PROJECT_ROOT" rev-parse HEAD)"
+target="$pre_git_full"
+if $DO_PULL; then
+    remote=upstream
+    if ! git -C "$PROJECT_ROOT" remote get-url upstream >/dev/null 2>&1; then
+        remote=origin
+        [[ "$(git -C "$PROJECT_ROOT" remote get-url origin)" =~ [:\/]vllm-ascend/vllm_ascend_dashboard(\.git)?$ ]] \
+            || die "configure upstream; origin does not point at the upstream repository"
+    fi
+    git -C "$PROJECT_ROOT" fetch "$remote" main || die "cannot fetch $remote/main"
+    target="$(git -C "$PROJECT_ROOT" rev-parse 'FETCH_HEAD^{commit}')"
+    git -C "$PROJECT_ROOT" merge-base --is-ancestor "$pre_git_full" "$target" || die "release is not a fast-forward"
+fi
+
+source "$SCRIPT_DIR/release-plan.sh"
+baseline=""
+if [[ -s "$state" ]]; then
+    read -r baseline previous_image < "$state" || baseline=""
+    running_image="$(service_image backend || true)"
+    [[ -n "$running_image" && "$previous_image" == "$running_image" ]] || baseline=""
+fi
+plan="$(choose_release_mode "$baseline" "$target")" || die "cannot compare release versions"
+if [[ "$MODE" = fast && "$plan" != fast ]]; then
+    die "fast mode unsafe: missing trusted release baseline or database changes; use --full"
+fi
+if [[ "$MODE" != full && "$plan" == fast ]]; then
+    FAST=true
+fi
+ok "release plan: baseline=${baseline:-unknown} target=$target fast=$FAST"
 step "1/9 Backup and restore verification"
-if $FAST; then
-    backup_output="$(DASHBOARD_FAST_BACKUP_MAX_AGE_HOURS="$FAST_BACKUP_MAX_AGE_HOURS" \
-        bash "$SCRIPT_DIR/backup.sh" --check-latest 2>&1)" \
-        || die "fast backup precondition failed: $backup_output"
-    warn "fast mode: no new dump created; using the latest verified backup"
+# Migration mode controls which services stop and whether migrate.sh runs.
+# It does not change the backup requirement. Whole-DB recovery is separate.
+if backup_output="$(bash "$SCRIPT_DIR/backup.sh" --check-latest --core 2>&1)"; then
+    scope=core
+elif full_output="$(bash "$SCRIPT_DIR/backup.sh" --check-latest --full 2>&1)"; then
+    scope=full
+    backup_output="$full_output"
 else
-    backup_output="$(bash "$SCRIPT_DIR/backup.sh" --verify-restore 2>&1)" || die "backup failed: $backup_output"
+    die "No verified snapshot available. Check scheduled backups. Core: $backup_output; full: $full_output"
 fi
 backup_file="$(echo "$backup_output" | tail -1)"
 [[ -s "$backup_file" && -s "$backup_file.meta" ]] || die "verified backup artifacts are missing"
-grep -q '^restore_verified=true$' "$backup_file.meta" || die "backup restore verification did not pass"
-ok "verified backup: $backup_file"
+grep -Fxq "scope=$scope" "$backup_file.meta" || die "wrong backup profile"
+grep -Fxq "server_uuid=$server_uuid" "$backup_file.meta" || die "backup belongs to another server"
+grep -Fxq 'restore_verified=true' "$backup_file.meta" || die "backup restore verification did not pass"
+ok "verified $scope backup: $backup_file"
 
 step "2/9 Record pre-deployment state"
 pre_users="$(get_user_count)"
 pre_tables="$(get_table_count)"
-pre_git_full="$(git -C "$PROJECT_ROOT" rev-parse HEAD)"
 pre_git="$(git -C "$PROJECT_ROOT" rev-parse --short HEAD)"
 (( pre_users > 0 && pre_tables > 0 )) || die "invalid pre-deployment database state"
 if $FAST; then
@@ -413,37 +461,18 @@ if $DRY_RUN; then
     exit 0
 fi
 
-if $DO_PULL && [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain)" ]]; then
-    die "production checkout has local changes; archive and clear them before pulling upstream/main"
-fi
-if $FAST && ! $DO_PULL && [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain)" ]]; then
-    die "fast mode requires a clean production checkout when --no-pull is used"
-fi
-
 step "3/9 Update source"
 if $DO_PULL; then
-    git -C "$PROJECT_ROOT" pull --ff-only origin main || die "git pull --ff-only failed"
+    git -C "$PROJECT_ROOT" merge --ff-only "$target" || die "source update failed"
 else
     warn "source pull skipped"
 fi
 new_git_full="$(git -C "$PROJECT_ROOT" rev-parse HEAD)"
+[[ "$new_git_full" == "$target" ]] || die "checkout changed during backup"
 new_git="$(git -C "$PROJECT_ROOT" rev-parse --short HEAD)"
-if $FAST && [[ "$pre_git_full" != "$new_git_full" ]]; then
-    # Demo seed data is never used by the production migration or runtime.
-    # It is safe to ship with an application-only release, unlike every
-    # other change under database/ (including migrations and bootstrap code).
-    database_changes="$(git -C "$PROJECT_ROOT" diff --name-only "$pre_git_full" "$new_git_full" -- \
-        database/ backend/infrastructure/persistence/ operations/production/migrate.sh | \
-        sed '/^database\/seed_local_demo\.py$/d')"
-    if [[ -n "$database_changes" ]]; then
-        echo "[ERROR] fast mode detected database-related changes; rerun without --fast:" >&2
-        echo "$database_changes" >&2
-        exit 1
-    fi
-fi
 litellm_runtime_changed=false
-if [[ "$pre_git_full" != "$new_git_full" ]]; then
-    litellm_runtime_changes="$(git -C "$PROJECT_ROOT" diff --name-only "$pre_git_full" "$new_git_full" -- \
+if $FAST && [[ "$baseline" != "$new_git_full" ]]; then
+    litellm_runtime_changes="$(git -C "$PROJECT_ROOT" diff --name-only "$baseline" "$new_git_full" -- \
         deploy/compose/production/compose.yml \
         deploy/compose/production/litellm-entrypoint.sh)"
     [[ -n "$litellm_runtime_changes" ]] && litellm_runtime_changed=true
@@ -470,12 +499,16 @@ fi
 if $FAST; then
     warn "fast mode: database migrations skipped (use the standard mode for schema changes)"
 else
+    rm -f -- "$state"
     stop_database_writers
     if ! wait_for_schema_lock_drain; then
         die "schema metadata locks remain; deployment stopped before migration without restoring the database"
     fi
     if ! bash "$MIGRATE_SCRIPT"; then
         warn "migration failed; database was not restored automatically"
+        if [[ "$scope" = core ]]; then
+            die "inspect the migration error and repair forward; a core snapshot is not a whole-database rollback point"
+        fi
         die "inspect the migration error, then run '$0 --recover-failed-migration' only if an explicit restore is required"
     fi
 
@@ -530,6 +563,9 @@ ok "login passed; users=$pre_users->$post_users tables=$pre_tables->$post_tables
 get_user_list | sed 's/^/  /'
 
 step "9/9 Complete"
+deployed_image="$(service_image backend)" || die "unable to record deployed image"
+printf '%s %s\n' "$new_git_full" "$deployed_image" > "$state.tmp"
+mv -- "$state.tmp" "$state"
 ok "deployment complete: $pre_git -> $new_git"
 if $FAST; then
     ok "fast code-only deployment; verified backup retained at: $backup_file"
@@ -547,4 +583,4 @@ cleanup_volume="${DASHBOARD_BACKEND_VOLUME:-vllm_ascend_dashboard_backend_data}"
 sed "s/^DASHBOARD_BACKEND_VOLUME=.*/DASHBOARD_BACKEND_VOLUME=$cleanup_volume/" \
     "$SCRIPT_DIR/dashboard-download-cleanup.cron" > /etc/cron.d/dashboard-download-cleanup
 chmod 644 /etc/cron.d/dashboard-download-cleanup
-ok "daily CI evidence and coverage download cleanup installed (04:00 server time)"
+ok "hourly coverage cleanup and daily CI evidence cleanup installed"

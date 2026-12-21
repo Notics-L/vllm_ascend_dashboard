@@ -53,6 +53,19 @@ def test_application_startup_does_not_alter_existing_schema():
     assert "_migrate_test_case_columns" not in main_source
 
 
+def test_release_only_checks_existing_snapshots_and_recovery_never_selects_core():
+    production = ROOT / "operations" / "production"
+    deploy = (production / "deploy.sh").read_text(encoding="utf-8")
+    invocations = [line for line in deploy.splitlines() if 'bash "$SCRIPT_DIR/backup.sh"' in line]
+    assert invocations and all("--check-latest" in line for line in invocations)
+    assert "--check-latest --full" in deploy.split("latest_verified_backup() {")[1].split("\n}")[0]
+    restore = deploy.split("restore_database() {")[1].split("\n}")[0]
+    assert restore.index("scope=full") < restore.index("DROP DATABASE")
+    cron = (production / "install-backup-cron.sh").read_text(encoding="utf-8")
+    assert 'FREQUENCY="--daily"' in cron.split("while ")[0]
+    assert "0 2 * * * $BACKUP_SCRIPT --core" in cron
+
+
 def test_production_uses_one_explicit_migration_command():
     production_entrypoint = (ROOT / "operations" / "production" / "migrate.sh").read_text(encoding="utf-8")
     migration = (ROOT / "database" / "migrations" / "migrate.py").read_text(encoding="utf-8")

@@ -43,12 +43,16 @@ the LiteLLM/MySQL config files must live outside the Git checkout; the paths
 are supplied through `DASHBOARD_RUNTIME_ENV_FILE`,
 `DASHBOARD_LITELLM_CONFIG_FILE`, and `DASHBOARD_MYSQL_CONFIG_FILE`.
 
-For an application-only release where no schema or data migration is needed,
-use `bash operations/production/deploy.sh --fast --no-pull` when the new images
-are already present on the host. Fast mode reuses a recent restore-verified
-backup, skips migrations, leaves MySQL/LiteLLM running, and rolls back only
-application images. Use the standard command for schema changes or major
-upgrades; it creates and verifies a fresh backup.
+Install the daily 02:00 core backup once with `bash operations/production/install-backup-cron.sh --daily`.
+The two newest verified snapshots per server/database set are retained across
+core and full profiles. Old untyped archives are not rotated automatically.
+Deployments only check existing backups and never start a dump or test restore.
+The default `deploy.sh` compares the target with the last healthy release,
+including when using `--no-pull`. All deployments, including migrations and
+`deploy.sh --full`, prefer the scheduled core snapshot and fall back to a
+verified full snapshot. Assess destructive changes separately: only full
+backups support whole-database recovery. See
+[the upgrade guide](../docs/current/production-upgrade-guide.md) for recovery limits.
 
 The database volume names are explicit and external. The deployment refuses
 to create a missing volume, because doing so could start the service against

@@ -9,6 +9,13 @@ from coverage import CoverageData
 from test_board import coverage_sync
 
 
+@pytest.fixture(autouse=True)
+def ignore_host_proxies(monkeypatch):
+    # HEAD and download are mocked; HTTPX must not require host proxy extras.
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("no_proxy", "*")
+
+
 def _write_covdata(path: Path, source_path: str, lines: set[int]) -> None:
     data = CoverageData(basename=str(path), suffix=False)
     data.add_lines({source_path: lines})
@@ -328,3 +335,40 @@ async def test_hourly_sync_retries_an_empty_failed_snapshot(tmp_path: Path, monk
         "error": "no UT covdata",
         "tar_signature": signature,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source,strategy", [
+    ("all", "daily_baseline"), ("all", "hourly"), ("pr_breadth", "hourly"), ("pr_lines", "hourly"),
+])
+async def test_committed_coverage_drops_download_after_last_consumer(tmp_path, monkeypatch, source, strategy):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(coverage_sync.settings, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(coverage_sync.settings, "PR_COVERAGE_LINE_ENABLED", True)
+    monkeypatch.setattr(coverage_sync, "sync_e2e", AsyncMock(return_value={"success": True}))
+    monkeypatch.setattr(coverage_sync, "_head_signature", AsyncMock(return_value="v1"))
+    monkeypatch.setattr(coverage_sync, "_load_config", AsyncMock(return_value=None))
+    monkeypatch.setattr(coverage_sync, "_save_config", AsyncMock())
+    downloads = []
+    parsed = []
+
+    async def download(*, destination, signature):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"test")
+        downloads.append(destination)
+        return destination, signature
+
+    def parse(path, *_args, **_kwargs):
+        assert path.read_bytes() == b"test"
+        parsed.append(path)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(coverage_sync, "_download_with_signature", download)
+    monkeypatch.setattr(coverage_sync, "_process_tar_breadth", parse)
+    monkeypatch.setattr(coverage_sync, "_process_line_coverage", parse)
+    result = await coverage_sync.sync_all_coverage(SimpleNamespace(commit=AsyncMock()), source, strategy)
+    assert len(downloads) == 1
+    assert parsed == downloads * (2 if source == "all" else 1)
+    assert all(item["success"] for item in result.values() if isinstance(item, dict))
+    assert not downloads[0].exists()

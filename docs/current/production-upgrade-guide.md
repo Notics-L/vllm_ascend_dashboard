@@ -2,7 +2,6 @@
 
 > **本规范为强制执行标准，所有生产环境部署操作必须严格遵守。**
 > 适用对象：人工部署、AI Agent 部署、CI/CD 自动化部署。
-> 最后更新：2026-07-15
 
 ---
 
@@ -32,17 +31,16 @@ bash operations/production/deploy.sh
 
 ```
 ┌─────────────────────────────────────────────────┐
-│  Step 1  创建并验证 MySQL 备份                    │
-│    └─ --fast 仅检查最近的已验证备份                │
+│  Step 1  检查已有 MySQL 备份，缺失则停止           │
 │                                                  │
 │  Step 2  记录用户/表数、Git commit 和镜像          │
 │    └─ 失败 → 中止部署                              │
 │                                                  │
 │  Step 3  拉取 upstream/main（可 --no-pull）        │
 │  Step 4  拉取不可变镜像（可 --no-pull）             │
-│  Step 5  停止写入服务、检查 schema lock、执行迁移   │
+│  Step 5  完整模式才停止写入、检查锁并执行迁移       │
 │  Step 6  更新 Docker Compose 服务                  │
-│    └─ --fast 只更新 backend/frontend/scheduler/collector │
+│    └─ 快速模式更新应用服务，按需更新 LiteLLM       │
 │                                                  │
 │  Step 7  健康检查                                  │
 │  Step 8  admin 登录、用户数和表数校验              │
@@ -61,7 +59,7 @@ bash operations/production/deploy.sh
 bash operations/production/deploy.sh --no-pull
 
 # 快速代码部署：复用最近一次已验证备份，不重新导出数据库，
-# 跳过迁移，仅重启 backend/frontend/scheduler/collector
+# 跳过迁移
 bash operations/production/deploy.sh --fast --no-pull
 
 # 快速部署并拉取 upstream/main 和新镜像
@@ -71,80 +69,52 @@ bash operations/production/deploy.sh --fast
 bash operations/production/deploy.sh --recover-failed-migration
 ```
 
-### 快速部署的边界
+### 自动选择部署模式
 
-`--fast` 不是无备份部署。脚本会执行 `backup.sh --check-latest`，要求备份目录中存在
-最近 `DASHBOARD_FAST_BACKUP_MAX_AGE_HOURS`（默认 24 小时）内的已恢复验证备份，并重新校验
-备份文件的 SHA-256、用户数和表数。这样可以避免每次代码发布都执行耗时的全量 `mysqldump`。
+部署只调用 `backup.sh --check-latest`，不会启动导出和试恢复。`--dry-run` 可做预检。即使 `--no-pull` 也会比较上次健康检查及登录通过的提交和目标提交。务必使用与提交对应的镜像。
 
-快速模式只适用于应用代码或镜像变更：
+- 所有部署优先复用已验证的定时核心快照，没有可用的核心快照时才检查已有全量快照。普通代码更新跳过迁移，按需更新 LiteLLM。
+- 首次启用、没有可信的版本记录、模型或迁移变更时执行完整部署，`--fast` 会拒绝此类部署。`deploy.sh --full` 强制执行迁移流程，不要求全量备份。
+- 删除核心字段、覆盖人工记录等破坏性变更须单独评估恢复方案。脚本不会判断 SQL 是否破坏数据。需要整库回滚时，提前单独准备全量快照。
+- 检查来源、恢复验证标记、用户数、表数、SHA-256 和文件年龄（`DASHBOARD_FAST_BACKUP_MAX_AGE_HOURS`，默认 24 小时）。找不到有效快照就停止，绝不自动切换到无备份部署。
 
-- 跳过 MySQL migration；拉取代码时检测到 `database/`、持久化模型或迁移脚本变化会拒绝继续。
-- 不重启 MySQL、LiteLLM，只更新四个业务容器。
-- 失败时保留现场并安全退出，不自动恢复数据库或替换应用镜像。
-- 需要数据库结构变更、配置数据迁移或重要版本升级时，必须使用标准模式，让脚本创建并验证新备份。
-
-若镜像已经在生产机上构建完成，使用 `--fast --no-pull` 可同时跳过远程镜像拉取；否则使用
-`--fast`，脚本会正常拉取不可变镜像标签。
-
----
-
-## 3. 手动备份命令
-
-部署脚本已内置备份，如需单独执行备份：
+## 3. 备份与验证
 
 ```bash
-# 标准备份（输出详细信息）
-bash operations/production/backup.sh
+# 日常核心快照（由 cron 执行）
+bash operations/production/backup.sh --core
+bash operations/production/backup.sh --check-latest --core
 
-# 静默备份（cron 定时任务用）
-bash operations/production/backup.sh --silent
-
-# 仅检查最近一次已验证备份（快速部署会自动执行）
-bash operations/production/backup.sh --check-latest
-
-# 自定义保留天数（默认 30 天）
-bash operations/production/backup.sh --retention 7
+# 可选：需要整库回滚能力时单独安排
+bash operations/production/backup.sh --full
+bash operations/production/backup.sh --check-latest --full
 ```
 
-备份脚本执行以下操作：
-1. 使用 `mysqldump --single-transaction` 在线安全备份（不锁库）
-2. 使用 `--verify-restore` 时，将备份恢复到隔离数据库并校验用户数、表数及 SHA-256
-3. 统计用户数、数据表数
-4. 自动清理超过保留期的旧备份
-5. 输出备份文件路径
+核心快照保留表结构、账号、配置、人工维护记录和必要的关联数据。CI 原始记录、资源指标、覆盖率缓存等不保存数据行。详见 `operations/production/core-backup.sh`。未知表默认保留。混合用途表单独筛选，不保证整库同一时点。灾后先恢复到空的隔离实例，核对人工记录、计划任务、待发送通知及外部密钥，重新采集可重建的数据。上游已过期的历史数据可能无法找回。外部密钥须另行保管。
 
----
+备份创建时在无网络的临时 MySQL 容器验证，核对用户数、表数，核心快照额外检查外键。退出后清理验证容器。只有全量快照记录 binlog 坐标，可用于整库回滚。**确认恢复时间点，恢复会丢失快照后的写入。**
 
 ## 4. 定时自动备份
 
-已配置 cron 定时任务，每小时自动备份：
-
-```cron
-# vLLM Dashboard - 每小时数据库备份
-0 * * * * /root/vllm_ascend_dashboard/operations/production/backup.sh --silent >> /var/log/dashboard_backup.log 2>&1
-```
-
-- **备份频率**：每小时整点
-- **保留期限**：30 天
-- **备份位置**：`/root/vllm_ascend_dashboard/backups/`
-- **日志位置**：`/var/log/dashboard_backup.log`
-
-查看备份历史：
+首次启用或从旧的每小时任务切换时，在项目根目录执行一次：
 
 ```bash
-ls -lh /root/vllm_ascend_dashboard/backups/
-tail -50 /var/log/dashboard_backup.log
+bash operations/production/install-backup-cron.sh --daily
+bash operations/production/install-backup-cron.sh --status
 ```
+
+每天服务器时间 02:00 生成核心备份。同一实例及库集合合计保留最近两份已验证快照（含手动全量），新快照验证成功后才轮换。无类型的历史文件不自动删除。默认目录为项目下 `backups/`，日志为 `/var/log/dashboard_backup.log`。
+
+覆盖率包在最后一个消费者入库后删除；超过 24 小时的残留文件在同步或每小时清理时删除。
 
 ---
 
 ## 5. 失败迁移受控恢复
 
-默认部署失败后不得手工删除 MySQL 数据卷、直接修改表结构，或执行未验证的恢复。先保留错误日志并确认最近的恢复验证备份：
+不得手工删除 MySQL 数据卷、直接修改表结构，或执行未验证的恢复。先保留错误日志并确认最近的全量备份：
 
 ```bash
-bash operations/production/backup.sh --check-latest
+bash operations/production/backup.sh --check-latest --full
 ```
 
 若明确决定将数据库恢复到该备份时点，执行：
@@ -169,7 +139,7 @@ DASHBOARD_CONFIRM_RECOVER_FAILED_MIGRATION=YES \
 每次部署完成后，必须逐项确认：
 
 ```
-□ 标准模式：数据库新备份已创建；快速模式：最近已验证备份在有效期内
+□ 所有部署模式：已验证核心快照或全量快照在有效期内
 □ 备份完整性校验通过
 □ 备份中用户数 > 0
 □ 后端服务状态为 active (running)
@@ -226,8 +196,8 @@ bash operations/production/migrate.sh
 # ❌ 错误：直接删除数据库文件
 # 禁止删除 MySQL 数据卷；使用受控恢复流程
 
-# ✅ 正确：先备份再操作
-bash operations/production/backup.sh
+# ✅ 正确：迁移前检查定时核心快照
+bash operations/production/backup.sh --check-latest --core
 
 
 # ❌ 错误：手动修改数据库表结构

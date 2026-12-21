@@ -8,6 +8,18 @@ root="$(docker volume inspect --format '{{.Mountpoint}}' "$volume")"
 [[ "$(realpath -e "$root")" == "$root" ]] || exit 1
 exec 9>/run/lock/dashboard-download-cleanup.lock
 flock -n 9 || exit 0
+coverage="$root/coverage"
+if [[ -d "$coverage" && ! -L "$coverage" ]]; then
+    # Same rolling 24-hour limit as the Collector, including today's last
+    # remaining archive and interrupted mkstemp downloads. Never follow links.
+    for path in "$coverage"/*; do
+        [[ -d "$path" && ! -L "$path" && "${path##*/}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+        find "$path" -xdev -ignore_readdir_race -type f \( -name coverage.tar -o -name 'coverage_*.tar' \) \
+            ! -newermt '24 hours ago' -delete
+        find "$path" -xdev -ignore_readdir_race -depth -type d -empty ! -newermt '24 hours ago' -delete
+    done
+fi
+if [[ "${1:-}" == --coverage-only ]]; then exit 0; fi
 evidence="$root/ci-evidence/runs"
 if [[ -d "$evidence" && ! -L "$evidence" ]]; then
     exec 8>"$evidence/.analysis.lock"
@@ -20,18 +32,6 @@ if [[ -d "$evidence" && ! -L "$evidence" ]]; then
     done < <(find "$evidence" -mindepth 1 -maxdepth 1 -type d ! -newermt "$(date +%F)" -print0)
     flock -u 8
     fi
-fi
-coverage="$root/coverage"
-if [[ -d "$coverage" && ! -L "$coverage" ]]; then
-    latest=""
-    for path in "$coverage"/*; do
-        [[ -d "$path" && ! -L "$path" && "${path##*/}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
-        [[ "$path" > "$latest" ]] && latest="$path"
-    done
-    for path in "$coverage"/*; do
-        [[ -d "$path" && ! -L "$path" && "${path##*/}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
-        [[ "$path" == "$latest" ]] || rm -rf -- "$path"
-    done
 fi
 # Remove obsolete Dashboard releases only. Docker's no-force deletion protects
 # images referenced by any running or stopped container (including rollback).

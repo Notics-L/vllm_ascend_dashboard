@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -23,13 +24,25 @@ def _dated_directories(root: Path) -> list[tuple[date, Path]]:
     return sorted(dated)
 
 
-def remove_all_but_latest_date(root: Path) -> list[Path]:
-    """Keep only the newest ISO-date directory under ``root``."""
-    dated = _dated_directories(root)
-    if len(dated) <= 1:
+def remove_expired_coverage(root: Path) -> list[Path]:
+    """Expire abandoned coverage downloads after 24h, even on the newest date."""
+    if root.is_symlink():
         return []
-    latest = dated[-1][0]
-    return _remove([path for day, path in dated if day < latest])
+    cutoff = time.time() - 86400
+    removed: list[Path] = []
+    for _, directory in _dated_directories(root):
+        for path in directory.rglob("coverage*.tar"):
+            try:
+                if path.name != "coverage.tar" and not path.name.startswith("coverage_"):
+                    continue
+                if not path.is_symlink() and path.is_file() and path.stat().st_mtime <= cutoff:
+                    path.unlink()
+                    removed.append(path)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.warning("Could not remove expired coverage file %s: %s", path, exc)
+    return removed
 
 
 def remove_older_than_days(root: Path, *, retention_days: int, today: date | None = None) -> list[Path]:

@@ -605,18 +605,18 @@ class CollectorRunner:
         from pathlib import Path
 
         from infrastructure.storage.data_retention import (
-            remove_all_but_latest_date,
+            remove_expired_coverage,
             remove_older_than_days,
         )
 
         data_root = Path(settings.DATA_DIR)
-        coverage_removed = remove_all_but_latest_date(data_root / "coverage")
+        coverage_removed = remove_expired_coverage(data_root / "coverage")
         claude_removed = remove_older_than_days(
             data_root / "claude_logs",
             retention_days=settings.CLAUDE_LOG_RETENTION_DAYS,
         )
         logger.info(
-            "Data artifact cleanup task %d removed coverage_dates=%d claude_log_dates=%d",
+            "Data artifact cleanup task %d removed coverage_files=%d claude_log_dates=%d",
             ctx.task_id,
             len(coverage_removed),
             len(claude_removed),

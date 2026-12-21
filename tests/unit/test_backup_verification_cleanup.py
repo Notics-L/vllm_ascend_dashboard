@@ -82,3 +82,27 @@ df() { :; }
     assert "REMOVE vllm_ascend_dashboard-backend:old" in result.stdout
     assert "REMOVE vllm_ascend_dashboard-backend:active" not in result.stdout
     assert "REMOVE other-product" not in result.stdout
+
+
+def test_hourly_cleanup_only_deletes_stale_coverage_archives(tmp_path):
+    import os
+    import time
+
+    source = (ROOT / "operations/production/cleanup-downloads.sh").read_text(encoding="utf-8")
+    coverage = source[source.index('coverage="$root/coverage"'):source.index('evidence="$root/ci-evidence/runs"')]
+    day = tmp_path / "coverage" / "2026-01-01"
+    nested = day / "updates" / "version"
+    nested.mkdir(parents=True)
+    old = time.time() - 90000
+    for path in [nested / "coverage.tar", day / "coverage_partial.tar", day / "other.tar"]:
+        path.touch()
+        os.utime(path, (old, old))
+    (day / "coverage_fresh.tar").touch()
+    result = subprocess.run(
+        [BASH, "--noprofile", "--norc", "-c", 'set -eu\nroot="$PWD"\n' + coverage, "cleanup", "--coverage-only"],
+        cwd=tmp_path, text=True, capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (nested / "coverage.tar").exists()
+    assert not (day / "coverage_partial.tar").exists()
+    assert (day / "coverage_fresh.tar").exists() and (day / "other.tar").exists()
