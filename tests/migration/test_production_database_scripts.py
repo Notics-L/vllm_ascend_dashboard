@@ -91,7 +91,26 @@ def test_collector_purge_permissions_are_table_scoped():
         "ci_jobs",
         "job_failure_analysis",
         "daily_failure_records",
+        "nightly_test_cases",
+        "ci_run_inputs_cache",
     }
+
+
+def test_schema_altering_migrations_precede_orm_seed_migrations():
+    migration = (ROOT / "database" / "migrations" / "migrate.py").read_text(encoding="utf-8")
+
+    assert migration.index("await migrate_simplify_nightly_test_cases()") < migration.index(
+        "await migrate_model_fo_mapping_seed()"
+    )
+    assert migration.index("await migrate_add_daily_failure_is_ci_issue()") < migration.index(
+        "await migrate_model_fo_mapping_seed()"
+    )
+    assert migration.index("await migrate_release_multi_repo_scope()") < migration.index(
+        "await migrate_release_compat_rules()"
+    )
+    assert migration.index("await migrate_release_multi_repo_scope()") < migration.index(
+        "await migrate_release_gate_configs()"
+    )
 
 
 def test_ci_publishes_versioned_images_with_supply_chain_metadata():

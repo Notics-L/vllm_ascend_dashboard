@@ -18,6 +18,7 @@ from infrastructure.core.config import settings
 from infrastructure.db.base import engine
 
 logger = logging.getLogger(__name__)
+MIGRATION_VERSION = "20261221_ci_analysis_evaluations_backfill"
 
 _CODE_RELATED_CATEGORIES = {"代码问题", "版本配套问题", "用例问题"}
 
@@ -224,14 +225,47 @@ def _backfill_from_analyses(sync_conn, legacy_reviews: dict[int, dict]) -> int:
     return inserted
 
 
+def _backfill_marker_exists(sync_conn, table_names: set[str]) -> bool:
+    if "migration_history" not in table_names:
+        return False
+    row = sync_conn.execute(
+        text("SELECT 1 FROM migration_history WHERE version = :version LIMIT 1"),
+        {"version": MIGRATION_VERSION},
+    ).first()
+    return row is not None
+
+
+def _record_backfill_marker(sync_conn, table_names: set[str]) -> None:
+    if "migration_history" not in table_names:
+        return
+    if _backfill_marker_exists(sync_conn, table_names):
+        return
+    sync_conn.execute(
+        text("INSERT INTO migration_history (version) VALUES (:version)"),
+        {"version": MIGRATION_VERSION},
+    )
+
+
 def _migrate_sync(sync_conn) -> dict[str, int]:
     inspector = inspect(sync_conn)
-    table_exists = "ci_analysis_evaluations" in inspector.get_table_names()
+    table_names = set(inspector.get_table_names())
+    table_exists = "ci_analysis_evaluations" in table_names
 
     if table_exists:
         cols = {c["name"] for c in inspector.get_columns("ci_analysis_evaluations")}
         if "id" in cols and "case_name" in cols:
-            return {"tables_created": 0, "upgraded": 0, "backfilled": 0}
+            if _backfill_marker_exists(sync_conn, table_names):
+                return {"tables_created": 0, "upgraded": 0, "backfilled": 0}
+            existing_count = int(
+                sync_conn.execute(
+                    text("SELECT COUNT(*) FROM ci_analysis_evaluations")
+                ).scalar_one()
+            )
+            backfilled = 0
+            if existing_count == 0:
+                backfilled = _backfill_from_analyses(sync_conn, {})
+            _record_backfill_marker(sync_conn, table_names)
+            return {"tables_created": 0, "upgraded": 0, "backfilled": backfilled}
 
         # Upgrade from legacy narrow schema (analysis_id PK) to standalone table, preserving ratings.
         legacy_rows = sync_conn.execute(
@@ -244,10 +278,12 @@ def _migrate_sync(sync_conn) -> dict[str, int]:
         sync_conn.execute(text("DROP TABLE ci_analysis_evaluations"))
         sync_conn.execute(text(_CREATE_TABLE_SQL))
         backfilled = _backfill_from_analyses(sync_conn, legacy_reviews)
+        _record_backfill_marker(sync_conn, table_names)
         return {"tables_created": 0, "upgraded": 1, "backfilled": backfilled}
 
     sync_conn.execute(text(_CREATE_TABLE_SQL))
     backfilled = _backfill_from_analyses(sync_conn, {})
+    _record_backfill_marker(sync_conn, table_names)
     return {"tables_created": 1, "upgraded": 0, "backfilled": backfilled}
 
 

@@ -24,6 +24,8 @@ COLLECTOR_DELETE_TABLES = (
     "ci_jobs",
     "job_failure_analysis",
     "daily_failure_records",
+    "nightly_test_cases",
+    "ci_run_inputs_cache",
 )
 _MYSQL_IDENTIFIER = re.compile(r"^[A-Za-z0-9_]+$")
 

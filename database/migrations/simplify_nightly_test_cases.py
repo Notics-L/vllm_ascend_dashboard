@@ -89,37 +89,12 @@ def _migrate_sync(sync_conn) -> dict[str, int]:
                 text("ALTER TABLE nightly_test_cases MODIFY COLUMN test_model TEXT NULL")
             )
 
-    # 3) Backfill hardware / section / node_size from legacy columns when present
+    # 3) Preserve existing non-empty model_fo into model_fo_mappings keyed by case name
+    #    before historical snapshot rows are deduplicated.
     has_wf = "workflow_name" in cols
     has_dep = "deployment_type" in cols
     has_rd = "report_date" in cols
 
-    if has_wf or has_dep:
-        select_fields = ["id", "hardware"]
-        if has_wf:
-            select_fields.append("workflow_name")
-        if has_dep:
-            select_fields.append("deployment_type")
-        rows = sync_conn.execute(
-            text(f"SELECT {', '.join(select_fields)} FROM nightly_test_cases")
-        ).mappings().all()
-        for row in rows:
-            updates: dict[str, object] = {}
-            if has_wf and not (row.get("hardware") or "").strip():
-                updates["hardware"] = _derive_hardware(row.get("workflow_name"))
-            if has_dep:
-                sec, size = _derive_section_and_size(row.get("deployment_type"))
-                updates["section"] = sec
-                updates["node_size"] = size
-            if updates:
-                set_clause = ", ".join(f"{k} = :{k}" for k in updates)
-                updates["id"] = row["id"]
-                sync_conn.execute(
-                    text(f"UPDATE nightly_test_cases SET {set_clause} WHERE id = :id"),
-                    updates,
-                )
-
-    # 4) Preserve existing non-empty model_fo into model_fo_mappings keyed by case name
     if "model_fo_mappings" in inspector.get_table_names():
         order_col = "report_date DESC, id DESC" if has_rd else "id DESC"
         fo_rows = sync_conn.execute(
@@ -131,8 +106,8 @@ def _migrate_sync(sync_conn) -> dict[str, int]:
         ).mappings().all()
         seen_keys: set[str] = set()
         for row in fo_rows:
-            key = (row.get("job_name") or "").strip().casefold()
-            fo = (row.get("model_fo") or "").strip()
+            key = (row.get("job_name") or "").strip().casefold()[:255]
+            fo = (row.get("model_fo") or "").strip()[:100]
             if not key or not fo or key in seen_keys:
                 continue
             seen_keys.add(key)
@@ -149,21 +124,28 @@ def _migrate_sync(sync_conn) -> dict[str, int]:
                     {"k": key, "fo": fo},
                 )
 
-    # 5) Deduplicate rows keeping only the latest row per (source_branch, hardware, job_name)
+    # 4) Deduplicate rows FIRST keeping only the latest row per
+    #    (source_branch, hardware, job_name) so backfill only updates surviving rows.
     order_col = "report_date DESC, id DESC" if has_rd else "id DESC"
+    dedupe_fields = ["id", "source_branch", "hardware", "job_name"]
+    if has_wf:
+        dedupe_fields.append("workflow_name")
     all_rows = sync_conn.execute(
         text(
-            f"SELECT id, source_branch, hardware, job_name FROM nightly_test_cases "
+            f"SELECT {', '.join(dedupe_fields)} FROM nightly_test_cases "
             f"ORDER BY {order_col}"
         )
     ).mappings().all()
     seen_cases: set[tuple[str, str, str]] = set()
     ids_to_delete: list[int] = []
     for row in all_rows:
+        hw = (row.get("hardware") or "").strip()
+        if not hw and has_wf:
+            hw = _derive_hardware(row.get("workflow_name"))[:50]
         case_key = (
-            (row.get("source_branch") or "main").strip(),
-            (row.get("hardware") or "").strip(),
-            (row.get("job_name") or "").strip(),
+            (row.get("source_branch") or "main").strip().casefold(),
+            hw.casefold(),
+            (row.get("job_name") or "").strip().casefold(),
         )
         if case_key in seen_cases:
             ids_to_delete.append(int(row["id"]))
@@ -179,6 +161,32 @@ def _migrate_sync(sync_conn) -> dict[str, int]:
                 text(f"DELETE FROM nightly_test_cases WHERE id IN ({placeholders})")
             )
         deduped = len(ids_to_delete)
+
+    # 5) Backfill hardware / section / node_size from legacy columns on surviving rows only
+    if has_wf or has_dep:
+        select_fields = ["id", "hardware"]
+        if has_wf:
+            select_fields.append("workflow_name")
+        if has_dep:
+            select_fields.append("deployment_type")
+        rows = sync_conn.execute(
+            text(f"SELECT {', '.join(select_fields)} FROM nightly_test_cases")
+        ).mappings().all()
+        for row in rows:
+            updates: dict[str, object] = {}
+            if has_wf and not (row.get("hardware") or "").strip():
+                updates["hardware"] = _derive_hardware(row.get("workflow_name"))[:50]
+            if has_dep:
+                sec, size = _derive_section_and_size(row.get("deployment_type"))
+                updates["section"] = sec
+                updates["node_size"] = size
+            if updates:
+                set_clause = ", ".join(f"{k} = :{k}" for k in updates)
+                updates["id"] = row["id"]
+                sync_conn.execute(
+                    text(f"UPDATE nightly_test_cases SET {set_clause} WHERE id = :id"),
+                    updates,
+                )
 
     # 6) Drop legacy indexes before dropping columns
     existing_indexes = {idx["name"] for idx in inspector.get_indexes("nightly_test_cases")}
