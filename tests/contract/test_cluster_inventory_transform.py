@@ -73,3 +73,54 @@ def test_attach_live_metrics_matches_alias_and_matrix_row() -> None:
     assert inventory["clusters"][0]["live"]["npu_available"] == 120
     assert inventory["clusters"][0]["live"]["matched_by"] == "alias"
     assert inventory["matrix"]["rows"][0]["live"]["cluster_id"] == 7
+
+
+def test_attach_live_metrics_falls_back_to_resource_pool_family() -> None:
+    inventory = {
+        "clusters": [
+            {
+                "cluster_name": "cn12-001",
+                "alias": "ascend-cn12-001-cluster",
+                "models": [
+                    {"model": "Atlas 800I A3 (910C, 560T)", "chip_family": "A3"},
+                ],
+            },
+            {
+                "cluster_name": "openmerlin-guiyang-004",
+                "alias": "openmerlin-guiyang-004-cluster",
+                "models": [
+                    {"model": "Atlas 800T A3 (910C, 752T)", "chip_family": "A3"},
+                ],
+            },
+        ],
+        "matrix": {"rows": [{"cluster_name": "cn12-001"}, {"cluster_name": "openmerlin-guiyang-004"}]},
+    }
+    metrics = [
+        {
+            "cluster_id": 1,
+            "cluster_name": "A3-560T",
+            "npu_total": 100,
+            "npu_used": 50,
+            "npu_available": 50,
+            "utilization": 50.0,
+            "executing_pods_count": 1,
+            "collected_at": "2026-12-21T00:00:00",
+        },
+        {
+            "cluster_id": 2,
+            "cluster_name": "A3",
+            "npu_total": 200,
+            "npu_used": 40,
+            "npu_available": 160,
+            "utilization": 20.0,
+            "executing_pods_count": 2,
+            "collected_at": "2026-12-21T00:00:00",
+        },
+    ]
+
+    attach_live_metrics(inventory, metrics)
+
+    assert inventory["clusters"][0]["live"]["cluster_name"] == "A3-560T"
+    assert inventory["clusters"][0]["live"]["matched_by"] == "family"
+    assert inventory["clusters"][1]["live"]["cluster_name"] == "A3"
+    assert inventory["matrix"]["rows"][1]["live"]["npu_available"] == 160

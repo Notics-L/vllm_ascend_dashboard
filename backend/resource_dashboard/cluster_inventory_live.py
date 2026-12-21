@@ -22,6 +22,37 @@ def _candidate_tokens(cluster: dict[str, Any]) -> list[tuple[str, str]]:
     return [(token, source) for token, source in ((_normalize(item), source) for item, source in tokens) if token]
 
 
+def _resource_pool_family(name: str | None) -> str | None:
+    """Map a logical cluster name such as ``A3`` / ``A3-560T`` to a chip family."""
+
+    text = _normalize(name).replace(" ", "")
+    if "310P" in text.upper():
+        return "310P"
+    if "950PR" in text.upper():
+        return "950PR"
+    if "950DT" in text.upper():
+        return "950DT"
+    upper = text.upper()
+    if "A3" in upper or "910C" in upper:
+        return "A3-560T" if "560" in upper else "A3"
+    if "A5" in upper or "950" in upper:
+        return "A5"
+    if "A2" in upper or "910B" in upper:
+        return "A2"
+    return None
+
+
+def _cluster_family(cluster: dict[str, Any]) -> str | None:
+    models = cluster.get("models") or []
+    families = {str(model.get("chip_family") or "") for model in models if model.get("chip_family")}
+    if len(families) != 1:
+        return None
+    family = families.pop()
+    if family == "A3" and any("560T" in str(model.get("model") or "") for model in models):
+        return "A3-560T"
+    return family
+
+
 def _match_live(cluster: dict[str, Any], metrics: list[dict[str, Any]]) -> dict[str, Any] | None:
     tokens = _candidate_tokens(cluster)
     for item in metrics:
@@ -36,6 +67,13 @@ def _match_live(cluster: dict[str, Any], metrics: list[dict[str, Any]]) -> dict[
         for token, _source in tokens:
             if len(token) >= 4 and (token in name or name in token):
                 return {**item, "matched_by": "alias"}
+    # Production clusters are logical pools (A2 / A3 / A3-560T / A5 / 310P).
+    # Fall back to the chip family when no explicit alias mapping exists.
+    family = _cluster_family(cluster)
+    if family:
+        for item in metrics:
+            if _resource_pool_family(item.get("cluster_name")) == family:
+                return {**item, "matched_by": "family"}
     return None
 
 

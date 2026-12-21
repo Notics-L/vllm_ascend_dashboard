@@ -35,7 +35,7 @@ const LiveClusterBadge = ({ live }: { live: ClusterInventoryLive }) => {
   const color = live.utilization >= 90 ? 'red' : live.utilization >= 70 ? 'orange' : 'green'
   return (
     <Tooltip
-      title={`实时 NPU ${live.npu_used.toFixed(0)} / ${live.npu_total.toFixed(0)} 卡 · 执行中 Pod ${live.executing_pods_count} · ${live.collected_at || '时间未知'}`}
+      title={`资源池 ${live.cluster_name} · 实时 NPU ${live.npu_used.toFixed(0)} / ${live.npu_total.toFixed(0)} 卡 · 执行中 Pod ${live.executing_pods_count} · ${live.collected_at || '时间未知'}`}
     >
       <Text style={{ fontSize: 12 }} type="secondary">
         <Tag color={color} style={{ marginInlineEnd: 4 }}>{live.utilization.toFixed(1)}%</Tag>
