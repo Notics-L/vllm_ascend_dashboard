@@ -1331,6 +1331,18 @@ from .pr_pipeline import (
     PullRequestResponse,
 )
 from .resource_dashboard import (
+    ClusterInventoryCluster,
+    ClusterInventoryMatrix,
+    ClusterInventoryMatrixCell,
+    ClusterInventoryMatrixColumn,
+    ClusterInventoryMatrixRow,
+    ClusterInventoryMatrixTotals,
+    ClusterInventoryModel,
+    ClusterInventoryResponse,
+    ClusterInventoryRoute,
+    ClusterInventoryRouteAvailable,
+    ClusterInventoryRouteResponse,
+    ClusterInventoryStats,
     ClusterResourceSummary,
     KubernetesClusterCreate,
     KubernetesClusterResponse,

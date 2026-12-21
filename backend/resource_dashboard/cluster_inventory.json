@@ -1,0 +1,1252 @@
+{
+  "generated_at": "2026-12-17T11:19:00+08:00",
+  "physical_inventory_at": "2026-12-16",
+  "clusters": [
+    {
+      "cluster_name": "cn12-001",
+      "region": "华北三",
+      "alias": "ascend-cn12-001-cluster",
+      "models": [
+        {
+          "model": "Atlas 800I A3 (910C, 560T)",
+          "architecture": "arm64",
+          "chip_family": "A3",
+          "chip_variant": "a3",
+          "nodes": 12,
+          "cards_per_node": 16,
+          "cards": 192,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "gy-001",
+      "region": "贵阳",
+      "alias": "ascend-infra-guiyang-cluster-001",
+      "models": [
+        {
+          "model": "Ascend 310P3",
+          "architecture": "arm64",
+          "chip_family": "310P",
+          "chip_variant": "310p3",
+          "nodes": 1,
+          "cards_per_node": 8,
+          "cards": 8,
+          "karmada_member": false
+        },
+        {
+          "model": "Ascend 910B1",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b1",
+          "nodes": 4,
+          "cards_per_node": 8,
+          "cards": 32,
+          "karmada_member": true
+        },
+        {
+          "model": "Ascend 910B4",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b4",
+          "nodes": 6,
+          "cards_per_node": 8,
+          "cards": 48,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "ascend-hk-001",
+      "region": "香港",
+      "alias": "ascend-hk-001-cluster",
+      "models": [
+        {
+          "model": "Ascend 910B3",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b3",
+          "nodes": 13,
+          "cards_per_node": 8,
+          "cards": 104,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "wlcb-001",
+      "region": "乌兰察布",
+      "alias": "ascend-infra-wlcb-cluster-001",
+      "models": [
+        {
+          "model": "Ascend 910B3",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b3",
+          "nodes": 8,
+          "cards_per_node": 8,
+          "cards": 64,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "wlcb-002",
+      "region": "乌兰察布",
+      "alias": "ascend-infra-wlcb-cluster-002",
+      "models": [
+        {
+          "model": "Ascend 950DT",
+          "architecture": "arm64",
+          "chip_family": "A5",
+          "chip_variant": "a5-950dt",
+          "nodes": 8,
+          "cards_per_node": 8,
+          "cards": 64,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "openmerlin-guiyang-003",
+      "region": "贵阳",
+      "alias": "openmerlin-guiyang-003-cluster",
+      "models": [
+        {
+          "model": "Ascend 310P3",
+          "architecture": "arm64",
+          "chip_family": "310P",
+          "chip_variant": "310p3",
+          "nodes": 9,
+          "cards_per_node": 8,
+          "cards": 72,
+          "karmada_member": false
+        }
+      ]
+    },
+    {
+      "cluster_name": "openmerlin-guiyang-004",
+      "region": "贵阳",
+      "alias": "openmerlin-guiyang-004-cluster",
+      "models": [
+        {
+          "model": "Atlas 800T A3 (910C, 752T)",
+          "architecture": "arm64",
+          "chip_family": "A3",
+          "chip_variant": "a3",
+          "nodes": 14,
+          "cards_per_node": 16,
+          "cards": 224,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "openmerlin-guiyang-005",
+      "region": "贵阳",
+      "alias": "openmerlin-guiyang-005-cluster",
+      "models": [
+        {
+          "model": "Atlas 800T A3 (910C, 752T)",
+          "architecture": "arm64",
+          "chip_family": "A3",
+          "chip_variant": "a3",
+          "nodes": 9,
+          "cards_per_node": 16,
+          "cards": 144,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "openmerlin-guiyang-006",
+      "region": "贵阳",
+      "alias": "openmerlin-guiyang-006-cluster",
+      "models": [
+        {
+          "model": "Ascend 910B4",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b4",
+          "nodes": 1,
+          "cards_per_node": 8,
+          "cards": 8,
+          "karmada_member": false
+        }
+      ]
+    },
+    {
+      "cluster_name": "aiframework",
+      "region": "华北三",
+      "alias": "ascend-aiframework",
+      "models": [
+        {
+          "model": "Atlas 800I A3 (910C, 560T)",
+          "architecture": "arm64",
+          "chip_family": "A3",
+          "chip_variant": "a3",
+          "nodes": 7,
+          "cards_per_node": 16,
+          "cards": 112,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "mind-third-ci",
+      "region": "华北三",
+      "alias": "ascend-mind-third-ci",
+      "models": [
+        {
+          "model": "Atlas 800I A3 (910C, 560T)",
+          "architecture": "arm64",
+          "chip_family": "A3",
+          "chip_variant": "a3",
+          "nodes": 9,
+          "cards_per_node": 16,
+          "cards": 144,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "sh-001",
+      "region": "上海",
+      "alias": "openmerlin-sh-001-cluster",
+      "models": [
+        {
+          "model": "Ascend 950DT",
+          "architecture": "arm64",
+          "chip_family": "A5",
+          "chip_variant": "a5-950dt",
+          "nodes": 2,
+          "cards_per_node": 8,
+          "cards": 16,
+          "karmada_member": true
+        },
+        {
+          "model": "Ascend 950PR",
+          "architecture": "arm64",
+          "chip_family": "A5",
+          "chip_variant": "a5-950pr",
+          "nodes": 1,
+          "cards_per_node": 8,
+          "cards": 8,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "sh-002",
+      "region": "上海",
+      "alias": "openmerlin-sh-002-cluster",
+      "models": [
+        {
+          "model": "Ascend 950PR",
+          "architecture": "amd64",
+          "chip_family": "A5",
+          "chip_variant": "a5-950pr",
+          "nodes": 7,
+          "cards_per_node": 8,
+          "cards": 56,
+          "karmada_member": true
+        }
+      ]
+    },
+    {
+      "cluster_name": "karc",
+      "region": "苏州（线下）",
+      "alias": "suzhou-lab-shanghai1-cluster, in-cluster",
+      "models": [
+        {
+          "model": "Ascend 910B2",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b2",
+          "nodes": 4,
+          "cards_per_node": 8,
+          "cards": 32,
+          "karmada_member": false
+        },
+        {
+          "model": "Ascend 910B3",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b3",
+          "nodes": 4,
+          "cards_per_node": 8,
+          "cards": 32,
+          "karmada_member": true
+        },
+        {
+          "model": "Ascend 910B4",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b4",
+          "nodes": 4,
+          "cards_per_node": 8,
+          "cards": 32,
+          "karmada_member": true
+        },
+        {
+          "model": "Ascend 910B4-1",
+          "architecture": "arm64",
+          "chip_family": "A2",
+          "chip_variant": "a2b4",
+          "nodes": 2,
+          "cards_per_node": 8,
+          "cards": 16,
+          "karmada_member": true
+        },
+        {
+          "model": "Atlas 800T-A3 (910C)",
+          "architecture": "arm64",
+          "chip_family": "A3",
+          "chip_variant": "a3",
+          "nodes": 3,
+          "cards_per_node": 16,
+          "cards": 48,
+          "karmada_member": true
+        },
+        {
+          "model": "Ascend 950DT",
+          "architecture": "arm64",
+          "chip_family": "A5",
+          "chip_variant": "a5-950dt",
+          "nodes": 2,
+          "cards_per_node": 8,
+          "cards": 16,
+          "karmada_member": false
+        },
+        {
+          "model": "Ascend 950PR (amd64)",
+          "architecture": "amd64",
+          "chip_family": "A5",
+          "chip_variant": "a5-950pr",
+          "nodes": 1,
+          "cards_per_node": 8,
+          "cards": 8,
+          "karmada_member": false
+        },
+        {
+          "model": "Ascend 950PR (arm64)",
+          "architecture": "arm64",
+          "chip_family": "A5",
+          "chip_variant": "a5-950pr",
+          "nodes": 1,
+          "cards_per_node": 8,
+          "cards": 8,
+          "karmada_member": false
+        }
+      ]
+    }
+  ],
+  "repositories": [
+    {
+      "repository": "Ascend/pytorch",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-pytorch-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci",
+        "karc"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "Ascend/pytorch",
+      "label": "linux-aarch64-a3-800i-pytorch-test-feds-16",
+      "scale_set_name": "",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "Ascend/pytorch",
+      "label": "linux-aarch64-a3-800i-pytorch-karc-fed-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-pytorch-karc-feds-{2,4,8,16}",
+      "target_clusters": [
+        "karc"
+      ],
+      "chip_types": [
+        "910C 800T-A3"
+      ],
+      "runner_count": 1
+    },
+    {
+      "repository": "Ascend/sglang",
+      "label": "linux-aarch64-a3-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-ascend-sglang-fed-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci",
+        "openmerlin-guiyang-004",
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800I",
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "Ascend/sglang",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-ascend-sglang-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "Ascend/sglang",
+      "label": "linux-aarch64-a3-800t-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800t-ascend-sglang-feds-{2,4,8,16}",
+      "target_clusters": [
+        "openmerlin-guiyang-004",
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "XPU-Forces/mojo_opset",
+      "label": "linux-aarch64-a2b3-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-mojo-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001"
+      ],
+      "chip_types": [
+        "910B3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "XPU-Forces/mojo_opset",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-mojo-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "XPU-Forces/mojo_opset",
+      "label": "linux-aarch64-a3-800i-mojo-test-feds-16",
+      "scale_set_name": "",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 1
+    },
+    {
+      "repository": "alibaba/ROLL",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-roll-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "alibaba/ROLL",
+      "label": "linux-aarch64-a3-800i-roll-test-feds-16",
+      "scale_set_name": "",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 1
+    },
+    {
+      "repository": "areal-project/AReaL",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-areal-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "areal-project/AReaL",
+      "label": "linux-aarch64-a3-800i-areal-test-feds-16",
+      "scale_set_name": "",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 1
+    },
+    {
+      "repository": "fla-org/flash-linear-attention",
+      "label": "linux-amd64-a5-{1,2,4,8}",
+      "scale_set_name": "linux-amd64-a5-fla-fed-{1,2,4,8}",
+      "target_clusters": [
+        "sh-002"
+      ],
+      "chip_types": [
+        "950PR"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "fla-org/flash-linear-attention",
+      "label": "linux-aarch64-a2-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-fla-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1",
+        "910B4"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "fla-org/flash-linear-attention",
+      "label": "linux-aarch64-a5-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a5-fed-{1,2,4,8}",
+      "target_clusters": [
+        "sh-001"
+      ],
+      "chip_types": [
+        "950PR"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "hiyouga/LlamaFactory",
+      "label": "linux-aarch64-a2-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-llamafactory-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1",
+        "910B4"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "modelscope/ms-swift",
+      "label": "linux-aarch64-a2-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-swift-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1",
+        "910B4"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "mooncake-ai-test/mooncake",
+      "label": "linux-amd64-a5-{2,4,8}",
+      "scale_set_name": "linux-amd64-a5-mooncake-fed-{2,4,8}",
+      "target_clusters": [
+        "sh-002"
+      ],
+      "chip_types": [
+        "950PR"
+      ],
+      "runner_count": 3
+    },
+    {
+      "repository": "mooncake-ai-test/mooncake",
+      "label": "linux-aarch64-a2-{2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-mooncake-fed-{2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1",
+        "910B4"
+      ],
+      "runner_count": 3
+    },
+    {
+      "repository": "mooncake-ai-test/mooncake",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-mooncake-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "mooncake-ai-test/mooncake",
+      "label": "linux-aarch64-a3-800i-mooncake-test-feds-16",
+      "scale_set_name": "",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 1
+    },
+    {
+      "repository": "sgl-project/sgl-kernel-npu",
+      "label": "linux-aarch64-a3-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-sgl-kernel-fed-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci",
+        "openmerlin-guiyang-004",
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800I",
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "sgl-project/sgl-kernel-npu",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-sgl-kernel-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "sgl-project/sgl-kernel-npu",
+      "label": "linux-aarch64-a3-800t-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800t-sgl-kernel-feds-{2,4,8,16}",
+      "target_clusters": [
+        "openmerlin-guiyang-004",
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "sgl-project/sgl-kernel-npu",
+      "label": "linux-aarch64-a3-800i-sgl-kernel-test-feds-16",
+      "scale_set_name": "",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 1
+    },
+    {
+      "repository": "sgl-project/sglang",
+      "label": "linux-aarch64-a3-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-sglang-fed-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci",
+        "openmerlin-guiyang-004",
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800I",
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "sgl-project/sglang",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-sglang-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "sgl-project/sglang",
+      "label": "linux-aarch64-a3-800t-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800t-sglang-feds-{2,4,8,16}",
+      "target_clusters": [
+        "openmerlin-guiyang-004",
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "sgl-project/sglang",
+      "label": "linux-aarch64-a3-800i-sglang-karc-fed-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-sglang-karc-feds-{2,4,8,16}",
+      "target_clusters": [
+        "karc"
+      ],
+      "chip_types": [
+        "910C 800T-A3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "sgl-project/sglang-omni",
+      "label": "linux-aarch64-a2-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-sglang-omni-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1",
+        "910B4"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "tile-ai/tilelang-mlir-ascend",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-tilelang-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "tile-ai/tilelang-mlir-ascend",
+      "label": "linux-aarch64-a3-800i-tilelang-test-feds-16",
+      "scale_set_name": "",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 1
+    },
+    {
+      "repository": "triton-lang/triton-ascend",
+      "label": "linux-aarch64-a2b1-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-triton-fed-{1,2,4,8}",
+      "target_clusters": [
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B1"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "triton-lang/triton-ascend",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-triton-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "triton-lang/triton-ascend",
+      "label": "linux-aarch64-a3-800i-triton-test-feds-16",
+      "scale_set_name": "",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 1
+    },
+    {
+      "repository": "triton-lang/triton-ascend",
+      "label": "linux-aarch64-a3-800i-triton-karc-fed-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-triton-karc-feds-{2,4,8,16}",
+      "target_clusters": [
+        "karc"
+      ],
+      "chip_types": [
+        "910C 800T-A3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl-ascend-recipe",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-verl-recipe-fed-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-ascend/vllm-ascend-recipes",
+      "label": "linux-aarch64-a2b4-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2b4-recipes-fed-{1,2,4,8}",
+      "target_clusters": [
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B4"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-ascend/vllm-ascend-recipes",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-recipes-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a3-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-vllm-ascend-fed-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci",
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800I",
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a2b3-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2b3-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "karc"
+      ],
+      "chip_types": [
+        "910B3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a2-fed-{1,2,4,8}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001",
+        "karc"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1",
+        "910B4",
+        "910B4-1"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a5-fed-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a5-vllm-ascend-950dt-fed-{1,2,4,8}",
+      "target_clusters": [
+        "wlcb-002"
+      ],
+      "chip_types": [
+        "950DT"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a5-fed-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a5-vllm-ascend-950pr-fed-{1,2,4,8}",
+      "target_clusters": [
+        "sh-001"
+      ],
+      "chip_types": [
+        "950PR"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a2b1-fed-{1,2,4,8}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B1"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a2b4-fed-{1,2,4,8}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "gy-001",
+        "karc"
+      ],
+      "chip_types": [
+        "910B4",
+        "910B4-1"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a2b1b3-fed-{1,2,4,8}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a2b3-karc-fed-{1,2,4,8}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "karc"
+      ],
+      "chip_types": [
+        "910B3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a3-800i-high-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-feds-high-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a2b3-nightly-fed-{1,2,4,8}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001"
+      ],
+      "chip_types": [
+        "910B3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a3-800i-nightly-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-feds-nightly-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a3-800t-nightly-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800t-feds-nightly-{2,4,8,16}",
+      "target_clusters": [
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a3-800i-karc-fed-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-karc-feds-{2,4,8,16}",
+      "target_clusters": [
+        "karc"
+      ],
+      "chip_types": [
+        "910C 800T-A3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "vllm-project/vllm-ascend",
+      "label": "linux-aarch64-a3-800t-vllm-ascend-fed-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800t-vllm-ascend-feds-{2,4,8,16}",
+      "target_clusters": [
+        "openmerlin-guiyang-005"
+      ],
+      "chip_types": [
+        "910C 800T"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/uni-agent",
+      "label": "linux-aarch64-a2-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-uni-agent-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1",
+        "910B4"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl",
+      "label": "linux-aarch64-a3-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-verl-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci",
+        "openmerlin-guiyang-004",
+        "openmerlin-guiyang-005",
+        "karc"
+      ],
+      "chip_types": [
+        "910C 800I",
+        "910C 800T",
+        "910C 800T-A3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl",
+      "label": "linux-aarch64-a3-800i-{2,4,8,16}",
+      "scale_set_name": "linux-aarch64-a3-800i-verl-feds-{2,4,8,16}",
+      "target_clusters": [
+        "aiframework",
+        "cn12-001",
+        "mind-third-ci"
+      ],
+      "chip_types": [
+        "910C 800I"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl",
+      "label": "linux-aarch64-a2-verl-fed-{1,2,4,8}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001",
+        "gy-001"
+      ],
+      "chip_types": [
+        "910B3",
+        "910B1",
+        "910B4"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl",
+      "label": "linux-aarch64-a3-800i-verl-karc-feds-{2,4,8,16}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "karc"
+      ],
+      "chip_types": [
+        "910C 800T-A3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl-SpeCo",
+      "label": "linux-aarch64-a2-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2-verl-speco-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001"
+      ],
+      "chip_types": [
+        "910B3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl-SpeCo",
+      "label": "linux-aarch64-a2b3-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2b3-verl-speco-fed-{1,2,4,8}",
+      "target_clusters": [
+        "ascend-hk-001",
+        "wlcb-001"
+      ],
+      "chip_types": [
+        "910B3"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl-omni",
+      "label": "linux-aarch64-a2b4-{1,2,4,8}",
+      "scale_set_name": "linux-aarch64-a2b4-omni-fed-{1,2,4,8}",
+      "target_clusters": [
+        "gy-001",
+        "karc"
+      ],
+      "chip_types": [
+        "910B4",
+        "910B4-1"
+      ],
+      "runner_count": 4
+    },
+    {
+      "repository": "verl-project/verl-omni",
+      "label": "linux-aarch64-a2b4-omni-karc-fed-{1,2,4,8}",
+      "scale_set_name": "",
+      "target_clusters": [
+        "karc"
+      ],
+      "chip_types": [
+        "910B4",
+        "910B4-1"
+      ],
+      "runner_count": 4
+    }
+  ]
+}

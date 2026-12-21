@@ -7,6 +7,8 @@ from sqlalchemy import select
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
+    ClusterInventoryResponse,
+    ClusterInventoryRouteResponse,
     ClusterResourceSummary,
     KubernetesClusterCreate,
     KubernetesClusterResponse,
@@ -21,6 +23,7 @@ from infrastructure.clients.kubernetes_client import encrypt_kubeconfig
 from infrastructure.core.config import settings
 from infrastructure.persistence.models import KubernetesClusterConfig
 from npu_queue.replay import load_dashboard_replay
+from resource_dashboard.cluster_inventory import build_inventory, query_routes
 from resource_dashboard.metrics_query import PersistedResourceMetricsService
 from resource_dashboard.node_utilization import query_node_utilization_heatmap
 from resource_dashboard.service import ResourceDashboardService
@@ -323,3 +326,20 @@ async def test_cluster(db: DbSession, cluster_id: int, current_user: CurrentAdmi
         node_count=node_count,
         pod_count=pod_count,
     )
+
+
+@router.get("/inventory", response_model=ClusterInventoryResponse)
+async def get_cluster_inventory(current_user: CurrentUser):
+    """Return the static hardware ledger and federated runner topology."""
+
+    return build_inventory()
+
+
+@router.get("/inventory/routes", response_model=ClusterInventoryRouteResponse)
+async def get_cluster_inventory_routes(
+    current_user: CurrentUser,
+    repository: str | None = Query(None, max_length=200),
+):
+    """Return Karmada routes matching a repository substring."""
+
+    return query_routes(repository)

@@ -226,3 +226,108 @@ export const testResourceCluster = async (id: number) => {
   const response = await api.post<KubernetesClusterTestResponse>(`/resource-dashboard/clusters/${id}/test`)
   return response.data
 }
+
+export interface ClusterInventoryModel {
+  model: string
+  architecture: string
+  chip_family: string
+  chip_variant: string
+  nodes: number
+  cards_per_node: number
+  cards: number
+  karmada_member: boolean
+}
+
+export interface ClusterInventoryCluster {
+  cluster_name: string
+  region?: string | null
+  alias?: string | null
+  models: ClusterInventoryModel[]
+}
+
+export interface ClusterInventoryStats {
+  clusters: number
+  nodes: number
+  cards: number
+  models: number
+  projects: number
+  runners: number
+}
+
+export interface ClusterInventoryMatrixColumn {
+  key: string
+  family: string
+  label: string
+}
+
+export interface ClusterInventoryMatrixCell {
+  nodes: number
+  cards: number
+  karmada_member: boolean
+}
+
+export interface ClusterInventoryMatrixRow {
+  cluster_name: string
+  region?: string | null
+  alias?: string | null
+  cells: Record<string, ClusterInventoryMatrixCell>
+  total_nodes: number
+  total_cards: number
+}
+
+export interface ClusterInventoryMatrixTotals {
+  cells: Record<string, ClusterInventoryMatrixCell>
+  total_nodes: number
+  total_cards: number
+}
+
+export interface ClusterInventoryMatrix {
+  columns: ClusterInventoryMatrixColumn[]
+  rows: ClusterInventoryMatrixRow[]
+  totals: ClusterInventoryMatrixTotals
+}
+
+export interface ClusterInventoryResponse {
+  generated_at?: string | null
+  physical_inventory_at?: string | null
+  stats: ClusterInventoryStats
+  clusters: ClusterInventoryCluster[]
+  matrix: ClusterInventoryMatrix
+  repositories: string[]
+}
+
+export interface ClusterInventoryRouteAvailable {
+  cluster_name: string
+  nodes: number
+  cards: number
+}
+
+export interface ClusterInventoryRoute {
+  repository: string
+  label: string
+  scale_set_name?: string | null
+  target_clusters: string[]
+  chip_types: string[]
+  runner_count: number
+  available_clusters: ClusterInventoryRouteAvailable[]
+  available_nodes: number
+  available_cards: number
+}
+
+export interface ClusterInventoryRouteResponse {
+  repository?: string | null
+  total: number
+  routes: ClusterInventoryRoute[]
+}
+
+export const getClusterInventory = async () => {
+  const response = await api.get<ClusterInventoryResponse>('/resource-dashboard/inventory')
+  return response.data
+}
+
+export const getClusterInventoryRoutes = async (repository?: string) => {
+  const response = await api.get<ClusterInventoryRouteResponse>('/resource-dashboard/inventory/routes', {
+    params: repository ? { repository } : {},
+  })
+  return response.data
+}
