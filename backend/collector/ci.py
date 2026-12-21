@@ -47,6 +47,7 @@ from services.ci_workflow_watch import (
     WorkflowWatchConfigSchema,
     get_watch_config,
     load_or_fetch_run_inputs,
+    pick_sample_job_id,
     rules_need_inputs,
 )
 from tooling.ci_version_snapshot import (
@@ -701,7 +702,7 @@ class CICollector:
                             except Exception as exc:
                                 logger.warning("Unable to fetch jobs for inputs check run %s: %s", run_id, exc)
                                 prefetched_jobs = []
-                        sample_job_id = prefetched_jobs[0].get("id") if prefetched_jobs else None
+                        sample_job_id = pick_sample_job_id(prefetched_jobs)
                         if sample_job_id:
                             cache_map = await load_or_fetch_run_inputs(
                                 self.db,

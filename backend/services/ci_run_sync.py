@@ -34,8 +34,10 @@ from services.ci_workflow_watch import (
     effective_rule_groups,
     get_watch_config,
     load_or_fetch_run_inputs,
+    pick_sample_job_id,
     rule_matches_branch,
     rule_matches_workflow,
+    rules_need_inputs,
 )
 from tooling.model_fo_mapping import load_model_fo_mappings, lookup_case_model_fo
 
@@ -639,8 +641,13 @@ async def upsert_run_and_jobs_from_github(
 def _resolve_track_failures_for_run(
     watch_config: WorkflowWatchConfigSchema,
     run: CIResult,
+    *,
+    live_run: dict[str, Any] | None = None,
+    inputs: dict[str, str] | None = None,
 ) -> bool:
-    raw_data = {}
+    if not watch_config.rules:
+        return True
+    raw_data: dict[str, Any] = {}
     if run.data:
         try:
             parsed = json.loads(run.data) if isinstance(run.data, str) else run.data
@@ -648,20 +655,69 @@ def _resolve_track_failures_for_run(
                 raw_data = parsed
         except Exception:  # noqa: BLE001
             raw_data = {}
-    matching = [
-        rule
-        for rule in watch_config.rules
-        if rule.enabled
-        and rule_matches_workflow(
-            rule,
-            workflow_name=run.workflow_name,
-            display_name=str(raw_data.get("name") or run.workflow_name),
-            workflow_path=raw_data.get("path"),
+    live_payload = live_run if isinstance(live_run, dict) else {}
+    workflow_path = live_payload.get("path") or raw_data.get("path")
+    display_name = str(live_payload.get("name") or raw_data.get("name") or run.workflow_name)
+    head_branch = live_payload.get("head_branch") or run.branch
+    event = live_payload.get("event") or run.event
+    matched = match_watch_rules_for_run(
+        watch_config,
+        workflow_name=run.workflow_name,
+        display_name=display_name,
+        workflow_path=workflow_path,
+        head_branch=head_branch,
+        event=event,
+        inputs=inputs,
+    )
+    if not matched:
+        return False
+    return any(rule.trackFailures for rule in matched)
+
+
+async def resolve_tracked_run_ids_for_watch_config(
+    db: AsyncSession,
+    watch_config: WorkflowWatchConfigSchema,
+    run_entries: list[dict[str, Any]],
+) -> set[int]:
+    """Return run_ids matching at least one enabled watch rule with `trackFailures=True`.
+
+    Single source of truth shared by NightlyDataCollector failure materialization
+    and CIDailyReportBuilder tracked case pass-rate statistics.
+    """
+    active_rules = [rule for rule in watch_config.rules if rule.enabled]
+    if not active_rules or not run_entries:
+        return set()
+
+    run_ids = [int(entry["run_id"]) for entry in run_entries if entry.get("run_id") is not None]
+    inputs_cache: dict[int, Any] = {}
+    if run_ids and rules_need_inputs(active_rules):
+        inputs_cache = await load_or_fetch_run_inputs(
+            db,
+            watch_config.defaultRepository or "",
+            {rid: {} for rid in run_ids},
+            fetch_missing=False,
         )
-    ]
-    if not matching:
-        return True
-    return any(rule.trackFailures for rule in matching)
+
+    tracked: set[int] = set()
+    for entry in run_entries:
+        raw_rid = entry.get("run_id")
+        if raw_rid is None:
+            continue
+        rid = int(raw_rid)
+        cached = inputs_cache.get(rid)
+        run_inputs = cached.inputs_json if cached and isinstance(cached.inputs_json, dict) else {}
+        matched = match_watch_rules_for_run(
+            watch_config,
+            workflow_name=str(entry.get("workflow_name") or ""),
+            display_name=str(entry.get("display_name") or entry.get("workflow_name") or ""),
+            workflow_path=entry.get("workflow_path") or (cached.workflow_path if cached else None),
+            head_branch=entry.get("branch") or (cached.head_branch if cached else None),
+            event=entry.get("event") or (cached.event if cached else None),
+            inputs=run_inputs,
+        )
+        if matched and any(rule.trackFailures for rule in matched):
+            tracked.add(rid)
+    return tracked
 
 
 def _create_interactive_github_client(owner: str, repo: str) -> GitHubClient:
@@ -701,7 +757,62 @@ async def refresh_single_run_from_github(
         if owns_client:
             await client.close()
 
-    track_failures = _resolve_track_failures_for_run(watch_config, run)
+    raw_data: dict[str, Any] = {}
+    if run.data:
+        try:
+            parsed = json.loads(run.data) if isinstance(run.data, str) else run.data
+            if isinstance(parsed, dict):
+                raw_data = parsed
+        except Exception:  # noqa: BLE001
+            raw_data = {}
+    workflow_path = live_run.get("path") or raw_data.get("path")
+    display_name = str(live_run.get("name") or raw_data.get("name") or run.workflow_name)
+    head_branch = live_run.get("head_branch") or run.branch
+    event = live_run.get("event") or run.event
+
+    candidate_rules = [
+        rule
+        for rule in watch_config.rules
+        if rule_could_match_without_inputs(
+            rule,
+            workflow_name=run.workflow_name,
+            display_name=display_name,
+            workflow_path=workflow_path,
+            head_branch=head_branch,
+            event=event,
+        )
+    ]
+    need_inputs = rules_need_inputs(candidate_rules)
+    sample_job_id = pick_sample_job_id(live_jobs)
+    run_inputs: dict[str, str] = {}
+    if need_inputs or (fetch_inputs and sample_job_id is not None):
+        try:
+            cache_map = await load_or_fetch_run_inputs(
+                db,
+                f"{owner}/{repo}",
+                {
+                    run.run_id: {
+                        "workflow_path": workflow_path,
+                        "head_branch": head_branch,
+                        "event": event,
+                        "sample_job_id": sample_job_id,
+                    }
+                },
+                fetch_missing=bool(sample_job_id is not None and (fetch_inputs or need_inputs)),
+                max_fetch=1,
+            )
+            cached = cache_map.get(run.run_id)
+            if cached and isinstance(cached.inputs_json, dict):
+                run_inputs = cached.inputs_json
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Skipped inputs cache refresh for run %s: %s", run.run_id, exc)
+
+    track_failures = _resolve_track_failures_for_run(
+        watch_config,
+        run,
+        live_run=live_run,
+        inputs=run_inputs,
+    )
     run, all_jobs, failure_sync = await upsert_run_and_jobs_from_github(
         db,
         run,
@@ -710,25 +821,6 @@ async def refresh_single_run_from_github(
         repository=f"{owner}/{repo}",
         track_failures=track_failures,
     )
-
-    if fetch_inputs and all_jobs:
-        try:
-            await load_or_fetch_run_inputs(
-                db,
-                f"{owner}/{repo}",
-                {
-                    run.run_id: {
-                        "workflow_path": live_run.get("path"),
-                        "head_branch": live_run.get("head_branch") or run.branch,
-                        "event": live_run.get("event") or run.event,
-                        "sample_job_id": all_jobs[0].job_id,
-                    }
-                },
-                fetch_missing=True,
-                max_fetch=1,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Skipped inputs cache refresh for run %s: %s", run.run_id, exc)
 
     await db.commit()
     return run, all_jobs, False, failure_sync

@@ -1892,65 +1892,33 @@ class CIDailyReportBuilder:
         """
         if not runs:
             return set()
-        from services.ci_workflow_watch import (
-            _eval_rule_group,
-            effective_rule_groups,
-            get_watch_config,
-            rule_matches_branch,
-            rule_matches_workflow,
-        )
+        from services.ci_run_sync import resolve_tracked_run_ids_for_watch_config
+        from services.ci_workflow_watch import get_watch_config
 
         watch_config = await get_watch_config(self.db)
-        active_rules = [rule for rule in watch_config.rules if rule.enabled]
+        if not watch_config.rules:
+            return {
+                run.run_id
+                for run in runs
+                if run.run_id and _classify_run_category(run) != "Image"
+            }
 
-        tracked: set[int] = set()
+        run_entries: list[dict[str, Any]] = []
         for run in runs:
             if not run.run_id:
                 continue
             payload = _parse_json_obj(run.data)
-            display_name = str(payload.get("name") or payload.get("display_title") or run.workflow_name or "")
-            workflow_path = payload.get("path")
-            if not active_rules:
-                if _classify_run_category(run) != "Image":
-                    tracked.add(run.run_id)
-                continue
-
-            matched_rules = []
-            for rule in active_rules:
-                if not rule_matches_workflow(
-                    rule,
-                    workflow_name=run.workflow_name,
-                    display_name=display_name,
-                    workflow_path=workflow_path,
-                ):
-                    continue
-                if not rule_matches_branch(rule.workflowBranch, run.branch):
-                    continue
-                groups = effective_rule_groups(rule)
-                if groups:
-                    # 仅对无需外部 inputs 的条件做本地校验；涉及 input.* 时放行交给 workflow 维度判定
-                    non_input_groups = [
-                        g for g in groups
-                        if not any(c.field == "input" for c in g.conditions)
-                    ]
-                    if non_input_groups:
-                        results = [
-                            _eval_rule_group(
-                                g,
-                                head_branch=run.branch,
-                                event=run.event,
-                                inputs_map={},
-                            )
-                            for g in non_input_groups
-                        ]
-                        matched = all(results) if rule.groupLogic == "AND" else any(results)
-                        if not matched:
-                            continue
-                matched_rules.append(rule)
-
-            if matched_rules and any(rule.trackFailures for rule in matched_rules):
-                tracked.add(run.run_id)
-        return tracked
+            run_entries.append(
+                {
+                    "run_id": run.run_id,
+                    "workflow_name": run.workflow_name,
+                    "display_name": str(payload.get("name") or payload.get("display_title") or run.workflow_name or ""),
+                    "workflow_path": payload.get("path"),
+                    "branch": run.branch,
+                    "event": run.event,
+                }
+            )
+        return await resolve_tracked_run_ids_for_watch_config(self.db, watch_config, run_entries)
 
     def _compute_case_stats(
         self,

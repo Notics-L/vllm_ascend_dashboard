@@ -41,6 +41,7 @@ from services.ci_nightly_config import (
 from services.ci_run_sync import (
     parse_repo_owner_name,
     resolve_run_archive_timestamp,
+    resolve_tracked_run_ids_for_watch_config,
 )
 from services.ci_workflow_watch import get_watch_config
 from tooling.model_fo_mapping import (
@@ -254,6 +255,7 @@ class NightlyDataCollector:
         workflow_attempt: dict[int, int | None] = {}
         workflow_branch: dict[int, str | None] = {}
         workflow_event: dict[int, str | None] = {}
+        workflow_run_entries: dict[int, dict[str, object]] = {}
         run_ids = {job.run_id for job in tracked_jobs if job.run_id is not None}
         if run_ids:
             workflow_result = await self.db.execute(
@@ -275,6 +277,24 @@ class NightlyDataCollector:
                 workflow_branch[run_id] = branch
                 workflow_attempt[run_id] = extract_run_attempt(run_data)
                 workflow_event[run_id] = event
+                payload: dict[str, object] = {}
+                if isinstance(run_data, dict):
+                    payload = run_data
+                elif isinstance(run_data, str) and run_data.strip():
+                    try:
+                        parsed = json.loads(run_data)
+                        if isinstance(parsed, dict):
+                            payload = parsed
+                    except Exception:  # noqa: BLE001
+                        payload = {}
+                workflow_run_entries[run_id] = {
+                    "run_id": run_id,
+                    "workflow_name": workflow_name,
+                    "display_name": str(payload.get("name") or payload.get("display_title") or workflow_name or ""),
+                    "workflow_path": payload.get("path"),
+                    "branch": branch,
+                    "event": event,
+                }
 
         tracked_jobs = [
             job for job in tracked_jobs
@@ -291,14 +311,30 @@ class NightlyDataCollector:
             if is_current_run_attempt(job.data, workflow_attempt.get(job.run_id))
         ]
 
-        # Older collector versions persisted ``/nightly pr`` dispatches before
-        # configurable Workflow Watch Rules existed.  When watch rules are
-        # configured, rule matching controls which runs are tracked; only apply
-        # the legacy heuristic purge when no watch rules are enabled.
+        # Enforce Workflow Watch Rules as the single source of truth:
+        # when watch rules are configured, ONLY runs matching at least one
+        # enabled rule with `trackFailures=True` may enter DailyFailureRecord.
+        # Only fall back to the legacy `/nightly pr` heuristic when no watch
+        # rules exist at all.
         watch_cfg = await get_watch_config(self.db)
-        has_watch_rules = any(r.enabled for r in watch_cfg.rules)
+        has_watch_rules_config = bool(watch_cfg.rules)
         purged_count = 0
-        if not has_watch_rules:
+        if has_watch_rules_config:
+            candidate_run_ids = {job.run_id for job in tracked_jobs if job.run_id is not None}
+            candidate_entries = [
+                workflow_run_entries[rid]
+                for rid in candidate_run_ids
+                if rid in workflow_run_entries
+            ]
+            tracked_run_ids = await resolve_tracked_run_ids_for_watch_config(
+                self.db,
+                watch_cfg,
+                candidate_entries,
+            )
+            tracked_jobs = [
+                job for job in tracked_jobs if job.run_id in tracked_run_ids
+            ]
+        else:
             excluded_run_ids = {
                 job.run_id
                 for job in tracked_jobs

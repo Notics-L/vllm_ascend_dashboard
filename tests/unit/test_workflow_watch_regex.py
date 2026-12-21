@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,7 +10,15 @@ import pytest
 from pydantic import ValidationError
 
 from collector.ci import CICollector
-from services.ci_run_sync import match_watch_rules_for_run, rule_could_match_without_inputs
+from collector.nightly_data import NightlyDataCollector
+from infrastructure.persistence.models import DailyFailureRecord
+from reporting.ci_daily_report_builder import CIDailyReportBuilder
+from services.ci_run_sync import (
+    _resolve_track_failures_for_run,
+    match_watch_rules_for_run,
+    refresh_single_run_from_github,
+    rule_could_match_without_inputs,
+)
 from services.ci_workflow_watch import (
     WorkflowRuleGroupSchema,
     WorkflowRuleItemSchema,
@@ -17,6 +26,7 @@ from services.ci_workflow_watch import (
     WorkflowWatchRuleSchema,
     evaluate_watch_rules,
     is_workflow_file_pattern,
+    pick_sample_job_id,
     rule_matches_branch,
     rule_matches_workflow,
 )
@@ -201,3 +211,363 @@ async def test_collector_expands_regex_workflow_file_via_github_list(monkeypatch
 
     github.list_workflows.assert_awaited_once()
     assert collected == ["schedule_nightly_test_a2.yaml", "schedule_nightly_test_a3.yaml"]
+
+
+def _build_dual_a2_watch_config() -> WorkflowWatchConfigSchema:
+    return WorkflowWatchConfigSchema(
+        defaultRepository="vllm-project/vllm-ascend",
+        filterEnabled=True,
+        rules=[
+            WorkflowWatchRuleSchema(
+                id="r-a2-collect",
+                displayName="a2",
+                workflowFile="schedule_nightly_test_a2.yaml",
+                workflowBranch=r"^(main|releases/v0\.3.*)$",
+                ruleGroups=[
+                    WorkflowRuleGroupSchema(
+                        id="g1",
+                        logic="AND",
+                        conditions=[WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch")],
+                    )
+                ],
+                trackFailures=False,
+                enabled=True,
+            ),
+            WorkflowWatchRuleSchema(
+                id="r-a2-track",
+                displayName="a2跟踪",
+                workflowFile="schedule_nightly_test_a2.yaml",
+                workflowBranch=r"^(main|releases/v0\.3.*)$",
+                ruleGroups=[
+                    WorkflowRuleGroupSchema(
+                        id="g1",
+                        logic="AND",
+                        conditions=[
+                            WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                            WorkflowRuleItemSchema(
+                                field="input",
+                                inputKey="request_id",
+                                operator="regex",
+                                value=r"^$|^presmoke$",
+                            ),
+                        ],
+                    )
+                ],
+                trackFailures=True,
+                enabled=True,
+            ),
+        ],
+    )
+
+
+def test_dual_rule_collect_all_track_specific_input_in_run_sync() -> None:
+    cfg = _build_dual_a2_watch_config()
+    run = SimpleNamespace(
+        run_id=1001,
+        workflow_name="Nightly-A2",
+        branch="main",
+        event="workflow_dispatch",
+        data='{"name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}',
+    )
+    assert _resolve_track_failures_for_run(cfg, run, inputs={"request_id": ""}) is True  # type: ignore[arg-type]
+    assert _resolve_track_failures_for_run(cfg, run, inputs={"request_id": "presmoke"}) is True  # type: ignore[arg-type]
+    assert _resolve_track_failures_for_run(cfg, run, inputs={"request_id": "manual-debug"}) is False  # type: ignore[arg-type]
+
+    wrong_branch_run = SimpleNamespace(
+        run_id=1002,
+        workflow_name="Nightly-A2",
+        branch="feature/dev",
+        event="workflow_dispatch",
+        data='{"name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}',
+    )
+    assert _resolve_track_failures_for_run(cfg, wrong_branch_run, inputs={"request_id": "presmoke"}) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("request_id", "expected_track"),
+    [("manual-debug", False), ("presmoke", True), ("", True)],
+)
+async def test_refresh_single_run_resolves_inputs_before_track_failures(
+    monkeypatch,
+    request_id: str,
+    expected_track: bool,
+) -> None:
+    cfg = _build_dual_a2_watch_config()
+    monkeypatch.setattr("services.ci_run_sync.get_watch_config", AsyncMock(return_value=cfg))
+
+    call_order: list[str] = []
+    captured_track: list[bool] = []
+
+    run = SimpleNamespace(
+        run_id=2001,
+        workflow_name="Nightly-A2",
+        branch="main",
+        event="workflow_dispatch",
+        status="completed",
+        conclusion="failure",
+        data='{"name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}',
+    )
+    db = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: run)),
+        commit=AsyncMock(),
+    )
+    github_client = SimpleNamespace(
+        get_workflow_run=AsyncMock(
+            return_value={
+                "id": 2001,
+                "name": "Nightly-A2",
+                "path": ".github/workflows/schedule_nightly_test_a2.yaml",
+                "head_branch": "main",
+                "event": "workflow_dispatch",
+                "status": "completed",
+                "conclusion": "failure",
+            }
+        ),
+        get_job_list=AsyncMock(
+            return_value=[
+                {"id": 9001, "status": "completed", "conclusion": "skipped"},
+                {"id": 9002, "status": "completed", "conclusion": "failure"},
+            ]
+        ),
+    )
+
+    async def _fake_load_inputs(_db, _repo, run_meta, **_kwargs):
+        call_order.append("load_inputs")
+        assert run_meta[2001]["sample_job_id"] == 9002
+        return {2001: SimpleNamespace(inputs_json={"request_id": request_id})}
+
+    async def _fake_upsert(_db, run_obj, _live_run, _live_jobs, *, repository, track_failures):
+        del repository
+        call_order.append("upsert")
+        captured_track.append(track_failures)
+        return run_obj, [], {"inserted": 0, "updated": 0, "deleted": 0}
+
+    monkeypatch.setattr("services.ci_run_sync.load_or_fetch_run_inputs", _fake_load_inputs)
+    monkeypatch.setattr("services.ci_run_sync.upsert_run_and_jobs_from_github", _fake_upsert)
+
+    await refresh_single_run_from_github(
+        db,  # type: ignore[arg-type]
+        2001,
+        github_client=github_client,  # type: ignore[arg-type]
+        fetch_inputs=False,
+    )
+    assert call_order == ["load_inputs", "upsert"]
+    assert captured_track == [expected_track]
+
+
+@pytest.mark.asyncio
+async def test_daily_report_resolve_tracked_run_ids_respects_cached_inputs(monkeypatch) -> None:
+    cfg = _build_dual_a2_watch_config()
+    monkeypatch.setattr("services.ci_workflow_watch.get_watch_config", AsyncMock(return_value=cfg))
+    monkeypatch.setattr(
+        "services.ci_run_sync.load_or_fetch_run_inputs",
+        AsyncMock(
+            return_value={
+                101: SimpleNamespace(inputs_json={"request_id": ""}, workflow_path=None, head_branch=None, event=None),
+                102: SimpleNamespace(
+                    inputs_json={"request_id": "presmoke"},
+                    workflow_path=None,
+                    head_branch=None,
+                    event=None,
+                ),
+                103: SimpleNamespace(
+                    inputs_json={"request_id": "manual-debug"},
+                    workflow_path=None,
+                    head_branch=None,
+                    event=None,
+                ),
+            }
+        ),
+    )
+
+    runs = [
+        SimpleNamespace(
+            run_id=rid,
+            workflow_name="Nightly-A2",
+            branch="main",
+            event="workflow_dispatch",
+            data='{"name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}',
+        )
+        for rid in (101, 102, 103)
+    ]
+    builder = CIDailyReportBuilder(SimpleNamespace())  # type: ignore[arg-type]
+    tracked = await builder._resolve_tracked_run_ids(runs)  # type: ignore[arg-type]
+    assert tracked == {101, 102}
+
+
+@pytest.mark.asyncio
+async def test_nightly_data_collector_enforces_watch_rules_and_track_failures(monkeypatch) -> None:
+    now = datetime.now(UTC).replace(microsecond=0)
+    report_date = now.astimezone(timezone(timedelta(hours=8))).date().isoformat()
+
+    cfg = _build_dual_a2_watch_config()
+    cfg.rules.append(
+        WorkflowWatchRuleSchema(
+            id="r-a3-collect-only",
+            displayName="a3-collect-only",
+            workflowFile="schedule_nightly_test_a3.yaml",
+            workflowBranch="main",
+            ruleGroups=[
+                WorkflowRuleGroupSchema(
+                    id="g1",
+                    logic="AND",
+                    conditions=[WorkflowRuleItemSchema(field="event", operator="equals", value="schedule")],
+                )
+            ],
+            trackFailures=False,
+            enabled=True,
+        )
+    )
+    monkeypatch.setattr("collector.nightly_data.get_watch_config", AsyncMock(return_value=cfg))
+    monkeypatch.setattr(
+        "services.ci_run_sync.load_or_fetch_run_inputs",
+        AsyncMock(
+            return_value={
+                501: SimpleNamespace(inputs_json={"request_id": "presmoke"}, workflow_path=None, head_branch=None, event=None),
+                502: SimpleNamespace(inputs_json={"request_id": "manual-debug"}, workflow_path=None, head_branch=None, event=None),
+                503: SimpleNamespace(inputs_json={"request_id": "presmoke"}, workflow_path=None, head_branch=None, event=None),
+                504: SimpleNamespace(inputs_json={"request_id": "presmoke"}, workflow_path=None, head_branch=None, event=None),
+                505: SimpleNamespace(inputs_json={}, workflow_path=None, head_branch=None, event=None),
+            }
+        ),
+    )
+
+    def _make_job(job_id: int, run_id: int, wf_name: str, hw: str, branch: str):
+        return SimpleNamespace(
+            job_id=job_id,
+            run_id=run_id,
+            workflow_name=wf_name,
+            job_name=f"single-node ({branch}, MiniMax-M3-{hw}.yaml) / MiniMax-M3-{hw}",
+            conclusion="failure",
+            started_at=now,
+            completed_at=now,
+            duration_seconds=60,
+            hardware=hw,
+            data={"run_attempt": 1, "head_branch": branch},
+        )
+
+    jobs = [
+        _make_job(1, 501, "Nightly-A2", "A2", "main"),          # matches a2跟踪 (trackFailures=True) -> KEEP
+        _make_job(2, 502, "Nightly-A2", "A2", "main"),          # matches only a2 (trackFailures=False) -> SKIP
+        _make_job(3, 503, "Nightly-A2", "A2", "feature/dev"),   # wrong branch -> SKIP
+        _make_job(4, 504, "Nightly-A2", "A2", "main"),          # wrong event (schedule) -> SKIP
+        _make_job(5, 505, "Nightly-A3", "A3", "main"),          # matches a3-collect-only (trackFailures=False) -> SKIP
+    ]
+    workflow_rows = [
+        (501, "Nightly-A2", now, now, "main", {"run_attempt": 1, "name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}, "workflow_dispatch"),
+        (502, "Nightly-A2", now, now, "main", {"run_attempt": 1, "name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}, "workflow_dispatch"),
+        (503, "Nightly-A2", now, now, "feature/dev", {"run_attempt": 1, "name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}, "workflow_dispatch"),
+        (504, "Nightly-A2", now, now, "main", {"run_attempt": 1, "name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}, "schedule"),
+        (505, "Nightly-A3", now, now, "main", {"run_attempt": 1, "name": "Nightly-A3", "path": ".github/workflows/schedule_nightly_test_a3.yaml"}, "schedule"),
+    ]
+    snapshots = [
+        SimpleNamespace(
+            report_date=report_date,
+            source_branch="main",
+            hardware="A2",
+            section="single_node",
+            workflow_name="Nightly-A2",
+            job_name="MiniMax-M3-A2",
+            test_model="MiniMax-M3-A2.yaml",
+            display_name="MiniMax-M3-A2",
+            model_fo="MiniMax-M3",
+            owner=None,
+            deployment_type="single-node",
+        ),
+        SimpleNamespace(
+            report_date=report_date,
+            source_branch="main",
+            hardware="A3",
+            section="single_node",
+            workflow_name="Nightly-A3",
+            job_name="MiniMax-M3-A3",
+            test_model="MiniMax-M3-A3.yaml",
+            display_name="MiniMax-M3-A3",
+            model_fo="MiniMax-M3",
+            owner=None,
+            deployment_type="single-node",
+        ),
+    ]
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalars(self):
+            return SimpleNamespace(all=lambda: self._rows)
+
+        def all(self):
+            return self._rows
+
+    class _FakeDB:
+        def __init__(self, results):
+            self._results = list(results)
+            self.added = []
+            self.commits = 0
+
+        async def execute(self, _stmt):
+            return _FakeResult(self._results.pop(0))
+
+        def add(self, obj):
+            self.added.append(obj)
+
+        async def commit(self):
+            self.commits += 1
+
+    db = _FakeDB([jobs, workflow_rows, snapshots, [], []])
+    collector = NightlyDataCollector(db)  # type: ignore[arg-type]
+    count = await collector.populate_daily_failure_records()
+
+    assert count == 1
+    assert len(db.added) == 1
+    assert isinstance(db.added[0], DailyFailureRecord)
+    assert db.added[0].run_id == 501
+    assert db.added[0].job_id == 1
+    assert collector.last_materialized_job_ids == {1}
+
+
+@pytest.mark.asyncio
+async def test_all_rules_disabled_tracks_nothing(monkeypatch) -> None:
+    cfg = _build_dual_a2_watch_config()
+    for rule in cfg.rules:
+        rule.enabled = False
+    monkeypatch.setattr("services.ci_workflow_watch.get_watch_config", AsyncMock(return_value=cfg))
+
+    run = SimpleNamespace(
+        run_id=601,
+        workflow_name="Nightly-A2",
+        branch="main",
+        event="workflow_dispatch",
+        data='{"name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}',
+    )
+    assert _resolve_track_failures_for_run(cfg, run, inputs={"request_id": "presmoke"}) is False  # type: ignore[arg-type]
+
+    builder = CIDailyReportBuilder(SimpleNamespace())  # type: ignore[arg-type]
+    assert await builder._resolve_tracked_run_ids([run]) == set()  # type: ignore[arg-type]
+
+
+def test_pick_sample_job_id_prefers_completed_non_skipped() -> None:
+    assert (
+        pick_sample_job_id(
+            [
+                {"id": 1, "status": "completed", "conclusion": "skipped"},
+                {"id": 2, "status": "queued", "conclusion": None},
+                {"id": 3, "status": "in_progress", "conclusion": None},
+                {"id": 4, "status": "completed", "conclusion": "failure"},
+            ]
+        )
+        == 4
+    )
+    assert (
+        pick_sample_job_id(
+            [
+                {"id": 1, "status": "completed", "conclusion": "skipped"},
+                {"id": 2, "status": "queued", "conclusion": None},
+                {"id": 3, "status": "in_progress", "conclusion": None},
+            ]
+        )
+        == 3
+    )
+    assert pick_sample_job_id([{"id": 7, "status": "queued", "conclusion": None}]) == 7
+    assert pick_sample_job_id([]) is None

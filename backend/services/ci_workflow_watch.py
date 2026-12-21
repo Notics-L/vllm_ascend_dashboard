@@ -570,6 +570,40 @@ async def _fetch_single_job_inputs(
     return inputs, uses_branch, True
 
 
+def pick_sample_job_id(jobs: list[Any] | None) -> int | None:
+    """Pick the best job ID for fetching 32KB log prefix (`##[group]Inputs`).
+
+    Prefers a completed non-skipped job (guaranteed to have logs), then an
+    in-progress job, and finally falls back to the first job with an ID.
+    """
+    if not jobs:
+        return None
+    in_progress_id: int | None = None
+    fallback_id: int | None = None
+    for job in jobs:
+        if isinstance(job, dict):
+            raw_id = job.get("id") or job.get("job_id")
+            status = str(job.get("status") or "").lower()
+            conclusion = str(job.get("conclusion") or "").lower()
+        else:
+            raw_id = getattr(job, "job_id", None) or getattr(job, "id", None)
+            status = str(getattr(job, "status", None) or "").lower()
+            conclusion = str(getattr(job, "conclusion", None) or "").lower()
+        if raw_id is None:
+            continue
+        try:
+            job_id = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        if fallback_id is None:
+            fallback_id = job_id
+        if status == "completed" and conclusion != "skipped":
+            return job_id
+        if status == "in_progress" and in_progress_id is None:
+            in_progress_id = job_id
+    return in_progress_id if in_progress_id is not None else fallback_id
+
+
 async def load_or_fetch_run_inputs(
     db: AsyncSession,
     repository: str,
