@@ -150,7 +150,7 @@ function Results({ isAnalysis }: { isAnalysis: boolean }) {
         disabled={!selected.length || busy || Object.keys(evaluation.drafts).length > 0}
         loading={deletion.isPending}>删除</Button>
     </Space>,
-    toolBarRender: false as const, cardProps: false as const, search: false as const,
+    cardProps: false as const, search: false as const,
     locale: { emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query.isError ? '加载失败，请刷新重试'
       : isAnalysis ? '暂无已完成的分析' : '暂无匹配的拦截记录'} /> },
     ...dailyTableRefresh(refresh, busy, {
