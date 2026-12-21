@@ -20,9 +20,11 @@ from infrastructure.persistence.models import DailyFailureRecord, NightlyTestCas
 from services.ci_run_sync import _extract_case_name_from_job, parse_repo_owner_name
 from services.ci_workflow_watch import get_watch_config
 from tooling.model_fo_mapping import (
-    load_model_fo_mappings,
+    load_model_fo_and_pl_mappings,
     lookup_case_model_fo,
+    lookup_case_pl,
     set_case_model_fo_mapping,
+    set_case_pl_mapping,
 )
 from tooling.parsers.nightly_config_parser import (
     CONFIG_PATH,
@@ -255,7 +257,7 @@ async def sync_nightly_cases_from_yaml_content(
     if not parsed_cases:
         return {"created": 0, "updated": 0, "deleted": 0, "total": 0}
 
-    fo_map = await load_model_fo_mappings(db)
+    fo_map, pl_map = await load_model_fo_and_pl_mappings(db)
     existing_rows = (
         await db.execute(
             select(NightlyTestCase).where(NightlyTestCase.source_branch == ref)
@@ -272,6 +274,7 @@ async def sync_nightly_cases_from_yaml_content(
         key = (item["hardware"], item["job_name"])
         parsed_keys.add(key)
         mapped_fo = lookup_case_model_fo(fo_map, item["job_name"])
+        mapped_pl = lookup_case_pl(pl_map, item["job_name"])
         existing = existing_by_key.get(key)
         if existing is None:
             db.add(
@@ -284,6 +287,7 @@ async def sync_nightly_cases_from_yaml_content(
                     test_model=item["test_model"],
                     runner_os=item["runner_os"],
                     model_fo=mapped_fo,
+                    pl=mapped_pl,
                     created_at=synced_now,
                     updated_at=synced_now,
                 )
@@ -296,6 +300,8 @@ async def sync_nightly_cases_from_yaml_content(
             existing.runner_os = item["runner_os"]
             if mapped_fo is not None:
                 existing.model_fo = mapped_fo
+            if mapped_pl is not None:
+                existing.pl = mapped_pl
             existing.updated_at = synced_now
             updated += 1
 
@@ -385,7 +391,11 @@ def _format_coverage_model(item: dict[str, Any]) -> str:
     return f"{hw}单机"
 
 
-def _serialize_case_row(row: NightlyTestCase, fo_map: dict[str, str]) -> dict[str, Any]:
+def _serialize_case_row(
+    row: NightlyTestCase,
+    fo_map: dict[str, str],
+    pl_map: dict[str, str] | None = None,
+) -> dict[str, Any]:
     test_model = row.test_model or ""
     models = (
         [m.strip() for m in test_model.split(",") if m.strip()]
@@ -395,6 +405,9 @@ def _serialize_case_row(row: NightlyTestCase, fo_map: dict[str, str]) -> dict[st
     resolved_fo = lookup_case_model_fo(fo_map, row.job_name)
     if resolved_fo is None:
         resolved_fo = (row.model_fo or "").strip()
+    resolved_pl = lookup_case_pl(pl_map or {}, row.job_name)
+    if resolved_pl is None:
+        resolved_pl = (getattr(row, "pl", None) or "").strip()
     return {
         "key": f"{row.hardware}::{row.job_name}",
         "workflow": row.workflow_name,
@@ -408,6 +421,7 @@ def _serialize_case_row(row: NightlyTestCase, fo_map: dict[str, str]) -> dict[st
         "runner_os": row.runner_os or "",
         "size": row.node_size or 1,
         "model_fo": resolved_fo,
+        "pl": resolved_pl,
     }
 
 
@@ -454,7 +468,7 @@ async def get_nightly_config_cases(
     else:
         ref = ""
 
-    fo_map = await load_model_fo_mappings(db)
+    fo_map, pl_map = await load_model_fo_and_pl_mappings(db)
     coverage_options: list[str] = []
     seen_coverages: set[str] = set()
     combos_by_cov: dict[str, list[tuple[str, str, int]]] = {}
@@ -533,6 +547,9 @@ async def get_nightly_config_cases(
                 func.lower(func.coalesce(NightlyTestCase.model_fo, "")).contains(
                     kw_filter, autoescape=True
                 ),
+                func.lower(func.coalesce(NightlyTestCase.pl, "")).contains(
+                    kw_filter, autoescape=True
+                ),
                 func.lower(func.coalesce(NightlyTestCase.runner_os, "")).contains(
                     kw_filter, autoescape=True
                 ),
@@ -547,13 +564,16 @@ async def get_nightly_config_cases(
                                 NightlyTestCase.node_size == sz,
                             )
                         )
-            matched_fo_keys = [
-                k for k, v in fo_map.items() if kw_filter in (v or "").lower()
-            ]
-            if matched_fo_keys:
-                for i in range(0, len(matched_fo_keys), 500):
+            matched_case_keys = sorted(
+                {
+                    *(k for k, v in fo_map.items() if kw_filter in (v or "").lower()),
+                    *(k for k, v in pl_map.items() if kw_filter in (v or "").lower()),
+                }
+            )
+            if matched_case_keys:
+                for i in range(0, len(matched_case_keys), 500):
                     kw_clauses.append(
-                        func.lower(NightlyTestCase.job_name).in_(matched_fo_keys[i : i + 500])
+                        func.lower(NightlyTestCase.job_name).in_(matched_case_keys[i : i + 500])
                     )
             where_clauses.append(or_(*kw_clauses))
 
@@ -582,7 +602,7 @@ async def get_nightly_config_cases(
                     )
                 ).scalars().all()
             )
-            paged_items = [_serialize_case_row(row, fo_map) for row in page_rows]
+            paged_items = [_serialize_case_row(row, fo_map, pl_map) for row in page_rows]
 
     return {
         "repository": repository,
@@ -717,3 +737,42 @@ async def update_nightly_case_model_fo(
             row.model_fo = cleaned_fo or None
     await db.commit()
     return {"name": cleaned_name, "model_fo": cleaned_fo}
+
+
+async def update_nightly_case_pl(
+    db: AsyncSession,
+    *,
+    name: str,
+    model_path: str | None = None,
+    section: str | None = None,
+    branch: str | None = None,
+    pl: str | None = None,
+) -> dict[str, Any]:
+    """Update `nightly_test_cases.pl` by case name, persist to `model_fo_mappings.pl`, and propagate to `daily_failure_records.owner_group_pl`."""
+    del model_path, section, branch
+    cleaned_name = name.strip()
+    cleaned_pl = (pl or "").strip()
+
+    await db.execute(
+        update(NightlyTestCase)
+        .where(NightlyTestCase.job_name == cleaned_name)
+        .values(pl=cleaned_pl or None, updated_at=NightlyTestCase.updated_at)
+    )
+    await set_case_pl_mapping(db, cleaned_name, cleaned_pl or None)
+    await db.execute(
+        update(DailyFailureRecord)
+        .where(DailyFailureRecord.display_name == cleaned_name)
+        .values(owner_group_pl=cleaned_pl or None)
+    )
+    unlabeled_rows = (
+        await db.execute(
+            select(DailyFailureRecord).where(
+                DailyFailureRecord.display_name != cleaned_name,
+            )
+        )
+    ).scalars().all()
+    for row in unlabeled_rows:
+        if _extract_case_name_from_job(row.job_name) == cleaned_name:
+            row.owner_group_pl = cleaned_pl or None
+    await db.commit()
+    return {"name": cleaned_name, "pl": cleaned_pl}

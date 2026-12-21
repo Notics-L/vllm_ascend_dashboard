@@ -14,6 +14,7 @@ def test_nightly_test_case_export_matches_import_shape():
         test_model="Qwen3-32B.yaml",
         runner_os="linux-aarch64-a3-1",
         model_fo="张三",
+        pl="李四",
         created_at="not-exported",
         updated_at="not-exported",
     )
@@ -27,6 +28,7 @@ def test_nightly_test_case_export_matches_import_shape():
         "test_model": "Qwen3-32B.yaml",
         "runner_os": "linux-aarch64-a3-1",
         "model_fo": "张三",
+        "pl": "李四",
     }
 
 

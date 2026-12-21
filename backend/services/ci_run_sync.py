@@ -39,7 +39,11 @@ from services.ci_workflow_watch import (
     rule_matches_workflow,
     rules_need_inputs,
 )
-from tooling.model_fo_mapping import load_model_fo_mappings, lookup_case_model_fo
+from tooling.model_fo_mapping import (
+    load_model_fo_and_pl_mappings,
+    lookup_case_model_fo,
+    lookup_case_pl,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -381,7 +385,7 @@ async def sync_run_failure_records(
         snap_by_branch_hw_job[(snap.source_branch, snap.hardware, snap.job_name)] = snap
         snap_by_branch_job.setdefault((snap.source_branch, snap.job_name), snap)
         snap_by_job.setdefault(snap.job_name, snap)
-    fo_map = await load_model_fo_mappings(db)
+    fo_map, pl_map = await load_model_fo_and_pl_mappings(db)
 
     existing_rows = (
         await db.execute(
@@ -435,6 +439,9 @@ async def sync_run_failure_records(
         )
         case_fo_key = (snapshot.job_name if snapshot else None) or case_name or display_name
         model_fo = lookup_case_model_fo(fo_map, case_fo_key) or (snapshot.model_fo if snapshot else None)
+        owner_group_pl = lookup_case_pl(pl_map, case_fo_key) or (
+            getattr(snapshot, "pl", None) if snapshot else None
+        )
         deployment_type = snapshot.deployment_type if snapshot else None
 
         existing = existing_by_job_id.get(job.job_id) or existing_by_run_job.get((run.run_id, job.job_name))
@@ -483,6 +490,8 @@ async def sync_run_failure_records(
                 existing.test_model = test_model
             if model_fo or snapshot is not None:
                 existing.model_fo = model_fo
+            if owner_group_pl or snapshot is not None:
+                existing.owner_group_pl = owner_group_pl
             if not existing.deployment_type and deployment_type:
                 existing.deployment_type = deployment_type
             updated += 1
@@ -502,6 +511,7 @@ async def sync_run_failure_records(
                 display_name=display_name,
                 test_model=test_model,
                 model_fo=model_fo,
+                owner_group_pl=owner_group_pl,
                 deployment_type=deployment_type,
                 github_job_url=github_url,
             )

@@ -11,6 +11,7 @@ import {
   getNightlyConfigCases,
   syncNightlyConfigCases,
   updateNightlyConfigCaseModelFo,
+  updateNightlyConfigCasePl,
   type NightlyConfigCaseItem,
   type NightlyConfigCasesResponse,
 } from '../services/ci'
@@ -39,13 +40,14 @@ function formatCoverageModel(item: NightlyConfigCaseItem): string {
   return `${hw}单机`
 }
 
-interface InlineFoCellProps {
+interface InlineEditableCellProps {
   value: string
+  placeholder: string
   saving: boolean
   onSave: (nextValue: string) => void
 }
 
-function InlineFoCell({ value, saving, onSave }: InlineFoCellProps) {
+function InlineEditableCell({ value, placeholder, saving, onSave }: InlineEditableCellProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
   const cancelledRef = useRef(false)
@@ -80,7 +82,7 @@ function InlineFoCell({ value, saving, onSave }: InlineFoCellProps) {
             setEditing(false)
           }
         }}
-        placeholder="输入模型FO"
+        placeholder={placeholder}
         style={{ width: '100%' }}
       />
     )
@@ -213,7 +215,7 @@ export default function NightlyCasesPanel() {
         model_fo: vars.model_fo,
       }),
     onMutate: ({ row }) => {
-      setSavingKey(row.key)
+      setSavingKey(`${row.key}::fo`)
     },
     onSuccess: (res, { row }) => {
       queryClient.setQueryData<NightlyConfigCasesResponse>(
@@ -235,6 +237,44 @@ export default function NightlyCasesPanel() {
     },
     onError: () => {
       message.error('保存模型FO失败')
+    },
+    onSettled: () => {
+      setSavingKey(null)
+    },
+  })
+
+  const updatePlMutation = useMutation({
+    mutationFn: (vars: { row: NightlyConfigCaseItem; pl: string }) =>
+      updateNightlyConfigCasePl({
+        name: vars.row.name,
+        model_path: vars.row.model_path,
+        section: vars.row.section,
+        branch: activeBranch,
+        pl: vars.pl,
+      }),
+    onMutate: ({ row }) => {
+      setSavingKey(`${row.key}::pl`)
+    },
+    onSuccess: (res, { row }) => {
+      queryClient.setQueryData<NightlyConfigCasesResponse>(
+        queryKey,
+        (prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            items: prev.items.map((item) => (
+              item.name === row.name ? { ...item, pl: res.pl } : item
+            )),
+          }
+        },
+      )
+      void queryClient.invalidateQueries({ queryKey: ['ci-nightly-config-cases'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
+      message.success('PL已保存')
+    },
+    onError: () => {
+      message.error('保存PL失败')
     },
     onSettled: () => {
       setSavingKey(null)
@@ -313,10 +353,24 @@ export default function NightlyCasesPanel() {
       dataIndex: 'model_fo',
       width: 160,
       render: (_, row) => (
-        <InlineFoCell
+        <InlineEditableCell
           value={row.model_fo || ''}
-          saving={savingKey === row.key}
+          placeholder="输入模型FO"
+          saving={savingKey === `${row.key}::fo`}
           onSave={(next) => updateFoMutation.mutate({ row, model_fo: next })}
+        />
+      ),
+    },
+    {
+      title: 'PL',
+      dataIndex: 'pl',
+      width: 140,
+      render: (_, row) => (
+        <InlineEditableCell
+          value={row.pl || ''}
+          placeholder="输入PL"
+          saving={savingKey === `${row.key}::pl`}
+          onSave={(next) => updatePlMutation.mutate({ row, pl: next })}
         />
       ),
     },
@@ -367,7 +421,7 @@ export default function NightlyCasesPanel() {
             <Input
               size="small"
               allowClear
-              placeholder="搜索用例 / 配置 / FO"
+              placeholder="搜索用例 / 配置 / FO / PL"
               value={keywordInput}
               onChange={(e) => {
                 const val = e.target.value
@@ -428,7 +482,7 @@ export default function NightlyCasesPanel() {
             },
           },
         )}
-        scroll={{ x: 980 }}
+        scroll={{ x: 1120 }}
       />
     </DailyCasePage>
   )

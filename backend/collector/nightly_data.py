@@ -45,8 +45,9 @@ from services.ci_run_sync import (
 )
 from services.ci_workflow_watch import get_watch_config
 from tooling.model_fo_mapping import (
-    load_model_fo_mappings,
+    load_model_fo_and_pl_mappings,
     lookup_case_model_fo,
+    lookup_case_pl,
 )
 from tooling.parsers.nightly_config_parser import CONFIG_PATH
 
@@ -175,8 +176,8 @@ class NightlyDataCollector:
             total += stats["total"]
 
         pruned = await prune_unmatched_nightly_branches(self.db, patterns_str)
-        fo_map = await load_model_fo_mappings(self.db)
-        backfill_count = await self._backfill_missing_snapshot_model_fo(fo_map)
+        fo_map, pl_map = await load_model_fo_and_pl_mappings(self.db)
+        backfill_count = await self._backfill_missing_snapshot_model_fo(fo_map, pl_map)
 
         if total or backfill_count or pruned:
             await self.db.commit()
@@ -194,30 +195,48 @@ class NightlyDataCollector:
     async def _backfill_missing_snapshot_model_fo(
         self,
         fo_map: dict[str, str],
+        pl_map: dict[str, str] | None = None,
     ) -> int:
-        """Fill empty ``nightly_test_cases.model_fo`` values from ``model_fo_mappings`` by case name."""
+        """Fill empty ``nightly_test_cases.model_fo`` / ``pl`` values from ``model_fo_mappings`` by case name."""
 
-        if not fo_map:
+        if not fo_map and not pl_map:
             return 0
 
-        result = await self.db.execute(
-            select(NightlyTestCase).where(
-                or_(
+        conditions = []
+        if fo_map:
+            conditions.extend(
+                [
                     NightlyTestCase.model_fo.is_(None),
                     func.trim(NightlyTestCase.model_fo) == "",
-                )
+                ]
             )
-        )
+        if pl_map:
+            conditions.extend(
+                [
+                    NightlyTestCase.pl.is_(None),
+                    func.trim(NightlyTestCase.pl) == "",
+                ]
+            )
+        result = await self.db.execute(select(NightlyTestCase).where(or_(*conditions)))
         from tooling.model_fo_mapping import lookup_model_fo
 
         backfilled = 0
         for case_row in result.scalars().all():
-            model_fo = (
-                lookup_case_model_fo(fo_map, getattr(case_row, "job_name", None))
-                or lookup_model_fo(fo_map, getattr(case_row, "test_model", None))
-            )
-            if model_fo:
-                case_row.model_fo = model_fo
+            updated_row = False
+            if fo_map and not (getattr(case_row, "model_fo", None) or "").strip():
+                model_fo = (
+                    lookup_case_model_fo(fo_map, getattr(case_row, "job_name", None))
+                    or lookup_model_fo(fo_map, getattr(case_row, "test_model", None))
+                )
+                if model_fo:
+                    case_row.model_fo = model_fo
+                    updated_row = True
+            if pl_map and not (getattr(case_row, "pl", None) or "").strip():
+                pl_val = lookup_case_pl(pl_map, getattr(case_row, "job_name", None))
+                if pl_val:
+                    case_row.pl = pl_val
+                    updated_row = True
+            if updated_row:
                 backfilled += 1
         return backfilled
 
@@ -527,6 +546,7 @@ class NightlyDataCollector:
                 display_name=snapshot.display_name,
                 test_model=snapshot.test_model,
                 model_fo=snapshot.model_fo,
+                owner_group_pl=getattr(snapshot, "pl", None),
                 owner=snapshot.owner,
                 deployment_type=snapshot.deployment_type,
                 processing_status="未处理",

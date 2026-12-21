@@ -32,6 +32,9 @@ from database.migrations.ci_workflow_watch_config import run as migrate_ci_workf
 from database.migrations.add_daily_failure_is_ci_issue import (
     run as migrate_add_daily_failure_is_ci_issue,
 )
+from database.migrations.add_nightly_case_pl import (
+    run as migrate_add_nightly_case_pl,
+)
 from database.migrations.ci_analysis_evaluations import (
     run as migrate_ci_analysis_evaluations,
 )
@@ -182,6 +185,7 @@ async def migrate() -> None:
     await migrate_process_runtime()
     await migrate_simplify_nightly_test_cases()
     await migrate_add_daily_failure_is_ci_issue()
+    await migrate_add_nightly_case_pl()
     model_fo_result = await migrate_model_fo_mapping_seed()
     permission_result = await migrate_service_permissions()
     await migrate_npu_occupancy()

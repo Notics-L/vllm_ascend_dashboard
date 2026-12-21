@@ -48,6 +48,7 @@ from contracts.schemas import (
     ModelFoMasterResponse,
     ModelFoMasterUpdate,
     NightlyConfigModelFoUpdateRequest,
+    NightlyConfigPlUpdateRequest,
     NightlyGanttResponse,
     NightlyTestCaseCreate,
     NightlyTestCaseResponse,
@@ -105,6 +106,7 @@ from tooling.model_fo_mapping import (
     load_model_fo_mappings,
     lookup_case_model_fo,
     set_case_model_fo_mapping,
+    set_case_pl_mapping,
 )
 from tooling.official_ci_scope import build_official_ci_filter
 
@@ -661,6 +663,7 @@ _NIGHTLY_TEST_CASE_EXPORT_FIELDS = (
     "test_model",
     "runner_os",
     "model_fo",
+    "pl",
 )
 
 
@@ -4347,7 +4350,7 @@ def _serialize_daily_failures_csv(records: list[DailyFailureRecord]) -> bytes:
     writer = csv.writer(output)
     writer.writerow([
         "日期", "来源分支", "Workflow", "运行结果", "Job", "用例名称",
-        "硬件", "责任人", "模型FO", "测试模型", "部署类型", "是否为CI问题", "问题分类",
+        "硬件", "责任人", "模型FO", "责任组PL", "测试模型", "部署类型", "是否为CI问题", "问题分类",
         "关联PR", "处理状态", "备注", "处理时间(北京时间)", "闭环时间(北京时间)",
         "开始时间(北京时间)", "结束时间(北京时间)", "耗时(秒)", "Run ID", "Job ID", "GitHub链接",
         "最后更新人", "状态更新时间",
@@ -4369,6 +4372,7 @@ def _serialize_daily_failures_csv(records: list[DailyFailureRecord]) -> bytes:
             record.hardware or "",
             record.owner or "",
             record.model_fo or "",
+            getattr(record, "owner_group_pl", None) or "",
             record.test_model or "",
             record.deployment_type or "",
             ci_issue_label,
@@ -4390,27 +4394,37 @@ def _serialize_daily_failures_csv(records: list[DailyFailureRecord]) -> bytes:
     return ("\ufeff" + output.getvalue()).encode("utf-8")
 
 
-async def _resolve_live_daily_failure_fos(
+async def _resolve_live_daily_failure_metadata(
     db: DbSession,
     records: list[DailyFailureRecord],
-) -> dict[int, str | None]:
-    """Join daily failure records with Nightly cases & model_fo_mappings by case name."""
+) -> tuple[dict[int, str | None], dict[int, str | None]]:
+    """Join daily failure records with Nightly cases & model_fo_mappings for live FO and PL."""
     if not records:
-        return {}
+        return {}, {}
 
     from infrastructure.persistence.models import NightlyTestCase
     from services.ci_run_sync import _extract_case_name_from_job
-    from tooling.model_fo_mapping import load_model_fo_mappings, lookup_case_model_fo
+    from tooling.model_fo_mapping import (
+        load_model_fo_and_pl_mappings,
+        lookup_case_model_fo,
+        lookup_case_pl,
+    )
 
     try:
-        fo_map = await load_model_fo_mappings(db)
-        nightly_res = await db.execute(select(NightlyTestCase.job_name, NightlyTestCase.model_fo))
+        fo_map, pl_map = await load_model_fo_and_pl_mappings(db)
+        nightly_res = await db.execute(
+            select(NightlyTestCase.job_name, NightlyTestCase.model_fo, NightlyTestCase.pl)
+        )
         nightly_rows = nightly_res.all() if hasattr(nightly_res, "all") else []
     except AttributeError:
-        return {rec.id: rec.model_fo for rec in records}
+        return (
+            {rec.id: rec.model_fo for rec in records},
+            {rec.id: getattr(rec, "owner_group_pl", None) for rec in records},
+        )
     nightly_case_names: set[str] = set()
     nightly_fo_by_case: dict[str, str] = {}
-    for job_name, model_fo in nightly_rows:
+    nightly_pl_by_case: dict[str, str] = {}
+    for job_name, model_fo, pl_val in nightly_rows:
         cleaned_name = (job_name or "").strip()
         if not cleaned_name:
             continue
@@ -4418,8 +4432,12 @@ async def _resolve_live_daily_failure_fos(
         cleaned_fo = (model_fo or "").strip()
         if cleaned_fo and cleaned_name not in nightly_fo_by_case:
             nightly_fo_by_case[cleaned_name] = cleaned_fo
+        cleaned_pl = (pl_val or "").strip()
+        if cleaned_pl and cleaned_name not in nightly_pl_by_case:
+            nightly_pl_by_case[cleaned_name] = cleaned_pl
 
-    resolved: dict[int, str | None] = {}
+    resolved_fos: dict[int, str | None] = {}
+    resolved_pls: dict[int, str | None] = {}
     for rec in records:
         case_name = (
             (rec.display_name or "").strip()
@@ -4430,13 +4448,33 @@ async def _resolve_live_daily_failure_fos(
             or nightly_fo_by_case.get(case_name)
         )
         if live_fo:
-            resolved[rec.id] = live_fo
+            resolved_fos[rec.id] = live_fo
         elif case_name in nightly_case_names:
             # Case is managed in Nightly cases and currently has no FO assigned.
-            resolved[rec.id] = None
+            resolved_fos[rec.id] = None
         else:
-            resolved[rec.id] = rec.model_fo
-    return resolved
+            resolved_fos[rec.id] = rec.model_fo
+
+        live_pl = (
+            lookup_case_pl(pl_map, case_name)
+            or nightly_pl_by_case.get(case_name)
+        )
+        if live_pl:
+            resolved_pls[rec.id] = live_pl
+        elif case_name in nightly_case_names:
+            resolved_pls[rec.id] = None
+        else:
+            resolved_pls[rec.id] = getattr(rec, "owner_group_pl", None)
+    return resolved_fos, resolved_pls
+
+
+async def _resolve_live_daily_failure_fos(
+    db: DbSession,
+    records: list[DailyFailureRecord],
+) -> dict[int, str | None]:
+    """Join daily failure records with Nightly cases & model_fo_mappings by case name."""
+    live_fos, _ = await _resolve_live_daily_failure_metadata(db, records)
+    return live_fos
 
 
 def _resolve_daily_failure_branch(rec: DailyFailureRecord) -> str | None:
@@ -4497,10 +4535,12 @@ def _dedupe_latest_daily_failures(records: list[DailyFailureRecord]) -> list[Dai
 def _serialize_daily_failure_job(
     rec: DailyFailureRecord,
     live_fos: dict[int, str | None],
+    live_pls: dict[int, str | None] | None = None,
 ) -> DailyFailureJob:
     raw_source_branch = getattr(rec, "source_branch", None)
     resolved_branch = _resolve_daily_failure_branch(rec) or raw_source_branch or "main"
     raw_report_date = getattr(rec, "report_date", None)
+    fallback_pl = getattr(rec, "owner_group_pl", None)
     return DailyFailureJob(
         id=rec.id,
         job_id=rec.job_id or 0,
@@ -4519,6 +4559,7 @@ def _serialize_daily_failure_job(
         display_name=rec.display_name,
         test_model=rec.test_model,
         model_fo=live_fos.get(rec.id, rec.model_fo),
+        owner_group_pl=live_pls.get(rec.id, fallback_pl) if live_pls is not None else fallback_pl,
         deployment_type=rec.deployment_type,
         processing_time=rec.processing_time,
         closure_time=rec.closure_time,
@@ -4832,6 +4873,9 @@ async def list_daily_failures_paginated(
                     func.lower(func.coalesce(DailyFailureRecord.notes, "")).contains(
                         kw, autoescape=True
                     ),
+                    func.lower(func.coalesce(DailyFailureRecord.owner_group_pl, "")).contains(
+                        kw, autoescape=True
+                    ),
                 )
             )
 
@@ -4866,10 +4910,10 @@ async def list_daily_failures_paginated(
             ).scalars().all()
         )
 
-    live_fos = await _resolve_live_daily_failure_fos(db, page_records)
+    live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, page_records)
 
     return DailyFailurePageResponse(
-        items=[_serialize_daily_failure_job(rec, live_fos) for rec in page_records],
+        items=[_serialize_daily_failure_job(rec, live_fos, live_pls) for rec in page_records],
         total=total,
         page=page,
         page_size=page_size,
@@ -4908,13 +4952,13 @@ async def list_daily_failures(
 
     result = await db.execute(stmt)
     records = list(result.scalars().all())
-    live_fos = await _resolve_live_daily_failure_fos(db, records)
+    live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, records)
 
     # 按日期分组
     grouped: dict[str, list[DailyFailureJob]] = {}
     for rec in records:
         date_str = str(rec.report_date)
-        grouped.setdefault(date_str, []).append(_serialize_daily_failure_job(rec, live_fos))
+        grouped.setdefault(date_str, []).append(_serialize_daily_failure_job(rec, live_fos, live_pls))
 
     response: list[DailyFailureListResponse] = []
     for date_str in sorted(grouped.keys(), reverse=True):
@@ -4960,9 +5004,10 @@ async def export_daily_failures(
     )
     result = await db.execute(stmt)
     records = list(result.scalars().all())
-    live_fos = await _resolve_live_daily_failure_fos(db, records)
+    live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, records)
     for rec in records:
         rec.model_fo = live_fos.get(rec.id, rec.model_fo)
+        rec.owner_group_pl = live_pls.get(rec.id, getattr(rec, "owner_group_pl", None))
     filename = f"daily_failures_{start_date or 'all'}_{end_date or 'all'}.csv"
     return Response(
         content=_serialize_daily_failures_csv(records),
@@ -5025,8 +5070,8 @@ async def update_failure_status(
     await db.commit()
     await db.refresh(rec)
 
-    live_fos = await _resolve_live_daily_failure_fos(db, [rec])
-    return _serialize_daily_failure_job(rec, live_fos)
+    live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, [rec])
+    return _serialize_daily_failure_job(rec, live_fos, live_pls)
 
 
 @router.put("/daily-failures/batch-status")
@@ -5195,6 +5240,25 @@ async def update_nightly_config_case_model_fo(
         section=payload.section,
         branch=payload.branch,
         model_fo=payload.model_fo,
+    )
+
+
+@router.put("/nightly-config-cases/pl")
+async def update_nightly_config_case_pl(
+    payload: NightlyConfigPlUpdateRequest,
+    db: DbSession,
+    _: CurrentUser,
+):
+    """更新 Nightly 用例的 PL，持久化到映射表并同步到每日失败追踪。"""
+    from services.ci_nightly_config import update_nightly_case_pl
+
+    return await update_nightly_case_pl(
+        db,
+        name=payload.name,
+        model_path=payload.model_path,
+        section=payload.section,
+        branch=payload.branch,
+        pl=payload.pl,
     )
 
 
@@ -5414,6 +5478,8 @@ async def create_nightly_test_case(
     db.add(tc)
     if data.model_fo:
         await set_case_model_fo_mapping(db, data.job_name, data.model_fo)
+    if data.pl:
+        await set_case_pl_mapping(db, data.job_name, data.pl)
     await db.commit()
     await db.refresh(tc)
     return tc
@@ -5438,6 +5504,8 @@ async def update_nightly_test_case(
         setattr(tc, field, value)
     if "model_fo" in changes:
         await set_case_model_fo_mapping(db, tc.job_name, tc.model_fo)
+    if "pl" in changes:
+        await set_case_pl_mapping(db, tc.job_name, tc.pl)
     await db.commit()
     await db.refresh(tc)
     return tc

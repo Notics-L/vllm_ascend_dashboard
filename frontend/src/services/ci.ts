@@ -704,6 +704,7 @@ export interface NightlyConfigCaseItem {
   runner_os: string
   size: number
   model_fo: string
+  pl?: string
 }
 
 export interface NightlyConfigCasesResponse {
@@ -749,6 +750,20 @@ export const updateNightlyConfigCaseModelFo = async (payload: {
 }): Promise<{ name: string; model_fo: string }> => {
   const response = await api.put<{ name: string; model_fo: string }>(
     '/ci/nightly-config-cases/model-fo',
+    payload,
+  )
+  return response.data
+}
+
+export const updateNightlyConfigCasePl = async (payload: {
+  name: string
+  model_path?: string
+  section?: string
+  branch?: string
+  pl: string
+}): Promise<{ name: string; pl: string }> => {
+  const response = await api.put<{ name: string; pl: string }>(
+    '/ci/nightly-config-cases/pl',
     payload,
   )
   return response.data

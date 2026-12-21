@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+from database.migrations.add_nightly_case_pl import (
+    _migrate_sync as migrate_nightly_case_pl_sync,
+)
 from database.migrations.ci_analysis_evaluations import (
     MIGRATION_VERSION,
 )
@@ -152,3 +155,48 @@ def test_ci_analysis_evaluations_backfills_once_when_table_precreated() -> None:
             text("SELECT COUNT(*) FROM ci_analysis_evaluations")
         ).scalar_one()
         assert count_after_second == 0
+
+
+def test_add_nightly_case_pl_migration_is_idempotent() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE model_fo_mappings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    model_key VARCHAR(255) NOT NULL UNIQUE,
+                    model_fo VARCHAR(100) NOT NULL DEFAULT ''
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TABLE nightly_test_cases (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source_branch VARCHAR(100) NOT NULL,
+                    job_name VARCHAR(500) NOT NULL,
+                    model_fo VARCHAR(100)
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TABLE daily_failure_records (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_name VARCHAR(500) NOT NULL,
+                    model_fo VARCHAR(100)
+                )
+                """
+            )
+        )
+
+        first = migrate_nightly_case_pl_sync(conn)
+        assert first == {"columns_added": 3}
+
+        second = migrate_nightly_case_pl_sync(conn)
+        assert second == {"columns_added": 0}

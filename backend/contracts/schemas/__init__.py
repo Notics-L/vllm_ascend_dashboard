@@ -483,6 +483,7 @@ class DailyFailureJob(BaseModel):
     display_name: str | None = None
     test_model: str | None = None
     model_fo: str | None = None
+    owner_group_pl: str | None = None
     deployment_type: str | None = None
     processing_time: datetime | None = None
     closure_time: datetime | None = None
@@ -574,6 +575,7 @@ class NightlyTestCaseBase(BaseModel):
     test_model: str | None = None
     runner_os: str | None = Field(None, max_length=150)
     model_fo: str | None = Field(None, max_length=100)
+    pl: str | None = Field(None, max_length=100)
 
 
 class NightlyTestCaseCreate(NightlyTestCaseBase):
@@ -591,6 +593,7 @@ class NightlyTestCaseUpdate(BaseModel):
     test_model: str | None = None
     runner_os: str | None = Field(None, max_length=150)
     model_fo: str | None = Field(None, max_length=100)
+    pl: str | None = Field(None, max_length=100)
 
 
 class NightlyConfigModelFoUpdateRequest(BaseModel):
@@ -600,6 +603,15 @@ class NightlyConfigModelFoUpdateRequest(BaseModel):
     section: str | None = Field(None, max_length=64)
     branch: str | None = Field(None, max_length=100)
     model_fo: str | None = Field(None, max_length=100)
+
+
+class NightlyConfigPlUpdateRequest(BaseModel):
+    """更新 Nightly 用例表中的 PL（仅按用例名称绑定）"""
+    name: str = Field(..., min_length=1, max_length=500)
+    model_path: str | None = Field(None, max_length=500)
+    section: str | None = Field(None, max_length=64)
+    branch: str | None = Field(None, max_length=100)
+    pl: str | None = Field(None, max_length=100)
 
 
 class NightlyTestCaseResponse(NightlyTestCaseBase):

@@ -350,6 +350,7 @@ class DailyFailureRecord(Base):
     display_name = Column(String(200))
     test_model = Column(String(200))
     model_fo = Column(String(100))
+    owner_group_pl = Column(String(100))
     owner = Column(String(100))
     deployment_type = Column(String(100))
     processing_time = Column(TIMESTAMP)
@@ -536,6 +537,7 @@ class NightlyTestCase(Base):
     test_model = Column(Text)  # 测试配置（yaml/py 路径，精度组存逗号分隔的模型列表）
     runner_os = Column(String(150))  # Runner 标签
     model_fo = Column(String(100))  # 模型 FO（与 model_fo_mappings 按用例名双向联动）
+    pl = Column(String(100))  # 责任组 PL（与 model_fo_mappings 按用例名双向联动）
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 
@@ -586,7 +588,8 @@ class ModelFoMapping(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     model_key = Column(String(255), nullable=False, unique=True, index=True)
-    model_fo = Column(String(100), nullable=False)
+    model_fo = Column(String(100), nullable=False, default="")
+    pl = Column(String(100), nullable=True)
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 
