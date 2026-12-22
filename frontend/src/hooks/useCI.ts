@@ -50,6 +50,61 @@ export const useWorkflowStatusRuns = (params?: {
 }
 
 /**
+ * 获取 Workflow Status 按分支聚合的 scheduled 卡片
+ */
+export const useWorkflowStatusBranchCards = (params?: {
+  start_time?: string
+  end_time?: string
+  branch?: string
+  max_runs_per_workflow?: number
+}, enabled = true) => {
+  return useQuery({
+    queryKey: ['ci-workflow-status-branch-cards', params],
+    queryFn: () => ciApi.getWorkflowStatusBranchCards(params),
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    enabled,
+  })
+}
+
+export const useWorkflowBranchArchives = (params?: {
+  branch?: string
+  keyword?: string
+  page?: number
+  page_size?: number
+}, enabled = false) => {
+  return useQuery({
+    queryKey: ['ci-workflow-branch-archives', params],
+    queryFn: () => ciApi.listWorkflowBranchArchives(params),
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    enabled,
+  })
+}
+
+export const useCreateWorkflowBranchArchive = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ciApi.createWorkflowBranchArchive,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-branch-archives'] })
+    },
+  })
+}
+
+export const useDeleteWorkflowBranchArchive = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ciApi.deleteWorkflowBranchArchive,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-branch-archives'] })
+    },
+  })
+}
+
+/**
  * 实时刷新单个 CI Run
  */
 export const useRefreshWorkflowRun = () => {
@@ -71,6 +126,7 @@ export const useRefreshWorkflowRun = () => {
         ),
       )
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status-branch-cards'] })
       void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
       void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
     },
@@ -86,6 +142,7 @@ export const useRerunWorkflowFailedJobs = () => {
     mutationFn: ciApi.rerunWorkflowRunFailedJobs,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status-branch-cards'] })
       void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
       void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
       void queryClient.invalidateQueries({ queryKey: ['workflow-action-logs'] })
@@ -102,6 +159,7 @@ export const useDeleteWorkflowStatusRuns = () => {
     mutationFn: ciApi.deleteWorkflowStatusRuns,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status-branch-cards'] })
       void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
       void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
     },
@@ -209,12 +267,12 @@ export const useSyncStatus = () => {
 /**
  * 获取同步进度详情（高频轮询）
  */
-export const useSyncProgress = (enabled: boolean = false) => {
+export const useSyncProgress = (enabled: boolean = false, taskId?: number | null) => {
   return useQuery({
-    queryKey: ['ci-sync-progress'],
-    queryFn: ciApi.getSyncProgress,
-    // 每 2 秒轮询一次
-    refetchInterval: enabled ? 2000 : false,
+    queryKey: ['ci-sync-progress', taskId ?? null],
+    queryFn: () => ciApi.getSyncProgress(taskId ?? undefined),
+    // 每 1.5 秒轮询一次
+    refetchInterval: enabled ? 1500 : false,
     enabled: enabled,
   })
 }

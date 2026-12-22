@@ -48,6 +48,7 @@ export interface WorkflowStatusRun {
   workflow_name: string
   display_name: string
   category: WorkflowStatusCategory
+  branch?: string | null
   pr_number: number | null
   pr_url: string | null
   status: string
@@ -72,6 +73,82 @@ export interface WorkflowStatusPageResponse {
   stats: WorkflowStatusSummary
   filter_enabled?: boolean
   enabled_rule_count?: number
+}
+
+export interface WorkflowBranchWorkflowSummary {
+  workflow_key: string
+  workflow_name: string
+  display_name: string
+  rule_display_name?: string | null
+  latest_run: WorkflowStatusRun
+  runs: WorkflowStatusRun[]
+  total_runs: number
+  success_runs: number
+  failure_runs: number
+  running_runs: number
+}
+
+export interface WorkflowBranchCard {
+  branch: string
+  is_custom_branch: boolean
+  workflows: WorkflowBranchWorkflowSummary[]
+  total_workflows: number
+  success_workflows: number
+  failure_workflows: number
+  running_workflows: number
+  latest_created_at: string | null
+}
+
+export interface WorkflowStatusBranchCardsResponse {
+  cards: WorkflowBranchCard[]
+  aggregation_rule_count: number
+  total_branches: number
+  total_workflows: number
+  total_runs: number
+}
+
+export interface WorkflowBranchArchiveItem {
+  workflow_key: string
+  workflow_name: string
+  display_name: string
+  run_id: number
+  status: string | null
+  conclusion: string | null
+  created_at: string | null
+  html_url: string | null
+  cases?: WorkflowCaseStats | null
+  is_replaced?: boolean
+}
+
+export interface WorkflowBranchArchiveCreatePayload {
+  branch: string
+  is_custom_branch: boolean
+  title?: string | null
+  note?: string | null
+  items: WorkflowBranchArchiveItem[]
+}
+
+export interface WorkflowBranchArchiveRecord {
+  id: number
+  branch: string
+  is_custom_branch: boolean
+  title: string | null
+  note: string | null
+  total_workflows: number
+  success_workflows: number
+  failure_workflows: number
+  running_workflows: number
+  items: WorkflowBranchArchiveItem[]
+  archived_by: string | null
+  archived_at: string
+}
+
+export interface WorkflowBranchArchiveListResponse {
+  items: WorkflowBranchArchiveRecord[]
+  total: number
+  page: number
+  page_size: number
+  branches: string[]
 }
 
 export interface ActiveRunsRefreshResult {
@@ -236,6 +313,13 @@ export interface CISyncResponse {
   collected_count?: number
 }
 
+export interface WorkflowStatusSyncResponse {
+  success: boolean
+  already_running: boolean
+  task_id: number | null
+  message: string
+}
+
 export interface SyncStatus {
   scheduler_running: boolean
   jobs: Array<{
@@ -302,6 +386,41 @@ export const getWorkflowStatusRuns = async (params?: {
   page_size?: number
 }): Promise<WorkflowStatusPageResponse> => {
   const response = await api.get<WorkflowStatusPageResponse>('/ci/workflow-status', { params })
+  return response.data
+}
+
+/**
+ * 获取 Workflow Status 按分支聚合的 scheduled 卡片数据
+ */
+export const getWorkflowStatusBranchCards = async (params?: {
+  start_time?: string
+  end_time?: string
+  branch?: string
+  max_runs_per_workflow?: number
+}): Promise<WorkflowStatusBranchCardsResponse> => {
+  const response = await api.get<WorkflowStatusBranchCardsResponse>('/ci/workflow-status/branch-cards', { params })
+  return response.data
+}
+
+export const createWorkflowBranchArchive = async (
+  payload: WorkflowBranchArchiveCreatePayload,
+): Promise<WorkflowBranchArchiveRecord> => {
+  const response = await api.post<WorkflowBranchArchiveRecord>('/ci/workflow-status/branch-archives', payload)
+  return response.data
+}
+
+export const listWorkflowBranchArchives = async (params?: {
+  branch?: string
+  keyword?: string
+  page?: number
+  page_size?: number
+}): Promise<WorkflowBranchArchiveListResponse> => {
+  const response = await api.get<WorkflowBranchArchiveListResponse>('/ci/workflow-status/branch-archives', { params })
+  return response.data
+}
+
+export const deleteWorkflowBranchArchive = async (archiveId: number): Promise<{ deleted: boolean; id: number }> => {
+  const response = await api.delete<{ deleted: boolean; id: number }>(`/ci/workflow-status/branch-archives/${archiveId}`)
   return response.data
 }
 
@@ -474,6 +593,14 @@ export const triggerSync = async (): Promise<CISyncResponse> => {
 }
 
 /**
+ * Workflow 状态页：按关注配置立即触发采集入库
+ */
+export const triggerWorkflowStatusSync = async (): Promise<WorkflowStatusSyncResponse> => {
+  const response = await api.post<WorkflowStatusSyncResponse>('/ci/workflow-status/sync')
+  return response.data
+}
+
+/**
  * 获取同步任务状态
  */
 export const getSyncStatus = async (): Promise<SyncStatus> => {
@@ -484,8 +611,10 @@ export const getSyncStatus = async (): Promise<SyncStatus> => {
 /**
  * 获取同步进度详情
  */
-export const getSyncProgress = async (): Promise<SyncProgress> => {
-  const response = await api.get<SyncProgress>('/ci/sync/progress')
+export const getSyncProgress = async (taskId?: number): Promise<SyncProgress> => {
+  const response = await api.get<SyncProgress>('/ci/sync/progress', {
+    params: taskId ? { task_id: taskId } : undefined,
+  })
   return response.data
 }
 

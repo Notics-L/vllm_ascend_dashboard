@@ -33,8 +33,10 @@ export interface WorkflowWatchRule {
   groupLogic?: RuleLogic
   ruleGroups?: WorkflowRuleGroup[]
   rules: WorkflowRuleItem[]
+  branchAlias?: string | null
   trackFailures: boolean
   trackingRules?: WorkflowTrackingRule[]
+  participateAggregation?: boolean
   enabled: boolean
 }
 
@@ -143,14 +145,24 @@ export function formatRuleGroupsExpression(
   return parts.join(` ${groupLogic} `)
 }
 
+export function getEffectiveBranchAlias(rule: WorkflowWatchRule): string {
+  const direct = rule.branchAlias?.trim()
+  if (direct) return direct
+  const legacy = (rule.trackingRules || []).find(
+    tr => tr.branchName?.trim() && (!tr.conditions || tr.conditions.length === 0),
+  )
+  return legacy?.branchName?.trim() || ''
+}
+
 export function formatTrackingRuleSummary(rule: WorkflowTrackingRule): string {
+  const branchText = rule.branchName?.trim()
+  if (!branchText) return ''
   const validConds = (rule.conditions || []).filter(
     c => c.value?.trim() && (c.field !== 'input' || c.inputKey?.trim()),
   )
   const condText = validConds.length > 0
     ? validConds.map(formatRuleItem).join(` ${rule.logic === 'OR' ? 'OR' : 'AND'} `)
-    : '其余全部'
-  const branchText = rule.branchName?.trim() || '默认分支'
+    : '全部'
   return `${condText} → ${branchText}`
 }
 

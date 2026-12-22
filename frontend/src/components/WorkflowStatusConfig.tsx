@@ -145,6 +145,7 @@ export default function WorkflowStatusConfig() {
       queryClient.setQueryData([...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'rules'], saved)
       queryClient.setQueryData(WORKFLOW_WATCH_CONFIG_QUERY_KEY, saved)
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status-branch-cards'] })
       void queryClient.invalidateQueries({ queryKey: ['ci-nightly-config-cases'] })
     },
     onError: (error) => {
@@ -313,6 +314,20 @@ export default function WorkflowStatusConfig() {
     })
   }
 
+  const toggleRuleAggregation = (id: string, participateAggregation: boolean) => {
+    void persist({
+      ...rulesConfig,
+      rules: rulesConfig.rules.map(item => (item.id === id ? { ...item, participateAggregation } : item)),
+    })
+  }
+
+  const toggleRuleTrackFailures = (id: string, trackFailures: boolean) => {
+    void persist({
+      ...rulesConfig,
+      rules: rulesConfig.rules.map(item => (item.id === id ? { ...item, trackFailures } : item)),
+    })
+  }
+
   const columns: ProColumns<WorkflowWatchRule>[] = [
     {
       title: '展示名称',
@@ -429,30 +444,75 @@ export default function WorkflowStatusConfig() {
       },
     },
     {
-      title: '失败追踪',
-      dataIndex: 'trackFailures',
-      width: 240,
+      title: '分支重命名',
+      dataIndex: 'branchAlias',
+      width: 180,
+      ellipsis: { showTitle: false },
       render: (_, row) => {
-        if (!row.trackFailures) return '否'
-        const trs = row.trackingRules || []
-        if (trs.length === 0) {
-          return <Tag color="success" style={{ marginInlineEnd: 0 }}>是</Tag>
+        const direct = row.branchAlias?.trim()
+        if (direct) {
+          return (
+            <Tooltip title={direct}>
+              <Tag
+                color="cyan"
+                style={{
+                  display: 'inline-block',
+                  marginInlineEnd: 0,
+                  maxWidth: '100%',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  verticalAlign: 'bottom',
+                }}
+              >
+                {direct}
+              </Tag>
+            </Tooltip>
+          )
         }
+        const summaries = (row.trackingRules || [])
+          .map((tr, idx) => ({ key: tr.id || `tr-${idx}`, text: formatTrackingRuleSummary(tr) }))
+          .filter(item => Boolean(item.text))
+        if (summaries.length === 0) return '—'
         return (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
-            <Tag color="success" style={{ marginInlineEnd: 0 }}>是</Tag>
-            {trs.map((tr, idx) => (
+            {summaries.map(item => (
               <Tag
-                key={tr.id || `tr-${idx}`}
-                color={tr.branchName?.trim() ? 'cyan' : 'default'}
+                key={item.key}
+                color="cyan"
                 style={{ marginInlineEnd: 0, maxWidth: '100%', whiteSpace: 'normal', wordBreak: 'break-word' }}
               >
-                {formatTrackingRuleSummary(tr)}
+                {item.text}
               </Tag>
             ))}
           </div>
         )
       },
+    },
+    {
+      title: '失败追踪',
+      dataIndex: 'trackFailures',
+      width: 92,
+      render: (_, row) => (
+        <Switch
+          size="small"
+          checked={Boolean(row.trackFailures)}
+          loading={saveMutation.isPending}
+          onChange={(checked) => toggleRuleTrackFailures(row.id, checked)}
+        />
+      ),
+    },
+    {
+      title: '参与聚合',
+      dataIndex: 'participateAggregation',
+      width: 92,
+      render: (_, row) => (
+        <Switch
+          size="small"
+          checked={Boolean(row.participateAggregation)}
+          loading={saveMutation.isPending}
+          onChange={(checked) => toggleRuleAggregation(row.id, checked)}
+        />
+      ),
     },
     {
       title: '启用',
@@ -480,7 +540,8 @@ export default function WorkflowStatusConfig() {
   ]
 
   return (
-    <DailyCasePage>
+    <div className={activeTab === 'rules' ? 'ci-board-section ci-viewport-section' : 'ci-board-section'}>
+      <DailyCasePage>
       {holder}
       <Tabs
         className="daily-configuration-tabs"
@@ -836,6 +897,7 @@ export default function WorkflowStatusConfig() {
           },
         ]}
       />
-    </DailyCasePage>
+      </DailyCasePage>
+    </div>
   )
 }
