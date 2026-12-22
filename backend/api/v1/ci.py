@@ -54,6 +54,10 @@ from contracts.schemas import (
     NightlyTestCaseCreate,
     NightlyTestCaseResponse,
     NightlyTestCaseUpdate,
+    WorkflowBranchArchiveCreateRequest,
+    WorkflowBranchArchiveItem,
+    WorkflowBranchArchiveListResponse,
+    WorkflowBranchArchiveRecord,
     WorkflowBranchCard,
     WorkflowBranchWorkflowSummary,
     WorkflowCaseStats,
@@ -67,6 +71,7 @@ from contracts.schemas import (
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
 from infrastructure.persistence.models import (
+    CIBranchCardArchive,
     CIJob,
     CIResult,
     DailyFailureRecord,
@@ -671,7 +676,6 @@ _NIGHTLY_TEST_CASE_EXPORT_FIELDS = (
     "job_name",
     "test_model",
     "runner_os",
-    "run_on_recipe",
     "model_fo",
     "pl",
 )
@@ -2134,6 +2138,155 @@ async def list_workflow_status_branch_cards(
         total_workflows=total_workflows,
         total_runs=total_matched_runs,
     )
+
+
+def _serialize_branch_archive(row: CIBranchCardArchive) -> WorkflowBranchArchiveRecord:
+    raw_items = row.items_json if isinstance(row.items_json, list) else []
+    parsed_items: list[WorkflowBranchArchiveItem] = []
+    for item in raw_items:
+        try:
+            parsed_items.append(WorkflowBranchArchiveItem.model_validate(item))
+        except Exception:  # noqa: BLE001
+            continue
+    archived_at = row.archived_at
+    if archived_at is not None and archived_at.tzinfo is None:
+        archived_at = archived_at.replace(tzinfo=UTC)
+    return WorkflowBranchArchiveRecord(
+        id=row.id,
+        branch=row.branch,
+        is_custom_branch=bool(row.is_custom_branch),
+        title=row.title,
+        note=row.note,
+        total_workflows=int(row.total_workflows or len(parsed_items)),
+        success_workflows=int(row.success_workflows or 0),
+        failure_workflows=int(row.failure_workflows or 0),
+        running_workflows=int(row.running_workflows or 0),
+        items=parsed_items,
+        archived_by=row.archived_by,
+        archived_at=archived_at or datetime.now(UTC),
+    )
+
+
+@router.post("/workflow-status/branch-archives", response_model=WorkflowBranchArchiveRecord, status_code=status.HTTP_201_CREATED)
+async def create_workflow_branch_archive(
+    payload: WorkflowBranchArchiveCreateRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """归档分支聚合卡片当前展示的 Workflow 快照到数据库。"""
+    branch = payload.branch.strip()
+    if not branch:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="分支名不能为空")
+
+    success_count = 0
+    failure_count = 0
+    running_count = 0
+    serialized_items: list[dict[str, Any]] = []
+    for item in payload.items:
+        concl = (item.conclusion or "").lower()
+        st = (item.status or "").lower()
+        if concl == "success":
+            success_count += 1
+        elif concl in ("skipped", "neutral"):
+            pass
+        elif st not in ("completed", "success"):
+            running_count += 1
+        else:
+            failure_count += 1
+        serialized_items.append(item.model_dump(mode="json"))
+
+    row = CIBranchCardArchive(
+        branch=branch[:255],
+        is_custom_branch=bool(payload.is_custom_branch),
+        title=(payload.title or "").strip()[:255] or None,
+        note=(payload.note or "").strip()[:500] or None,
+        total_workflows=len(serialized_items),
+        success_workflows=success_count,
+        failure_workflows=failure_count,
+        running_workflows=running_count,
+        items_json=serialized_items,
+        archived_by=getattr(current_user, "username", None),
+        archived_at=datetime.now(UTC).replace(tzinfo=None),
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return _serialize_branch_archive(row)
+
+
+@router.get("/workflow-status/branch-archives", response_model=WorkflowBranchArchiveListResponse)
+async def list_workflow_branch_archives(
+    db: DbSession,
+    _: CurrentUser,
+    branch: str | None = None,
+    keyword: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+):
+    """分页查询分支聚合历史归档快照列表。"""
+    conditions = []
+    branch_clean = (branch or "").strip()
+    if branch_clean:
+        conditions.append(CIBranchCardArchive.branch == branch_clean)
+    kw = (keyword or "").strip()
+    if kw:
+        pattern = f"%{kw}%"
+        conditions.append(
+            or_(
+                CIBranchCardArchive.branch.ilike(pattern),
+                CIBranchCardArchive.title.ilike(pattern),
+                CIBranchCardArchive.note.ilike(pattern),
+                CIBranchCardArchive.archived_by.ilike(pattern),
+                cast(CIBranchCardArchive.items_json, String).ilike(pattern),
+            )
+        )
+
+    count_stmt = select(func.count(CIBranchCardArchive.id))
+    list_stmt = select(CIBranchCardArchive)
+    if conditions:
+        count_stmt = count_stmt.where(*conditions)
+        list_stmt = list_stmt.where(*conditions)
+
+    total = int((await db.execute(count_stmt)).scalar() or 0)
+    rows = (
+        await db.execute(
+            list_stmt.order_by(CIBranchCardArchive.archived_at.desc(), CIBranchCardArchive.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).scalars().all()
+    branch_rows = (
+        await db.execute(
+            select(CIBranchCardArchive.branch).distinct().order_by(CIBranchCardArchive.branch.asc())
+        )
+    ).scalars().all()
+
+    return WorkflowBranchArchiveListResponse(
+        items=[_serialize_branch_archive(r) for r in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+        branches=[str(b) for b in branch_rows if b],
+    )
+
+
+@router.delete("/workflow-status/branch-archives/{archive_id}")
+async def delete_workflow_branch_archive(
+    archive_id: int,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """删除一条分支聚合历史归档（归档人或管理员可删除）。"""
+    row = await db.get(CIBranchCardArchive, archive_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="归档记录不存在")
+    role = str(getattr(current_user, "role", "") or "").lower()
+    username = getattr(current_user, "username", None)
+    if role not in ("admin", "super_admin") and row.archived_by != username:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅管理员或归档人可删除该记录")
+    await db.delete(row)
+    await db.commit()
+    return {"deleted": True, "id": archive_id}
 
 
 @router.post("/workflow-status/sync")

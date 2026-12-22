@@ -46,3 +46,22 @@ class CIRunInputsCache(Base):
     event: Mapped[str | None] = mapped_column(String(64), nullable=True)
     inputs_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     fetched_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+
+
+class CIBranchCardArchive(Base):
+    """Persisted snapshot of a Workflow Status branch-aggregation card."""
+
+    __tablename__ = "ci_branch_card_archives"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    branch: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    is_custom_branch: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    total_workflows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    success_workflows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failure_workflows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    running_workflows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    items_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    archived_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    archived_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow, index=True)

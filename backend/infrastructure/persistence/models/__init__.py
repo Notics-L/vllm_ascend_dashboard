@@ -31,6 +31,7 @@ Base = declarative_base()
 # 导出所有模型类，方便其他地方导入
 __all__ = [
     "Base", "User", "ModelConfig", "ModelReport", "CIResult", "CIJob",
+    "CIBranchCardArchive", "CIRunInputsCache", "CIWorkflowWatchConfig",
     "DailyFailureRecord", "DailyPipelineTestCase", "DailyPipelineScheduledTask", "DailyPipelineConfig",
     "DailyPipelineTriggerHistory", "DailyPipelineCollectionRun",
     "DailyPipelineCollectionNode", "DailyPipelineMergedPR", "GitHubOperation",
@@ -70,6 +71,7 @@ __all__ = [
 
 
 from infrastructure.persistence.models.ci_workflow_watch import (
+    CIBranchCardArchive,
     CIRunInputsCache,
     CIWorkflowWatchConfig,
 )
@@ -536,7 +538,6 @@ class NightlyTestCase(Base):
     node_size = Column(Integer, nullable=False, default=1)  # 节点数
     test_model = Column(Text)  # 测试配置（yaml/py 路径，精度组存逗号分隔的模型列表）
     runner_os = Column(String(150))  # Runner 标签
-    run_on_recipe = Column(Boolean, nullable=False, default=False, server_default="0")
     model_fo = Column(String(100))  # 模型 FO（与 model_fo_mappings 按用例名双向联动）
     pl = Column(String(100))  # 责任组 PL（与 model_fo_mappings 按用例名双向联动）
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))

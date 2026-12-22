@@ -410,6 +410,58 @@ class WorkflowStatusBranchCardsResponse(BaseModel):
     total_runs: int = 0
 
 
+class WorkflowBranchArchiveItem(BaseModel):
+    """分支卡片归档快照中的单条 Workflow 展示信息。"""
+
+    workflow_key: str = Field(..., min_length=1, max_length=255)
+    workflow_name: str = Field(..., min_length=1, max_length=255)
+    display_name: str = Field(..., min_length=1, max_length=255)
+    run_id: int = Field(..., ge=1)
+    status: str | None = None
+    conclusion: str | None = None
+    created_at: datetime | None = None
+    html_url: str | None = None
+    cases: WorkflowCaseStats | None = None
+    is_replaced: bool = False
+
+
+class WorkflowBranchArchiveCreateRequest(BaseModel):
+    """创建分支聚合卡片归档请求。"""
+
+    branch: str = Field(..., min_length=1, max_length=255)
+    is_custom_branch: bool = False
+    title: str | None = Field(default=None, max_length=255)
+    note: str | None = Field(default=None, max_length=500)
+    items: list[WorkflowBranchArchiveItem] = Field(..., min_length=1, max_length=200)
+
+
+class WorkflowBranchArchiveRecord(BaseModel):
+    """单条分支聚合卡片归档记录。"""
+
+    id: int
+    branch: str
+    is_custom_branch: bool = False
+    title: str | None = None
+    note: str | None = None
+    total_workflows: int = 0
+    success_workflows: int = 0
+    failure_workflows: int = 0
+    running_workflows: int = 0
+    items: list[WorkflowBranchArchiveItem] = Field(default_factory=list)
+    archived_by: str | None = None
+    archived_at: datetime
+
+
+class WorkflowBranchArchiveListResponse(BaseModel):
+    """历史归档分页响应。"""
+
+    items: list[WorkflowBranchArchiveRecord] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
+    branches: list[str] = Field(default_factory=list)
+
+
 class WorkflowStatusDeleteRequest(BaseModel):
     run_ids: list[int] = Field(..., min_length=1, max_length=500)
 
@@ -616,7 +668,6 @@ class NightlyTestCaseBase(BaseModel):
     node_size: int = 1
     test_model: str | None = None
     runner_os: str | None = Field(None, max_length=150)
-    run_on_recipe: bool = False
     model_fo: str | None = Field(None, max_length=100)
     pl: str | None = Field(None, max_length=100)
 
@@ -635,7 +686,6 @@ class NightlyTestCaseUpdate(BaseModel):
     node_size: int | None = None
     test_model: str | None = None
     runner_os: str | None = Field(None, max_length=150)
-    run_on_recipe: bool = False
     model_fo: str | None = Field(None, max_length=100)
     pl: str | None = Field(None, max_length=100)
 

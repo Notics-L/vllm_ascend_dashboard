@@ -8,6 +8,7 @@ from sqlalchemy import inspect, text
 
 from infrastructure.db.base import engine
 from infrastructure.persistence.models.ci_workflow_watch import (
+    CIBranchCardArchive,
     CIRunInputsCache,
     CIWorkflowWatchConfig,
 )
@@ -18,6 +19,7 @@ logger = logging.getLogger(__name__)
 def _ensure_columns(sync_conn) -> int:
     CIWorkflowWatchConfig.__table__.create(sync_conn, checkfirst=True)
     CIRunInputsCache.__table__.create(sync_conn, checkfirst=True)
+    CIBranchCardArchive.__table__.create(sync_conn, checkfirst=True)
     col_info = {col["name"]: col for col in inspect(sync_conn).get_columns("ci_workflow_watch_config")}
     cols = set(col_info)
     added = 0
@@ -108,4 +110,4 @@ async def run() -> dict[str, int]:
     async with engine.begin() as conn:
         columns_added = await conn.run_sync(_ensure_columns)
     logger.info("Applied ci_workflow_watch_config migration (columns_added=%s)", columns_added)
-    return {"tables_ready": 2, "columns_added": columns_added}
+    return {"tables_ready": 3, "columns_added": columns_added}
