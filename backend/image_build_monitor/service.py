@@ -1517,15 +1517,19 @@ class ImageBuildMonitorService:
     ) -> str:
         type_zh = {"failure": "构建失败", "missing": "定时未触发", "stuck": "构建卡住"}
         type_color = {"failure": "#cf1322", "missing": "#c41d7f", "stuck": "#d46b08"}
+        type_bg = {"failure": "#fff1f0", "missing": "#fff0f6", "stuck": "#fff7e6"}
+        type_border = {"failure": "#ffccc7", "missing": "#ffadd2", "stuck": "#ffd591"}
 
-        def text_tag(label: str, color: str, bg: str, border: str) -> str:
+        def text_tag(label: str, alert_type: str) -> str:
+            color = type_color.get(alert_type, "#666")
             return (
                 f'<span style="display:inline-block;padding:2px 8px;'
-                f'background:{bg};color:{color};border:1px solid {border};'
+                f'background:{type_bg.get(alert_type, "#fafafa")};color:{color};'
+                f'border:1px solid {type_border.get(alert_type, "#d9d9d9")};'
                 f'font-size:11px;line-height:16px;white-space:nowrap;">{label}</span>'
             )
 
-        def job_pills(summary: dict[str, Any], *, stacked: bool = False) -> str:
+        def job_pills(summary: dict[str, Any]) -> str:
             def val(key: str) -> int:
                 try:
                     return int(summary.get(key) or 0)
@@ -1533,12 +1537,10 @@ class ImageBuildMonitorService:
                     return 0
 
             def metric(icon: str, label: str, count: int, color: str, bg: str) -> str:
-                block = "block" if stacked else "inline-block"
-                margin = "0 0 3px 0" if stacked else "0 6px 0 0"
                 return (
-                    f'<span style="display:{block};margin:{margin};padding:0 6px;'
+                    f'<span style="display:inline-block;margin:0 6px 6px 0;padding:2px 8px;'
                     f'background:{bg};color:{color};font-size:12px;font-weight:600;'
-                    f'line-height:19px;white-space:nowrap;">'
+                    f'line-height:18px;white-space:nowrap;">'
                     f'{icon} {label} {count}</span>'
                 )
 
@@ -1550,110 +1552,121 @@ class ImageBuildMonitorService:
                 metric("➖", "其他", val("other"), "#d46b08", "#fff7e6"),
             ])
 
-        table_rows: list[str] = []
-        for row_index, item in enumerate(rows_data):
+        cards: list[str] = []
+        for item in rows_data:
             alert = item["alert"]
             summary = item["summary"]
             run = item["run"]
-            type_label = type_zh.get(alert.alert_type, alert.alert_type)
-            color = type_color.get(alert.alert_type, "#666")
+            alert_type = alert.alert_type
+            type_label = type_zh.get(alert_type, alert_type)
+            accent = type_color.get(alert_type, "#6b7a8d")
             if item["started_at"]:
                 local_started = item["started_at"].astimezone(
                     ZoneInfo(target.timezone or "Asia/Shanghai")
                 )
-                started = (
-                    f'<div style="white-space:nowrap;">{local_started.strftime("%Y-%m-%d")}</div>'
-                    f'<div style="color:#8b98a8;padding-top:2px;">{local_started.strftime("%H:%M")}</div>'
-                )
+                started_text = local_started.strftime("%Y-%m-%d %H:%M")
             else:
-                started = "-"
+                started_text = "-"
             branch = html_lib.escape(alert.branch or (run.branch if run else None) or "-")
             event = html_lib.escape(alert.event or (run.event if run else None) or "-")
+            run_id = run.github_run_id if run else alert.github_run_id
             failed_jobs = item.get("failed_jobs") or []
-            if alert.alert_type == "failure" and failed_jobs:
-                chunks: list[str] = []
-                for job in failed_jobs[:5]:
-                    job_name = html_lib.escape(str(job.get("name") or "未命名 Job"))
-                    job_status = html_lib.escape(str(job.get("status") or "-"))
-                    steps = "、".join(
-                        html_lib.escape(str(step.get("name") or "-"))
-                        for step in (job.get("failed_steps") or [])
-                    )
-                    chunks.append(
-                        '<div style="padding:0 0 6px;">'
-                        '<div style="line-height:1.6;">'
-                        f'<span style="font-weight:600;color:#cf1322;">❌ {job_name}</span>'
-                        f'<span style="display:inline-block;margin-left:6px;padding:0 6px;'
-                        'background:#fff1f0;color:#cf1322;border:1px solid #ffccc7;'
-                        f'font-size:11px;">{job_status}</span></div>'
-                        + (
-                            '<div style="color:#8c8c8c;font-size:11px;line-height:1.6;">'
-                            f'失败步骤：{steps}</div>'
-                            if steps else ""
+
+            if alert_type == "failure":
+                if failed_jobs:
+                    chunks: list[str] = []
+                    for job in failed_jobs[:5]:
+                        job_name = html_lib.escape(str(job.get("name") or "未命名 Job"))
+                        job_status = html_lib.escape(str(job.get("status") or "-"))
+                        steps = "、".join(
+                            html_lib.escape(str(step.get("name") or "-"))
+                            for step in (job.get("failed_steps") or [])
                         )
-                        + '</div>'
+                        chunks.append(
+                            '<div style="padding:0 0 8px;">'
+                            f'<div style="font-weight:600;color:#cf1322;">❌ {job_name}'
+                            f'<span style="display:inline-block;margin-left:8px;padding:0 6px;'
+                            'background:#fff1f0;color:#cf1322;border:1px solid #ffccc7;'
+                            f'font-size:11px;font-weight:400;">{job_status}</span></div>'
+                            + (
+                                '<div style="color:#7a8797;font-size:12px;padding-top:3px;">'
+                                f'失败步骤：{steps}</div>'
+                                if steps else ""
+                            )
+                            + '</div>'
+                        )
+                    if len(failed_jobs) > 5:
+                        chunks.append(
+                            '<div style="color:#7a8797;font-size:12px;">'
+                            f'…其余 {len(failed_jobs) - 5} 个失败 Job</div>'
+                        )
+                    error_html = "".join(chunks)
+                else:
+                    summary_text = _friendly_job_summary(summary)
+                    error_html = (
+                        '<div style="line-height:1.8;">'
+                        f'run #{run_id or "-"} 构建失败'
+                        f'（状态 {html_lib.escape(str(run.status if run else "-"))}，'
+                        f'分支 {branch}，event {event}）。'
+                        f'<br>Job 汇总：{html_lib.escape(summary_text)}。'
+                        '失败 Job 明细请点击下方按钮查看 GitHub Run 日志。'
+                        '</div>'
                     )
-                if len(failed_jobs) > 5:
-                    chunks.append(
-                        '<div style="color:#8c8c8c;font-size:11px;">'
-                        f'…其余 {len(failed_jobs) - 5} 个失败 Job</div>'
-                    )
-                error_html = "".join(chunks)
             else:
                 text = _humanize_alert_text(item["error_text"])
-                parts = [part.strip() for part in re.split(r"[；;]", text) if part.strip()]
-                if len(parts) > 1:
-                    error_html = '<div style="line-height:1.7;">' + "".join(
-                        '<div style="padding:2px 0 2px 8px;border-left:2px solid #ffd6d6;">'
-                        f'{html_lib.escape(part)}</div>'
-                        for part in parts
-                    ) + "</div>"
-                else:
-                    error_html = (
-                        '<div style="padding:6px 8px;border-left:3px solid #ffccc7;'
-                        'background:#fff8f8;line-height:1.6;color:#5b6b7f;">'
-                        f'{html_lib.escape(text)}</div>'
-                    )
+                error_html = (
+                    '<div style="line-height:1.8;">'
+                    f'{html_lib.escape(text).replace(chr(10), "<br>")}'
+                    '</div>'
+                )
+
             run_url = html_lib.escape(alert.run_url or "")
             link_html = (
                 f'<a href="{run_url}" target="_blank" style="display:inline-block;'
-                'padding:5px 9px;background:#1677ff;color:#ffffff;'
-                'text-decoration:none;font-size:11px;font-weight:600;white-space:nowrap;">'
-                '查看 Run</a>'
+                'padding:8px 16px;background:#1677ff;color:#ffffff;'
+                'text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap;">'
+                '查看 GitHub Run</a>'
                 if run_url
-                else '<span style="color:#bfbfbf;">-</span>'
+                else ''
             )
-            job_html = job_pills(summary, stacked=True)
-            type_tag_bg = {
-                "failure": ("#fff1f0", "#ffccc7"),
-                "missing": ("#fff0f6", "#ffadd2"),
-                "stuck": ("#fff7e6", "#ffd591"),
-            }.get(alert.alert_type, ("#fafafa", "#d9d9d9"))
-            type_html = text_tag(type_label, color, type_tag_bg[0], type_tag_bg[1])
-            row_bg = "#fbfcfe" if row_index % 2 == 0 else "#ffffff"
-            table_rows.append(
-                f'<tr bgcolor="{row_bg}">'
-                f'<td valign="top" style="padding:10px 6px;color:#5b6b7f;border-bottom:1px solid #eef1f6;">{started}</td>'
-                f'<td valign="top" style="padding:10px 6px;border-bottom:1px solid #eef1f6;">{type_html}</td>'
-                f'<td valign="top" style="padding:10px 6px;word-break:break-all;border-bottom:1px solid #eef1f6;">'
-                f'<div style="color:#26323f;font-weight:600;">{branch}</div>'
-                f'<div style="color:#8b98a8;font-size:11px;padding-top:3px;">{event}</div></td>'
-                f'<td valign="top" style="padding:10px 6px;color:#5b6b7f;word-break:break-word;border-bottom:1px solid #eef1f6;">{error_html}</td>'
-                f'<td valign="top" style="padding:10px 6px;border-bottom:1px solid #eef1f6;">{job_html}</td>'
-                f'<td valign="top" style="padding:10px 6px;border-bottom:1px solid #eef1f6;">{link_html}</td>'
-                f'</tr>'
+            job_html = job_pills(summary)
+            card = (
+                '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+                'border="0" style="width:100%;border-collapse:collapse;margin:0 0 12px;'
+                f'border:1px solid #e6e9f0;border-left:4px solid {accent};background:#ffffff;">'
+                '<tr><td style="padding:16px 18px;">'
+                '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
+                '<tr>'
+                f'<td valign="middle">{text_tag(type_label, alert_type)}'
+                f'<span style="margin-left:10px;font-size:15px;font-weight:700;color:#26323f;">'
+                f'{started_text}</span></td>'
+                f'<td align="right" valign="middle" style="font-size:12px;color:#8b98a8;white-space:nowrap;">'
+                f'run #{run_id or "-"}</td>'
+                '</tr></table>'
+                f'<div style="margin-top:8px;font-size:12px;color:#6b7a8d;">'
+                f'分支 <strong style="color:#26323f;">{branch}</strong>'
+                f'&nbsp;&nbsp;·&nbsp;&nbsp;Event <strong style="color:#26323f;">{event}</strong></div>'
+                '<div style="margin-top:12px;padding:12px 14px;background:#fafbfc;'
+                f'border:1px solid #eef1f6;border-left:3px solid {accent};'
+                'font-size:13px;color:#425466;">'
+                f'{error_html}</div>'
+                '<div style="margin-top:12px;font-size:12px;color:#8b98a8;'
+                'font-weight:700;">Job 统计</div>'
+                f'<div style="margin-top:6px;">{job_html}</div>'
+                f'<div style="margin-top:14px;">{link_html}</div>'
+                '</td></tr></table>'
             )
+            cards.append(card)
 
-        aggregate_html = job_pills(aggregate)
         alert_total = sum(type_counts.values())
 
         def stat_card(label: str, value: int, color: str, bg: str, border: str) -> str:
             return (
-                '<td width="25%" valign="top" style="padding:0 4px;">'
+                '<td width="25%" valign="top" style="padding:0 5px;">'
                 '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
                 f'border="0" style="width:100%;border-collapse:collapse;border:1px solid {border};">'
-                f'<tr><td bgcolor="{bg}" style="padding:12px 14px;">'
-                f'<div style="font-size:24px;font-weight:700;line-height:1.15;color:{color};">{value}</div>'
+                f'<tr><td bgcolor="{bg}" align="center" style="padding:14px 10px;">'
+                f'<div style="font-size:22px;font-weight:700;line-height:1.2;color:{color};">{value}</div>'
                 f'<div style="padding-top:4px;font-size:12px;color:#6b7a8d;">{label}</div>'
                 '</td></tr></table></td>'
             )
@@ -1668,30 +1681,30 @@ class ImageBuildMonitorService:
             + '</tr></table>'
         )
 
-        html = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+        return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="x-apple-disable-message-reformatting"></head>
 <body style="margin:0;padding:0;background:#eef1f6;color:#26323f;
 font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif;
 -webkit-text-size-adjust:100%;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef1f6">
-<tr><td align="center" style="padding:24px 10px;">
-<table role="presentation" width="700" cellpadding="0" cellspacing="0" border="0"
-style="width:700px;max-width:700px;border-collapse:collapse;background:#ffffff;border:1px solid #e6e9f0;">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+style="width:100%;max-width:1400px;border-collapse:collapse;background:#ffffff;border:1px solid #e6e9f0;">
 
-  <tr><td bgcolor="#cf1322" style="padding:24px 28px;">
+  <tr><td bgcolor="#cf1322" style="padding:24px 30px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
       <tr>
         <td valign="middle" style="color:#ffffff;">
-          <div style="font-size:20px;font-weight:700;line-height:1.4;color:#ffffff;">⚠ 镜像构建异常告警</div>
+          <div style="font-size:19px;font-weight:700;line-height:1.4;color:#ffffff;">⚠ 镜像构建异常告警</div>
           <div style="padding-top:6px;font-size:13px;line-height:1.6;color:#ffe1e1;">
             {html_lib.escape(wf.repo_name)} / {html_lib.escape(wf.workflow_name)}
           </div>
         </td>
         <td align="right" valign="middle" style="white-space:nowrap;">
           <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-            <tr><td bgcolor="#ffffff" style="padding:8px 14px;color:#cf1322;font-size:13px;">
-              共 <strong style="font-size:20px;">{alert_total}</strong> 条异常
+            <tr><td bgcolor="#ffffff" style="padding:8px 16px;color:#cf1322;font-size:13px;">
+              共 <strong style="font-size:19px;">{alert_total}</strong> 条异常
             </td></tr>
           </table>
         </td>
@@ -1699,61 +1712,38 @@ style="width:700px;max-width:700px;border-collapse:collapse;background:#ffffff;b
     </table>
   </td></tr>
 
-  <tr><td style="padding:22px 24px 0;">
+  <tr><td style="padding:20px 24px 0;">
     {stat_cards_html}
   </td></tr>
 
-  <tr><td style="padding:16px 28px 0;">
+  <tr><td style="padding:16px 30px 0;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
     bgcolor="#f7f9fc" style="width:100%;border-collapse:collapse;border:1px solid #eef1f6;">
-      <tr><td style="padding:12px 16px;font-size:13px;color:#5b6b7f;line-height:2;">
-        <div><span style="color:#8b98a8;">仓库</span>&nbsp;&nbsp;<strong style="color:#26323f;">{html_lib.escape(wf.repo_owner)}/{html_lib.escape(wf.repo_name)}</strong></div>
-        <div><span style="color:#8b98a8;">Workflow</span>&nbsp;&nbsp;<strong style="color:#26323f;">{html_lib.escape(wf.workflow_name)}</strong></div>
-        <div><span style="color:#8b98a8;">统计区间</span>&nbsp;&nbsp;<strong style="color:#26323f;">{html_lib.escape(window_label)}</strong></div>
+      <tr><td style="padding:14px 18px;font-size:13px;color:#5b6b7f;line-height:2;">
+        <div><span style="color:#8b98a8;display:inline-block;width:76px;">仓库</span><strong style="color:#26323f;">{html_lib.escape(wf.repo_owner)}/{html_lib.escape(wf.repo_name)}</strong></div>
+        <div><span style="color:#8b98a8;display:inline-block;width:76px;">Workflow</span><strong style="color:#26323f;">{html_lib.escape(wf.workflow_name)}</strong></div>
+        <div><span style="color:#8b98a8;display:inline-block;width:76px;">统计区间</span><strong style="color:#26323f;">{html_lib.escape(window_label)}</strong></div>
       </td></tr>
     </table>
   </td></tr>
 
-  <tr><td style="padding:16px 28px 0;">
+  <tr><td style="padding:16px 30px 0;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
     style="width:100%;border-collapse:collapse;border:1px solid #eef1f6;">
-      <tr><td style="padding:12px 16px;">
+      <tr><td style="padding:14px 18px;">
         <div style="padding-bottom:8px;font-size:12px;font-weight:700;color:#8b98a8;">失败运行 JOB 合计</div>
-        <div>{aggregate_html}</div>
+        <div>{job_pills(aggregate)}</div>
       </td></tr>
     </table>
   </td></tr>
 
-  <tr><td style="padding:22px 28px 0;">
-    <div style="padding-bottom:10px;font-size:15px;font-weight:700;color:#26323f;">异常明细</div>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-    style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #e6e9f0;">
-      <colgroup>
-        <col style="width:82px;">
-        <col style="width:76px;">
-        <col style="width:132px;">
-        <col>
-        <col style="width:100px;">
-        <col style="width:92px;">
-      </colgroup>
-      <thead>
-        <tr bgcolor="#f7f9fc" style="color:#6b7a8d;text-align:left;">
-          <th align="left" style="padding:10px 6px;font-weight:600;border-bottom:1px solid #e6e9f0;">启动时间</th>
-          <th align="left" style="padding:10px 6px;font-weight:600;border-bottom:1px solid #e6e9f0;">类型</th>
-          <th align="left" style="padding:10px 6px;font-weight:600;border-bottom:1px solid #e6e9f0;">分支 / Event</th>
-          <th align="left" style="padding:10px 6px;font-weight:600;border-bottom:1px solid #e6e9f0;">错误概况</th>
-          <th align="left" style="padding:10px 6px;font-weight:600;border-bottom:1px solid #e6e9f0;">Job 统计</th>
-          <th align="left" style="padding:10px 6px;font-weight:600;border-bottom:1px solid #e6e9f0;">链接</th>
-        </tr>
-      </thead>
-      <tbody>
-        {''.join(table_rows)}
-      </tbody>
-    </table>
+  <tr><td style="padding:22px 30px 0;">
+    <div style="padding-bottom:12px;font-size:15px;font-weight:700;color:#26323f;">异常明细</div>
+    {''.join(cards)}
   </td></tr>
 
-  <tr><td style="padding:18px 28px 24px;">
-    <div style="border-top:1px solid #eef1f6;padding-top:12px;color:#8b98a8;font-size:11px;line-height:1.8;">
+  <tr><td style="padding:8px 30px 24px;">
+    <div style="border-top:1px solid #eef1f6;padding-top:12px;color:#8b98a8;font-size:12px;line-height:1.8;">
       按启动时间倒序排列；同一次运行仅汇总为一行，可在 GitHub Run 中查看完整日志。<br>
       vLLM Ascend Dashboard 镜像构建监控自动发送
     </div>
@@ -1763,7 +1753,6 @@ style="width:700px;max-width:700px;border-collapse:collapse;background:#ffffff;b
 </td></tr>
 </table>
 </body></html>"""
-        return html
 
     async def _send_alerts_email(
         self,
