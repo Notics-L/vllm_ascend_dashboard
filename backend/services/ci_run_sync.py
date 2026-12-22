@@ -10,7 +10,7 @@ import time
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.clients.github_client import GitHubClient
@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 FAILED_JOB_CONCLUSIONS = ("failure", "timed_out", "startup_failure", "cancelled")
+RERUN_SUCCESS_NOTE = "重跑成功"
 _INFRA_JOB_RE = re.compile(
     r"^(build image|remove node taints|setup|prepare|cleanup|notify|summary|report)",
     re.IGNORECASE,
@@ -336,6 +337,33 @@ def _is_test_job_candidate(job_name: str, has_snapshot: bool) -> bool:
     return "(" in name or "/" in name
 
 
+def mark_rerun_succeeded_note(existing_notes: str | None) -> str:
+    """Fill or append '重跑成功' into progress notes idempotently without losing manual notes."""
+    cleaned = (existing_notes or "").strip()
+    if not cleaned:
+        return RERUN_SUCCESS_NOTE
+    if RERUN_SUCCESS_NOTE in cleaned:
+        return cleaned
+    return f"{cleaned}；{RERUN_SUCCESS_NOTE}"
+
+
+def _latest_job_by_name(jobs: list[CIJob]) -> dict[str, CIJob]:
+    """Return the latest CIJob per job_name across attempts for a single run."""
+    latest: dict[str, CIJob] = {}
+    latest_key: dict[str, tuple[int, datetime, int]] = {}
+    for job in jobs:
+        attempt = extract_run_attempt(job.data) or 0
+        ts = job.completed_at or job.started_at or datetime.min
+        if ts.tzinfo is not None:
+            ts = ts.astimezone(UTC).replace(tzinfo=None)
+        key = (attempt, ts, int(job.job_id or 0))
+        prev_key = latest_key.get(job.job_name)
+        if prev_key is None or key >= prev_key:
+            latest[job.job_name] = job
+            latest_key[job.job_name] = key
+    return latest
+
+
 async def sync_run_failure_records(
     db: AsyncSession,
     run: CIResult,
@@ -345,27 +373,53 @@ async def sync_run_failure_records(
     repository: str,
     track_branch: str | None = None,
 ) -> dict[str, int]:
-    """Option B realtime failure sync: insert/update failed jobs immediately, delete them once they succeed."""
+    """Option B realtime failure sync: insert/update failed jobs immediately; keep rows and mark '重跑成功' in notes when rerun succeeds."""
     if not track_failures:
         return {"inserted": 0, "updated": 0, "deleted": 0}
 
-    # If the entire run succeeded, remove any stale failure rows for this run immediately
+    # If the entire run succeeded (e.g. after re-run), keep tracked failure rows and fill '重跑成功' in progress (notes).
     if is_run_succeeded(run.status, run.conclusion):
-        res = await db.execute(
-            delete(DailyFailureRecord).where(DailyFailureRecord.run_id == run.run_id)
-        )
-        return {"inserted": 0, "updated": 0, "deleted": int(getattr(res, "rowcount", 0) or 0)}
+        existing_rows = (
+            await db.execute(
+                select(DailyFailureRecord).where(DailyFailureRecord.run_id == run.run_id)
+            )
+        ).scalars().all()
+        updated = 0
+        for row in existing_rows:
+            next_notes = mark_rerun_succeeded_note(row.notes)
+            if next_notes != row.notes:
+                row.notes = next_notes
+                updated += 1
+        return {"inserted": 0, "updated": updated, "deleted": 0}
+
+    if not jobs:
+        return {"inserted": 0, "updated": 0, "deleted": 0}
+
+    latest_by_name = _latest_job_by_name(jobs)
+    succeeded_names = {
+        name
+        for name, job in latest_by_name.items()
+        if (job.status or "").lower() == "completed" and (job.conclusion or "").lower() == "success"
+    }
+
+    updated = 0
+    if succeeded_names:
+        succeeded_rows = (
+            await db.execute(
+                select(DailyFailureRecord).where(
+                    DailyFailureRecord.run_id == run.run_id,
+                    DailyFailureRecord.job_name.in_(list(succeeded_names)),
+                )
+            )
+        ).scalars().all()
+        for row in succeeded_rows:
+            next_notes = mark_rerun_succeeded_note(row.notes)
+            if next_notes != row.notes:
+                row.notes = next_notes
+                updated += 1
 
     run_attempt = extract_run_attempt(run.data)
     current_jobs = [job for job in jobs if is_current_run_attempt(job.data, run_attempt)]
-    if not current_jobs:
-        return {"inserted": 0, "updated": 0, "deleted": 0}
-
-    succeeded_names = {
-        job.job_name
-        for job in current_jobs
-        if (job.status or "").lower() == "completed" and (job.conclusion or "").lower() == "success"
-    }
     failed_jobs = [
         job
         for job in current_jobs
@@ -373,18 +427,8 @@ async def sync_run_failure_records(
         and (job.conclusion or "").lower() in FAILED_JOB_CONCLUSIONS
     ]
 
-    deleted = 0
-    if succeeded_names:
-        del_res = await db.execute(
-            delete(DailyFailureRecord).where(
-                DailyFailureRecord.run_id == run.run_id,
-                DailyFailureRecord.job_name.in_(list(succeeded_names)),
-            )
-        )
-        deleted += int(getattr(del_res, "rowcount", 0) or 0)
-
     if not failed_jobs:
-        return {"inserted": 0, "updated": 0, "deleted": deleted}
+        return {"inserted": 0, "updated": updated, "deleted": 0}
 
     raw_hw = (run.workflow_name or "").strip()
     if raw_hw.lower().startswith("nightly-"):
@@ -413,7 +457,6 @@ async def sync_run_failure_records(
     existing_by_run_job = {(r.run_id, r.job_name): r for r in existing_rows}
 
     inserted = 0
-    updated = 0
     owner, repo = parse_repo_owner_name(repository)
     is_rerun_attempt = run_attempt is not None and run_attempt > 1
     existing_run_dates = [
@@ -565,7 +608,7 @@ async def sync_run_failure_records(
                 row.report_date = run_report_date
                 updated += 1
 
-    return {"inserted": inserted, "updated": updated, "deleted": deleted}
+    return {"inserted": inserted, "updated": updated, "deleted": 0}
 
 
 async def upsert_run_and_jobs_from_github(

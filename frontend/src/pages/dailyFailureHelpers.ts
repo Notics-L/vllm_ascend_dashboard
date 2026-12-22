@@ -282,7 +282,7 @@ export function dedupeLatestPerRun(rows: DailyFailureRow[]): DailyFailureRow[] {
 export function isProgressResolved(record: DailyFailureJob): boolean {
   if (record.processing_status === '已关闭') return true
   const text = `${record.progress || ''} ${record.notes || ''}`
-  return /通过|已解决|已修复|恢复/.test(text)
+  return /通过|已解决|已修复|恢复|重跑成功/.test(text)
 }
 
 export const EXPORT_COLUMNS: ExportColumnDef[] = [

@@ -789,7 +789,7 @@ class CICollector:
                     # 强制刷新模式下，即使已存在也要更新
                     logger.debug(f"Run {run_id} exists, but force refresh enabled")
 
-                # 获取并保存 job 详细信息，并按方案 B 实时同步失败追踪（失败立即落库，成功自动删除）
+                # 获取并保存 job 详细信息，并按方案 B 实时同步失败追踪（失败立即落库，重跑成功在进展填入「重跑成功」）
                 try:
                     await self._collect_jobs(
                         run_id,

@@ -1130,9 +1130,8 @@ class CIDailyReportBuilder:
             analysis = analyses.get(rec.job_id) if rec.job_id else None
             case = case_detail.get((rec.run_id, rec.job_id)) or case_detail.get((rec.run_id, -1))
 
-            # 重跑感知：仅同 Run 重试（run_id 相同）成功时才隐藏旧失败；
-            # 若是后续其他轮次（不同 run_id）通过，则保留该追踪记录并标记 recovered_by_run_id，
-            # 既保持与「每日失败追踪」和趋势数据 100% 一致，又直观提示该用例后续已恢复。
+            # 重跑感知：同 Run 重跑或后续轮次重跑通过时均保留该追踪记录并标记 recovered_by_run_id，
+            # 既保持与「每日失败追踪」（重跑成功自动填进展）和趋势数据 100% 一致，又直观提示该用例已恢复。
             rerun_job = (
                 self._latest_rerun_for_record(
                     rec,
@@ -1144,8 +1143,6 @@ class CIDailyReportBuilder:
             )
             recovered_by_run_id: int | None = None
             if rerun_job is not None and (rerun_job.conclusion or "").lower() == "success":
-                if rerun_job.run_id == rec.run_id:
-                    continue
                 recovered_by_run_id = rerun_job.run_id
 
             branch = rec.source_branch or (run.branch if run else None) or "main"
