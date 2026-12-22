@@ -195,10 +195,11 @@ export function resolveHardwareInfo(record: DailyFailureJob): { base: string; la
 }
 
 export function resolveBranch(record: DailyFailureJob): string | null {
-  if (record.branch) return record.branch
+  if (record.branch?.trim()) return record.branch.trim()
+  if (record.source_branch?.trim()) return record.source_branch.trim()
   const match = record.job_name.match(/\(\s*([^,()]+)\s*,/)
   if (match?.[1]?.trim()) return match[1].trim()
-  return record.source_branch || null
+  return null
 }
 
 export function extractModelFromJobName(raw: string | null | undefined): string | null {

@@ -9,12 +9,14 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
+from api.v1.ci import _resolve_daily_failure_branch
 from collector.ci import CICollector
 from collector.nightly_data import NightlyDataCollector
 from infrastructure.persistence.models import DailyFailureRecord
 from reporting.ci_daily_report_builder import CIDailyReportBuilder
 from services.ci_run_sync import (
     _resolve_track_failures_for_run,
+    _source_branch_for_job,
     match_watch_rules_for_run,
     refresh_single_run_from_github,
     rule_could_match_without_inputs,
@@ -24,6 +26,7 @@ from services.ci_workflow_watch import (
     WorkflowRuleItemSchema,
     WorkflowWatchConfigSchema,
     WorkflowWatchRuleSchema,
+    _match_value,
     evaluate_watch_rules,
     is_workflow_file_pattern,
     pick_sample_job_id,
@@ -571,3 +574,29 @@ def test_pick_sample_job_id_prefers_completed_non_skipped() -> None:
     )
     assert pick_sample_job_id([{"id": 7, "status": "queued", "conclusion": None}]) == 7
     assert pick_sample_job_id([]) is None
+
+
+def test_match_value_treats_quoted_empty_literals_as_empty_string() -> None:
+    assert _match_value("", "equals", "''") is True
+    assert _match_value("", "equals", '""') is True
+    assert _match_value("presmoke", "equals", "''") is False
+    assert _match_value("", "not_equals", "''") is False
+    assert _match_value("", "not_equals", '""') is False
+    assert _match_value("ascend", "not_equals", "''") is True
+    assert _match_value("ascend", "not_equals", '""') is True
+
+
+def test_daily_failure_branch_resolution_prefers_real_branch_over_sanitized_job_name() -> None:
+    job = SimpleNamespace(
+        job_name="single-node (releases-v0.34.0, qwen_3_6_27b_w8a8_A3) / qwen_3_6_27b_w8a8_A3",
+    )
+    assert _source_branch_for_job(job, "releases/v0.34.0") == "releases/v0.34.0"  # type: ignore[arg-type]
+    assert _source_branch_for_job(job, "") == "releases-v0.34.0"  # type: ignore[arg-type]
+
+    rec = SimpleNamespace(
+        source_branch="releases/v0.34.0",
+        job_name="single-node (releases-v0.34.0, qwen_3_6_27b_w8a8_A3) / qwen_3_6_27b_w8a8_A3",
+    )
+    assert _resolve_daily_failure_branch(rec) == "releases/v0.34.0"  # type: ignore[arg-type]
+    rec_fallback = SimpleNamespace(source_branch="", job_name=job.job_name)
+    assert _resolve_daily_failure_branch(rec_fallback) == "releases-v0.34.0"  # type: ignore[arg-type]

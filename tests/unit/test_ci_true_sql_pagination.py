@@ -284,6 +284,45 @@ async def test_daily_failures_true_sql_pagination_and_filters(
     assert by_unset.total == 1
     assert by_unset.items[0].run_id == 5002
 
+    # Release branches must NOT be hidden when tracked into daily_failure_records,
+    # and persisted source_branch ('releases/v0.34.0') takes precedence over sanitized job_name.
+    ci_mysql_session.add(
+        DailyFailureRecord(
+            report_date=date(2026, 12, 22),
+            source_branch="releases/v0.34.0",
+            workflow_name="Nightly-A3-560T",
+            job_name="single-node (releases-v0.34.0, qwen_3_6_27b_w8a8_A3) / qwen_3_6_27b_w8a8_A3",
+            display_name="qwen_3_6_27b_w8a8_A3",
+            run_id=5003,
+            job_id=6003,
+            hardware="A3",
+            deployment_type="single-node",
+            started_at=now,
+            completed_at=now,
+        )
+    )
+    await ci_mysql_session.commit()
+
+    by_rel = await list_daily_failures_paginated(
+        db=ci_mysql_session,
+        start_date=None,
+        end_date=None,
+        branches=["releases/v0.34.0"],
+        keyword=None,
+        run_id=None,
+        hardwares=None,
+        model_fos=None,
+        owners=None,
+        is_ci_issue=None,
+        problem_categories=None,
+        page=1,
+        page_size=10,
+    )
+    assert by_rel.total == 1
+    assert by_rel.items[0].run_id == 5003
+    assert by_rel.items[0].source_branch == "releases/v0.34.0"
+    assert "releases/v0.34.0" in by_rel.filter_options.branches
+
 
 @pytest.mark.asyncio
 async def test_failure_analysis_list_true_sql_pagination(ci_mysql_session: AsyncSession) -> None:

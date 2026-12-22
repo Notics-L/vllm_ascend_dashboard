@@ -310,10 +310,13 @@ def _extract_yaml_from_job(job_name: str) -> str | None:
 
 
 def _source_branch_for_job(job: CIJob, run_branch: str | None) -> str:
+    cleaned_run_branch = (run_branch or "").strip()
+    if cleaned_run_branch:
+        return cleaned_run_branch
     m = re.search(r"\(\s*([^,()]+)\s*,", job.job_name or "")
     if m and m.group(1).strip():
         return m.group(1).strip()
-    return (run_branch or "main").strip() or "main"
+    return "main"
 
 
 def _is_test_job_candidate(job_name: str, has_snapshot: bool) -> bool:
@@ -460,13 +463,18 @@ async def sync_run_failure_records(
             ).scalar_one_or_none()
 
         if existing is not None:
-            if not is_rerun_attempt and existing.report_date != report_date:
+            target_report_date = (
+                report_date
+                if (not is_rerun_attempt and existing.report_date != report_date)
+                else existing.report_date
+            )
+            if target_report_date != existing.report_date or existing.source_branch != branch:
                 conflict = (
                     await db.execute(
                         select(DailyFailureRecord.id).where(
                             and_(
-                                DailyFailureRecord.report_date == report_date,
-                                DailyFailureRecord.source_branch == existing.source_branch,
+                                DailyFailureRecord.report_date == target_report_date,
+                                DailyFailureRecord.source_branch == branch,
                                 DailyFailureRecord.workflow_name == existing.workflow_name,
                                 DailyFailureRecord.job_name == existing.job_name,
                                 DailyFailureRecord.id != existing.id,
@@ -475,7 +483,8 @@ async def sync_run_failure_records(
                     )
                 ).scalar_one_or_none()
                 if conflict is None:
-                    existing.report_date = report_date
+                    existing.report_date = target_report_date
+                    existing.source_branch = branch
             existing.run_id = run.run_id
             existing.job_id = job.job_id
             existing.conclusion = job.conclusion

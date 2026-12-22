@@ -19,7 +19,7 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, Response, Up
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from sqlalchemy import String, and_, case, cast, delete, false, func, or_, select, text, tuple_
+from sqlalchemy import String, case, cast, delete, false, func, or_, select, text, tuple_
 from sqlalchemy.orm import defer
 
 from api.deps import CurrentAdminUser, CurrentSuperAdminUser, CurrentUser, DbSession
@@ -4478,19 +4478,14 @@ async def _resolve_live_daily_failure_fos(
 
 
 def _resolve_daily_failure_branch(rec: DailyFailureRecord) -> str | None:
-    """Resolve branch name consistently with DailyFailureTracking UI."""
+    """Resolve branch name consistently, preferring persisted source_branch over job_name prefix."""
+    cleaned = (getattr(rec, "source_branch", None) or "").strip()
+    if cleaned:
+        return cleaned
     match = re.search(r"\(\s*([^,()]+)\s*,", rec.job_name or "")
     if match and match.group(1).strip():
         return match.group(1).strip()
-    cleaned = (getattr(rec, "source_branch", None) or "").strip()
-    return cleaned or None
-
-
-def _is_release_daily_failure(rec: DailyFailureRecord) -> bool:
-    branch = _resolve_daily_failure_branch(rec)
-    if branch and re.match(r"^(?:releases?\b|releases?/)", branch, re.IGNORECASE):
-        return True
-    return bool(re.search(r"\(\s*releases?/", rec.job_name or "", re.IGNORECASE))
+    return None
 
 
 def _resolve_daily_failure_hardware_label(rec: DailyFailureRecord) -> str:
@@ -4633,12 +4628,6 @@ async def list_daily_failures_paginated(
             ) from None
         date_conditions.append(DailyFailureRecord.report_date <= parsed_end_date)
 
-    non_release_cond = and_(
-        ~func.lower(func.coalesce(DailyFailureRecord.source_branch, "")).like("release%"),
-        ~func.lower(func.coalesce(DailyFailureRecord.job_name, "")).like("%(release/%"),
-        ~func.lower(func.coalesce(DailyFailureRecord.job_name, "")).like("%(releases/%"),
-    )
-
     # 1) 仅按轻量 DISTINCT 元数据生成当前日期范围的下拉筛选项（不加载整表 ORM 行）
     meta_rows = (
         await db.execute(
@@ -4652,7 +4641,7 @@ async def list_daily_failures_paginated(
                 DailyFailureRecord.model_fo,
                 DailyFailureRecord.owner,
             )
-            .where(*date_conditions, non_release_cond)
+            .where(*date_conditions)
             .distinct()
         )
     ).all()
@@ -4690,15 +4679,13 @@ async def list_daily_failures_paginated(
     matched_fo_tuples: set[tuple[str, str, str]] = set()
 
     for m_branch, m_wf, m_hw, m_dep, m_job, m_disp, m_fo, m_owner in meta_rows:
-        # 复用与展示完全一致的分支 / 机型 / 实时 FO 推导规则
-        b_match = re.search(r"\(\s*([^,()]+)\s*,", m_job or "")
-        resolved_br = (
-            b_match.group(1).strip()
-            if (b_match and b_match.group(1).strip())
-            else ((m_branch or "").strip() or None)
-        )
-        if resolved_br and re.match(r"^(?:releases?\b|releases?/)", resolved_br, re.IGNORECASE):
-            continue
+        # 复用与展示完全一致的分支 / 机型 / 实时 FO 推导规则（优先保留真实 source_branch）
+        cleaned_branch = (m_branch or "").strip()
+        if cleaned_branch:
+            resolved_br: str | None = cleaned_branch
+        else:
+            b_match = re.search(r"\(\s*([^,()]+)\s*,", m_job or "")
+            resolved_br = b_match.group(1).strip() if (b_match and b_match.group(1).strip()) else None
         if resolved_br:
             branch_options.add(resolved_br)
         if branch_set and (resolved_br or "") in branch_set:
@@ -4775,7 +4762,7 @@ async def list_daily_failures_paginated(
                 )
                 .label("rn"),
             )
-            .where(*date_conditions, non_release_cond)
+            .where(*date_conditions)
             .cte("daily_failure_latest_ranked")
         )
 

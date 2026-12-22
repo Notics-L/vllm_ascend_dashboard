@@ -501,7 +501,12 @@ class NightlyDataCollector:
                     if job.job_id is not None:
                         existing_by_job_id[job.job_id] = existing
                 is_rerun = (workflow_attempt.get(job.run_id) or 1) > 1
-                if not is_rerun and str(existing.report_date) != report_date:
+                target_report_date = (
+                    report_date
+                    if (not is_rerun and str(existing.report_date) != report_date)
+                    else str(existing.report_date)
+                )
+                if target_report_date != str(existing.report_date) or existing.source_branch != branch:
                     old_key = (
                         str(existing.report_date),
                         existing.source_branch,
@@ -509,15 +514,16 @@ class NightlyDataCollector:
                         existing.job_name,
                     )
                     target_key = (
-                        report_date,
-                        existing.source_branch,
+                        target_report_date,
+                        branch,
                         existing.workflow_name,
                         existing.job_name,
                     )
                     conflict_row = existing_by_key.get(target_key)
                     if conflict_row is None or conflict_row is existing:
                         existing_by_key.pop(old_key, None)
-                        existing.report_date = date.fromisoformat(report_date)
+                        existing.report_date = date.fromisoformat(target_report_date)
+                        existing.source_branch = branch
                         existing_by_key[target_key] = existing
                         corrected_count += 1
                 if problem_category and not existing.updated_by and existing.problem_category != problem_category:

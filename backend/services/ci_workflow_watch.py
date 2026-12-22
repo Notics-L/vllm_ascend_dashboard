@@ -683,6 +683,8 @@ async def load_or_fetch_run_inputs(
 def _match_value(actual: str, operator: RuleOperator, expected: str) -> bool:
     actual_norm = actual.strip()
     expected_norm = expected.strip()
+    if operator != "regex" and expected_norm in ("''", '""'):
+        expected_norm = ""
     a_low = actual_norm.lower()
     e_low = expected_norm.lower()
     if operator == "equals":

@@ -61,7 +61,6 @@ import {
   filterDailyFailureJobs,
   formatAnalysisExportCell,
   formatProblemCategories,
-  isReleaseBranch,
   loadVisibleColumnKeys,
   mapVisibleColsToExportCols,
   parseProblemCategories,
@@ -462,7 +461,7 @@ function DailyFailureTracking() {
           ...(draft ? { ...draft, ...(draft.progress !== undefined ? { notes: draft.progress } : {}) } : {}),
         }
       }))
-      .filter(job => !isReleaseBranch(job) && !deletedSet.has(job.id))
+      .filter(job => !deletedSet.has(job.id))
     return dedupeLatestPerRun(flattened).sort((a, b) => {
       if (a._date !== b._date) return b._date.localeCompare(a._date)
       const branchCmp = (resolveBranch(a) || '').localeCompare(resolveBranch(b) || '')
