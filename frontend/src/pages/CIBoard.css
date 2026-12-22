@@ -256,8 +256,16 @@
   border-bottom: 1px solid #edf0f5;
 }
 
-.ci-board-page .ant-table-tbody > tr:hover > td {
-  background: #f8fafc;
+.ci-board-page .ant-table-wrapper .ant-table-tbody > tr.ant-table-row:not(.ant-table-row-selected) > td.ant-table-cell-row-hover {
+  background: #f5f8fc;
+}
+
+.ci-board-page .ant-table-wrapper .ant-table-tbody > tr.ant-table-row.ant-table-row-selected > td {
+  background: #e6f4ff;
+}
+
+.ci-board-page .ant-table-wrapper .ant-table-tbody > tr.ant-table-row.ant-table-row-selected > td.ant-table-cell-row-hover {
+  background: #d8ecff;
 }
 
 .ci-board-page .ant-table-pagination {
@@ -596,8 +604,8 @@ body.ci-board-theme .ant-popover a:hover {
   line-height: 1.5;
 }
 
-.ci-failure-sheet-table .ant-table-cell.ci-failure-date-cell {
-  background: #fafcff !important;
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell {
+  background: #fafcff;
   vertical-align: middle;
   text-align: center;
   cursor: pointer;
@@ -605,12 +613,22 @@ body.ci-board-theme .ant-popover a:hover {
   transition: background-color 0.15s ease;
 }
 
-.ci-failure-sheet-table .ant-table-cell.ci-failure-date-cell:hover {
-  background: #edf4ff !important;
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell:not(.ci-failure-date-cell-selected):hover,
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-branch:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover,
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover,
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-branch:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover {
+  background: #edf4ff;
 }
 
-.ci-failure-sheet-table .ant-table-cell.ci-failure-date-cell-selected {
-  background: #e6f4ff !important;
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell.ci-failure-date-cell-selected {
+  background: #e6f4ff;
+}
+
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell.ci-failure-date-cell-selected:hover,
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-branch.ci-failure-date-cell-selected.ant-table-cell-row-hover,
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run.ci-failure-date-cell-selected.ant-table-cell-row-hover,
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-branch:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run.ci-failure-date-cell-selected.ant-table-cell-row-hover {
+  background: #d8ecff;
 }
 
 .ci-failure-date-label {
@@ -622,8 +640,12 @@ body.ci-board-theme .ant-popover a:hover {
   word-break: break-word;
 }
 
-.ci-failure-sheet-table .ant-table-cell.ci-failure-progress-resolved {
-  background: #e8f7ec !important;
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-progress-resolved {
+  background: #e8f7ec;
+}
+
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-progress-resolved.ant-table-cell-row-hover {
+  background: #dcf2e2;
 }
 
 .ci-failure-inline-cell {

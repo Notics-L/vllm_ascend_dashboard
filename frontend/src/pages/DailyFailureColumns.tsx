@@ -337,13 +337,17 @@ export function buildJobColumns(
   onUpdateProgress: (record: DailyFailureRow, progress: string) => void,
   onUpdateField: (record: DailyFailureRow, patch: InlineRowUpdates) => void,
 ) {
-  const groupCellProps = (span: number, ids: number[]) => {
+  const groupCellProps = (
+    span: number,
+    ids: number[],
+    groupClass: 'ci-failure-group-date' | 'ci-failure-group-branch' | 'ci-failure-group-run',
+  ) => {
     const allSelected = ids.length > 0 && ids.every(id => selectedIdSet.has(id))
     return {
       rowSpan: span,
       className: allSelected
-        ? 'ci-failure-date-cell ci-failure-date-cell-selected'
-        : 'ci-failure-date-cell',
+        ? `ci-failure-date-cell ${groupClass} ci-failure-date-cell-selected`
+        : `ci-failure-date-cell ${groupClass}`,
       onClick: (e: React.MouseEvent<HTMLElement>) => {
         if ((e.target as HTMLElement).closest('a')) return
         e.stopPropagation()
@@ -362,7 +366,7 @@ export function buildJobColumns(
       onCell: (record: DailyFailureRow, index?: number) => {
         const span = index !== undefined ? (pageRowSpans.date[index] ?? 1) : 1
         const ids = groupRowIds.date.get(record._date) || []
-        return groupCellProps(span, ids)
+        return groupCellProps(span, ids, 'ci-failure-group-date')
       },
       render: (date: string) => (
         <div className="ci-failure-date-label">
@@ -380,7 +384,7 @@ export function buildJobColumns(
         const span = index !== undefined ? (pageRowSpans.branch[index] ?? 1) : 1
         const key = `${record._date}::${resolveBranch(record) || ''}`
         const ids = groupRowIds.branch.get(key) || []
-        return groupCellProps(span, ids)
+        return groupCellProps(span, ids, 'ci-failure-group-branch')
       },
       render: (_: unknown, record: DailyFailureJob) => {
         const branch = resolveBranch(record)
@@ -397,7 +401,7 @@ export function buildJobColumns(
         const span = index !== undefined ? (pageRowSpans.run[index] ?? 1) : 1
         const key = `${record._date}::${resolveBranch(record) || ''}::${record.run_id}`
         const ids = groupRowIds.run.get(key) || []
-        return groupCellProps(span, ids)
+        return groupCellProps(span, ids, 'ci-failure-group-run')
       },
       render: (runId: number, record: DailyFailureJob) => (
         <div className="ci-failure-date-label">
