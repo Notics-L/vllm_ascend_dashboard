@@ -845,6 +845,7 @@ export interface NightlyConfigCaseItem {
   model_path: string
   models?: string[]
   runner_os: string
+  run_on_recipe: boolean
   size: number
   model_fo: string
   pl?: string
@@ -957,6 +958,7 @@ export const importNightlyConfigCases = async (
 
 export interface NightlyTestCase {
   id: number
+  run_on_recipe: boolean
   report_date: string | null
   source_branch: string
   workflow_name: string
@@ -973,6 +975,7 @@ export interface NightlyTestCase {
 }
 
 export interface NightlyTestCaseCreate {
+  run_on_recipe?: boolean
   report_date?: string | null
   source_branch?: string | null
   workflow_name: string
@@ -987,6 +990,7 @@ export interface NightlyTestCaseCreate {
 }
 
 export interface NightlyTestCaseUpdate {
+  run_on_recipe?: boolean
   report_date?: string | null
   source_branch?: string | null
   workflow_name?: string | null

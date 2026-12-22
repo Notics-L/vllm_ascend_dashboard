@@ -3,7 +3,7 @@
 Changes:
 - Removes historical snapshot column ``report_date`` and redundant columns
   (``workflow_name``, ``display_name``, ``deployment_type``, ``owner``, ``notes``, ``enabled``).
-- Adds ``hardware``, ``section``, ``node_size``, ``runner_os`` and widens ``test_model`` to TEXT.
+- Adds ``hardware``, ``section``, ``node_size``, ``runner_os``, ``run_on_recipe`` and widens ``test_model`` to TEXT.
 - Preserves existing non-empty ``model_fo`` values into ``model_fo_mappings`` keyed by case name.
 - Deduplicates rows to keep only the latest row per ``(source_branch, hardware, job_name)``.
 - Replaces legacy unique indexes with ``uq_nightly_test_case_branch_hw_job``.
@@ -73,6 +73,7 @@ def _migrate_sync(sync_conn) -> dict[str, int]:
         ("section", "VARCHAR(50) NOT NULL DEFAULT 'single_node'"),
         ("node_size", "INT NOT NULL DEFAULT 1"),
         ("runner_os", "VARCHAR(150) NULL"),
+        ("run_on_recipe", "BOOLEAN NOT NULL DEFAULT 0"),
     ]
     for col_name, col_def in new_cols:
         if col_name not in cols:

@@ -344,8 +344,21 @@ export default function NightlyCasesPanel() {
       title: '用例名称',
       dataIndex: 'name',
       width: 280,
-      ellipsis: true,
-      render: (_, row) => <Typography.Text>{row.name}</Typography.Text>,
+      render: (_, row) => (
+        <Typography.Text style={{ overflowWrap: 'anywhere' }}>
+          {row.name}{row.run_on_recipe ? '-Recipe' : ''}
+        </Typography.Text>
+      ),
+    },
+    {
+      title: 'run-on-recipe',
+      dataIndex: 'run_on_recipe',
+      width: 128,
+      render: (_, row) => (
+        <Tag color={row.run_on_recipe ? 'green' : 'default'}>
+          {row.run_on_recipe ? 'true' : 'false'}
+        </Tag>
+      ),
     },
     {
       title: '覆盖机型',
@@ -554,7 +567,7 @@ export default function NightlyCasesPanel() {
             },
           },
         )}
-        scroll={{ x: 1120 }}
+        scroll={{ x: 1248 }}
       />
     </DailyCasePage>
   )

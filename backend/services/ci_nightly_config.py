@@ -62,6 +62,7 @@ NIGHTLY_CASE_EXPORT_HEADERS = (
     "Runner",
     "模型FO",
     "PL",
+    "run-on-recipe",
 )
 
 _IMPORT_HEADER_ALIASES: dict[str, str] = {
@@ -231,6 +232,7 @@ def parse_nightly_yaml_cases(raw_yaml: str, *, source_branch: str = "main") -> l
             "test_model": case.model_path or "",
             "models": [],
             "runner_os": case.runner_os or "",
+            "run_on_recipe": case.run_on_recipe,
         })
 
     if isinstance(raw_doc, dict):
@@ -262,6 +264,7 @@ def parse_nightly_yaml_cases(raw_yaml: str, *, source_branch: str = "main") -> l
                         "test_model": ", ".join(models),
                         "models": models,
                         "runner_os": str(group.get("os") or ""),
+                        "run_on_recipe": group.get("run-on-recipe") is True,
                     })
 
     items.sort(key=lambda x: (x["hardware"], x["job_name"]))
@@ -312,6 +315,7 @@ async def sync_nightly_cases_from_yaml_content(
                     node_size=item["node_size"],
                     test_model=item["test_model"],
                     runner_os=item["runner_os"],
+                    run_on_recipe=item["run_on_recipe"],
                     model_fo=mapped_fo,
                     pl=mapped_pl,
                     created_at=synced_now,
@@ -324,6 +328,7 @@ async def sync_nightly_cases_from_yaml_content(
             existing.node_size = item["node_size"]
             existing.test_model = item["test_model"]
             existing.runner_os = item["runner_os"]
+            existing.run_on_recipe = item["run_on_recipe"]
             if mapped_fo is not None:
                 existing.model_fo = mapped_fo
             if mapped_pl is not None:
@@ -445,6 +450,7 @@ def _serialize_case_row(
         "model_path": test_model,
         "models": models,
         "runner_os": row.runner_os or "",
+        "run_on_recipe": row.run_on_recipe,
         "size": row.node_size or 1,
         "model_fo": resolved_fo,
         "pl": resolved_pl,
@@ -533,6 +539,10 @@ async def _query_filtered_nightly_cases(
     if not empty_result and kw_filter:
         kw_clauses: list[Any] = [
             func.lower(NightlyTestCase.job_name).contains(kw_filter, autoescape=True),
+            and_(
+                NightlyTestCase.run_on_recipe.is_(True),
+                func.lower(NightlyTestCase.job_name + "-Recipe").contains(kw_filter, autoescape=True),
+            ),
             func.lower(func.coalesce(NightlyTestCase.test_model, "")).contains(
                 kw_filter, autoescape=True
             ),
@@ -791,7 +801,7 @@ async def export_nightly_config_cases_xlsx(
         cell.font = header_font
         cell.fill = editable_header_fill if col_idx in (5, 6) else readonly_header_fill
         cell.border = header_border
-        cell.alignment = header_align_center if col_idx in (2, 5, 6) else header_align_left
+        cell.alignment = header_align_center if col_idx in (2, 5, 6, 7) else header_align_left
 
     align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
     align_left_indent = Alignment(horizontal="left", vertical="center", indent=1, wrap_text=True)
@@ -804,10 +814,11 @@ async def export_nightly_config_cases_xlsx(
         (22, 32),  # Runner
         (15, 22),  # 模型FO
         (15, 22),  # PL
+        (17, 20),  # run-on-recipe
     )
     max_widths = [_display_width(h) + 6 for h in NIGHTLY_CASE_EXPORT_HEADERS]
 
-    row_values_list: list[tuple[str, str, str, str, str, str, str]] = []
+    row_values_list: list[tuple[tuple[str, ...], str]] = []
     for item in items:
         coverage_label = _format_coverage_model(item)
         models = item.get("models") or []
@@ -819,11 +830,11 @@ async def export_nightly_config_cases_xlsx(
             str(item.get("runner_os") or ""),
             str(item.get("model_fo") or ""),
             str(item.get("pl") or ""),
-            str(item.get("hardware") or "").upper(),
+            "true" if item["run_on_recipe"] else "false",
         )
-        row_values_list.append(row_tuple)
-        for idx in range(6):
-            max_widths[idx] = max(max_widths[idx], _display_width(row_tuple[idx]) + 4)
+        row_values_list.append((row_tuple, str(item.get("hardware") or "").upper()))
+        for idx, value in enumerate(row_tuple):
+            max_widths[idx] = max(max_widths[idx], _display_width(value) + 4)
 
     final_widths = [
         max(bounds[0], min(bounds[1], w))
@@ -835,16 +846,15 @@ async def export_nightly_config_cases_xlsx(
     config_col_width = max(20, final_widths[2] - 2)
     name_col_width = max(16, final_widths[0] - 2)
 
-    for row_offset, (name_val, cov_val, cfg_val, runner_val, fo_val, pl_val, hw_code) in enumerate(
-        row_values_list, start=2
-    ):
-        ws.append([name_val, cov_val, cfg_val, runner_val, fo_val, pl_val])
+    for row_offset, (values, hw_code) in enumerate(row_values_list, start=2):
+        ws.append(values)
+        name_val, cfg_val = values[0], values[2]
         is_odd = (row_offset % 2) == 1
         base_fill = zebra_odd_fill if is_odd else zebra_even_fill
         edit_fill = editable_odd_fill if is_odd else editable_even_fill
         hw_fill, hw_font = hw_styles.get(hw_code, (base_fill, body_font))
 
-        for col_idx in range(1, 7):
+        for col_idx in range(1, len(values) + 1):
             c = ws.cell(row=row_offset, column=col_idx)
             c.border = cell_border
             if col_idx == 1:
@@ -859,10 +869,10 @@ async def export_nightly_config_cases_xlsx(
                 c.font = body_font
                 c.fill = base_fill
                 c.alignment = align_left
-            elif col_idx == 4:
+            elif col_idx in (4, 7):
                 c.font = muted_font
                 c.fill = base_fill
-                c.alignment = align_left
+                c.alignment = align_center if col_idx == 7 else align_left
             else:
                 c.font = owner_font
                 c.fill = edit_fill
@@ -875,7 +885,7 @@ async def export_nightly_config_cases_xlsx(
         ws.row_dimensions[row_offset].height = max(24, 10 + max_lines * 16)
 
     last_row = max(1, len(row_values_list) + 1)
-    ws.auto_filter.ref = f"A1:F{last_row}"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(NIGHTLY_CASE_EXPORT_HEADERS))}{last_row}"
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0

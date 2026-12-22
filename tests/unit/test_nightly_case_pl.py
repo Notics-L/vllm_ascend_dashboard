@@ -18,6 +18,7 @@ from infrastructure.persistence.models import (
 )
 from services.ci_nightly_config import (
     NIGHTLY_CASE_EXPORT_HEADERS,
+    _query_filtered_nightly_cases,
     _serialize_case_row,
     export_nightly_config_cases_xlsx,
     import_nightly_config_cases_file,
@@ -98,6 +99,39 @@ async def test_model_fo_and_pl_mappings_preserve_each_other() -> None:
         await db.commit()
         rows = (await db.execute(select(ModelFoMapping))).scalars().all()
         assert rows == []
+    finally:
+        await db.close()
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_recipe_sync_and_search_keep_original_case_key() -> None:
+    engine, db = _create_sqlite_session()
+    try:
+        source = """
+a5:
+  multi_node:
+    test_config:
+      - name: demo
+        config_file_path: demo.yaml
+        run-on-recipe: true
+"""
+        await sync_nightly_cases_from_yaml_content(db, branch="main", raw_yaml=source)
+        await db.commit()
+        _, _, filters, _ = await _query_filtered_nightly_cases(
+            db, ref="main", coverage="", keyword="demo-Recipe", fo_map={}, pl_map={},
+        )
+        query = select(NightlyTestCase).where(*filters)
+        row = (await db.execute(query)).scalar_one()
+        item = _serialize_case_row(row, {}, {})
+        assert item["name"] == "demo" and item["run_on_recipe"] is True
+        stats = await sync_nightly_cases_from_yaml_content(
+            db, branch="main", raw_yaml=source.replace("run-on-recipe: true", ""),
+        )
+        await db.commit()
+        assert stats["updated"] == 1 and stats["created"] == 0
+        assert (await db.execute(query)).scalar_one_or_none() is None
+        assert (await db.execute(select(NightlyTestCase))).scalar_one().run_on_recipe is False
     finally:
         await db.close()
         engine.dispose()
@@ -186,6 +220,7 @@ a2:
       - name: gemma4
         os: linux-aarch64-a2b3-4
         config_file_path: Gemma4.yaml
+        run-on-recipe: true
       - name: qwen3-vl-32b
         os: linux-aarch64-a2b3-4
         config_file_path: Qwen3-VL-32B.yaml
@@ -229,6 +264,8 @@ a2:
         assert rows[1][0] == "gemma4"
         assert rows[1][4] == "旧FO"
         assert rows[1][5] == "旧PL"
+        assert rows[1][6] == "true"
+        assert rows[2][6] == "false"
         assert rows[2][0] == "qwen3-vl-32b"
         assert rows[2][4] in (None, "")
         assert rows[2][5] in (None, "")

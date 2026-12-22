@@ -69,6 +69,7 @@ class TestCaseDef:
     model_path: str = ""     # 关联的 YAML config 或测试路径
     runner_os: str = ""      # runner 标签
     size: int = 1            # 节点数
+    run_on_recipe: bool = False
 
 
 def load_model_fo_map() -> dict[str, str]:
@@ -185,6 +186,7 @@ class NightlyConfigParser:
                                             deployment="single-node",
                                             model_path=model,
                                             runner_os=tc.get("os", ""),
+                                            run_on_recipe=tc.get("run-on-recipe") is True,
                                         ))
                     continue
 
@@ -213,6 +215,7 @@ class NightlyConfigParser:
                             model_path=model_path,
                             runner_os=tc.get("os", ""),
                             size=size,
+                            run_on_recipe=tc.get("run-on-recipe") is True,
                         ))
 
         return sorted(results, key=lambda c: (c.workflow, c.name))

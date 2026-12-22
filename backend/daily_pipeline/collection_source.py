@@ -72,7 +72,7 @@ def case_definitions(config, hardware):
     def visit(value):
         if isinstance(value, dict):
             if value.get("name") and any(
-                key in value for key in ("config_file_path", "tests", "model_list")
+                key in value for key in ("config_file_path", "tests", "model_list", "run-on-recipe")
             ):
                 definitions[value["name"]] = value
             for item in value.values():
@@ -87,6 +87,13 @@ def case_definitions(config, hardware):
 
 def matches_case(job, name, definition):
     tail = job["name"].rsplit(" / ", 1)[-1]
+    # Recipe workflows decorate the execution name but dispatch the original
+    # matrix name. Only accept the alias for an opted-in case at the run's SHA.
+    matrix = re.match(r"^[^(]+\([^,]+,\s*([^,]+),", job["name"])
+    if tail.endswith("-Recipe") and matrix and matrix.group(1).strip() != name:
+        return False
+    if definition.get("run-on-recipe") is True and tail == f"{name}-Recipe":
+        return True
     identities = (name, definition.get("config_file_path"), definition.get("tests"))
     if tail in identities:
         return True
@@ -101,7 +108,6 @@ def matches_case(job, name, definition):
             pass
     # Skipped reusable jobs can expose an unresolved expression as their tail.
     # Their matrix still contains the exact configured name as its second item.
-    matrix = re.match(r"^[^(]+\([^,]+,\s*([^,]+),", job["name"])
     unresolved_test = re.match(r"\$\{\{\s*inputs\.(?:name|config_file_path|tests|model_list)\b", tail)
     return bool(unresolved_test and matrix and matrix.group(1).strip() == name)
 

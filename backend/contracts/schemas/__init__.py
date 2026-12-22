@@ -616,6 +616,7 @@ class NightlyTestCaseBase(BaseModel):
     node_size: int = 1
     test_model: str | None = None
     runner_os: str | None = Field(None, max_length=150)
+    run_on_recipe: bool = False
     model_fo: str | None = Field(None, max_length=100)
     pl: str | None = Field(None, max_length=100)
 
@@ -634,6 +635,7 @@ class NightlyTestCaseUpdate(BaseModel):
     node_size: int | None = None
     test_model: str | None = None
     runner_os: str | None = Field(None, max_length=150)
+    run_on_recipe: bool = False
     model_fo: str | None = Field(None, max_length=100)
     pl: str | None = Field(None, max_length=100)
 

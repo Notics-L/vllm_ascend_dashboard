@@ -18,6 +18,9 @@ from database.migrations.simplify_nightly_test_cases import (
     _derive_hardware,
     _derive_section_and_size,
 )
+from database.migrations.simplify_nightly_test_cases import (
+    _migrate_sync as migrate_nightly_cases_sync,
+)
 from sqlalchemy import create_engine, text
 
 
@@ -155,6 +158,26 @@ def test_ci_analysis_evaluations_backfills_once_when_table_precreated() -> None:
             text("SELECT COUNT(*) FROM ci_analysis_evaluations")
         ).scalar_one()
         assert count_after_second == 0
+
+
+def test_nightly_recipe_migration_preserves_existing_rows_on_repeat() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text("""
+            CREATE TABLE nightly_test_cases (
+                id INTEGER PRIMARY KEY, source_branch TEXT, job_name TEXT, hardware TEXT,
+                section TEXT, node_size INTEGER, runner_os TEXT,
+                CONSTRAINT uq_nightly_test_case_branch_hw_job UNIQUE (source_branch, hardware, job_name)
+            )
+        """))
+        conn.execute(text("CREATE INDEX ix_nightly_test_cases_hardware ON nightly_test_cases (hardware)"))
+        conn.execute(text("INSERT INTO nightly_test_cases (job_name) VALUES ('demo')"))
+        assert migrate_nightly_cases_sync(conn)["columns_added"] == 1
+        query = text("SELECT run_on_recipe FROM nightly_test_cases WHERE job_name = 'demo'")
+        assert conn.scalar(query) == 0
+        conn.execute(text("UPDATE nightly_test_cases SET run_on_recipe = 1"))
+        assert migrate_nightly_cases_sync(conn)["columns_added"] == 0
+        assert conn.scalar(query) == 1
 
 
 def test_add_nightly_case_pl_migration_is_idempotent() -> None:
