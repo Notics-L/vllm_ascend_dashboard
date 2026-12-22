@@ -5299,19 +5299,53 @@ def _dedupe_latest_daily_failures(records: list[DailyFailureRecord]) -> list[Dai
     return list(latest.values())
 
 
+async def _resolve_run_created_at_map(
+    db: AsyncSession,
+    records: list[DailyFailureRecord],
+) -> dict[int, datetime | None]:
+    """Resolve each run_id's immutable first-trigger timestamp (GitHub `created_at`, UTC naive)."""
+    run_ids = sorted({int(rec.run_id) for rec in records if getattr(rec, "run_id", None) is not None})
+    if not run_ids:
+        return {}
+    res = await db.execute(
+        select(CIResult.run_id, CIResult.data, CIResult.started_at).where(CIResult.run_id.in_(run_ids))
+    )
+    rows = res.all() if hasattr(res, "all") else []
+    out: dict[int, datetime | None] = {}
+    for run_id, raw_data, started_at in rows:
+        payload = _json_object(raw_data)
+        raw_created = payload.get("created_at")
+        parsed_created: datetime | None = None
+        if isinstance(raw_created, str) and raw_created.strip():
+            try:
+                dt = datetime.fromisoformat(raw_created.strip().replace("Z", "+00:00"))
+                parsed_created = dt.astimezone(UTC).replace(tzinfo=None) if dt.tzinfo is not None else dt
+            except ValueError:
+                parsed_created = None
+        out[int(run_id)] = parsed_created or started_at
+    return out
+
+
 def _serialize_daily_failure_job(
     rec: DailyFailureRecord,
     live_fos: dict[int, str | None],
     live_pls: dict[int, str | None] | None = None,
+    run_created_at_map: dict[int, datetime | None] | None = None,
 ) -> DailyFailureJob:
     raw_source_branch = getattr(rec, "source_branch", None)
     resolved_branch = _resolve_daily_failure_branch(rec) or raw_source_branch or "main"
     raw_report_date = getattr(rec, "report_date", None)
     fallback_pl = getattr(rec, "owner_group_pl", None)
+    run_created_at = (
+        run_created_at_map.get(int(rec.run_id))
+        if (run_created_at_map is not None and getattr(rec, "run_id", None) is not None)
+        else None
+    )
     return DailyFailureJob(
         id=rec.id,
         job_id=rec.job_id or 0,
         run_id=rec.run_id,
+        run_created_at=run_created_at,
         report_date=str(raw_report_date) if raw_report_date is not None else None,
         source_branch=resolved_branch,
         workflow_name=rec.workflow_name,
@@ -5665,9 +5699,13 @@ async def list_daily_failures_paginated(
         )
 
     live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, page_records)
+    run_created_at_map = await _resolve_run_created_at_map(db, page_records)
 
     return DailyFailurePageResponse(
-        items=[_serialize_daily_failure_job(rec, live_fos, live_pls) for rec in page_records],
+        items=[
+            _serialize_daily_failure_job(rec, live_fos, live_pls, run_created_at_map)
+            for rec in page_records
+        ],
         total=total,
         page=page,
         page_size=page_size,
@@ -5707,12 +5745,15 @@ async def list_daily_failures(
     result = await db.execute(stmt)
     records = list(result.scalars().all())
     live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, records)
+    run_created_at_map = await _resolve_run_created_at_map(db, records)
 
     # 按日期分组
     grouped: dict[str, list[DailyFailureJob]] = {}
     for rec in records:
         date_str = str(rec.report_date)
-        grouped.setdefault(date_str, []).append(_serialize_daily_failure_job(rec, live_fos, live_pls))
+        grouped.setdefault(date_str, []).append(
+            _serialize_daily_failure_job(rec, live_fos, live_pls, run_created_at_map)
+        )
 
     response: list[DailyFailureListResponse] = []
     for date_str in sorted(grouped.keys(), reverse=True):
@@ -5825,7 +5866,8 @@ async def update_failure_status(
     await db.refresh(rec)
 
     live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, [rec])
-    return _serialize_daily_failure_job(rec, live_fos, live_pls)
+    run_created_at_map = await _resolve_run_created_at_map(db, [rec])
+    return _serialize_daily_failure_job(rec, live_fos, live_pls, run_created_at_map)
 
 
 @router.put("/daily-failures/batch-status")

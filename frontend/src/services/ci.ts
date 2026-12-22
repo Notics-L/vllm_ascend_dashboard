@@ -631,6 +631,7 @@ export interface DailyFailureJob {
   id: number
   job_id: number
   run_id: number
+  run_created_at?: string | null
   report_date?: string | null
   source_branch?: string | null
   workflow_name: string

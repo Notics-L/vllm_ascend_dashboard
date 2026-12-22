@@ -391,7 +391,7 @@ export function buildJobColumns(
       title: 'Run ID',
       dataIndex: 'run_id',
       key: 'run_id',
-      width: 140,
+      width: 156,
       fixed: 'left' as const,
       onCell: (record: DailyFailureRow, index?: number) => {
         const span = index !== undefined ? (pageRowSpans.run[index] ?? 1) : 1
@@ -410,6 +410,15 @@ export function buildJobColumns(
             {runId}
           </a>
           <Text type="secondary" style={{ fontSize: 11 }}>{record.workflow_name}</Text>
+          {record.run_created_at && (
+            <Text
+              type="secondary"
+              title={`首次触发时间：${formatTimezone(record.run_created_at, 'YYYY-MM-DD HH:mm:ss')}`}
+              style={{ fontSize: 11, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {formatTimezone(record.run_created_at, 'YYYY-MM-DD HH:mm:ss')}
+            </Text>
+          )}
         </div>
       ),
     },

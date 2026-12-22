@@ -563,6 +563,7 @@ class DailyFailureJob(BaseModel):
     id: int
     job_id: int
     run_id: int
+    run_created_at: datetime | None = None
     report_date: str | None = None
     source_branch: str = "main"
     workflow_name: str
