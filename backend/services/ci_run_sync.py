@@ -253,6 +253,7 @@ def rule_could_match_without_inputs(
                         head_branch=head_branch,
                         event=event,
                         inputs_map={},
+                        run_name=display_name,
                     )
                 )
         return any(results) if group.logic == "OR" else all(results)
@@ -291,7 +292,13 @@ def match_watch_rules_for_run(
             matched_rules.append(rule)
             continue
         group_results = [
-            _eval_rule_group(group, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            _eval_rule_group(
+                group,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+                run_name=display_name,
+            )
             for group in groups
         ]
         matched = all(group_results) if rule.groupLogic == "AND" else any(group_results)
@@ -838,6 +845,7 @@ def _resolve_tracking_for_run(
         head_branch=head_branch,
         event=event,
         inputs=inputs,
+        run_name=display_name,
     )
 
 
@@ -895,10 +903,11 @@ async def resolve_tracked_branch_map_for_watch_config(
         )
         head_branch = entry.get("branch") or (cached.head_branch if cached else None)
         event = entry.get("event") or (cached.event if cached else None)
+        entry_display_name = str(entry.get("display_name") or entry.get("workflow_name") or "")
         matched = match_watch_rules_for_run(
             watch_config,
             workflow_name=str(entry.get("workflow_name") or ""),
-            display_name=str(entry.get("display_name") or entry.get("workflow_name") or ""),
+            display_name=entry_display_name,
             workflow_path=entry.get("workflow_path") or (cached.workflow_path if cached else None),
             head_branch=head_branch,
             event=event,
@@ -911,6 +920,7 @@ async def resolve_tracked_branch_map_for_watch_config(
             head_branch=head_branch,
             event=event,
             inputs=run_inputs,
+            run_name=entry_display_name,
         )
         if is_tracked:
             tracked[rid] = custom_branch
@@ -1030,12 +1040,14 @@ async def refresh_single_run_from_github(
             head_branch=head_branch,
             event=event,
             inputs=run_inputs,
+            run_name=display_name,
         )
         renamed_branch = track_branch or resolve_branch_alias_for_matched_rules(
             matched_rules,
             head_branch=head_branch,
             event=event,
             inputs=run_inputs,
+            run_name=display_name,
         )
     else:
         track_failures, track_branch, renamed_branch = False, None, None

@@ -439,7 +439,11 @@ export default function WorkflowRuleEditorPage() {
                                             {valueOptions.length > 0 ? (
                                               <AutoComplete
                                                 options={valueOptions.map(v => ({ value: v }))}
-                                                placeholder="值"
+                                                placeholder={
+                                                  fieldType === 'run_name'
+                                                    ? '如 Nightly-*(scheduled) 或正则'
+                                                    : '值'
+                                                }
                                                 filterOption={(input, option) =>
                                                   String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())
                                                 }
@@ -461,6 +465,14 @@ export default function WorkflowRuleEditorPage() {
                                   </Form.Item>
                                 ))}
                                 <div style={{ display: 'flex', gap: 8, paddingLeft: condFields.length > 1 ? 46 : 0 }}>
+                                  <Button
+                                    size="small"
+                                    type="dashed"
+                                    icon={<PlusOutlined />}
+                                    onClick={() => addCond({ field: 'run_name', operator: 'contains', value: '(scheduled)' })}
+                                  >
+                                    流水线名称
+                                  </Button>
                                   <Button
                                     size="small"
                                     type="dashed"

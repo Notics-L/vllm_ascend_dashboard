@@ -1584,6 +1584,7 @@ async def list_workflow_status_runs(
                         head_branch=head_branch_val,
                         event=event_val,
                         inputs=inputs_val,
+                        run_name=meta.get("display_name", entry["display_name"]),
                     )
                     if alias:
                         resolved_branch_by_run[rid] = alias
@@ -1935,6 +1936,7 @@ async def list_workflow_status_branch_cards(
             head_branch=head_branch,
             event=ev,
             inputs=inputs_map,
+            run_name=entry["display_name"],
         )
         if not custom_branch:
             custom_branch = resolve_branch_alias_for_matched_rules(
@@ -1942,6 +1944,7 @@ async def list_workflow_status_branch_cards(
                 head_branch=head_branch,
                 event=ev,
                 inputs=inputs_map,
+                run_name=entry["display_name"],
             )
         if not custom_branch and entry.get("stamped_renamed_branch"):
             has_alias_rule = any(

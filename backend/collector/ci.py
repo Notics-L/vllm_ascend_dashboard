@@ -912,6 +912,7 @@ class CICollector:
                             head_branch=r_branch,
                             event=r_event,
                             inputs=r_inputs,
+                            run_name=r_name,
                         )
                         if matched_s
                         else None
@@ -969,12 +970,14 @@ class CICollector:
                         head_branch=run_branch,
                         event=run_event,
                         inputs=run_inputs,
+                        run_name=run_name,
                     )
                     renamed_branch_for_run = track_branch_for_run or resolve_branch_alias_for_matched_rules(
                         matched_rules,
                         head_branch=run_branch,
                         event=run_event,
                         inputs=run_inputs,
+                        run_name=run_name,
                     )
 
                 if watch_config is None:

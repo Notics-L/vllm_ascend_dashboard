@@ -53,7 +53,7 @@ from infrastructure.persistence.models.ci_workflow_watch import (
 
 logger = logging.getLogger(__name__)
 
-RuleFieldType = Literal["workflow_branch", "event", "input"]
+RuleFieldType = Literal["workflow_branch", "event", "input", "run_name"]
 RuleOperator = Literal["equals", "not_equals", "contains", "not_contains", "prefix", "regex"]
 RuleLogic = Literal["AND", "OR"]
 
@@ -895,11 +895,14 @@ def _eval_rule_item(
     head_branch: str | None,
     event: str | None,
     inputs_map: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> bool:
     if item.field == "workflow_branch":
         actual = head_branch or ""
     elif item.field == "event":
         actual = event or ""
+    elif item.field == "run_name":
+        actual = run_name or ""
     elif item.field == "input":
         if inputs_map is None:
             return False
@@ -916,16 +919,29 @@ def _eval_rule_group(
     head_branch: str | None,
     event: str | None,
     inputs_map: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> bool:
     if not group.conditions:
         return True
     if group.logic == "OR":
         return any(
-            _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            _eval_rule_item(
+                item,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+                run_name=run_name,
+            )
             for item in group.conditions
         )
     return all(
-        _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+        _eval_rule_item(
+            item,
+            head_branch=head_branch,
+            event=event,
+            inputs_map=inputs_map,
+            run_name=run_name,
+        )
         for item in group.conditions
     )
 
@@ -936,16 +952,29 @@ def _eval_tracking_rule(
     head_branch: str | None,
     event: str | None,
     inputs_map: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> bool:
     if not tracking_rule.conditions:
         return True
     if tracking_rule.logic == "OR":
         return any(
-            _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            _eval_rule_item(
+                item,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+                run_name=run_name,
+            )
             for item in tracking_rule.conditions
         )
     return all(
-        _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+        _eval_rule_item(
+            item,
+            head_branch=head_branch,
+            event=event,
+            inputs_map=inputs_map,
+            run_name=run_name,
+        )
         for item in tracking_rule.conditions
     )
 
@@ -956,6 +985,7 @@ def resolve_branch_alias_for_matched_rules(
     head_branch: str | None,
     event: str | None,
     inputs: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> str | None:
     """Resolve optional branch rename alias across matched watch rules.
 
@@ -982,6 +1012,7 @@ def resolve_branch_alias_for_matched_rules(
                 head_branch=head_branch,
                 event=event,
                 inputs_map=inputs_map,
+                run_name=run_name,
             ):
                 continue
             resolved = resolve_tracking_branch_name(
@@ -1000,6 +1031,7 @@ def resolve_tracking_for_matched_rules(
     head_branch: str | None,
     event: str | None,
     inputs: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> tuple[bool, str | None]:
     """Evaluate failure-tracking switch & branch-rename alias across matched watch rules.
 
@@ -1016,6 +1048,7 @@ def resolve_tracking_for_matched_rules(
         head_branch=head_branch,
         event=event,
         inputs=inputs,
+        run_name=run_name,
     )
     if not chosen_branch:
         chosen_branch = resolve_branch_alias_for_matched_rules(
@@ -1023,6 +1056,7 @@ def resolve_tracking_for_matched_rules(
             head_branch=head_branch,
             event=event,
             inputs=inputs,
+            run_name=run_name,
         )
     return True, chosen_branch
 
@@ -1061,7 +1095,13 @@ def evaluate_watch_rules(
             return True
 
         group_results = [
-            _eval_rule_group(group, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            _eval_rule_group(
+                group,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+                run_name=display_name,
+            )
             for group in groups
         ]
         matched = all(group_results) if rule.groupLogic == "AND" else any(group_results)
