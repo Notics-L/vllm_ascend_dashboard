@@ -114,3 +114,27 @@ class RunnerAlertResponse(BaseModel):
     generated_at: str
     totals: dict[str, int] = Field(default_factory=dict)
     alerts: list[RunnerAlert] = Field(default_factory=list)
+
+
+class RunnerTrendPoint(BaseModel):
+    captured_at: str
+    live_total: int = 0
+    idle: int = 0
+    busy: int = 0
+    offline: int = 0
+    unknown: int = 0
+    queued_jobs: int = 0
+    utilization: float = 0
+
+
+class RunnerTrendResponse(BaseModel):
+    generated_at: str
+    hours: int = 24
+    repository: str | None = None
+    points: list[RunnerTrendPoint] = Field(default_factory=list)
+
+
+class RunnerSnapshotResponse(BaseModel):
+    captured_at: str
+    repositories: int = 0
+    errors: list[dict[str, str]] = Field(default_factory=list)

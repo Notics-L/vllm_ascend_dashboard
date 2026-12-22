@@ -1542,3 +1542,24 @@ from infrastructure.persistence.models.daily_pipeline_tracking import (
     DailyPipelineProcessNodeExecution,
     DailyPipelineVersionFlow,
 )
+
+
+class RunnerHealthSnapshot(Base):
+    """Aggregated runner health per repository for trend charts."""
+
+    __tablename__ = "runner_health_snapshots"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    captured_at = Column(TIMESTAMP, nullable=False, index=True)
+    repository = Column(String(255), nullable=False, index=True)
+    live_total = Column(Integer, nullable=False, default=0)
+    idle = Column(Integer, nullable=False, default=0)
+    busy = Column(Integer, nullable=False, default=0)
+    offline = Column(Integer, nullable=False, default=0)
+    unknown = Column(Integer, nullable=False, default=0)
+    queued_jobs = Column(Integer, nullable=False, default=0)
+    utilization = Column(Float, nullable=False, default=0)
+
+    __table_args__ = (
+        Index("ix_runner_health_repo_captured", "repository", "captured_at"),
+    )

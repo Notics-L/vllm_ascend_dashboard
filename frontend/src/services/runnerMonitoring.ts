@@ -165,3 +165,27 @@ export const getRunnerAlerts = async () => {
   const response = await api.get<RunnerAlertResponse>('/runners/alerts')
   return response.data
 }
+
+
+export interface RunnerTrendPoint {
+  captured_at: string
+  live_total: number
+  idle: number
+  busy: number
+  offline: number
+  unknown: number
+  queued_jobs: number
+  utilization: number
+}
+
+export interface RunnerTrendResponse {
+  generated_at: string
+  hours: number
+  repository?: string | null
+  points: RunnerTrendPoint[]
+}
+
+export const getRunnerTrend = async (hours = 24) => {
+  const response = await api.get<RunnerTrendResponse>('/runners/trend', { params: { hours } })
+  return response.data
+}

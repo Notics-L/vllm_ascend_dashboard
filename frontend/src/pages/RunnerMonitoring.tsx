@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { Alert, Button, Card, Col, Descriptions, Drawer, Input, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Card, Col, Descriptions, Drawer, Empty, Input, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts'
 import { ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -17,6 +18,7 @@ import {
   getRunnerOverview,
   getRunnerAlerts,
   getRunnerPools,
+  getRunnerTrend,
   listRunnerInstances,
   listRunnerJobFeed,
   listRunnerJobs,
@@ -315,6 +317,43 @@ const GroupSummaryTable = ({ title, data }: { title: string; data: RunnerGroupSu
   )
 }
 
+const RunnerTrendChart = () => {
+  const { data, isLoading } = useQuery({
+    queryKey: ['runner-trend', 24],
+    queryFn: () => getRunnerTrend(24),
+    refetchInterval: 60_000,
+  })
+  const points = data?.points || []
+
+  return (
+    <Card size="small" title="24 小时 Runner 趋势" loading={isLoading}>
+      {points.length === 0 ? (
+        <Empty description="暂无快照数据，系统每 5 分钟采集一次" />
+      ) : (
+        <ResponsiveContainer width="100%" height={300}>
+          <LineChart data={points}>
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis
+              dataKey="captured_at"
+              tickFormatter={(value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+            />
+            <YAxis yAxisId="left" allowDecimals={false} />
+            <YAxis yAxisId="right" orientation="right" domain={[0, 100]} unit="%" />
+            <RechartsTooltip
+              labelFormatter={(value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })}
+            />
+            <Legend />
+            <Line yAxisId="left" type="monotone" dataKey="busy" name="忙碌" stroke="#1677ff" dot={false} />
+            <Line yAxisId="left" type="monotone" dataKey="idle" name="空闲" stroke="#52c41a" dot={false} />
+            <Line yAxisId="left" type="monotone" dataKey="queued_jobs" name="排队 Job" stroke="#fa8c16" dot={false} />
+            <Line yAxisId="right" type="monotone" dataKey="utilization" name="忙碌率" stroke="#722ed1" dot={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      )}
+    </Card>
+  )
+}
+
 function RunnerOverview() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['runner-overview'],
@@ -352,6 +391,7 @@ function RunnerOverview() {
         <Col xs={24} xl={12}><GroupSummaryTable title="按资源池分布" data={data?.by_pool || []} /></Col>
       </Row>
       <GroupSummaryTable title="最忙资源池 Top 5" data={data?.top_busy_pools || []} />
+      <RunnerTrendChart />
     </Space>
   )
 }

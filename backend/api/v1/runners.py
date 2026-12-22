@@ -7,17 +7,20 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Query
 from sqlalchemy import select
 
-from api.deps import CurrentUser, DbSession
+from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
     RunnerAlertResponse,
     RunnerInstanceListResponse,
     RunnerJob,
     RunnerOverviewResponse,
     RunnerPoolListResponse,
+    RunnerSnapshotResponse,
+    RunnerTrendResponse,
 )
 from infrastructure.persistence.models import CIJob, CINpuJobFact, KubernetesClusterConfig
 from runner_monitoring.alerts import evaluate_alerts
 from runner_monitoring.service import RunnerMonitoringService
+from runner_monitoring.snapshots import capture_snapshot, query_trend
 
 router = APIRouter()
 
@@ -207,3 +210,22 @@ async def list_runner_jobs(
         )
         for job in jobs
     ]
+
+
+@router.post("/snapshots", response_model=RunnerSnapshotResponse)
+async def capture_runner_snapshot(db: DbSession, current_user: CurrentAdminUser):
+    """Capture one runner health aggregate snapshot."""
+
+    return await capture_snapshot(db)
+
+
+@router.get("/trend", response_model=RunnerTrendResponse)
+async def get_runner_trend(
+    db: DbSession,
+    current_user: CurrentUser,
+    hours: int = Query(24, ge=1, le=24 * 30),
+    repository: str | None = Query(None),
+):
+    """Return aggregated runner health trend points."""
+
+    return await query_trend(db, hours=hours, repository=repository)
