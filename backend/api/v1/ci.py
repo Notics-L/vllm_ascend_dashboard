@@ -21,7 +21,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
 from sqlalchemy import String, case, cast, delete, false, func, or_, select, text, tuple_
-from sqlalchemy.orm import defer
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.deps import CurrentAdminUser, CurrentSuperAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
@@ -54,8 +54,11 @@ from contracts.schemas import (
     NightlyTestCaseCreate,
     NightlyTestCaseResponse,
     NightlyTestCaseUpdate,
+    WorkflowBranchCard,
+    WorkflowBranchWorkflowSummary,
     WorkflowCaseStats,
     WorkflowLatestResult,
+    WorkflowStatusBranchCardsResponse,
     WorkflowStatusDeleteRequest,
     WorkflowStatusPageResponse,
     WorkflowStatusRun,
@@ -85,15 +88,20 @@ from services.ci_nightly_config import (
     sync_nightly_cases_from_yaml_content,
 )
 from services.ci_run_sync import (
+    extract_renamed_branch,
+    match_watch_rules_for_run,
     refresh_active_runs_from_github,
     refresh_single_run_from_github,
+    rule_could_match_without_inputs,
 )
 from services.ci_workflow_watch import (
     WorkflowWatchConfigSchema,
-    evaluate_watch_rules,
     fetch_workflow_yaml_inputs,
     get_watch_config,
+    is_workflow_file_pattern,
     load_or_fetch_run_inputs,
+    resolve_branch_alias_for_matched_rules,
+    resolve_tracking_for_matched_rules,
     rule_matches_workflow,
     rules_need_inputs,
     save_watch_config,
@@ -1255,18 +1263,30 @@ def _build_workflow_status_run(
     *,
     display_name: str,
     cases: WorkflowCaseStats | None,
+    branch: str | None = None,
+    tracked: bool = False,
 ) -> WorkflowStatusRun:
     category = _workflow_run_category(run, display_name)
     pr_number = _workflow_run_pr_number(run, display_name)
+    resolved_branch = (
+        (branch or "").strip()
+        or extract_renamed_branch(run.data)
+        or _normalize_daily_failure_branch(run.branch)
+        or None
+    )
     return WorkflowStatusRun(
         run_id=run.run_id,
         workflow_name=run.workflow_name,
         display_name=display_name,
         category=category,
+        branch=resolved_branch,
         pr_number=pr_number,
         pr_url=_github_pr_url(pr_number),
         status=run.status,
         conclusion=run.conclusion,
+        hardware=run.hardware,
+        duration_seconds=run.duration_seconds,
+        tracked=tracked,
         created_at=_workflow_run_created_at(run),
         html_url=_github_run_url(run.run_id),
         cases=cases,
@@ -1358,19 +1378,25 @@ async def list_workflow_status_runs(
     start_time: datetime | None = None,
     end_time: datetime | None = None,
     categories: str | None = None,
+    hardware: str | None = None,
+    branch: str | None = None,
+    tracked_only: bool = False,
+    include_cases: bool = True,
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=200),
+    page_size: int = Query(20, ge=1, le=5000),
 ):
     """Workflow Status 分页列表：仅查询 CI 运行自身采集的 CIResult，服务端分页与统计，仅按当前页加载 Job 用例明细。"""
     selected_categories: set[str] | None = None
     if categories is not None:
         parsed_categories = {c.strip() for c in categories.split(",") if c.strip()}
         selected_categories = parsed_categories or None
+    branch_filter = (branch or "").strip() or None
+    hardware_filter = (hardware or "").strip() or None
 
     watch_config = await get_watch_config(db)
     active_rules = [r for r in watch_config.rules if r.enabled]
     apply_watch_filter = bool(watch_config.filterEnabled and active_rules)
-    need_input_rules = rules_need_inputs(active_rules) if apply_watch_filter else False
+    need_input_rules = rules_need_inputs(active_rules) if (apply_watch_filter or tracked_only) else False
 
     belonging_time = func.coalesce(CIResult.started_at, CIResult.created_at)
     base_conditions = []
@@ -1378,13 +1404,15 @@ async def list_workflow_status_runs(
         base_conditions.append(belonging_time >= start_time)
     if end_time:
         base_conditions.append(belonging_time <= end_time)
+    if hardware_filter:
+        base_conditions.append(CIResult.hardware == hardware_filter)
 
     ci_runs_by_id: dict[int, CIResult] = {}
     success_count = 0
     failure_count = 0
     running_count = 0
 
-    if not apply_watch_filter and selected_categories is None:
+    if not apply_watch_filter and selected_categories is None and not tracked_only and branch_filter is None:
         # 真正的数据库侧聚合 + LIMIT/OFFSET 分页，避免把全表 CIResult.data 拉进内存
         summary_stmt = select(CIResult.status, CIResult.conclusion, func.count(CIResult.id))
         if base_conditions:
@@ -1424,9 +1452,8 @@ async def list_workflow_status_runs(
             for run in page_ci_runs
         ]
     else:
-        # 筛选模式（规则/分类筛选）：仅抽取轻量标量列与 JSON 路径，避免把整表 CIResult.data 大 JSON 拉入内存；
-        # 确定当前页的 run_id 后再按页加载完整 CIResult 行。
-        valid_json = func.json_valid(CIResult.data)
+        # 筛选模式（规则/分类筛选）：单次读取 CIResult.data 并在 Python 中解析一次，
+        # 避免 MySQL 对同一行重复执行多次 JSON_VALID + JSON_EXTRACT。
         light_stmt = select(
             CIResult.id,
             CIResult.run_id,
@@ -1437,10 +1464,7 @@ async def list_workflow_status_runs(
             CIResult.branch,
             CIResult.started_at,
             CIResult.created_at,
-            case((valid_json, func.json_extract(CIResult.data, "$.name")), else_=None).label("json_name"),
-            case((valid_json, func.json_extract(CIResult.data, "$.path")), else_=None).label("json_path"),
-            case((valid_json, func.json_extract(CIResult.data, "$.head_branch")), else_=None).label("json_head_branch"),
-            case((valid_json, func.json_extract(CIResult.data, "$.event")), else_=None).label("json_event"),
+            CIResult.data,
         )
         if base_conditions:
             light_stmt = light_stmt.where(*base_conditions)
@@ -1450,7 +1474,9 @@ async def list_workflow_status_runs(
         candidates: list[dict[str, Any]] = []
         run_meta: dict[int, dict[str, Any]] = {}
         for row in light_rows:
-            display_name = _unquote_json_scalar(row.json_name) or row.workflow_name
+            payload = _json_object(row.data)
+            raw_name = payload.get("name")
+            display_name = str(raw_name).strip() if raw_name else row.workflow_name
             lowered = display_name.lower()
             if "(pr)" in lowered or row.event == "pull_request":
                 category = "PR"
@@ -1470,9 +1496,12 @@ async def list_workflow_status_runs(
             if selected_categories is not None and category not in selected_categories:
                 continue
 
-            wf_path = _unquote_json_scalar(row.json_path)
-            head_branch = _unquote_json_scalar(row.json_head_branch) or row.branch
-            ev = _unquote_json_scalar(row.json_event) or row.event
+            raw_path = payload.get("path")
+            wf_path = str(raw_path).strip() if raw_path else None
+            raw_branch = payload.get("head_branch")
+            head_branch = str(raw_branch).strip() if raw_branch else row.branch
+            raw_event = payload.get("event")
+            ev = str(raw_event).strip() if raw_event else row.event
             candidates.append(
                 {
                     "run_id": row.run_id,
@@ -1488,14 +1517,18 @@ async def list_workflow_status_runs(
                 "display_name": display_name,
                 "workflow_path": wf_path,
                 "head_branch": head_branch,
+                "renamed_branch": extract_renamed_branch(row.data),
                 "event": ev,
                 "sample_job_id": None,
             }
 
-        if apply_watch_filter:
+        resolved_branch_by_run: dict[int, str] = {}
+        tracked_by_run: dict[int, bool] = {}
+        if apply_watch_filter or tracked_only:
             candidate_meta = {
                 rid: meta for rid, meta in run_meta.items()
-                if any(
+                if not active_rules
+                or any(
                     rule_matches_workflow(
                         rule,
                         workflow_name=meta["workflow_name"],
@@ -1506,39 +1539,86 @@ async def list_workflow_status_runs(
                 )
             }
             if need_input_rules and candidate_meta:
-                sample_rows = (
-                    await db.execute(
-                        select(CIJob.run_id, func.min(CIJob.job_id))
-                        .where(CIJob.run_id.in_(list(candidate_meta.keys())))
-                        .group_by(CIJob.run_id)
-                    )
-                ).all()
-                for rid, sample_job_id in sample_rows:
-                    if rid in candidate_meta:
-                        candidate_meta[rid]["sample_job_id"] = sample_job_id
-            inputs_cache = await load_or_fetch_run_inputs(
-                db,
-                watch_config.defaultRepository,
-                candidate_meta,
-                fetch_missing=need_input_rules,
-            )
+                # GET 接口只读本地 DB inputs 缓存，不在页面查询时同步拉取 GitHub 日志。
+                inputs_cache = await load_or_fetch_run_inputs(
+                    db,
+                    watch_config.defaultRepository or "",
+                    candidate_meta,
+                    fetch_missing=False,
+                )
+            else:
+                inputs_cache = {}
             matched_candidates: list[dict[str, Any]] = []
             for entry in candidates:
                 rid = entry["run_id"]
                 meta = run_meta.get(rid, {})
                 cached = inputs_cache.get(rid)
-                if evaluate_watch_rules(
+                wf_path_val = meta.get("workflow_path") or (cached.workflow_path if cached else None)
+                head_branch_val = meta.get("head_branch") or (cached.head_branch if cached else None)
+                event_val = meta.get("event") or (cached.event if cached else None)
+                inputs_val = (
+                    cached.inputs_json
+                    if (cached and isinstance(cached.inputs_json, dict) and cached.inputs_json)
+                    else None
+                )
+                matched_rules = match_watch_rules_for_run(
                     watch_config,
                     workflow_name=meta.get("workflow_name", entry["workflow_name"]),
                     display_name=meta.get("display_name", entry["display_name"]),
-                    workflow_path=meta.get("workflow_path") or (cached.workflow_path if cached else None),
-                    head_branch=meta.get("head_branch") or (cached.head_branch if cached else None),
-                    event=meta.get("event") or (cached.event if cached else None),
-                    inputs=cached.inputs_json if cached and isinstance(cached.inputs_json, dict) else {},
-                ):
-                    matched_candidates.append(entry)
+                    workflow_path=wf_path_val,
+                    head_branch=head_branch_val,
+                    event=event_val,
+                    inputs=inputs_val,
+                )
+                if apply_watch_filter and not matched_rules:
+                    continue
+                if matched_rules:
+                    alias = resolve_branch_alias_for_matched_rules(
+                        matched_rules,
+                        head_branch=head_branch_val,
+                        event=event_val,
+                        inputs=inputs_val,
+                    )
+                    if alias:
+                        resolved_branch_by_run[rid] = alias
+                if active_rules:
+                    is_tracked, tracked_alias = resolve_tracking_for_matched_rules(
+                        matched_rules,
+                        head_branch=head_branch_val,
+                        event=event_val,
+                        inputs=inputs_val,
+                    )
+                    if tracked_alias:
+                        resolved_branch_by_run[rid] = tracked_alias
+                else:
+                    is_tracked = True
+                if tracked_only and not is_tracked:
+                    continue
+                tracked_by_run[rid] = is_tracked
+                matched_candidates.append(entry)
         else:
             matched_candidates = candidates
+
+        if branch_filter is not None:
+            branch_lower = branch_filter.lower()
+            filtered_by_branch: list[dict[str, Any]] = []
+            for entry in matched_candidates:
+                rid = entry["run_id"]
+                meta = run_meta.get(rid, {})
+                eff_branch = (
+                    resolved_branch_by_run.get(rid)
+                    or meta.get("renamed_branch")
+                    or _normalize_daily_failure_branch(meta.get("head_branch"))
+                    or ""
+                )
+                eff_lower = eff_branch.lower()
+                if branch_lower == "releases":
+                    if not eff_lower.startswith("releases"):
+                        continue
+                elif eff_lower != branch_lower:
+                    continue
+                filtered_by_branch.append(entry)
+            matched_candidates = filtered_by_branch
 
         for entry in matched_candidates:
             concl = entry["conclusion"]
@@ -1572,30 +1652,22 @@ async def list_workflow_status_runs(
                         run,
                         display_name=_workflow_run_display_name(run),
                         cases=None,
+                        branch=resolved_branch_by_run.get(rid),
+                        tracked=tracked_by_run.get(rid, False),
                     )
                 )
 
-    # Only load CIJob details for CI runs on the current page (excluding large steps_data/runner_labels)
+    # Only load lightweight CIJob columns for CI runs on the current page (skipping CIJob.data on single-attempt runs)
     page_ci_run_ids = [item.run_id for item in page_items if item.run_id in ci_runs_by_id]
-    if page_ci_run_ids:
-        job_rows = (
-            await db.execute(
-                select(CIJob)
-                .options(defer(CIJob.steps_data), defer(CIJob.runner_labels))
-                .where(CIJob.run_id.in_(page_ci_run_ids))
-            )
-        ).scalars().all()
+    if include_cases and page_ci_run_ids:
         attempt_by_run = {
             rid: extract_run_attempt(ci_runs_by_id[rid].data)
             for rid in page_ci_run_ids
         }
-        jobs_by_run: dict[int, list[CIJob]] = {rid: [] for rid in page_ci_run_ids}
-        for job in job_rows:
-            if is_current_run_attempt(job.data, attempt_by_run.get(job.run_id)):
-                jobs_by_run.setdefault(job.run_id, []).append(job)
+        cases_by_run = await _load_workflow_case_stats_by_run(db, page_ci_run_ids, attempt_by_run)
         for item in page_items:
-            if item.run_id in jobs_by_run:
-                item.cases = _workflow_case_stats(jobs_by_run[item.run_id])
+            if item.run_id in cases_by_run:
+                item.cases = cases_by_run[item.run_id]
 
     return WorkflowStatusPageResponse(
         items=page_items,
@@ -1611,6 +1683,518 @@ async def list_workflow_status_runs(
         filter_enabled=apply_watch_filter,
         enabled_rule_count=len(active_rules),
     )
+
+
+async def _load_workflow_case_stats_by_run(
+    db: AsyncSession,
+    run_ids: list[int],
+    attempt_by_run: dict[int, int | None],
+) -> dict[int, WorkflowCaseStats | None]:
+    """Compute WorkflowCaseStats per run_id without reading CIJob.data for single-attempt runs."""
+    if not run_ids:
+        return {}
+
+    single_attempt_ids: list[int] = []
+    rerun_ids: list[int] = []
+    for rid in run_ids:
+        attempt = attempt_by_run.get(rid)
+        if attempt is not None and attempt > 1:
+            rerun_ids.append(rid)
+        else:
+            single_attempt_ids.append(rid)
+
+    jobs_by_run: dict[int, list[Any]] = {rid: [] for rid in run_ids}
+    if single_attempt_ids:
+        rows = (
+            await db.execute(
+                select(
+                    CIJob.run_id,
+                    CIJob.job_name,
+                    CIJob.status,
+                    CIJob.conclusion,
+                ).where(CIJob.run_id.in_(single_attempt_ids))
+            )
+        ).all()
+        for row in rows:
+            jobs_by_run.setdefault(row.run_id, []).append(row)
+
+    if rerun_ids:
+        valid_job_json = func.json_valid(CIJob.data)
+        rows = (
+            await db.execute(
+                select(
+                    CIJob.run_id,
+                    CIJob.job_name,
+                    CIJob.status,
+                    CIJob.conclusion,
+                    case(
+                        (valid_job_json, func.json_extract(CIJob.data, "$.run_attempt")),
+                        else_=None,
+                    ).label("job_run_attempt"),
+                ).where(CIJob.run_id.in_(rerun_ids))
+            )
+        ).all()
+        for row in rows:
+            target_attempt = attempt_by_run.get(row.run_id)
+            if target_attempt is not None:
+                raw_ja = _unquote_json_scalar(row.job_run_attempt)
+                try:
+                    ja = int(raw_ja) if raw_ja is not None else None
+                except ValueError:
+                    ja = None
+                if ja is not None and ja != target_attempt:
+                    continue
+            jobs_by_run.setdefault(row.run_id, []).append(row)
+
+    return {rid: _workflow_case_stats(jobs_by_run.get(rid, [])) for rid in run_ids}
+
+
+def _branch_card_sort_key(card: WorkflowBranchCard) -> tuple[int, tuple[int, ...], str]:
+    """Order branch cards: main -> main* custom -> releases/v* desc -> others asc."""
+    name = (card.branch or "").strip()
+    low = name.lower()
+    if low == "main":
+        return (0, (), low)
+    if low.startswith("main"):
+        return (1, (), low)
+    ver_match = re.match(r"^releases/v(\d+(?:\.\d+)*)", low)
+    if ver_match:
+        nums = tuple(-int(p) for p in ver_match.group(1).split("."))
+        return (2, nums, low)
+    if low.startswith("releases/"):
+        return (3, (), low)
+    return (4, (), low)
+
+
+@router.get("/workflow-status/branch-cards", response_model=WorkflowStatusBranchCardsResponse)
+async def list_workflow_status_branch_cards(
+    db: DbSession,
+    _: CurrentUser,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    branch: str | None = None,
+    max_runs_per_workflow: int = Query(20, ge=1, le=50),
+):
+    """按分支聚合展示已启用且开启「参与聚合」开关的规则所匹配的 Workflow 卡片（不限制分类，完全由规则决定）。"""
+    watch_config = await get_watch_config(db)
+    active_rules = [r for r in watch_config.rules if r.enabled]
+    agg_rules = [r for r in active_rules if r.participateAggregation]
+    if not agg_rules:
+        return WorkflowStatusBranchCardsResponse(
+            cards=[],
+            aggregation_rule_count=0,
+            total_branches=0,
+            total_workflows=0,
+            total_runs=0,
+        )
+
+    belonging_time = func.coalesce(CIResult.started_at, CIResult.created_at)
+    base_conditions = []
+    if start_time:
+        base_conditions.append(belonging_time >= start_time)
+    if end_time:
+        base_conditions.append(belonging_time <= end_time)
+
+    light_stmt = select(
+        CIResult.id,
+        CIResult.run_id,
+        CIResult.workflow_name,
+        CIResult.status,
+        CIResult.conclusion,
+        CIResult.event,
+        CIResult.branch,
+        CIResult.started_at,
+        CIResult.created_at,
+        CIResult.data,
+    )
+    if base_conditions:
+        light_stmt = light_stmt.where(*base_conditions)
+    light_stmt = light_stmt.order_by(belonging_time.desc(), CIResult.id.desc())
+    light_rows = (await db.execute(light_stmt)).all()
+
+    candidates: list[dict[str, Any]] = []
+    candidate_meta: dict[int, dict[str, Any]] = {}
+    for row in light_rows:
+        payload = _json_object(row.data)
+        raw_name = payload.get("name")
+        display_name = str(raw_name).strip() if raw_name else row.workflow_name
+        raw_event = payload.get("event")
+        ev = str(raw_event).strip() if raw_event else row.event
+        raw_path = payload.get("path")
+        wf_path = str(raw_path).strip() if raw_path else None
+        raw_branch = payload.get("head_branch")
+        head_branch = str(raw_branch).strip() if raw_branch else row.branch
+        if not any(
+            rule_could_match_without_inputs(
+                rule,
+                workflow_name=row.workflow_name,
+                display_name=display_name,
+                workflow_path=wf_path,
+                head_branch=head_branch,
+                event=ev,
+            )
+            for rule in agg_rules
+        ):
+            continue
+
+        raw_attempt = payload.get("run_attempt")
+        try:
+            run_attempt = int(raw_attempt) if raw_attempt is not None else None
+        except (TypeError, ValueError):
+            run_attempt = None
+
+        raw_created = payload.get("created_at") or payload.get("run_started_at")
+        parsed_created: datetime | None = None
+        if isinstance(raw_created, str) and raw_created:
+            try:
+                parsed_created = datetime.fromisoformat(raw_created.replace("Z", "+00:00"))
+            except ValueError:
+                parsed_created = None
+
+        candidates.append(
+            {
+                "run_id": row.run_id,
+                "workflow_name": row.workflow_name,
+                "display_name": display_name,
+                "workflow_path": wf_path,
+                "head_branch": head_branch,
+                "event": ev,
+                "status": row.status,
+                "conclusion": row.conclusion,
+                "run_attempt": run_attempt,
+                "created_at": parsed_created or row.started_at or row.created_at,
+                "stamped_renamed_branch": extract_renamed_branch(payload),
+            }
+        )
+        candidate_meta[row.run_id] = {
+            "workflow_name": row.workflow_name,
+            "display_name": display_name,
+            "workflow_path": wf_path,
+            "head_branch": head_branch,
+            "event": ev,
+        }
+
+    if not candidates:
+        return WorkflowStatusBranchCardsResponse(
+            cards=[],
+            aggregation_rule_count=len(agg_rules),
+            total_branches=0,
+            total_workflows=0,
+            total_runs=0,
+        )
+
+    need_input_rules = rules_need_inputs(active_rules)
+    inputs_cache: dict[int, Any] = {}
+    if need_input_rules and candidate_meta:
+        # 交互式聚合视图只读本地 DB 缓存，不在 GET 请求中同步阻塞拉取 GitHub 日志。
+        inputs_cache = await load_or_fetch_run_inputs(
+            db,
+            watch_config.defaultRepository or "",
+            candidate_meta,
+            fetch_missing=False,
+        )
+
+    branch_filter = (branch or "").strip()
+    grouped: dict[str, dict[str, dict[str, Any]]] = {}
+    branch_is_custom: dict[str, bool] = {}
+    total_matched_runs = 0
+
+    for entry in candidates:
+        rid = entry["run_id"]
+        cached = inputs_cache.get(rid)
+        wf_path = entry["workflow_path"] or (cached.workflow_path if cached else None)
+        head_branch = entry["head_branch"] or (cached.head_branch if cached else None)
+        ev = entry["event"] or (cached.event if cached else None)
+        inputs_map = (
+            cached.inputs_json
+            if (cached and isinstance(cached.inputs_json, dict) and cached.inputs_json)
+            else None
+        )
+
+        matched_all = match_watch_rules_for_run(
+            watch_config,
+            workflow_name=entry["workflow_name"],
+            display_name=entry["display_name"],
+            workflow_path=wf_path,
+            head_branch=head_branch,
+            event=ev,
+            inputs=inputs_map,
+        )
+        matched_agg = [r for r in matched_all if r.participateAggregation]
+        if not matched_agg:
+            continue
+
+        custom_branch = resolve_branch_alias_for_matched_rules(
+            matched_agg,
+            head_branch=head_branch,
+            event=ev,
+            inputs=inputs_map,
+        )
+        if not custom_branch:
+            custom_branch = resolve_branch_alias_for_matched_rules(
+                matched_all,
+                head_branch=head_branch,
+                event=ev,
+                inputs=inputs_map,
+            )
+        if not custom_branch and entry.get("stamped_renamed_branch"):
+            has_alias_rule = any(
+                (r.branchAlias or "").strip()
+                or any((tr.branchName or "").strip() for tr in r.trackingRules)
+                for r in matched_all
+            )
+            if has_alias_rule:
+                custom_branch = entry["stamped_renamed_branch"]
+
+        if custom_branch:
+            resolved_branch = custom_branch
+            is_custom = True
+        else:
+            resolved_branch = _normalize_daily_failure_branch(head_branch) or (head_branch or "").strip() or "unknown"
+            is_custom = False
+
+        if branch_filter and resolved_branch != branch_filter:
+            continue
+
+        rule_display_name: str | None = None
+        for r in matched_agg:
+            dn = (r.displayName or "").strip()
+            if dn and not is_workflow_file_pattern(r.workflowFile):
+                rule_display_name = dn
+                break
+
+        wf_key = (entry["workflow_name"] or entry["display_name"] or "").strip() or f"run-{rid}"
+        branch_bucket = grouped.setdefault(resolved_branch, {})
+        branch_is_custom[resolved_branch] = branch_is_custom.get(resolved_branch, False) or is_custom
+        wf_bucket = branch_bucket.get(wf_key)
+        if wf_bucket is None:
+            wf_bucket = {
+                "workflow_key": wf_key,
+                "workflow_name": entry["workflow_name"],
+                "display_name": entry["workflow_name"] or entry["display_name"],
+                "rule_display_name": rule_display_name,
+                "run_ids": [],
+                "total_runs": 0,
+                "success_runs": 0,
+                "failure_runs": 0,
+                "running_runs": 0,
+            }
+            branch_bucket[wf_key] = wf_bucket
+        elif not wf_bucket["rule_display_name"] and rule_display_name:
+            wf_bucket["rule_display_name"] = rule_display_name
+
+        wf_bucket["total_runs"] += 1
+        total_matched_runs += 1
+        concl = entry["conclusion"]
+        st = entry["status"]
+        if concl == "success":
+            wf_bucket["success_runs"] += 1
+        elif concl in ("skipped", "neutral"):
+            pass
+        elif st not in ("completed", "success"):
+            wf_bucket["running_runs"] += 1
+        else:
+            wf_bucket["failure_runs"] += 1
+
+        if len(wf_bucket["run_ids"]) < max_runs_per_workflow:
+            wf_bucket["run_ids"].append(rid)
+
+    included_run_ids = [
+        rid
+        for wf_map in grouped.values()
+        for wf_bucket in wf_map.values()
+        for rid in wf_bucket["run_ids"]
+    ]
+    if not included_run_ids:
+        return WorkflowStatusBranchCardsResponse(
+            cards=[],
+            aggregation_rule_count=len(agg_rules),
+            total_branches=0,
+            total_workflows=0,
+            total_runs=0,
+        )
+
+    entry_by_run_id = {entry["run_id"]: entry for entry in candidates}
+    attempt_by_run = {
+        rid: entry_by_run_id[rid]["run_attempt"]
+        for rid in included_run_ids
+        if rid in entry_by_run_id
+    }
+    cases_by_run = await _load_workflow_case_stats_by_run(db, included_run_ids, attempt_by_run)
+
+    cards: list[WorkflowBranchCard] = []
+    total_workflows = 0
+    for branch_name, wf_map in grouped.items():
+        wf_items: list[WorkflowBranchWorkflowSummary] = []
+        success_wfs = 0
+        failure_wfs = 0
+        running_wfs = 0
+        latest_branch_dt: datetime | None = None
+
+        for wf_key in sorted(wf_map.keys(), key=lambda s: s.lower()):
+            bucket = wf_map[wf_key]
+            built_runs: list[WorkflowStatusRun] = []
+            for rid in bucket["run_ids"]:
+                entry = entry_by_run_id.get(rid)
+                if entry is None:
+                    continue
+                disp = entry["display_name"]
+                lowered = disp.lower()
+                ev = entry["event"]
+                if "(pr)" in lowered or ev == "pull_request":
+                    cat = "PR"
+                elif "(daily)" in lowered or "schedule daily" in lowered:
+                    cat = "Daily"
+                elif disp.startswith("Image") or "image build" in lowered:
+                    cat = "Image"
+                elif disp.startswith("Nightly-"):
+                    cat = "scheduled"
+                elif disp.startswith("Weekly"):
+                    cat = "Weekly"
+                elif "build" in lowered:
+                    cat = "Image"
+                else:
+                    cat = "Other"
+                pr_match = re.search(r"\(PR\)\s*#?(\d+)", disp, flags=re.IGNORECASE)
+                pr_num = int(pr_match.group(1)) if pr_match else None
+                built_runs.append(
+                    WorkflowStatusRun(
+                        run_id=rid,
+                        workflow_name=entry["workflow_name"],
+                        display_name=disp,
+                        category=cat,
+                        branch=branch_name,
+                        pr_number=pr_num,
+                        pr_url=_github_pr_url(pr_num),
+                        status=entry["status"],
+                        conclusion=entry["conclusion"],
+                        created_at=entry["created_at"],
+                        html_url=_github_run_url(rid),
+                        cases=cases_by_run.get(rid),
+                    )
+                )
+            if not built_runs:
+                continue
+            latest_run = built_runs[0]
+            latest_state = _workflow_status_state(latest_run)
+            if latest_state == "success":
+                success_wfs += 1
+            elif latest_state == "running":
+                running_wfs += 1
+            elif latest_state == "failure":
+                failure_wfs += 1
+
+            if latest_run.created_at is not None:
+                cand_dt = latest_run.created_at
+                if latest_branch_dt is None:
+                    latest_branch_dt = cand_dt
+                else:
+                    lhs = cand_dt.astimezone(UTC).replace(tzinfo=None) if cand_dt.tzinfo else cand_dt
+                    rhs = latest_branch_dt.astimezone(UTC).replace(tzinfo=None) if latest_branch_dt.tzinfo else latest_branch_dt
+                    if lhs > rhs:
+                        latest_branch_dt = cand_dt
+
+            wf_items.append(
+                WorkflowBranchWorkflowSummary(
+                    workflow_key=bucket["workflow_key"],
+                    workflow_name=bucket["workflow_name"],
+                    display_name=bucket["display_name"],
+                    rule_display_name=bucket["rule_display_name"],
+                    latest_run=latest_run,
+                    runs=built_runs,
+                    total_runs=bucket["total_runs"],
+                    success_runs=bucket["success_runs"],
+                    failure_runs=bucket["failure_runs"],
+                    running_runs=bucket["running_runs"],
+                )
+            )
+
+        if not wf_items:
+            continue
+        total_workflows += len(wf_items)
+        cards.append(
+            WorkflowBranchCard(
+                branch=branch_name,
+                is_custom_branch=branch_is_custom.get(branch_name, False),
+                workflows=wf_items,
+                total_workflows=len(wf_items),
+                success_workflows=success_wfs,
+                failure_workflows=failure_wfs,
+                running_workflows=running_wfs,
+                latest_created_at=latest_branch_dt,
+            )
+        )
+
+    cards.sort(key=_branch_card_sort_key)
+    return WorkflowStatusBranchCardsResponse(
+        cards=cards,
+        aggregation_rule_count=len(agg_rules),
+        total_branches=len(cards),
+        total_workflows=total_workflows,
+        total_runs=total_matched_runs,
+    )
+
+
+@router.post("/workflow-status/sync")
+async def trigger_workflow_status_sync(
+    db: DbSession,
+    _: CurrentUser,
+):
+    """立即触发一次 CI 采集任务（按关注配置的仓库、历史窗口与启用规则），完成后由前端自动刷新。"""
+    from sqlalchemy import text
+
+    from infrastructure.tasks.task_manager import TaskManager
+
+    watch_cfg = await get_watch_config(db)
+    repo_str = (watch_cfg.defaultRepository or "").strip()
+    active_rules = [r for r in watch_cfg.rules if r.enabled]
+    if not repo_str or not active_rules:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请先在关注配置中设置代码仓并启用至少一条 Workflow 规则",
+        )
+
+    params = {
+        "days_back": settings.CI_SYNC_DAYS_BACK,
+        "use_db_sync_window": True,
+        "max_runs": settings.CI_SYNC_MAX_RUNS_PER_WORKFLOW,
+        "force_full_refresh": False,
+    }
+    task_id = await TaskManager.create_task(
+        db,
+        "ci_sync",
+        params,
+        "ci_sync:active",
+        required_capability="python",
+        priority=10,
+    )
+    await db.commit()
+
+    already_running = False
+    if task_id is None:
+        already_running = True
+        active_row = (
+            await db.execute(
+                text("""
+                    SELECT id FROM collection_tasks
+                    WHERE task_type = 'ci_sync' AND status IN ('pending', 'running')
+                    ORDER BY id DESC
+                    LIMIT 1
+                """)
+            )
+        ).mappings().first()
+        task_id = int(active_row["id"]) if active_row else None
+
+    return {
+        "success": True,
+        "already_running": already_running,
+        "task_id": task_id,
+        "message": (
+            "已有采集任务正在执行，完成后将自动刷新"
+            if already_running
+            else "已触发立即采集，入库完成后将自动刷新"
+        ),
+    }
 
 
 @router.post("/workflow-status/refresh-active")
@@ -2080,29 +2664,48 @@ async def get_sync_status():
 
 
 @router.get("/sync/progress")
-async def get_sync_progress_info():
-    """Return the latest durable CI sync task status."""
+async def get_sync_progress_info(
+    task_id: int | None = Query(None, ge=1, description="指定查询的 ci_sync 任务 ID"),
+):
+    """Return the specified or latest durable CI sync task status."""
     from sqlalchemy import text
 
     from infrastructure.db.base import SessionLocal
 
     async with SessionLocal() as db:
-        row = (await db.execute(text("""
-            SELECT
-                id,
-                status,
-                checkpoint_data,
-                last_error,
-                created_at,
-                CASE
-                    WHEN status IN ('completed', 'failed', 'dead') THEN updated_at
-                    ELSE NULL
-                END AS completed_at
-            FROM collection_tasks
-            WHERE task_type = 'ci_sync'
-            ORDER BY id DESC
-            LIMIT 1
-        """))).mappings().first()
+        if task_id is not None:
+            row = (await db.execute(text("""
+                SELECT
+                    id,
+                    status,
+                    checkpoint_data,
+                    last_error,
+                    created_at,
+                    CASE
+                        WHEN status IN ('completed', 'failed', 'dead') THEN updated_at
+                        ELSE NULL
+                    END AS completed_at
+                FROM collection_tasks
+                WHERE id = :task_id AND task_type = 'ci_sync'
+                LIMIT 1
+            """), {"task_id": task_id})).mappings().first()
+        else:
+            row = (await db.execute(text("""
+                SELECT
+                    id,
+                    status,
+                    checkpoint_data,
+                    last_error,
+                    created_at,
+                    CASE
+                        WHEN status IN ('completed', 'failed', 'dead') THEN updated_at
+                        ELSE NULL
+                    END AS completed_at
+                FROM collection_tasks
+                WHERE task_type = 'ci_sync'
+                ORDER BY id DESC
+                LIMIT 1
+            """))).mappings().first()
     if not row:
         return {"status": "idle", "task_id": None, "error_message": None}
     checkpoint = row["checkpoint_data"] or {}

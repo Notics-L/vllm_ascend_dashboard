@@ -342,10 +342,14 @@ class WorkflowStatusRun(BaseModel):
     workflow_name: str
     display_name: str
     category: str
+    branch: str | None = None
     pr_number: int | None = None
     pr_url: str | None = None
     status: str
     conclusion: str | None = None
+    hardware: str | None = None
+    duration_seconds: int | None = None
+    tracked: bool = False
     created_at: datetime | None = None
     html_url: str | None = None
     cases: WorkflowCaseStats | None = None
@@ -366,6 +370,44 @@ class WorkflowStatusPageResponse(BaseModel):
     stats: WorkflowStatusSummary
     filter_enabled: bool = False
     enabled_rule_count: int = 0
+
+
+class WorkflowBranchWorkflowSummary(BaseModel):
+    """分支聚合卡片内的单个 Workflow 汇总（最新 Run + 该时段历史 Run）。"""
+
+    workflow_key: str
+    workflow_name: str
+    display_name: str
+    rule_display_name: str | None = None
+    latest_run: WorkflowStatusRun
+    runs: list[WorkflowStatusRun] = Field(default_factory=list)
+    total_runs: int = 0
+    success_runs: int = 0
+    failure_runs: int = 0
+    running_runs: int = 0
+
+
+class WorkflowBranchCard(BaseModel):
+    """按分支聚合的 Workflow 卡片。"""
+
+    branch: str
+    is_custom_branch: bool = False
+    workflows: list[WorkflowBranchWorkflowSummary] = Field(default_factory=list)
+    total_workflows: int = 0
+    success_workflows: int = 0
+    failure_workflows: int = 0
+    running_workflows: int = 0
+    latest_created_at: datetime | None = None
+
+
+class WorkflowStatusBranchCardsResponse(BaseModel):
+    """Workflow 状态按分支聚合卡片响应。"""
+
+    cards: list[WorkflowBranchCard] = Field(default_factory=list)
+    aggregation_rule_count: int = 0
+    total_branches: int = 0
+    total_workflows: int = 0
+    total_runs: int = 0
 
 
 class WorkflowStatusDeleteRequest(BaseModel):
