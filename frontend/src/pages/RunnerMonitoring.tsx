@@ -1,0 +1,267 @@
+import { useState } from 'react'
+import { Alert, Button, Card, Col, Descriptions, Drawer, Input, Row, Select, Space, Statistic, Table, Tag, Tooltip, Typography } from 'antd'
+import { ReloadOutlined } from '@ant-design/icons'
+import type { ColumnsType } from 'antd/es/table'
+import { Link } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import {
+  RunnerInstance,
+  RunnerInstanceFilters,
+  RunnerJob,
+  listRunnerInstances,
+  listRunnerJobs,
+} from '../services/runnerMonitoring'
+
+const { Text } = Typography
+
+const STATUS_META: Record<string, { color: string; label: string }> = {
+  idle: { color: 'green', label: '空闲' },
+  busy: { color: 'blue', label: '忙碌' },
+  offline: { color: 'red', label: '离线' },
+  unknown: { color: 'default', label: '未知' },
+}
+
+const StatusTag = ({ status }: { status: string }) => {
+  const meta = STATUS_META[status] || STATUS_META.unknown
+  return <Tag color={meta.color}>{meta.label}</Tag>
+}
+
+const formatTime = (value?: string | null) => {
+  if (!value) return '-'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+}
+
+const RunnerDetailDrawer = ({
+  runner,
+  onClose,
+}: {
+  runner: RunnerInstance | null
+  onClose: () => void
+}) => {
+  const { data: jobs = [], isLoading } = useQuery({
+    queryKey: ['runner-jobs', runner?.runner_name],
+    queryFn: () => listRunnerJobs(runner?.runner_name || ''),
+    enabled: Boolean(runner?.runner_name),
+    staleTime: 30_000,
+  })
+
+  const columns: ColumnsType<RunnerJob> = [
+    { title: 'Job', dataIndex: 'job_name', ellipsis: true },
+    { title: 'Workflow', dataIndex: 'workflow_name', ellipsis: true },
+    {
+      title: '状态',
+      dataIndex: 'conclusion',
+      width: 100,
+      render: (conclusion: string | null, record) => (
+        <Tag color={conclusion === 'success' ? 'green' : conclusion ? 'red' : 'blue'}>
+          {conclusion || record.status || '-'}
+        </Tag>
+      ),
+    },
+    { title: '耗时', dataIndex: 'duration_seconds', width: 90, render: value => value ? `${value}s` : '-' },
+    {
+      title: '开始时间',
+      dataIndex: 'started_at',
+      width: 180,
+      render: value => formatTime(value),
+    },
+    {
+      title: '操作',
+      width: 120,
+      render: (_, record) => (
+        <Space size={4}>
+          {record.detail_url && <Link to={record.detail_url}>详情</Link>}
+          {record.job_url && <a href={record.job_url} target="_blank" rel="noreferrer">GitHub</a>}
+        </Space>
+      ),
+    },
+  ]
+
+  return (
+    <Drawer
+      open={Boolean(runner)}
+      onClose={onClose}
+      width={760}
+      title={runner ? `Runner · ${runner.runner_name}` : 'Runner 详情'}
+    >
+      {runner && (
+        <Space direction="vertical" size="large" style={{ width: '100%' }}>
+          <Descriptions column={2} size="small" bordered>
+            <Descriptions.Item label="状态"><StatusTag status={runner.status} /></Descriptions.Item>
+            <Descriptions.Item label="资源池">{runner.pool_name || '-'}</Descriptions.Item>
+            <Descriptions.Item label="集群">{runner.cluster_name}</Descriptions.Item>
+            <Descriptions.Item label="命名空间">{runner.namespace || '-'}</Descriptions.Item>
+            <Descriptions.Item label="Pod">{runner.pod_name || '-'}</Descriptions.Item>
+            <Descriptions.Item label="节点">{runner.node_name || '-'}</Descriptions.Item>
+            <Descriptions.Item label="最近心跳">{formatTime(runner.last_seen_at)}</Descriptions.Item>
+            <Descriptions.Item label="创建时间">{formatTime(runner.created_at)}</Descriptions.Item>
+            <Descriptions.Item label="标签" span={2}>
+              <Space wrap size={2}>{runner.runner_labels.map(label => <Tag key={label}>{label}</Tag>)}</Space>
+            </Descriptions.Item>
+            <Descriptions.Item label="当前 Job" span={2}>
+              {runner.current_job ? (
+                <Space wrap>
+                  <Text>{runner.current_job.repository || '-'}</Text>
+                  <Text type="secondary">{runner.current_job.job_name || runner.current_job.workflow_name || '-'}</Text>
+                  {runner.current_job.job_url && <a href={runner.current_job.job_url} target="_blank" rel="noreferrer">GitHub Job</a>}
+                </Space>
+              ) : '-'}
+            </Descriptions.Item>
+          </Descriptions>
+          <Card size="small" title="最近任务">
+            <Table<RunnerJob>
+              rowKey="job_id"
+              size="small"
+              loading={isLoading}
+              dataSource={jobs}
+              columns={columns}
+              pagination={false}
+            />
+          </Card>
+        </Space>
+      )}
+    </Drawer>
+  )
+}
+
+export default function RunnerMonitoring() {
+  const [filters, setFilters] = useState<RunnerInstanceFilters>({})
+  const [selected, setSelected] = useState<RunnerInstance | null>(null)
+  const { data, isLoading, error, refetch, isFetching } = useQuery({
+    queryKey: ['runner-instances', filters],
+    queryFn: () => listRunnerInstances(filters),
+    refetchInterval: 30_000,
+  })
+
+  const columns: ColumnsType<RunnerInstance> = [
+    {
+      title: 'Runner',
+      dataIndex: 'runner_name',
+      width: 220,
+      render: (name: string, record) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{name}</Text>
+          <Text type="secondary">{record.runner_id}</Text>
+        </Space>
+      ),
+    },
+    { title: '状态', dataIndex: 'status', width: 90, render: status => <StatusTag status={status} /> },
+    { title: '资源池', dataIndex: 'pool_name', width: 220, ellipsis: true, render: value => value || '-' },
+    {
+      title: '集群',
+      dataIndex: 'cluster_name',
+      width: 150,
+      render: value => <Link to="/resources">{value}</Link>,
+    },
+    {
+      title: '当前 Job',
+      key: 'current_job',
+      ellipsis: true,
+      render: (_, record) => {
+        const job = record.current_job
+        if (!job) return '-'
+        return (
+          <Space direction="vertical" size={0}>
+            <Text>{job.repository || '-'}</Text>
+            <Space size={8}>
+              <Text type="secondary" ellipsis>{job.job_name || job.workflow_name || '-'}</Text>
+              {job.job_url && <a href={job.job_url} target="_blank" rel="noreferrer">GitHub</a>}
+            </Space>
+          </Space>
+        )
+      },
+    },
+    {
+      title: '最近心跳',
+      dataIndex: 'last_seen_at',
+      width: 180,
+      render: value => (
+        <Tooltip title={value || ''}>
+          <Text type="secondary">{formatTime(value)}</Text>
+        </Tooltip>
+      ),
+    },
+  ]
+
+  const totals = data?.totals || {}
+
+  return (
+    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      <Row gutter={[16, 16]}>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="Runner 总数" value={totals.total || 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="空闲" value={totals.idle || 0} valueStyle={{ color: '#52c41a' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="忙碌" value={totals.busy || 0} valueStyle={{ color: '#1677ff' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="离线" value={totals.offline || 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="未知" value={totals.unknown || 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="采集时间" value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14 }} /></Card></Col>
+      </Row>
+
+      {data?.errors && data.errors.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message="部分集群采集失败"
+          description={data.errors.map(item => `${item.cluster_name}: ${item.error}`).join('；')}
+        />
+      )}
+
+      <Card
+        title="Runner 实例"
+        extra={
+          <Space wrap>
+            <Select
+              allowClear
+              placeholder="状态"
+              style={{ width: 120 }}
+              value={filters.status}
+              onChange={value => setFilters(prev => ({ ...prev, status: value }))}
+              options={[
+                { value: 'idle', label: '空闲' },
+                { value: 'busy', label: '忙碌' },
+                { value: 'offline', label: '离线' },
+                { value: 'unknown', label: '未知' },
+              ]}
+            />
+            <Input.Search
+              allowClear
+              placeholder="集群"
+              style={{ width: 160 }}
+              onSearch={value => setFilters(prev => ({ ...prev, cluster: value.trim() || undefined }))}
+            />
+            <Input.Search
+              allowClear
+              placeholder="仓库"
+              style={{ width: 220 }}
+              onSearch={value => setFilters(prev => ({ ...prev, repository: value.trim() || undefined }))}
+            />
+            <Input.Search
+              allowClear
+              placeholder="标签"
+              style={{ width: 180 }}
+              onSearch={value => setFilters(prev => ({ ...prev, label: value.trim() || undefined }))}
+            />
+            <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
+          </Space>
+        }
+      >
+        {error ? (
+          <Alert type="error" showIcon message="Runner 数据加载失败" description={(error as Error).message} />
+        ) : (
+          <Table<RunnerInstance>
+            rowKey="runner_id"
+            size="small"
+            loading={isLoading}
+            dataSource={data?.instances || []}
+            columns={columns}
+            scroll={{ x: 1100 }}
+            pagination={{ pageSize: 20, showSizeChanger: true }}
+            onRow={record => ({ onClick: () => setSelected(record), style: { cursor: 'pointer' } })}
+          />
+        )}
+      </Card>
+
+      <RunnerDetailDrawer runner={selected} onClose={() => setSelected(null)} />
+    </Space>
+  )
+}

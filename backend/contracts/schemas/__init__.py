@@ -1368,6 +1368,12 @@ from .resource_metrics import (
     ResourceMetricsConfigResponse,
     ResourceMetricsConfigUpdate,
 )
+from .runner_monitoring import (
+    RunnerCurrentJob,
+    RunnerInstance,
+    RunnerInstanceListResponse,
+    RunnerJob,
+)
 from .test_board import (
     FailureAnnotationRequest,
     FailureCategoryBreakdown,

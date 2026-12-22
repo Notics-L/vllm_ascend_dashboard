@@ -73,3 +73,16 @@ async def list_ephemeral_runners(api_client: ApiClient, namespace: str):
         _request_timeout=30,
     )
     return response.get("items", [])
+
+
+async def list_all_ephemeral_runners(api_client: ApiClient):
+    """List ARC ephemeral runners across every namespace in one cluster."""
+
+    api = CustomObjectsApi(api_client)
+    response = await api.list_cluster_custom_object(
+        group="actions.github.com",
+        version="v1alpha1",
+        plural="ephemeralrunners",
+        _request_timeout=30,
+    )
+    return response.get("items", [])

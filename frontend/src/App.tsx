@@ -9,6 +9,7 @@ import Landing from './pages/Landing'
 import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
 import CIBoard from './pages/CIBoard'
+import RunnerMonitoring from './pages/RunnerMonitoring'
 import WorkflowDetail from './pages/WorkflowDetail'
 import WorkflowActions from './pages/WorkflowActions'
 import JobDetail from './pages/JobDetail'
@@ -235,6 +236,7 @@ function App() {
             }>
               <Route index element={<Dashboard />} />
               <Route path="ci" element={<CIBoard />} />
+              <Route path="runners" element={<RunnerMonitoring />} />
               <Route path="workflow-actions" element={<WorkflowActions />} />
               <Route path="image-build" element={<ImageBuild />} />
               <Route path="image-build/collection/runs/:runId" element={<ImageBuildCollectionDetail />} />

@@ -64,6 +64,7 @@ const primaryNavigation: NavigationItem[] = [
       { key: '/project', icon: <GithubOutlined />, label: '项目动态' },
       { key: '/pr-pipeline', icon: <PullRequestOutlined />, label: 'PR 流水线' },
       { key: '/ci', icon: <CheckCircleOutlined />, label: 'CI 运行' },
+      { key: '/runners', icon: <DeploymentUnitOutlined />, label: 'Runner 管理' },
       { key: '/workflow-actions', icon: <PlayCircleOutlined />, label: 'Actions 操作' },
       {
         key: imageMenuKey,
@@ -137,6 +138,7 @@ const routeMeta = [
   { prefix: '/project', title: '项目动态', section: '研发交付' },
   { prefix: '/contributor-board', title: '贡献者分析', section: '研发交付' },
   { prefix: '/ci', title: 'CI 运行', section: '研发交付' },
+  { prefix: '/runners', title: 'Runner 管理', section: '研发交付' },
   { prefix: '/workflow-actions', title: 'Actions 操作', section: '研发交付' },
   { prefix: '/image-build', title: '镜像 · 构建', section: '研发交付' },
   { prefix: '/image-build-monitor', title: '镜像 · 监控', section: '研发交付' },

@@ -1,0 +1,71 @@
+import api from './api'
+
+export interface RunnerCurrentJob {
+  job_id?: number | null
+  run_id?: number | null
+  repository?: string | null
+  workflow_name?: string | null
+  job_name?: string | null
+  job_url?: string | null
+  started_at?: string | null
+}
+
+export interface RunnerInstance {
+  runner_id: string
+  runner_name: string
+  pool_name?: string | null
+  cluster_name: string
+  namespace?: string | null
+  status: 'idle' | 'busy' | 'offline' | 'unknown' | string
+  pod_name?: string | null
+  node_name?: string | null
+  runner_labels: string[]
+  current_job?: RunnerCurrentJob | null
+  last_seen_at?: string | null
+  created_at?: string | null
+}
+
+export interface RunnerInstanceListResponse {
+  generated_at: string
+  instances: RunnerInstance[]
+  totals: Record<string, number>
+  errors: Array<{ cluster_name: string; error: string }>
+}
+
+export interface RunnerJob {
+  job_id: number
+  run_id?: number | null
+  workflow_name?: string | null
+  job_name?: string | null
+  status?: string | null
+  conclusion?: string | null
+  runner_name?: string | null
+  hardware?: string | null
+  started_at?: string | null
+  completed_at?: string | null
+  duration_seconds?: number | null
+  job_url?: string | null
+  detail_url?: string | null
+}
+
+export interface RunnerInstanceFilters {
+  status?: string
+  cluster?: string
+  repository?: string
+  label?: string
+}
+
+export const listRunnerInstances = async (filters: RunnerInstanceFilters = {}) => {
+  const response = await api.get<RunnerInstanceListResponse>('/runners/instances', {
+    params: Object.fromEntries(Object.entries(filters).filter(([, value]) => Boolean(value))),
+  })
+  return response.data
+}
+
+export const listRunnerJobs = async (runnerName: string, limit = 20) => {
+  const response = await api.get<RunnerJob[]>(
+    `/runners/instances/${encodeURIComponent(runnerName)}/jobs`,
+    { params: { limit } },
+  )
+  return response.data
+}

@@ -1,0 +1,53 @@
+"""Read-only runner monitoring schemas."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class RunnerCurrentJob(BaseModel):
+    job_id: int | None = None
+    run_id: int | None = None
+    repository: str | None = None
+    workflow_name: str | None = None
+    job_name: str | None = None
+    job_url: str | None = None
+    started_at: str | None = None
+
+
+class RunnerInstance(BaseModel):
+    runner_id: str
+    runner_name: str
+    pool_name: str | None = None
+    cluster_name: str
+    namespace: str | None = None
+    status: str = "unknown"
+    pod_name: str | None = None
+    node_name: str | None = None
+    runner_labels: list[str] = Field(default_factory=list)
+    current_job: RunnerCurrentJob | None = None
+    last_seen_at: str | None = None
+    created_at: str | None = None
+
+
+class RunnerInstanceListResponse(BaseModel):
+    generated_at: str
+    instances: list[RunnerInstance] = Field(default_factory=list)
+    totals: dict[str, int] = Field(default_factory=dict)
+    errors: list[dict[str, str]] = Field(default_factory=list)
+
+
+class RunnerJob(BaseModel):
+    job_id: int
+    run_id: int | None = None
+    workflow_name: str | None = None
+    job_name: str | None = None
+    status: str | None = None
+    conclusion: str | None = None
+    runner_name: str | None = None
+    hardware: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    duration_seconds: int | None = None
+    job_url: str | None = None
+    detail_url: str | None = None
