@@ -2144,6 +2144,127 @@ async def list_workflow_status_branch_cards(
     )
 
 
+def _count_archive_item_states(
+    items: list[WorkflowBranchArchiveItem],
+) -> tuple[int, int, int]:
+    success_count = 0
+    failure_count = 0
+    running_count = 0
+    for item in items:
+        concl = (item.conclusion or "").lower()
+        st = (item.status or "").lower()
+        if concl == "success":
+            success_count += 1
+        elif concl in ("skipped", "neutral"):
+            pass
+        elif st not in ("completed", "success"):
+            running_count += 1
+        else:
+            failure_count += 1
+    return success_count, failure_count, running_count
+
+
+async def _sync_branch_archives_with_live_runs(
+    db: AsyncSession,
+    rows: list[CIBranchCardArchive],
+) -> None:
+    """Hydrate archived runs with live CIResult/CIJob status & cases and lazily persist updates.
+
+    - Keeps the archived list of `run_id`s immutable (external card offline/replace/new runs
+      never alter an archive).
+    - When an archived `run_id` still exists in `ci_results`, updates its `status`, `conclusion`,
+      and `cases`, recomputes summary counters, and writes the refreshed snapshot back to
+      `ci_branch_card_archives` if anything changed (so terminal outcomes survive later retention
+      cleanup of `ci_results`).
+    - When an archived `run_id` has been purged or deleted from `ci_results`, falls back to the
+      stored snapshot untouched.
+    """
+    if not rows:
+        return
+
+    parsed_by_row: dict[int, list[WorkflowBranchArchiveItem]] = {}
+    run_ids_set: set[int] = set()
+    for row in rows:
+        raw_items = row.items_json if isinstance(row.items_json, list) else []
+        parsed: list[WorkflowBranchArchiveItem] = []
+        for raw in raw_items:
+            try:
+                item = WorkflowBranchArchiveItem.model_validate(raw)
+            except Exception:  # noqa: BLE001
+                continue
+            parsed.append(item)
+            if item.run_id:
+                run_ids_set.add(int(item.run_id))
+        parsed_by_row[id(row)] = parsed
+
+    if not run_ids_set:
+        return
+
+    live_res = await db.execute(
+        select(CIResult.run_id, CIResult.status, CIResult.conclusion, CIResult.data).where(
+            CIResult.run_id.in_(sorted(run_ids_set))
+        )
+    )
+    live_rows = live_res.all() if hasattr(live_res, "all") else []
+    if not live_rows:
+        return
+
+    live_by_run_id: dict[int, tuple[str | None, str | None, int | None]] = {
+        int(rid): (st, concl, extract_run_attempt(raw_data))
+        for rid, st, concl, raw_data in live_rows
+    }
+    existing_run_ids = list(live_by_run_id.keys())
+    attempt_by_run = {rid: info[2] for rid, info in live_by_run_id.items()}
+    cases_by_run = await _load_workflow_case_stats_by_run(db, existing_run_ids, attempt_by_run)
+
+    any_dirty = False
+    for row in rows:
+        items = parsed_by_row.get(id(row)) or []
+        if not items:
+            continue
+        updated_items: list[WorkflowBranchArchiveItem] = []
+        for item in items:
+            live = live_by_run_id.get(int(item.run_id)) if item.run_id else None
+            if live is None:
+                updated_items.append(item)
+                continue
+            live_status, live_conclusion, _ = live
+            live_cases = cases_by_run.get(int(item.run_id))
+            updated_items.append(
+                item.model_copy(
+                    update={
+                        "status": live_status or item.status,
+                        "conclusion": live_conclusion,
+                        "cases": live_cases if live_cases is not None else item.cases,
+                    }
+                )
+            )
+
+        success_count, failure_count, running_count = _count_archive_item_states(updated_items)
+        next_items_json = [item.model_dump(mode="json") for item in updated_items]
+        next_total = len(next_items_json)
+        if (
+            row.items_json != next_items_json
+            or int(row.total_workflows or 0) != next_total
+            or int(row.success_workflows or 0) != success_count
+            or int(row.failure_workflows or 0) != failure_count
+            or int(row.running_workflows or 0) != running_count
+        ):
+            row.items_json = next_items_json
+            row.total_workflows = next_total
+            row.success_workflows = success_count
+            row.failure_workflows = failure_count
+            row.running_workflows = running_count
+            any_dirty = True
+
+    if any_dirty:
+        try:
+            await db.commit()
+        except Exception as exc:  # noqa: BLE001
+            await db.rollback()
+            logger.warning("Failed to persist refreshed branch archive snapshot: %s", exc)
+
+
 def _serialize_branch_archive(row: CIBranchCardArchive) -> WorkflowBranchArchiveRecord:
     raw_items = row.items_json if isinstance(row.items_json, list) else []
     parsed_items: list[WorkflowBranchArchiveItem] = []
@@ -2182,22 +2303,8 @@ async def create_workflow_branch_archive(
     if not branch:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="分支名不能为空")
 
-    success_count = 0
-    failure_count = 0
-    running_count = 0
-    serialized_items: list[dict[str, Any]] = []
-    for item in payload.items:
-        concl = (item.conclusion or "").lower()
-        st = (item.status or "").lower()
-        if concl == "success":
-            success_count += 1
-        elif concl in ("skipped", "neutral"):
-            pass
-        elif st not in ("completed", "success"):
-            running_count += 1
-        else:
-            failure_count += 1
-        serialized_items.append(item.model_dump(mode="json"))
+    success_count, failure_count, running_count = _count_archive_item_states(payload.items)
+    serialized_items = [item.model_dump(mode="json") for item in payload.items]
 
     row = CIBranchCardArchive(
         branch=branch[:255],
@@ -2215,6 +2322,7 @@ async def create_workflow_branch_archive(
     db.add(row)
     await db.commit()
     await db.refresh(row)
+    await _sync_branch_archives_with_live_runs(db, [row])
     return _serialize_branch_archive(row)
 
 
@@ -2227,7 +2335,7 @@ async def list_workflow_branch_archives(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
-    """分页查询分支聚合历史归档快照列表。"""
+    """分页查询分支聚合历史归档快照列表（对库中仍存在的 run 自动同步最新状态与用例数）。"""
     conditions = []
     branch_clean = (branch or "").strip()
     if branch_clean:
@@ -2252,13 +2360,16 @@ async def list_workflow_branch_archives(
         list_stmt = list_stmt.where(*conditions)
 
     total = int((await db.execute(count_stmt)).scalar() or 0)
-    rows = (
-        await db.execute(
-            list_stmt.order_by(CIBranchCardArchive.archived_at.desc(), CIBranchCardArchive.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        )
-    ).scalars().all()
+    rows = list(
+        (
+            await db.execute(
+                list_stmt.order_by(CIBranchCardArchive.archived_at.desc(), CIBranchCardArchive.id.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        ).scalars().all()
+    )
+    await _sync_branch_archives_with_live_runs(db, rows)
     branch_rows = (
         await db.execute(
             select(CIBranchCardArchive.branch).distinct().order_by(CIBranchCardArchive.branch.asc())
