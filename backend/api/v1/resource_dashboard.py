@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Annotated
@@ -7,6 +8,8 @@ from sqlalchemy import select
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
+    ClusterInventoryResponse,
+    ClusterInventoryRouteResponse,
     ClusterResourceSummary,
     KubernetesClusterCreate,
     KubernetesClusterResponse,
@@ -21,9 +24,16 @@ from infrastructure.clients.kubernetes_client import encrypt_kubeconfig
 from infrastructure.core.config import settings
 from infrastructure.persistence.models import KubernetesClusterConfig
 from npu_queue.replay import load_dashboard_replay
+from resource_dashboard.cluster_inventory import build_inventory, query_routes, refresh_inventory
+from resource_dashboard.cluster_inventory_live import (
+    attach_live_metrics,
+    load_latest_cluster_metrics,
+)
 from resource_dashboard.metrics_query import PersistedResourceMetricsService
 from resource_dashboard.node_utilization import query_node_utilization_heatmap
 from resource_dashboard.service import ResourceDashboardService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _HEATMAP_CACHE_TTL_SECONDS = 60
@@ -323,3 +333,44 @@ async def test_cluster(db: DbSession, cluster_id: int, current_user: CurrentAdmi
         node_count=node_count,
         pod_count=pod_count,
     )
+
+
+@router.get("/inventory", response_model=ClusterInventoryResponse)
+async def get_cluster_inventory(
+    db: DbSession,
+    current_user: CurrentUser,
+    include_live: bool = Query(True, description="叠加最新持久化 NPU 快照"),
+):
+    """Return the static hardware ledger and federated runner topology."""
+
+    inventory = build_inventory()
+    if include_live:
+        try:
+            metrics = await load_latest_cluster_metrics(db)
+            attach_live_metrics(inventory, metrics)
+        except Exception as exc:
+            logger.warning("Failed to attach live inventory metrics: %s", exc)
+    return inventory
+
+
+@router.get("/inventory/routes", response_model=ClusterInventoryRouteResponse)
+async def get_cluster_inventory_routes(
+    current_user: CurrentUser,
+    repository: str | None = Query(None, max_length=200),
+):
+    """Return Karmada routes matching a repository substring."""
+
+    return query_routes(repository)
+
+
+@router.post("/inventory/refresh", response_model=ClusterInventoryResponse)
+async def refresh_cluster_inventory(current_user: CurrentAdminUser):
+    """Pull the upstream ledger snapshot and rewrite the local inventory."""
+
+    try:
+        return await refresh_inventory()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"上游台账刷新失败：{exc}",
+        ) from exc

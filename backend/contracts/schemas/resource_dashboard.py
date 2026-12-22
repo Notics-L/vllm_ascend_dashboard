@@ -188,3 +188,114 @@ class PodSchedulingDiagnosticsResponse(BaseModel):
     required_node_affinity: dict[str, Any] | None = None
     tolerations: list[dict[str, Any]] = Field(default_factory=list)
     pod_scheduled_condition: dict[str, Any] | None = None
+
+
+class ClusterInventoryModel(BaseModel):
+    """One hardware model entry of a physical cluster."""
+
+    model: str
+    architecture: str
+    chip_family: str
+    chip_variant: str
+    nodes: int = 0
+    cards_per_node: int = 0
+    cards: int = 0
+    karmada_member: bool = False
+
+
+class ClusterInventoryLive(BaseModel):
+    """Latest persisted NPU snapshot matched to an inventory cluster."""
+
+    cluster_id: int
+    cluster_name: str
+    npu_total: float = 0
+    npu_used: float = 0
+    npu_available: float = 0
+    utilization: float = 0
+    executing_pods_count: int = 0
+    collected_at: str | None = None
+    matched_by: str = "name"
+
+
+class ClusterInventoryCluster(BaseModel):
+    cluster_name: str
+    region: str | None = None
+    alias: str | None = None
+    models: list[ClusterInventoryModel] = Field(default_factory=list)
+    live: ClusterInventoryLive | None = None
+
+
+class ClusterInventoryStats(BaseModel):
+    clusters: int = 0
+    nodes: int = 0
+    cards: int = 0
+    models: int = 0
+    projects: int = 0
+    runners: int = 0
+
+
+class ClusterInventoryMatrixColumn(BaseModel):
+    key: str
+    family: str
+    label: str
+
+
+class ClusterInventoryMatrixCell(BaseModel):
+    nodes: int = 0
+    cards: int = 0
+    karmada_member: bool = False
+
+
+class ClusterInventoryMatrixRow(BaseModel):
+    cluster_name: str
+    region: str | None = None
+    alias: str | None = None
+    cells: dict[str, ClusterInventoryMatrixCell] = Field(default_factory=dict)
+    total_nodes: int = 0
+    total_cards: int = 0
+    live: ClusterInventoryLive | None = None
+
+
+class ClusterInventoryMatrixTotals(BaseModel):
+    cells: dict[str, ClusterInventoryMatrixCell] = Field(default_factory=dict)
+    total_nodes: int = 0
+    total_cards: int = 0
+
+
+class ClusterInventoryMatrix(BaseModel):
+    columns: list[ClusterInventoryMatrixColumn] = Field(default_factory=list)
+    rows: list[ClusterInventoryMatrixRow] = Field(default_factory=list)
+    totals: ClusterInventoryMatrixTotals
+
+
+class ClusterInventoryResponse(BaseModel):
+    generated_at: str | None = None
+    physical_inventory_at: str | None = None
+    stats: ClusterInventoryStats
+    clusters: list[ClusterInventoryCluster] = Field(default_factory=list)
+    matrix: ClusterInventoryMatrix
+    repositories: list[str] = Field(default_factory=list)
+
+
+class ClusterInventoryRouteAvailable(BaseModel):
+    cluster_name: str
+    nodes: int = 0
+    cards: int = 0
+
+
+class ClusterInventoryRoute(BaseModel):
+    repository: str
+    label: str
+    scale_set_name: str | None = None
+    target_clusters: list[str] = Field(default_factory=list)
+    chip_types: list[str] = Field(default_factory=list)
+    runner_count: int = 0
+    available_clusters: list[ClusterInventoryRouteAvailable] = Field(default_factory=list)
+    available_nodes: int = 0
+    available_cards: int = 0
+
+
+class ClusterInventoryRouteResponse(BaseModel):
+    repository: str | None = None
+    total: int = 0
+    routes: list[ClusterInventoryRoute] = Field(default_factory=list)

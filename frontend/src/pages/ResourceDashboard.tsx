@@ -52,6 +52,7 @@ import type {
 } from '../services/resourceMetrics'
 import NpuOccupancyTrend from './NpuOccupancyTrend'
 import NpuQueueDemand from './NpuQueueDemand'
+import ResourceInventoryTab from './resource-inventory/ResourceInventoryTab'
 
 const { Title, Text } = Typography
 
@@ -1241,6 +1242,11 @@ function ResourceDashboard() {
             key: 'queue-demand',
             label: 'NPU 排队与需求',
             children: <NpuQueueDemand />,
+          },
+          {
+            key: 'inventory',
+            label: '资源拓扑',
+            children: <ResourceInventoryTab />,
           },
         ]}
       />
