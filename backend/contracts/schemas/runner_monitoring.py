@@ -40,12 +40,17 @@ class RunnerInstanceListResponse(BaseModel):
 class RunnerJob(BaseModel):
     job_id: int
     run_id: int | None = None
+    repository: str | None = None
+    pool: str | None = None
     workflow_name: str | None = None
     job_name: str | None = None
     status: str | None = None
     conclusion: str | None = None
     runner_name: str | None = None
+    runner_labels: list[str] = Field(default_factory=list)
     hardware: str | None = None
+    queued_at: str | None = None
+    waiting_seconds: int | None = None
     started_at: str | None = None
     completed_at: str | None = None
     duration_seconds: int | None = None

@@ -6,11 +6,13 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   RunnerInstance,
+  RunnerJobFilters,
   RunnerInstanceFilters,
   RunnerGroupSummary,
   RunnerJob,
   getRunnerOverview,
   listRunnerInstances,
+  listRunnerJobFeed,
   listRunnerJobs,
 } from '../services/runnerMonitoring'
 
@@ -340,12 +342,124 @@ function RunnerOverview() {
   )
 }
 
+const formatDuration = (seconds?: number | null) => {
+  if (seconds === undefined || seconds === null) return '-'
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+function RunnerJobs() {
+  const [filters, setFilters] = useState<RunnerJobFilters>({ status: 'queued', limit: 50 })
+  const { data = [], isLoading, error, refetch, isFetching } = useQuery({
+    queryKey: ['runner-jobs-feed', filters],
+    queryFn: () => listRunnerJobFeed(filters),
+    refetchInterval: 30_000,
+  })
+
+  const columns: ColumnsType<RunnerJob> = [
+    {
+      title: '仓库 / Job',
+      key: 'job',
+      ellipsis: true,
+      render: (_, record) => (
+        <Space direction="vertical" size={0}>
+          <Text>{record.repository || '-'}</Text>
+          <Text type="secondary" ellipsis>{record.job_name || record.workflow_name || '-'}</Text>
+        </Space>
+      ),
+    },
+    { title: '资源池', dataIndex: 'pool', width: 150, render: value => value || '-' },
+    {
+      title: '标签',
+      dataIndex: 'runner_labels',
+      width: 260,
+      render: (labels: string[]) => (
+        <Space wrap size={2}>{(labels || []).slice(0, 4).map(label => <Tag key={label}>{label}</Tag>)}</Space>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 100,
+      render: (value: string) => <Tag color={value === 'queued' ? 'orange' : value === 'in_progress' ? 'blue' : 'default'}>{value || '-'}</Tag>,
+    },
+    {
+      title: '等待/开始',
+      key: 'waiting',
+      width: 140,
+      render: (_, record) => record.status === 'queued'
+        ? <Text type="warning">{formatDuration(record.waiting_seconds)}</Text>
+        : <Text type="secondary">{formatTime(record.started_at)}</Text>,
+    },
+    {
+      title: '操作',
+      width: 130,
+      render: (_, record) => (
+        <Space size={4}>
+          {record.detail_url && <Link to={record.detail_url}>详情</Link>}
+          {record.job_url && <a href={record.job_url} target="_blank" rel="noreferrer">GitHub</a>}
+        </Space>
+      ),
+    },
+  ]
+
+  return (
+    <Card
+      title="队列与任务"
+      extra={
+        <Space wrap>
+          <Select
+            style={{ width: 130 }}
+            value={filters.status}
+            onChange={value => setFilters(prev => ({ ...prev, status: value }))}
+            options={[
+              { value: 'queued', label: '排队中' },
+              { value: 'in_progress', label: '运行中' },
+              { value: 'all', label: '全部状态' },
+            ]}
+          />
+          <Input.Search
+            allowClear
+            placeholder="仓库"
+            style={{ width: 220 }}
+            onSearch={value => setFilters(prev => ({ ...prev, repository: value.trim() || undefined }))}
+          />
+          <Input.Search
+            allowClear
+            placeholder="资源池"
+            style={{ width: 160 }}
+            onSearch={value => setFilters(prev => ({ ...prev, pool: value.trim() || undefined }))}
+          />
+          <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
+        </Space>
+      }
+    >
+      {error ? (
+        <Alert type="error" showIcon message="任务数据加载失败" description={(error as Error).message} />
+      ) : (
+        <Table<RunnerJob>
+          rowKey="job_id"
+          size="small"
+          loading={isLoading}
+          dataSource={data}
+          columns={columns}
+          scroll={{ x: 1050 }}
+          pagination={{ pageSize: 20, showSizeChanger: true }}
+        />
+      )}
+    </Card>
+  )
+}
+
 export default function RunnerMonitoring() {
   return (
     <Tabs
       items={[
         { key: 'overview', label: '总览', children: <RunnerOverview /> },
         { key: 'instances', label: 'Runner 实例', children: <RunnerInstances /> },
+        { key: 'jobs', label: '队列与任务', children: <RunnerJobs /> },
       ]}
     />
   )

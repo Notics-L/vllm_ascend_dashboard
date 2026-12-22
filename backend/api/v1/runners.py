@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from api.deps import CurrentUser, DbSession
 from contracts.schemas import RunnerInstanceListResponse, RunnerJob, RunnerOverviewResponse
-from infrastructure.persistence.models import CIJob, KubernetesClusterConfig
+from infrastructure.persistence.models import CIJob, CINpuJobFact, KubernetesClusterConfig
 from runner_monitoring.service import RunnerMonitoringService
 
 router = APIRouter()
@@ -66,6 +66,64 @@ async def list_runner_instances(
     )
 
 
+@router.get("/jobs", response_model=list[RunnerJob])
+async def list_runner_job_feed(
+    db: DbSession,
+    current_user: CurrentUser,
+    status: str = Query("queued", description="queued / in_progress / all"),
+    repository: str | None = Query(None),
+    pool: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """Queued or running CI jobs from the normalized NPU job facts."""
+
+    stmt = select(CINpuJobFact)
+    if status and status != "all":
+        stmt = stmt.where(CINpuJobFact.status == status)
+    if repository:
+        stmt = stmt.where(CINpuJobFact.repository.ilike(f"%{repository}%"))
+    if pool:
+        stmt = stmt.where(CINpuJobFact.pool.ilike(f"%{pool}%"))
+    if status == "queued":
+        stmt = stmt.order_by(CINpuJobFact.queued_at.is_(None), CINpuJobFact.queued_at.asc())
+    else:
+        stmt = stmt.order_by(CINpuJobFact.started_at.desc(), CINpuJobFact.queued_at.desc())
+    facts = list((await db.execute(stmt.limit(limit))).scalars().all())
+
+    now = datetime.now(UTC)
+    result: list[RunnerJob] = []
+    for fact in facts:
+        waiting_seconds = None
+        if fact.queued_at:
+            end = fact.started_at or now
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=UTC)
+            queued_at = fact.queued_at if fact.queued_at.tzinfo else fact.queued_at.replace(tzinfo=UTC)
+            waiting_seconds = max(int((end - queued_at).total_seconds()), 0)
+        labels = fact.runner_labels if isinstance(fact.runner_labels, list) else []
+        result.append(
+            RunnerJob(
+                job_id=int(fact.job_id),
+                run_id=int(fact.run_id) if fact.run_id else None,
+                repository=fact.repository,
+                pool=fact.pool,
+                workflow_name=fact.workflow_name,
+                job_name=fact.job_name,
+                status=fact.status,
+                conclusion=fact.conclusion,
+                runner_labels=[str(label) for label in labels],
+                hardware=fact.accelerator_model,
+                queued_at=_iso(fact.queued_at),
+                waiting_seconds=waiting_seconds,
+                started_at=_iso(fact.started_at),
+                completed_at=_iso(fact.completed_at),
+                job_url=fact.job_url,
+                detail_url=f"/ci/jobs/{fact.job_id}",
+            )
+        )
+    return result
+
+
 @router.get("/instances/{runner_name}/jobs", response_model=list[RunnerJob])
 async def list_runner_jobs(
     db: DbSession,
@@ -78,7 +136,7 @@ async def list_runner_jobs(
     stmt = (
         select(CIJob)
         .where(CIJob.runner_name == runner_name)
-        .order_by(CIJob.started_at.desc().nullslast())
+        .order_by(CIJob.started_at.desc())
         .limit(limit)
     )
     jobs = list((await db.execute(stmt)).scalars().all())

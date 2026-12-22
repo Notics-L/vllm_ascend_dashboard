@@ -35,12 +35,17 @@ export interface RunnerInstanceListResponse {
 export interface RunnerJob {
   job_id: number
   run_id?: number | null
+  repository?: string | null
+  pool?: string | null
   workflow_name?: string | null
   job_name?: string | null
   status?: string | null
   conclusion?: string | null
   runner_name?: string | null
+  runner_labels?: string[]
   hardware?: string | null
+  queued_at?: string | null
+  waiting_seconds?: number | null
   started_at?: string | null
   completed_at?: string | null
   duration_seconds?: number | null
@@ -92,5 +97,20 @@ export interface RunnerOverviewResponse {
 
 export const getRunnerOverview = async () => {
   const response = await api.get<RunnerOverviewResponse>('/runners/overview')
+  return response.data
+}
+
+
+export interface RunnerJobFilters {
+  status?: string
+  repository?: string
+  pool?: string
+  limit?: number
+}
+
+export const listRunnerJobFeed = async (filters: RunnerJobFilters = {}) => {
+  const response = await api.get<RunnerJob[]>('/runners/jobs', {
+    params: Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== undefined && value !== '')),
+  })
   return response.data
 }
