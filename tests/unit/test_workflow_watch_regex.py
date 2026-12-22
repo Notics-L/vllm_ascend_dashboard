@@ -35,6 +35,7 @@ from services.ci_workflow_watch import (
     _match_value,
     evaluate_watch_rules,
     is_workflow_file_pattern,
+    parse_inputs_from_log_prefix,
     pick_sample_job_id,
     resolve_tracking_for_matched_rules,
     rule_matches_branch,
@@ -348,8 +349,18 @@ async def test_refresh_single_run_resolves_inputs_before_track_failures(
         assert run_meta[2001]["sample_job_id"] == 9002
         return {2001: SimpleNamespace(inputs_json={"request_id": request_id})}
 
-    async def _fake_upsert(_db, run_obj, _live_run, _live_jobs, *, repository, track_failures, track_branch=None):
-        del repository, track_branch
+    async def _fake_upsert(
+        _db,
+        run_obj,
+        _live_run,
+        _live_jobs,
+        *,
+        repository,
+        track_failures,
+        track_branch=None,
+        renamed_branch=None,
+    ):
+        del repository, track_branch, renamed_branch
         call_order.append("upsert")
         captured_track.append(track_failures)
         return run_obj, [], {"inserted": 0, "updated": 0, "deleted": 0}
@@ -584,6 +595,105 @@ def test_pick_sample_job_id_prefers_completed_non_skipped() -> None:
     assert pick_sample_job_id([]) is None
 
 
+def test_pick_sample_job_id_prefers_reusable_workflow_job_over_setup_jobs() -> None:
+    assert (
+        pick_sample_job_id(
+            [
+                {"id": 10, "name": "Parse trigger and determine test scope", "status": "completed", "conclusion": "success"},
+                {"id": 11, "name": "Build nightly-a5 image", "status": "completed", "conclusion": "skipped"},
+                {"id": 12, "name": "Export global env vars as job outputs", "status": "completed", "conclusion": "success"},
+                {"id": 13, "name": "multi-node (main, Qwen3.6.yaml) / Qwen3.6.yaml", "status": "completed", "conclusion": "failure"},
+            ]
+        )
+        == 13
+    )
+
+
+def test_parse_inputs_from_log_prefix_handles_space_after_group_and_bom() -> None:
+    log_text = (
+        "\ufeff2026-12-22T00:56:15.9943609Z Current runner version: '2.339.0'\n"
+        "2026-12-22T00:56:22.1383244Z Uses: vllm-project/vllm-ascend/.github/workflows/_e2e.yaml@refs/heads/releases/v0.34.0\n"
+        "2026-12-22T00:56:22.1388763Z ##[group] Inputs\n"
+        "2026-12-22T00:56:22.1389130Z   vllm_ascend_branch: main\n"
+        "2026-12-22T00:56:22.1393296Z   request_id: 27439\n"
+        "2026-12-22T00:56:22.1394000Z   download_path: \n"
+        "2026-12-22T00:56:22.1395000Z ##[endgroup]\n"
+    )
+    inputs, uses_branch = parse_inputs_from_log_prefix(log_text)
+    assert uses_branch == "releases/v0.34.0"
+    assert inputs["vllm_ascend_branch"] == "main"
+    assert inputs["request_id"] == "27439"
+    assert inputs["download_path"] == ""
+
+
+def test_unknown_inputs_never_falsely_match_empty_input_rule() -> None:
+    cfg = WorkflowWatchConfigSchema(
+        defaultRepository="vllm-project/vllm-ascend",
+        filterEnabled=True,
+        rules=[
+            WorkflowWatchRuleSchema(
+                id="r-empty-req",
+                workflowFile="schedule_nightly_test_*.yaml",
+                workflowBranch="main",
+                ruleGroups=[
+                    WorkflowRuleGroupSchema(
+                        id="g1",
+                        logic="AND",
+                        conditions=[
+                            WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                            WorkflowRuleItemSchema(
+                                field="input", inputKey="request_id", operator="equals", value="''"
+                            ),
+                        ],
+                    )
+                ],
+                enabled=True,
+            )
+        ],
+    )
+    # Unknown inputs (None — e.g. in_progress run before reusable job logs exist) must NOT match
+    assert (
+        match_watch_rules_for_run(
+            cfg,
+            workflow_name="Nightly-A3",
+            display_name="Nightly-A3 (scheduled)",
+            workflow_path=".github/workflows/schedule_nightly_test_a3.yaml",
+            head_branch="main",
+            event="workflow_dispatch",
+            inputs=None,
+        )
+        == []
+    )
+    # Known empty request_id MUST match
+    assert (
+        len(
+            match_watch_rules_for_run(
+                cfg,
+                workflow_name="Nightly-A3",
+                display_name="Nightly-A3 (scheduled)",
+                workflow_path=".github/workflows/schedule_nightly_test_a3.yaml",
+                head_branch="main",
+                event="workflow_dispatch",
+                inputs={"request_id": "", "test_cases": "all"},
+            )
+        )
+        == 1
+    )
+    # Known non-empty request_id MUST NOT match
+    assert (
+        match_watch_rules_for_run(
+            cfg,
+            workflow_name="Nightly-A3",
+            display_name="Nightly-A3 (scheduled)",
+            workflow_path=".github/workflows/schedule_nightly_test_a3.yaml",
+            head_branch="main",
+            event="workflow_dispatch",
+            inputs={"request_id": "27439", "test_cases": "Qwen"},
+        )
+        == []
+    )
+
+
 def test_match_value_treats_quoted_empty_literals_as_empty_string() -> None:
     assert _match_value("", "equals", "''") is True
     assert _match_value("", "equals", '""') is True
@@ -703,10 +813,27 @@ def test_independent_tracking_rules_and_custom_branch_names() -> None:
     assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": "presmoke"}) == (True, "presmoke")  # type: ignore[arg-type]
     assert _resolve_tracking_for_run(cfg, run_rel, inputs={"request_id": "rc-check"}) == (True, "releases/v0.35.0rc-rc")  # type: ignore[arg-type]
     assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": ""}) == (True, None)  # type: ignore[arg-type]
-    assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": "ad-hoc"}) == (False, None)  # type: ignore[arg-type]
+    # Branch rename rules never drop unmatched runs from failure tracking; unmatched keeps default branch (None).
+    assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": "ad-hoc"}) == (True, None)  # type: ignore[arg-type]
 
-    # Catch-all empty-condition tracking rule tracks remaining runs with default branch,
-    # while specific custom-branch rule still wins even if placed after catch-all.
+    # Image build reusable jobs starting with `Build ... / ...` still emit `##[group] Inputs`
+    # and must be preferred over top-level `setup-matrix`.
+    assert (
+        pick_sample_job_id(
+            [
+                {"id": 501, "name": "setup-matrix", "status": "completed", "conclusion": "success"},
+                {
+                    "id": 502,
+                    "name": "Build nightly-a5 (openeuler) / Build base image (a5-openeuler) / build (arm64)",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+            ]
+        )
+        == 502
+    )
+
+    # Empty branchName entries are ignored, while matching non-empty rename rule still wins.
     rule_with_fallback = rule.model_copy(
         update={
             "trackingRules": [
@@ -821,7 +948,7 @@ async def test_nightly_data_collector_writes_custom_tracking_branch_with_real_sn
             job_id=73,
             run_id=703,
             workflow_name="Nightly-A2",
-            job_name="single-node (main, MiniMax-M3-A2.yaml) / MiniMax-M3-A2",
+            job_name="single-node (main, Qwen3-32B-A2.yaml) / Qwen3-32B-A2",
             conclusion="failure",
             started_at=now,
             completed_at=now,
@@ -849,7 +976,21 @@ async def test_nightly_data_collector_writes_custom_tracking_branch_with_real_sn
             pl="PL-Bob",
             owner=None,
             deployment_type="single-node",
-        )
+        ),
+        SimpleNamespace(
+            report_date=report_date,
+            source_branch="main",
+            hardware="A2",
+            section="single_node",
+            workflow_name="Nightly-A2",
+            job_name="Qwen3-32B-A2",
+            test_model="Qwen3-32B-A2.yaml",
+            display_name="Qwen3-32B-A2",
+            model_fo="FO-Carol",
+            pl="PL-Dave",
+            owner=None,
+            deployment_type="single-node",
+        ),
     ]
 
     class _FakeResult:
@@ -881,13 +1022,163 @@ async def test_nightly_data_collector_writes_custom_tracking_branch_with_real_sn
     collector = NightlyDataCollector(db)  # type: ignore[arg-type]
     count = await collector.populate_daily_failure_records()
 
-    assert count == 2
+    # All 3 runs matched the rule with trackFailures=True; run 701 gets renamed branch,
+    # while runs 702 & 703 stay tracked on default branch `main`.
+    assert count == 3
     by_run = {rec.run_id: rec for rec in db.added}
-    assert set(by_run.keys()) == {701, 702}
+    assert set(by_run.keys()) == {701, 702, 703}
     # Custom branch name written, while snapshot FO/PL still matched from real branch `main`
     assert by_run[701].source_branch == "presmoke"
     assert by_run[701].model_fo == "FO-Alice"
     assert by_run[701].owner_group_pl == "PL-Bob"
-    # Default branch preserved for empty branchName tracking rule
+    # Default branch preserved for unmatched rename rules
     assert by_run[702].source_branch == "main"
     assert by_run[702].model_fo == "FO-Alice"
+    assert by_run[703].source_branch == "main"
+
+
+def test_rule_level_branch_alias_reuses_matched_rule_and_input_variables() -> None:
+    from services.ci_run_sync import extract_renamed_branch, stamp_renamed_branch
+
+    alias_only_rule = WorkflowWatchRuleSchema(
+        id="r-input-var",
+        displayName="Input Branch",
+        workflowFile="schedule_nightly_test_*.yaml",
+        workflowBranch="main",
+        ruleGroups=[
+            WorkflowRuleGroupSchema(
+                id="g1",
+                logic="AND",
+                conditions=[
+                    WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                ],
+            )
+        ],
+        branchAlias="{input.vllm_ascend_branch}-{input.request_id}",
+        trackFailures=True,
+        participateAggregation=True,
+        enabled=True,
+    )
+    # Even when ruleGroups has no `input` condition, `{input.xxx}` in branchAlias triggers collection-side input fetch
+    assert rules_need_inputs([alias_only_rule]) is True
+
+    cfg = WorkflowWatchConfigSchema(
+        defaultRepository="vllm-project/vllm-ascend",
+        filterEnabled=True,
+        rules=[
+            WorkflowWatchRuleSchema(
+                id="r-presmoke",
+                displayName="Presmoke",
+                workflowFile="schedule_nightly_test_*.yaml",
+                workflowBranch=r"^(main|releases/v0\.3.*)$",
+                ruleGroups=[
+                    WorkflowRuleGroupSchema(
+                        id="g1",
+                        logic="AND",
+                        conditions=[
+                            WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                            WorkflowRuleItemSchema(
+                                field="input",
+                                inputKey="request_id",
+                                operator="equals",
+                                value="presmoke",
+                            ),
+                        ],
+                    )
+                ],
+                branchAlias="{branch}-{input.request_id}",
+                trackFailures=True,
+                participateAggregation=True,
+                enabled=True,
+            ),
+            WorkflowWatchRuleSchema(
+                id="r-default",
+                displayName="Nightly Default",
+                workflowFile="schedule_nightly_test_*.yaml",
+                workflowBranch=r"^(main|releases/v0\.3.*)$",
+                ruleGroups=[
+                    WorkflowRuleGroupSchema(
+                        id="g1",
+                        logic="AND",
+                        conditions=[
+                            WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                            WorkflowRuleItemSchema(
+                                field="input",
+                                inputKey="request_id",
+                                operator="equals",
+                                value="''",
+                            ),
+                        ],
+                    )
+                ],
+                branchAlias=None,
+                trackFailures=True,
+                participateAggregation=True,
+                enabled=True,
+            ),
+        ],
+    )
+    run_main = SimpleNamespace(
+        run_id=4001,
+        workflow_name="Nightly-A2",
+        branch="main",
+        event="workflow_dispatch",
+        data='{"name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}',
+    )
+    run_rel = SimpleNamespace(
+        run_id=4002,
+        workflow_name="Nightly-A3",
+        branch="releases/v0.35.0rc",
+        event="workflow_dispatch",
+        data='{"name": "Nightly-A3", "path": ".github/workflows/schedule_nightly_test_a3.yaml"}',
+    )
+    assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": "presmoke"}) == (
+        True,
+        "main-presmoke",
+    )  # type: ignore[arg-type]
+    assert _resolve_tracking_for_run(cfg, run_rel, inputs={"request_id": "presmoke"}) == (
+        True,
+        "releases/v0.35.0rc-presmoke",
+    )  # type: ignore[arg-type]
+    assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": ""}) == (
+        True,
+        None,
+    )  # type: ignore[arg-type]
+    assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": "ad-hoc"}) == (
+        False,
+        None,
+    )  # type: ignore[arg-type]
+
+    # Missing or empty referenced input variable cleanly falls back to default branch (None)
+    cfg_input_only = WorkflowWatchConfigSchema(filterEnabled=True, rules=[alias_only_rule])
+    assert _resolve_tracking_for_run(
+        cfg_input_only,
+        run_main,
+        inputs={"vllm_ascend_branch": "releases/v0.35.0rc", "request_id": "smoke"},
+    ) == (True, "releases/v0.35.0rc-smoke")  # type: ignore[arg-type]
+    assert _resolve_tracking_for_run(
+        cfg_input_only,
+        run_main,
+        inputs={"vllm_ascend_branch": "releases/v0.35.0rc", "request_id": ""},
+    ) == (True, None)  # type: ignore[arg-type]
+    assert _resolve_tracking_for_run(cfg_input_only, run_main, inputs=None) == (
+        True,
+        None,
+    )  # type: ignore[arg-type]
+
+    # Both `{input.xxx}` and `{inputs.xxx}` are accepted
+    plural_rule = alias_only_rule.model_copy(update={"branchAlias": "presmoke-{inputs.vllm_ascend_branch}"})
+    assert rules_need_inputs([plural_rule]) is True
+    cfg_plural = WorkflowWatchConfigSchema(filterEnabled=True, rules=[plural_rule])
+    assert _resolve_tracking_for_run(
+        cfg_plural,
+        run_main,
+        inputs={"vllm_ascend_branch": "releases/v0.35.0rc"},
+    ) == (True, "presmoke-releases/v0.35.0rc")  # type: ignore[arg-type]
+
+    # Collection-side dashboard_evidence stamp / extract round-trip
+    stamped = stamp_renamed_branch({"name": "Nightly-A2"}, "releases/v0.35.0rc-smoke")
+    assert extract_renamed_branch(stamped) == "releases/v0.35.0rc-smoke"
+    cleared = stamp_renamed_branch(stamped, None)
+    assert extract_renamed_branch(cleared) is None
+

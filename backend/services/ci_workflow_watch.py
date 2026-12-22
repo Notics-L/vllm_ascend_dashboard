@@ -57,8 +57,13 @@ RuleFieldType = Literal["workflow_branch", "event", "input"]
 RuleOperator = Literal["equals", "not_equals", "contains", "not_contains", "prefix", "regex"]
 RuleLogic = Literal["AND", "OR"]
 
-_TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
+_TIMESTAMP_RE = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
 _USES_BRANCH_RE = re.compile(r"Uses:\s+\S+@refs/heads/([^\s(]+)")
+_INPUTS_GROUP_RE = re.compile(r"^##\[group\]\s*Inputs$", re.IGNORECASE)
+_TOPLEVEL_SETUP_JOB_RE = re.compile(
+    r"^(parse\b|export\b|build\b|setup\b|prepare\b|cleanup\b|notify\b|summary\b|report\b|remove node)",
+    re.IGNORECASE,
+)
 
 DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
     {
@@ -158,8 +163,10 @@ class WorkflowWatchRuleSchema(BaseModel):
     groupLogic: RuleLogic = "OR"
     ruleGroups: list[WorkflowRuleGroupSchema] = Field(default_factory=list)
     rules: list[WorkflowRuleItemSchema] = Field(default_factory=list)
+    branchAlias: str | None = Field(default=None, max_length=100)
     trackFailures: bool = True
     trackingRules: list[WorkflowTrackingRuleSchema] = Field(default_factory=list)
+    participateAggregation: bool = False
     enabled: bool = True
 
     @field_validator("workflowFile")
@@ -195,26 +202,39 @@ def effective_rule_groups(rule: WorkflowWatchRuleSchema) -> list[WorkflowRuleGro
     return []
 
 
+_BRANCH_INPUT_VAR_RE = re.compile(r"\{\s*inputs?\.([A-Za-z0-9_.\-]+)\s*\}", re.IGNORECASE)
+
+
+def branch_template_needs_inputs(template: str | None) -> bool:
+    """Return True if a branch rename template references `{input.<key>}` variables."""
+    return bool(template and _BRANCH_INPUT_VAR_RE.search(template))
+
+
 def rules_need_inputs(rules: list[WorkflowWatchRuleSchema]) -> bool:
-    """Return True if any enabled rule (collection or failure tracking) references an `input` condition."""
+    """Return True if any enabled rule references an `input` condition or `{input.<key>}` branch rename."""
     for rule in rules:
         if not rule.enabled:
             continue
+        if branch_template_needs_inputs(rule.branchAlias):
+            return True
         for group in effective_rule_groups(rule):
             if any(item.field == "input" for item in group.conditions):
                 return True
-        if rule.trackFailures:
-            for tr in rule.trackingRules:
-                if any(item.field == "input" for item in tr.conditions):
-                    return True
+        for tr in rule.trackingRules:
+            if branch_template_needs_inputs(tr.branchName):
+                return True
+            if any(item.field == "input" for item in tr.conditions):
+                return True
     return False
 
 
 def watch_config_has_custom_tracking_branches(config: WorkflowWatchConfigSchema) -> bool:
-    """Return True if any enabled tracked rule defines a custom tracking branch name."""
+    """Return True if any enabled rule defines a custom branch rename alias."""
     for rule in config.rules:
-        if not rule.enabled or not rule.trackFailures:
+        if not rule.enabled:
             continue
+        if (rule.branchAlias or "").strip():
+            return True
         for tr in rule.trackingRules:
             if (tr.branchName or "").strip():
                 return True
@@ -224,11 +244,29 @@ def watch_config_has_custom_tracking_branches(config: WorkflowWatchConfigSchema)
 def resolve_tracking_branch_name(
     branch_name_template: str | None,
     head_branch: str | None,
+    inputs: dict[str, str] | None = None,
 ) -> str | None:
-    """Expand an optional tracking branch alias (supporting `{branch}` placeholder)."""
+    """Expand an optional branch rename template supporting `{branch}` and `{input.<key>}`."""
     raw = (branch_name_template or "").strip()
     if not raw:
         return None
+    if _BRANCH_INPUT_VAR_RE.search(raw):
+        if inputs is None:
+            return None
+        missing_var = False
+
+        def _replace_input(match: re.Match[str]) -> str:
+            nonlocal missing_var
+            key = match.group(1)
+            val = str(inputs.get(key, "")).strip()
+            if not val:
+                missing_var = True
+                return ""
+            return val
+
+        raw = _BRANCH_INPUT_VAR_RE.sub(_replace_input, raw)
+        if missing_var:
+            return None
     if "{branch}" in raw:
         raw = raw.replace("{branch}", (head_branch or "main").strip() or "main")
     cleaned = raw.strip()
@@ -393,6 +431,7 @@ async def save_watch_config(
             })
 
         flattened_rules = [cond for g in cleaned_groups for cond in g["conditions"]]
+        cleaned_branch_alias = (rule.branchAlias or "").strip()[:100] or None
         normalized_rules.append({
             "id": rule.id.strip() or f"rule-{len(normalized_rules) + 1}",
             "repository": (rule.repository or "").strip() or (default_repo or ""),
@@ -402,8 +441,10 @@ async def save_watch_config(
             "groupLogic": "AND" if rule.groupLogic == "AND" else "OR",
             "ruleGroups": cleaned_groups,
             "rules": flattened_rules,
+            "branchAlias": cleaned_branch_alias,
             "trackFailures": bool(rule.trackFailures),
             "trackingRules": cleaned_tracking_rules,
+            "participateAggregation": bool(rule.participateAggregation),
             "enabled": bool(rule.enabled),
         })
 
@@ -573,7 +614,7 @@ def parse_inputs_from_log_prefix(log_text: str) -> tuple[dict[str, str], str | N
             m = _USES_BRANCH_RE.search(stripped)
             if m:
                 uses_branch = m.group(1)
-        if stripped == "##[group]Inputs":
+        if _INPUTS_GROUP_RE.match(stripped):
             in_inputs = True
             continue
         if in_inputs:
@@ -621,25 +662,42 @@ async def _fetch_single_job_inputs(
     return inputs, uses_branch, True
 
 
-def pick_sample_job_id(jobs: list[Any] | None) -> int | None:
-    """Pick the best job ID for fetching 32KB log prefix (`##[group]Inputs`).
+def _is_reusable_workflow_job_name(name: str) -> bool:
+    """Reusable workflow jobs are formatted by GitHub as `<caller> / <callee>` and emit `##[group] Inputs`."""
+    cleaned = (name or "").strip()
+    if not cleaned:
+        return False
+    if " / " in cleaned:
+        return True
+    if _TOPLEVEL_SETUP_JOB_RE.match(cleaned):
+        return False
+    return "(" in cleaned
 
-    Prefers a completed non-skipped job (guaranteed to have logs), then an
-    in-progress job, and finally falls back to the first job with an ID.
+
+def pick_sample_job_id(jobs: list[Any] | None) -> int | None:
+    """Pick the best job ID for fetching 32KB log prefix (`##[group] Inputs`).
+
+    Prefers a completed non-skipped reusable workflow job (which emits
+    `##[group] Inputs` in GitHub Actions logs) over top-level setup/parse jobs,
+    then falls back to any completed non-skipped job, then in-progress, then first ID.
     """
     if not jobs:
         return None
-    in_progress_id: int | None = None
+    completed_other_id: int | None = None
+    in_progress_reusable_id: int | None = None
+    in_progress_other_id: int | None = None
     fallback_id: int | None = None
     for job in jobs:
         if isinstance(job, dict):
             raw_id = job.get("id") or job.get("job_id")
             status = str(job.get("status") or "").lower()
             conclusion = str(job.get("conclusion") or "").lower()
+            job_name = str(job.get("name") or job.get("job_name") or "")
         else:
             raw_id = getattr(job, "job_id", None) or getattr(job, "id", None)
             status = str(getattr(job, "status", None) or "").lower()
             conclusion = str(getattr(job, "conclusion", None) or "").lower()
+            job_name = str(getattr(job, "job_name", None) or getattr(job, "name", None) or "")
         if raw_id is None:
             continue
         try:
@@ -648,11 +706,24 @@ def pick_sample_job_id(jobs: list[Any] | None) -> int | None:
             continue
         if fallback_id is None:
             fallback_id = job_id
+        is_reusable = _is_reusable_workflow_job_name(job_name)
         if status == "completed" and conclusion != "skipped":
-            return job_id
-        if status == "in_progress" and in_progress_id is None:
-            in_progress_id = job_id
-    return in_progress_id if in_progress_id is not None else fallback_id
+            if is_reusable:
+                return job_id
+            if completed_other_id is None:
+                completed_other_id = job_id
+        elif status == "in_progress":
+            if is_reusable and in_progress_reusable_id is None:
+                in_progress_reusable_id = job_id
+            elif in_progress_other_id is None:
+                in_progress_other_id = job_id
+    if completed_other_id is not None:
+        return completed_other_id
+    if in_progress_reusable_id is not None:
+        return in_progress_reusable_id
+    if in_progress_other_id is not None:
+        return in_progress_other_id
+    return fallback_id
 
 
 async def load_or_fetch_run_inputs(
@@ -710,6 +781,11 @@ async def load_or_fetch_run_inputs(
         if not ok:
             continue
         meta = run_meta[rid]
+        run_status = str(meta.get("run_status") or "").lower()
+        if not inputs and run_status and run_status != "completed":
+            # Do not permanently cache empty inputs while the run is still in progress
+            # (reusable workflow jobs carrying `##[group] Inputs` may not have completed yet).
+            continue
         entry = CIRunInputsCache(
             run_id=rid,
             repository=repository,
@@ -818,13 +894,15 @@ def _eval_rule_item(
     *,
     head_branch: str | None,
     event: str | None,
-    inputs_map: dict[str, str],
+    inputs_map: dict[str, str] | None,
 ) -> bool:
     if item.field == "workflow_branch":
         actual = head_branch or ""
     elif item.field == "event":
         actual = event or ""
     elif item.field == "input":
+        if inputs_map is None:
+            return False
         key = (item.inputKey or "").strip()
         actual = str(inputs_map.get(key, ""))
     else:
@@ -837,7 +915,7 @@ def _eval_rule_group(
     *,
     head_branch: str | None,
     event: str | None,
-    inputs_map: dict[str, str],
+    inputs_map: dict[str, str] | None,
 ) -> bool:
     if not group.conditions:
         return True
@@ -857,7 +935,7 @@ def _eval_tracking_rule(
     *,
     head_branch: str | None,
     event: str | None,
-    inputs_map: dict[str, str],
+    inputs_map: dict[str, str] | None,
 ) -> bool:
     if not tracking_rule.conditions:
         return True
@@ -872,34 +950,33 @@ def _eval_tracking_rule(
     )
 
 
-def resolve_tracking_for_matched_rules(
+def resolve_branch_alias_for_matched_rules(
     matched_rules: list[WorkflowWatchRuleSchema],
     *,
     head_branch: str | None,
     event: str | None,
     inputs: dict[str, str] | None,
-) -> tuple[bool, str | None]:
-    """Evaluate failure-tracking switch & independent tracking rules across matched watch rules.
+) -> str | None:
+    """Resolve optional branch rename alias across matched watch rules.
 
-    Returns ``(is_tracked, custom_branch_name_or_none)``:
-    - If a matched rule has ``trackFailures=True`` and ``trackingRules`` is empty,
-      all runs matched by that rule are tracked with the default branch (``None``).
-    - If ``trackingRules`` is non-empty, a run is tracked only when at least one
-      tracking rule matches (an empty-condition tracking rule acts as a catch-all).
-    - When multiple tracking rules match, the first matching rule with a non-empty
-      ``branchName`` supplies the custom branch name; otherwise default branch is used.
+    Prefers the direct rule-level ``branchAlias`` (reusing the rule's own
+    matching conditions), and falls back to legacy ``trackingRules`` entries
+    for backward compatibility. Unmatched/empty aliases return ``None`` so the
+    run keeps its default GitHub branch.
     """
-    inputs_map = inputs or {}
-    is_tracked = False
-    chosen_branch: str | None = None
-
+    inputs_map = inputs
     for rule in matched_rules:
-        if not rule.trackFailures:
-            continue
-        if not rule.trackingRules:
-            is_tracked = True
-            continue
+        if (rule.branchAlias or "").strip():
+            resolved = resolve_tracking_branch_name(
+                rule.branchAlias,
+                head_branch,
+                inputs=inputs_map,
+            )
+            if resolved:
+                return resolved
         for tr in rule.trackingRules:
+            if not (tr.branchName or "").strip():
+                continue
             if not _eval_tracking_rule(
                 tr,
                 head_branch=head_branch,
@@ -907,12 +984,47 @@ def resolve_tracking_for_matched_rules(
                 inputs_map=inputs_map,
             ):
                 continue
-            is_tracked = True
-            if chosen_branch is None:
-                resolved = resolve_tracking_branch_name(tr.branchName, head_branch)
-                if resolved:
-                    chosen_branch = resolved
-    return is_tracked, chosen_branch
+            resolved = resolve_tracking_branch_name(
+                tr.branchName,
+                head_branch,
+                inputs=inputs_map,
+            )
+            if resolved:
+                return resolved
+    return None
+
+
+def resolve_tracking_for_matched_rules(
+    matched_rules: list[WorkflowWatchRuleSchema],
+    *,
+    head_branch: str | None,
+    event: str | None,
+    inputs: dict[str, str] | None,
+) -> tuple[bool, str | None]:
+    """Evaluate failure-tracking switch & branch-rename alias across matched watch rules.
+
+    Returns ``(is_tracked, renamed_branch_or_none)``:
+    - ``is_tracked`` is True whenever at least one matched rule has ``trackFailures=True``.
+    - ``renamed_branch_or_none`` uses ``branchAlias`` (or legacy ``trackingRules``) from
+      matched tracked rules first, then any other matched rule; ``None`` keeps default branch.
+    """
+    tracked_rules = [rule for rule in matched_rules if rule.trackFailures]
+    if not tracked_rules:
+        return False, None
+    chosen_branch = resolve_branch_alias_for_matched_rules(
+        tracked_rules,
+        head_branch=head_branch,
+        event=event,
+        inputs=inputs,
+    )
+    if not chosen_branch:
+        chosen_branch = resolve_branch_alias_for_matched_rules(
+            matched_rules,
+            head_branch=head_branch,
+            event=event,
+            inputs=inputs,
+        )
+    return True, chosen_branch
 
 
 def evaluate_watch_rules(
@@ -929,7 +1041,7 @@ def evaluate_watch_rules(
     if not config.filterEnabled or not active_rules:
         return True
 
-    inputs_map = inputs or {}
+    inputs_map = inputs
     for rule in active_rules:
         if not rule_matches_workflow(
             rule,

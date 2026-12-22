@@ -35,6 +35,7 @@ from services.ci_workflow_watch import (
     get_watch_config,
     load_or_fetch_run_inputs,
     pick_sample_job_id,
+    resolve_branch_alias_for_matched_rules,
     resolve_tracking_for_matched_rules,
     rule_matches_branch,
     rule_matches_workflow,
@@ -134,6 +135,37 @@ def stamp_initial_completed_at(
     if evidence:
         merged["dashboard_evidence"] = evidence
     return merged
+
+
+def stamp_renamed_branch(
+    run_payload: dict[str, Any],
+    renamed_branch: str | None,
+) -> dict[str, Any]:
+    """Persist or clear collection-side resolved branch alias in `dashboard_evidence`."""
+    merged = dict(run_payload)
+    cur_evidence = merged.get("dashboard_evidence")
+    evidence: dict[str, Any] = dict(cur_evidence) if isinstance(cur_evidence, dict) else {}
+    cleaned = (renamed_branch or "").strip()[:100]
+    if cleaned:
+        evidence["renamed_branch"] = cleaned
+    else:
+        evidence.pop("renamed_branch", None)
+    if evidence:
+        merged["dashboard_evidence"] = evidence
+    else:
+        merged.pop("dashboard_evidence", None)
+    return merged
+
+
+def extract_renamed_branch(run_data: Any) -> str | None:
+    """Read collection-side resolved branch alias from `CIResult.data`."""
+    payload = _parse_run_payload(run_data)
+    evidence = payload.get("dashboard_evidence")
+    if isinstance(evidence, dict):
+        raw = evidence.get("renamed_branch")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
 
 
 def resolve_run_archive_timestamp(
@@ -238,7 +270,7 @@ def match_watch_rules_for_run(
     inputs: dict[str, str] | None,
 ) -> list[WorkflowWatchRuleSchema]:
     """Return every enabled watch rule that matches this run (always evaluates enabled rules)."""
-    inputs_map = inputs or {}
+    inputs_map = inputs
     matched_rules: list[WorkflowWatchRuleSchema] = []
     for rule in config.rules:
         if not rule.enabled:
@@ -620,6 +652,7 @@ async def upsert_run_and_jobs_from_github(
     repository: str,
     track_failures: bool,
     track_branch: str | None = None,
+    renamed_branch: str | None = None,
 ) -> tuple[CIResult, list[CIJob], dict[str, int]]:
     """Persist live GitHub run + all jobs into CIResult/CIJob and sync failure records (Option B)."""
     run.status = str(live_run.get("status") or run.status or "unknown")
@@ -644,6 +677,8 @@ async def upsert_run_and_jobs_from_github(
         run.duration_seconds = duration
 
     merged_run_payload = stamp_initial_completed_at(live_run, run.data)
+    effective_renamed = renamed_branch if renamed_branch is not None else track_branch
+    merged_run_payload = stamp_renamed_branch(merged_run_payload, effective_renamed)
     run.data = json.dumps(merged_run_payload)
 
     existing_job_rows = (
@@ -800,7 +835,11 @@ async def resolve_tracked_branch_map_for_watch_config(
             continue
         rid = int(raw_rid)
         cached = inputs_cache.get(rid)
-        run_inputs = cached.inputs_json if cached and isinstance(cached.inputs_json, dict) else {}
+        run_inputs = (
+            cached.inputs_json
+            if (cached and isinstance(cached.inputs_json, dict) and cached.inputs_json)
+            else None
+        )
         head_branch = entry.get("branch") or (cached.head_branch if cached else None)
         event = entry.get("event") or (cached.event if cached else None)
         matched = match_watch_rules_for_run(
@@ -899,7 +938,7 @@ async def refresh_single_run_from_github(
     ]
     need_inputs = rules_need_inputs(candidate_rules)
     sample_job_id = pick_sample_job_id(live_jobs)
-    run_inputs: dict[str, str] = {}
+    run_inputs: dict[str, str] | None = None
     if need_inputs or (fetch_inputs and sample_job_id is not None):
         try:
             cache_map = await load_or_fetch_run_inputs(
@@ -910,6 +949,7 @@ async def refresh_single_run_from_github(
                         "workflow_path": workflow_path,
                         "head_branch": head_branch,
                         "event": event,
+                        "run_status": live_run.get("status"),
                         "sample_job_id": sample_job_id,
                     }
                 },
@@ -917,17 +957,35 @@ async def refresh_single_run_from_github(
                 max_fetch=1,
             )
             cached = cache_map.get(run.run_id)
-            if cached and isinstance(cached.inputs_json, dict):
+            if cached and isinstance(cached.inputs_json, dict) and cached.inputs_json:
                 run_inputs = cached.inputs_json
         except Exception as exc:  # noqa: BLE001
             logger.debug("Skipped inputs cache refresh for run %s: %s", run.run_id, exc)
 
-    track_failures, track_branch = _resolve_tracking_for_run(
+    matched_rules = match_watch_rules_for_run(
         watch_config,
-        run,
-        live_run=live_run,
+        workflow_name=run.workflow_name,
+        display_name=display_name,
+        workflow_path=workflow_path,
+        head_branch=head_branch,
+        event=event,
         inputs=run_inputs,
     )
+    if matched_rules:
+        track_failures, track_branch = resolve_tracking_for_matched_rules(
+            matched_rules,
+            head_branch=head_branch,
+            event=event,
+            inputs=run_inputs,
+        )
+        renamed_branch = track_branch or resolve_branch_alias_for_matched_rules(
+            matched_rules,
+            head_branch=head_branch,
+            event=event,
+            inputs=run_inputs,
+        )
+    else:
+        track_failures, track_branch, renamed_branch = False, None, None
     run, all_jobs, failure_sync = await upsert_run_and_jobs_from_github(
         db,
         run,
@@ -936,6 +994,7 @@ async def refresh_single_run_from_github(
         repository=f"{owner}/{repo}",
         track_failures=track_failures,
         track_branch=track_branch,
+        renamed_branch=renamed_branch,
     )
 
     await db.commit()
