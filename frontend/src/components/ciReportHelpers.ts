@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 
 export type TimePreset = 'today' | '7d' | '30d' | 'all' | 'custom'
-export type TrendMode = 'failures' | 'pass_rate'
+export type TrendMode = 'duration' | 'failures' | 'pass_rate'
 export type DistTab = 'category' | 'ci'
 export type DimTab = 'hardware' | 'branch' | 'fo'
 

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import {
   Badge,
   Button,
@@ -30,7 +31,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { ComprehensiveReport } from '../services/ci'
+import type { CIResult, ComprehensiveReport } from '../services/ci'
+import CIBuildDurationChart from './CIBuildDurationChart'
 import {
   CATEGORY_COLORS,
   formatDuration,
@@ -305,6 +307,9 @@ export function CIReportTrendCard({
   setFocusedNonCiCat,
   activeNonCiCategories,
   trendData,
+  durationRuns = [],
+  durationLoading = false,
+  durationToolbarExtra,
 }: {
   trendMode: TrendMode
   setTrendMode: (mode: TrendMode) => void
@@ -314,6 +319,9 @@ export function CIReportTrendCard({
   setFocusedNonCiCat: React.Dispatch<React.SetStateAction<string | null>>
   activeNonCiCategories: string[]
   trendData: Array<Record<string, unknown>>
+  durationRuns?: CIResult[]
+  durationLoading?: boolean
+  durationToolbarExtra?: ReactNode
 }) {
   return (
     <Card
@@ -333,13 +341,22 @@ export function CIReportTrendCard({
             }
           }}
           options={[
+            { label: 'Workflow 运行情况', value: 'duration' },
             { label: '失败与 CI 归因', value: 'failures' },
             { label: '通过率走势', value: 'pass_rate' },
           ]}
         />
       )}
     >
-      {trendData.length === 0 ? (
+      {trendMode === 'duration' ? (
+        <CIBuildDurationChart
+          runs={durationRuns}
+          loading={durationLoading}
+          embedded
+          toolbarExtra={durationToolbarExtra}
+          modeStorageKey="ci-report-duration-view-mode"
+        />
+      ) : trendData.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无趋势数据" style={{ margin: '56px 0' }} />
       ) : trendMode === 'failures' && nonCiDrill ? (
         <div>

@@ -36,6 +36,10 @@ export const useWorkflowStatusRuns = (params?: {
   start_time?: string
   end_time?: string
   categories?: string
+  hardware?: string
+  branch?: string
+  tracked_only?: boolean
+  include_cases?: boolean
   page?: number
   page_size?: number
 }, enabled = true) => {

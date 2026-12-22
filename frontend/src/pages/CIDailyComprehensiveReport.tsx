@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Col,
   DatePicker,
   Dropdown,
@@ -25,13 +26,15 @@ import {
   SyncOutlined,
 } from '@ant-design/icons'
 
-import { useComprehensiveReport, useSyncProgress } from '../hooks/useCI'
+import { useComprehensiveReport, useSyncProgress, useWorkflowStatusRuns } from '../hooks/useCI'
 import {
   autoAnalyzeComprehensiveReport,
   collectComprehensiveRawLogs,
   downloadComprehensiveReport,
   triggerSync,
+  type CIResult,
   type ComprehensiveReport,
+  type WorkflowStatusCategory,
 } from '../services/ci'
 import {
   CIReportBreakdownRow,
@@ -52,6 +55,31 @@ import {
 
 const { RangePicker } = DatePicker
 
+const REPORT_WF_CATEGORY_OPTIONS: WorkflowStatusCategory[] = ['PR', 'Daily', 'scheduled', 'Weekly', 'Image']
+const REPORT_WF_CATEGORIES_STORAGE_KEY = 'ci-report-workflow-categories'
+const REPORT_TREND_MODE_STORAGE_KEY = 'ci-report-trend-mode'
+
+const readStoredReportTrendMode = (): TrendMode => {
+  if (typeof window === 'undefined') return 'failures'
+  const stored = window.localStorage.getItem(REPORT_TREND_MODE_STORAGE_KEY)
+  if (stored === 'duration' || stored === 'failures' || stored === 'pass_rate') return stored
+  return 'failures'
+}
+
+const readStoredReportWfCategories = (): WorkflowStatusCategory[] => {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(REPORT_WF_CATEGORIES_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const valid = new Set<string>(REPORT_WF_CATEGORY_OPTIONS)
+    return parsed.filter((item): item is WorkflowStatusCategory => typeof item === 'string' && valid.has(item))
+  } catch {
+    return []
+  }
+}
+
 function CIDailyComprehensiveReport() {
   const initial = useMemo(() => buildPresetRange('7d'), [])
   const [pickerValue, setPickerValue] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(initial.range)
@@ -67,7 +95,8 @@ function CIDailyComprehensiveReport() {
     () => detectPresetFromRange(pickerValue, queryParams.allTime),
     [pickerValue, queryParams.allTime],
   )
-  const [trendMode, setTrendMode] = useState<TrendMode>('failures')
+  const [trendMode, setTrendMode] = useState<TrendMode>(() => readStoredReportTrendMode())
+  const [wfCategories, setWfCategories] = useState<WorkflowStatusCategory[]>(() => readStoredReportWfCategories())
   const [nonCiDrill, setNonCiDrill] = useState(false)
   const [focusedNonCiCat, setFocusedNonCiCat] = useState<string | null>(null)
   const [distTab, setDistTab] = useState<DistTab>('category')
@@ -83,7 +112,54 @@ function CIDailyComprehensiveReport() {
     queryParams,
     true,
   )
+  const durationRunsParams = useMemo(() => ({
+    start_time: queryParams.allTime || !pickerValue?.[0] ? undefined : pickerValue[0].startOf('day').toISOString(),
+    end_time: queryParams.allTime || !pickerValue?.[1] ? undefined : pickerValue[1].endOf('day').toISOString(),
+    categories: wfCategories.length > 0 ? wfCategories.join(',') : undefined,
+    hardware: queryParams.hardware ?? undefined,
+    branch: queryParams.branch ?? undefined,
+    include_cases: false,
+    page: 1,
+    page_size: 2000,
+  }), [pickerValue, queryParams.allTime, queryParams.branch, queryParams.hardware, wfCategories])
+  const { data: workflowStatusData, isFetching: durationLoading, refetch: refetchDurationRuns } = useWorkflowStatusRuns(
+    durationRunsParams,
+    trendMode === 'duration',
+  )
+  const durationRuns = useMemo<CIResult[]>(() => (
+    (workflowStatusData?.items ?? []).map((item) => ({
+      id: item.run_id,
+      workflow_name: item.display_name || item.workflow_name,
+      run_id: item.run_id,
+      job_name: null,
+      status: item.status,
+      conclusion: item.conclusion,
+      branch: item.branch ?? null,
+      hardware: item.hardware ?? null,
+      started_at: item.created_at,
+      completed_at: null,
+      duration_seconds: item.duration_seconds ?? null,
+      created_at: item.created_at || '',
+      github_html_url: item.html_url ?? undefined,
+    }))
+  ), [workflowStatusData?.items])
   const { data: syncProgress } = useSyncProgress(syncing)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REPORT_TREND_MODE_STORAGE_KEY, trendMode)
+    } catch {
+      // Ignore storage quota / private-mode errors
+    }
+  }, [trendMode])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REPORT_WF_CATEGORIES_STORAGE_KEY, JSON.stringify(wfCategories))
+    } catch {
+      // Ignore storage quota / private-mode errors
+    }
+  }, [wfCategories])
 
   const activeReport: ComprehensiveReport | undefined = rawLogsReport ?? liveReport
 
@@ -456,10 +532,13 @@ function CIDailyComprehensiveReport() {
 
           <div className="ci-report-toolbar-group">
             <Button
-              icon={<ReloadOutlined spin={isFetching} />}
+              icon={<ReloadOutlined spin={isFetching || (trendMode === 'duration' && durationLoading)} />}
               onClick={() => {
                 setRawLogsReport(null)
                 void refetch()
+                if (trendMode === 'duration') {
+                  void refetchDurationRuns()
+                }
               }}
             >
               刷新
@@ -494,6 +573,35 @@ function CIDailyComprehensiveReport() {
         setFocusedNonCiCat={setFocusedNonCiCat}
         activeNonCiCategories={activeNonCiCategories}
         trendData={trendData}
+        durationRuns={durationRuns}
+        durationLoading={durationLoading}
+        durationToolbarExtra={(
+          <Space size={8} wrap>
+            <span className="ci-filter-label">分类筛选</span>
+            {REPORT_WF_CATEGORY_OPTIONS.map((category) => (
+              <Checkbox
+                key={category}
+                checked={wfCategories.includes(category)}
+                onChange={(event) => {
+                  setWfCategories((previous) => (
+                    event.target.checked
+                      ? [...previous, category]
+                      : previous.filter((item) => item !== category)
+                  ))
+                }}
+              >
+                {category}
+              </Checkbox>
+            ))}
+            <Button
+              size="small"
+              onClick={() => setWfCategories([])}
+              disabled={wfCategories.length === 0}
+            >
+              清空
+            </Button>
+          </Space>
+        )}
       />
 
       <CIReportBreakdownRow

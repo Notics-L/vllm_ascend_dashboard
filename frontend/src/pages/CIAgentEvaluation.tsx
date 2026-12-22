@@ -598,7 +598,7 @@ export default function CIAgentEvaluation() {
   }, [drafts, editable, handleDeleteOne, renderRatingCell, update])
 
   return (
-    <div className="ci-board-section daily-cases-pro-table">
+    <div className="ci-board-section daily-cases-pro-table ci-viewport-section">
       <Card className="ci-filter-card" bordered={false}>
         <CIDateRefreshBar
           startDate={dateRange?.[0] ?? null}
@@ -662,7 +662,7 @@ export default function CIAgentEvaluation() {
         </div>
       </Card>
 
-      <Card bordered={false}>
+      <Card bordered={false} className="ci-viewport-table-card">
         {editable && (
           <div className="ci-eval-toolbar">
             <Space size={8}>

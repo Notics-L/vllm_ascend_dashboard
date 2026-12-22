@@ -402,6 +402,7 @@ function Layout() {
             '/ci/workflow-status',
             '/ci/nightly-cases',
             '/ci/daily-failure',
+            '/ci/agent-evaluation',
             '/ci/daily-report',
             '/ci/config',
             '/workflow-actions/commands',

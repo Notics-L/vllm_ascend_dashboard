@@ -435,7 +435,8 @@ export default function NightlyCasesPanel() {
   ]
 
   return (
-    <DailyCasePage>
+    <div className="ci-board-section ci-viewport-section">
+      <DailyCasePage>
       <ProTable<NightlyConfigCaseItem>
         className="daily-cases-pro-table"
         tableClassName="daily-cases-table"
@@ -569,6 +570,7 @@ export default function NightlyCasesPanel() {
         )}
         scroll={{ x: 1248 }}
       />
-    </DailyCasePage>
+      </DailyCasePage>
+    </div>
   )
 }

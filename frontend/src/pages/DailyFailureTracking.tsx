@@ -1049,7 +1049,7 @@ function DailyFailureTracking() {
   }
 
   return (
-    <div className="ci-board-section daily-cases-pro-table">
+    <div className={displayMode === 'list' ? 'ci-board-section daily-cases-pro-table ci-viewport-section' : 'ci-board-section daily-cases-pro-table'}>
       <DailyFailureFilterBar
         dateRange={dateRange}
         handleDateChange={handleDateChange}
@@ -1080,7 +1080,7 @@ function DailyFailureTracking() {
       />
 
       {displayMode === 'list' && (
-        <Card bordered={false}>
+        <Card bordered={false} className="ci-viewport-table-card">
           <div style={{ marginBottom: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <Space wrap size={8}>
               <Button
@@ -1127,7 +1127,7 @@ function DailyFailureTracking() {
               />
             </Space>
           </div>
-          <div ref={tableWrapperRef}>
+          <div ref={tableWrapperRef} className="ci-viewport-table-host">
             <RefreshLayout
               refresh={() => Promise.all([refetchPage(), refetchAnalyses()])}
               refreshing={isPageFetching}

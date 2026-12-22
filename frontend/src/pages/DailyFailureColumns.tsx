@@ -230,9 +230,11 @@ export function InlineTagSelect({
             {selected.label}
           </Tag>
         ) : (
-          <Tag className="ci-inline-tag-placeholder" title="点击选择">
-            {placeholder}
-          </Tag>
+          <div className="ci-inline-tag-empty-trigger" title="点击选择">
+            <Tag className="ci-inline-tag-placeholder">
+              {placeholder}
+            </Tag>
+          </div>
         )}
       </Dropdown>
     </span>
@@ -309,9 +311,11 @@ export function InlineMultiTagSelect({
             })}
           </Space>
         ) : (
-          <Tag className="ci-inline-tag-placeholder" title="点击选择（支持多选）">
-            {placeholder}
-          </Tag>
+          <div className="ci-inline-tag-empty-trigger" title="点击选择（支持多选）">
+            <Tag className="ci-inline-tag-placeholder">
+              {placeholder}
+            </Tag>
+          </div>
         )}
       </Popover>
     </span>

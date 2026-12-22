@@ -53,6 +53,9 @@ export interface WorkflowStatusRun {
   pr_url: string | null
   status: string
   conclusion: string | null
+  hardware?: string | null
+  duration_seconds?: number | null
+  tracked?: boolean
   created_at: string | null
   html_url: string | null
   cases: WorkflowCaseStats | null
@@ -382,6 +385,10 @@ export const getWorkflowStatusRuns = async (params?: {
   start_time?: string
   end_time?: string
   categories?: string
+  hardware?: string
+  branch?: string
+  tracked_only?: boolean
+  include_cases?: boolean
   page?: number
   page_size?: number
 }): Promise<WorkflowStatusPageResponse> => {
