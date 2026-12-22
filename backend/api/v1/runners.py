@@ -9,12 +9,14 @@ from sqlalchemy import select
 
 from api.deps import CurrentUser, DbSession
 from contracts.schemas import (
+    RunnerAlertResponse,
     RunnerInstanceListResponse,
     RunnerJob,
     RunnerOverviewResponse,
     RunnerPoolListResponse,
 )
 from infrastructure.persistence.models import CIJob, CINpuJobFact, KubernetesClusterConfig
+from runner_monitoring.alerts import evaluate_alerts
 from runner_monitoring.service import RunnerMonitoringService
 
 router = APIRouter()
@@ -42,6 +44,32 @@ async def get_runner_overview(
     )
     clusters = list((await db.execute(stmt)).scalars().all())
     return await RunnerMonitoringService().overview(clusters)
+
+
+@router.get("/alerts", response_model=RunnerAlertResponse)
+async def list_runner_alerts(db: DbSession, current_user: CurrentUser):
+    """Evaluate live runner and queue facts into actionable anomalies."""
+
+    stmt = select(KubernetesClusterConfig).where(KubernetesClusterConfig.enabled.is_(True))
+    stmt = stmt.order_by(
+        KubernetesClusterConfig.display_order.asc(),
+        KubernetesClusterConfig.name.asc(),
+    )
+    clusters = list((await db.execute(stmt)).scalars().all())
+    live = await RunnerMonitoringService().list_instances(clusters)
+    queued_rows = (
+        await db.execute(
+            select(CINpuJobFact)
+            .where(CINpuJobFact.status == "queued")
+            .order_by(CINpuJobFact.queued_at.is_(None), CINpuJobFact.queued_at.asc())
+            .limit(500)
+        )
+    ).scalars().all()
+    queued_jobs = [
+        {"repository": row.repository, "pool": row.pool, "queued_at": _iso(row.queued_at)}
+        for row in queued_rows
+    ]
+    return evaluate_alerts(live["instances"], live["errors"], queued_jobs)
 
 
 @router.get("/pools", response_model=RunnerPoolListResponse)

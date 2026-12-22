@@ -1,19 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { Alert, Button, Card, Col, Descriptions, Drawer, Input, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import ResourceInventoryTab from './resource-inventory/ResourceInventoryTab'
 import { useQuery } from '@tanstack/react-query'
 import {
   RunnerInstance,
   RunnerJobFilters,
   RunnerInstanceFilters,
+  RunnerAlert,
   RunnerGroupSummary,
   RunnerJob,
   RunnerRepositoryPool,
   getRunnerOverview,
+  getRunnerAlerts,
   getRunnerPools,
   listRunnerInstances,
   listRunnerJobFeed,
@@ -553,9 +555,84 @@ function RunnerPools({ onOpenInstances }: { onOpenInstances: (repository: string
   )
 }
 
+function RunnerAlerts() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['runner-alerts'],
+    queryFn: getRunnerAlerts,
+    refetchInterval: 30_000,
+  })
+  const totals = data?.totals || {}
+
+  const columns: ColumnsType<RunnerAlert> = [
+    {
+      title: '级别',
+      dataIndex: 'severity',
+      width: 90,
+      render: (value: string) => (
+        <Tag color={value === 'critical' ? 'red' : value === 'warning' ? 'orange' : 'blue'}>
+          {value === 'critical' ? '严重' : value === 'warning' ? '警告' : '提示'}
+        </Tag>
+      ),
+    },
+    { title: '异常', dataIndex: 'title', width: 260, ellipsis: true },
+    { title: '详情', dataIndex: 'detail', ellipsis: true },
+    {
+      title: '范围',
+      key: 'scope',
+      width: 220,
+      render: (_, record) => record.repository || record.pool || record.cluster_name || '-',
+    },
+    { title: '数量', dataIndex: 'count', width: 80, align: 'right' },
+    {
+      title: '操作',
+      width: 90,
+      render: (_, record) => record.action_url ? <Link to={record.action_url}>查看</Link> : '-',
+    },
+  ]
+
+  return (
+    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      <Row gutter={[16, 16]}>
+        <Col xs={12} md={8}><Card><Statistic title="异常总数" value={totals.total || 0} /></Card></Col>
+        <Col xs={12} md={8}><Card><Statistic title="严重" value={totals.critical || 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
+        <Col xs={12} md={8}><Card><Statistic title="警告" value={totals.warning || 0} valueStyle={{ color: '#fa8c16' }} /></Card></Col>
+      </Row>
+      {error ? (
+        <Alert type="error" showIcon message="告警加载失败" description={(error as Error).message} />
+      ) : (
+        <Card title="实时异常">
+          <Table<RunnerAlert>
+            rowKey="id"
+            size="small"
+            loading={isLoading}
+            dataSource={data?.alerts || []}
+            columns={columns}
+            scroll={{ x: 1000 }}
+            pagination={{ pageSize: 20, showSizeChanger: true }}
+          />
+        </Card>
+      )}
+    </Space>
+  )
+}
+
 export default function RunnerMonitoring() {
-  const [activeTab, setActiveTab] = useState('overview')
-  const [instanceFilters, setInstanceFilters] = useState<RunnerInstanceFilters>({})
+  const [searchParams] = useSearchParams()
+  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'overview')
+  const [instanceFilters, setInstanceFilters] = useState<RunnerInstanceFilters>(() => ({
+    status: searchParams.get('status') || undefined,
+    repository: searchParams.get('repository') || undefined,
+  }))
+
+  useEffect(() => {
+    const tab = searchParams.get('tab')
+    if (tab) setActiveTab(tab)
+    const status = searchParams.get('status')
+    const repository = searchParams.get('repository')
+    if (status || repository) {
+      setInstanceFilters(prev => ({ ...prev, status: status || prev.status, repository: repository || prev.repository }))
+    }
+  }, [searchParams])
   return (
     <Tabs
       activeKey={activeTab}
@@ -580,6 +657,7 @@ export default function RunnerMonitoring() {
           ),
         },
         { key: 'jobs', label: '队列与任务', children: <RunnerJobs /> },
+        { key: 'alerts', label: '告警', children: <RunnerAlerts /> },
         { key: 'inventory', label: '资源拓扑', children: <ResourceInventoryTab /> },
       ]}
     />

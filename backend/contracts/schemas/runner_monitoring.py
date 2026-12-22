@@ -95,3 +95,22 @@ class RunnerPoolListResponse(BaseModel):
     generated_at: str
     pools: list[RunnerRepositoryPool] = Field(default_factory=list)
     errors: list[dict[str, str]] = Field(default_factory=list)
+
+
+class RunnerAlert(BaseModel):
+    id: str
+    rule: str
+    severity: str
+    title: str
+    detail: str
+    repository: str | None = None
+    cluster_name: str | None = None
+    pool: str | None = None
+    count: int = 0
+    action_url: str | None = None
+
+
+class RunnerAlertResponse(BaseModel):
+    generated_at: str
+    totals: dict[str, int] = Field(default_factory=dict)
+    alerts: list[RunnerAlert] = Field(default_factory=list)

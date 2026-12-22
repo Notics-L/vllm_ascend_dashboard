@@ -140,3 +140,28 @@ export const getRunnerPools = async () => {
   const response = await api.get<RunnerPoolListResponse>('/runners/pools')
   return response.data
 }
+
+
+export interface RunnerAlert {
+  id: string
+  rule: string
+  severity: 'critical' | 'warning' | 'info' | string
+  title: string
+  detail: string
+  repository?: string | null
+  cluster_name?: string | null
+  pool?: string | null
+  count: number
+  action_url?: string | null
+}
+
+export interface RunnerAlertResponse {
+  generated_at: string
+  totals: Record<string, number>
+  alerts: RunnerAlert[]
+}
+
+export const getRunnerAlerts = async () => {
+  const response = await api.get<RunnerAlertResponse>('/runners/alerts')
+  return response.data
+}
