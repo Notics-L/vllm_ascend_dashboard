@@ -8,9 +8,9 @@ import {
   Divider,
   Drawer,
   Empty,
-  Input,
   message,
   Modal,
+  Pagination,
   Progress,
   Row,
   Select,
@@ -18,7 +18,7 @@ import {
   Switch,
   Table,
   Tag,
-  Tooltip,
+  Tree,
   Typography,
 } from 'antd'
 import type { TableColumnsType } from 'antd'
@@ -28,7 +28,6 @@ import {
   EyeOutlined,
   FileSearchOutlined,
   PullRequestOutlined,
-  ReloadOutlined,
   RobotOutlined,
   SearchOutlined,
   TeamOutlined,
@@ -237,49 +236,193 @@ function CommitLinks({ value }: { value?: Array<Record<string, unknown>> }) {
   )
 }
 
+function PagedCommitLinks({ value }: { value?: Array<Record<string, unknown>> }) {
+  const [page, setPage] = useState(1)
+  const items = Array.isArray(value) ? value : []
+  const pageSize = 5
+  if (items.length === 0) return <CommitLinks value={value} />
+  const start = (page - 1) * pageSize
+  return (
+    <Space direction="vertical" size={8} style={{ width: '100%' }}>
+      <CommitLinks value={items.slice(start, start + pageSize)} />
+      {items.length > pageSize && (
+        <Pagination
+          size="small"
+          current={page}
+          pageSize={pageSize}
+          total={items.length}
+          showSizeChanger={false}
+          onChange={setPage}
+        />
+      )}
+    </Space>
+  )
+}
+
+type FileTreeNode = {
+  title: string
+  key: string
+  children?: FileTreeNode[]
+}
+
+function buildFileTree(files: string[]): FileTreeNode[] {
+  const root: FileTreeNode[] = []
+  const dirMap = new Map<string, FileTreeNode>()
+  for (const file of files) {
+    const parts = String(file).split('/').filter(Boolean)
+    if (parts.length === 0) continue
+    let currentLevel = root
+    let currentPath = ''
+    parts.forEach((part, index) => {
+      currentPath = currentPath ? `${currentPath}/${part}` : part
+      const isLeaf = index === parts.length - 1
+      let node = dirMap.get(currentPath)
+      if (!node) {
+        node = { title: part, key: currentPath }
+        dirMap.set(currentPath, node)
+        currentLevel.push(node)
+      }
+      if (!isLeaf) {
+        if (!node.children) node.children = []
+        currentLevel = node.children
+      }
+    })
+  }
+  return root
+}
+
+function FileTreeView({ files }: { files: string[] }) {
+  if (files.length === 0) return <Text type="secondary">—</Text>
+  return (
+    <Tree
+      treeData={buildFileTree(files)}
+      defaultExpandAll
+      showLine
+      selectable={false}
+      height={420}
+      style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}
+    />
+  )
+}
+
+function LogSignalsView({ signals }: { signals: Array<Record<string, unknown>> }) {
+  if (signals.length === 0) return <Text type="secondary">—</Text>
+  return (
+    <div style={{ maxHeight: 360, overflow: 'auto' }}>
+      {signals.map((signal, index) => (
+        <div
+          key={index}
+          style={{
+            padding: '6px 8px',
+            borderBottom: index === signals.length - 1 ? 'none' : '1px solid #f0f0f0',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 12,
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-all',
+          }}
+        >
+          <Tag color="volcano" style={{ marginInlineEnd: 6 }}>{String(signal.type || 'signal')}</Tag>
+          {String(signal.line || '')}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function FailureLogsView({ logs }: { logs: Array<Record<string, unknown>> }) {
+  if (logs.length === 0) return <Text type="secondary">—</Text>
+  return (
+    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+      {logs.map((log, index) => (
+        <div key={index} style={{ border: '1px solid #f0f0f0', borderRadius: 8, overflow: 'hidden' }}>
+          <div style={{ padding: '6px 10px', background: '#fafafa', fontWeight: 500 }}>
+            <Tag color="green">{String(log.job || 'job')}</Tag>
+          </div>
+          <pre
+            style={{
+              margin: 0,
+              padding: 10,
+              maxHeight: 320,
+              overflow: 'auto',
+              fontSize: 12,
+              background: '#fff',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-all',
+            }}
+          >
+            {String(log.excerpt || '')}
+          </pre>
+        </div>
+      ))}
+    </Space>
+  )
+}
+
+const FILE_EVIDENCE_KEYS = new Set(['changed_files', 'component_files', 'log_mentioned_files'])
+const LOG_LINE_KEYS = new Set(['error_lines'])
+
 function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
   const entries = Object.entries(evidence || {})
   if (entries.length === 0) return <Text type="secondary">暂无证据</Text>
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-        gap: 10,
-      }}
-    >
-      {entries.map(([key, value]) => (
-        <div
-          key={key}
-          style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '8px 10px', background: '#fafafa' }}
-        >
-          <div style={{ marginBottom: 6 }}>
-            <Tag color="blue" bordered={false} style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>
-              {key}
-            </Tag>
-          </div>
-          {Array.isArray(value) ? (
-            <Space size={[4, 4]} wrap>
-              {value.length === 0 ? (
-                <Text type="secondary">—</Text>
+    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+      {entries.map(([key, value]) => {
+        const isFileList = FILE_EVIDENCE_KEYS.has(key) && Array.isArray(value)
+        const isLogSignals = key === 'log_signals' && Array.isArray(value)
+        const isFailureLogs = key === 'failure_logs' && Array.isArray(value)
+        const isErrorLines = LOG_LINE_KEYS.has(key) && Array.isArray(value)
+        return (
+          <div key={key} style={{ border: '1px solid #f0f0f0', borderRadius: 8, background: '#fff' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '6px 10px',
+                background: '#fafafa',
+                borderBottom: '1px solid #f0f0f0',
+              }}
+            >
+              <Tag color="blue" bordered={false} style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>
+                {key}
+              </Tag>
+              {Array.isArray(value) && <Text type="secondary" style={{ fontSize: 12 }}>{value.length} 项</Text>}
+            </div>
+            <div style={{ padding: 10 }}>
+              {isFileList ? (
+                <FileTreeView files={(value as unknown[]).map((item) => String(item))} />
+              ) : isLogSignals ? (
+                <LogSignalsView signals={value as Array<Record<string, unknown>>} />
+              ) : isFailureLogs ? (
+                <FailureLogsView logs={value as Array<Record<string, unknown>>} />
+              ) : isErrorLines ? (
+                <pre style={{ margin: 0, maxHeight: 320, overflow: 'auto', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                  {(value as unknown[]).map((item) => String(item)).join('\n')}
+                </pre>
+              ) : Array.isArray(value) ? (
+                <Space size={[4, 4]} wrap>
+                  {value.length === 0 ? (
+                    <Text type="secondary">—</Text>
+                  ) : (
+                    value.map((item, index) => (
+                      <Tag key={index} style={{ marginInlineEnd: 0 }}>
+                        {typeof item === 'object' ? JSON.stringify(item) : String(item)}
+                      </Tag>
+                    ))
+                  )}
+                </Space>
+              ) : value !== null && typeof value === 'object' ? (
+                <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12 }}>
+                  {JSON.stringify(value, null, 2)}
+                </pre>
               ) : (
-                value.map((item, index) => (
-                  <Tag key={index} style={{ marginInlineEnd: 0 }}>
-                    {typeof item === 'object' ? JSON.stringify(item) : String(item)}
-                  </Tag>
-                ))
+                <Text strong>{value == null || value === '' ? '—' : String(value)}</Text>
               )}
-            </Space>
-          ) : value !== null && typeof value === 'object' ? (
-            <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12 }}>
-              {JSON.stringify(value, null, 2)}
-            </pre>
-          ) : (
-            <Text strong>{value == null || value === '' ? '—' : String(value)}</Text>
-          )}
-        </div>
-      ))}
-    </div>
+            </div>
+          </div>
+        )
+      })}
+    </Space>
   )
 }
 
@@ -299,7 +442,6 @@ export default function CompatAttributionTab() {
   const [runsLoading, setRunsLoading] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const [includeGithub, setIncludeGithub] = useState(true)
-  const [logText, setLogText] = useState('')
   const [detailRow, setDetailRow] = useState<AttributionFinding | null>(null)
 
   useEffect(() => {
@@ -346,7 +488,6 @@ export default function CompatAttributionTab() {
     try {
       const result = await recomputeAttribution(runId, {
         include_github: includeGithub,
-        log_text: logText.trim() || undefined,
       })
       setRows(result)
       setModalOpen(false)
@@ -432,8 +573,12 @@ export default function CompatAttributionTab() {
       title: '候选 PR',
       dataIndex: 'candidate_prs',
       key: 'candidate_prs',
-      width: 220,
-      render: (value: Array<Record<string, unknown>>) => <PrLinks value={value} />,
+      width: 260,
+      render: (value: Array<Record<string, unknown>>) => (
+        <div style={{ maxWidth: 240, overflow: 'hidden' }}>
+          <PrLinks value={value} />
+        </div>
+      ),
     },
     {
       title: 'AI',
@@ -544,6 +689,7 @@ export default function CompatAttributionTab() {
         <Table
           rowKey="id"
           size="small"
+          tableLayout="fixed"
           loading={loading}
           columns={columns}
           dataSource={rows}
@@ -563,18 +709,15 @@ export default function CompatAttributionTab() {
       >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
           <Space>
-            <Text>关联 GitHub（候选 commit / PR / 作者）</Text>
+            <Text>关联 GitHub（自动读取执行日志、候选 commit / PR / 作者）</Text>
             <Switch checked={includeGithub} onChange={setIncludeGithub} />
           </Space>
-          <div>
-            <Text type="secondary">失败日志片段（可选，用于识别配套失败特征）</Text>
-            <Input.TextArea
-              rows={6}
-              value={logText}
-              onChange={(event) => setLogText(event.target.value)}
-              placeholder="粘贴包含 No matching distribution / undefined symbol 等错误的日志片段"
-            />
-          </div>
+          <Alert
+            type="info"
+            showIcon
+            message="日志将自动读取"
+            description="系统会根据当前选定的构建执行，自动通过 GitHub Actions 链接拉取失败 Job 的完整日志并提取报错，无需手动粘贴。"
+          />
         </Space>
       </Modal>
       <Modal
@@ -698,7 +841,7 @@ export default function CompatAttributionTab() {
         title="溯源详情"
         open={!!detailRow}
         onClose={() => setDetailRow(null)}
-        width={640}
+        width="min(1400px, 92vw)"
         destroyOnClose
       >
         {detailRow && (
@@ -774,7 +917,7 @@ export default function CompatAttributionTab() {
                 </Tag>
               }
             >
-              <CommitLinks value={detailRow.candidate_commits} />
+              <PagedCommitLinks value={detailRow.candidate_commits} />
             </Section>
 
             <Section icon={<FileSearchOutlined />} title="证据" accent="#fa8c16">

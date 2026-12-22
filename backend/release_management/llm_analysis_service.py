@@ -21,13 +21,16 @@ MAX_PRS = 3
 MAX_RECOMMENDATIONS = 5
 SUFFICIENCY_LEVELS = {"sufficient", "partial", "insufficient"}
 PRIORITIES = {"P0", "P1", "P2"}
+LOG_EVIDENCE_KEYS = {"failure_logs", "log_signals", "error_lines"}
 
 SYSTEM_PROMPT = (
-    "你是发布构建配套失败的诊断助手。必须严格遵守：\n"
-    "1. 只能引用用户提供的证据，不得臆造组件版本、PR、提交或作者。\n"
-    "2. 不进行责任判定，不使用“某人导致”等表述，只描述与代码/配置的关联。\n"
-    "3. 若证据不足，必须明确说明，不得给出确定性结论。\n"
-    "4. 只输出 JSON，不要输出 Markdown 或额外说明。\n"
+    "你是发布构建配套失败的诊断助手。用户已经选定了一次具体的构建执行，系统会自动读取该执行的完整 GitHub Actions 日志。必须严格遵守：\n"
+    "1. 优先分析 evidence 中的 failed_jobs、log_signals、error_lines、failure_logs，引用日志里的具体报错（文件、行、错误码、依赖名）。\n"
+    "2. 只能引用用户提供的证据，不得臆造组件版本、PR、提交或作者。\n"
+    "3. 日志已经提供时，不得声称“日志缺失”或“log_signals 为空”。只有当证据确实无法定位错误时，才说明证据不足。\n"
+    "4. 候选 PR/提交必须与日志中的报错或失败组件存在可解释关联；无关 PR 不要列入支持证据。\n"
+    "5. 不进行责任判定，不使用“某人导致”等表述，只描述与代码/配置的关联。\n"
+    "6. 只输出 JSON，不要输出 Markdown 或额外说明。\n"
     "JSON 字段：summary, root_cause, confidence(0~1), "
     "evidence_sufficiency(sufficient|partial|insufficient), "
     "supporting_evidence[], counter_evidence[], "
@@ -83,22 +86,51 @@ def _slim_evidence(evidence: Any) -> dict[str, Any]:
         return {}
     result: dict[str, Any] = {}
     for key, value in evidence.items():
-        if isinstance(value, str):
+        if key in LOG_EVIDENCE_KEYS:
+            if isinstance(value, list):
+                result[key] = [
+                    _slim_log_item(item) for item in value[:20]
+                ]
+            else:
+                result[key] = _text(value, 8000)
+        elif key == "changed_files":
+            # 完整文件列表用于前端树展示，不塞进 LLM 上下文，避免噪声淹没真实错误。
+            result["changed_file_count"] = len(value) if isinstance(value, list) else 0
+        elif isinstance(value, str):
             result[key] = _text(value)
         elif isinstance(value, (int, float, bool)) or value is None:
             result[key] = value
         elif isinstance(value, list):
             result[key] = [
                 _text(item, 200) if not isinstance(item, (int, float, bool)) else item
-                for item in value[:10]
+                for item in value[:20]
             ]
         else:
             result[key] = _text(json.dumps(value, ensure_ascii=False), EVIDENCE_MAX_TEXT)
     return result
 
 
+def _slim_log_item(item: Any) -> Any:
+    if isinstance(item, str):
+        return _text(item, 1000)
+    if not isinstance(item, dict):
+        return _text(item, 500)
+    slim: dict[str, Any] = {}
+    for key, value in item.items():
+        if key in {"line", "excerpt", "message"}:
+            slim[key] = _text(value, 6000)
+        elif isinstance(value, (int, float, bool)) or value is None:
+            slim[key] = value
+        elif isinstance(value, list):
+            slim[key] = [_text(entry, 200) for entry in value[:10]]
+        else:
+            slim[key] = _text(value, 500)
+    return slim
+
+
 def build_evidence(attribution: Any) -> dict[str, Any]:
     """只保留白名单证据并截断长文本。"""
+    evidence = _slim_evidence(_get(attribution, "evidence"))
     return {
         "verdict": _get(attribution, "verdict"),
         "confidence": _number(_get(attribution, "confidence")),
@@ -109,15 +141,25 @@ def build_evidence(attribution: Any) -> dict[str, Any]:
         "candidate_prs": _slim_prs(_get(attribution, "candidate_prs")),
         "authors": list(_get(attribution, "authors") or []),
         "reviewers": list(_get(attribution, "reviewers") or []),
-        "evidence": _slim_evidence(_get(attribution, "evidence")),
+        "failed_jobs": evidence.get("failed_jobs", []),
+        "log_signals": evidence.get("log_signals", []),
+        "error_lines": evidence.get("error_lines", []),
+        "failure_logs": evidence.get("failure_logs", []),
+        "component_files": evidence.get("component_files", []),
+        "log_mentioned_files": evidence.get("log_mentioned_files", []),
+        "changed_file_count": evidence.get("changed_file_count", 0),
+        "previous_success_commit": evidence.get("previous_success_commit"),
+        "evidence": evidence,
         "counter_evidence": list(_get(attribution, "counter_evidence") or []),
     }
 
 
 def build_user_prompt(evidence: dict[str, Any]) -> str:
     return (
-        "请基于以下结构化证据给出失败解释与修复建议。"
-        "如果证据不足，请明确指出。\n\n"
+        "以下是一次已选定构建执行的溯源证据。"
+        "failure_logs 是系统自动从该执行读取的 GitHub Actions 日志片段，"
+        "请优先根据这些真实报错定位失败原因，并结合候选 PR/提交的文件变更做关联分析。"
+        "如果代码变更确实无法解释日志中的错误，或证据仍不足，请明确指出证据不足。\n\n"
         + json.dumps(evidence, ensure_ascii=False, sort_keys=True)
     )
 
@@ -320,7 +362,10 @@ class LLMAnalysisService:
         if parse_error:
             await self._save_error(attribution, provider, model_name, digest, raw, parse_error, user)
             raise LLMOutputError("LLM 返回不是合法 JSON")
-        content, errors = validate_analysis(data, attribution.verdict)
+        content, errors = validate_analysis(
+            data,
+            None if evidence.get("failure_logs") else attribution.verdict,
+        )
         if errors:
             await self._save_error(
                 attribution, provider, model_name, digest, raw, ",".join(errors), user
