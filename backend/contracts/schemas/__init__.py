@@ -1374,6 +1374,7 @@ from .runner_monitoring import (
     RunnerCapacityItem,
     RunnerCapacityResponse,
     RunnerCurrentJob,
+    RunnerDataQualityResponse,
     RunnerGroupSummary,
     RunnerInstance,
     RunnerInstanceListResponse,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { Alert, Button, Card, Col, Descriptions, Drawer, Empty, Input, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Card, Col, Descriptions, Drawer, Empty, Input, Progress, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts'
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
@@ -20,6 +20,7 @@ import {
   getRunnerAlerts,
   getRunnerCapacity,
   getRunnerCrdSample,
+  getRunnerDataQuality,
   getRunnerPools,
   getRunnerTrend,
   listRunnerInstances,
@@ -341,6 +342,50 @@ const GroupSummaryTable = ({ title, data }: { title: string; data: RunnerGroupSu
   )
 }
 
+const qualityColor = (value: number) => (value >= 95 ? '#52c41a' : value >= 80 ? '#fa8c16' : '#ff4d4f')
+
+const RunnerDataQuality = () => {
+  const { data, isLoading } = useQuery({
+    queryKey: ['runner-data-quality'],
+    queryFn: getRunnerDataQuality,
+    refetchInterval: 60_000,
+  })
+
+  const metrics = [
+    { label: 'Runner 名称', value: data?.runner_name_rate || 0 },
+    { label: '状态识别', value: data?.status_known_rate || 0 },
+    { label: '资源池识别', value: data?.pool_name_rate || 0 },
+    { label: '节点识别', value: data?.node_name_rate || 0 },
+    { label: '当前 Job 覆盖', value: data?.current_job_rate || 0 },
+    { label: 'Job 链接率', value: data?.job_link_rate || 0 },
+    { label: '仓库匹配率', value: data?.repository_match_rate || 0 },
+  ]
+
+  return (
+    <Card
+      size="small"
+      title="数据质量"
+      loading={isLoading}
+      extra={
+        <Text type="secondary">
+          集群采集 {data?.clusters_ok || 0}/{data?.clusters_total || 0}，Runner {data?.runners_total || 0}
+        </Text>
+      }
+    >
+      <Row gutter={[24, 12]}>
+        {metrics.map(metric => (
+          <Col xs={24} md={12} xl={6} key={metric.label}>
+            <Space direction="vertical" size={2} style={{ width: '100%' }}>
+              <Text type="secondary">{metric.label}</Text>
+              <Progress percent={metric.value} strokeColor={qualityColor(metric.value)} size="small" />
+            </Space>
+          </Col>
+        ))}
+      </Row>
+    </Card>
+  )
+}
+
 const RunnerTrendChart = () => {
   const { data, isLoading } = useQuery({
     queryKey: ['runner-trend', 24],
@@ -409,6 +454,8 @@ function RunnerOverview() {
           description={data.errors.map(item => `${item.cluster_name}: ${item.error}`).join('；')}
         />
       )}
+
+      <RunnerDataQuality />
 
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={12}><GroupSummaryTable title="按集群分布" data={data?.by_cluster || []} /></Col>

@@ -158,3 +158,19 @@ class RunnerCapacityResponse(BaseModel):
     generated_at: str
     totals: dict[str, int] = Field(default_factory=dict)
     items: list[RunnerCapacityItem] = Field(default_factory=list)
+
+
+class RunnerDataQualityResponse(BaseModel):
+    generated_at: str
+    clusters_total: int = 0
+    clusters_ok: int = 0
+    clusters_failed: int = 0
+    runners_total: int = 0
+    runner_name_rate: float = 0
+    status_known_rate: float = 0
+    pool_name_rate: float = 0
+    node_name_rate: float = 0
+    current_job_rate: float = 0
+    job_link_rate: float = 0
+    repository_match_rate: float = 0
+    errors: list[dict[str, str]] = Field(default_factory=list)

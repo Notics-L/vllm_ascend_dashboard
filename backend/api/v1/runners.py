@@ -11,6 +11,7 @@ from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
     RunnerAlertResponse,
     RunnerCapacityResponse,
+    RunnerDataQualityResponse,
     RunnerInstanceListResponse,
     RunnerJob,
     RunnerOverviewResponse,
@@ -22,6 +23,7 @@ from infrastructure.persistence.models import CIJob, CINpuJobFact, KubernetesClu
 from runner_monitoring.alerts import evaluate_alerts
 from runner_monitoring.capacity import evaluate_capacity
 from runner_monitoring.diagnostics import collect_crd_samples
+from runner_monitoring.quality import evaluate_data_quality
 from runner_monitoring.service import RunnerMonitoringService
 from runner_monitoring.snapshots import capture_snapshot, query_trend
 
@@ -276,3 +278,17 @@ async def get_runner_crd_sample(db: DbSession, current_user: CurrentAdminUser):
     )
     clusters = list((await db.execute(stmt)).scalars().all())
     return await collect_crd_samples(clusters)
+
+
+@router.get("/data-quality", response_model=RunnerDataQualityResponse)
+async def get_runner_data_quality(db: DbSession, current_user: CurrentUser):
+    """Expose collection coverage and field completeness for runner data."""
+
+    stmt = select(KubernetesClusterConfig).where(KubernetesClusterConfig.enabled.is_(True))
+    stmt = stmt.order_by(
+        KubernetesClusterConfig.display_order.asc(),
+        KubernetesClusterConfig.name.asc(),
+    )
+    clusters = list((await db.execute(stmt)).scalars().all())
+    live = await RunnerMonitoringService().list_instances(clusters)
+    return evaluate_data_quality(live["instances"], live["errors"], len(clusters))

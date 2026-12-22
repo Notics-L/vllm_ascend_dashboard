@@ -221,3 +221,25 @@ export const getRunnerCrdSample = async () => {
   const response = await api.get('/runners/diagnostics/crd-sample')
   return response.data
 }
+
+
+export interface RunnerDataQualityResponse {
+  generated_at: string
+  clusters_total: number
+  clusters_ok: number
+  clusters_failed: number
+  runners_total: number
+  runner_name_rate: number
+  status_known_rate: number
+  pool_name_rate: number
+  node_name_rate: number
+  current_job_rate: number
+  job_link_rate: number
+  repository_match_rate: number
+  errors: Array<{ cluster_name: string; error: string }>
+}
+
+export const getRunnerDataQuality = async () => {
+  const response = await api.get<RunnerDataQualityResponse>('/runners/data-quality')
+  return response.data
+}
