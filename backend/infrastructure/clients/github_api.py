@@ -132,6 +132,19 @@ class GitHubAPIService:
             return result
         return []
 
+    async def get_commit(self, sha: str) -> dict[str, Any] | None:
+        """获取单个 commit 详情（包含变更文件列表）。"""
+        endpoint = f"/repos/{self.owner}/{self.repo}/commits/{sha}"
+        return await self._request("GET", endpoint)
+
+    async def get_pr_files(self, pr_number: int) -> list[dict[str, Any]]:
+        """获取 PR 的变更文件列表。"""
+        endpoint = f"/repos/{self.owner}/{self.repo}/pulls/{pr_number}/files"
+        result = await self._request("GET", endpoint, params={"per_page": 100})
+        if isinstance(result, list):
+            return result
+        return []
+
     async def rerun_workflow_run(self, run_id: int) -> bool:
         """重新运行 workflow"""
         endpoint = f"/repos/{self.owner}/{self.repo}/actions/runs/{run_id}/rerun"
