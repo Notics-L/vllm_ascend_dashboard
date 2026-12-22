@@ -86,3 +86,17 @@ async def list_all_ephemeral_runners(api_client: ApiClient):
         _request_timeout=30,
     )
     return response.get("items", [])
+
+
+
+async def list_all_autoscaling_runner_sets(api_client: ApiClient):
+    """List ARC autoscaling runner sets across every namespace."""
+
+    api = CustomObjectsApi(api_client)
+    response = await api.list_cluster_custom_object(
+        group="actions.github.com",
+        version="v1alpha1",
+        plural="autoscalingrunnersets",
+        _request_timeout=30,
+    )
+    return response.get("items", [])

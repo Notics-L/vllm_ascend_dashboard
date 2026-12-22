@@ -21,6 +21,7 @@ from contracts.schemas import (
 from infrastructure.persistence.models import CIJob, CINpuJobFact, KubernetesClusterConfig
 from runner_monitoring.alerts import evaluate_alerts
 from runner_monitoring.capacity import evaluate_capacity
+from runner_monitoring.diagnostics import collect_crd_samples
 from runner_monitoring.service import RunnerMonitoringService
 from runner_monitoring.snapshots import capture_snapshot, query_trend
 
@@ -262,3 +263,16 @@ async def get_runner_capacity(db: DbSession, current_user: CurrentUser):
         if repository:
             configured[repository] = configured.get(repository, 0) + int(route.get("runner_count") or 0)
     return evaluate_capacity(live["instances"], queued_jobs, configured)
+
+
+@router.get("/diagnostics/crd-sample")
+async def get_runner_crd_sample(db: DbSession, current_user: CurrentAdminUser):
+    """Return sanitized ARC CRD samples for field calibration."""
+
+    stmt = select(KubernetesClusterConfig).where(KubernetesClusterConfig.enabled.is_(True))
+    stmt = stmt.order_by(
+        KubernetesClusterConfig.display_order.asc(),
+        KubernetesClusterConfig.name.asc(),
+    )
+    clusters = list((await db.execute(stmt)).scalars().all())
+    return await collect_crd_samples(clusters)

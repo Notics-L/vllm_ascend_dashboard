@@ -215,3 +215,9 @@ export const getRunnerCapacity = async () => {
   const response = await api.get<RunnerCapacityResponse>('/runners/capacity')
   return response.data
 }
+
+
+export const getRunnerCrdSample = async () => {
+  const response = await api.get('/runners/diagnostics/crd-sample')
+  return response.data
+}

@@ -19,8 +19,8 @@ from resource_dashboard.service import parse_job_workflow_ref
 logger = logging.getLogger(__name__)
 
 _BUSY_STATES = {"running", "busy", "assigned", "working"}
-_IDLE_STATES = {"idle", "ready", "waiting"}
-_OFFLINE_STATES = {"offline", "failed", "terminated", "stopped"}
+_IDLE_STATES = {"idle", "ready", "waiting", "pending"}
+_OFFLINE_STATES = {"offline", "failed", "terminated", "stopped", "succeeded"}
 _POOL_LABEL_KEYS = (
     "actions.github.com/scale-set-name",
     "actions.github.com/runner-scale-set-name",
@@ -92,9 +92,9 @@ def _runner_from_crd(cluster: KubernetesClusterConfig, runner: dict[str, Any]) -
     namespace = metadata.get("namespace")
     job_ref = status.get("jobWorkflowRef")
     job_info = parse_job_workflow_ref(job_ref) or {}
-    job_id = _first_int(status, ("jobID", "jobId", "job_id"))
-    run_id = _first_int(status, ("workflowRunID", "runID", "runId"))
-    repository = job_info.get("repository")
+    job_id = _first_int(status, ("jobId", "jobID", "job_id"))
+    run_id = _first_int(status, ("workflowRunId", "workflowRunID", "runID", "runId"))
+    repository = status.get("jobRepositoryName") or job_info.get("repository")
     job_url = None
     if repository and job_id:
         job_url = f"https://github.com/{repository}/actions/runs/{run_id}/job/{job_id}" if run_id else None
@@ -105,13 +105,13 @@ def _runner_from_crd(cluster: KubernetesClusterConfig, runner: dict[str, Any]) -
             "run_id": run_id,
             "repository": repository,
             "workflow_name": job_info.get("workflow_path"),
-            "job_name": status.get("jobName") or status.get("jobDisplayName"),
+            "job_name": status.get("jobDisplayName") or status.get("jobName"),
             "job_url": job_url,
             "started_at": _iso(status.get("startedAt") or status.get("jobStartedAt")),
         }
     return {
         "runner_id": f"{cluster.name}/{namespace or '_'}/{name}",
-        "runner_name": name,
+        "runner_name": status.get("runnerName") or name,
         "pool_name": _pool_name(metadata, status),
         "cluster_name": cluster.name,
         "namespace": namespace,

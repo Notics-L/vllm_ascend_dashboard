@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { Alert, Button, Card, Col, Descriptions, Drawer, Empty, Input, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Card, Col, Descriptions, Drawer, Empty, Input, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts'
-import { ReloadOutlined } from '@ant-design/icons'
+import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useSearchParams } from 'react-router-dom'
 import ResourceInventoryTab from './resource-inventory/ResourceInventoryTab'
@@ -19,6 +19,7 @@ import {
   getRunnerOverview,
   getRunnerAlerts,
   getRunnerCapacity,
+  getRunnerCrdSample,
   getRunnerPools,
   getRunnerTrend,
   listRunnerInstances,
@@ -150,11 +151,31 @@ function RunnerInstances({
     onFiltersChange(prev => (typeof updater === 'function' ? updater(prev) : updater))
   }
   const [selected, setSelected] = useState<RunnerInstance | null>(null)
+  const [downloading, setDownloading] = useState(false)
   const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ['runner-instances', filters],
     queryFn: () => listRunnerInstances(filters),
     refetchInterval: 30_000,
   })
+
+  const downloadSample = async () => {
+    setDownloading(true)
+    try {
+      const payload = await getRunnerCrdSample()
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `runner-crd-sample-${Date.now()}.json`
+      link.click()
+      URL.revokeObjectURL(url)
+      message.success('诊断样例已导出')
+    } catch (err) {
+      message.error((err as Error).message || '导出失败')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   const columns: ColumnsType<RunnerInstance> = [
     {
@@ -263,6 +284,7 @@ function RunnerInstances({
               style={{ width: 180 }}
               onSearch={value => setFilters(prev => ({ ...prev, label: value.trim() || undefined }))}
             />
+            <Button icon={<DownloadOutlined />} loading={downloading} onClick={downloadSample}>导出诊断样例</Button>
             <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
           </Space>
         }
