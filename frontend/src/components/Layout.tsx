@@ -18,6 +18,7 @@ import {
   AlertOutlined,
   BarChartOutlined,
   BellOutlined,
+  BugOutlined,
   CheckCircleOutlined,
   CloudServerOutlined,
   CloudUploadOutlined,
@@ -63,9 +64,29 @@ const primaryNavigation: NavigationItem[] = [
     children: [
       { key: '/project', icon: <GithubOutlined />, label: '项目动态' },
       { key: '/pr-pipeline', icon: <PullRequestOutlined />, label: 'PR 流水线' },
-      { key: '/ci', icon: <CheckCircleOutlined />, label: 'CI 运行' },
+      {
+        key: '/ci',
+        icon: <CheckCircleOutlined />,
+        label: 'CI 运行',
+        children: [
+          { key: '/ci/config', label: '配置' },
+          { key: '/ci/daily-report', label: '综合报告' },
+          { key: '/ci/nightly-cases', label: 'Nightly 用例' },
+          { key: '/ci/workflow-status', label: 'Workflow 状态' },
+          { key: '/ci/daily-failure', label: '每日失败追踪' },
+          { key: '/ci/agent-evaluation', label: 'Agent 评价' },
+        ],
+      },
       { key: '/runners', icon: <DeploymentUnitOutlined />, label: 'Runner 管理' },
-      { key: '/workflow-actions', icon: <PlayCircleOutlined />, label: 'Actions 操作' },
+      {
+        key: '/workflow-actions',
+        icon: <PlayCircleOutlined />,
+        label: 'Actions',
+        children: [
+          { key: '/workflow-actions/commands', label: '命令触发' },
+          { key: '/workflow-actions/logs', label: '操作日志' },
+        ],
+      },
       {
         key: imageMenuKey,
         icon: <ContainerOutlined />,
@@ -85,6 +106,7 @@ const primaryNavigation: NavigationItem[] = [
           { key: '/daily-pipeline/cases', label: 'daily用例' },
           { key: '/daily-pipeline/collection', label: '流水线采集' },
           { key: '/daily-pipeline/issue-tracking', label: '问题跟踪' },
+          { key: '/daily-pipeline/agent-evaluation', label: 'Agent 评价' },
         ],
       },
       { key: '/release-management', icon: <CloudUploadOutlined />, label: '发布件管理' },
@@ -97,6 +119,7 @@ const primaryNavigation: NavigationItem[] = [
       { key: '/test-board', icon: <DashboardOutlined />, label: '测试质量' },
       { key: '/models', icon: <ExperimentOutlined />, label: '模型验证' },
       { key: '/upstream-test', icon: <DeploymentUnitOutlined />, label: '上游测试' },
+      { key: '/issue-board', icon: <BugOutlined />, label: 'Issue看板' },
       { key: '/code-metrics', icon: <CodeOutlined />, label: '代码健康' },
     ],
   },
@@ -130,6 +153,7 @@ const routeMeta = [
   { prefix: '/issue-diagnosis', title: 'AI 问题定位', section: '资源与响应' },
   { prefix: '/code-metrics', title: '代码健康', section: '质量与模型' },
   { prefix: '/upstream-test', title: '上游测试', section: '质量与模型' },
+  { prefix: '/issue-board', title: 'Issue看板', section: '质量与模型' },
   { prefix: '/pr-pipeline', title: 'PR 流水线', section: '研发交付' },
   { prefix: '/test-board', title: '测试质量', section: '质量与模型' },
   { prefix: '/resources', title: '算力资源', section: '资源与响应' },
@@ -137,9 +161,16 @@ const routeMeta = [
   { prefix: '/models', title: '模型验证', section: '质量与模型' },
   { prefix: '/project', title: '项目动态', section: '研发交付' },
   { prefix: '/contributor-board', title: '贡献者分析', section: '研发交付' },
+  { prefix: '/ci/workflow-status', title: 'CI 运行 · Workflow 状态', section: '研发交付' },
+  { prefix: '/ci/nightly-cases', title: 'CI 运行 · Nightly 用例', section: '研发交付' },
+  { prefix: '/ci/daily-failure', title: 'CI 运行 · 每日失败追踪', section: '研发交付' },
+  { prefix: '/ci/agent-evaluation', title: 'CI 运行 · Agent 评价', section: '研发交付' },
+  { prefix: '/ci/daily-report', title: 'CI 运行 · 综合报告', section: '研发交付' },
+  { prefix: '/ci/config', title: 'CI 运行 · 配置', section: '研发交付' },
   { prefix: '/ci', title: 'CI 运行', section: '研发交付' },
   { prefix: '/runners', title: 'Runner 管理', section: '研发交付' },
-  { prefix: '/workflow-actions', title: 'Actions 操作', section: '研发交付' },
+  { prefix: '/workflow-actions/commands', title: 'Actions · 命令触发', section: '研发交付' },
+  { prefix: '/workflow-actions/logs', title: 'Actions · 操作日志', section: '研发交付' },
   { prefix: '/image-build', title: '镜像 · 构建', section: '研发交付' },
   { prefix: '/image-build-monitor', title: '镜像 · 监控', section: '研发交付' },
   { prefix: '/daily-pipeline/overview', title: 'Daily流水线 · 概览', section: '研发交付' },
@@ -147,6 +178,7 @@ const routeMeta = [
   { prefix: '/daily-pipeline/configuration', title: 'Daily流水线 · 配置', section: '研发交付' },
   { prefix: '/daily-pipeline/collection', title: 'Daily流水线 · 流水线采集', section: '研发交付' },
   { prefix: '/daily-pipeline/issue-tracking', title: 'Daily流水线 · 问题跟踪', section: '研发交付' },
+  { prefix: '/daily-pipeline/agent-evaluation', title: 'Daily流水线 · Agent 评价', section: '研发交付' },
   { prefix: '/daily-pipeline/processing-progress', title: 'Daily流水线 · 处理进展', section: '研发交付' },
   { prefix: '/daily-pipeline', title: 'Daily流水线', section: '研发交付' },
   { prefix: '/release-management', title: '发布件管理', section: '研发交付' },
@@ -177,6 +209,7 @@ const dailyMenuQueries: Record<string, readonly string[]> = {
   '/daily-pipeline/cases': ['cases'],
   '/daily-pipeline/collection': ['collection-runs'],
   '/daily-pipeline/issue-tracking': ['failed-cases', 'issues'],
+  '/daily-pipeline/agent-evaluation': ['agent-evaluation'],
 }
 
 function Layout() {
@@ -216,6 +249,8 @@ function Layout() {
   }, [hasAdminRole, isSuperAdmin])
   const selectedKey = getSelectedNavigation(location.pathname)
   const defaultOpenKeys = [
+    ...(selectedKey.startsWith('/ci') ? ['/ci'] : []),
+    ...(selectedKey.startsWith('/workflow-actions/') ? ['/workflow-actions'] : []),
     ...(selectedKey.startsWith('/daily-pipeline') ? ['/daily-pipeline'] : []),
     ...(['/image-build', '/image-build-monitor'].includes(selectedKey) ? [imageMenuKey] : []),
   ]
@@ -366,16 +401,24 @@ function Layout() {
         <Content
           id="main-content"
           className={[
+            '/ci/workflow-status',
+            '/ci/nightly-cases',
+            '/ci/daily-failure',
+            '/ci/agent-evaluation',
+            '/ci/daily-report',
+            '/ci/config',
+            '/workflow-actions/commands',
             '/image-build',
             '/daily-pipeline/overview',
             '/daily-pipeline/cases',
             '/daily-pipeline/configuration',
             '/daily-pipeline/collection',
             '/daily-pipeline/issue-tracking',
+            '/daily-pipeline/agent-evaluation',
             '/daily-pipeline/processing-progress',
             '/admin/github-operations',
           ]
-            .includes(location.pathname.replace(/\/+$/, '')) || location.pathname.startsWith('/image-build/collection/runs/') || location.pathname.startsWith('/daily-pipeline/cases/') || location.pathname.startsWith('/daily-pipeline/collection/runs/') || location.pathname.startsWith('/daily-pipeline/issue-tracking/')
+            .includes(location.pathname.replace(/\/+$/, '')) || location.pathname.startsWith('/ci/config/') || location.pathname.startsWith('/image-build/collection/runs/') || location.pathname.startsWith('/daily-pipeline/cases/') || location.pathname.startsWith('/daily-pipeline/collection/runs/') || location.pathname.startsWith('/daily-pipeline/issue-tracking/')
             ? 'app-content app-content-wide'
             : 'app-content'}
         >

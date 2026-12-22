@@ -29,6 +29,7 @@ from infrastructure.db.base import SessionLocal, engine
 from infrastructure.persistence.models import Base, User
 
 from database.migrations.daily_pipeline_case_counts import run as migrate_daily_case_counts
+from database.migrations.daily_pipeline_case_recommendation import run as migrate_daily_case_recommendation
 from database.migrations.daily_pipeline_collection import run as migrate_daily_collection
 from database.migrations.daily_pipeline_config import run as seed_daily_pipeline_config
 from database.migrations.daily_pipeline_issue_reopen import run as migrate_daily_issue_reopen
@@ -154,6 +155,7 @@ async def run_upgrades() -> None:
     await migrate_daily_trigger_history()
     await migrate_daily_collection()
     await migrate_daily_case_counts()
+    await migrate_daily_case_recommendation()
     await migrate_daily_tracking()
     await migrate_daily_merged_pr()
     await migrate_daily_manual_processing()

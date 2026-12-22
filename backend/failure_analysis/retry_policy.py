@@ -116,7 +116,7 @@ def next_retry_at(now, decision: RetryDecision):
     return now + timedelta(seconds=decision.retry_after_seconds)
 
 
-async def load_policy_from_db(db, config_key: str = "failure_analysis_agent_config") -> dict:
+async def load_policy_from_db(db, config_key: str = "ci_agent_config") -> dict:
     """Load retry overrides from a project dashboard config row."""
     try:
         from sqlalchemy import select

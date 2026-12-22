@@ -1,5 +1,7 @@
 """Single-record management of the encrypted notification recipient directory."""
 
+from __future__ import annotations
+
 from sqlalchemy.exc import IntegrityError
 
 from daily_pipeline.notifications import wake_notifications
@@ -16,6 +18,28 @@ class DailyNotificationRecipientService:
 
     async def list(self):
         return [recipient_view(row) for row in await self.repository.list()]
+
+    async def list_paginated(
+        self,
+        *,
+        github_names: list[str] | None = None,
+        names: list[str] | None = None,
+        page: int = 1,
+        page_size: int = 5,
+    ) -> dict:
+        rows, total, filter_options = await self.repository.list_paginated(
+            github_names=github_names,
+            names=names,
+            page=page,
+            page_size=page_size,
+        )
+        return {
+            "items": [recipient_view(row) for row in rows],
+            "total": total,
+            "page": page,
+            "pageSize": page_size,
+            "filterOptions": filter_options,
+        }
 
     async def save(self, github_name, name, account, identity=None):
         if identity is None:

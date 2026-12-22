@@ -1,11 +1,17 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Button, Form, Input, InputNumber, Select, Space, Spin, Switch, message } from 'antd'
-import { ReloadOutlined, SaveOutlined } from '@ant-design/icons'
+import { ApiOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import { useDailyRefreshFeedback } from '../shared/useDailyRefreshFeedback'
-import { ANALYSIS_MODEL_QUERY_KEY, getAnalysisConfig, saveAnalysisConfig, type AnalysisConfig } from '../../../services/dailyAnalysis'
+import {
+  ANALYSIS_MODEL_QUERY_KEY,
+  getAnalysisConfig,
+  saveAnalysisConfig,
+  testAnalysisConfig,
+  type AnalysisConfig,
+} from '../../../services/dailyAnalysis'
 
 const defaults = { provider: 'daily-model', api: 'openai-completions', maxTokens: 16384, automatic: false }
 
@@ -26,6 +32,25 @@ export default function AnalysisModel({ active, canEdit }: { active: boolean; ca
     const detail = isAxiosError(error) && error.response?.data?.detail
     message.error(typeof detail === 'string' ? detail : '分析模型保存失败，请检查配置')
   } })
+  const testMutation = useMutation({
+    mutationFn: testAnalysisConfig,
+    onSuccess: res => {
+      if (res.ok) message.success(res.message)
+      else message.error(res.message)
+    },
+    onError: error => {
+      const detail = isAxiosError(error) && error.response?.data?.detail
+      message.error(typeof detail === 'string' ? detail : '连通测试失败，请检查配置')
+    },
+  })
+  const handleTest = async () => {
+    try {
+      const values = await form.validateFields()
+      testMutation.mutate(values)
+    } catch {
+      // form validation messages are shown inline
+    }
+  }
   const busy = active && (opening || query.isFetching || refresh.pending || mutation.isPending)
   const formElement = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -36,7 +61,8 @@ export default function AnalysisModel({ active, canEdit }: { active: boolean; ca
       <Form form={form} className="daily-case-config-form" layout="horizontal" style={{ maxWidth: 500 }}
         labelCol={{ flex: '180px' }} wrapperCol={{ flex: 'auto' }} labelAlign="left" labelWrap colon
         requiredMark={false} initialValues={defaults}
-        disabled={!canEdit || !query.isSuccess} onFinish={v => mutation.mutate(v)}>
+        disabled={!canEdit || !query.isSuccess}
+        onFinish={v => mutation.mutate(v)}>
         <Form.Item name="provider" label="提供方名称" valuePropName="children"><span /></Form.Item>
         <Form.Item name="api" label="接口协议"><Select options={[
           { value: 'openai-completions', label: 'OpenAI Chat Completions' },
@@ -49,6 +75,7 @@ export default function AnalysisModel({ active, canEdit }: { active: boolean; ca
         <Form.Item name="automatic" valuePropName="checked" label="自动分析"><Switch /></Form.Item>
         <Space className="daily-cases-actions daily-trigger-actions">
           <Button type="primary" icon={<SaveOutlined />} htmlType="submit">保存</Button>
+          <Button icon={<ApiOutlined />} loading={testMutation.isPending} onClick={() => void handleTest()}>连通测试</Button>
           <Button className="daily-trigger-refresh" disabled={false} icon={<ReloadOutlined />} onClick={() => void refresh.run()}>刷新</Button>
         </Space>
         {query.isError && <p role="alert">模型配置读取失败，请刷新重试。</p>}

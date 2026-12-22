@@ -1,5 +1,7 @@
 """Persistence for the Daily notification recipient directory."""
 
+from __future__ import annotations
+
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 
@@ -23,6 +25,49 @@ class DailyNotificationRecipientRepository:
 
     async def list(self):
         return list(await self.db.scalars(select(Recipient).order_by(Recipient.github_name)))
+
+    async def list_paginated(
+        self,
+        *,
+        github_names: list[str] | None = None,
+        names: list[str] | None = None,
+        page: int = 1,
+        page_size: int = 5,
+    ) -> tuple[list[Recipient], int, dict[str, list[str]]]:
+        raw_github_names = list(
+            await self.db.scalars(select(Recipient.github_name).distinct().order_by(Recipient.github_name))
+        )
+        raw_names = list(
+            await self.db.scalars(select(Recipient.name).distinct().order_by(Recipient.name))
+        )
+        filter_options = {
+            "githubName": [v for v in raw_github_names if v],
+            "name": [v for v in raw_names if v],
+        }
+
+        filters = []
+        gh_set = {v.strip() for v in (github_names or []) if v and v.strip()}
+        if gh_set:
+            filters.append(Recipient.github_name.in_(sorted(gh_set)))
+        name_set = {v.strip() for v in (names or []) if v and v.strip()}
+        if name_set:
+            filters.append(Recipient.name.in_(sorted(name_set)))
+
+        total = int((await self.db.scalar(select(func.count()).select_from(Recipient).where(*filters))) or 0)
+        offset = (page - 1) * page_size
+        if total == 0 or offset >= total:
+            return [], total, filter_options
+
+        rows = list(
+            await self.db.scalars(
+                select(Recipient)
+                .where(*filters)
+                .order_by(Recipient.github_name, Recipient.id)
+                .offset(offset)
+                .limit(page_size)
+            )
+        )
+        return rows, total, filter_options
 
     async def get(self, identity):
         return await self.db.get(Recipient, identity)

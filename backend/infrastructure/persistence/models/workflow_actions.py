@@ -43,7 +43,7 @@ class WorkflowActionLog(Base):
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), nullable=False, index=True)
 
 
-class WorkflowSchedulePermission(Base):
+class ActionsModulePermission(Base):
     __tablename__ = "workflow_schedule_permissions"
 
     id = Column(Integer, primary_key=True, autoincrement=True)

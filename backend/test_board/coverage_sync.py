@@ -25,6 +25,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 import coverage
 import httpx
@@ -36,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infrastructure.clients.github_cache import get_github_cache
 from infrastructure.core.config import settings
 from infrastructure.persistence.models import ProjectDashboardConfig
-from infrastructure.storage.data_retention import remove_all_but_latest_date
+from infrastructure.storage.data_retention import remove_expired_coverage
 
 logger = logging.getLogger(__name__)
 
@@ -62,20 +63,17 @@ def is_coverage_syncing() -> bool:
     return _coverage_sync_lock is not None and _coverage_sync_lock.locked()
 
 
-def _coverage_archive_path(signature: str, kind: str) -> Path:
-    """Store a downloaded source package by day and immutable source version."""
-    root = Path(settings.DATA_DIR)
-    if not root.is_absolute():
-        root = Path.cwd() / root
-    version = hashlib.sha256(signature.encode("utf-8")).hexdigest()[:16]
-    return root.resolve() / "coverage" / datetime.now(UTC).strftime("%Y-%m-%d") / kind / version / "coverage.tar"
+def _coverage_archive_path(kind: str) -> Path:
+    """Each worker owns its scratch file, even for the same OBS version."""
+    root = Path(settings.DATA_DIR).resolve() / "coverage"
+    return root / datetime.now(UTC).strftime("%Y-%m-%d") / kind / f"coverage_{uuid4().hex}.tar"
 
 
-def _cleanup_coverage_archives() -> None:
-    root = _coverage_archive_path("placeholder", "placeholder").parents[3]
-    removed = remove_all_but_latest_date(root)
-    if removed:
-        logger.info("Removed %d expired coverage archive date directories", len(removed))
+def _discard_tar(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("Cannot remove coverage download %s; retention cleanup will retry", path, exc_info=True)
 
 
 async def _load_config(db: AsyncSession, key: str) -> dict | None:
@@ -719,7 +717,8 @@ async def sync_e2e(db: AsyncSession) -> dict[str, Any]:
 
 
 async def sync_pr_breadth(
-    db: AsyncSession, *, force_download: bool = False, archive_kind: str | None = None
+    db: AsyncSession, *, force_download: bool = False, archive_kind: str | None = None,
+    share_with_lines: bool = False,
 ) -> dict[str, Any]:
     tar_path: Path | None = None
     handed_off = False
@@ -729,16 +728,13 @@ async def sync_pr_breadth(
         existing = await _load_config(db, PR_BREADTH_KEY)
         if existing and existing.get("tar_signature") == signature and not force_download:
             return {"success": True, "skipped": True, "tar_signature": signature}
-        destination = _coverage_archive_path(signature, archive_kind) if archive_kind else None
-        if destination and destination.exists() and tarfile.is_tarfile(destination):
-            tar_path = destination
-        else:
-            tar_path, signature = await _download_with_signature(
-                signature=signature, destination=destination
-            )
+        destination = _coverage_archive_path(archive_kind) if archive_kind else None
+        tar_path, signature = await _download_with_signature(signature=signature, destination=destination)
         result = await asyncio.to_thread(_process_tar_breadth, tar_path, signature)
         await _save_config(db, PR_BREADTH_KEY, result, "PR 流水线覆盖广度矩阵")
         await db.commit()
+        if not share_with_lines:
+            return {"success": True, "tar_signature": signature}
         handed_off = True
         return {"success": True, "tar_signature": signature, "tar_path": str(tar_path)}
     except Exception as exc:
@@ -748,7 +744,7 @@ async def sync_pr_breadth(
         # The caller receives this path only after a successful parse. Failed
         # downloads/parses must not leave a large artifact in the temp dir.
         if tar_path and not handed_off:
-            tar_path.unlink(missing_ok=True)
+            _discard_tar(tar_path)
 
 
 async def sync_pr_lines(
@@ -760,7 +756,8 @@ async def sync_pr_lines(
 ) -> dict[str, Any]:
     if not settings.PR_COVERAGE_LINE_ENABLED:
         return {"success": True, "skipped": True, "reason": "disabled"}
-    own_tar = tar_path is None and archive_kind is None
+    own_tar = False
+    committed = False
     path = Path(tar_path) if tar_path else None
     try:
         if signature is None:
@@ -778,13 +775,9 @@ async def sync_pr_lines(
         ):
             return {"success": True, "skipped": True, "tar_signature": signature}
         if path is None or not path.exists():
-            destination = _coverage_archive_path(signature, archive_kind) if archive_kind else None
-            if destination and destination.exists() and tarfile.is_tarfile(destination):
-                path = destination
-            else:
-                path, signature = await _download_with_signature(
-                    signature=signature, destination=destination
-                )
+            destination = _coverage_archive_path(archive_kind) if archive_kind else None
+            path, signature = await _download_with_signature(signature=signature, destination=destination)
+            own_tar = True
         # Aggregate line coverage from ALL test types (ut, e2e, other) to match
         # what other internal reports show (80%+ vs 70%+ UT-only).
         # Passing test_type=None tells _aggregate_raw_coverage to include every job.
@@ -795,13 +788,14 @@ async def sync_pr_lines(
             return {"success": False, "status": "failed", "error": result["warning"], "tar_signature": signature}
         await _save_config(db, PR_LINES_KEY, result, "PR/UT 流水线行覆盖率")
         await db.commit()
+        committed = True
         return {"success": result["status"] != "failed", "status": result["status"], "tar_signature": signature}
     except Exception as exc:
         logger.exception("PR coverage line sync failed")
         return {"success": False, "status": "failed", "error": str(exc)}
     finally:
-        if own_tar and path:
-            path.unlink(missing_ok=True)
+        if own_tar and path and (committed or archive_kind is None):
+            _discard_tar(path)
 
 
 async def sync_all_coverage(
@@ -816,12 +810,15 @@ async def sync_all_coverage(
         signature: str | None = None
         force_download = strategy == "daily_baseline"
         archive_kind = "baseline" if force_download else "updates"
+        if source != "e2e":
+            await asyncio.to_thread(remove_expired_coverage, Path(settings.DATA_DIR) / "coverage")
+        consumed = False
         try:
             if source in ("all", "e2e"):
                 status["e2e"] = await sync_e2e(db)
             if source in ("all", "pr_breadth"):
                 breadth = await sync_pr_breadth(
-                    db, force_download=force_download, archive_kind=archive_kind
+                    db, force_download=force_download, archive_kind=archive_kind, share_with_lines=source == "all"
                 )
                 status["pr_breadth"] = {key: value for key, value in breadth.items() if key != "tar_path"}
                 tar_path = breadth.get("tar_path")
@@ -832,18 +829,16 @@ async def sync_all_coverage(
                     force_download=force_download, archive_kind=archive_kind,
                 )
                 status["pr_lines"] = lines
+                consumed = lines["success"]
             status["strategy"] = strategy
             await _save_config(db, SYNC_STATUS_KEY, status, "测试覆盖率同步状态")
             await db.commit()
-            if force_download:
-                _cleanup_coverage_archives()
             return status
         finally:
-            # Daily baselines and changed hourly versions are evidence files,
-            # not temporary parsing scratch space.  Keep them for retention
-            # cleanup; only ephemeral manual paths are removed here.
-            if tar_path and archive_kind is None:
-                Path(tar_path).unlink(missing_ok=True)
+            # Breadth hands its archive to lines. Only discard after both
+            # consumers have committed, or lines has a valid snapshot already.
+            if tar_path and consumed:
+                _discard_tar(Path(tar_path))
 
 
 async def get_sync_status(db: AsyncSession) -> dict[str, Any]:

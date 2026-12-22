@@ -17,6 +17,8 @@ const resultColors = { 触发成功: 'green', 触发失败: 'red' }
 
 const caseColumns: ProColumns<DailyTriggerHistoryDetail['dailyCases'][number]>[] = [
   { title: '用例名称', dataIndex: 'name', ellipsis: true },
+  { title: '用例来源', key: 'selectionSource', width: 108, render: (_, row) =>
+    row.selectionSource === 'agent' ? <Tag color="blue">Agent 推荐</Tag> : '固定用例' },
   { title: '硬件类型', dataIndex: 'hardware', width: 100 },
   { title: '测试类型', dataIndex: 'testType', width: 90 },
 ]

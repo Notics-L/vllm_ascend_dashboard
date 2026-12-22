@@ -5,7 +5,6 @@ import type { DailyFailedCaseDetail, DailyProcessingStage, DailyVersionFlow } fr
 import { formatCollectionTime } from '../collection/collectionDisplay'
 import { processingTimelinePaths } from './processingTimelinePaths'
 import { StageRecommendation } from './AnalysisAdvice'
-import CaseRerunAction from './CaseRerunAction'
 import ManualProcessingAction from './ManualProcessingAction'
 import RollbackProcessingAction from './RollbackProcessingAction'
 import VersionCompatibilityFlow from './VersionCompatibilityFlow'
@@ -64,8 +63,6 @@ function ProcessingFlow({ flow, failureId, initialStageId = null, allowManual = 
   const selectedCode = selectedStage?.stageCode ?? selectedStage?.id
   const adviceStage = selectedCode === 'classify' ? 'classify'
     : selectedCode === 'locating' && selectedStage?.problemCategory === 'code' ? 'locate' : null
-  const classification = stages.find((stage) => stage.stageCode === 'classify')
-    ?? stages.find((stage) => stage.stageCode === 'locating')
   const timelineRef = useRef<HTMLDivElement>(null)
   const [connections, setConnections] = useState<string[]>([])
   useEffect(() => {
@@ -132,7 +129,7 @@ function ProcessingFlow({ flow, failureId, initialStageId = null, allowManual = 
         </Button>)}
       </Space>
     </details>}
-    <Drawer rootClassName="daily-processing-stage-drawer" title={selectedStage?.name} placement="right" width={760}
+    <Drawer rootClassName="daily-processing-stage-drawer" title={selectedStage?.name} placement="right" width={1080}
       styles={{ wrapper: { maxWidth: '100vw' } }} open={Boolean(selectedStage)} onClose={() => setSelectedId(null)} destroyOnHidden>
       <Spin spinning={loading}>
       {selectedStage && <Fragment key={`${failureId ?? ''}:${selectedStage.id}`}>
@@ -155,8 +152,6 @@ function ProcessingFlow({ flow, failureId, initialStageId = null, allowManual = 
         {(selectedStage.stageCode === 'version_resolution' || selectedStage.stageCode === 'version_build') && version
           ? <VersionCompatibilityFlow flow={version} allowManual={allowManual && selectedStage.id === currentId} />
           : allowManual && selectedStage.canManuallyComplete && <ManualProcessingAction stage={selectedStage} />}
-        {allowManual && flow.caseRerun && selectedStage === classification && selectedStage.status === 'completed'
-          && <CaseRerunAction rerun={flow.caseRerun} />}
         {allowManual && selectedStage.canRollback && <RollbackProcessingAction
           stage={selectedStage} failureId={version?.failureId}
           sharedMemberCount={selectedStage.stageCode === 'failure_notification' ? 0 : version?.memberCount ?? flow.sharedMemberCount ?? 0}

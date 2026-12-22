@@ -1,7 +1,9 @@
+import os
+import time
 from datetime import date
 
 from infrastructure.storage.data_retention import (
-    remove_all_but_latest_date,
+    remove_expired_coverage,
     remove_older_than_days,
 )
 
@@ -13,17 +15,22 @@ def _date_dir(root, name: str):
     return path
 
 
-def test_coverage_retention_keeps_only_latest_date(tmp_path):
-    oldest = _date_dir(tmp_path, "2026-10-20")
-    middle = _date_dir(tmp_path, "2026-10-21")
+def test_coverage_retention_uses_file_age_even_in_only_remaining_date(tmp_path):
     latest = _date_dir(tmp_path, "2026-10-22")
-    _date_dir(tmp_path, "misc")
+    nested = latest / "updates" / "version"
+    nested.mkdir(parents=True)
+    stale = [nested / "coverage.tar", nested / "coverage_partial.tar"]
+    unrelated = _date_dir(tmp_path, "misc") / "coverage.tar"
+    old = time.time() - 86401
+    for path in [*stale, unrelated, latest / "artifact.txt"]:
+        path.touch()
+        os.utime(path, (old, old))
+    fresh = nested / "coverage_download.tar"
+    fresh.touch()
 
-    removed = remove_all_but_latest_date(tmp_path)
-
-    assert removed == [oldest, middle]
-    assert latest.exists()
-    assert (tmp_path / "misc").exists()
+    assert set(remove_expired_coverage(tmp_path)) == set(stale)
+    assert fresh.exists() and unrelated.exists() and (latest / "artifact.txt").exists()
+    assert remove_expired_coverage(tmp_path) == []
 
 
 def test_claude_log_retention_keeps_last_seven_calendar_dates(tmp_path):

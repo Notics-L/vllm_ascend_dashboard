@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 import {
   Alert,
@@ -7,198 +7,223 @@ import {
   Checkbox,
   Col,
   DatePicker,
-  Descriptions,
-  Drawer,
-  Modal,
-  Progress,
+  Dropdown,
   Row,
   Select,
+  Skeleton,
   Space,
-  Statistic,
-  Table,
-  Tag,
-  Tooltip,
-  Typography,
   message,
-  type TableColumnsType,
+  type MenuProps,
 } from 'antd'
 import {
-  FilePdfOutlined,
-  FileExcelOutlined,
-  DownloadOutlined,
   CheckCircleFilled,
-  ReloadOutlined,
   CloudDownloadOutlined,
+  DownOutlined,
+  FileExcelOutlined,
+  FilePdfOutlined,
+  ReloadOutlined,
   RobotOutlined,
-  FileSearchOutlined,
-  ArrowUpOutlined,
-  ArrowDownOutlined,
-  ExpandOutlined,
-  LinkOutlined,
   SyncOutlined,
 } from '@ant-design/icons'
-import {
-  Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
-  ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis,
-} from 'recharts'
 
-import { FailureAnalysisDetailModal } from '../components/FailureAnalysisDetailModal'
-import { useAnalyzeFailedJob, useJobFailureAnalysis } from '../hooks/useFailureAnalysis'
-import { useComprehensiveReport, useSyncProgress } from '../hooks/useCI'
+import { useComprehensiveReport, useSyncProgress, useWorkflowStatusRuns } from '../hooks/useCI'
 import {
-  type ComprehensiveReportFailure,
-  type ComprehensiveReport,
-  downloadComprehensiveReport,
-  collectComprehensiveRawLogs,
   autoAnalyzeComprehensiveReport,
+  collectComprehensiveRawLogs,
+  downloadComprehensiveReport,
   triggerSync,
+  type CIResult,
+  type ComprehensiveReport,
+  type WorkflowStatusCategory,
 } from '../services/ci'
+import {
+  CIReportBreakdownRow,
+  CIReportKpiRow,
+  CIReportTrendCard,
+} from '../components/CIReportWidgets'
+import {
+  CATEGORY_COLORS,
+  buildPresetRange,
+  detectPresetFromRange,
+  truncateText,
+  type DimTab,
+  type DistTab,
+  type ReportQueryParams,
+  type TimePreset,
+  type TrendMode,
+} from '../components/ciReportHelpers'
 
-const CONCLUSION_ZH: Record<string, string> = {
-  success: '成功',
-  failure: '失败',
-  cancelled: '已取消',
-  skipped: '已跳过',
-  timed_out: '超时',
-  startup_failure: '启动失败',
-}
-
-const AI_STATUS_ZH: Record<string, string> = {
-  completed: '已完成',
-  analyzing: '分析中',
-  pending: '待分析',
-  reused: '已复用',
-  failed: '分析失败',
-  degraded: '已降级(GitHub)',
-  cancelled: '已取消',
-  raw_log_collected: '已收集日志',
-}
-
-const AI_STATUS_COLORS: Record<string, string> = {
-  completed: 'green',
-  analyzing: 'processing',
-  pending: 'orange',
-  reused: 'cyan',
-  failed: 'red',
-  degraded: 'blue',
-  cancelled: 'default',
-  raw_log_collected: 'geekblue',
-}
-
-const { Text, Title } = Typography
 const { RangePicker } = DatePicker
 
-type FilterState = {
-  start: string | null
-  end: string | null
-  hardware: string | null
-  branch: string | null
-  collectRawLogs: boolean
-}
-type SortOrder = 'desc' | 'asc'
+const REPORT_WF_CATEGORY_OPTIONS: WorkflowStatusCategory[] = ['PR', 'Daily', 'scheduled', 'Weekly', 'Image']
+const REPORT_WF_CATEGORIES_STORAGE_KEY = 'ci-report-workflow-categories'
+const REPORT_TREND_MODE_STORAGE_KEY = 'ci-report-trend-mode'
 
-const HARDWARE_OPTIONS = [
-  { label: '全部硬件', value: 'all' },
-  { label: 'A2', value: 'a2' },
-  { label: 'A3', value: 'a3' },
-  { label: 'A3-560T', value: 'a3-560t' },
-  { label: 'A5', value: 'a5' },
-  { label: '310P', value: '310p' },
-]
-
-const CATEGORY_COLORS: Record<string, string> = {
-  基础设施: '#dc2626',
-  测试用例: '#f59e0b',
-  开发代码: '#2563eb',
-  其他: '#6b7280',
+const readStoredReportTrendMode = (): TrendMode => {
+  if (typeof window === 'undefined') return 'failures'
+  const stored = window.localStorage.getItem(REPORT_TREND_MODE_STORAGE_KEY)
+  if (stored === 'duration' || stored === 'failures' || stored === 'pass_rate') return stored
+  return 'failures'
 }
 
-const CHART_PALETTE = [
-  '#1890ff', '#dc2626', '#f59e0b', '#2fc25b', '#8b5cf6',
-  '#06b6d4', '#ec4899', '#84cc16', '#6366f1', '#f97316',
-]
-
-function defaultWindow(): { start: dayjs.Dayjs; end: dayjs.Dayjs } {
-  const end = dayjs().hour(9).minute(0).second(0).millisecond(0)
-  const start = end.subtract(1, 'day').hour(20).minute(0).second(0)
-  return { start, end }
+const readStoredReportWfCategories = (): WorkflowStatusCategory[] => {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(REPORT_WF_CATEGORIES_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const valid = new Set<string>(REPORT_WF_CATEGORY_OPTIONS)
+    return parsed.filter((item): item is WorkflowStatusCategory => typeof item === 'string' && valid.has(item))
+  } catch {
+    return []
+  }
 }
 
 function CIDailyComprehensiveReport() {
-  const [filters, setFilters] = useState<FilterState>({
-    start: null,
-    end: null,
+  const initial = useMemo(() => buildPresetRange('7d'), [])
+  const [pickerValue, setPickerValue] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(initial.range)
+  const [queryParams, setQueryParams] = useState<ReportQueryParams>({
+    start: initial.start,
+    end: initial.end,
+    allTime: false,
     hardware: null,
     branch: null,
     collectRawLogs: false,
   })
-  const [applied, setApplied] = useState<FilterState & { key: number }>({
-    start: null,
-    end: null,
-    hardware: null,
-    branch: null,
-    collectRawLogs: false,
-    key: 0,
-  })
-  const [range, setRange] = useState<{ start: dayjs.Dayjs; end: dayjs.Dayjs }>(() => defaultWindow())
-  const [pickerOpen, setPickerOpen] = useState(false)
+  const preset = useMemo(
+    () => detectPresetFromRange(pickerValue, queryParams.allTime),
+    [pickerValue, queryParams.allTime],
+  )
+  const [trendMode, setTrendMode] = useState<TrendMode>(() => readStoredReportTrendMode())
+  const [wfCategories, setWfCategories] = useState<WorkflowStatusCategory[]>(() => readStoredReportWfCategories())
+  const [nonCiDrill, setNonCiDrill] = useState(false)
+  const [focusedNonCiCat, setFocusedNonCiCat] = useState<string | null>(null)
+  const [distTab, setDistTab] = useState<DistTab>('category')
+  const [dimTab, setDimTab] = useState<DimTab>('hardware')
+  const [rawLogsReport, setRawLogsReport] = useState<ComprehensiveReport | null>(null)
   const [exporting, setExporting] = useState<'pdf' | 'excel' | null>(null)
   const [collectingLogs, setCollectingLogs] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [syncStartedAt, setSyncStartedAt] = useState(0)
-  const [analysisModalJobId, setAnalysisModalJobId] = useState<number | null>(null)
-  const [sortOrder, setSortOrder] = useState<SortOrder>('desc')
-  const [logModalRow, setLogModalRow] = useState<ComprehensiveReportFailure | null>(null)
-  const [detailDrawerRow, setDetailDrawerRow] = useState<ComprehensiveReportFailure | null>(null)
 
-  const { data: modalAnalysis } = useJobFailureAnalysis(analysisModalJobId)
-  const { mutateAsync: reanalyzeJob } = useAnalyzeFailedJob()
-  const [reanalyzingJobId, setReanalyzingJobId] = useState<number | null>(null)
-
-  const { data: report, isLoading, isError, error, refetch } = useComprehensiveReport(applied)
+  const { data: liveReport, isLoading, isFetching, isError, error, refetch } = useComprehensiveReport(
+    queryParams,
+    true,
+  )
+  const durationRunsParams = useMemo(() => ({
+    start_time: queryParams.allTime || !pickerValue?.[0] ? undefined : pickerValue[0].startOf('day').toISOString(),
+    end_time: queryParams.allTime || !pickerValue?.[1] ? undefined : pickerValue[1].endOf('day').toISOString(),
+    categories: wfCategories.length > 0 ? wfCategories.join(',') : undefined,
+    hardware: queryParams.hardware ?? undefined,
+    branch: queryParams.branch ?? undefined,
+    include_cases: false,
+    page: 1,
+    page_size: 2000,
+  }), [pickerValue, queryParams.allTime, queryParams.branch, queryParams.hardware, wfCategories])
+  const { data: workflowStatusData, isFetching: durationLoading, refetch: refetchDurationRuns } = useWorkflowStatusRuns(
+    durationRunsParams,
+    trendMode === 'duration',
+  )
+  const durationRuns = useMemo<CIResult[]>(() => (
+    (workflowStatusData?.items ?? []).map((item) => ({
+      id: item.run_id,
+      workflow_name: item.display_name || item.workflow_name,
+      run_id: item.run_id,
+      job_name: null,
+      status: item.status,
+      conclusion: item.conclusion,
+      branch: item.branch ?? null,
+      hardware: item.hardware ?? null,
+      started_at: item.created_at,
+      completed_at: null,
+      duration_seconds: item.duration_seconds ?? null,
+      created_at: item.created_at || '',
+      github_html_url: item.html_url ?? undefined,
+    }))
+  ), [workflowStatusData?.items])
   const { data: syncProgress } = useSyncProgress(syncing)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REPORT_TREND_MODE_STORAGE_KEY, trendMode)
+    } catch {
+      // Ignore storage quota / private-mode errors
+    }
+  }, [trendMode])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REPORT_WF_CATEGORIES_STORAGE_KEY, JSON.stringify(wfCategories))
+    } catch {
+      // Ignore storage quota / private-mode errors
+    }
+  }, [wfCategories])
+
+  const activeReport: ComprehensiveReport | undefined = rawLogsReport ?? liveReport
 
   useEffect(() => {
     if (!syncing || !syncProgress) return
     const status = (syncProgress.status || '').toLowerCase()
     if (status === 'completed' || status === 'success') {
-      if (Date.now() - syncStartedAt < 8000) return
+      if (Date.now() - syncStartedAt < 6000) return
       setSyncing(false)
       setRawLogsReport(null)
-      setTimeout(() => refetch(), 800)
-      message.success('最新采集已完成，报告已刷新')
+      setTimeout(() => {
+        void refetch()
+      }, 600)
+      message.success('最新采集已完成，综合报告已更新')
     } else if (status === 'failed' || status === 'dead') {
       setSyncing(false)
       message.error(`采集失败：${syncProgress.error_message || '请稍后重试'}`)
     }
   }, [syncing, syncProgress, refetch, syncStartedAt])
 
-  const [rawLogsReport, setRawLogsReport] = useState<ComprehensiveReport | null>(null)
-  const [distModalKey, setDistModalKey] = useState<string | null>(null)
-  const activeReport: ComprehensiveReport | undefined = rawLogsReport ?? report
-
-  const applyFilters = () => {
+  const applyPreset = (nextPreset: Exclude<TimePreset, 'custom'>) => {
     setRawLogsReport(null)
-    setApplied((prev) => ({ ...filters, key: prev.key + 1 }))
+    if (nextPreset === 'all') {
+      const unchanged = queryParams.allTime && !queryParams.start && !queryParams.end
+      setPickerValue(null)
+      setQueryParams((prev) => ({
+        ...prev,
+        start: null,
+        end: null,
+        allTime: true,
+      }))
+      if (unchanged) void refetch()
+      return
+    }
+    const built = buildPresetRange(nextPreset)
+    const unchanged = !queryParams.allTime && queryParams.start === built.start && queryParams.end === built.end
+    setPickerValue(built.range)
+    setQueryParams((prev) => ({
+      ...prev,
+      start: built.start,
+      end: built.end,
+      allTime: false,
+    }))
+    if (unchanged) void refetch()
   }
 
   const handleRangeChange = (values: [dayjs.Dayjs | null, dayjs.Dayjs | null] | null) => {
+    setRawLogsReport(null)
     if (values && values[0] && values[1]) {
-      setRange({ start: values[0], end: values[1] })
-      setFilters((f) => ({
-        ...f,
-        start: values[0]!.format('YYYY-MM-DD HH:mm:ss'),
-        end: values[1]!.format('YYYY-MM-DD HH:mm:ss'),
+      const start = values[0].startOf('day')
+      const end = values[1].endOf('day')
+      const startStr = start.format('YYYY-MM-DD HH:mm:ss')
+      const endStr = end.format('YYYY-MM-DD HH:mm:ss')
+      const unchanged = !queryParams.allTime && queryParams.start === startStr && queryParams.end === endStr
+      setPickerValue([start, end])
+      setQueryParams((prev) => ({
+        ...prev,
+        start: startStr,
+        end: endStr,
+        allTime: false,
       }))
+      if (unchanged) void refetch()
     } else {
-      const def = defaultWindow()
-      setRange(def)
-      setFilters((f) => ({
-        ...f,
-        start: null,
-        end: null,
-      }))
+      applyPreset('all')
     }
   }
 
@@ -210,76 +235,34 @@ function CIDailyComprehensiveReport() {
         && (!f.analysis_id || retryable.has(f.analysis_status || '')),
     )
     if (targets.length === 0) {
-      message.info('当前窗口内失败项均已有 AI 分析或正在分析，无需自动触发')
+      message.info('当前窗口内失败用例均已完成或正在进行 AI 分析')
       return
     }
     setAnalyzing(true)
     try {
-      const res = await autoAnalyzeComprehensiveReport({
-        start: applied.start,
-        end: applied.end,
-        hardware: applied.hardware,
-        branch: applied.branch,
-      })
+      const res = await autoAnalyzeComprehensiveReport(queryParams)
       if (res.triggered > 0) {
-        message.success(`已自动触发 ${res.triggered} 条 AI 失败分析（后台执行）`)
+        message.success(`已提交 ${res.triggered} 条 AI 失败分析任务`)
         setTimeout(() => {
-          refetch()
           setRawLogsReport(null)
-        }, 1500)
+          void refetch()
+        }, 1200)
       } else {
-        message.info('无可自动触发的失败项')
-      }
-      if (res.errors?.length) {
-        message.warning(`${res.errors.length} 条入队失败：${res.errors[0]}`)
+        message.info('无可触发的待分析失败项')
       }
     } catch (e) {
-      message.error(`自动 AI 分析失败：${e instanceof Error ? e.message : String(e)}`)
+      message.error(`触发 AI 分析失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setAnalyzing(false)
     }
   }
 
-  const handleReanalyze = useCallback(async (row: ComprehensiveReportFailure) => {
-    if (!row.job_id) {
-      message.warning('该失败项缺少 job_id，无法重新分析')
-      return
-    }
-    setReanalyzingJobId(row.job_id)
-    try {
-      await reanalyzeJob({ jobId: row.job_id, force: true })
-      message.success('已重新触发 AI 分析（后台执行），稍后刷新查看结果')
-      setTimeout(() => {
-        refetch()
-        setRawLogsReport(null)
-      }, 1500)
-    } catch (e) {
-      message.error(`重新分析失败：${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      setReanalyzingJobId(null)
-    }
-  }, [reanalyzeJob, refetch])
-
   const handleCollectRawLogs = async () => {
-    const targets = (activeReport?.failures ?? []).filter(
-      (f) =>
-        f.job_id &&
-        (!(f.error_line || '').trim() || !f.problem_category || f.problem_category === '未定界' || f.analysis_status === 'failed'),
-    )
-    if (targets.length === 0) {
-      message.info('当前失败项均已有原始报错信息，无需抓取')
-      return
-    }
     setCollectingLogs(true)
     try {
-      const enhanced = await collectComprehensiveRawLogs({
-        start: applied.start,
-        end: applied.end,
-        hardware: applied.hardware,
-        branch: applied.branch,
-      })
+      const enhanced = await collectComprehensiveRawLogs(queryParams)
       setRawLogsReport(enhanced)
-      message.success(`已抓取并解析 ${enhanced._raw_log_stats?.collected ?? 0}/${targets.length} 条失败项的原始日志`)
+      message.success(`已抓取 ${enhanced._raw_log_stats?.collected ?? 0} 条失败项原始日志`)
     } catch (e) {
       message.error(`抓取原始日志失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
@@ -294,10 +277,10 @@ function CIDailyComprehensiveReport() {
       const res = await triggerSync()
       if (!res.success) {
         setSyncing(false)
-        message.warning(res.message || '采集任务未入队，可能已有任务在执行')
+        message.warning(res.message || '采集任务未入队')
         return
       }
-      message.success('已触发最新 CI 数据采集，完成后将自动刷新报告')
+      message.success('已触发最新 CI 数据采集，完成后将自动刷新')
     } catch (e) {
       setSyncing(false)
       message.error(`触发采集失败：${e instanceof Error ? e.message : String(e)}`)
@@ -308,923 +291,332 @@ function CIDailyComprehensiveReport() {
     if (!activeReport) return
     setExporting(format)
     try {
-      const hw = applied.hardware && applied.hardware !== 'all' ? applied.hardware : null
-      const br = applied.branch && applied.branch !== 'all' ? applied.branch : null
       await downloadComprehensiveReport(format, {
-        start: applied.start,
-        end: applied.end,
-        hardware: hw,
-        branch: br,
-        collectRawLogs: rawLogsReport ? true : applied.collectRawLogs,
+        ...queryParams,
+        collectRawLogs: Boolean(rawLogsReport),
       })
       message.success(`${format === 'pdf' ? 'PDF' : 'Excel'} 报告导出成功`)
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      message.error(`导出失败：${msg}`)
+      message.error(`导出失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setExporting(null)
     }
   }
 
-  const rawSummary = activeReport?.summary
-  const allGreen = activeReport?.all_green
+  const summary = activeReport?.summary
+  const caseStats = activeReport?.case_stats
+  const allGreen = activeReport?.all_green ?? false
+  const wfTotal = summary?.total_runs ?? 0
+  const casePassRate = caseStats?.pass_rate ?? 0
 
-  // CIResult 无数据时（窄窗口/时区边界），从失败记录推断「整体运行」
-  const summary = useMemo(() => {
-    if (!rawSummary) return undefined
-    if (rawSummary.total_runs > 0) return rawSummary
-    const failures = activeReport?.failures ?? []
-    if (failures.length === 0) return rawSummary
-    const uniqueRunIds = new Set(failures.map((f) => f.run_id).filter(Boolean))
-    const failedRuns = uniqueRunIds.size
-    return {
-      ...rawSummary,
-      total_runs: failedRuns,
-      failed_runs: failedRuns,
-      success_rate: 0,
-    }
-  }, [rawSummary, activeReport?.failures])
+  const hardwareSelectOptions = useMemo(() => {
+    const items = activeReport?.filter_options?.hardwares ?? []
+    return [
+      { label: '全部硬件', value: 'all' },
+      ...Array.from(new Set(items.filter(Boolean))).map((hw) => ({ label: hw, value: hw })),
+    ]
+  }, [activeReport?.filter_options?.hardwares])
 
-  const sortedFailures = useMemo(() => {
-    const items = activeReport?.failures ?? []
-    const sorted = [...items].sort((a, b) => {
-      const da = a.started_at || a.report_datetime || ''
-      const db = b.started_at || b.report_datetime || ''
-      return sortOrder === 'desc' ? db.localeCompare(da) : da.localeCompare(db)
-    })
+  const branchSelectOptions = useMemo(() => {
+    const items = activeReport?.filter_options?.branches ?? []
+    return [
+      { label: '全部分支', value: 'all' },
+      ...Array.from(new Set(items.filter(Boolean))).map((br) => ({ label: br, value: br })),
+    ]
+  }, [activeReport?.filter_options?.branches])
 
-    let keyCounter = 0
-    const nextKey = () => `t${keyCounter++}`
+  const totalFailed = summary?.total_failed ?? 0
+  const ciDist = summary?.ci_issue_distribution ?? { 'CI 问题': 0, '非 CI 问题': 0, 未标记: 0 }
+  const ciYes = ciDist['CI 问题'] ?? 0
+  const ciNo = ciDist['非 CI 问题'] ?? 0
+  const ciUnset = ciDist.未标记 ?? 0
 
-    // 三级聚合：workflow → run(批次) → job
-    const wfMap = new Map<string, ComprehensiveReportFailure[]>()
-    for (const item of sorted) {
-      const key = item.workflow_name || '未知 Workflow'
-      const arr = wfMap.get(key)
-      if (arr) arr.push(item)
-      else wfMap.set(key, [item])
-    }
-
-    type TreeNode = ComprehensiveReportFailure & { _key: string }
-
-    const tree: TreeNode[] = []
-    for (const [wfName, wfItems] of wfMap) {
-      const runMap = new Map<number, ComprehensiveReportFailure[]>()
-      for (const item of wfItems) {
-        const rk = item.run_id || -1
-        const arr = runMap.get(rk)
-        if (arr) arr.push(item)
-        else runMap.set(rk, [item])
-      }
-
-      const runNodes: TreeNode[] = []
-      for (const [runId, runItems] of runMap) {
-        if (runItems.length === 1) {
-          runNodes.push({ ...runItems[0], _key: nextKey() })
-        } else {
-          const jobChildren: TreeNode[] = runItems.map((r) => ({ ...r, _key: nextKey(), children: undefined }))
-          runNodes.push({
-            ...runItems[0],
-            _key: nextKey(),
-            job_name: `Run #${runId} (${runItems.length} jobs)`,
-            duration_seconds: runItems.reduce((s, r) => s + (r.duration_seconds ?? 0), 0),
-            children: jobChildren,
-          })
-        }
-      }
-
-      runNodes.sort((a, b) => {
-        const da = a.started_at || a.report_datetime || ''
-        const db = b.started_at || b.report_datetime || ''
-        return sortOrder === 'desc' ? db.localeCompare(da) : da.localeCompare(db)
-      })
-
-      if (runNodes.length === 1 && !runNodes[0].children) {
-        tree.push(runNodes[0])
-      } else {
-        tree.push({
-          ...runNodes[0],
-          _key: nextKey(),
-          job_name: `${wfName} (${runNodes.length} runs)`,
-          duration_seconds: runNodes.reduce((s, r) => s + (r.duration_seconds ?? 0), 0),
-          children: runNodes,
-        })
-      }
-    }
-
-    tree.sort((a, b) => (a.workflow_name || '').localeCompare(b.workflow_name || ''))
-    return tree
-  }, [activeReport, sortOrder])
-
-  const failureColumns: TableColumnsType<ComprehensiveReportFailure> = useMemo(
-    () => [
-      {
-        title: '时间',
-        dataIndex: 'report_datetime',
-        ellipsis: { showTitle: true },
-        sorter: (a: ComprehensiveReportFailure, b: ComprehensiveReportFailure) =>
-          (a.started_at || '').localeCompare(b.started_at || ''),
-        render: (v: string, r) => (
-          <span style={{ whiteSpace: 'nowrap', fontSize: 12 }} title={v || r.report_date}>
-            {v ? v.slice(5, 16) : (r.report_date || '')}
-          </span>
-        ),
-      },
-      {
-        title: '分支',
-        dataIndex: 'source_branch',
-        ellipsis: { showTitle: true },
-        render: (v: string) => <Tag color="blue">{v}</Tag>,
-      },
-      {
-        title: 'Workflow',
-        dataIndex: 'workflow_name',
-        ellipsis: { showTitle: true },
-        render: (v: string, r) => r.children ? <strong>{v}</strong> : v,
-      },
-      {
-        title: 'Job / 批次',
-        dataIndex: 'job_name',
-        ellipsis: { showTitle: true },
-        render: (v: string, r) => (
-          <Space size={4}>
-            <span>{v}</span>
-            {r.rerun_of_run_id ? (
-              <Tooltip title={`该失败已按最新重跑结果更新（原 run #${r.rerun_of_run_id}）`}>
-                <Tag color="cyan">已重跑</Tag>
-              </Tooltip>
-            ) : null}
-          </Space>
-        ),
-      },
-      {
-        title: '模型',
-        dataIndex: 'model_name',
-        ellipsis: { showTitle: true },
-        render: (v: string | null, r) =>
-          v || <Text type="secondary">{r.test_model ? r.test_model.replace(/\.ya?ml$/i, '') : '-'}</Text>,
-      },
-      {
-        title: '测试内容',
-        dataIndex: 'test_yaml',
-        ellipsis: { showTitle: true },
-        render: (v: string | null) => v || <Text type="secondary">-</Text>,
-      },
-      {
-        title: '模型FO',
-        dataIndex: 'model_fo',
-        ellipsis: { showTitle: true },
-        render: (v: string | null | undefined) => v ? <Tag color="purple">{v}</Tag> : <Text type="secondary">-</Text>,
-      },
-      {
-        title: '硬件',
-        dataIndex: 'hardware',
-        render: (v: string) => <Tag>{v}</Tag>,
-      },
-      {
-        title: '结论',
-        dataIndex: 'conclusion',
-        render: (_: string | null, r) => {
-          const zh = r.conclusion_zh || CONCLUSION_ZH[(r.conclusion || '').toLowerCase()]
-          const color = (r.conclusion || '').toLowerCase() === 'failure' ? 'red' : 'default'
-          return <Tag color={color}>{zh || r.conclusion || '-'}</Tag>
-        },
-      },
-      {
-        title: '责任人',
-        dataIndex: 'owner',
-        ellipsis: { showTitle: true },
-        render: (v: string | null) => v || <Text type="secondary">-</Text>,
-      },
-      {
-        title: '失败 Steps',
-        dataIndex: 'failed_steps',
-        render: (_: string[] | null | undefined, r) => {
-          if (r.children?.length && r.children.length > 0) {
-            return (
-              <Tag color="red" icon={<span>•</span>}>
-                {r.children.length} steps
-              </Tag>
-            )
-          }
-          const steps = r.failed_steps
-          if (steps?.length) {
-            if (steps.length === 1) return <span style={{ fontSize: 12 }}>{steps[0]}</span>
-            return (
-              <Tooltip title={steps.join('\n')}>
-                <Tag color="orange">{steps.length} steps</Tag>
-              </Tooltip>
-            )
-          }
-          if (r.failed_step) return <span style={{ fontSize: 12 }}>{r.failed_step}</span>
-          return <Text type="secondary">-</Text>
-        },
-      },
-      {
-        title: '耗时',
-        dataIndex: 'duration_text',
-      },
-      {
-        title: '范畴',
-        dataIndex: 'problem_category',
-        render: (v: string | null) => (
-          <Tag color={CATEGORY_COLORS[v || ''] || 'orange'}>{v || '未定界'}</Tag>
-        ),
-      },
-      {
-        title: 'AI分析',
-        dataIndex: 'analysis_status',
-        render: (_: string | null, r) => {
-          const st = r.analysis_status
-          const color = AI_STATUS_COLORS[st || ''] || 'default'
-          const retryable = ['failed', 'cancelled', 'degraded', 'pending'].includes(st || '')
-            || (!st && !r.analysis_id)
-          const canReanalyze = !!r.job_id && !r.children?.length && retryable
-          return (
-            <Space size={2}>
-              <Tag color={color} style={{ fontSize: 11 }}>{AI_STATUS_ZH[st || ''] ?? st ?? '未分析'}</Tag>
-              {(st === 'completed' || st === 'reused') && r.analysis_id && (
-                <Button size="small" type="link" icon={<RobotOutlined />}
-                  style={{ padding: 0, height: 'auto' }}
-                  onClick={() => setAnalysisModalJobId(r.job_id ?? null)}
-                />
-              )}
-              {canReanalyze && (
-                <Tooltip title="重新分析">
-                  <Button
-                    size="small"
-                    type="link"
-                    icon={<ReloadOutlined />}
-                    loading={reanalyzingJobId === r.job_id}
-                    style={{ padding: 0, height: 'auto' }}
-                    onClick={() => handleReanalyze(r)}
-                  />
-                </Tooltip>
-              )}
-            </Space>
-          )
-        },
-      },
-      {
-        title: '报错线索',
-        dataIndex: 'error_line',
-        render: (_: string | null, r) => {
-          const hasLines = (r.raw_log_lines?.length || 0) > 0 || !!(r.error_line || '').trim()
-          if (!hasLines) return <Text type="secondary">-</Text>
-          return (
-            <Button
-              size="small"
-              icon={<FileSearchOutlined />}
-              onClick={() => setLogModalRow(r)}
-            >
-              查看（{(r.raw_log_lines?.length || 1)}行）
-            </Button>
-          )
-        },
-      },
-      {
-        title: '处理',
-        dataIndex: 'processing_status',
-        render: (v: string) => (
-          <Tag color={v === '未处理' ? 'volcano' : 'green'}>{v}</Tag>
-        ),
-      },
-      {
-        title: '操作',
-        key: 'actions',
-        render: (_: unknown, r) => (
-          <Space size={4}>
-            <Button size="small" type="link" icon={<ExpandOutlined />}
-              onClick={() => setDetailDrawerRow(r)}
-            >
-              详情
-            </Button>
-            {r.github_url && (
-              <Button size="small" type="link" icon={<LinkOutlined />}
-                href={r.github_url} target="_blank"
-              >
-                GH
-              </Button>
-            )}
-          </Space>
-        ),
-      },
-    ],
-    [reanalyzingJobId, handleReanalyze],
+  const categoryEntries = useMemo(
+    () =>
+      Object.entries(summary?.failure_by_category ?? {})
+        .filter(([, count]) => count > 0)
+        .sort((a, b) => b[1] - a[1]),
+    [summary?.failure_by_category],
   )
 
-  const charts = (activeReport?.charts ?? {}) as Record<string, string>
-  const chartKeys = [
-    'failure_by_category',
-    'failure_by_branch',
-    'failure_by_hardware',
-    'failure_by_model',
-    'analysis_status',
+  const hardwareChartData = useMemo(
+    () => (summary?.hardware_breakdown ?? []).slice(0, 7),
+    [summary?.hardware_breakdown],
+  )
+  const branchChartData = useMemo(
+    () => (summary?.branch_breakdown ?? []).slice(0, 7),
+    [summary?.branch_breakdown],
+  )
+  const foChartData = useMemo(
+    () =>
+      (summary?.fo_breakdown ?? []).slice(0, 7).map((item) => ({
+        name: item.fo,
+        non_ci: item.non_ci,
+        ci_issue: item.ci_issue,
+        unset: item.unset,
+        total: item.total,
+      })),
+    [summary?.fo_breakdown],
+  )
+  const activeDimData =
+    dimTab === 'hardware'
+      ? hardwareChartData
+      : dimTab === 'branch'
+        ? branchChartData
+        : foChartData
+
+  const caseRankData = useMemo(
+    () =>
+      (summary?.case_ranking ?? []).slice(0, 10).map((item) => ({
+        name: truncateText(item.name, 22),
+        fullName: item.name,
+        count: item.count,
+        category: item.category,
+        hardware: item.hardware,
+        model_fo: item.model_fo,
+        color: CATEGORY_COLORS[item.category] || '#1677ff',
+      })),
+    [summary?.case_ranking],
+  )
+
+  const activeNonCiCategories = useMemo(() => {
+    const totals: Record<string, number> = {}
+    for (const item of activeReport?.trends ?? []) {
+      for (const [cat, count] of Object.entries(item.non_ci_category_counts ?? {})) {
+        if (count > 0) {
+          totals[cat] = (totals[cat] || 0) + count
+        }
+      }
+    }
+    return Object.entries(totals)
+      .sort((a, b) => {
+        if (a[0] === '未分类' && b[0] !== '未分类') return 1
+        if (b[0] === '未分类' && a[0] !== '未分类') return -1
+        return b[1] - a[1]
+      })
+      .map(([cat]) => cat)
+  }, [activeReport?.trends])
+
+  const trendData = useMemo(
+    () =>
+      (activeReport?.trends ?? []).map((item) => {
+        const flattenedCats: Record<string, number> = {}
+        const rawCats = item.non_ci_category_counts ?? {}
+        for (const cat of activeNonCiCategories) {
+          flattenedCats[`nonci_${cat}`] = rawCats[cat] ?? 0
+        }
+        return {
+          ...item,
+          ...flattenedCats,
+          failure_total: item.failure_total ?? 0,
+          failure_ci_issue: item.failure_ci_issue ?? 0,
+          failure_non_ci: item.failure_non_ci ?? 0,
+          failure_unset: item.failure_unset ?? 0,
+          case_pass_rate: item.case_pass_rate ?? item.success_rate,
+        }
+      }),
+    [activeReport?.trends, activeNonCiCategories],
+  )
+
+  const actionMenuItems: MenuProps['items'] = [
+    {
+      key: 'sync',
+      icon: <SyncOutlined spin={syncing} />,
+      label: syncing ? '采集中...' : '更新采集',
+      onClick: () => void handleRefreshCollection(),
+    },
+    {
+      key: 'raw-logs',
+      icon: <CloudDownloadOutlined />,
+      label: collectingLogs ? '抓取日志中...' : '抓取原始日志',
+      onClick: () => void handleCollectRawLogs(),
+    },
+    {
+      key: 'ai-analyze',
+      icon: <RobotOutlined />,
+      label: analyzing ? '触发 AI 分析中...' : '自动 AI 分析',
+      onClick: () => void handleAutoAnalyze(),
+    },
+    { type: 'divider' },
+    {
+      key: 'export-pdf',
+      icon: <FilePdfOutlined />,
+      label: exporting === 'pdf' ? '导出 PDF 中...' : '导出 PDF',
+      onClick: () => void handleExport('pdf'),
+    },
+    {
+      key: 'export-excel',
+      icon: <FileExcelOutlined />,
+      label: exporting === 'excel' ? '导出 Excel 中...' : '导出 Excel',
+      onClick: () => void handleExport('excel'),
+    },
   ]
-  const DIST_TITLES: Record<string, string> = {
-    failure_by_category: '问题范畴',
-    failure_by_branch: '分支',
-    failure_by_hardware: '硬件',
-    failure_by_model: '模型/用例',
-    analysis_status: 'AI 分析状态',
-  }
-  const distEntries = (key: string): Array<[string, number]> => {
-    const dist: Record<string, number> | undefined = key === 'analysis_status'
-      ? summary?.analysis_distribution
-      : (summary as Record<string, number | Record<string, number> | undefined> | undefined)?.[key] as Record<string, number> | undefined
-    return Object.entries(dist ?? {})
-      .map(([name, value]) => [name, Number(value)] as [string, number])
-      .filter(([, value]) => value > 0)
-      .sort((a, b) => b[1] - a[1])
-  }
-  const distributionCharts = chartKeys.filter((k) => distEntries(k).length > 0)
-  const chartTotal = (key: string) => distEntries(key).reduce((sum, [, value]) => sum + value, 0)
-  const truncateLabel = (name: string) => {
-    const last = name.split('/').pop() || name
-    return last.length > 20 ? last.slice(0, 18) + '…' : last
-  }
 
-
-
-  if (isLoading) {
+  if (isLoading && !activeReport) {
     return (
-      <div style={{ padding: 60, textAlign: 'center' }}>
-        <Text type="secondary" style={{ fontSize: 16 }}>正在聚合 CI 综合报错数据…</Text>
+      <div className="ci-report-page">
+        <Card bordered={false}><Skeleton active paragraph={{ rows: 2 }} /></Card>
+        <Row gutter={[16, 16]}>
+          {[1, 2, 3].map((idx) => (
+            <Col key={idx} xs={24} md={8}>
+              <Card bordered={false}><Skeleton active paragraph={{ rows: 2 }} /></Card>
+            </Col>
+          ))}
+        </Row>
       </div>
     )
   }
 
-  if (isError) {
+  if (isError && !activeReport) {
     return (
       <Alert
         type="error"
         showIcon
         message="综合报告加载失败"
         description={(error as Error)?.message || '请稍后重试'}
-        action={<Button icon={<ReloadOutlined />} onClick={() => refetch()}>重试</Button>}
+        action={<Button icon={<ReloadOutlined />} onClick={() => void refetch()}>重试</Button>}
       />
     )
   }
 
   return (
-    <div>
-      {/* 顶部标题 + 导出 */}
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <Title level={4} style={{ margin: 0 }}>CI 每日综合报错报告</Title>
-          <Text type="secondary" style={{ fontSize: 13 }}>
-            以「失败详情」为核心 · 窗口内无失败即标记全绿
-          </Text>
-        </div>
-        <Space>
-          <Button icon={<DownloadOutlined />} disabled={!report} onClick={() => refetch()}>刷新</Button>
-          <Button
-            icon={<SyncOutlined />}
-            loading={syncing}
-            onClick={handleRefreshCollection}
-          >
-            更新采集
-          </Button>
-          <Button
-            icon={<CloudDownloadOutlined />}
-            loading={collectingLogs}
-            disabled={!activeReport}
-            onClick={handleCollectRawLogs}
-          >
-            抓取原始日志
-          </Button>
-          <Button
-            icon={<RobotOutlined />}
-            loading={analyzing}
-            disabled={!activeReport}
-            onClick={handleAutoAnalyze}
-          >
-            自动 AI 分析
-          </Button>
-          <Button
-            type="primary"
-            danger
-            icon={<FilePdfOutlined />}
-            loading={exporting === 'pdf'}
-            disabled={!report}
-            onClick={() => handleExport('pdf')}
-          >
-            PDF
-          </Button>
-          <Button
-            type="primary"
-            icon={<FileExcelOutlined />}
-            loading={exporting === 'excel'}
-            disabled={!report}
-            onClick={() => handleExport('excel')}
-          >
-            Excel
-          </Button>
-        </Space>
-      </div>
+    <div className="ci-report-page">
+      <Card className="ci-report-toolbar-card" bordered={false}>
+        <div className="ci-report-toolbar">
+          <div className="ci-report-toolbar-group">
+            <RangePicker
+              value={pickerValue}
+              onChange={handleRangeChange}
+              allowClear
+              format="YYYY-MM-DD"
+              style={{ width: 232 }}
+            />
+            <Space size={6} wrap>
+              {(
+                [
+                  ['today', '今天'],
+                  ['7d', '近 7 天'],
+                  ['30d', '近 30 天'],
+                  ['all', '全部'],
+                ] as Array<[Exclude<TimePreset, 'custom'>, string]>
+              ).map(([key, label]) => (
+                <Button
+                  key={key}
+                  autoInsertSpace={false}
+                  className={`ci-report-preset-btn${preset === key ? ' is-active' : ''}`}
+                  onClick={() => applyPreset(key)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </Space>
+            <Select
+              options={hardwareSelectOptions}
+              value={queryParams.hardware ?? 'all'}
+              style={{ width: 118 }}
+              onChange={(v) => {
+                setRawLogsReport(null)
+                setQueryParams((prev) => ({ ...prev, hardware: v === 'all' ? null : v }))
+              }}
+            />
+            <Select
+              options={branchSelectOptions}
+              value={queryParams.branch ?? 'all'}
+              style={{ width: 146 }}
+              onChange={(v) => {
+                setRawLogsReport(null)
+                setQueryParams((prev) => ({ ...prev, branch: v === 'all' ? null : v }))
+              }}
+            />
+          </div>
 
-      {/* 筛选区 */}
-      <Card size="small" style={{ marginBottom: 16 }}>
-        <Space wrap size="middle">
-          <span>时间窗口</span>
-          <RangePicker
-            showTime
-            allowClear
-            open={pickerOpen}
-            onOpenChange={setPickerOpen}
-            value={[range.start, range.end]}
-            onChange={handleRangeChange}
-            format={['YYYY-MM-DD HH:mm', 'YYYY-MM-DD HH:mm']}
-            style={{ width: 420 }}
-            renderExtraFooter={() => (
-              <Space size={4}>
-                <Button size="small" onClick={() => setRange(() => { const def = defaultWindow(); setFilters((f) => ({ ...f, start: def.start.format('YYYY-MM-DD HH:mm:ss'), end: def.end.format('YYYY-MM-DD HH:mm:ss') })); return def })}>
-                  默认 13h
-                </Button>
-                <Button size="small" onClick={() => setRange(() => { const end = dayjs().endOf('day'); const start = end.subtract(1, 'day').startOf('day'); setFilters((f) => ({ ...f, start: start.format('YYYY-MM-DD HH:mm:ss'), end: end.format('YYYY-MM-DD HH:mm:ss') })); return { start, end } })}>
-                  近 24h
-                </Button>
-                <Button size="small" onClick={() => setRange(() => { const end = dayjs().endOf('day'); const start = end.subtract(7, 'day').startOf('day'); setFilters((f) => ({ ...f, start: start.format('YYYY-MM-DD HH:mm:ss'), end: end.format('YYYY-MM-DD HH:mm:ss') })); return { start, end } })}>
-                  近 7 天
-                </Button>
-              </Space>
-            )}
-          />
-          <span>硬件</span>
-          <Select
-            options={HARDWARE_OPTIONS}
-            value={filters.hardware ?? 'all'}
-            style={{ width: 150 }}
-            onChange={(v) => setFilters((f) => ({ ...f, hardware: v === 'all' ? null : v }))}
-          />
-          <span>分支</span>
-          <Select
-            options={[
-              { label: '全部分支', value: 'all' },
-              { label: 'main', value: 'main' },
-              { label: 'releases', value: 'releases' },
-            ]}
-            value={filters.branch ?? 'all'}
-            style={{ width: 130 }}
-            onChange={(v) => setFilters((f) => ({ ...f, branch: v === 'all' ? null : v }))}
-          />
-          <Checkbox
-            checked={filters.collectRawLogs}
-            onChange={(e) => setFilters((f) => ({ ...f, collectRawLogs: e.target.checked }))}
-          >
-            加载原始日志
-          </Checkbox>
-          <Button type="primary" onClick={() => { applyFilters(); setPickerOpen(false) }}>应用</Button>
-        </Space>
-        <div style={{ marginTop: 8 }}>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            已应用：{applied.start || '默认昨日20:00'} ~ {applied.end || '默认今日09:00'}
-            {applied.hardware ? ` · ${applied.hardware}` : ''}
-            {applied.branch ? ` · ${applied.branch}` : ''}
-            {applied.collectRawLogs ? ' · 含原始日志' : ''}
-          </Text>
+          <div className="ci-report-toolbar-group">
+            <Button
+              icon={<ReloadOutlined spin={isFetching || (trendMode === 'duration' && durationLoading)} />}
+              onClick={() => {
+                setRawLogsReport(null)
+                void refetch()
+                if (trendMode === 'duration') {
+                  void refetchDurationRuns()
+                }
+              }}
+            >
+              刷新
+            </Button>
+            <Dropdown menu={{ items: actionMenuItems }} placement="bottomRight">
+              <Button type="primary">
+                操作 / 导出 <DownOutlined />
+              </Button>
+            </Dropdown>
+          </div>
         </div>
       </Card>
 
-      {/* 全绿横幅 */}
-      {allGreen && (
+      {allGreen && wfTotal > 0 && (
         <Alert
           type="success"
           showIcon
           icon={<CheckCircleFilled />}
-          message="时间窗口内无失败 — 流水线全绿"
-          description={`窗口：${activeReport?.window?.start_beijing} ~ ${activeReport?.window?.end_beijing}（北京时间）`}
-          style={{ marginBottom: 16 }}
+          message="当前窗口内无失败追踪用例 — 流水线全绿"
+          description={`${activeReport?.window?.start_date} ~ ${activeReport?.window?.end_date} 共完成 ${wfTotal} 次 Workflow 运行，用例通过率 ${casePassRate}%`}
         />
       )}
 
-      {/* 核心摘要 */}
-      <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card size="small">
-            <Statistic title="失败记录" value={summary?.total_failed ?? 0}
-              valueStyle={{ color: (summary?.total_failed ?? 0) > 0 ? '#cf1322' : '#3f8600', fontWeight: 700 }} />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} md={8} lg={5}>
-          <Card size="small">
-            <Statistic
-              title="主要问题范畴"
-              value={summary?.top_failure_category || '—'}
-              valueStyle={{ color: CATEGORY_COLORS[summary?.top_failure_category || ''] || '#d97706', fontWeight: 700 }}
-            />
-            {summary?.top_failure_category_count ? (
-              <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>{summary.top_failure_category_count} 次</div>
-            ) : null}
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card size="small">
-            <Statistic title="涉及分支" value={Object.keys(summary?.failure_by_branch ?? {}).length} />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card size="small">
-            <Statistic title="涉及硬件" value={Object.keys(summary?.failure_by_hardware ?? {}).length} />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card size="small">
-            <Statistic title="涉及模型/用例" value={Object.keys(summary?.failure_by_model ?? {}).length} />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} md={8} lg={3}>
-          <Card size="small">
-            <Statistic title="未处理" value={summary?.unprocessed_failures ?? 0}
-              valueStyle={{ color: (summary?.unprocessed_failures ?? 0) > 0 ? '#cf1322' : '#3f8600' }} />
-          </Card>
-        </Col>
-      </Row>
+      <CIReportKpiRow summary={summary} caseStats={caseStats} />
 
-      {/* 失败明细表（核心） */}
-      <Card
-        size="small"
-        title={
-          <Space>
-            <span>失败明细（{sortedFailures.length}）</span>
+      <CIReportTrendCard
+        trendMode={trendMode}
+        setTrendMode={setTrendMode}
+        nonCiDrill={nonCiDrill}
+        setNonCiDrill={setNonCiDrill}
+        focusedNonCiCat={focusedNonCiCat}
+        setFocusedNonCiCat={setFocusedNonCiCat}
+        activeNonCiCategories={activeNonCiCategories}
+        trendData={trendData}
+        durationRuns={durationRuns}
+        durationLoading={durationLoading}
+        durationToolbarExtra={(
+          <Space size={8} wrap>
+            <span className="ci-filter-label">分类筛选</span>
+            {REPORT_WF_CATEGORY_OPTIONS.map((category) => (
+              <Checkbox
+                key={category}
+                checked={wfCategories.includes(category)}
+                onChange={(event) => {
+                  setWfCategories((previous) => (
+                    event.target.checked
+                      ? [...previous, category]
+                      : previous.filter((item) => item !== category)
+                  ))
+                }}
+              >
+                {category}
+              </Checkbox>
+            ))}
             <Button
               size="small"
-              icon={sortOrder === 'desc' ? <ArrowDownOutlined /> : <ArrowUpOutlined />}
-              onClick={() => setSortOrder(sortOrder === 'desc' ? 'asc' : 'desc')}
+              onClick={() => setWfCategories([])}
+              disabled={wfCategories.length === 0}
             >
-              {sortOrder === 'desc' ? '时间降序' : '时间升序'}
+              清空
             </Button>
           </Space>
-        }
-        style={{ marginBottom: 20 }}
-      >
-        {sortedFailures.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: 40 }}>
-            <Text type="secondary">窗口内无失败记录</Text>
-          </div>
-        ) : (
-          <>
-            <style>{`
-              .cmp-fail-table .ant-table-row-level-0 td { font-weight: 600; background: #fafafa; }
-              .cmp-fail-table .ant-table-row-level-1 td:first-child { padding-left: 40px !important; }
-              .cmp-fail-table .ant-table-row-level-2 td:first-child { padding-left: 64px !important; }
-            `}</style>
-            <Table<ComprehensiveReportFailure>
-              className="cmp-fail-table"
-              rowKey={(r) => ('_key' in r && typeof r._key === 'string' && r._key) || String(r.run_id)}
-              size="small"
-              columns={failureColumns}
-              dataSource={sortedFailures as ComprehensiveReportFailure[]}
-              scroll={{ x: 'max-content' }}
-              pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 组` }}
-              indentSize={24}
-              defaultExpandAllRows={false}
-            />
-          </>
         )}
-      </Card>
+      />
 
-      {/* 失败维度分布图表（环形图 + 模型 Top 10 + 详情弹窗） */}
-      {distributionCharts.length > 0 && (
-        <Card size="small" title="失败维度分布" style={{ marginBottom: 20 }}>
-          <Row gutter={[16, 16]}>
-            {['failure_by_category', 'failure_by_branch', 'failure_by_hardware', 'analysis_status']
-              .filter((key) => distributionCharts.includes(key))
-              .map((key) => {
-                const entries = distEntries(key)
-                const total = chartTotal(key)
-                const data = entries.map(([name, value], i) => ({
-                  name,
-                  value,
-                  fill: CHART_PALETTE[i % CHART_PALETTE.length],
-                }))
-                return (
-                  <Col xs={24} sm={12} md={6} key={key}>
-                    <div style={{ border: '1px solid #f0f0f0', borderRadius: 10, padding: '12px 12px 10px', height: '100%' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <Text strong>{DIST_TITLES[key]}</Text>
-                        <Button type="link" size="small" onClick={() => setDistModalKey(key)}>详情</Button>
-                      </div>
-                      <div style={{ position: 'relative', height: 150 }}>
-                        <ResponsiveContainer width="100%" height="100%">
-                          <PieChart>
-                            <Pie data={data} dataKey="value" nameKey="name" innerRadius={40} outerRadius={60} paddingAngle={2} stroke="none">
-                              {data.map((d, i) => <Cell key={i} fill={d.fill} />)}
-                            </Pie>
-                            <RechartsTooltip
-                              formatter={(v: number, _n, entry) => [
-                                `${v} 次 (${total ? ((Number(v) / total) * 100).toFixed(1) : 0}%)`,
-                                entry?.payload?.name || '',
-                              ]}
-                              labelFormatter={() => ''}
-                            />
-                          </PieChart>
-                        </ResponsiveContainer>
-                        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-                          <div style={{ fontSize: 22, fontWeight: 700, color: '#1f2937' }}>{total}</div>
-                          <div style={{ fontSize: 11, color: '#8c8c8c' }}>失败总数</div>
-                        </div>
-                      </div>
-                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        {data.slice(0, 3).map((d) => (
-                          <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, minWidth: 0 }}>
-                            <span style={{ width: 8, height: 8, borderRadius: 2, background: d.fill, flex: 'none' }} />
-                            <span title={d.name} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#595959' }}>
-                              {truncateLabel(d.name)}
-                            </span>
-                            <span style={{ color: '#1f2937', fontWeight: 500 }}>{d.value}</span>
-                          </div>
-                        ))}
-                        {data.length > 3 && (
-                          <Text type="secondary" style={{ fontSize: 11 }}>还有 {data.length - 3} 项，点击详情查看</Text>
-                        )}
-                      </div>
-                    </div>
-                  </Col>
-                )
-              })}
-          </Row>
-
-          {distributionCharts.includes('failure_by_model') && (() => {
-            const entries = distEntries('failure_by_model')
-            const total = chartTotal('failure_by_model')
-            const top = entries.slice(0, 10)
-            const restValue = entries.slice(10).reduce((sum, [, value]) => sum + value, 0)
-            const data = [
-              ...top.map(([name, value]) => ({ name: truncateLabel(name), fullName: name, value })),
-              ...(restValue > 0 ? [{ name: '其他', fullName: '其他', value: restValue }] : []),
-            ]
-            return (
-              <div style={{ marginTop: 16, border: '1px solid #f0f0f0', borderRadius: 10, padding: '12px 16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <div>
-                    <Text strong>模型/用例</Text>
-                    <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>共 {entries.length} 项，展示 Top 10</Text>
-                  </div>
-                  <Button size="small" onClick={() => setDistModalKey('failure_by_model')}>查看全部</Button>
-                </div>
-                <div style={{ height: 300 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={data} layout="vertical" margin={{ top: 4, right: 24, left: 8, bottom: 4 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" horizontal={false} />
-                      <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <YAxis type="category" dataKey="name" width={150} tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
-                      <RechartsTooltip
-                        formatter={(v: number, _n, entry) => [
-                          `${v} 次 (${total ? ((Number(v) / total) * 100).toFixed(1) : 0}%)`,
-                          entry?.payload?.fullName || '',
-                        ]}
-                        labelFormatter={() => ''}
-                      />
-                      <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={14}>
-                        {data.map((_, i) => <Cell key={i} fill={CHART_PALETTE[i % CHART_PALETTE.length]} />)}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            )
-          })()}
-        </Card>
-      )}
-
-      <Modal
-        title={`失败维度详情 — ${distModalKey ? (DIST_TITLES[distModalKey] || distModalKey) : ''}`}
-        open={!!distModalKey}
-        onCancel={() => setDistModalKey(null)}
-        footer={<Button onClick={() => setDistModalKey(null)}>关闭</Button>}
-        width={720}
-        destroyOnClose
-      >
-        {distModalKey && (() => {
-          const entries = distEntries(distModalKey)
-          const total = chartTotal(distModalKey)
-          return (
-            <Table
-              rowKey="name"
-              size="small"
-              dataSource={entries.map(([name, value], i) => ({ name, value, color: CHART_PALETTE[i % CHART_PALETTE.length] }))}
-              pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 项` }}
-              columns={[
-                { title: '维度', dataIndex: 'name', ellipsis: { showTitle: true } },
-                { title: '失败次数', dataIndex: 'value', width: 100, align: 'right' as const },
-                {
-                  title: '占比', key: 'percent', width: 220,
-                  render: (_, row) => (
-                    <Progress
-                      percent={total ? Number(((row.value / total) * 100).toFixed(1)) : 0}
-                      size="small"
-                      strokeColor={row.color}
-                    />
-                  ),
-                },
-              ]}
-            />
-          )
-        })()}
-      </Modal>
-
-      {/* 次级：整体运行 */}
-      <Card size="small" title="整体运行（次级信息）" style={{ marginBottom: 20 }}>
-        <Row gutter={[16, 16]}>
-          <Col xs={24} sm={8} md={4} lg={3}>
-            <Statistic title="总运行数" value={summary?.total_runs ?? 0} />
-          </Col>
-          <Col xs={24} sm={8} md={4} lg={2}>
-            <Statistic title="通过" value={summary?.passed_runs ?? 0} valueStyle={{ color: '#3f8600' }} />
-          </Col>
-          <Col xs={24} sm={8} md={4} lg={2}>
-            <Statistic title="失败" value={summary?.failed_runs ?? 0} valueStyle={{ color: '#cf1322' }} />
-          </Col>
-          <Col xs={24} sm={8} md={4} lg={3}>
-            <Statistic title="成功率" value={summary?.success_rate ?? 0} suffix="%"
-              valueStyle={{ color: (summary?.success_rate ?? 0) >= 90 ? '#3f8600' : '#cf1322' }} />
-          </Col>
-          <Col xs={24} sm={8} md={4} lg={4}>
-            <Statistic title="平均耗时" value={summary?.avg_duration_seconds ?? '-'} suffix={summary?.avg_duration_seconds ? 's' : ''} />
-          </Col>
-          <Col xs={24} sm={8} md={4} lg={4}>
-            <Statistic title="P90 耗时" value={summary?.p90_duration_seconds ?? '-'} suffix={summary?.p90_duration_seconds ? 's' : ''} />
-          </Col>
-        </Row>
-        <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-          {charts.result_distribution && (
-            <Col xs={24} md={12}>
-              <div style={{ textAlign: 'center' }}>
-                <img alt="整体运行结果" src={charts.result_distribution} style={{ maxWidth: '100%', height: 'auto', borderRadius: 8 }} />
-              </div>
-            </Col>
-          )}
-          {charts.success_rate_trend && (
-            <Col xs={24} md={12}>
-              <div style={{ textAlign: 'center' }}>
-                <img alt="成功率趋势" src={charts.success_rate_trend} style={{ maxWidth: '100%', height: 'auto', borderRadius: 8 }} />
-              </div>
-            </Col>
-          )}
-        </Row>
-      </Card>
-
-      {/* 报错线索弹窗 */}
-      <Modal
-        title={`原始报错线索 — ${logModalRow?.job_name || ''}`}
-        open={!!logModalRow}
-        onCancel={() => setLogModalRow(null)}
-        footer={<Button onClick={() => setLogModalRow(null)}>关闭</Button>}
-        width={800}
-      >
-        {logModalRow && (
-          <div>
-            {logModalRow.error_brief && (
-              <Alert type="warning" showIcon message={logModalRow.error_brief} style={{ marginBottom: 12 }} />
-            )}
-            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: 16, fontFamily: 'Consolas, monospace', fontSize: 13, lineHeight: 1.8, maxHeight: 500, overflowY: 'auto' }}>
-              {(logModalRow.raw_log_lines?.length
-                ? logModalRow.raw_log_lines
-                : logModalRow.error_line
-                  ? [logModalRow.error_line]
-                  : ['-']
-              ).map((ln, i) => (
-                <div key={i} style={{ color: '#991b1b', wordBreak: 'break-all' }}>{ln}</div>
-              ))}
-            </div>
-            {logModalRow.root_cause_summary && (
-              <div style={{ marginTop: 12 }}>
-                <Text strong>AI 根因摘要：</Text>
-                <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{logModalRow.root_cause_summary}</div>
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
-
-      {/* 详情抽屉 */}
-      <Drawer
-        title={`失败详情 — ${detailDrawerRow?.job_name || ''}`}
-        open={!!detailDrawerRow}
-        onClose={() => setDetailDrawerRow(null)}
-        width={720}
-        placement="right"
-      >
-        {detailDrawerRow && (
-          <div>
-            <Descriptions bordered size="small" column={2} style={{ marginBottom: 16 }}>
-              <Descriptions.Item label="时间">{detailDrawerRow.report_datetime}</Descriptions.Item>
-              <Descriptions.Item label="分支"><Tag color="blue">{detailDrawerRow.source_branch}</Tag></Descriptions.Item>
-              <Descriptions.Item label="Workflow">{detailDrawerRow.workflow_name}</Descriptions.Item>
-              <Descriptions.Item label="Job">{detailDrawerRow.job_name}</Descriptions.Item>
-              <Descriptions.Item label="模型/用例">{detailDrawerRow.test_model || detailDrawerRow.display_name || '-'}</Descriptions.Item>
-              <Descriptions.Item label="硬件"><Tag>{detailDrawerRow.hardware}</Tag></Descriptions.Item>
-              <Descriptions.Item label="结论">
-                <Tag color="red">{detailDrawerRow.conclusion_zh || CONCLUSION_ZH[(detailDrawerRow.conclusion || '').toLowerCase()] || detailDrawerRow.conclusion}</Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="耗时">{detailDrawerRow.duration_text}</Descriptions.Item>
-              <Descriptions.Item label="责任人">{detailDrawerRow.owner || '-'}</Descriptions.Item>
-              <Descriptions.Item label="失败关键步骤">{detailDrawerRow.failed_step || '-'}</Descriptions.Item>
-              <Descriptions.Item label="问题范畴">
-                <Tag color={CATEGORY_COLORS[detailDrawerRow.problem_category || ''] || 'orange'}>{detailDrawerRow.problem_category || '未定界'}</Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="AI 分析状态">
-                <Tag color={AI_STATUS_COLORS[detailDrawerRow.analysis_status || ''] || 'default'}>
-                  {AI_STATUS_ZH[detailDrawerRow.analysis_status || ''] ?? detailDrawerRow.analysis_status ?? '未分析'}
-                </Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="处理状态">
-                <Tag color={detailDrawerRow.processing_status === '未处理' ? 'volcano' : 'green'}>{detailDrawerRow.processing_status}</Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="责任范围(Fo)">
-                {detailDrawerRow.model_fo || '-'}
-              </Descriptions.Item>
-              <Descriptions.Item label="部署类型">{detailDrawerRow.deployment_type || '-'}</Descriptions.Item>
-              <Descriptions.Item label="关联 PR">{detailDrawerRow.related_pr || '-'}</Descriptions.Item>
-            </Descriptions>
-
-            {detailDrawerRow.error_brief && (
-              <Alert type="warning" showIcon message={detailDrawerRow.error_brief} style={{ marginBottom: 12 }} />
-            )}
-
-            {/* 完整报错线索 */}
-            <div style={{ marginBottom: 12 }}>
-              <Text strong style={{ marginBottom: 4, display: 'block' }}>原始报错线索</Text>
-              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: 12, fontFamily: 'Consolas, monospace', fontSize: 12, lineHeight: 1.8, maxHeight: 300, overflowY: 'auto' }}>
-                {(detailDrawerRow.raw_log_lines?.length
-                  ? detailDrawerRow.raw_log_lines
-                  : detailDrawerRow.error_line
-                    ? [detailDrawerRow.error_line]
-                    : ['-']
-                ).map((ln, i) => (
-                  <div key={i} style={{ color: '#991b1b', wordBreak: 'break-all' }}>{ln}</div>
-                ))}
-              </div>
-            </div>
-
-            {/* AI 分析 */}
-            {detailDrawerRow.root_cause_summary && (
-              <div style={{ marginBottom: 12 }}>
-                <Text strong style={{ marginBottom: 4, display: 'block' }}>AI 根因摘要</Text>
-                <div style={{ background: '#f0f9ff', borderRadius: 8, padding: 12, whiteSpace: 'pre-wrap', fontSize: 13 }}>{detailDrawerRow.root_cause_summary}</div>
-              </div>
-            )}
-            {detailDrawerRow.improvement_measures && (
-              <div style={{ marginBottom: 12 }}>
-                <Text strong style={{ marginBottom: 4, display: 'block' }}>改进措施</Text>
-                <div style={{ background: '#f0fdf4', borderRadius: 8, padding: 12, whiteSpace: 'pre-wrap', fontSize: 13 }}>{detailDrawerRow.improvement_measures}</div>
-              </div>
-            )}
-            {detailDrawerRow.notes && (
-              <div style={{ marginBottom: 12 }}>
-                <Text strong style={{ marginBottom: 4, display: 'block' }}>备注</Text>
-                <div style={{ background: '#fffbeb', borderRadius: 8, padding: 12, whiteSpace: 'pre-wrap', fontSize: 13 }}>{detailDrawerRow.notes}</div>
-              </div>
-            )}
-
-            {/* AI 分析详情 / 重新分析按钮 */}
-            {(detailDrawerRow.analysis_status === 'completed' || detailDrawerRow.analysis_status === 'reused') && detailDrawerRow.analysis_id && (
-              <Button
-                type="primary"
-                icon={<RobotOutlined />}
-                onClick={() => {
-                  setDetailDrawerRow(null)
-                  setAnalysisModalJobId(detailDrawerRow.job_id ?? null)
-                }}
-                style={{ marginBottom: 12 }}
-              >
-                查看完整 AI 分析报告
-              </Button>
-            )}
-            {detailDrawerRow.job_id && (
-              ['failed', 'cancelled', 'degraded', 'pending'].includes(detailDrawerRow.analysis_status || '')
-                || (!detailDrawerRow.analysis_status && !detailDrawerRow.analysis_id)
-            ) && (
-              <Button
-                icon={<ReloadOutlined />}
-                loading={reanalyzingJobId === detailDrawerRow.job_id}
-                onClick={() => handleReanalyze(detailDrawerRow)}
-                style={{ marginBottom: 12, marginLeft: 8 }}
-              >
-                重新分析
-              </Button>
-            )}
-
-            {/* GitHub 链接 */}
-            {detailDrawerRow.github_url && (
-              <a href={detailDrawerRow.github_url} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <LinkOutlined /> 查看 GitHub 原始日志（{detailDrawerRow.github_url}）
-              </a>
-            )}
-          </div>
-        )}
-      </Drawer>
-
-      {/* AI 失败分析详情弹窗 */}
-      {analysisModalJobId !== null && (
-        <FailureAnalysisDetailModal
-          open={analysisModalJobId !== null}
-          onClose={() => setAnalysisModalJobId(null)}
-          jobId={analysisModalJobId}
-          existingAnalysis={modalAnalysis ?? null}
-        />
-      )}
+      <CIReportBreakdownRow
+        distTab={distTab}
+        setDistTab={setDistTab}
+        dimTab={dimTab}
+        setDimTab={setDimTab}
+        totalFailed={totalFailed}
+        categoryEntries={categoryEntries}
+        ciNo={ciNo}
+        ciYes={ciYes}
+        ciUnset={ciUnset}
+        activeDimData={activeDimData}
+        caseRankData={caseRankData}
+      />
     </div>
   )
 }

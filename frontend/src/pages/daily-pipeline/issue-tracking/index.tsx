@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Modal, Popconfirm, Select, Space, Tabs, message } from 'antd'
 import { CheckOutlined } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
 import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
-import { useDailyFailedCases, useDailyVersionFlowMutations } from '../../../hooks/useDailyPipeline'
+import { useDailyFailedCasesPage, useDailyVersionFlowMutations } from '../../../hooks/useDailyPipeline'
+import type { DailyFailedCasesPageFilterOptions } from '../../../services/dailyPipeline'
 import { useCurrentUser } from '../../../hooks/useCurrentUser'
 import type { DailyFailedCase } from '../../../types/dailyPipeline'
 import DailyCasePage from '../cases/DailyCasePage'
@@ -16,7 +17,7 @@ import { collectionGithubLink, formatCollectionTime } from '../collection/collec
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
 import { useDailyTabOpening } from '../shared/useDailyTabOpening'
-import { failedCaseDisplayName, failedCaseIssueValue, failedCaseProcessingResult, filterFailedCases } from './failedCaseFilters'
+import { failedCaseDisplayName, failedCaseProcessingResult } from './failedCaseFilters'
 import type { FailedCaseFilters } from './failedCaseFilters'
 import '../collection/Collection.css'
 import '../shared/DailyStableTabs.css'
@@ -27,8 +28,17 @@ const selectField = (values: string[], placeholder: string) => ({
   mode: 'multiple' as const, options: filterOptions(values), placeholder, allowClear: true, style: { width: '100%' },
 })
 
+function formatDateFilterValue(value: unknown): string | undefined {
+  if (!value) return undefined
+  if (typeof value === 'string') return value.trim() || undefined
+  if (typeof value === 'object' && 'format' in value && typeof (value as { format: unknown }).format === 'function') {
+    return (value as { format: (fmt: string) => string }).format('YYYY-MM-DD HH:mm:ss')
+  }
+  return undefined
+}
+
 function buildColumns(
-  data: DailyFailedCase[],
+  options: DailyFailedCasesPageFilterOptions,
   onUnshare?: (id: string) => Promise<void>,
   unsharingId?: string,
 ): ProColumns<DailyFailedCase>[] {
@@ -42,19 +52,19 @@ function buildColumns(
       fieldProps: { placeholder: '请输入用例名称', allowClear: true, style: { width: '100%' } } },
     { title: '硬件类型', dataIndex: 'hardware', width: 110, valueType: 'select', order: 6,
       formItemProps: { className: 'daily-cases-filter-hardware' },
-      fieldProps: selectField(data.map((row) => row.hardware), '全部硬件') },
+      fieldProps: selectField(options.hardware, '全部硬件') },
     { title: '类型', dataIndex: 'group', width: 90, valueType: 'select', order: 5,
       fieldProps: { mode: 'multiple', placeholder: '全部类型', allowClear: true, style: { width: '100%' },
         options: ['Daily', 'E2E', 'UT', 'UT/E2E'].map((value) => ({ label: value === 'Daily' ? 'Daily 用例' : value, value })) },
       render: (_, row) => row.group === 'Daily' ? 'Daily 用例' : row.group },
     { title: '问题分类', dataIndex: 'problemCategory', width: 120, valueType: 'select', order: 4,
-      fieldProps: selectField(data.map((row) => row.problemCategory ?? '未分类'), '全部分类'),
+      fieldProps: selectField(options.problemCategory, '全部分类'),
       render: (_, row) => row.problemCategory ?? '—' },
     { title: '开始时间', dataIndex: 'collectedAt', width: 180, valueType: 'dateTimeRange', order: 1,
       fieldProps: { placeholder: ['开始时间', '结束时间'], style: { width: '100%' } },
       render: (_, row) => formatCollectionTime(row.collectedAt) },
     { title: 'Issue', dataIndex: 'issue', width: 150, valueType: 'select', order: 2,
-      fieldProps: selectField(data.map(failedCaseIssueValue), '全部 Issue'),
+      fieldProps: selectField(options.issue, '全部 Issue'),
       render: (_, row) => <CollectionIssueLink issue={row.issue} /> },
     { title: '处理结果', dataIndex: 'processingResult', width: 110, valueType: 'select', order: 3,
       fieldProps: selectField(['成功', '失败', '执行中', '已结束'], '全部结果'),
@@ -66,7 +76,7 @@ function buildColumns(
     { title: '链接', dataIndex: 'githubUrl', width: 76, search: false,
       render: (_, row) => collectionGithubLink(row.githubUrl) },
     { title: '处理进展', dataIndex: 'processingProgress', key: 'processingProgress', width: 188, valueType: 'select', order: 3,
-      fieldProps: selectField(data.map((row) => row.processingProgress), '全部进展'),
+      fieldProps: selectField(options.processingProgress, '全部进展'),
       render: (_, row) => {
         const shared = (row.processFlowSize ?? row.versionFlowSize ?? 1) > 1
         const canUnshare = onUnshare && shared && row.issue?.state === 'open'
@@ -90,16 +100,92 @@ function DailyPipelineIssueTracking() {
   const [searchParams, setSearchParams] = useSearchParams()
   const activeTab = searchParams.get('tab') === 'issues' ? 'issues' : 'failed-cases'
   const showFailures = activeTab === 'failed-cases'
-  const failedCases = useDailyFailedCases({ enabled: showFailures, staleTime: 0 })
+  const [filters, setFilters] = useState<FailedCaseFilters>({})
+  const [searchCollapsed, setSearchCollapsed] = useState(true)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const debounceRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current)
+  }, [])
+
+  const queryParams = useMemo(() => ({
+    runId: filters.runId?.trim() || undefined,
+    name: filters.name?.trim() || undefined,
+    hardware: filters.hardware?.length ? filters.hardware : undefined,
+    group: filters.group?.length ? filters.group : undefined,
+    problemCategory: filters.problemCategory?.length ? filters.problemCategory : undefined,
+    collectedStart: filters.collectedAt?.[0] || undefined,
+    collectedEnd: filters.collectedAt?.[1] || undefined,
+    issue: filters.issue?.length ? filters.issue : undefined,
+    processingProgress: filters.processingProgress?.length ? filters.processingProgress : undefined,
+    processingResult: filters.processingResult?.length ? filters.processingResult : undefined,
+    page: currentPage,
+    pageSize,
+  }), [currentPage, filters, pageSize])
+
+  const failedCases = useDailyFailedCasesPage(queryParams, { enabled: showFailures, staleTime: 0 })
   const opening = useDailyTabOpening(showFailures)
-  const { data = [], isFetching, refetch } = failedCases
+  const { data: pageData, isFetching, refetch } = failedCases
+  const data = useMemo(() => pageData?.items ?? [], [pageData?.items])
+  const filterOpts: DailyFailedCasesPageFilterOptions = pageData?.filterOptions ?? {
+    hardware: [],
+    problemCategory: [],
+    issue: [],
+    processingProgress: [],
+  }
   const { data: user } = useCurrentUser()
   const { share, unshare } = useDailyVersionFlowMutations()
   const canShare = user?.role === 'admin' || user?.role === 'super_admin'
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedCache, setSelectedCache] = useState<Record<string, DailyFailedCase>>({})
   const [shareOpen, setShareOpen] = useState(false)
   const [target, setTarget] = useState<string>()
-  const selectedCases = data.filter((row) => selectedIds.includes(row.id))
+
+  useEffect(() => {
+    if (!data.length) return
+    setSelectedCache((prev) => {
+      const next = { ...prev }
+      let changed = false
+      for (const row of data) {
+        if (next[row.id] !== row) {
+          next[row.id] = row
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [data])
+
+  const selectedCases = selectedIds.map((id) => selectedCache[id]).filter((row): row is DailyFailedCase => Boolean(row))
+
+  const normalizeFailedFilters = useCallback((raw: Record<string, unknown>): FailedCaseFilters => {
+    const rawRange = Array.isArray(raw.collectedAt) ? raw.collectedAt : undefined
+    const start = rawRange ? formatDateFilterValue(rawRange[0]) : undefined
+    const end = rawRange ? formatDateFilterValue(rawRange[1]) : undefined
+    return {
+      runId: typeof raw.runId === 'string' && raw.runId.trim() ? raw.runId.trim() : undefined,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : undefined,
+      hardware: Array.isArray(raw.hardware) && raw.hardware.length ? raw.hardware as string[] : undefined,
+      group: Array.isArray(raw.group) && raw.group.length ? raw.group as string[] : undefined,
+      problemCategory: Array.isArray(raw.problemCategory) && raw.problemCategory.length ? raw.problemCategory as string[] : undefined,
+      collectedAt: start && end ? [start, end] : undefined,
+      issue: Array.isArray(raw.issue) && raw.issue.length ? raw.issue as string[] : undefined,
+      processingProgress: Array.isArray(raw.processingProgress) && raw.processingProgress.length ? raw.processingProgress as string[] : undefined,
+      processingResult: Array.isArray(raw.processingResult) && raw.processingResult.length ? raw.processingResult as string[] : undefined,
+    }
+  }, [])
+
+  const applyFailedFilters = useCallback((raw: Record<string, unknown>, forceRefetch = false) => {
+    const normalized = normalizeFailedFilters(raw)
+    const unchanged = currentPage === 1 && JSON.stringify(normalized) === JSON.stringify(filters)
+    setFilters(normalized)
+    setCurrentPage(1)
+    if (unchanged && forceRefetch) {
+      void refetch()
+    }
+  }, [currentPage, filters, normalizeFailedFilters, refetch])
+
   const confirmShare = async () => {
     if (!target || selectedIds.length < 2 || share.isPending) return
     try {
@@ -125,10 +211,6 @@ function DailyPipelineIssueTracking() {
     }
   }
   useDailyQueryError(failedCases, '失败用例加载失败', showFailures)
-  const [filters, setFilters] = useState<FailedCaseFilters>({})
-  const [searchCollapsed, setSearchCollapsed] = useState(true)
-  const [currentPage, setCurrentPage] = useState(1)
-  const filteredCases = useMemo(() => filterFailedCases(data, filters), [data, filters])
   return <DailyCasePage>
     <Tabs className="daily-stable-tabs" size="small" animated={false} activeKey={activeTab}
       onChange={(key) => setSearchParams((current) => {
@@ -160,10 +242,54 @@ function DailyPipelineIssueTracking() {
         span: { xs: 24, sm: 12, md: 8, lg: 6, xl: 4, xxl: 4 },
         searchText: '查询', resetText: '重置',
       }}
-      onSubmit={(values) => { setFilters(values); setCurrentPage(1) }}
-      onReset={() => { setFilters({}); setCurrentPage(1) }}
-      columns={buildColumns(data, canShare ? cancelSharing : undefined, unshare.isPending ? unshare.variables : undefined)} dataSource={filteredCases}
-      {...dailyTableRefresh(refetch, showFailures && (opening || isFetching), { current: currentPage, onChange: setCurrentPage, defaultPageSize: 10, pageSizeOptions: ['10', '20', '50'], showSizeChanger: true })}
+      form={{
+        onValuesChange: (changedValues, allValues) => {
+          if (debounceRef.current !== null) {
+            window.clearTimeout(debounceRef.current)
+            debounceRef.current = null
+          }
+          const keys = Object.keys(changedValues)
+          const textOnly = keys.length > 0 && keys.every((k) => k === 'name' || k === 'runId')
+          const cleared = textOnly && keys.every((k) => {
+            const val = (changedValues as Record<string, unknown>)[k]
+            return val === '' || val === undefined || val === null
+          })
+          if (!textOnly || cleared) {
+            applyFailedFilters(allValues as Record<string, unknown>)
+          } else {
+            debounceRef.current = window.setTimeout(() => {
+              debounceRef.current = null
+              applyFailedFilters(allValues as Record<string, unknown>)
+            }, 300)
+          }
+        },
+      }}
+      onSubmit={(values) => {
+        if (debounceRef.current !== null) {
+          window.clearTimeout(debounceRef.current)
+          debounceRef.current = null
+        }
+        applyFailedFilters(values as Record<string, unknown>, true)
+      }}
+      onReset={() => {
+        if (debounceRef.current !== null) {
+          window.clearTimeout(debounceRef.current)
+          debounceRef.current = null
+        }
+        applyFailedFilters({}, true)
+      }}
+      columns={buildColumns(filterOpts, canShare ? cancelSharing : undefined, unshare.isPending ? unshare.variables : undefined)} dataSource={data}
+      {...dailyTableRefresh(refetch, showFailures && (opening || isFetching), {
+        current: currentPage,
+        pageSize,
+        total: pageData?.total ?? 0,
+        onChange: (page, nextPageSize) => {
+          setCurrentPage(nextPageSize === pageSize ? page : 1)
+          setPageSize(nextPageSize)
+        },
+        pageSizeOptions: ['10', '20', '50'],
+        showSizeChanger: true,
+      })}
       scroll={{ x: 1244 }}
     />
     <Modal title="共用处理流程" open={shareOpen} okText="确认共用" cancelText="取消"

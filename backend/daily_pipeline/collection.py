@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from daily_pipeline.collection_source import CollectionSourceError, DailyCollectionSource
 from daily_pipeline.github_links import github_run_url
 from daily_pipeline.merged_pr import DailyMergedPRService
+from daily_pipeline.workflow_rerun import workflow_runs
 from infrastructure.clients.daily_pipeline_collection import DailyCollectionClient
 from infrastructure.clients.daily_pipeline_scheduler import start_collection
 from infrastructure.core.github_credentials import daily_github_credential
@@ -74,6 +75,41 @@ class DailyCollectionService:
         histories = await self.repository.history_links({row.run_id for row in rows})
         return [run_view(row, *histories.get(row.run_id, (None, None))) for row in rows]
 
+    async def list_runs_paginated(
+        self,
+        *,
+        results: list[str] | None = None,
+        page: int = 1,
+        page_size: int = 10,
+    ) -> dict:
+        result_set = {v.strip() for v in (results or []) if v and v.strip()}
+        result_codes: list[str] | None = None
+        include_unknown_result = False
+        unmatched_result = False
+        if result_set:
+            matched_codes = [code for code, label in RESULT_LABELS.items() if label in result_set]
+            include_unknown_result = "未获取" in result_set
+            if matched_codes:
+                result_codes = matched_codes
+            elif not include_unknown_result:
+                unmatched_result = True
+
+        rows, total = await self.repository.list_roots_paginated(
+            result_codes=result_codes,
+            include_unknown_result=include_unknown_result,
+            unmatched_result=unmatched_result,
+            known_result_codes=tuple(RESULT_LABELS.keys()),
+            page=page,
+            page_size=page_size,
+        )
+        histories = await self.repository.history_links({row.run_id for row in rows})
+        return {
+            "items": [run_view(row, *histories.get(row.run_id, (None, None))) for row in rows],
+            "total": total,
+            "page": page,
+            "pageSize": page_size,
+        }
+
     async def detail(self, run_id: int):
         tree = await self.repository.get_tree(run_id)
         if tree is None:
@@ -87,6 +123,9 @@ class DailyCollectionService:
         github_urls = {row.id: node_github_url(row, repository, nodes_by_id) for row in nodes}
         return {
             **run_view(root, history.id if history else None, history_repository),
+            "workflowRuns": [
+                {**row, "result": RESULT_LABELS.get(row["result"], "未获取")} for row in workflow_runs(tree)
+            ],
             "nodes": [node_view(row, github_urls[row.id]) for row in nodes],
             "jobs": [
                 {"id": str(row.id), "name": row.name, "githubUrl": github_urls[row.id],

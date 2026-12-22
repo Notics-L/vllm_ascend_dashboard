@@ -78,8 +78,24 @@ export const listFailureAnalyses = async (params?: {
   analysis_status?: string
   workflow_name?: string
   days_back?: number
+  job_ids?: number[]
+  page?: number
+  page_size?: number
 }): Promise<FailureAnalysisListResponse> => {
-  const response = await api.get<FailureAnalysisListResponse>('/ci/failure-analysis/list', { params })
+  const query = new URLSearchParams()
+  if (params?.problem_category) query.set('problem_category', params.problem_category)
+  if (params?.analysis_status) query.set('analysis_status', params.analysis_status)
+  if (params?.workflow_name) query.set('workflow_name', params.workflow_name)
+  if (params?.days_back !== undefined) query.set('days_back', String(params.days_back))
+  params?.job_ids?.forEach((id) => {
+    if (Number.isFinite(id) && id > 0) query.append('job_ids', String(id))
+  })
+  if (params?.page) query.set('page', String(params.page))
+  if (params?.page_size) query.set('page_size', String(params.page_size))
+  const qs = query.toString()
+  const response = await api.get<FailureAnalysisListResponse>(
+    qs ? `/ci/failure-analysis/list?${qs}` : '/ci/failure-analysis/list',
+  )
   return response.data
 }
 
@@ -152,12 +168,41 @@ export const analyzeBatch = async (daysBack: number = 7): Promise<{ success: boo
   return response.data
 }
 
+export interface BatchAnalyzeDailyFailuresResponse {
+  success: boolean
+  selected: number
+  queued: number
+  analyzing: number
+  completed: number
+  skipped: number
+  errors: string[]
+}
+
+export const batchAnalyzeDailyFailures = async (
+  ids: number[],
+): Promise<BatchAnalyzeDailyFailuresResponse> => {
+  const searchParams = new URLSearchParams()
+  ids.forEach((id) => searchParams.append('ids', String(id)))
+  const response = await longTimeoutApiClient.post<BatchAnalyzeDailyFailuresResponse>(
+    `/ci/daily-failures/batch-analyze?${searchParams.toString()}`,
+  )
+  return response.data
+}
+
 export const cancelAnalysis = async (jobId: number): Promise<{ success: boolean; message: string }> => {
   const response = await api.post<{ success: boolean; message: string }>(`/ci/failure-analysis/cancel/${jobId}`)
   return response.data
 }
 
 export const PROBLEM_CATEGORY_MAP: Record<string, { color: string; label: string }> = {
+  '代码问题': { color: 'blue', label: '代码问题' },
+  '版本配套问题': { color: 'purple', label: '版本配套问题' },
+  '环境问题': { color: 'orange', label: '环境问题' },
+  '用例问题': { color: 'cyan', label: '用例问题' },
+  'workflow执行问题': { color: 'magenta', label: 'workflow执行问题' },
+  '未能分类': { color: 'default', label: '未能分类' },
+  // 历史记录兼容
+  '证据不足': { color: 'default', label: '未能分类' },
   '基础设施': { color: '#faad14', label: '基础设施' },
   '测试用例': { color: '#1890ff', label: '测试用例' },
   '开发代码': { color: '#ff4d4f', label: '开发代码' },

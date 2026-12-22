@@ -39,6 +39,7 @@ async def test_ci_collector_filters_raw_name_before_persisting_workflow_or_jobs(
             {"id": 1, "name": "Nightly-A3 (manual)", "created_at": "2026-09-28T15:00:00Z", "event": "schedule"},
             {"id": 2, "name": "Nightly-A3 (scheduled)", "created_at": "2026-09-28T11:00:00Z", "event": "schedule"},
             {"id": 3, "name": "Nightly-A3 (scheduled)", "created_at": "2026-09-28T15:00:00Z", "event": "schedule"},
+            {"id": 4, "name": "Nightly-A3 (scheduled)", "created_at": "2026-09-28T11:00:00Z", "event": "push"},
         ])
     )
     db = SimpleNamespace(commit=AsyncMock(), flush=AsyncMock())
@@ -59,9 +60,10 @@ async def test_ci_collector_filters_raw_name_before_persisting_workflow_or_jobs(
         materialize_name_regex=r"^Nightly-A3 [(]scheduled[)]$",
     )
 
-    assert count == 1
-    assert [call.args[0]["id"] for call in collector._save_ci_result.await_args_list] == [3]
-    assert [call.args[0] for call in collector._collect_jobs.await_args_list] == [3]
+    # Scheduled runs bypass the time window but still need a matching raw name.
+    assert count == 2
+    assert [call.args[0]["id"] for call in collector._save_ci_result.await_args_list] == [2, 3]
+    assert [call.args[0] for call in collector._collect_jobs.await_args_list] == [2, 3]
 
 
 @pytest.mark.asyncio
@@ -159,7 +161,9 @@ async def test_job_keeps_logical_name_and_original_github_payload():
 
 
 @pytest.mark.asyncio
-async def test_scheduled_ci_sync_does_not_use_config_event_as_api_filter():
+async def test_scheduled_ci_sync_does_not_use_config_event_as_api_filter(monkeypatch):
+    from services.ci_workflow_watch import WorkflowWatchConfigSchema, WorkflowWatchRuleSchema
+
     config = SimpleNamespace(
         workflow_file="nightly-a3.yml",
         hardware="A3",
@@ -168,6 +172,23 @@ async def test_scheduled_ci_sync_does_not_use_config_event_as_api_filter():
         stats_start_hour=21,
         stats_end_hour=3,
         materialize_name_regex=r"^Nightly-A3 [(]scheduled[)]$",
+    )
+    monkeypatch.setattr(
+        "collector.ci.get_watch_config",
+        AsyncMock(
+            return_value=WorkflowWatchConfigSchema(
+                defaultRepository="vllm-project/vllm-ascend",
+                syncIntervalMinutes=30,
+                rules=[
+                    WorkflowWatchRuleSchema(
+                        id="rule-a3",
+                        workflowFile="nightly-a3.yml",
+                        displayName="Nightly-A3",
+                        enabled=True,
+                    )
+                ],
+            )
+        ),
     )
     db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
         scalars=lambda: SimpleNamespace(all=lambda: [config]),
@@ -180,6 +201,5 @@ async def test_scheduled_ci_sync_does_not_use_config_event_as_api_filter():
     kwargs = collector._collect_single_workflow.await_args.kwargs
     assert kwargs["workflow_file"] == "nightly-a3.yml"
     assert kwargs["event"] is None
-    assert kwargs["stats_start_hour"] == 21
-    assert kwargs["stats_end_hour"] == 3
-    assert kwargs["materialize_name_regex"] == r"^Nightly-A3 [(]scheduled[)]$"
+    assert kwargs["hardware"] == "A3"
+    assert kwargs["preferred_display_name"] == "Nightly-A3"

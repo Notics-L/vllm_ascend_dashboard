@@ -2,46 +2,24 @@
 
 import json
 from datetime import UTC, datetime
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 from sqlalchemy import select
 
-from infrastructure.core.security import encrypt_api_key
-from infrastructure.persistence.daily_pipeline_settings import read_settings, set_setting
+from daily_pipeline.agent_evaluation import review_info
+from daily_pipeline.harness_config import MODEL_SETTING, model_config
+from daily_pipeline.harness_config import ModelSettings as ModelSettings
+from infrastructure.clients.llm_connectivity import probe_llm_connectivity
+from infrastructure.core.security import decrypt_api_key, encrypt_api_key
+from infrastructure.persistence.daily_pipeline_settings import set_setting
 from infrastructure.persistence.models.daily_pipeline_tracking import (
+    DailyAnalysisEvaluation,
     DailyAnalysisTurn,
     DailyPipelineFailure,
 )
 
-MODEL_SETTING = "failure_analysis_model"
-
 
 def utcnow():
     return datetime.now(UTC).replace(tzinfo=None)
-
-
-class ModelSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    provider: str = Field(default="daily-model", pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
-    api: Literal["openai-completions", "anthropic-messages"] = "openai-completions"
-    baseURL: HttpUrl
-    model: str = Field(min_length=1, max_length=200)
-    maxTokens: int = Field(ge=1, le=1048576)
-    automatic: bool = False
-    apiKey: SecretStr | None = Field(default=None, max_length=4096)
-
-    @field_validator("baseURL")
-    @classmethod
-    def check_endpoint(cls, url):
-        if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
-            raise ValueError("模型地址须为 HTTPS，且不包含账号、密码或查询参数")
-        return url
-
-
-async def model_config(db):
-    raw = (await read_settings(db, MODEL_SETTING)).get(MODEL_SETTING)
-    return json.loads(raw) if raw else {}
 
 
 def public_config(config):
@@ -64,6 +42,28 @@ async def save_model_config(db, body):
     await set_setting(db, MODEL_SETTING, json.dumps(values))
     await db.commit()
     return public_config(values)
+
+
+async def test_model_config(db, body: ModelSettings) -> dict[str, object]:
+    """Verify Daily's analysis model endpoint, auth, and model ID without persisting changes."""
+    values = body.model_dump(mode="json", exclude={"apiKey"})
+    target_url = str(values["baseURL"]).strip().rstrip("/")
+    secret = body.apiKey.get_secret_value().strip() if body.apiKey else ""
+    if not secret:
+        previous = await model_config(db)
+        previous_url = str(previous.get("baseURL") or "").strip().rstrip("/")
+        if previous.get("key") and previous_url == target_url:
+            secret = decrypt_api_key(previous["key"])
+        else:
+            raise ValueError("首次测试或变更模型地址时，请填写 API Key")
+
+    result = await probe_llm_connectivity(
+        api=values["api"],
+        base_url=target_url,
+        model=values["model"],
+        api_key=secret,
+    )
+    return result.to_dict()
 
 
 def new_turn(failure_id, kind, *, question=None, operator=None):
@@ -111,8 +111,14 @@ async def queue_turn(db, failure_id, question, operator, *, stage=None):
 async def history(db, failure_id):
     if not await db.get(DailyPipelineFailure, failure_id):
         raise LookupError("失败用例不存在")
-    rows = await db.scalars(
-        select(DailyAnalysisTurn)
+    rows = await db.execute(
+        select(DailyAnalysisTurn, DailyAnalysisEvaluation)
+        .outerjoin(
+            DailyAnalysisEvaluation,
+            (DailyAnalysisEvaluation.turn_id == DailyAnalysisTurn.id)
+            & DailyAnalysisEvaluation.recorded_at.is_not(None)
+            & DailyAnalysisEvaluation.deleted_at.is_(None),
+        )
         .where(DailyAnalysisTurn.failure_id == failure_id)
         .order_by(DailyAnalysisTurn.id)
     )
@@ -123,12 +129,15 @@ async def history(db, failure_id):
             "status": row.status,
             "question": row.question,
             "operator": row.operator,
+            "triggerMode": "automatic" if row.operator is None else "manual",
             "model": row.model,
             "answer": row.answer,
             "analysis": row.analysis,
+            "canEvaluate": review is not None,
+            "review": review_info(review),
             "events": row.events or [],
             "error": row.error,
             "createdAt": row.created_at.isoformat() + "Z",
         }
-        for row in rows
+        for row, review in rows
     ]

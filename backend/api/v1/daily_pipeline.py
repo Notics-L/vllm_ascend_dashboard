@@ -7,8 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from api.v1.daily_analysis import router as analysis_router
+from daily_pipeline.case_recommendation.service import (
+    RecommendationConflict,
+    recommendation_preview,
+    scan_recommendations,
+)
 from daily_pipeline.case_rerun import rerun_daily_case
-from daily_pipeline.cases import CatalogSourceError, DailyCaseService
+from daily_pipeline.cases import CaseRecommendationSchedule, CatalogSourceError, DailyCaseService
 from daily_pipeline.collection import DailyCollectionService
 from daily_pipeline.collection_source import CollectionSourceError
 from daily_pipeline.dispatch import trigger_daily_pipeline
@@ -36,6 +41,7 @@ from daily_pipeline.trigger_config import (
 )
 from daily_pipeline.version_resolution import submit_version_action
 from daily_pipeline.workflow_config import WorkflowSyncBusy, sync_daily_workflow
+from daily_pipeline.workflow_rerun import rerun_failed_workflow
 from infrastructure.clients.daily_pipeline_scheduler import SchedulerUpdateError
 from infrastructure.core.github_audit import (
     GITHUB_AUDIT_UNAVAILABLE_MESSAGE,
@@ -128,8 +134,16 @@ async def delete_trigger_history(body: HistoryIds, user: CurrentAdminUser, servi
     return await service.delete_history(body.ids)
 
 
+class RecommendedCase(BaseModel):
+    name: str
+    hardware: str
+
+
 class CaseSelection(BaseModel):
     nightlyCaseIds: list[str]
+    agentRecommendationEnabled: Annotated[bool, Field(strict=True)] | None = None
+    agentRecommendationSchedule: CaseRecommendationSchedule | None = None
+    limitChanges: dict[str, Annotated[int, Field(ge=0, strict=True)] | None] | None = None
 
 
 CaseStatus = Literal["启用", "禁用"]
@@ -237,10 +251,74 @@ async def list_cases(user: CurrentUser, service: CaseService, is_daily: bool = T
         raise HTTPException(502, "无法读取 Nightly 用例配置") from exc
 
 
+@router.get("/cases/paginated")
+async def list_cases_paginated(
+    user: CurrentUser,
+    service: CaseService,
+    is_daily: bool = True,
+    name: str | None = None,
+    hardware: Annotated[list[str] | None, Query()] = None,
+    test_type: Annotated[list[str] | None, Query()] = None,
+    tags: Annotated[list[str] | None, Query()] = None,
+    status: Annotated[list[str] | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 10,
+):
+    try:
+        return await service.list_cases_paginated(
+            is_daily=is_daily,
+            name=name,
+            hardware=hardware,
+            test_type=test_type,
+            tags=tags,
+            status=status,
+            page=page,
+            page_size=page_size,
+        )
+    except CatalogSourceError as exc:
+        raise HTTPException(502, "无法读取 Nightly 用例配置") from exc
+
+
+@router.get("/cases/limits")
+async def get_case_limits(user: CurrentUser, service: CaseService):
+    return await service.case_limits()
+
+
+@router.get("/cases/recommendations", response_model=list[RecommendedCase])
+async def get_case_recommendations(user: CurrentUser, db: DbSession):
+    return (await recommendation_preview(db))["cases"]
+
+
+@router.get("/cases/recommendation-preview")
+async def get_case_recommendation_preview(user: CurrentUser, db: DbSession):
+    return await recommendation_preview(db)
+
+
+@router.post("/cases/recommendations/analyze")
+async def analyze_case_recommendations(user: CurrentAdminUser):
+    try:
+        return await scan_recommendations(manual=True)
+    except RecommendationConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except CollectionSourceError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.get("/cases/selection")
+async def get_case_selection_config(user: CurrentUser, service: CaseService):
+    return await service.selection_config()
+
+
 @router.put("/cases/selection")
 async def save_selection(body: CaseSelection, user: CurrentAdminUser, service: CaseService):
     try:
-        return await service.save_selection(set(body.nightlyCaseIds))
+        return await service.save_selection(
+            set(body.nightlyCaseIds), body.limitChanges,
+            agent_recommendation_enabled=body.agentRecommendationEnabled,
+            agent_recommendation_schedule=body.agentRecommendationSchedule,
+        )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -285,6 +363,17 @@ async def list_collection_runs(user: CurrentUser, service: CollectionService):
     return await service.list_runs()
 
 
+@router.get("/collection/runs/paginated")
+async def list_collection_runs_paginated(
+    user: CurrentUser,
+    service: CollectionService,
+    results: Annotated[list[str] | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 10,
+):
+    return await service.list_runs_paginated(results=results, page=page, page_size=page_size)
+
+
 @router.get("/collection/runs/{run_id}")
 async def collection_detail(
     run_id: Annotated[int, ApiPath(gt=0)], user: CurrentUser, service: CollectionService,
@@ -293,6 +382,21 @@ async def collection_detail(
         return await service.detail(run_id)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/collection/runs/{run_id}/workflows/{source_run_id}/rerun-failed")
+async def rerun_collection_workflow(
+    run_id: Annotated[int, ApiPath(gt=0)], source_run_id: Annotated[int, ApiPath(gt=0)],
+    user: CurrentAdminUser, db: DbSession,
+):
+    try:
+        return await rerun_failed_workflow(db, run_id, source_run_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except CollectionSourceError as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 @router.post("/collection/runs/{run_id}/recollect")
@@ -312,6 +416,27 @@ async def delete_collection_runs(body: CollectionRunIds, user: CurrentAdminUser,
     return await service.delete(body.runIds)
 
 
+@router.get("/issues/paginated")
+async def tracking_issues_paginated(
+    user: CurrentUser,
+    db: DbSession,
+    number: str | None = None,
+    title: str | None = None,
+    state: Annotated[list[str] | None, Query()] = None,
+    run_id: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 10,
+):
+    return await DailyTrackingService(db).issues_paginated(
+        number=number,
+        title=title,
+        state=state,
+        run_id=run_id,
+        page=page,
+        page_size=page_size,
+    )
+
+
 @router.get("/issues/{number}")
 async def collection_issue_detail(
     number: Annotated[int, ApiPath(gt=0)], user: CurrentUser, service: CollectionService,
@@ -327,6 +452,39 @@ async def collection_issue_detail(
 @router.get("/failed-cases")
 async def failed_cases(user: CurrentUser, db: DbSession):
     return await DailyTrackingService(db).failures()
+
+
+@router.get("/failed-cases/paginated")
+async def failed_cases_paginated(
+    user: CurrentUser,
+    db: DbSession,
+    run_id: str | None = None,
+    name: str | None = None,
+    hardware: Annotated[list[str] | None, Query()] = None,
+    group: Annotated[list[str] | None, Query()] = None,
+    problem_category: Annotated[list[str] | None, Query()] = None,
+    collected_start: str | None = None,
+    collected_end: str | None = None,
+    issue: Annotated[list[str] | None, Query()] = None,
+    processing_progress: Annotated[list[str] | None, Query()] = None,
+    processing_result: Annotated[list[str] | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 10,
+):
+    return await DailyTrackingService(db).failures_paginated(
+        run_id=run_id,
+        name=name,
+        hardware=hardware,
+        group=group,
+        problem_category=problem_category,
+        collected_start=collected_start,
+        collected_end=collected_end,
+        issue=issue,
+        processing_progress=processing_progress,
+        processing_result=processing_result,
+        page=page,
+        page_size=page_size,
+    )
 
 
 class ProcessingFlowShareInput(BaseModel):
@@ -368,7 +526,7 @@ async def share_failed_case_version_flow(body: ProcessingFlowShareInput, user: C
 
 class VersionFlowActionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["external_recovered", "track_pr", "track_build"]
+    action: Literal["external_recovered", "track_pr", "track_build", "complete_build"]
     repair_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
     revert_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
     build_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
@@ -609,6 +767,23 @@ RecipientService = Annotated[DailyNotificationRecipientService, Depends(get_reci
 @router.get("/notification-recipients")
 async def list_notification_recipients(user: CurrentUser, service: RecipientService):
     return await service.list()
+
+
+@router.get("/notification-recipients/paginated")
+async def list_notification_recipients_paginated(
+    user: CurrentUser,
+    service: RecipientService,
+    github_name: Annotated[list[str] | None, Query()] = None,
+    name: Annotated[list[str] | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 5,
+):
+    return await service.list_paginated(
+        github_names=github_name,
+        names=name,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.post("/notification-recipients")

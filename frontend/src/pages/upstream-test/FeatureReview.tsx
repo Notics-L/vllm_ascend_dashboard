@@ -119,6 +119,26 @@ export default function UpstreamFeatureReview() {
       render: (_value, record) => statusTag(record.weekly?.status),
     },
     {
+      title: '上游测试情况',
+      dataIndex: 'local',
+      width: 130,
+      render: (_value, record) => {
+        const local = record.local
+        if (!local) {
+          return <Text type="secondary" style={{ fontSize: 12 }}>无记录</Text>
+        }
+        return (
+          <Space direction="vertical" size={0}>
+            {statusTag(local.status)}
+            <Text type="secondary" style={{ fontSize: 11 }}>
+              {local.version || '历史'}
+              {local.category ? ` · ${local.category}` : ''}
+            </Text>
+          </Space>
+        )
+      },
+    },
+    {
       title: '原因分类',
       dataIndex: 'weekly',
       width: 130,
@@ -286,6 +306,14 @@ export default function UpstreamFeatureReview() {
                   结论：{result.conclusion}
                 </Text>
               )}
+              {result.local_summary && (
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  上游测试情况：{result.local_summary.recorded} 条有历史执行记录（通过{' '}
+                  {result.local_summary.passed} / 失败 {result.local_summary.failed} / 跳过{' '}
+                  {result.local_summary.skipped} / 未知 {result.local_summary.unknown}），
+                  {result.local_summary.missing} 条无记录。
+                </Text>
+              )}
             </Space>
           </Card>
 
@@ -351,7 +379,7 @@ export default function UpstreamFeatureReview() {
                   showSizeChanger: true,
                   showTotal: (total) => `共 ${total} 条`,
                 }}
-                scroll={{ x: 1400 }}
+                scroll={{ x: 1530 }}
               />
             ) : (
               <Empty description="大模型没有找到与该特性相关的用例" />

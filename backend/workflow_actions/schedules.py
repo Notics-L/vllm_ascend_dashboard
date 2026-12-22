@@ -6,16 +6,16 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.db.base import SessionLocal
 from infrastructure.persistence.models import (
     User,
     WorkflowActionSchedule,
-    WorkflowSchedulePermission,
 )
 from infrastructure.tasks.scheduler_config import emit_scheduler_reload
+from workflow_actions.permissions import require_actions_permission
 from workflow_actions.schedule_schemas import (
     SCHEDULE_TIMEZONE,
     WorkflowScheduleCreate,
@@ -31,16 +31,39 @@ class ScheduleRunningError(RuntimeError):
     pass
 
 
+def _schedule_available():
+    return or_(
+        WorkflowActionSchedule.running_at.is_(None),
+        WorkflowActionSchedule.running_at < func.date_sub(func.utc_timestamp(), text("INTERVAL 15 MINUTE")),
+    )
+
+
+async def delete_schedules(db: AsyncSession, user: User, ids: set[int]) -> int:
+    await require_actions_permission(db, user)
+    matches = WorkflowActionSchedule.id.in_(ids)
+    try:
+        result = await db.execute(
+            delete(WorkflowActionSchedule).where(matches, _schedule_available())
+            .execution_options(synchronize_session=False)
+        )
+        deleted = result.rowcount
+        if deleted < len(ids) and await db.scalar(select(WorkflowActionSchedule.id).where(matches).limit(1).with_for_update()):
+            raise ScheduleRunningError("所选函数中有函数正在执行，请稍后再删除")
+        if deleted:
+            await emit_scheduler_reload(db)
+        await db.commit()
+        return deleted
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def _acquire_schedule(db: AsyncSession, schedule_id: int) -> bool:
     result = await db.execute(
         update(WorkflowActionSchedule)
         .where(
             WorkflowActionSchedule.id == schedule_id,
-            or_(
-                WorkflowActionSchedule.running_at.is_(None),
-                WorkflowActionSchedule.running_at
-                < func.date_sub(func.utc_timestamp(), text("INTERVAL 15 MINUTE")),
-            ),
+            _schedule_available(),
         )
         .values(running_at=func.utc_timestamp())
     )
@@ -48,24 +71,12 @@ async def _acquire_schedule(db: AsyncSession, schedule_id: int) -> bool:
     return int(getattr(result, "rowcount", 0)) == 1
 
 
-async def has_schedule_permission(db: AsyncSession, user: User) -> bool:
-    result = await db.execute(
-        select(WorkflowSchedulePermission.id).where(WorkflowSchedulePermission.user_id == user.id)
-    )
-    return result.scalar_one_or_none() is not None
-
-
-async def require_schedule_permission(db: AsyncSession, user: User) -> None:
-    if not await has_schedule_permission(db, user):
-        raise PermissionError("无定时任务权限")
-
-
 async def create_schedule(
     db: AsyncSession,
     user: User,
     request: WorkflowScheduleCreate,
 ) -> WorkflowActionSchedule:
-    await require_schedule_permission(db, user)
+    await require_actions_permission(db, user)
     parse_workflow_inputs(request.inputs_yaml)
     schedule = WorkflowActionSchedule(
         **request.model_dump(),
@@ -91,7 +102,7 @@ async def update_schedule(
     schedule_id: int,
     request: WorkflowScheduleUpdate,
 ) -> WorkflowActionSchedule | None:
-    await require_schedule_permission(db, user)
+    await require_actions_permission(db, user)
     parse_workflow_inputs(request.inputs_yaml)
     schedule = await db.get(WorkflowActionSchedule, schedule_id)
     if schedule is None:
@@ -115,7 +126,7 @@ async def set_schedule_enabled(
     schedule_id: int,
     enabled: bool,
 ) -> WorkflowActionSchedule | None:
-    await require_schedule_permission(db, user)
+    await require_actions_permission(db, user)
     schedule = await db.get(WorkflowActionSchedule, schedule_id)
     if schedule is None:
         return None
@@ -150,12 +161,12 @@ async def trigger_schedule(
     user: User,
     schedule_id: int,
 ) -> dict[str, Any] | None:
-    await require_schedule_permission(db, user)
+    await require_actions_permission(db, user)
     schedule = await db.get(WorkflowActionSchedule, schedule_id)
     if schedule is None:
         return None
     if not await _acquire_schedule(db, schedule_id):
-        raise ScheduleRunningError("该定时任务正在执行，请勿重复触发")
+        raise ScheduleRunningError("该函数正在执行，请勿重复触发")
     try:
         result = await execute_workflow_action(
             db,

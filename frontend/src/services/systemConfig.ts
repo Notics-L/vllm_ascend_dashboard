@@ -102,35 +102,3 @@ export const triggerConfigReload = async (): Promise<{ success: boolean; message
   const response = await api.post('/system/config/sync/trigger')
   return response.data
 }
-
-// Failure analysis agent config
-export interface AgentAnalysisConfig {
-  runtime: 'claude_cli' | 'custom_agent'
-  max_turns: number
-  timeout_seconds: number
-  report_validation_retries?: number
-  retry?: {
-    enabled?: boolean
-    max_attempts?: number
-    base_seconds?: number
-    factor?: number
-    max_seconds?: number
-    jitter_ratio?: number
-  }
-  investigator_timeout_ratio?: number
-  verifier_timeout_min?: number
-  verifier_timeout_max?: number
-  verifier_steps_ratio?: number
-  revision_steps_ratio?: number
-  reporter_steps_ratio?: number
-}
-
-export const getAgentAnalysisConfig = async (): Promise<AgentAnalysisConfig> => {
-  const response = await api.get('/ci/agent-config')
-  return response.data
-}
-
-export const updateAgentAnalysisConfig = async (config: Partial<AgentAnalysisConfig>): Promise<AgentAnalysisConfig> => {
-  const response = await api.put('/ci/agent-config', config)
-  return response.data
-}

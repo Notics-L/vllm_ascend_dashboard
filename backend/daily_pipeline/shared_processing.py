@@ -2,6 +2,7 @@
 
 from sqlalchemy import or_, select, update
 
+from daily_pipeline.agent_evaluation import record_interceptions
 from daily_pipeline.processing_rollback import archive_nodes, cancel_attempts
 from daily_pipeline.version_resolution import attach_version_flow, lock_version_flows
 from infrastructure.persistence.daily_pipeline_tracking import (
@@ -185,6 +186,8 @@ async def share_processing_flow(db, identities, target_id, *, operator=None, ver
             row.processing_status, row.ended_at = owner.processing_status, owner.ended_at
         if active and owner.processing_status == "resolved":
             await reconcile_case_availability(db)
+    if owner.problem_category == "code":
+        await record_interceptions(db, owner.id)
     await db.commit()
     return {"flowId": str(flow_id if flow_id is not None else owner.id)}
 

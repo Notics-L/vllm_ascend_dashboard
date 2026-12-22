@@ -9,7 +9,7 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { login } from '../services/auth'
@@ -23,8 +23,13 @@ interface LoginFormValues {
 
 function Login() {
   const navigate = useNavigate()
+  const location = useLocation()
   const queryClient = useQueryClient()
   const [loading, setLoading] = useState(false)
+  const redirectFrom = (location.state as { from?: string } | null)?.from
+  const safeRedirect = typeof redirectFrom === 'string' && redirectFrom.startsWith('/') && !redirectFrom.startsWith('//')
+    ? redirectFrom
+    : '/'
 
   const onFinish = async (values: LoginFormValues) => {
     setLoading(true)
@@ -43,7 +48,7 @@ function Login() {
       }
 
       message.success('欢迎回来')
-      navigate('/')
+      navigate(safeRedirect, { replace: true })
     } catch (error) {
       message.error(responseErrorText(error) || '登录失败，请检查用户名和密码')
     } finally {

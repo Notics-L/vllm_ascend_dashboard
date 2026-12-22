@@ -8,6 +8,8 @@ export interface DailyPipelineSchedule {
 }
 
 export interface DailyCase {
+  isAgentRecommended?: boolean
+  dailyCaseId?: string | null
   autoDisabled?: boolean
   manualEnabled?: boolean
   processingFailureId?: string | null
@@ -27,8 +29,45 @@ export interface DailyCase {
 export type DailyCaseInput = Pick<DailyCase, 'name' | 'hardware' | 'testType' | 'tags' | 'status'>
 export type DailyCaseUpdate = Pick<DailyCase, 'tags' | 'status'>
 
-export interface NightlyCase extends Omit<DailyCase, 'executionTimes' | 'nightlyCaseId'> {
-  dailyCaseId?: string
+export type NightlyCase = Omit<DailyCase, 'executionTimes' | 'nightlyCaseId'>
+
+export interface DailyCaseLimit {
+  key: string
+  hardware: string
+  limit: number | null
+}
+
+export type DailyRecommendedCase = Pick<DailyCase, 'name' | 'hardware'> & {
+  reason?: string
+  prNumbers?: number[]
+}
+
+export interface DailyCaseRecommendationPreview {
+  status: 'disabled' | 'idle' | 'queued' | 'running' | 'failed' | 'completed'
+  cases: DailyRecommendedCase[]
+  analysisLocked: boolean
+  scannedAt?: string | null
+  scheduledAt?: string | null
+  error?: string | null
+}
+
+export interface DailyCaseRecommendationSchedule {
+  strategy: 'interval' | 'before_daily'
+  intervalMinutes: number
+  leadMinutes: number
+}
+
+export interface DailyCaseSelectionConfig {
+  limits: DailyCaseLimit[]
+  agentRecommendationEnabled: boolean
+  agentRecommendationSchedule: DailyCaseRecommendationSchedule
+}
+
+export interface DailySelectionInput {
+  nightlyCaseIds: string[]
+  agentRecommendationEnabled?: boolean
+  agentRecommendationSchedule?: DailyCaseRecommendationSchedule
+  limitChanges?: Record<string, number | null>
 }
 
 export interface DailySelectionResult {
@@ -69,7 +108,7 @@ export interface DailyTriggerHistoryDetail extends DailyTriggerHistoryItem {
   runId: number | null
   workflow: string
   cron: string | null
-  dailyCases: Pick<DailyCase, 'id' | 'name' | 'hardware' | 'testType'>[]
+  dailyCases: (Pick<DailyCase, 'id' | 'name' | 'hardware' | 'testType'> & { selectionSource?: 'agent' })[]
   logs: { time: string; level: 'INFO' | 'ERROR'; message: string }[]
 }
 
@@ -118,7 +157,17 @@ export interface DailyCollectionNode {
   vllmVersion?: 'main' | 'release' | null
 }
 
+export interface CollectedWorkflowRun {
+  runId: string
+  workflow: string
+  githubUrl: string | null
+  result: DailyExecutionResult
+  canRerun: boolean
+  rerunPending: boolean
+}
+
 export interface DailyCollectionDetail extends DailyCollectionRun {
+  workflowRuns: CollectedWorkflowRun[]
   nodes?: DailyCollectionNode[]
   jobs: {
     id: string
@@ -222,11 +271,11 @@ export interface DailyVersionFlow {
     merged_pr?: { pr_url: string; pr_number: number }
     merged_kind?: 'repair' | 'revert'
   }
-  build: { url?: string; run_id?: number; conclusion?: string | null }
+  build: { url?: string; run_id?: number; conclusion?: string | null; confirmed_by?: string }
 }
 
 export interface DailyVersionFlowInput {
-  action: 'external_recovered' | 'track_pr' | 'track_build'
+  action: 'external_recovered' | 'track_pr' | 'track_build' | 'complete_build'
   repair_url?: string
   revert_url?: string
   build_url?: string

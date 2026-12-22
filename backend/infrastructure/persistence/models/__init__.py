@@ -31,13 +31,14 @@ Base = declarative_base()
 # 导出所有模型类，方便其他地方导入
 __all__ = [
     "Base", "User", "ModelConfig", "ModelReport", "CIResult", "CIJob",
+    "CIBranchCardArchive", "CIRunInputsCache", "CIWorkflowWatchConfig",
     "DailyFailureRecord", "DailyPipelineTestCase", "DailyPipelineScheduledTask", "DailyPipelineConfig",
     "DailyPipelineTriggerHistory", "DailyPipelineCollectionRun",
     "DailyPipelineCollectionNode", "DailyPipelineMergedPR", "GitHubOperation",
     "WorkflowConfig", "PerformanceData", "JobOwner", "NightlyTestCase", "ModelFoMapping", "ModelFoMaster",
     "ModelSyncConfig", "ProjectDashboardConfig", "KubernetesClusterConfig",
     "DailyPR", "DailyIssue", "DailyCommit", "DailySummary", "LLMProviderConfig",
-    "DailyReportHistory", "ResourceNpuMetrics", "JobFailureAnalysis",
+    "DailyReportHistory", "ResourceNpuMetrics", "JobFailureAnalysis", "CIAnalysisEvaluation",
     "ResourceNodeMetrics",
     "AlertRule", "AlertConditionGroup", "AlertCondition", "AlertHistory",
     "JobFailureAnalysis",
@@ -62,13 +63,18 @@ __all__ = [
     "ReleaseGateConfig", "ReleaseGateDecision", "ReleaseAttributionFinding",
     "ReleaseLLMAnalysis", "ReleaseRuleCandidate", "ReleaseRuntimeSignal",
     "WorkflowActionLog", "WorkflowActionPermission",
-    "WorkflowActionSchedule", "WorkflowSchedulePermission",
+    "WorkflowActionSchedule", "ActionsModulePermission",
     "ReleaseAIEvaluation", "ReleaseAnalysisTask",
     "NotificationContact", "NotificationGroup", "NotificationGroupMember",
     "NotificationEvent", "NotificationDelivery", "NotificationAction",
 ]
 
 
+from infrastructure.persistence.models.ci_workflow_watch import (
+    CIBranchCardArchive,
+    CIRunInputsCache,
+    CIWorkflowWatchConfig,
+)
 from infrastructure.persistence.models.daily_pipeline_collection import (
     DailyPipelineCollectionNode,
     DailyPipelineCollectionRun,
@@ -127,10 +133,10 @@ from infrastructure.persistence.models.upstream_test import (
     UpstreamTestSnapshot,
 )
 from infrastructure.persistence.models.workflow_actions import (
+    ActionsModulePermission,
     WorkflowActionLog,
     WorkflowActionPermission,
     WorkflowActionSchedule,
-    WorkflowSchedulePermission,
 )
 
 
@@ -346,6 +352,7 @@ class DailyFailureRecord(Base):
     display_name = Column(String(200))
     test_model = Column(String(200))
     model_fo = Column(String(100))
+    owner_group_pl = Column(String(100))
     owner = Column(String(100))
     deployment_type = Column(String(100))
     processing_time = Column(TIMESTAMP)
@@ -353,6 +360,7 @@ class DailyFailureRecord(Base):
     # 人工处理状态
     processing_status = Column(String(20), default="未处理", index=True)
     problem_category = Column(String(50))  # 问题分类
+    is_ci_issue = Column(Boolean, nullable=True, index=True)  # 是否为 CI 问题导致失败（AI 回填 + 人工可修改）
     related_pr = Column(String(20))  # 关联 PR 号
     notes = Column(Text)
     updated_by = Column(String(50))
@@ -510,6 +518,7 @@ class DailyPipelineTestCase(Base):
     tags = Column(JSON, nullable=False, default=list)
     enabled = Column(Boolean, nullable=False, server_default="1")
     is_daily = Column(Boolean, nullable=False, server_default="0")
+    is_agent_recommended = Column(Boolean, nullable=False, server_default="0")
     success_count = Column(Integer, nullable=False, server_default="0")
     failure_count = Column(Integer, nullable=False, server_default="0")
     auto_disabled = Column(Boolean, nullable=False, server_default="0")
@@ -518,28 +527,62 @@ class DailyPipelineTestCase(Base):
 
 
 class NightlyTestCase(Base):
-    """Nightly 时序快照表 — 每天从各分支的 nightly_config.yaml 快照一份"""
+    """Nightly 用例最新配置表 — 按分支保留最新一份 nightly_config.yaml 解析结果"""
     __tablename__ = "nightly_test_cases"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    report_date = Column(Date, nullable=False, index=True)  # 快照日期（北京时间）
     source_branch = Column(String(100), nullable=False, default="main", index=True)  # 来源分支
-    workflow_name = Column(String(100), nullable=False, index=True)  # Nightly-A2 / Nightly-A3
-    job_name = Column(String(500), nullable=False, index=True)  # job 名称
-    display_name = Column(String(200))  # 显示名
-    test_model = Column(String(200))  # 测试的模型名称
-    model_fo = Column(String(100))  # 模型 FO
-    owner = Column(String(100))  # 测试负责人
-    deployment_type = Column(String(100))  # 部署方式
-    notes = Column(Text)  # 备注
-    enabled = Column(Boolean, default=True, index=True)  # 是否启用
+    job_name = Column(String(500), nullable=False, index=True)  # 用例名称
+    hardware = Column(String(50), nullable=False, default="", index=True)  # 硬件：A2 / A3 / A3-560T / A5 / 310P
+    section = Column(String(50), nullable=False, default="single_node")  # single_node / double_node / multi_node / multi_card / accuracy
+    node_size = Column(Integer, nullable=False, default=1)  # 节点数
+    test_model = Column(Text)  # 测试配置（yaml/py 路径，精度组存逗号分隔的模型列表）
+    runner_os = Column(String(150))  # Runner 标签
+    run_on_recipe = Column(Boolean, nullable=False, default=False, server_default="0")
+    model_fo = Column(String(100))  # 模型 FO（与 model_fo_mappings 按用例名双向联动）
+    pl = Column(String(100))  # 责任组 PL（与 model_fo_mappings 按用例名双向联动）
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 
     __table_args__ = (
-        UniqueConstraint('report_date', 'source_branch', 'workflow_name', 'job_name',
-                         name='uq_nightly_test_case_date_branch_wf_job'),
+        UniqueConstraint(
+            "source_branch",
+            "hardware",
+            "job_name",
+            name="uq_nightly_test_case_branch_hw_job",
+        ),
     )
+
+    @property
+    def workflow_name(self) -> str:
+        """按硬件推导归属 workflow 名（兼容下游失败追踪与导出匹配）。"""
+        return f"Nightly-{self.hardware}" if self.hardware else ""
+
+    @property
+    def display_name(self) -> str:
+        return self.job_name
+
+    @property
+    def deployment_type(self) -> str:
+        if self.section in ("double_node", "multi_node") and (self.node_size or 1) > 1:
+            return f"multi-node-{self.node_size}"
+        return "single-node"
+
+    @property
+    def enabled(self) -> bool:
+        return True
+
+    @property
+    def report_date(self) -> None:
+        return None
+
+    @property
+    def owner(self) -> None:
+        return None
+
+    @property
+    def notes(self) -> None:
+        return None
 
 
 class ModelFoMapping(Base):
@@ -548,7 +591,8 @@ class ModelFoMapping(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     model_key = Column(String(255), nullable=False, unique=True, index=True)
-    model_fo = Column(String(100), nullable=False)
+    model_fo = Column(String(100), nullable=False, default="")
+    pl = Column(String(100), nullable=True)
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 
@@ -764,6 +808,45 @@ class JobFailureAnalysis(Base):
     share_token = Column(String(64), unique=True)  # 公开分享 token
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+
+class CIAnalysisEvaluation(Base):
+    """CI 失败分析 Agent 评价记录表（独立主表，与 Daily 流水线及每日失败追踪解耦）"""
+    __tablename__ = "ci_analysis_evaluations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    analysis_id = Column(
+        Integer,
+        ForeignKey("job_failure_analysis.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    job_id = Column(BigInteger, nullable=False, index=True)
+    run_id = Column(BigInteger, nullable=False, index=True)
+    workflow_name = Column(String(100), nullable=False, index=True)
+    job_name = Column(String(500), nullable=False)
+    case_name = Column(String(255), nullable=False)
+    branch = Column(String(100), nullable=True)
+    hardware = Column(String(50), nullable=True)
+    job_url = Column(String(500), nullable=True)
+    failure_date = Column(TIMESTAMP, nullable=False, index=True)
+    analyzed_at = Column(TIMESTAMP, nullable=False, default=lambda: datetime.now(UTC), index=True)
+    llm_model = Column(String(100), nullable=True)
+    problem_category = Column(String(50), nullable=True, index=True)
+    secondary_categories = Column(JSON, nullable=True)
+    headline = Column(String(500), nullable=True)
+    pr_verdict = Column(String(32), nullable=True)
+    culprit_pr_url = Column(String(500), nullable=True)
+    candidate_prs = Column(JSON, nullable=True)
+    has_classification = Column(Boolean, nullable=False, default=False)
+    has_localization = Column(Boolean, nullable=False, default=False)
+    # 人工评价字段
+    classification = Column(String(16), nullable=True)  # bingo / garbage
+    localization = Column(String(16), nullable=True)    # bingo / garbage
+    reason = Column(Text, nullable=True)                # 不准确原因分析
+    reviewer = Column(String(255), nullable=True)       # 评价人
+    evaluated_at = Column(TIMESTAMP, nullable=True)     # 最近评价时间（并发乐观锁）
+    created_at = Column(TIMESTAMP, nullable=False, default=lambda: datetime.now(UTC))
 
 
 class JobLogSummary(Base):
@@ -1532,6 +1615,10 @@ class ContributorAIReport(Base):
         Index("idx_ai_report_created", "generated_at"),
     )
 
+from infrastructure.persistence.models.daily_pipeline_case_recommendation import (  # noqa: E402
+    DailyCaseRecommendationBatch,
+    DailyScheduledDispatch,
+)
 from infrastructure.persistence.models.daily_pipeline_notifications import (
     DailyPipelineNotificationRecipient,
 )

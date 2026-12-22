@@ -7,8 +7,10 @@ from infrastructure.core.config import settings
 from infrastructure.core.github_audit import CredentialSource
 from infrastructure.core.security import decrypt_api_key
 
+GITHUB_TOKEN_KEY = "GITHUB_TOKEN"
+
 _CREDENTIAL_ENV_NAMES = {
-    "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+    "GH_TOKEN", "GH_ENTERPRISE_TOKEN", GITHUB_TOKEN_KEY, "GITHUB_ENTERPRISE_TOKEN",
     "GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_ACCESS_TOKEN", "GITHUB_API_TOKEN",
     "GITHUB_ACTIONS_REPORT_TOKEN",
 }
@@ -41,7 +43,7 @@ def global_github_credential(
     candidate: str | None = None, *, prefer_environment: bool = False,
 ) -> GitHubCredential:
     if candidate is None:
-        candidate = (os.getenv("GITHUB_TOKEN", "") if prefer_environment else "") or settings.GITHUB_TOKEN
+        candidate = (os.getenv(GITHUB_TOKEN_KEY, "") if prefer_environment else "") or settings.GITHUB_TOKEN
     return GitHubCredential("global", candidate)
 
 

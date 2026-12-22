@@ -88,6 +88,45 @@ HISTORY = {"run_id": 100, "source_branch": "main", "daily_cases": [{"name": "cas
 
 
 @pytest.mark.asyncio
+async def test_a5_recipe_failure_uses_config_at_child_sha_and_keeps_case_identity():
+    name = "DeepSeek-V4.1-Flash-A5-PD"
+
+    class RecipeClient(FakeClient):
+        async def content(self, path, ref):
+            assert path == ".github/workflows/configs/nightly_config.yaml"
+            assert ref == self.child["head_sha"]
+            return f"""
+a5:
+  multi_node:
+    test_config:
+      - name: {name}
+        config_file_path: {name}.yaml
+        run-on-recipe: true
+"""
+
+    client = RecipeClient()
+    client.root_jobs = [job(1, "Dispatch Nightly-A5 daily subset")]
+    client.child["path"] = ".github/workflows/schedule_nightly_test_a5.yaml"
+    prefix = f"multi-node (main, {name}, {name}.yaml, tests/SIT/cases/mode... / "
+    client.child_jobs = [job(22, prefix + name + "-Recipe", "failure"), job(23, prefix + "cleanup")]
+    history = {**HISTORY, "daily_cases": [{"name": name, "hardware": "A5"}]}
+    snapshot = await DailyCollectionSource("test/repo", "unused")._collect(client, history, [])
+    tests = [node for node in snapshot["nodes"] if node["node_type"] == "test_job"]
+    assert [(node["source_id"], node["name"], node["result"]) for node in tests] == [(22, name, "failure")]
+
+
+def test_recipe_suffix_is_only_an_alias_for_the_correct_opted_in_case():
+    decorated = job(1, "multi-node (main, demo, demo.yaml) / demo-Recipe")
+    enabled = {"run-on-recipe": True}
+    assert matches_case(decorated, "demo", enabled)
+    assert not matches_case(decorated, "demo-Recipe", {})
+    for definition in ({}, {"run-on-recipe": False}, {"run-on-recipe": "false"}):
+        assert not matches_case(decorated, "demo", definition)
+    assert matches_case(job(2, "single-node (main, demo, image) / demo"), "demo", enabled)
+    assert not matches_case(job(3, "multi-node (main, other, image) / demo-Recipe"), "demo", enabled)
+
+
+@pytest.mark.asyncio
 async def test_child_workflow_is_sibling_of_dispatch_with_only_test_leaves():
     snapshot = await DailyCollectionSource("test/repo", "unused")._collect(FakeClient(), HISTORY, [])
     nodes = {node["ref"]: node for node in snapshot["nodes"]}

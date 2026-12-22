@@ -74,6 +74,8 @@ class DataSyncScheduler:
 
         self.github_client: GitHubClient | None = None
         self._initialized = False
+        self._ci_sync_interval_minutes: int | None = None
+        self._nightly_sync_interval_minutes: int | None = None
 
         logger.info("DataSyncScheduler initialized")
 
@@ -94,8 +96,9 @@ class DataSyncScheduler:
         if not self._initialized:
             self._initialize_github_client()
 
-        # CI 数据同步任务 - 可配置间隔（默认 30 分钟，与生产保持一致）
+        # CI 数据同步任务 - 可配置间隔（默认 30 分钟，启动后心跳循环会同步 DB 中的 sync_interval_minutes）
         sync_interval_minutes = getattr(settings, 'CI_SYNC_INTERVAL_MINUTES', 30)
+        self._ci_sync_interval_minutes = sync_interval_minutes
 
         try:
             self.scheduler.add_job(
@@ -341,6 +344,7 @@ class DataSyncScheduler:
 
         test_board_interval = getattr(settings, 'TEST_BOARD_SYNC_INTERVAL_MINUTES', 120)
         nightly_data_interval = getattr(settings, 'NIGHTLY_DATA_SYNC_INTERVAL_MINUTES', test_board_interval)
+        self._nightly_sync_interval_minutes = nightly_data_interval
         try:
             self.scheduler.add_job(
                 self._sync_nightly_data_job,
@@ -850,8 +854,33 @@ class DataSyncScheduler:
         import os
 
         from infrastructure.persistence.models import SchedulerHeartbeat
+        from infrastructure.persistence.models.ci_workflow_watch import CIWorkflowWatchConfig
 
         running = bool(self.scheduler.running) if force_running is None else force_running
+        if running and force_running is None:
+            try:
+                async with SessionLocal() as cfg_db:
+                    watch_row = await cfg_db.get(CIWorkflowWatchConfig, 1)
+                    if watch_row and watch_row.sync_interval_minutes and int(watch_row.sync_interval_minutes) > 0:
+                        db_interval = max(1, min(1440, int(watch_row.sync_interval_minutes)))
+                        if db_interval != self._ci_sync_interval_minutes and self.scheduler.get_job("ci_data_sync"):
+                            self.scheduler.reschedule_job(
+                                "ci_data_sync",
+                                trigger=IntervalTrigger(minutes=db_interval),
+                            )
+                            self._ci_sync_interval_minutes = db_interval
+                            logger.info("Rescheduled ci_data_sync from DB config to every %d minutes", db_interval)
+                    if watch_row and watch_row.nightly_sync_interval_minutes and int(watch_row.nightly_sync_interval_minutes) > 0:
+                        db_nightly = max(1, min(1440, int(watch_row.nightly_sync_interval_minutes)))
+                        if db_nightly != self._nightly_sync_interval_minutes and self.scheduler.get_job("nightly_data_sync"):
+                            self.scheduler.reschedule_job(
+                                "nightly_data_sync",
+                                trigger=IntervalTrigger(minutes=db_nightly),
+                            )
+                            self._nightly_sync_interval_minutes = db_nightly
+                            logger.info("Rescheduled nightly_data_sync from DB config to every %d minutes", db_nightly)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Skipped DB ci_data_sync interval sync: %s", exc)
         jobs_payload: dict[str, dict] = {}
         for job_id in self._HEARTBEAT_TRACKED_JOBS:
             job = self.scheduler.get_job(job_id)
@@ -898,6 +927,8 @@ class DataSyncScheduler:
             await self.github_client.close()
             self.github_client = None
             self._initialized = False
+        self._ci_sync_interval_minutes: int | None = None
+        self._nightly_sync_interval_minutes: int | None = None
         logger.info("DataSyncScheduler resources cleaned up")
 
     def _initialize_github_client(self) -> None:
@@ -922,11 +953,20 @@ class DataSyncScheduler:
 
     @staticmethod
     async def _sync_nightly_data_job() -> None:
-        """Queue Nightly YAML snapshot and failure materialization."""
+        """Queue Nightly YAML sync only when Nightly config is set."""
         from infrastructure.tasks.task_manager import TaskManager
+        from services.ci_workflow_watch import get_watch_config
 
-        dedupe_key = f"nightly_data_sync:scheduled:{datetime.now(UTC).strftime('%Y-%m-%dT%H:%M')}"
+        dedupe_key = "nightly_data_sync:active"
         async with SessionLocal() as db:
+            watch_cfg = await get_watch_config(db)
+            if (
+                not (watch_cfg.defaultRepository or "").strip()
+                or (watch_cfg.nightlySyncIntervalMinutes or 0) <= 0
+                or not (watch_cfg.nightlySyncBranchPatterns or "").strip()
+            ):
+                logger.debug("Skipped scheduled nightly_data_sync: Nightly config not set")
+                return
             task_id = await TaskManager.create_task(
                 db,
                 "nightly_data_sync",
@@ -940,11 +980,24 @@ class DataSyncScheduler:
 
     @staticmethod
     async def _sync_ci_data_job() -> None:
-        """Queue CI synchronization; Collector owns GitHub I/O and all writes."""
+        """Queue CI synchronization only when CI config and watch rules are set."""
         from infrastructure.tasks.task_manager import TaskManager
+        from services.ci_workflow_watch import get_watch_config
+
+        async with SessionLocal() as db:
+            watch_cfg = await get_watch_config(db)
+            active_rules = [r for r in watch_cfg.rules if r.enabled]
+            if (
+                not (watch_cfg.defaultRepository or "").strip()
+                or (watch_cfg.syncIntervalMinutes or 0) <= 0
+                or not active_rules
+            ):
+                logger.debug("Skipped scheduled ci_data_sync: CI repository/interval/rules not set")
+                return
 
         params = {
             "days_back": settings.CI_SYNC_DAYS_BACK,
+            "use_db_sync_window": True,
             "max_runs": settings.CI_SYNC_MAX_RUNS_PER_WORKFLOW,
             "force_full_refresh": settings.CI_SYNC_FORCE_FULL_REFRESH,
         }
@@ -1018,6 +1071,10 @@ class DataSyncScheduler:
                 wr = await db.execute(sa_delete(WorkflowActionLog).where(WorkflowActionLog.created_at < cutoff))
                 await db.commit()
                 logger.info(f"LOG CLEANUP: login={lr.rowcount}, usage={ur.rowcount}, tokens={tr.rowcount}, workflow_actions={wr.rowcount}")
+                from services.ci_workflow_watch import cleanup_expired_ci_workflow_data
+
+                ci_cleanup = await cleanup_expired_ci_workflow_data(db)
+                logger.info("CI WORKFLOW CLEANUP: %s", ci_cleanup)
             except Exception as e:
                 logger.error(f"LOG CLEANUP FAILED: {e}", exc_info=True)
                 await db.rollback()

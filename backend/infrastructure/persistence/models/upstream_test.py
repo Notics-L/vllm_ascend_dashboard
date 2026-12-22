@@ -68,6 +68,12 @@ class UpstreamTestSnapshot(Base):
     # 上游总用例统计（vLLM 主仓库 tests/**/test_*.py），可迁移率的分母
     upstream_tests = Column(JSONType, nullable=True)
 
+    # local/ 下全部 CSV 的执行情况汇总（已排除「是否已删除=是」的行）
+    local_case_summary = Column(JSONType, nullable=True)
+
+    # 用例路径 → 最近一次上游执行情况（特性覆盖视察用，不下发全景页）
+    local_case_status = Column(JSONType, nullable=True)
+
     # CI 执行信息（E2E-upstream workflow）
     ci_summary = Column(JSONType, nullable=True)
 

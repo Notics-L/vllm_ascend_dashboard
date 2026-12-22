@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Modal, Space, Tag, message } from 'antd'
 import { CheckCircleOutlined, DeleteOutlined } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
 import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
-import { useDailyIssues, useDailyIssueMutations } from '../../../hooks/useDailyPipeline'
+import { useDailyIssuesPage, useDailyIssueMutations } from '../../../hooks/useDailyPipeline'
 import type { DailyIssueItem } from '../../../types/dailyPipeline'
 import CollectionIssueLink from '../collection/CollectionIssueLink'
 import CollectionRunLink from '../collection/CollectionRunLink'
@@ -41,33 +41,70 @@ const columns: ProColumns<DailyIssueItem>[] = [
 ]
 
 function IssueTable({ active }: { active: boolean }) {
-  const issues = useDailyIssues({ enabled: active, staleTime: 0 })
-  const { data = [], isFetching, refetch } = issues
+  const [selectedNumbers, setSelectedNumbers] = useState<number[]>([])
+  const [issueStateMap, setIssueStateMap] = useState<Record<number, DailyIssueItem['state']>>({})
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const [filters, setFilters] = useState<IssueFilters>({})
+  const [searchCollapsed, setSearchCollapsed] = useState(true)
+  const debounceRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current)
+  }, [])
+
+  const queryParams = useMemo(() => ({
+    number: filters.number?.trim() || undefined,
+    title: filters.title?.trim() || undefined,
+    state: filters.state?.length ? filters.state : undefined,
+    runId: filters.runId?.trim() || undefined,
+    page: currentPage,
+    pageSize,
+  }), [currentPage, filters, pageSize])
+
+  const issues = useDailyIssuesPage(queryParams, { enabled: active, staleTime: 0 })
+  const { data: pageData, isFetching, refetch } = issues
+  const data = useMemo(() => pageData?.items ?? [], [pageData?.items])
   const opening = useDailyTabOpening(active)
   const loading = active && (opening || isFetching)
   useDailyQueryError(issues, 'Issue 列表加载失败', active)
-  const [selectedNumbers, setSelectedNumbers] = useState<number[]>([])
-  const [currentPage, setCurrentPage] = useState(1)
-  const [filters, setFilters] = useState<IssueFilters>({})
-  const [searchCollapsed, setSearchCollapsed] = useState(true)
-  const applyFilters = (values: IssueFilters) => {
-    setFilters(values)
+
+  useEffect(() => {
+    if (!data.length) return
+    setIssueStateMap((prev) => {
+      const next = { ...prev }
+      let changed = false
+      for (const row of data) {
+        if (next[row.number] !== row.state) {
+          next[row.number] = row.state
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [data])
+
+  const normalizeIssueFilters = useCallback((values: IssueFilters): IssueFilters => ({
+    number: values.number?.trim() || undefined,
+    title: values.title?.trim() || undefined,
+    state: values.state?.length ? values.state : undefined,
+    runId: values.runId?.trim() || undefined,
+  }), [])
+
+  const applyFilters = useCallback((values: IssueFilters, forceRefetch = false) => {
+    const normalized = normalizeIssueFilters(values)
+    const unchanged = currentPage === 1 && JSON.stringify(normalized) === JSON.stringify(filters)
+    setFilters(normalized)
     setCurrentPage(1)
     setSelectedNumbers([])
-  }
-  const number = filters.number?.trim().replace(/^#/, '')
-  const title = filters.title?.trim().toLowerCase()
-  const runId = filters.runId?.trim()
-  const filteredIssues = data.filter((row) =>
-    (!number || String(row.number).includes(number)) &&
-    (!title || row.title.toLowerCase().includes(title)) &&
-    (!filters.state?.length || filters.state.includes(row.state)) &&
-    (!runId || (row.runId !== null && String(row.runId).includes(runId))),
-  )
+    if (unchanged && forceRefetch) {
+      void refetch()
+    }
+  }, [currentPage, filters, normalizeIssueFilters, refetch])
+
   const { closeIssues, deleteIssues } = useDailyIssueMutations()
   const [modal, contextHolder] = Modal.useModal()
   const busy = closeIssues.isPending || deleteIssues.isPending
-  const openNumbers = selectedNumbers.filter((number) => data.some((issue) => issue.number === number && issue.state === 'open'))
+  const openNumbers = selectedNumbers.filter((num) => issueStateMap[num] === 'open')
   const showError = (error: unknown, fallback: string) => message.error(isAxiosError<{ detail?: string }>(error) ? error.response?.data?.detail || fallback : fallback)
   const handleClose = async () => {
     if (!openNumbers.length || loading || busy) return
@@ -104,16 +141,60 @@ function IssueTable({ active }: { active: boolean }) {
         span: { xs: 24, sm: 12, md: 8, lg: 6, xl: 4, xxl: 4 },
         searchText: '查询', resetText: '重置',
       }}
-      onSubmit={applyFilters}
-      onReset={() => applyFilters({})}
+      form={{
+        onValuesChange: (changedValues, allValues) => {
+          if (debounceRef.current !== null) {
+            window.clearTimeout(debounceRef.current)
+            debounceRef.current = null
+          }
+          const keys = Object.keys(changedValues)
+          const textOnly = keys.length > 0 && keys.every((k) => k === 'number' || k === 'title' || k === 'runId')
+          const cleared = textOnly && keys.every((k) => {
+            const val = (changedValues as Record<string, unknown>)[k]
+            return val === '' || val === undefined || val === null
+          })
+          if (!textOnly || cleared) {
+            applyFilters(allValues as IssueFilters)
+          } else {
+            debounceRef.current = window.setTimeout(() => {
+              debounceRef.current = null
+              applyFilters(allValues as IssueFilters)
+            }, 300)
+          }
+        },
+      }}
+      onSubmit={(values) => {
+        if (debounceRef.current !== null) {
+          window.clearTimeout(debounceRef.current)
+          debounceRef.current = null
+        }
+        applyFilters(values, true)
+      }}
+      onReset={() => {
+        if (debounceRef.current !== null) {
+          window.clearTimeout(debounceRef.current)
+          debounceRef.current = null
+        }
+        applyFilters({}, true)
+      }}
       headerTitle={<Space className="daily-cases-actions" size={8}>
         <Button color="danger" variant="outlined" icon={<DeleteOutlined />} disabled={!selectedNumbers.length || busy} loading={deleteIssues.isPending} onClick={handleDelete}>删除</Button>
         <Button color="danger" variant="solid" icon={<CheckCircleOutlined />} disabled={!openNumbers.length || busy} loading={closeIssues.isPending} onClick={() => void handleClose()}>关闭</Button>
       </Space>}
       rowSelection={{ columnWidth: 48, selectedRowKeys: selectedNumbers, preserveSelectedRowKeys: true,
         onChange: (keys) => setSelectedNumbers(keys.map(Number)), getCheckboxProps: () => ({ disabled: busy }) }}
-      columns={columns} dataSource={filteredIssues}
-      {...dailyTableRefresh(refetch, loading || busy, { current: currentPage, onChange: setCurrentPage, defaultPageSize: 10, pageSizeOptions: ['10', '20', '50'], showSizeChanger: true })}
+      columns={columns} dataSource={data}
+      {...dailyTableRefresh(refetch, loading || busy, {
+        current: currentPage,
+        pageSize,
+        total: pageData?.total ?? 0,
+        onChange: (page, nextPageSize) => {
+          setCurrentPage(nextPageSize === pageSize ? page : 1)
+          setPageSize(nextPageSize)
+        },
+        pageSizeOptions: ['10', '20', '50'],
+        showSizeChanger: true,
+      })}
       scroll={{ x: 976 }}
     />
   </>

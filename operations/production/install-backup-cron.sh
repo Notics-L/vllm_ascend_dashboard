@@ -7,7 +7,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 BACKUP_SCRIPT="$SCRIPT_DIR/backup.sh"
 LOG_FILE="/var/log/dashboard_backup.log"
 CRON_MARKER="# vLLM Dashboard - auto MySQL backup"
-FREQUENCY="--hourly"
+FREQUENCY="--daily"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -24,7 +24,7 @@ if [[ "$FREQUENCY" == "--status" ]]; then
     crontab -l 2>/dev/null | grep -A1 "$CRON_MARKER" || echo "(not installed)"
     echo
     echo "=== Recent MySQL backups ==="
-    find "$PROJECT_ROOT/backups" -maxdepth 1 -type f -name 'vllm_dashboard_*.sql' \
+    find "${DASHBOARD_BACKUP_DIR:-$PROJECT_ROOT/backups}" -maxdepth 1 -type f -name 'vllm_dashboard_*.sql.zst' \
         -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -5 | cut -d' ' -f2- || true
     exit 0
 fi
@@ -39,12 +39,10 @@ fi
 touch "$LOG_FILE" 2>/dev/null || true
 
 if [[ "$FREQUENCY" == "--daily" ]]; then
-    # 每日备份带还原验证：保证 fast 部署永远有 <24h 的已验证备份可复用，
-    # 部署时不再需要现场跑 15 分钟的完整验证备份。
-    CRON_LINE="0 2 * * * $BACKUP_SCRIPT --silent --verify-restore >> $LOG_FILE 2>&1"
-    LABEL="daily at 02:00 (restore-verified)"
+    CRON_LINE="0 2 * * * $BACKUP_SCRIPT --core --silent --verify-restore >> $LOG_FILE 2>&1"
+    LABEL="daily at 02:00 (core, restore-verified)"
 else
-    CRON_LINE="0 * * * * $BACKUP_SCRIPT --silent >> $LOG_FILE 2>&1"
+    CRON_LINE="0 * * * * $BACKUP_SCRIPT --core --silent --verify-restore >> $LOG_FILE 2>&1"
     LABEL="hourly"
 fi
 

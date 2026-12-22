@@ -1,0 +1,19 @@
+# The production backend build uses the repository root as its context.
+**
+!backend/
+!database/
+!data/
+data/*
+!data/model_fo_map.json
+**/.git
+**/.env*
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+backend/data
+backend/logs
+backend/.coverage*
+**/*.log

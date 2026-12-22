@@ -1,0 +1,85 @@
+.daily-evaluation-filters {
+  margin: 2px 0 16px;
+}
+
+.daily-evaluation-meta {
+  font-size: 12px;
+  color: #64748b;
+  overflow-wrap: anywhere;
+}
+
+.daily-evaluation-detail {
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+
+.daily-result-evaluation {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e4e9f1;
+  font-size: 13px;
+}
+
+.daily-evaluation-reason,
+.daily-evaluation-rating {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.daily-evaluation-reason {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  color: inherit;
+  text-align: left;
+}
+
+.daily-evaluation-reason > span:first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.daily-evaluation-reason .anticon {
+  visibility: hidden;
+  color: #1677ff;
+}
+
+.daily-evaluation-reason:is(:hover, :focus-visible) .anticon {
+  visibility: visible;
+}
+
+.daily-evaluation-rating .ant-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 52px;
+  margin: 0;
+  padding: 1px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.daily-evaluation-rating .anticon {
+  font-size: 10px;
+}
+
+.daily-rating-option.ant-tag {
+  display: block;
+  margin: 0;
+  text-align: center;
+  cursor: pointer;
+}
+
+.daily-evaluation-rating:is(:hover, :focus-visible) .ant-tag {
+  border-color: #1677ff;
+}

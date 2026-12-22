@@ -32,16 +32,24 @@ from infrastructure.persistence.run_attempts import (
     extract_run_attempt,
     is_current_run_attempt,
 )
+from services.ci_nightly_config import (
+    hardware_from_workflow_name,
+    prune_unmatched_nightly_branches,
+    resolve_nightly_sync_branches,
+    sync_nightly_cases_from_yaml_content,
+)
+from services.ci_run_sync import (
+    parse_repo_owner_name,
+    resolve_run_archive_timestamp,
+    resolve_tracked_branch_map_for_watch_config,
+)
+from services.ci_workflow_watch import get_watch_config
 from tooling.model_fo_mapping import (
-    load_model_fo_mappings,
-    lookup_model_fo,
-    seed_missing_model_fo_mappings,
+    load_model_fo_and_pl_mappings,
+    lookup_case_model_fo,
+    lookup_case_pl,
 )
-from tooling.parsers.nightly_config_parser import (
-    CONFIG_PATH,
-    NightlyConfigParser,
-    load_model_fo_map,
-)
+from tooling.parsers.nightly_config_parser import CONFIG_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +69,12 @@ class NightlyDataCollector:
         # replaying the entire historical failure table on every CI sync.
         self.last_materialized_job_ids: set[int] = set()
 
-    def _get_cache(self):
+    def _get_cache(self, owner: str | None = None, repo: str | None = None):
         """Return the bare mirror facade, bootstrapping a clean deployment."""
-        cache = get_github_cache_for_repo(settings.GITHUB_OWNER, settings.GITHUB_REPO)
+        cache = get_github_cache_for_repo(
+            owner or settings.GITHUB_OWNER,
+            repo or settings.GITHUB_REPO,
+        )
         if not cache._is_repo_cloned() and not cache.clone():
             raise RuntimeError(
                 "vllm-ascend repository cache is unavailable; "
@@ -132,19 +143,24 @@ class NightlyDataCollector:
         return errno in (1205, 1213)
 
     async def snapshot_configs(self) -> int:
-        """Snapshot active branches from ``nightly_config.yaml``."""
+        """Sync latest ``nightly_config.yaml`` cases for configured branches into ``nightly_test_cases``."""
 
-        cache = self._get_cache()
-        seed_count = await seed_missing_model_fo_mappings(self.db, load_model_fo_map())
-        # SessionLocal disables autoflush. Make freshly seeded rows visible to
-        # the lookup and historical-snapshot backfill in this same sync.
-        if seed_count:
-            await self.db.flush()
-        fo_map = await load_model_fo_mappings(self.db)
-        backfill_count = await self._backfill_missing_snapshot_model_fo(fo_map)
-        today = datetime.now(BEIJING_TZ).date()
-        branches = cache.get_remote_branches("releases/")
-        target_branches = ["main", *(b for b in branches if b.startswith("releases/"))]
+        watch_cfg = await get_watch_config(self.db)
+        repository = (watch_cfg.defaultRepository or "").strip()
+        patterns_str = (watch_cfg.nightlySyncBranchPatterns or "").strip()
+        if not repository or not patterns_str or not watch_cfg.nightlySyncIntervalMinutes:
+            logger.info("Skipping Nightly config sync: repository, interval, or branch regex not configured")
+            return 0
+
+        owner, repo = parse_repo_owner_name(repository)
+        cache = self._get_cache(owner, repo)
+
+        target_branches = await resolve_nightly_sync_branches(
+            self.db,
+            repository,
+            patterns_str,
+            fetch_github=False,
+        )
 
         total = 0
         for branch in target_branches:
@@ -152,47 +168,26 @@ class NightlyDataCollector:
             if content is None:
                 logger.warning("Unable to read Nightly config at ref %s", branch)
                 continue
-            cases = NightlyConfigParser.parse_content(
-                content, report_date=today.isoformat(), source_branch=branch
+            stats = await sync_nightly_cases_from_yaml_content(
+                self.db,
+                branch=branch,
+                raw_yaml=content,
             )
-            for case in cases:
-                result = await self.db.execute(
-                    select(NightlyTestCase).where(
-                        NightlyTestCase.report_date == today,
-                        NightlyTestCase.source_branch == branch,
-                        NightlyTestCase.workflow_name == case.workflow,
-                        NightlyTestCase.job_name == case.name,
-                    )
-                )
-                existing = result.scalar_one_or_none()
-                model_fo = lookup_model_fo(fo_map, case.model_path)
-                if existing is None:
-                    self.db.add(
-                        NightlyTestCase(
-                            report_date=today,
-                            source_branch=branch,
-                            workflow_name=case.workflow,
-                            job_name=case.name,
-                            display_name=case.name,
-                            test_model=case.model_path,
-                            model_fo=model_fo,
-                            deployment_type=case.deployment,
-                        )
-                    )
-                else:
-                    existing.display_name = case.name
-                    existing.test_model = case.model_path
-                    existing.deployment_type = case.deployment
-                total += 1
+            total += stats["total"]
 
-        if total or seed_count or backfill_count:
+        pruned = await prune_unmatched_nightly_branches(self.db, patterns_str)
+        fo_map, pl_map = await load_model_fo_and_pl_mappings(self.db)
+        backfill_count = await self._backfill_missing_snapshot_model_fo(fo_map, pl_map)
+
+        if total or backfill_count or pruned:
             await self.db.commit()
         logger.info(
-            "Nightly config snapshot completed: %d entries across %d branches "
-            "(%d mappings seeded, %d snapshot FOs backfilled)",
+            "Nightly config sync completed: %d entries across %d matched branches "
+            "(patterns=%r, %d pruned, %d FOs backfilled)",
             total,
             len(target_branches),
-            seed_count,
+            patterns_str,
+            pruned,
             backfill_count,
         )
         return total
@@ -200,31 +195,48 @@ class NightlyDataCollector:
     async def _backfill_missing_snapshot_model_fo(
         self,
         fo_map: dict[str, str],
+        pl_map: dict[str, str] | None = None,
     ) -> int:
-        """Fill empty historical snapshot FOs from the current mapping.
+        """Fill empty ``nightly_test_cases.model_fo`` / ``pl`` values from ``model_fo_mappings`` by case name."""
 
-        ``nightly_test_cases`` is a materialized snapshot used by exports.
-        A mapping can be added after its snapshot was first created, so only
-        empty snapshot values are repaired here. Existing non-empty values are
-        intentionally preserved because they may have been maintained manually.
-        """
-
-        if not fo_map:
+        if not fo_map and not pl_map:
             return 0
 
-        result = await self.db.execute(
-            select(NightlyTestCase).where(
-                or_(
+        conditions = []
+        if fo_map:
+            conditions.extend(
+                [
                     NightlyTestCase.model_fo.is_(None),
                     func.trim(NightlyTestCase.model_fo) == "",
-                )
+                ]
             )
-        )
+        if pl_map:
+            conditions.extend(
+                [
+                    NightlyTestCase.pl.is_(None),
+                    func.trim(NightlyTestCase.pl) == "",
+                ]
+            )
+        result = await self.db.execute(select(NightlyTestCase).where(or_(*conditions)))
+        from tooling.model_fo_mapping import lookup_model_fo
+
         backfilled = 0
-        for snapshot in result.scalars().all():
-            model_fo = lookup_model_fo(fo_map, snapshot.test_model)
-            if model_fo:
-                snapshot.model_fo = model_fo
+        for case_row in result.scalars().all():
+            updated_row = False
+            if fo_map and not (getattr(case_row, "model_fo", None) or "").strip():
+                model_fo = (
+                    lookup_case_model_fo(fo_map, getattr(case_row, "job_name", None))
+                    or lookup_model_fo(fo_map, getattr(case_row, "test_model", None))
+                )
+                if model_fo:
+                    case_row.model_fo = model_fo
+                    updated_row = True
+            if pl_map and not (getattr(case_row, "pl", None) or "").strip():
+                pl_val = lookup_case_pl(pl_map, getattr(case_row, "job_name", None))
+                if pl_val:
+                    case_row.pl = pl_val
+                    updated_row = True
+            if updated_row:
                 backfilled += 1
         return backfilled
 
@@ -262,6 +274,7 @@ class NightlyDataCollector:
         workflow_attempt: dict[int, int | None] = {}
         workflow_branch: dict[int, str | None] = {}
         workflow_event: dict[int, str | None] = {}
+        workflow_run_entries: dict[int, dict[str, object]] = {}
         run_ids = {job.run_id for job in tracked_jobs if job.run_id is not None}
         if run_ids:
             workflow_result = await self.db.execute(
@@ -269,17 +282,38 @@ class NightlyDataCollector:
                     CIResult.run_id,
                     CIResult.workflow_name,
                     CIResult.completed_at,
+                    CIResult.started_at,
                     CIResult.branch,
                     CIResult.data,
                     CIResult.event,
                 ).where(CIResult.run_id.in_(run_ids))
             )
-            for run_id, workflow_name, completed_at, branch, run_data, event in workflow_result.all():
+            for run_id, workflow_name, completed_at, started_at, branch, run_data, event in workflow_result.all():
                 workflow_names[run_id] = workflow_name
-                workflow_completed_at[run_id] = completed_at
+                workflow_completed_at[run_id] = resolve_run_archive_timestamp(
+                    run_data, completed_at, started_at
+                )
                 workflow_branch[run_id] = branch
                 workflow_attempt[run_id] = extract_run_attempt(run_data)
                 workflow_event[run_id] = event
+                payload: dict[str, object] = {}
+                if isinstance(run_data, dict):
+                    payload = run_data
+                elif isinstance(run_data, str) and run_data.strip():
+                    try:
+                        parsed = json.loads(run_data)
+                        if isinstance(parsed, dict):
+                            payload = parsed
+                    except Exception:  # noqa: BLE001
+                        payload = {}
+                workflow_run_entries[run_id] = {
+                    "run_id": run_id,
+                    "workflow_name": workflow_name,
+                    "display_name": str(payload.get("name") or payload.get("display_title") or workflow_name or ""),
+                    "workflow_path": payload.get("path"),
+                    "branch": branch,
+                    "event": event,
+                }
 
         tracked_jobs = [
             job for job in tracked_jobs
@@ -296,48 +330,55 @@ class NightlyDataCollector:
             if is_current_run_attempt(job.data, workflow_attempt.get(job.run_id))
         ]
 
-        # Older collector versions persisted ``/nightly pr`` dispatches before
-        # the PR-only step detector was introduced.  Re-check persisted step
-        # data here so those runs cannot be re-materialized indefinitely.
-        excluded_run_ids = {
-            job.run_id
-            for job in tracked_jobs
-            if self._is_pr_nightly_job(job, workflow_event.get(job.run_id))
-        }
+        # Enforce Workflow Watch Rules as the single source of truth:
+        # when watch rules are configured, ONLY runs matching at least one
+        # enabled rule with `trackFailures=True` may enter DailyFailureRecord.
+        # Only fall back to the legacy `/nightly pr` heuristic when no watch
+        # rules exist at all.
+        watch_cfg = await get_watch_config(self.db)
+        has_watch_rules_config = bool(watch_cfg.rules)
+        tracked_branch_by_run_id: dict[int, str | None] = {}
         purged_count = 0
-        if excluded_run_ids:
-            purge_result = await self.db.execute(
-                delete(DailyFailureRecord).where(
-                    DailyFailureRecord.run_id.in_(excluded_run_ids)
-                )
-            )
-            purged_count = int(getattr(purge_result, "rowcount", 0) or 0)
-            tracked_jobs = [
-                job for job in tracked_jobs if job.run_id not in excluded_run_ids
+        if has_watch_rules_config:
+            candidate_run_ids = {job.run_id for job in tracked_jobs if job.run_id is not None}
+            candidate_entries = [
+                workflow_run_entries[rid]
+                for rid in candidate_run_ids
+                if rid in workflow_run_entries
             ]
+            tracked_branch_by_run_id = await resolve_tracked_branch_map_for_watch_config(
+                self.db,
+                watch_cfg,
+                candidate_entries,
+            )
+            tracked_jobs = [
+                job for job in tracked_jobs if job.run_id in tracked_branch_by_run_id
+            ]
+        else:
+            excluded_run_ids = {
+                job.run_id
+                for job in tracked_jobs
+                if self._is_pr_nightly_job(job, workflow_event.get(job.run_id))
+            }
+            if excluded_run_ids:
+                purge_result = await self.db.execute(
+                    delete(DailyFailureRecord).where(
+                        DailyFailureRecord.run_id.in_(excluded_run_ids)
+                    )
+                )
+                purged_count = int(getattr(purge_result, "rowcount", 0) or 0)
+                tracked_jobs = [
+                    job for job in tracked_jobs if job.run_id not in excluded_run_ids
+                ]
 
         snapshot_result = await self.db.execute(select(NightlyTestCase))
         snapshots = snapshot_result.scalars().all()
-        snapshot_map = {
-            (
-                str(case.report_date),
-                case.source_branch,
-                case.workflow_name,
-                case.job_name,
-            ): case
-            for case in snapshots
-        }
-        # A fresh deployment only has today's snapshot, while the CI window
-        # can contain failures from earlier dates. Exact-date snapshots win;
-        # the fallback lets the first run backfill historical jobs.
-        fallback_snapshots: dict[tuple[str, str], list[NightlyTestCase]] = {}
-        for snapshot in snapshots:
-            fallback_snapshots.setdefault(
-                (snapshot.source_branch, snapshot.workflow_name),
+        cases_by_branch_hw: dict[tuple[str, str], list[NightlyTestCase]] = {}
+        for case_row in snapshots:
+            cases_by_branch_hw.setdefault(
+                (case_row.source_branch, case_row.hardware),
                 [],
-            ).append(snapshot)
-        for values in fallback_snapshots.values():
-            values.sort(key=lambda item: str(item.report_date), reverse=True)
+            ).append(case_row)
 
         existing_result = await self.db.execute(select(DailyFailureRecord))
         existing_records = existing_result.scalars().all()
@@ -400,17 +441,16 @@ class NightlyDataCollector:
             )
             if report_date is None:
                 continue
-            branch = self._source_branch_for_job(
+            actual_branch = self._source_branch_for_job(
                 job,
                 workflow_branch.get(job.run_id),
             )
+            branch = (tracked_branch_by_run_id.get(job.run_id) or "").strip() or actual_branch
             key = (report_date, branch, job.workflow_name, job.job_name)
 
             snapshot = self._match_snapshot(
-                snapshot_map,
-                fallback_snapshots,
-                report_date=report_date,
-                source_branch=branch,
+                cases_by_branch_hw,
+                source_branch=actual_branch,
                 workflow_name=job.workflow_name,
                 job_name=job.job_name or "",
             )
@@ -462,10 +502,33 @@ class NightlyDataCollector:
                         existing_by_job_id.pop(previous_job_id, None)
                     if job.job_id is not None:
                         existing_by_job_id[job.job_id] = existing
-                if str(existing.report_date) != report_date:
-                    existing.report_date = date.fromisoformat(report_date)
-                    corrected_count += 1
-                if problem_category and existing.problem_category != problem_category:
+                is_rerun = (workflow_attempt.get(job.run_id) or 1) > 1
+                target_report_date = (
+                    report_date
+                    if (not is_rerun and str(existing.report_date) != report_date)
+                    else str(existing.report_date)
+                )
+                if target_report_date != str(existing.report_date) or existing.source_branch != branch:
+                    old_key = (
+                        str(existing.report_date),
+                        existing.source_branch,
+                        existing.workflow_name,
+                        existing.job_name,
+                    )
+                    target_key = (
+                        target_report_date,
+                        branch,
+                        existing.workflow_name,
+                        existing.job_name,
+                    )
+                    conflict_row = existing_by_key.get(target_key)
+                    if conflict_row is None or conflict_row is existing:
+                        existing_by_key.pop(old_key, None)
+                        existing.report_date = date.fromisoformat(target_report_date)
+                        existing.source_branch = branch
+                        existing_by_key[target_key] = existing
+                        corrected_count += 1
+                if problem_category and not existing.updated_by and existing.problem_category != problem_category:
                     existing.problem_category = problem_category
                     category_sync_count += 1
                 existing_keys.add(key)
@@ -491,6 +554,7 @@ class NightlyDataCollector:
                 display_name=snapshot.display_name,
                 test_model=snapshot.test_model,
                 model_fo=snapshot.model_fo,
+                owner_group_pl=getattr(snapshot, "pl", None),
                 owner=snapshot.owner,
                 deployment_type=snapshot.deployment_type,
                 processing_status="未处理",
@@ -598,27 +662,29 @@ class NightlyDataCollector:
                 return head_branch.strip()
 
         branch_match = re.match(r"^\S+\s+\(([^,]+),", job.job_name or "")
-        return branch_match.group(1).strip() if branch_match else "main"
+        fallback = branch_match.group(1).strip() if branch_match else "main"
+        hyphen_match = re.match(
+            r"^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
+            fallback,
+            re.IGNORECASE,
+        )
+        return f"releases/{hyphen_match.group(1)}" if hyphen_match else fallback
 
     @staticmethod
     def _match_snapshot(
-        snapshot_map: dict[tuple[str, str, str, str], NightlyTestCase],
-        fallback_snapshots: dict[tuple[str, str], list[NightlyTestCase]],
+        cases_by_branch_hw: dict[tuple[str, str], list[NightlyTestCase]],
         *,
-        report_date: str,
         source_branch: str,
         workflow_name: str,
         job_name: str,
     ) -> NightlyTestCase | None:
-        """Match a failed job to an exact or historical YAML snapshot."""
-
-        for (snapshot_date, branch, workflow, snapshot_job), value in snapshot_map.items():
-            if snapshot_date != report_date or branch != source_branch or workflow != workflow_name:
-                continue
-            if (value.test_model and value.test_model in job_name) or snapshot_job in job_name:
-                return value
-
-        for candidate in fallback_snapshots.get((source_branch, workflow_name), []):
-            if (candidate.test_model and candidate.test_model in job_name) or candidate.job_name in job_name:
+        """Match a failed job to the latest Nightly case definition for its branch and hardware."""
+        hardware = hardware_from_workflow_name(workflow_name)
+        for candidate in cases_by_branch_hw.get((source_branch, hardware), []):
+            if candidate.job_name in job_name or (
+                candidate.section != "accuracy"
+                and candidate.test_model
+                and candidate.test_model in job_name
+            ):
                 return candidate
         return None

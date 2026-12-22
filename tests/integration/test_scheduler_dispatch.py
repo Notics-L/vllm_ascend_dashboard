@@ -46,9 +46,39 @@ async def test_pr_schedule_enqueues_a_collector_task() -> None:
 
 @pytest.mark.asyncio
 async def test_ci_schedule_enqueues_a_collector_task() -> None:
+    from database.migrations.ci_workflow_watch_config import run as run_watch_migration
     from database.migrations.task_queue import run as run_task_queue_migration
 
+    from services.ci_workflow_watch import (
+        WorkflowWatchConfigSchema,
+        WorkflowWatchRuleSchema,
+        save_watch_config,
+    )
+
     await run_task_queue_migration()
+    await run_watch_migration()
+    async with SessionLocal() as db:
+        await save_watch_config(
+            db,
+            WorkflowWatchConfigSchema(
+                defaultRepository="vllm-project/vllm-ascend",
+                syncIntervalMinutes=30,
+                syncDaysBack=7,
+                retentionDays=30,
+                failureTrackingRetentionDays=30,
+                rules=[
+                    WorkflowWatchRuleSchema(
+                        id="rule-test-a3",
+                        repository="vllm-project/vllm-ascend",
+                        workflowFile="schedule_nightly_test_a3.yaml",
+                        workflowBranch="main",
+                        displayName="Nightly-A3",
+                        enabled=True,
+                    )
+                ],
+            ),
+            updated_by="test",
+        )
     scheduler = DataSyncScheduler()
     try:
         await scheduler._sync_ci_data_job()

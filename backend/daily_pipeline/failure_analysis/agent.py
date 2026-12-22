@@ -10,11 +10,11 @@ import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Annotated, Literal, TypeVar
+from typing import Annotated, Literal, TypeVar
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -23,34 +23,31 @@ from pydantic import (
     Field,
     HttpUrl,
     StringConstraints,
-    ValidationError,
     field_validator,
     model_validator,
 )
 
-if TYPE_CHECKING:
-    from deepseek_harness import Notification
-
+from daily_pipeline.harness_runtime import (
+    DEFAULT_MODEL as DEFAULT_MODEL,
+)
+from daily_pipeline.harness_runtime import (
+    DEFAULT_PROVIDER as DEFAULT_PROVIDER,
+)
+from daily_pipeline.harness_runtime import (
+    AnalysisError,
+    HarnessOptions,
+    RunPrompt,
+    _tool_preview,
+    open_harness,
+    parse_agent_result,
+)
 
 TOOL_DIR = Path(__file__).resolve().parent
 GITHUB_MCP_TOKEN = "GITHUB_PERSONAL_ACCESS_TOKEN"  # Official GitHub MCP Server setting.
-HARNESS_NATIVE_CACHE = "NARB_NATIVE_CACHE_DIR"  # Bundled Windows native add-on loader setting.
-HARNESS_PACKAGE_CACHE = "PKG_NATIVE_CACHE_PATH"  # Bundled executable native extraction setting.
-REQUEST_TIMEOUT_SECONDS = 60
-TOOL_TRACE_PREVIEW_LIMIT = 1500
-DEFAULT_PROVIDER = "deepseek-official"
-DEFAULT_MODEL = "deepseek-v4-flash"
-MARKDOWN_CODE_BLOCK = re.compile(
-    r"^[ \t]*```([^`\r\n]*)\r?\n(.*?)^[ \t]*```[ \t]*\r?$", re.MULTILINE | re.DOTALL
-)
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 CommitSha = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
 Repository = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$")]
 Category = Literal["code", "version_compatibility", "environment", "insufficient_evidence"]
-
-
-class AnalysisError(RuntimeError):
-    """The analysis could not produce a result for the requested stage."""
 
 
 @dataclass(frozen=True)
@@ -59,22 +56,6 @@ class ActionsLink:
     run_id: str
     attempt: str | None = None
     job_id: str | None = None
-
-
-@dataclass(frozen=True)
-class HarnessOptions:
-    """Runtime options for the independently callable Agent."""
-
-    harness_home: Path
-    workspace: Path | None = None
-    provider: str = DEFAULT_PROVIDER
-    model: str = DEFAULT_MODEL
-    patches: tuple[Path, ...] = ()
-    github_token: str | None = field(default=None, repr=False)
-    runtime_env: dict[str, str] = field(default_factory=dict, repr=False)
-    event_trace: Callable[[dict], None] | None = field(default=None, repr=False)
-    tool_trace: Callable[[str], None] | None = field(default=None, repr=False)
-    stage_trace: Callable[[str], None] | None = field(default=None, repr=False)
 
 
 def is_id(value: str) -> bool:
@@ -180,7 +161,6 @@ class Analysis(ResultModel):
 
 
 StageResult = TypeVar("StageResult", bound=ResultModel)
-RunPrompt = Callable[[str], str]
 RunnerFactory = Callable[[HarnessOptions, Path, AnalysisRequest], AbstractContextManager[RunPrompt]]
 
 
@@ -194,25 +174,7 @@ def run_stage(
         f"Task data\n{json.dumps(data, ensure_ascii=False)}\n"
         f"Output schema\n{json.dumps(result_type.model_json_schema())}"
     )
-    response = run(prompt).strip()
-    if not response.startswith("{"):
-        candidates = [
-            body
-            for language, body in MARKDOWN_CODE_BLOCK.findall(response)
-            if language.strip().lower() in {"", "json"}
-        ]
-        if len(candidates) > 1:
-            raise AnalysisError(f"{skill} returned multiple candidate JSON blocks")
-        if candidates:
-            response = candidates[0]
-    try:
-        return result_type.model_validate_json(response)
-    except ValidationError as exc:
-        error = exc.errors(include_input=False, include_url=False)[0]
-        field_path = ".".join(map(str, error["loc"])) or "response"
-        raise AnalysisError(
-            f"{skill} did not return the required JSON result ({field_path}: {error['type']})"
-        ) from None
+    return parse_agent_result(run(prompt), result_type, skill)
 
 
 def cites_job_log(evidence: list[Evidence], job_url: HttpUrl) -> bool:
@@ -277,29 +239,6 @@ def validate_localization(result: Localization, job_url: HttpUrl | None) -> None
             raise AnalysisError("A diff-based candidate must cite its own PR file changes")
 
 
-def _tool_preview(value: object) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    preview = text[:TOOL_TRACE_PREVIEW_LIMIT].replace("\r", "\\r").replace("\n", "\\n")
-    return preview + "…" if len(text) > TOOL_TRACE_PREVIEW_LIMIT else preview
-
-
-def _trace_tool_notification(trace: Callable[[str], None], notification: Notification) -> None:
-    if notification.method != "session.event":
-        return
-    event = notification.payload["event"]
-    if event["type"] == "tool/call":
-        data = event["data"]
-        trace(
-            f"[DSH tool/call] {data['name']} id={data['callId']} args={_tool_preview(data['arguments'])}"
-        )
-    elif event["type"] == "tool/result":
-        message = event["data"]["message"]
-        trace(
-            f"[DSH tool/result] id={message['toolCallId']} isError={message.get('isError')} "
-            f"output={_tool_preview(message['content'])}"
-        )
-
-
 def _tool_activity(name: str, arguments: object, request: AnalysisRequest) -> str | None:
     """Expose the evidence target without persisting raw tool inputs or output."""
     if isinstance(arguments, str):
@@ -336,19 +275,9 @@ def _tool_activity(name: str, arguments: object, request: AnalysisRequest) -> st
 def harness_runner(
     options: HarnessOptions, workspace: Path, request: AnalysisRequest
 ) -> Iterator[RunPrompt]:
-    # The SDK is an optional dependency of this standalone tool.
-    try:
-        from deepseek_harness import DeepSeekHarness
-        from deepseek_harness.errors import HarnessError
-    except ImportError as exc:
-        requirements = TOOL_DIR / "requirements.txt"
-        raise AnalysisError(f"Install the Harness dependencies listed in {requirements}") from exc
-
     github_token = options.github_token
     if github_token is None:
         github_token = os.getenv(GITHUB_MCP_TOKEN) or ""
-    harness_home = options.harness_home.resolve()
-    harness_home.mkdir(parents=True, exist_ok=True)
     env = {
         "DAILY_FAILURE_ANALYSIS_REQUEST": request.model_dump_json(),
         "DAILY_FAILURE_ANALYSIS_WORKSPACE": str(workspace),
@@ -356,75 +285,10 @@ def harness_runner(
         "DAILY_FAILURE_TOOL_IMPORT_ROOT": str(TOOL_DIR.parents[1]),
         "DAILY_FAILURE_GITHUB_MCP": (which("github-mcp-server") or "") if github_token else "",
         GITHUB_MCP_TOKEN: github_token,
-        **options.runtime_env,
     }
-    if sys.platform == "win32" and not os.getenv(HARNESS_NATIVE_CACHE):
-        env[HARNESS_NATIVE_CACHE] = str(harness_home / "native-cache")
-    if not os.getenv(HARNESS_PACKAGE_CACHE):
-        env[HARNESS_PACKAGE_CACHE] = str(harness_home / "package-cache")
-
-    harness = DeepSeekHarness(
-        profile="sdk",
-        dsh_home=str(harness_home),
-        cwd=str(workspace),
-        patches=(
-            str(TOOL_DIR / "harness.patch.yml"),
-            *(str(path.resolve()) for path in options.patches),
-        ),
-        provider=options.provider,
-        model=options.model,
-        env=env,
-        request_timeout_seconds=REQUEST_TIMEOUT_SECONDS,
-    )
-
-    def on_notification(notification: Notification) -> None:
-        if options.tool_trace:
-            _trace_tool_notification(options.tool_trace, notification)
-        if not options.event_trace or notification.method != "session.event":
-            return
-        event = notification.payload.get("event", {})
-        kind, data = event.get("type"), event.get("data", {})
-        if kind in {"turn/start", "step/start", "step/end", "turn/end"}:
-            options.event_trace({k: v for k, v in {"kind": kind, "turn": data.get("turn"),
-                                                   "step": data.get("step")}.items() if v is not None})
-        elif kind == "llm/retry":
-            failure = data.get("failure")
-            reason = failure.get("code") if isinstance(failure, dict) else None
-            options.event_trace({
-                "kind": kind, "step": data.get("step"), "retry": data.get("retry"),
-                "maxRetries": data.get("maxRetries"),
-                **({"detail": "模型连接异常"} if reason == "TRANSPORT" else {}),
-            })
-        elif kind == "tool/call":
-            detail = _tool_activity(data["name"], data.get("arguments"), request)
-            options.event_trace({
-                "kind": kind, "tool": data["name"], "callId": data["callId"],
-                **({"detail": detail} if detail else {}),
-            })
-        elif kind == "tool/result":
-            msg = data["message"]
-            options.event_trace({"kind": kind, "callId": msg["toolCallId"], "failed": bool(msg.get("isError"))})
-
-    def run(prompt: str) -> str:
-        try:
-            session = harness.start_session()
-            permission = session.run("/permission read-only")
-        except (OSError, HarnessError):
-            raise AnalysisError("Harness could not start a read-only analysis session") from None
-        if permission.finish_reason != "completed":
-            raise AnalysisError("Harness could not select the read-only permission preset")
-        try:
-            result = session.run(prompt, on_notification=on_notification)
-        except (OSError, HarnessError):
-            raise AnalysisError("Harness could not complete the analysis stage") from None
-        if result.finish_reason != "completed":
-            raise AnalysisError(f"Harness did not finish the analysis stage ({result.finish_reason})")
-        return result.final_response
-
-    try:
+    options = replace(options, patches=(TOOL_DIR / "harness.patch.yml", *options.patches))
+    with open_harness(options, workspace, env, lambda name, args: _tool_activity(name, args, request)) as run:
         yield run
-    finally:
-        harness.close()
 
 
 class DailyFailureAgent:

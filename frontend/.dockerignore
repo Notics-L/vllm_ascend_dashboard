@@ -3,3 +3,6 @@ dist
 .git
 *.log
 .env*
+previews
+coverage
+*.tsbuildinfo

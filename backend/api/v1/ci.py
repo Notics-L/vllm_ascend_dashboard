@@ -9,8 +9,8 @@ import json
 import logging
 import re
 import zipfile
-from datetime import UTC, datetime, timedelta, timezone
-from typing import Any
+from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any, Literal
 from xml.sax.saxutils import escape as xml_escape
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,9 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, Response, Up
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from sqlalchemy import case, false, func, or_, select, text
+from pydantic import BaseModel, Field
+from sqlalchemy import String, case, cast, delete, false, func, or_, select, text, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.deps import CurrentAdminUser, CurrentSuperAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
@@ -32,8 +34,10 @@ from contracts.schemas import (
     CISyncResponse,
     CITrend,
     DailyFailureBatchUpdateRequest,
+    DailyFailureFilterOptions,
     DailyFailureJob,
     DailyFailureListResponse,
+    DailyFailurePageResponse,
     DailyFailureStats,
     DailyFailureUpdateRequest,
     FailureAnalysisKnowledgeGraphResponse,
@@ -44,17 +48,30 @@ from contracts.schemas import (
     ModelFoMasterImportRowError,
     ModelFoMasterResponse,
     ModelFoMasterUpdate,
+    NightlyConfigModelFoUpdateRequest,
+    NightlyConfigPlUpdateRequest,
     NightlyGanttResponse,
     NightlyTestCaseCreate,
     NightlyTestCaseResponse,
     NightlyTestCaseUpdate,
+    WorkflowBranchArchiveCreateRequest,
+    WorkflowBranchArchiveItem,
+    WorkflowBranchArchiveListResponse,
+    WorkflowBranchArchiveRecord,
+    WorkflowBranchCard,
+    WorkflowBranchWorkflowSummary,
     WorkflowCaseStats,
     WorkflowLatestResult,
+    WorkflowStatusBranchCardsResponse,
+    WorkflowStatusDeleteRequest,
+    WorkflowStatusPageResponse,
     WorkflowStatusRun,
+    WorkflowStatusSummary,
 )
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
 from infrastructure.persistence.models import (
+    CIBranchCardArchive,
     CIJob,
     CIResult,
     DailyFailureRecord,
@@ -63,8 +80,6 @@ from infrastructure.persistence.models import (
     JobOwner,
     ModelFoMaster,
     NightlyTestCase,
-    ReleaseBuildRun,
-    ReleaseWorkflow,
     WorkflowConfig,
 )
 from infrastructure.persistence.run_attempts import (
@@ -73,6 +88,29 @@ from infrastructure.persistence.run_attempts import (
     is_current_run_attempt,
 )
 from reporting.ci_daily_report_builder import _parse_model_and_yaml
+from services.ci_nightly_config import (
+    hardware_from_workflow_name,
+    sync_nightly_cases_from_yaml_content,
+)
+from services.ci_run_sync import (
+    extract_renamed_branch,
+    match_watch_rules_for_run,
+    refresh_active_runs_from_github,
+    refresh_single_run_from_github,
+    rule_could_match_without_inputs,
+)
+from services.ci_workflow_watch import (
+    WorkflowWatchConfigSchema,
+    fetch_workflow_yaml_inputs,
+    get_watch_config,
+    is_workflow_file_pattern,
+    load_or_fetch_run_inputs,
+    resolve_branch_alias_for_matched_rules,
+    resolve_tracking_for_matched_rules,
+    rule_matches_workflow,
+    rules_need_inputs,
+    save_watch_config,
+)
 from tooling.ci_version_snapshot import (
     get_version_snapshot,
     parse_ci_version_snapshot,
@@ -80,9 +118,9 @@ from tooling.ci_version_snapshot import (
 )
 from tooling.model_fo_mapping import (
     load_model_fo_mappings,
-    lookup_model_fo,
-    seed_missing_model_fo_mappings,
-    set_model_fo_mapping,
+    lookup_case_model_fo,
+    set_case_model_fo_mapping,
+    set_case_pl_mapping,
 )
 from tooling.official_ci_scope import build_official_ci_filter
 
@@ -631,17 +669,16 @@ def _serialize_job_log_summary(record: JobLogSummary) -> dict[str, Any]:
 
 
 _NIGHTLY_TEST_CASE_EXPORT_FIELDS = (
-    "report_date",
     "source_branch",
-    "workflow_name",
+    "hardware",
+    "section",
+    "node_size",
     "job_name",
-    "display_name",
     "test_model",
+    "runner_os",
+    "run_on_recipe",
     "model_fo",
-    "owner",
-    "deployment_type",
-    "notes",
-    "enabled",
+    "pl",
 )
 
 
@@ -691,19 +728,17 @@ async def _build_job_model_fo_map(db: DbSession, jobs: list[CIJob]) -> dict[int,
     if not jobs:
         return {}
 
-    # 1) 批量查 NightlyTestCase 快照：按出现过的 (workflow_name, job_name) 去重查询
-    wf_names = {job.workflow_name for job in jobs if job.workflow_name}
+    # 1) 批量查 NightlyTestCase：按出现过的 (hardware, job_name) 去重查询
+    hw_names = {hardware_from_workflow_name(job.workflow_name) for job in jobs if job.workflow_name}
     jn_names = {job.job_name for job in jobs if job.job_name}
     snapshot_by_wf_job: dict[tuple[str, str], NightlyTestCase] = {}
-    if wf_names and jn_names:
+    if hw_names and jn_names:
         snaps = list((await db.execute(
             select(NightlyTestCase).where(
-                NightlyTestCase.workflow_name.in_(list(wf_names)),
+                NightlyTestCase.hardware.in_(list(hw_names)),
                 NightlyTestCase.job_name.in_(list(jn_names)),
-                NightlyTestCase.enabled.is_(True),
             )
         )).scalars().all())
-        # 每个 (wf, job) 取最新一条
         for snap in snaps:
             snapshot_by_wf_job[(snap.workflow_name, snap.job_name)] = snap
 
@@ -816,9 +851,15 @@ def _nightly_export_run_time_bounds(
 
 
 def _nightly_export_model_fo(snapshot: NightlyTestCase, fo_map: dict[str, str]) -> str:
-    """Keep old snapshot exports complete without overriding stored values."""
+    """Resolve exported Model FO by case name with fallback to normalized model path."""
+    from tooling.model_fo_mapping import lookup_model_fo
 
-    return snapshot.model_fo or lookup_model_fo(fo_map, snapshot.test_model) or ""
+    return (
+        getattr(snapshot, "model_fo", None)
+        or lookup_case_model_fo(fo_map, getattr(snapshot, "job_name", None))
+        or lookup_model_fo(fo_map, getattr(snapshot, "test_model", None))
+        or ""
+    )
 
 
 def _xlsx_column_name(index: int) -> str:
@@ -1228,100 +1269,1124 @@ def _build_workflow_status_run(
     *,
     display_name: str,
     cases: WorkflowCaseStats | None,
+    branch: str | None = None,
+    tracked: bool = False,
 ) -> WorkflowStatusRun:
     category = _workflow_run_category(run, display_name)
     pr_number = _workflow_run_pr_number(run, display_name)
+    resolved_branch = (
+        (branch or "").strip()
+        or extract_renamed_branch(run.data)
+        or _normalize_daily_failure_branch(run.branch)
+        or None
+    )
     return WorkflowStatusRun(
         run_id=run.run_id,
         workflow_name=run.workflow_name,
         display_name=display_name,
         category=category,
+        branch=resolved_branch,
         pr_number=pr_number,
         pr_url=_github_pr_url(pr_number),
         status=run.status,
         conclusion=run.conclusion,
+        hardware=run.hardware,
+        duration_seconds=run.duration_seconds,
+        tracked=tracked,
         created_at=_workflow_run_created_at(run),
         html_url=_github_run_url(run.run_id),
         cases=cases,
     )
 
 
-@router.get("/workflow-status", response_model=list[WorkflowStatusRun])
+@router.get("/workflow-watch-config", response_model=WorkflowWatchConfigSchema)
+async def get_workflow_watch_config(
+    db: DbSession,
+    _: CurrentUser,
+    section: str | None = Query(None),
+):
+    """获取 CI Workflow Status 关注规则配置。"""
+    _ = section
+    return await get_watch_config(db)
+
+
+@router.put("/workflow-watch-config", response_model=WorkflowWatchConfigSchema)
+async def update_workflow_watch_config(
+    payload: WorkflowWatchConfigSchema,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """保存 CI Workflow Status 关注规则配置。"""
+    return await save_watch_config(db, payload, updated_by=current_user.username)
+
+
+@router.get("/workflow-watch-config/workflow-inputs")
+async def get_workflow_yaml_inputs(
+    db: DbSession,
+    _: CurrentUser,
+    workflow_file: str = Query(..., min_length=1),
+    repository: str | None = Query(None),
+    branch: str = Query("main"),
+):
+    """从 GitHub 同步指定代码仓/分支下 Workflow YAML 中定义的 inputs 参数列表。"""
+    cfg = await get_watch_config(db)
+    target_repo = (repository or cfg.defaultRepository).strip()
+    try:
+        workflow_name, inputs = await fetch_workflow_yaml_inputs(
+            db, target_repo, workflow_file, branch
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"读取 Workflow YAML 失败: {exc}",
+        ) from exc
+    return {
+        "repository": target_repo,
+        "workflowFile": workflow_file,
+        "branch": branch,
+        "workflowName": workflow_name,
+        "inputs": [item.model_dump() for item in inputs],
+    }
+
+
+def _unquote_json_scalar(value: Any) -> str | None:
+    """Normalize MySQL JSON_EXTRACT quoted scalars and SQLite raw scalars."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text_val = value.strip()
+        if not text_val or text_val == "null":
+            return None
+        if len(text_val) >= 2 and text_val[0] == '"' and text_val[-1] == '"':
+            try:
+                parsed = json.loads(text_val)
+                return str(parsed) if parsed is not None else None
+            except Exception:  # noqa: BLE001
+                return text_val[1:-1]
+        return text_val
+    return str(value)
+
+
+def _workflow_status_state(item: WorkflowStatusRun) -> str:
+    if item.conclusion == "success":
+        return "success"
+    if item.conclusion in ("skipped", "neutral"):
+        return "skipped"
+    if item.status not in ("completed", "success"):
+        return "running"
+    return "failure"
+
+
+@router.get("/workflow-status", response_model=WorkflowStatusPageResponse)
 async def list_workflow_status_runs(
     db: DbSession,
     _: CurrentUser,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
-    limit: int = Query(1000, ge=1, le=5000),
+    categories: str | None = None,
+    hardware: str | None = None,
+    branch: str | None = None,
+    tracked_only: bool = False,
+    include_cases: bool = True,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=5000),
 ):
-    """Workflow Status 统一列表：CI Run + 镜像构建 Run。"""
-    stmt = select(CIResult)
+    """Workflow Status 分页列表：仅查询 CI 运行自身采集的 CIResult，服务端分页与统计，仅按当前页加载 Job 用例明细。"""
+    selected_categories: set[str] | None = None
+    if categories is not None:
+        parsed_categories = {c.strip() for c in categories.split(",") if c.strip()}
+        selected_categories = parsed_categories or None
+    branch_filter = (branch or "").strip() or None
+    hardware_filter = (hardware or "").strip() or None
+
+    watch_config = await get_watch_config(db)
+    active_rules = [r for r in watch_config.rules if r.enabled]
+    apply_watch_filter = bool(watch_config.filterEnabled and active_rules)
+    need_input_rules = rules_need_inputs(active_rules) if (apply_watch_filter or tracked_only) else False
+
     belonging_time = func.coalesce(CIResult.started_at, CIResult.created_at)
+    base_conditions = []
     if start_time:
-        stmt = stmt.where(belonging_time >= start_time)
+        base_conditions.append(belonging_time >= start_time)
     if end_time:
-        stmt = stmt.where(belonging_time <= end_time)
-    stmt = stmt.order_by(CIResult.started_at.desc(), CIResult.id.desc()).limit(limit)
-    ci_runs = list((await db.execute(stmt)).scalars().all())
+        base_conditions.append(belonging_time <= end_time)
+    if hardware_filter:
+        base_conditions.append(CIResult.hardware == hardware_filter)
 
-    run_ids = [run.run_id for run in ci_runs]
-    jobs_by_run: dict[int, list[CIJob]] = {run_id: [] for run_id in run_ids}
-    if run_ids:
-        job_rows = (await db.execute(
-            select(CIJob).where(CIJob.run_id.in_(run_ids))
-        )).scalars().all()
-        attempt_by_run = {run.run_id: extract_run_attempt(run.data) for run in ci_runs}
-        for job in job_rows:
-            if is_current_run_attempt(job.data, attempt_by_run.get(job.run_id)):
-                jobs_by_run.setdefault(job.run_id, []).append(job)
+    ci_runs_by_id: dict[int, CIResult] = {}
+    success_count = 0
+    failure_count = 0
+    running_count = 0
 
-    items: dict[int, WorkflowStatusRun] = {}
-    for run in ci_runs:
-        display_name = _workflow_run_display_name(run)
-        items[run.run_id] = _build_workflow_status_run(
-            run,
-            display_name=display_name,
-            cases=_workflow_case_stats(jobs_by_run.get(run.run_id, [])),
+    if not apply_watch_filter and selected_categories is None and not tracked_only and branch_filter is None:
+        # 真正的数据库侧聚合 + LIMIT/OFFSET 分页，避免把全表 CIResult.data 拉进内存
+        summary_stmt = select(CIResult.status, CIResult.conclusion, func.count(CIResult.id))
+        if base_conditions:
+            summary_stmt = summary_stmt.where(*base_conditions)
+        summary_stmt = summary_stmt.group_by(CIResult.status, CIResult.conclusion)
+        summary_rows = (await db.execute(summary_stmt)).all()
+        total = 0
+        for row_status, row_conclusion, cnt in summary_rows:
+            c = int(cnt or 0)
+            total += c
+            if row_conclusion == "success":
+                success_count += c
+            elif row_conclusion in ("skipped", "neutral"):
+                continue
+            elif row_status not in ("completed", "success"):
+                running_count += c
+            else:
+                failure_count += c
+
+        offset = (page - 1) * page_size
+        page_stmt = select(CIResult)
+        if base_conditions:
+            page_stmt = page_stmt.where(*base_conditions)
+        page_stmt = (
+            page_stmt.order_by(belonging_time.desc(), CIResult.id.desc())
+            .offset(offset)
+            .limit(page_size)
         )
+        page_ci_runs = list((await db.execute(page_stmt)).scalars().all())
+        ci_runs_by_id = {run.run_id: run for run in page_ci_runs}
+        page_items = [
+            _build_workflow_status_run(
+                run,
+                display_name=_workflow_run_display_name(run),
+                cases=None,
+            )
+            for run in page_ci_runs
+        ]
+    else:
+        # 筛选模式（规则/分类筛选）：单次读取 CIResult.data 并在 Python 中解析一次，
+        # 避免 MySQL 对同一行重复执行多次 JSON_VALID + JSON_EXTRACT。
+        light_stmt = select(
+            CIResult.id,
+            CIResult.run_id,
+            CIResult.workflow_name,
+            CIResult.status,
+            CIResult.conclusion,
+            CIResult.event,
+            CIResult.branch,
+            CIResult.started_at,
+            CIResult.created_at,
+            CIResult.data,
+        )
+        if base_conditions:
+            light_stmt = light_stmt.where(*base_conditions)
+        light_stmt = light_stmt.order_by(belonging_time.desc(), CIResult.id.desc())
+        light_rows = (await db.execute(light_stmt)).all()
 
-    image_stmt = (
-        select(ReleaseBuildRun, ReleaseWorkflow)
-        .join(ReleaseWorkflow, ReleaseWorkflow.id == ReleaseBuildRun.workflow_id)
-        .where(ReleaseWorkflow.enabled.is_(True))
-    )
-    if start_time:
-        image_stmt = image_stmt.where(ReleaseBuildRun.created_at_remote >= start_time)
-    if end_time:
-        image_stmt = image_stmt.where(ReleaseBuildRun.created_at_remote <= end_time)
-    image_stmt = image_stmt.order_by(ReleaseBuildRun.created_at_remote.desc()).limit(limit)
-    image_rows = (await db.execute(image_stmt)).all()
-    for run, workflow in image_rows:
-        if run.github_run_id in items:
-            continue
-        status_value = run.status or ""
-        if status_value in {"success", "failure", "cancelled", "skipped", "neutral", "timed_out"}:
-            normalized_status = "completed"
-            conclusion = status_value
+        candidates: list[dict[str, Any]] = []
+        run_meta: dict[int, dict[str, Any]] = {}
+        for row in light_rows:
+            payload = _json_object(row.data)
+            raw_name = payload.get("name")
+            display_name = str(raw_name).strip() if raw_name else row.workflow_name
+            lowered = display_name.lower()
+            if "(pr)" in lowered or row.event == "pull_request":
+                category = "PR"
+            elif "(daily)" in lowered or "schedule daily" in lowered:
+                category = "Daily"
+            elif display_name.startswith("Image") or "image build" in lowered:
+                category = "Image"
+            elif display_name.startswith("Nightly-"):
+                category = "scheduled"
+            elif display_name.startswith("Weekly"):
+                category = "Weekly"
+            elif "build" in lowered:
+                category = "Image"
+            else:
+                category = "Other"
+
+            if selected_categories is not None and category not in selected_categories:
+                continue
+
+            raw_path = payload.get("path")
+            wf_path = str(raw_path).strip() if raw_path else None
+            raw_branch = payload.get("head_branch")
+            head_branch = str(raw_branch).strip() if raw_branch else row.branch
+            raw_event = payload.get("event")
+            ev = str(raw_event).strip() if raw_event else row.event
+            candidates.append(
+                {
+                    "run_id": row.run_id,
+                    "workflow_name": row.workflow_name,
+                    "display_name": display_name,
+                    "status": row.status,
+                    "conclusion": row.conclusion,
+                    "created_at": row.started_at or row.created_at,
+                }
+            )
+            run_meta[row.run_id] = {
+                "workflow_name": row.workflow_name,
+                "display_name": display_name,
+                "workflow_path": wf_path,
+                "head_branch": head_branch,
+                "renamed_branch": extract_renamed_branch(row.data),
+                "event": ev,
+                "sample_job_id": None,
+            }
+
+        resolved_branch_by_run: dict[int, str] = {}
+        tracked_by_run: dict[int, bool] = {}
+        if apply_watch_filter or tracked_only:
+            candidate_meta = {
+                rid: meta for rid, meta in run_meta.items()
+                if not active_rules
+                or any(
+                    rule_matches_workflow(
+                        rule,
+                        workflow_name=meta["workflow_name"],
+                        display_name=meta["display_name"],
+                        workflow_path=meta.get("workflow_path"),
+                    )
+                    for rule in active_rules
+                )
+            }
+            if need_input_rules and candidate_meta:
+                # GET 接口只读本地 DB inputs 缓存，不在页面查询时同步拉取 GitHub 日志。
+                inputs_cache = await load_or_fetch_run_inputs(
+                    db,
+                    watch_config.defaultRepository or "",
+                    candidate_meta,
+                    fetch_missing=False,
+                )
+            else:
+                inputs_cache = {}
+            matched_candidates: list[dict[str, Any]] = []
+            for entry in candidates:
+                rid = entry["run_id"]
+                meta = run_meta.get(rid, {})
+                cached = inputs_cache.get(rid)
+                wf_path_val = meta.get("workflow_path") or (cached.workflow_path if cached else None)
+                head_branch_val = meta.get("head_branch") or (cached.head_branch if cached else None)
+                event_val = meta.get("event") or (cached.event if cached else None)
+                inputs_val = (
+                    cached.inputs_json
+                    if (cached and isinstance(cached.inputs_json, dict) and cached.inputs_json)
+                    else None
+                )
+                matched_rules = match_watch_rules_for_run(
+                    watch_config,
+                    workflow_name=meta.get("workflow_name", entry["workflow_name"]),
+                    display_name=meta.get("display_name", entry["display_name"]),
+                    workflow_path=wf_path_val,
+                    head_branch=head_branch_val,
+                    event=event_val,
+                    inputs=inputs_val,
+                )
+                if apply_watch_filter and not matched_rules:
+                    continue
+                if matched_rules:
+                    alias = resolve_branch_alias_for_matched_rules(
+                        matched_rules,
+                        head_branch=head_branch_val,
+                        event=event_val,
+                        inputs=inputs_val,
+                    )
+                    if alias:
+                        resolved_branch_by_run[rid] = alias
+                if active_rules:
+                    is_tracked, tracked_alias = resolve_tracking_for_matched_rules(
+                        matched_rules,
+                        head_branch=head_branch_val,
+                        event=event_val,
+                        inputs=inputs_val,
+                    )
+                    if tracked_alias:
+                        resolved_branch_by_run[rid] = tracked_alias
+                else:
+                    is_tracked = True
+                if tracked_only and not is_tracked:
+                    continue
+                tracked_by_run[rid] = is_tracked
+                matched_candidates.append(entry)
         else:
-            normalized_status = status_value or "in_progress"
-            conclusion = None
-        items[run.github_run_id] = WorkflowStatusRun(
-            run_id=run.github_run_id,
-            workflow_name=workflow.workflow_name,
-            display_name=workflow.workflow_name,
-            category="Image",
-            status=normalized_status,
-            conclusion=conclusion,
-            created_at=run.created_at_remote or run.created_at,
-            html_url=_github_run_url(run.github_run_id),
-            cases=None,
+            matched_candidates = candidates
+
+        if branch_filter is not None:
+            branch_lower = branch_filter.lower()
+            filtered_by_branch: list[dict[str, Any]] = []
+            for entry in matched_candidates:
+                rid = entry["run_id"]
+                meta = run_meta.get(rid, {})
+                eff_branch = (
+                    resolved_branch_by_run.get(rid)
+                    or meta.get("renamed_branch")
+                    or _normalize_daily_failure_branch(meta.get("head_branch"))
+                    or ""
+                )
+                eff_lower = eff_branch.lower()
+                if branch_lower == "releases":
+                    if not eff_lower.startswith("releases"):
+                        continue
+                elif eff_lower != branch_lower:
+                    continue
+                filtered_by_branch.append(entry)
+            matched_candidates = filtered_by_branch
+
+        for entry in matched_candidates:
+            concl = entry["conclusion"]
+            st = entry["status"]
+            if concl == "success":
+                success_count += 1
+            elif concl in ("skipped", "neutral"):
+                continue
+            elif st not in ("completed", "success"):
+                running_count += 1
+            else:
+                failure_count += 1
+
+        total = len(matched_candidates)
+        offset = (page - 1) * page_size
+        page_run_ids = [entry["run_id"] for entry in matched_candidates[offset : offset + page_size]]
+        page_items = []
+        if page_run_ids:
+            fetched_runs = list(
+                (await db.execute(select(CIResult).where(CIResult.run_id.in_(page_run_ids))))
+                .scalars()
+                .all()
+            )
+            ci_runs_by_id = {run.run_id: run for run in fetched_runs}
+            for rid in page_run_ids:
+                run = ci_runs_by_id.get(rid)
+                if run is None:
+                    continue
+                page_items.append(
+                    _build_workflow_status_run(
+                        run,
+                        display_name=_workflow_run_display_name(run),
+                        cases=None,
+                        branch=resolved_branch_by_run.get(rid),
+                        tracked=tracked_by_run.get(rid, False),
+                    )
+                )
+
+    # Only load lightweight CIJob columns for CI runs on the current page (skipping CIJob.data on single-attempt runs)
+    page_ci_run_ids = [item.run_id for item in page_items if item.run_id in ci_runs_by_id]
+    if include_cases and page_ci_run_ids:
+        attempt_by_run = {
+            rid: extract_run_attempt(ci_runs_by_id[rid].data)
+            for rid in page_ci_run_ids
+        }
+        cases_by_run = await _load_workflow_case_stats_by_run(db, page_ci_run_ids, attempt_by_run)
+        for item in page_items:
+            if item.run_id in cases_by_run:
+                item.cases = cases_by_run[item.run_id]
+
+    return WorkflowStatusPageResponse(
+        items=page_items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        stats=WorkflowStatusSummary(
+            total=total,
+            success=success_count,
+            failure=failure_count,
+            running=running_count,
+        ),
+        filter_enabled=apply_watch_filter,
+        enabled_rule_count=len(active_rules),
+    )
+
+
+async def _load_workflow_case_stats_by_run(
+    db: AsyncSession,
+    run_ids: list[int],
+    attempt_by_run: dict[int, int | None],
+) -> dict[int, WorkflowCaseStats | None]:
+    """Compute WorkflowCaseStats per run_id without reading CIJob.data for single-attempt runs."""
+    if not run_ids:
+        return {}
+
+    single_attempt_ids: list[int] = []
+    rerun_ids: list[int] = []
+    for rid in run_ids:
+        attempt = attempt_by_run.get(rid)
+        if attempt is not None and attempt > 1:
+            rerun_ids.append(rid)
+        else:
+            single_attempt_ids.append(rid)
+
+    jobs_by_run: dict[int, list[Any]] = {rid: [] for rid in run_ids}
+    if single_attempt_ids:
+        rows = (
+            await db.execute(
+                select(
+                    CIJob.run_id,
+                    CIJob.job_name,
+                    CIJob.status,
+                    CIJob.conclusion,
+                ).where(CIJob.run_id.in_(single_attempt_ids))
+            )
+        ).all()
+        for row in rows:
+            jobs_by_run.setdefault(row.run_id, []).append(row)
+
+    if rerun_ids:
+        valid_job_json = func.json_valid(CIJob.data)
+        rows = (
+            await db.execute(
+                select(
+                    CIJob.run_id,
+                    CIJob.job_name,
+                    CIJob.status,
+                    CIJob.conclusion,
+                    case(
+                        (valid_job_json, func.json_extract(CIJob.data, "$.run_attempt")),
+                        else_=None,
+                    ).label("job_run_attempt"),
+                ).where(CIJob.run_id.in_(rerun_ids))
+            )
+        ).all()
+        for row in rows:
+            target_attempt = attempt_by_run.get(row.run_id)
+            if target_attempt is not None:
+                raw_ja = _unquote_json_scalar(row.job_run_attempt)
+                try:
+                    ja = int(raw_ja) if raw_ja is not None else None
+                except ValueError:
+                    ja = None
+                if ja is not None and ja != target_attempt:
+                    continue
+            jobs_by_run.setdefault(row.run_id, []).append(row)
+
+    return {rid: _workflow_case_stats(jobs_by_run.get(rid, [])) for rid in run_ids}
+
+
+def _branch_card_sort_key(card: WorkflowBranchCard) -> tuple[int, tuple[int, ...], str]:
+    """Order branch cards: main -> main* custom -> releases/v* desc -> others asc."""
+    name = (card.branch or "").strip()
+    low = name.lower()
+    if low == "main":
+        return (0, (), low)
+    if low.startswith("main"):
+        return (1, (), low)
+    ver_match = re.match(r"^releases/v(\d+(?:\.\d+)*)", low)
+    if ver_match:
+        nums = tuple(-int(p) for p in ver_match.group(1).split("."))
+        return (2, nums, low)
+    if low.startswith("releases/"):
+        return (3, (), low)
+    return (4, (), low)
+
+
+@router.get("/workflow-status/branch-cards", response_model=WorkflowStatusBranchCardsResponse)
+async def list_workflow_status_branch_cards(
+    db: DbSession,
+    _: CurrentUser,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    branch: str | None = None,
+    max_runs_per_workflow: int = Query(20, ge=1, le=50),
+):
+    """按分支聚合展示已启用且开启「参与聚合」开关的规则所匹配的 Workflow 卡片（不限制分类，完全由规则决定）。"""
+    watch_config = await get_watch_config(db)
+    active_rules = [r for r in watch_config.rules if r.enabled]
+    agg_rules = [r for r in active_rules if r.participateAggregation]
+    if not agg_rules:
+        return WorkflowStatusBranchCardsResponse(
+            cards=[],
+            aggregation_rule_count=0,
+            total_branches=0,
+            total_workflows=0,
+            total_runs=0,
         )
 
-    return sorted(
-        items.values(),
-        key=lambda item: item.created_at.timestamp() if item.created_at else 0,
-        reverse=True,
-    )[:limit]
+    belonging_time = func.coalesce(CIResult.started_at, CIResult.created_at)
+    base_conditions = []
+    if start_time:
+        base_conditions.append(belonging_time >= start_time)
+    if end_time:
+        base_conditions.append(belonging_time <= end_time)
+
+    light_stmt = select(
+        CIResult.id,
+        CIResult.run_id,
+        CIResult.workflow_name,
+        CIResult.status,
+        CIResult.conclusion,
+        CIResult.event,
+        CIResult.branch,
+        CIResult.started_at,
+        CIResult.created_at,
+        CIResult.data,
+    )
+    if base_conditions:
+        light_stmt = light_stmt.where(*base_conditions)
+    light_stmt = light_stmt.order_by(belonging_time.desc(), CIResult.id.desc())
+    light_rows = (await db.execute(light_stmt)).all()
+
+    candidates: list[dict[str, Any]] = []
+    candidate_meta: dict[int, dict[str, Any]] = {}
+    for row in light_rows:
+        payload = _json_object(row.data)
+        raw_name = payload.get("name")
+        display_name = str(raw_name).strip() if raw_name else row.workflow_name
+        raw_event = payload.get("event")
+        ev = str(raw_event).strip() if raw_event else row.event
+        raw_path = payload.get("path")
+        wf_path = str(raw_path).strip() if raw_path else None
+        raw_branch = payload.get("head_branch")
+        head_branch = str(raw_branch).strip() if raw_branch else row.branch
+        if not any(
+            rule_could_match_without_inputs(
+                rule,
+                workflow_name=row.workflow_name,
+                display_name=display_name,
+                workflow_path=wf_path,
+                head_branch=head_branch,
+                event=ev,
+            )
+            for rule in agg_rules
+        ):
+            continue
+
+        raw_attempt = payload.get("run_attempt")
+        try:
+            run_attempt = int(raw_attempt) if raw_attempt is not None else None
+        except (TypeError, ValueError):
+            run_attempt = None
+
+        raw_created = payload.get("created_at") or payload.get("run_started_at")
+        parsed_created: datetime | None = None
+        if isinstance(raw_created, str) and raw_created:
+            try:
+                parsed_created = datetime.fromisoformat(raw_created.replace("Z", "+00:00"))
+            except ValueError:
+                parsed_created = None
+
+        candidates.append(
+            {
+                "run_id": row.run_id,
+                "workflow_name": row.workflow_name,
+                "display_name": display_name,
+                "workflow_path": wf_path,
+                "head_branch": head_branch,
+                "event": ev,
+                "status": row.status,
+                "conclusion": row.conclusion,
+                "run_attempt": run_attempt,
+                "created_at": parsed_created or row.started_at or row.created_at,
+                "stamped_renamed_branch": extract_renamed_branch(payload),
+            }
+        )
+        candidate_meta[row.run_id] = {
+            "workflow_name": row.workflow_name,
+            "display_name": display_name,
+            "workflow_path": wf_path,
+            "head_branch": head_branch,
+            "event": ev,
+        }
+
+    if not candidates:
+        return WorkflowStatusBranchCardsResponse(
+            cards=[],
+            aggregation_rule_count=len(agg_rules),
+            total_branches=0,
+            total_workflows=0,
+            total_runs=0,
+        )
+
+    need_input_rules = rules_need_inputs(active_rules)
+    inputs_cache: dict[int, Any] = {}
+    if need_input_rules and candidate_meta:
+        # 交互式聚合视图只读本地 DB 缓存，不在 GET 请求中同步阻塞拉取 GitHub 日志。
+        inputs_cache = await load_or_fetch_run_inputs(
+            db,
+            watch_config.defaultRepository or "",
+            candidate_meta,
+            fetch_missing=False,
+        )
+
+    branch_filter = (branch or "").strip()
+    grouped: dict[str, dict[str, dict[str, Any]]] = {}
+    branch_is_custom: dict[str, bool] = {}
+    total_matched_runs = 0
+
+    for entry in candidates:
+        rid = entry["run_id"]
+        cached = inputs_cache.get(rid)
+        wf_path = entry["workflow_path"] or (cached.workflow_path if cached else None)
+        head_branch = entry["head_branch"] or (cached.head_branch if cached else None)
+        ev = entry["event"] or (cached.event if cached else None)
+        inputs_map = (
+            cached.inputs_json
+            if (cached and isinstance(cached.inputs_json, dict) and cached.inputs_json)
+            else None
+        )
+
+        matched_all = match_watch_rules_for_run(
+            watch_config,
+            workflow_name=entry["workflow_name"],
+            display_name=entry["display_name"],
+            workflow_path=wf_path,
+            head_branch=head_branch,
+            event=ev,
+            inputs=inputs_map,
+        )
+        matched_agg = [r for r in matched_all if r.participateAggregation]
+        if not matched_agg:
+            continue
+
+        custom_branch = resolve_branch_alias_for_matched_rules(
+            matched_agg,
+            head_branch=head_branch,
+            event=ev,
+            inputs=inputs_map,
+        )
+        if not custom_branch:
+            custom_branch = resolve_branch_alias_for_matched_rules(
+                matched_all,
+                head_branch=head_branch,
+                event=ev,
+                inputs=inputs_map,
+            )
+        if not custom_branch and entry.get("stamped_renamed_branch"):
+            has_alias_rule = any(
+                (r.branchAlias or "").strip()
+                or any((tr.branchName or "").strip() for tr in r.trackingRules)
+                for r in matched_all
+            )
+            if has_alias_rule:
+                custom_branch = entry["stamped_renamed_branch"]
+
+        if custom_branch:
+            resolved_branch = custom_branch
+            is_custom = True
+        else:
+            resolved_branch = _normalize_daily_failure_branch(head_branch) or (head_branch or "").strip() or "unknown"
+            is_custom = False
+
+        if branch_filter and resolved_branch != branch_filter:
+            continue
+
+        rule_display_name: str | None = None
+        for r in matched_agg:
+            dn = (r.displayName or "").strip()
+            if dn and not is_workflow_file_pattern(r.workflowFile):
+                rule_display_name = dn
+                break
+
+        wf_key = (entry["workflow_name"] or entry["display_name"] or "").strip() or f"run-{rid}"
+        branch_bucket = grouped.setdefault(resolved_branch, {})
+        branch_is_custom[resolved_branch] = branch_is_custom.get(resolved_branch, False) or is_custom
+        wf_bucket = branch_bucket.get(wf_key)
+        if wf_bucket is None:
+            wf_bucket = {
+                "workflow_key": wf_key,
+                "workflow_name": entry["workflow_name"],
+                "display_name": entry["workflow_name"] or entry["display_name"],
+                "rule_display_name": rule_display_name,
+                "run_ids": [],
+                "total_runs": 0,
+                "success_runs": 0,
+                "failure_runs": 0,
+                "running_runs": 0,
+            }
+            branch_bucket[wf_key] = wf_bucket
+        elif not wf_bucket["rule_display_name"] and rule_display_name:
+            wf_bucket["rule_display_name"] = rule_display_name
+
+        wf_bucket["total_runs"] += 1
+        total_matched_runs += 1
+        concl = entry["conclusion"]
+        st = entry["status"]
+        if concl == "success":
+            wf_bucket["success_runs"] += 1
+        elif concl in ("skipped", "neutral"):
+            pass
+        elif st not in ("completed", "success"):
+            wf_bucket["running_runs"] += 1
+        else:
+            wf_bucket["failure_runs"] += 1
+
+        if len(wf_bucket["run_ids"]) < max_runs_per_workflow:
+            wf_bucket["run_ids"].append(rid)
+
+    included_run_ids = [
+        rid
+        for wf_map in grouped.values()
+        for wf_bucket in wf_map.values()
+        for rid in wf_bucket["run_ids"]
+    ]
+    if not included_run_ids:
+        return WorkflowStatusBranchCardsResponse(
+            cards=[],
+            aggregation_rule_count=len(agg_rules),
+            total_branches=0,
+            total_workflows=0,
+            total_runs=0,
+        )
+
+    entry_by_run_id = {entry["run_id"]: entry for entry in candidates}
+    attempt_by_run = {
+        rid: entry_by_run_id[rid]["run_attempt"]
+        for rid in included_run_ids
+        if rid in entry_by_run_id
+    }
+    cases_by_run = await _load_workflow_case_stats_by_run(db, included_run_ids, attempt_by_run)
+
+    cards: list[WorkflowBranchCard] = []
+    total_workflows = 0
+    for branch_name, wf_map in grouped.items():
+        wf_items: list[WorkflowBranchWorkflowSummary] = []
+        success_wfs = 0
+        failure_wfs = 0
+        running_wfs = 0
+        latest_branch_dt: datetime | None = None
+
+        for wf_key in sorted(wf_map.keys(), key=lambda s: s.lower()):
+            bucket = wf_map[wf_key]
+            built_runs: list[WorkflowStatusRun] = []
+            for rid in bucket["run_ids"]:
+                entry = entry_by_run_id.get(rid)
+                if entry is None:
+                    continue
+                disp = entry["display_name"]
+                lowered = disp.lower()
+                ev = entry["event"]
+                if "(pr)" in lowered or ev == "pull_request":
+                    cat = "PR"
+                elif "(daily)" in lowered or "schedule daily" in lowered:
+                    cat = "Daily"
+                elif disp.startswith("Image") or "image build" in lowered:
+                    cat = "Image"
+                elif disp.startswith("Nightly-"):
+                    cat = "scheduled"
+                elif disp.startswith("Weekly"):
+                    cat = "Weekly"
+                elif "build" in lowered:
+                    cat = "Image"
+                else:
+                    cat = "Other"
+                pr_match = re.search(r"\(PR\)\s*#?(\d+)", disp, flags=re.IGNORECASE)
+                pr_num = int(pr_match.group(1)) if pr_match else None
+                built_runs.append(
+                    WorkflowStatusRun(
+                        run_id=rid,
+                        workflow_name=entry["workflow_name"],
+                        display_name=disp,
+                        category=cat,
+                        branch=branch_name,
+                        pr_number=pr_num,
+                        pr_url=_github_pr_url(pr_num),
+                        status=entry["status"],
+                        conclusion=entry["conclusion"],
+                        created_at=entry["created_at"],
+                        html_url=_github_run_url(rid),
+                        cases=cases_by_run.get(rid),
+                    )
+                )
+            if not built_runs:
+                continue
+            latest_run = built_runs[0]
+            latest_state = _workflow_status_state(latest_run)
+            if latest_state == "success":
+                success_wfs += 1
+            elif latest_state == "running":
+                running_wfs += 1
+            elif latest_state == "failure":
+                failure_wfs += 1
+
+            if latest_run.created_at is not None:
+                cand_dt = latest_run.created_at
+                if latest_branch_dt is None:
+                    latest_branch_dt = cand_dt
+                else:
+                    lhs = cand_dt.astimezone(UTC).replace(tzinfo=None) if cand_dt.tzinfo else cand_dt
+                    rhs = latest_branch_dt.astimezone(UTC).replace(tzinfo=None) if latest_branch_dt.tzinfo else latest_branch_dt
+                    if lhs > rhs:
+                        latest_branch_dt = cand_dt
+
+            wf_items.append(
+                WorkflowBranchWorkflowSummary(
+                    workflow_key=bucket["workflow_key"],
+                    workflow_name=bucket["workflow_name"],
+                    display_name=bucket["display_name"],
+                    rule_display_name=bucket["rule_display_name"],
+                    latest_run=latest_run,
+                    runs=built_runs,
+                    total_runs=bucket["total_runs"],
+                    success_runs=bucket["success_runs"],
+                    failure_runs=bucket["failure_runs"],
+                    running_runs=bucket["running_runs"],
+                )
+            )
+
+        if not wf_items:
+            continue
+        total_workflows += len(wf_items)
+        cards.append(
+            WorkflowBranchCard(
+                branch=branch_name,
+                is_custom_branch=branch_is_custom.get(branch_name, False),
+                workflows=wf_items,
+                total_workflows=len(wf_items),
+                success_workflows=success_wfs,
+                failure_workflows=failure_wfs,
+                running_workflows=running_wfs,
+                latest_created_at=latest_branch_dt,
+            )
+        )
+
+    cards.sort(key=_branch_card_sort_key)
+    return WorkflowStatusBranchCardsResponse(
+        cards=cards,
+        aggregation_rule_count=len(agg_rules),
+        total_branches=len(cards),
+        total_workflows=total_workflows,
+        total_runs=total_matched_runs,
+    )
+
+
+def _serialize_branch_archive(row: CIBranchCardArchive) -> WorkflowBranchArchiveRecord:
+    raw_items = row.items_json if isinstance(row.items_json, list) else []
+    parsed_items: list[WorkflowBranchArchiveItem] = []
+    for item in raw_items:
+        try:
+            parsed_items.append(WorkflowBranchArchiveItem.model_validate(item))
+        except Exception:  # noqa: BLE001
+            continue
+    archived_at = row.archived_at
+    if archived_at is not None and archived_at.tzinfo is None:
+        archived_at = archived_at.replace(tzinfo=UTC)
+    return WorkflowBranchArchiveRecord(
+        id=row.id,
+        branch=row.branch,
+        is_custom_branch=bool(row.is_custom_branch),
+        title=row.title,
+        note=row.note,
+        total_workflows=int(row.total_workflows or len(parsed_items)),
+        success_workflows=int(row.success_workflows or 0),
+        failure_workflows=int(row.failure_workflows or 0),
+        running_workflows=int(row.running_workflows or 0),
+        items=parsed_items,
+        archived_by=row.archived_by,
+        archived_at=archived_at or datetime.now(UTC),
+    )
+
+
+@router.post("/workflow-status/branch-archives", response_model=WorkflowBranchArchiveRecord, status_code=status.HTTP_201_CREATED)
+async def create_workflow_branch_archive(
+    payload: WorkflowBranchArchiveCreateRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """归档分支聚合卡片当前展示的 Workflow 快照到数据库。"""
+    branch = payload.branch.strip()
+    if not branch:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="分支名不能为空")
+
+    success_count = 0
+    failure_count = 0
+    running_count = 0
+    serialized_items: list[dict[str, Any]] = []
+    for item in payload.items:
+        concl = (item.conclusion or "").lower()
+        st = (item.status or "").lower()
+        if concl == "success":
+            success_count += 1
+        elif concl in ("skipped", "neutral"):
+            pass
+        elif st not in ("completed", "success"):
+            running_count += 1
+        else:
+            failure_count += 1
+        serialized_items.append(item.model_dump(mode="json"))
+
+    row = CIBranchCardArchive(
+        branch=branch[:255],
+        is_custom_branch=bool(payload.is_custom_branch),
+        title=(payload.title or "").strip()[:255] or None,
+        note=(payload.note or "").strip()[:500] or None,
+        total_workflows=len(serialized_items),
+        success_workflows=success_count,
+        failure_workflows=failure_count,
+        running_workflows=running_count,
+        items_json=serialized_items,
+        archived_by=getattr(current_user, "username", None),
+        archived_at=datetime.now(UTC).replace(tzinfo=None),
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return _serialize_branch_archive(row)
+
+
+@router.get("/workflow-status/branch-archives", response_model=WorkflowBranchArchiveListResponse)
+async def list_workflow_branch_archives(
+    db: DbSession,
+    _: CurrentUser,
+    branch: str | None = None,
+    keyword: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+):
+    """分页查询分支聚合历史归档快照列表。"""
+    conditions = []
+    branch_clean = (branch or "").strip()
+    if branch_clean:
+        conditions.append(CIBranchCardArchive.branch == branch_clean)
+    kw = (keyword or "").strip()
+    if kw:
+        pattern = f"%{kw}%"
+        conditions.append(
+            or_(
+                CIBranchCardArchive.branch.ilike(pattern),
+                CIBranchCardArchive.title.ilike(pattern),
+                CIBranchCardArchive.note.ilike(pattern),
+                CIBranchCardArchive.archived_by.ilike(pattern),
+                cast(CIBranchCardArchive.items_json, String).ilike(pattern),
+            )
+        )
+
+    count_stmt = select(func.count(CIBranchCardArchive.id))
+    list_stmt = select(CIBranchCardArchive)
+    if conditions:
+        count_stmt = count_stmt.where(*conditions)
+        list_stmt = list_stmt.where(*conditions)
+
+    total = int((await db.execute(count_stmt)).scalar() or 0)
+    rows = (
+        await db.execute(
+            list_stmt.order_by(CIBranchCardArchive.archived_at.desc(), CIBranchCardArchive.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).scalars().all()
+    branch_rows = (
+        await db.execute(
+            select(CIBranchCardArchive.branch).distinct().order_by(CIBranchCardArchive.branch.asc())
+        )
+    ).scalars().all()
+
+    return WorkflowBranchArchiveListResponse(
+        items=[_serialize_branch_archive(r) for r in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+        branches=[str(b) for b in branch_rows if b],
+    )
+
+
+@router.delete("/workflow-status/branch-archives/{archive_id}")
+async def delete_workflow_branch_archive(
+    archive_id: int,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """删除一条分支聚合历史归档（归档人或管理员可删除）。"""
+    row = await db.get(CIBranchCardArchive, archive_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="归档记录不存在")
+    role = str(getattr(current_user, "role", "") or "").lower()
+    username = getattr(current_user, "username", None)
+    if role not in ("admin", "super_admin") and row.archived_by != username:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅管理员或归档人可删除该记录")
+    await db.delete(row)
+    await db.commit()
+    return {"deleted": True, "id": archive_id}
+
+
+@router.post("/workflow-status/sync")
+async def trigger_workflow_status_sync(
+    db: DbSession,
+    _: CurrentUser,
+):
+    """立即触发一次 CI 采集任务（按关注配置的仓库、历史窗口与启用规则），完成后由前端自动刷新。"""
+    from sqlalchemy import text
+
+    from infrastructure.tasks.task_manager import TaskManager
+
+    watch_cfg = await get_watch_config(db)
+    repo_str = (watch_cfg.defaultRepository or "").strip()
+    active_rules = [r for r in watch_cfg.rules if r.enabled]
+    if not repo_str or not active_rules:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请先在关注配置中设置代码仓并启用至少一条 Workflow 规则",
+        )
+
+    params = {
+        "days_back": settings.CI_SYNC_DAYS_BACK,
+        "use_db_sync_window": True,
+        "max_runs": settings.CI_SYNC_MAX_RUNS_PER_WORKFLOW,
+        "force_full_refresh": False,
+    }
+    task_id = await TaskManager.create_task(
+        db,
+        "ci_sync",
+        params,
+        "ci_sync:active",
+        required_capability="python",
+        priority=10,
+    )
+    await db.commit()
+
+    already_running = False
+    if task_id is None:
+        already_running = True
+        active_row = (
+            await db.execute(
+                text("""
+                    SELECT id FROM collection_tasks
+                    WHERE task_type = 'ci_sync' AND status IN ('pending', 'running')
+                    ORDER BY id DESC
+                    LIMIT 1
+                """)
+            )
+        ).mappings().first()
+        task_id = int(active_row["id"]) if active_row else None
+
+    return {
+        "success": True,
+        "already_running": already_running,
+        "task_id": task_id,
+        "message": (
+            "已有采集任务正在执行，完成后将自动刷新"
+            if already_running
+            else "已触发立即采集，入库完成后将自动刷新"
+        ),
+    }
+
+
+@router.post("/workflow-status/refresh-active")
+async def refresh_active_workflow_runs(
+    db: DbSession,
+    _: CurrentUser,
+    limit: int = Query(20, ge=1, le=50),
+):
+    """刷新已采集的非成功活跃 Run（不做新 Run 发现采集，已成功 Run 直接跳过）。"""
+    return await refresh_active_runs_from_github(db, limit=limit)
+
+
+@router.post("/workflow-status/delete")
+async def delete_workflow_status_runs(
+    payload: WorkflowStatusDeleteRequest,
+    db: DbSession,
+    _: CurrentAdminUser,
+):
+    """批量删除指定的 Workflow Run 及关联的 Job、Inputs 缓存和失败追踪记录（需管理员）。"""
+    from infrastructure.persistence.models import CINpuJobFact, CIRunInputsCache
+
+    unique_ids = sorted({int(rid) for rid in payload.run_ids if rid})
+    if not unique_ids:
+        return {"deleted_runs": 0, "deleted_jobs": 0, "deleted_failures": 0}
+
+    fr = await db.execute(delete(DailyFailureRecord).where(DailyFailureRecord.run_id.in_(unique_ids)))
+    await db.execute(delete(JobFailureAnalysis).where(JobFailureAnalysis.run_id.in_(unique_ids)))
+    await db.execute(delete(CINpuJobFact).where(CINpuJobFact.run_id.in_(unique_ids)))
+    await db.execute(delete(CIRunInputsCache).where(CIRunInputsCache.run_id.in_(unique_ids)))
+    jr = await db.execute(delete(CIJob).where(CIJob.run_id.in_(unique_ids)))
+    rr = await db.execute(delete(CIResult).where(CIResult.run_id.in_(unique_ids)))
+    await db.commit()
+    return {
+        "deleted_runs": int(rr.rowcount or 0),
+        "deleted_jobs": int(jr.rowcount or 0),
+        "deleted_failures": int(fr.rowcount or 0),
+    }
 
 
 @router.get("/runs/{run_id}/live-status", response_model=WorkflowStatusRun)
@@ -1330,49 +2395,127 @@ async def get_run_live_status(
     db: DbSession,
     _: CurrentUser,
 ):
-    """实时刷新单个 CI Run 的状态、结论与用例统计。"""
-    from infrastructure.clients.github_client import GitHubClient
-
-    run = (await db.execute(select(CIResult).where(CIResult.run_id == run_id))).scalar_one_or_none()
-    if run is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Run {run_id} 不存在")
-
-    client = GitHubClient(
-        owner=settings.GITHUB_OWNER,
-        repo=settings.GITHUB_REPO,
-    )
+    """实时刷新单个已采集 CI Run 并完整落库 CIResult/CIJob 及失败追踪（已成功 Run 直接跳过 GitHub 请求）。"""
     try:
-        live_run = await client.get_workflow_run(run_id)
-        live_jobs = await client.get_job_list(run_id)
+        run, all_jobs, _, _ = await refresh_single_run_from_github(db, run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub 刷新失败: {exc}") from exc
-    finally:
-        await client.close()
 
-    run.status = live_run.get("status") or run.status
-    run.conclusion = live_run.get("conclusion")
-    completed_at = live_run.get("updated_at") or live_run.get("completed_at")
-    if isinstance(completed_at, str) and completed_at:
-        try:
-            run.completed_at = datetime.fromisoformat(completed_at.replace("Z", "+00:00"))
-        except ValueError:
-            pass
-    await db.commit()
-
-    display_name = str(live_run.get("name") or _workflow_run_display_name(run))
-    live_job_rows = [
-        type("_LiveJob", (), {
-            "job_name": job.get("name"),
-            "status": job.get("status"),
-            "conclusion": job.get("conclusion"),
-        })()
-        for job in live_jobs
-    ]
+    run_attempt = extract_run_attempt(run.data)
+    current_jobs = [job for job in all_jobs if is_current_run_attempt(job.data, run_attempt)]
     return _build_workflow_status_run(
         run,
-        display_name=display_name,
-        cases=_workflow_case_stats(live_job_rows),
+        display_name=_workflow_run_display_name(run),
+        cases=_workflow_case_stats(current_jobs),
     )
+
+
+def _resolve_ci_run_repository(run: CIResult, fallback_repo: str) -> str:
+    if run.data:
+        try:
+            payload = json.loads(run.data)
+            if isinstance(payload, dict):
+                repo_obj = payload.get("repository")
+                if isinstance(repo_obj, dict) and isinstance(repo_obj.get("full_name"), str):
+                    full_name = repo_obj["full_name"].strip()
+                    if "/" in full_name:
+                        return full_name
+                html_url = payload.get("html_url")
+                if isinstance(html_url, str):
+                    match = re.search(r"github\.com/([^/]+/[^/]+)/actions/runs/", html_url)
+                    if match:
+                        return match.group(1)
+        except (ValueError, TypeError):
+            pass
+    return fallback_repo
+
+
+@router.post("/runs/{run_id}/rerun-failed-jobs")
+async def rerun_ci_run_failed_jobs(
+    run_id: int,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """联动 Actions 模块重跑指定 CI Run 的失败用例，并在 Actions 操作日志留痕。"""
+    from services.ci_workflow_watch import get_watch_config
+    from workflow_actions.service import rerun_ci_failed_jobs
+
+    run = (
+        await db.execute(select(CIResult).where(CIResult.run_id == run_id))
+    ).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"未找到 Run #{run_id}")
+
+    if run.status != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该 Workflow Run 仍在运行中，暂不支持重跑失败用例",
+        )
+
+    all_jobs = list(
+        (await db.execute(select(CIJob).where(CIJob.run_id == run_id))).scalars().all()
+    )
+    run_attempt = extract_run_attempt(run.data)
+    current_jobs = [job for job in all_jobs if is_current_run_attempt(job.data, run_attempt)]
+    cases = _workflow_case_stats(current_jobs)
+    has_failure = (cases.failure > 0) or (run.conclusion in ("failure", "timed_out", "cancelled"))
+    if not has_failure:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该 Workflow Run 没有需要重跑的失败用例",
+        )
+
+    default_repo = f"{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}"
+    try:
+        watch_cfg = await get_watch_config(db)
+        if watch_cfg.defaultRepository and "/" in watch_cfg.defaultRepository:
+            default_repo = watch_cfg.defaultRepository.strip()
+    except Exception:  # noqa: BLE001
+        pass
+
+    repository = _resolve_ci_run_repository(run, default_repo)
+    workflow_label = _workflow_run_display_name(run) or run.workflow_name
+
+    try:
+        result = await rerun_ci_failed_jobs(
+            db,
+            current_user,
+            repository=repository,
+            run_id=run_id,
+            workflow_label=workflow_label,
+            failed_count=cases.failure,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if not result["success"]:
+        code = result.get("status_code")
+        http_status = code if isinstance(code, int) and 400 <= code < 600 else status.HTTP_502_BAD_GATEWAY
+        raise HTTPException(
+            status_code=http_status,
+            detail=result.get("output") or "GitHub 失败用例重跑请求失败（已记录到 Actions 操作日志）",
+        )
+
+    # Best-effort refresh so status immediately reflects queued/in_progress if GitHub updated it.
+    try:
+        await refresh_single_run_from_github(db, run_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Post-rerun refresh skipped for run %s: %s", run_id, exc)
+
+    return {
+        "success": True,
+        "run_id": run_id,
+        "repository": repository,
+        "workflow": workflow_label,
+        "status_code": result.get("status_code"),
+        "action_log_id": result.get("action_log_id"),
+        "run_url": result.get("run_url"),
+        "message": f"已提交 Run #{run_id} 的失败用例重跑，并已记录到 Actions 操作日志",
+    }
 
 
 @router.get("/workflows/latest", response_model=list[WorkflowLatestResult])
@@ -1676,29 +2819,48 @@ async def get_sync_status():
 
 
 @router.get("/sync/progress")
-async def get_sync_progress_info():
-    """Return the latest durable CI sync task status."""
+async def get_sync_progress_info(
+    task_id: int | None = Query(None, ge=1, description="指定查询的 ci_sync 任务 ID"),
+):
+    """Return the specified or latest durable CI sync task status."""
     from sqlalchemy import text
 
     from infrastructure.db.base import SessionLocal
 
     async with SessionLocal() as db:
-        row = (await db.execute(text("""
-            SELECT
-                id,
-                status,
-                checkpoint_data,
-                last_error,
-                created_at,
-                CASE
-                    WHEN status IN ('completed', 'failed', 'dead') THEN updated_at
-                    ELSE NULL
-                END AS completed_at
-            FROM collection_tasks
-            WHERE task_type = 'ci_sync'
-            ORDER BY id DESC
-            LIMIT 1
-        """))).mappings().first()
+        if task_id is not None:
+            row = (await db.execute(text("""
+                SELECT
+                    id,
+                    status,
+                    checkpoint_data,
+                    last_error,
+                    created_at,
+                    CASE
+                        WHEN status IN ('completed', 'failed', 'dead') THEN updated_at
+                        ELSE NULL
+                    END AS completed_at
+                FROM collection_tasks
+                WHERE id = :task_id AND task_type = 'ci_sync'
+                LIMIT 1
+            """), {"task_id": task_id})).mappings().first()
+        else:
+            row = (await db.execute(text("""
+                SELECT
+                    id,
+                    status,
+                    checkpoint_data,
+                    last_error,
+                    created_at,
+                    CASE
+                        WHEN status IN ('completed', 'failed', 'dead') THEN updated_at
+                        ELSE NULL
+                    END AS completed_at
+                FROM collection_tasks
+                WHERE task_type = 'ci_sync'
+                ORDER BY id DESC
+                LIMIT 1
+            """))).mappings().first()
     if not row:
         return {"status": "idle", "task_id": None, "error_message": None}
     checkpoint = row["checkpoint_data"] or {}
@@ -2444,7 +3606,7 @@ async def create_job_log_root_cause(
     try:
         from infrastructure.clients.github_client import GitHubClient
         from infrastructure.clients.llm_client import LLMClient
-        from infrastructure.persistence.models.daily_summary import LLMProviderConfig
+        from services.ci_agent_config import resolve_ci_agent_runtime_config
 
         if not global_github_configured():
             raise RuntimeError("GitHub Token 未配置")
@@ -2457,24 +3619,14 @@ async def create_job_log_root_cause(
             raise RuntimeError("GitHub 日志不可用或已过期")
         excerpt = _build_log_root_cause_context(log_text)
 
-        config_result = await db.execute(
-            select(LLMProviderConfig).where(
-                LLMProviderConfig.is_active,
-                LLMProviderConfig.enabled,
-                LLMProviderConfig.api_key.isnot(None),
-                LLMProviderConfig.api_key != "",
-            ).limit(1)
-        )
-        config = config_result.scalar_one_or_none()
-        if not config:
-            raise RuntimeError("没有可用的已激活模型提供商（需启用并配置 API Key）")
+        provider_config, _ = await resolve_ci_agent_runtime_config(db)
 
         step_stage = _failure_stage(_json_list(job.steps_data))
         llm_result = await LLMClient().generate(
-            provider=config.provider,
-            model=config.default_model,
-            api_key=config.decrypted_api_key,
-            api_base=config.api_base_url,
+            provider=provider_config["provider"],
+            model=provider_config["default_model"],
+            api_key=provider_config["api_key"],
+            api_base=provider_config["api_base_url"],
             system_prompt=(
                 "你是 CI 日志关键阶段定位器。只依据日志和 step 元数据，按时间顺序定位故障边界。"
                 "忽略 artifact 上传、清理动作、文件缺失 warning 等失败后的二次噪声。"
@@ -2499,8 +3651,8 @@ async def create_job_log_root_cause(
         record.status = "completed"
         record.summary = llm_result.content.strip()
         record.log_excerpt = excerpt
-        record.llm_provider = config.provider
-        record.llm_model = config.default_model
+        record.llm_provider = provider_config["provider"]
+        record.llm_model = provider_config["default_model"]
         record.prompt_tokens = llm_result.prompt_tokens
         record.completion_tokens = llm_result.completion_tokens
         record.generation_time_seconds = llm_result.generation_time
@@ -3028,17 +4180,13 @@ async def get_comprehensive_report(
     db: DbSession,
     start: str | None = Query(default=None, description="窗口起始，北京时间 'YYYY-MM-DD HH:MM'；缺省默认昨日 20:00"),
     end: str | None = Query(default=None, description="窗口结束，北京时间 'YYYY-MM-DD HH:MM'；缺省默认当日 09:00"),
-    hardware: str | None = Query(default=None, description="硬件过滤（如 910B），缺省全部"),
+    all_time: bool = Query(default=False, description="为 true 时查询全部保留周期内的数据"),
+    hardware: str | None = Query(default=None, description="硬件过滤（如 A3），缺省全部"),
     branch: str | None = Query(default=None, description="分支过滤（如 main/release），缺省全部"),
     collect_raw_logs: bool = Query(default=False, description="自动抓取 GitHub 原始日志并解析报错线索（失败项较多时较慢）"),
+    include_charts: bool = Query(default=False, description="是否同步生成 matplotlib base64 图表（前端页面默认关闭以提速）"),
 ):
-    """聚合指定时间窗口内的 CI 综合报错数据。
-
-    报告以「失败详情」为核心：哪些用例/模型失败了、失败原因（问题范畴 +
-    原始报错线索行 + AI 根因摘要）、处理状态。窗口内无失败时 all_green=true。
-
-    返回包含 summary / failures / runs / trends / charts（base64 图表）。
-    """
+    """聚合指定时间窗口内的 CI 综合报告数据。"""
     from reporting.ci_daily_report_builder import (
         CIDailyReportBuilder,
         ReportRequest,
@@ -3048,7 +4196,13 @@ async def get_comprehensive_report(
 
     try:
         start_utc, end_utc = parse_window(start, end)
-        request = ReportRequest(start_utc=start_utc, end_utc=end_utc, hardware=hardware, branch=branch)
+        request = ReportRequest(
+            start_utc=start_utc,
+            end_utc=end_utc,
+            hardware=hardware,
+            branch=branch,
+            all_time=all_time,
+        )
         builder = CIDailyReportBuilder(db)
         report = await builder.build_report(request)
         if collect_raw_logs:
@@ -3063,10 +4217,11 @@ async def get_comprehensive_report(
         )
 
     charts: dict[str, Any] = {}
-    try:
-        charts = render_report_charts(report)
-    except Exception as e:
-        logger.warning("render CI report charts failed: %s", e)
+    if include_charts:
+        try:
+            charts = render_report_charts(report)
+        except Exception as e:
+            logger.warning("render CI report charts failed: %s", e)
     report["charts"] = charts
     return report
 
@@ -3076,28 +4231,30 @@ async def collect_comprehensive_raw_logs(
     db: DbSession,
     start: str | None = Query(default=None, description="窗口起始，北京时间 'YYYY-MM-DD HH:MM'；缺省默认昨日 20:00"),
     end: str | None = Query(default=None, description="窗口结束，北京时间 'YYYY-MM-DD HH:MM'；缺省默认当日 09:00"),
+    all_time: bool = Query(default=False, description="为 true 时覆盖全部保留周期内的数据"),
     hardware: str | None = Query(default=None, description="硬件过滤"),
     branch: str | None = Query(default=None, description="分支过滤"),
 ):
-    """对窗口内失败记录自动访问 GitHub 原始日志链接，抓取并解析报错线索行。
-
-    仅对「缺少原始报错行 / 未定界」的失败项抓取（已分析的复用 AI 结果）。
-    返回增强后的完整报告（含 failures 内新填充的 raw_log_lines / error_line）。
-    """
+    """对窗口内失败记录自动访问 GitHub 原始日志链接，抓取并解析报错线索行。"""
     from reporting.ci_daily_report_builder import (
         CIDailyReportBuilder,
         ReportRequest,
         parse_window,
     )
-    from reporting.ci_report_charts import render_report_charts
 
     try:
         start_utc, end_utc = parse_window(start, end)
-        request = ReportRequest(start_utc=start_utc, end_utc=end_utc, hardware=hardware, branch=branch)
+        request = ReportRequest(
+            start_utc=start_utc,
+            end_utc=end_utc,
+            hardware=hardware,
+            branch=branch,
+            all_time=all_time,
+        )
         builder = CIDailyReportBuilder(db)
         report = await builder.build_report(request)
         report = await builder.collect_raw_logs(report)
-        report["charts"] = render_report_charts(report)
+        report["charts"] = {}
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except Exception as e:
@@ -3114,18 +4271,11 @@ async def auto_analyze_comprehensive_report(
     db: DbSession,
     start: str | None = Query(default=None, description="窗口起始，北京时间 'YYYY-MM-DD HH:MM'；缺省默认昨日 20:00"),
     end: str | None = Query(default=None, description="窗口结束，北京时间 'YYYY-MM-DD HH:MM'；缺省默认当日 09:00"),
+    all_time: bool = Query(default=False, description="为 true 时覆盖全部保留周期内的数据"),
     hardware: str | None = Query(default=None, description="硬件过滤"),
     branch: str | None = Query(default=None, description="分支过滤"),
 ):
-    """对窗口内「结论=失败 且尚无 AI 分析记录」的用例，自动入队 AI 分析。
-
-    复用 FailureAnalysisService + TaskManager（与失败列表「分析失败用例」同一套
-    占位 + 异步执行链路），让导出的 PDF/Excel 更有价值（带 AI 根因摘要）。
-    已 analyzing/completed 的不重复入队；单条入队失败不中断整体。
-
-    返回 { triggered, skipped, total_failures, errors, triggered_jobs }。
-    分析为异步执行——前端可稍后重新拉取报告查看 analysis_status / AI 结果。
-    """
+    """对窗口内「结论=失败 且尚无 AI 分析记录」的用例，自动入队 AI 分析。"""
     from reporting.ci_daily_report_builder import (
         CIDailyReportBuilder,
         ReportRequest,
@@ -3134,7 +4284,13 @@ async def auto_analyze_comprehensive_report(
 
     try:
         start_utc, end_utc = parse_window(start, end)
-        request = ReportRequest(start_utc=start_utc, end_utc=end_utc, hardware=hardware, branch=branch)
+        request = ReportRequest(
+            start_utc=start_utc,
+            end_utc=end_utc,
+            hardware=hardware,
+            branch=branch,
+            all_time=all_time,
+        )
         builder = CIDailyReportBuilder(db)
         report = await builder.build_report(request)
         result = await builder.auto_analyze_missing(report)
@@ -3154,6 +4310,7 @@ async def export_comprehensive_report_pdf(
     db: DbSession,
     start: str | None = Query(default=None, description="窗口起始，北京时间 'YYYY-MM-DD HH:MM'；缺省默认昨日 20:00"),
     end: str | None = Query(default=None, description="窗口结束，北京时间 'YYYY-MM-DD HH:MM'；缺省默认当日 09:00"),
+    all_time: bool = Query(default=False, description="为 true 时导出全部保留周期内的数据"),
     hardware: str | None = Query(default=None, description="硬件过滤"),
     branch: str | None = Query(default=None, description="分支过滤"),
     collect_raw_logs: bool = Query(default=False, description="导出前自动抓取 GitHub 原始日志并解析报错线索（失败项较多时较慢）"),
@@ -3169,7 +4326,13 @@ async def export_comprehensive_report_pdf(
 
     try:
         start_utc, end_utc = parse_window(start, end)
-        request = ReportRequest(start_utc=start_utc, end_utc=end_utc, hardware=hardware, branch=branch)
+        request = ReportRequest(
+            start_utc=start_utc,
+            end_utc=end_utc,
+            hardware=hardware,
+            branch=branch,
+            all_time=all_time,
+        )
         builder = CIDailyReportBuilder(db)
         report = await builder.build_report(request)
         if collect_raw_logs:
@@ -3205,6 +4368,7 @@ async def export_comprehensive_report_excel(
     db: DbSession,
     start: str | None = Query(default=None, description="窗口起始，北京时间 'YYYY-MM-DD HH:MM'；缺省默认昨日 20:00"),
     end: str | None = Query(default=None, description="窗口结束，北京时间 'YYYY-MM-DD HH:MM'；缺省默认当日 09:00"),
+    all_time: bool = Query(default=False, description="为 true 时导出全部保留周期内的数据"),
     hardware: str | None = Query(default=None, description="硬件过滤"),
     branch: str | None = Query(default=None, description="分支过滤"),
     collect_raw_logs: bool = Query(default=False, description="导出前自动抓取 GitHub 原始日志并解析报错线索（失败项较多时较慢）"),
@@ -3219,7 +4383,13 @@ async def export_comprehensive_report_excel(
 
     try:
         start_utc, end_utc = parse_window(start, end)
-        request = ReportRequest(start_utc=start_utc, end_utc=end_utc, hardware=hardware, branch=branch)
+        request = ReportRequest(
+            start_utc=start_utc,
+            end_utc=end_utc,
+            hardware=hardware,
+            branch=branch,
+            all_time=all_time,
+        )
         builder = CIDailyReportBuilder(db)
         report = await builder.build_report(request)
         if collect_raw_logs:
@@ -3303,6 +4473,17 @@ async def analyze_failed_job(
             await db.commit()
         return existing
 
+    # 2c. 触发新分析前先校验「分析模型」是否已配置，未配置直接提示
+    from services.ci_agent_config import resolve_ci_agent_runtime_config
+
+    try:
+        provider_cfg, _ = await resolve_ci_agent_runtime_config(db)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
     # 3. 创建或复用 "analyzing" 占位记录，立即返回。强制重跑时
     # 保留同一行和 share URL，避免 DELETE 锁冲突及前端轮询旧 ID。
     fingerprint = service.compute_failure_fingerprint(job)
@@ -3310,6 +4491,8 @@ async def analyze_failed_job(
         placeholder = existing
         placeholder.analysis_status = "analyzing"
         placeholder.analysis_phase = "queued"
+        placeholder.llm_provider = provider_cfg["provider"]
+        placeholder.llm_model = provider_cfg["default_model"]
         placeholder.error_message = None
         placeholder.error_category = None
         placeholder.error_phase = None
@@ -3338,8 +4521,12 @@ async def analyze_failed_job(
             job_name=job.job_name,
             failure_date=job.completed_at or datetime.now(UTC),
             failure_fingerprint=fingerprint,
+            llm_provider=provider_cfg["provider"],
+            llm_model=provider_cfg["default_model"],
             analysis_status="analyzing",
             analysis_phase="queued",
+            agent_trace=[],
+            agent_steps=0,
         )
         db.add(placeholder)
     await db.commit()
@@ -3457,6 +4644,15 @@ async def cancel_analysis(
     analysis.analysis_status = "cancelled"
     analysis.analysis_phase = "cancelled"
     analysis.error_message = "用户手动取消"
+    await db.execute(
+        text(
+            "DELETE FROM collection_tasks "
+            "WHERE task_type = 'failure_analysis' "
+            "  AND dedupe_key = :dedupe_key "
+            "  AND status = 'pending'"
+        ),
+        {"dedupe_key": f"failure_analysis:{job_id}"},
+    )
     await db.commit()
 
     logger.info(f"Analysis cancelled for job {job_id}")
@@ -3499,19 +4695,27 @@ async def list_failure_analyses(
     analysis_status_filter: str | None = Query(default=None, alias="analysis_status"),
     workflow_name: str | None = Query(default=None),
     days_back: int | None = Query(default=7),
+    job_ids: list[int] | None = Query(default=None, description="按当前页 Job ID 列表精确过滤"),
+    page: int | None = Query(default=None, ge=1, description="页码（从 1 开始）"),
+    page_size: int | None = Query(default=None, ge=1, le=200, description="每页条数"),
     db: DbSession = None,
 ):
     from failure_analysis.failure_analysis import FailureAnalysisService
     service = FailureAnalysisService()
-    filters = {}
+    filters: dict[str, Any] = {}
     if problem_category:
         filters["problem_category"] = problem_category
     if analysis_status_filter:
         filters["analysis_status"] = analysis_status_filter
     if workflow_name:
         filters["workflow_name"] = workflow_name
-    if days_back:
+    if job_ids:
+        filters["job_ids"] = job_ids
+    elif days_back:
         filters["days_back"] = days_back
+    if page is not None and page_size is not None:
+        filters["page"] = page
+        filters["page_size"] = page_size
     return await service.list_analyses(filters=filters, db=db)
 
 
@@ -3685,101 +4889,57 @@ async def read_claude_log(
     return {"filename": filename, "content": content}
 
 
-# ============ Failure Analysis Agent Config ============
+# ============ CI Agent Config ============
 
 @router.get("/agent-config")
-@router.get("/claude-cli-config", include_in_schema=False)
 async def get_failure_analysis_agent_config(
-    current_user: CurrentAdminUser,
+    _: CurrentUser,
     db: DbSession,
 ):
-    """获取失败分析 Agent 的最大步骤数和总超时。"""
-    from infrastructure.persistence.models import ProjectDashboardConfig
+    """获取 CI 失败分析独立 Agent 配置。"""
+    from services.ci_agent_config import get_ci_agent_config
 
-    stmt = select(ProjectDashboardConfig).where(
-        ProjectDashboardConfig.config_key == "failure_analysis_agent_config"
-    )
-    result = await db.execute(stmt)
-    row = result.scalar_one_or_none()
-    if row and row.config_value:
-        return {"runtime": "claude_cli", **dict(row.config_value)}
-    return {"runtime": "claude_cli", "max_turns": 80, "timeout_seconds": 1800}
+    return await get_ci_agent_config(db)
 
 
 @router.put("/agent-config")
-@router.put("/claude-cli-config", include_in_schema=False)
 async def update_failure_analysis_agent_config(
     data: dict,
-    current_user: CurrentAdminUser,
+    _: CurrentAdminUser,
     db: DbSession,
 ):
-    """更新失败分析 Agent 运行限制与重试策略。"""
-    from failure_analysis.retry_policy import normalize_policy
-    from infrastructure.persistence.models import ProjectDashboardConfig
+    """更新 CI 失败分析独立 DSH Agent 配置。"""
+    from pydantic import ValidationError
 
-    stmt = select(ProjectDashboardConfig).where(
-        ProjectDashboardConfig.config_key == "failure_analysis_agent_config"
-    )
-    result = await db.execute(stmt)
-    row = result.scalar_one_or_none()
-    existing_value = dict(row.config_value) if row and isinstance(row.config_value, dict) else {}
+    from services.ci_agent_config import CIAgentConfigUpdateRequest, save_ci_agent_config
 
     try:
-        runtime = str(data.get("runtime", existing_value.get("runtime", "claude_cli"))).strip().lower()
-        max_turns = int(data.get("max_turns", existing_value.get("max_turns", 80)))
-        timeout_seconds = int(data.get("timeout_seconds", existing_value.get("timeout_seconds", 1800)))
-        report_validation_retries = int(
-            data.get(
-                "report_validation_retries",
-                existing_value.get("report_validation_retries", 1),
-            )
-        )
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail="轮次、超时和重试次数必须是整数") from exc
-    if runtime not in {"claude_cli", "custom_agent"}:
-        raise HTTPException(status_code=422, detail="运行方式必须是 claude_cli 或 custom_agent")
-    if not 3 <= max_turns <= 1000:
-        raise HTTPException(status_code=422, detail="最大轮次必须在 3 到 1000 之间")
-    if not 60 <= timeout_seconds <= 7200:
-        raise HTTPException(status_code=422, detail="超时必须在 60 到 7200 秒之间")
-    if not 0 <= report_validation_retries <= 3:
-        raise HTTPException(status_code=422, detail="报告重试次数必须在 0 到 3 之间")
+        payload = CIAgentConfigUpdateRequest.model_validate(data)
+        return await save_ci_agent_config(db, payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc.errors()[0].get("msg", "参数校验失败"))) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    config_value = {
-        **existing_value,
-        "runtime": runtime,
-        "max_turns": max_turns,
-        "timeout_seconds": timeout_seconds,
-        "report_validation_retries": report_validation_retries,
-    }
-    if "retry" in data:
-        config_value["retry"] = normalize_policy(
-            data.get("retry") if isinstance(data.get("retry"), dict) else {}
-        )
-    for key in (
-        "investigator_timeout_ratio",
-        "verifier_timeout_min",
-        "verifier_timeout_max",
-        "verifier_steps_ratio",
-        "revision_steps_ratio",
-        "reporter_steps_ratio",
-    ):
-        if key in data:
-            try:
-                config_value[key] = float(data[key])
-            except (TypeError, ValueError) as exc:
-                raise HTTPException(status_code=422, detail=f"{key} 必须是数字") from exc
 
-    if row:
-        row.config_value = config_value
-    else:
-        row = ProjectDashboardConfig(
-            config_key="failure_analysis_agent_config",
-            config_value=config_value,
-        )
-        db.add(row)
-    await db.commit()
-    return config_value
+@router.post("/agent-config/test")
+async def test_failure_analysis_agent_config(
+    data: dict,
+    _: CurrentAdminUser,
+    db: DbSession,
+):
+    """测试 CI 失败分析独立分析模型连通性（不落库）。"""
+    from pydantic import ValidationError
+
+    from services.ci_agent_config import CIAgentConfigUpdateRequest, test_ci_agent_connectivity
+
+    try:
+        payload = CIAgentConfigUpdateRequest.model_validate(data)
+        return await test_ci_agent_connectivity(db, payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc.errors()[0].get("msg", "参数校验失败"))) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 # ============ Public Share API (no auth) ============
@@ -3949,12 +5109,16 @@ def _serialize_daily_failures_csv(records: list[DailyFailureRecord]) -> bytes:
     writer = csv.writer(output)
     writer.writerow([
         "日期", "来源分支", "Workflow", "运行结果", "Job", "用例名称",
-        "硬件", "责任人", "模型FO", "测试模型", "部署类型", "问题分类",
+        "硬件", "责任人", "模型FO", "责任组PL", "测试模型", "部署类型", "是否为CI问题", "问题分类",
         "关联PR", "处理状态", "备注", "处理时间(北京时间)", "闭环时间(北京时间)",
         "开始时间(北京时间)", "结束时间(北京时间)", "耗时(秒)", "Run ID", "Job ID", "GitHub链接",
         "最后更新人", "状态更新时间",
     ])
     for record in records:
+        ci_issue_label = (
+            "是" if record.is_ci_issue is True
+            else ("否" if record.is_ci_issue is False else "")
+        )
         writer.writerow(map(_safe_daily_failure_csv_cell, [
             str(record.report_date),
             record.source_branch or "",
@@ -3967,8 +5131,10 @@ def _serialize_daily_failures_csv(records: list[DailyFailureRecord]) -> bytes:
             record.hardware or "",
             record.owner or "",
             record.model_fo or "",
+            getattr(record, "owner_group_pl", None) or "",
             record.test_model or "",
             record.deployment_type or "",
+            ci_issue_label,
             record.problem_category or "",
             record.related_pr or "",
             record.processing_status or "未处理",
@@ -3987,6 +5153,530 @@ def _serialize_daily_failures_csv(records: list[DailyFailureRecord]) -> bytes:
     return ("\ufeff" + output.getvalue()).encode("utf-8")
 
 
+async def _resolve_live_daily_failure_metadata(
+    db: DbSession,
+    records: list[DailyFailureRecord],
+) -> tuple[dict[int, str | None], dict[int, str | None]]:
+    """Join daily failure records with Nightly cases & model_fo_mappings for live FO and PL."""
+    if not records:
+        return {}, {}
+
+    from infrastructure.persistence.models import NightlyTestCase
+    from services.ci_run_sync import _extract_case_name_from_job
+    from tooling.model_fo_mapping import (
+        load_model_fo_and_pl_mappings,
+        lookup_case_model_fo,
+        lookup_case_pl,
+    )
+
+    try:
+        fo_map, pl_map = await load_model_fo_and_pl_mappings(db)
+        nightly_res = await db.execute(
+            select(NightlyTestCase.job_name, NightlyTestCase.model_fo, NightlyTestCase.pl)
+        )
+        nightly_rows = nightly_res.all() if hasattr(nightly_res, "all") else []
+    except AttributeError:
+        return (
+            {rec.id: rec.model_fo for rec in records},
+            {rec.id: getattr(rec, "owner_group_pl", None) for rec in records},
+        )
+    nightly_case_names: set[str] = set()
+    nightly_fo_by_case: dict[str, str] = {}
+    nightly_pl_by_case: dict[str, str] = {}
+    for job_name, model_fo, pl_val in nightly_rows:
+        cleaned_name = (job_name or "").strip()
+        if not cleaned_name:
+            continue
+        nightly_case_names.add(cleaned_name)
+        cleaned_fo = (model_fo or "").strip()
+        if cleaned_fo and cleaned_name not in nightly_fo_by_case:
+            nightly_fo_by_case[cleaned_name] = cleaned_fo
+        cleaned_pl = (pl_val or "").strip()
+        if cleaned_pl and cleaned_name not in nightly_pl_by_case:
+            nightly_pl_by_case[cleaned_name] = cleaned_pl
+
+    resolved_fos: dict[int, str | None] = {}
+    resolved_pls: dict[int, str | None] = {}
+    for rec in records:
+        case_name = (
+            (rec.display_name or "").strip()
+            or (_extract_case_name_from_job(rec.job_name) or "").strip()
+        )
+        live_fo = (
+            lookup_case_model_fo(fo_map, case_name)
+            or nightly_fo_by_case.get(case_name)
+        )
+        if live_fo:
+            resolved_fos[rec.id] = live_fo
+        elif case_name in nightly_case_names:
+            # Case is managed in Nightly cases and currently has no FO assigned.
+            resolved_fos[rec.id] = None
+        else:
+            resolved_fos[rec.id] = rec.model_fo
+
+        live_pl = (
+            lookup_case_pl(pl_map, case_name)
+            or nightly_pl_by_case.get(case_name)
+        )
+        if live_pl:
+            resolved_pls[rec.id] = live_pl
+        elif case_name in nightly_case_names:
+            resolved_pls[rec.id] = None
+        else:
+            resolved_pls[rec.id] = getattr(rec, "owner_group_pl", None)
+    return resolved_fos, resolved_pls
+
+
+async def _resolve_live_daily_failure_fos(
+    db: DbSession,
+    records: list[DailyFailureRecord],
+) -> dict[int, str | None]:
+    """Join daily failure records with Nightly cases & model_fo_mappings by case name."""
+    live_fos, _ = await _resolve_live_daily_failure_metadata(db, records)
+    return live_fos
+
+
+_HYPHEN_RELEASE_BRANCH_RE = re.compile(
+    r"^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_daily_failure_branch(raw: str | None) -> str | None:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    m = _HYPHEN_RELEASE_BRANCH_RE.match(cleaned)
+    if m:
+        return f"releases/{m.group(1)}"
+    return cleaned
+
+
+def _resolve_daily_failure_branch(rec: DailyFailureRecord) -> str | None:
+    """Resolve branch name strictly from persisted source_branch (normalizing legacy releases-*)."""
+    return _normalize_daily_failure_branch(getattr(rec, "source_branch", None))
+
+
+def _resolve_daily_failure_hardware_label(rec: DailyFailureRecord) -> str:
+    """Format coverage hardware label matching DailyFailureTracking resolveHardwareInfo."""
+    is_560t = bool(
+        re.search(r"560t", rec.workflow_name or "", re.IGNORECASE)
+        or re.search(r"560t", rec.hardware or "", re.IGNORECASE)
+        or re.search(r"560t", rec.job_name or "", re.IGNORECASE)
+    )
+    base = "A3-560T" if is_560t else (rec.hardware or "").strip()
+    if not base:
+        return ""
+    lower_job = (rec.job_name or "").lower()
+    lower_deploy = (rec.deployment_type or "").lower()
+    suffix = ""
+    if "multi-node" in lower_job or "multi" in lower_deploy:
+        node_match = re.search(r",\s*(\d+)\s*\)", rec.job_name or "")
+        suffix = f"{node_match.group(1)}机" if node_match else "多机"
+    elif "single-node" in lower_job or "single" in lower_deploy:
+        suffix = "单机"
+    return f"{base}{suffix}"
+
+
+def _dedupe_latest_daily_failures(records: list[DailyFailureRecord]) -> list[DailyFailureRecord]:
+    """Keep the latest failure record per (run_id, workflow_name, job_name)."""
+    latest: dict[tuple[int, str, str], DailyFailureRecord] = {}
+    for rec in records:
+        key = (rec.run_id, rec.workflow_name, rec.job_name)
+        prev = latest.get(key)
+        if prev is None:
+            latest[key] = rec
+            continue
+        prev_dt = prev.completed_at or prev.started_at
+        curr_dt = rec.completed_at or rec.started_at
+        prev_ts = prev_dt.replace(tzinfo=None).isoformat() if prev_dt else ""
+        curr_ts = curr_dt.replace(tzinfo=None).isoformat() if curr_dt else ""
+        if curr_ts > prev_ts or (curr_ts == prev_ts and rec.id > prev.id):
+            latest[key] = rec
+    return list(latest.values())
+
+
+def _serialize_daily_failure_job(
+    rec: DailyFailureRecord,
+    live_fos: dict[int, str | None],
+    live_pls: dict[int, str | None] | None = None,
+) -> DailyFailureJob:
+    raw_source_branch = getattr(rec, "source_branch", None)
+    resolved_branch = _resolve_daily_failure_branch(rec) or raw_source_branch or "main"
+    raw_report_date = getattr(rec, "report_date", None)
+    fallback_pl = getattr(rec, "owner_group_pl", None)
+    return DailyFailureJob(
+        id=rec.id,
+        job_id=rec.job_id or 0,
+        run_id=rec.run_id,
+        report_date=str(raw_report_date) if raw_report_date is not None else None,
+        source_branch=resolved_branch,
+        workflow_name=rec.workflow_name,
+        job_name=rec.job_name,
+        conclusion=rec.conclusion,
+        started_at=rec.started_at,
+        completed_at=rec.completed_at,
+        duration_seconds=rec.duration_seconds,
+        hardware=rec.hardware,
+        owner=rec.owner,
+        owner_email=None,
+        display_name=rec.display_name,
+        test_model=rec.test_model,
+        model_fo=live_fos.get(rec.id, rec.model_fo),
+        owner_group_pl=live_pls.get(rec.id, fallback_pl) if live_pls is not None else fallback_pl,
+        deployment_type=rec.deployment_type,
+        processing_time=rec.processing_time,
+        closure_time=rec.closure_time,
+        processing_status=rec.processing_status or "未处理",
+        problem_category=rec.problem_category,
+        is_ci_issue=getattr(rec, "is_ci_issue", None),
+        related_pr=rec.related_pr,
+        notes=rec.notes,
+        updated_by=rec.updated_by,
+        status_updated_at=rec.status_updated_at,
+        github_job_url=rec.github_job_url,
+    )
+
+
+def _split_problem_categories(raw: str | None) -> list[str]:
+    """拆分逗号分隔的多选问题分类并保序去重。"""
+    if not raw:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in re.split(r"[,，;；]+", str(raw)):
+        item = part.strip()
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _normalize_problem_categories_str(raw: str | None) -> str | None:
+    cats = _split_problem_categories(raw)
+    return ",".join(cats) if cats else None
+
+
+@router.get("/daily-failures/paginated", response_model=DailyFailurePageResponse)
+async def list_daily_failures_paginated(
+    db: DbSession,
+    start_date: str | None = Query(None, description="开始日期 YYYY-MM-DD（北京时间）"),
+    end_date: str | None = Query(None, description="结束日期 YYYY-MM-DD（北京时间）"),
+    branches: list[str] | None = Query(None, description="来源分支筛选（可多选）"),
+    keyword: str | None = Query(None, description="用例名称 / 备注模糊搜索"),
+    run_id: str | None = Query(None, description="Run ID 模糊匹配"),
+    hardwares: list[str] | None = Query(None, description="覆盖机型筛选（可多选）"),
+    model_fos: list[str] | None = Query(None, description="模型 FO 筛选（可多选）"),
+    owners: list[str] | None = Query(None, description="责任人筛选（可多选）"),
+    is_ci_issue: str | None = Query(None, description="是否为 CI 问题: yes/no/unset"),
+    problem_categories: list[str] | None = Query(None, description="实际问题分类筛选（可多选，支持 __unset__）"),
+    page: int = Query(1, ge=1, description="页码（从 1 开始）"),
+    page_size: int = Query(30, ge=1, le=200, description="每页条数"),
+):
+    """数据库侧去重、筛选与真正 LIMIT/OFFSET 分页查询每日失败追踪列表，仅按当前页关联 Nightly 用例模型FO。"""
+    from services.ci_run_sync import _extract_case_name_from_job
+    from tooling.model_fo_mapping import load_model_fo_mappings, lookup_case_model_fo
+
+    date_conditions: list[Any] = []
+    if start_date:
+        try:
+            parsed_start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="start_date 格式须为 YYYY-MM-DD",
+            ) from None
+        date_conditions.append(DailyFailureRecord.report_date >= parsed_start_date)
+    if end_date:
+        try:
+            parsed_end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="end_date 格式须为 YYYY-MM-DD",
+            ) from None
+        date_conditions.append(DailyFailureRecord.report_date <= parsed_end_date)
+
+    # 1) 仅按轻量 DISTINCT 元数据生成当前日期范围的下拉筛选项（不加载整表 ORM 行）
+    meta_rows = (
+        await db.execute(
+            select(
+                DailyFailureRecord.source_branch,
+                DailyFailureRecord.workflow_name,
+                DailyFailureRecord.hardware,
+                DailyFailureRecord.deployment_type,
+                DailyFailureRecord.job_name,
+                DailyFailureRecord.display_name,
+                DailyFailureRecord.model_fo,
+                DailyFailureRecord.owner,
+            )
+            .where(*date_conditions)
+            .distinct()
+        )
+    ).all()
+
+    fo_map = await load_model_fo_mappings(db)
+    nightly_res = await db.execute(select(NightlyTestCase.job_name, NightlyTestCase.model_fo))
+    nightly_rows = nightly_res.all() if hasattr(nightly_res, "all") else []
+    nightly_case_names: set[str] = set()
+    nightly_fo_by_case: dict[str, str] = {}
+    for n_job_name, n_model_fo in nightly_rows:
+        cleaned_name = (n_job_name or "").strip()
+        if not cleaned_name:
+            continue
+        nightly_case_names.add(cleaned_name)
+        cleaned_fo = (n_model_fo or "").strip()
+        if cleaned_fo and cleaned_name not in nightly_fo_by_case:
+            nightly_fo_by_case[cleaned_name] = cleaned_fo
+
+    branch_options: set[str] = set()
+    hardware_options: set[str] = set()
+    fo_options: set[str] = set()
+    owner_options: set[str] = set()
+
+    branch_set = {b.strip() for b in (branches or []) if b and b.strip()}
+    hardware_set = {h.strip() for h in (hardwares or []) if h and h.strip()}
+    fo_set = {f.strip() for f in (model_fos or []) if f and f.strip()}
+    owner_set = {o.strip() for o in (owners or []) if o and o.strip()}
+    run_id_query = (run_id or "").strip()
+    kw = (keyword or "").strip().lower()
+    ci_issue_filter = (is_ci_issue or "").strip().lower()
+    category_set = {c.strip() for c in (problem_categories or []) if c and c.strip()}
+
+    matched_branch_pairs: set[tuple[str, str]] = set()
+    matched_hw_tuples: set[tuple[str, str, str, str]] = set()
+    matched_fo_tuples: set[tuple[str, str, str]] = set()
+
+    for m_branch, m_wf, m_hw, m_dep, m_job, m_disp, m_fo, m_owner in meta_rows:
+        # 仅按持久化的 source_branch 推导分支（兼容历史 releases-v* 规范化为 releases/v*）
+        resolved_br = _normalize_daily_failure_branch(m_branch)
+        if resolved_br:
+            branch_options.add(resolved_br)
+        if branch_set and (resolved_br or "") in branch_set:
+            matched_branch_pairs.add((m_branch or "", m_job or ""))
+
+        is_560t = bool(
+            re.search(r"560t", m_wf or "", re.IGNORECASE)
+            or re.search(r"560t", m_hw or "", re.IGNORECASE)
+            or re.search(r"560t", m_job or "", re.IGNORECASE)
+        )
+        hw_base = "A3-560T" if is_560t else (m_hw or "").strip()
+        hw_label = ""
+        if hw_base:
+            low_job = (m_job or "").lower()
+            low_dep = (m_dep or "").lower()
+            if "multi-node" in low_job or "multi" in low_dep:
+                nm = re.search(r",\s*(\d+)\s*\)", m_job or "")
+                hw_suffix = f"{nm.group(1)}机" if nm else "多机"
+            elif "single-node" in low_job or "single" in low_dep:
+                hw_suffix = "单机"
+            else:
+                hw_suffix = ""
+            hw_label = f"{hw_base}{hw_suffix}"
+        hw_label = hw_label or (m_hw or "").strip()
+        if hw_label:
+            hardware_options.add(hw_label)
+        if hardware_set and hw_label in hardware_set:
+            matched_hw_tuples.add((m_wf or "", m_hw or "", m_dep or "", m_job or ""))
+
+        case_name = (m_disp or "").strip() or (_extract_case_name_from_job(m_job) or "").strip()
+        live_fo = lookup_case_model_fo(fo_map, case_name) or nightly_fo_by_case.get(case_name)
+        if live_fo:
+            eff_fo = live_fo
+        elif case_name in nightly_case_names:
+            eff_fo = ""
+        else:
+            eff_fo = (m_fo or "").strip()
+        if eff_fo:
+            fo_options.add(eff_fo)
+        if fo_set and eff_fo in fo_set:
+            matched_fo_tuples.add((m_job or "", m_disp or "", m_fo or ""))
+
+        cleaned_owner = (m_owner or "").strip()
+        if cleaned_owner:
+            owner_options.add(cleaned_owner)
+
+    # 2) 构建纯 SQL 去重 CTE + 筛选条件 + COUNT + LIMIT/OFFSET 分页
+    empty_result = (
+        (bool(branch_set) and not matched_branch_pairs)
+        or (bool(hardware_set) and not matched_hw_tuples)
+        or (bool(fo_set) and not matched_fo_tuples)
+    )
+
+    page_records: list[DailyFailureRecord] = []
+    total = 0
+    if not empty_result:
+        ranked_cte = (
+            select(
+                DailyFailureRecord.id.label("id"),
+                func.row_number()
+                .over(
+                    partition_by=(
+                        DailyFailureRecord.run_id,
+                        DailyFailureRecord.workflow_name,
+                        DailyFailureRecord.job_name,
+                    ),
+                    order_by=(
+                        func.coalesce(
+                            DailyFailureRecord.completed_at,
+                            DailyFailureRecord.started_at,
+                        ).desc(),
+                        DailyFailureRecord.id.desc(),
+                    ),
+                )
+                .label("rn"),
+            )
+            .where(*date_conditions)
+            .cte("daily_failure_latest_ranked")
+        )
+
+        filter_clauses: list[Any] = [ranked_cte.c.rn == 1]
+
+        if branch_set:
+            bp_list = sorted(matched_branch_pairs)
+            filter_clauses.append(
+                or_(
+                    *(
+                        tuple_(
+                            func.coalesce(DailyFailureRecord.source_branch, ""),
+                            func.coalesce(DailyFailureRecord.job_name, ""),
+                        ).in_(bp_list[i : i + 500])
+                        for i in range(0, len(bp_list), 500)
+                    )
+                )
+            )
+        if run_id_query:
+            filter_clauses.append(
+                cast(DailyFailureRecord.run_id, String).contains(run_id_query, autoescape=True)
+            )
+        if hardware_set:
+            hw_list = sorted(matched_hw_tuples)
+            filter_clauses.append(
+                or_(
+                    *(
+                        tuple_(
+                            func.coalesce(DailyFailureRecord.workflow_name, ""),
+                            func.coalesce(DailyFailureRecord.hardware, ""),
+                            func.coalesce(DailyFailureRecord.deployment_type, ""),
+                            func.coalesce(DailyFailureRecord.job_name, ""),
+                        ).in_(hw_list[i : i + 500])
+                        for i in range(0, len(hw_list), 500)
+                    )
+                )
+            )
+        if fo_set:
+            fo_list = sorted(matched_fo_tuples)
+            filter_clauses.append(
+                or_(
+                    *(
+                        tuple_(
+                            func.coalesce(DailyFailureRecord.job_name, ""),
+                            func.coalesce(DailyFailureRecord.display_name, ""),
+                            func.coalesce(DailyFailureRecord.model_fo, ""),
+                        ).in_(fo_list[i : i + 500])
+                        for i in range(0, len(fo_list), 500)
+                    )
+                )
+            )
+        if owner_set:
+            filter_clauses.append(DailyFailureRecord.owner.in_(sorted(owner_set)))
+        if ci_issue_filter == "yes":
+            filter_clauses.append(DailyFailureRecord.is_ci_issue.is_(True))
+        elif ci_issue_filter == "no":
+            filter_clauses.append(DailyFailureRecord.is_ci_issue.is_(False))
+        elif ci_issue_filter == "unset":
+            filter_clauses.append(DailyFailureRecord.is_ci_issue.is_(None))
+        if category_set:
+            cat_clauses: list[Any] = []
+            for cat in sorted(category_set):
+                if cat == "__unset__":
+                    cat_clauses.append(
+                        or_(
+                            DailyFailureRecord.problem_category.is_(None),
+                            func.trim(DailyFailureRecord.problem_category) == "",
+                        )
+                    )
+                else:
+                    cat_clauses.append(
+                        or_(
+                            DailyFailureRecord.problem_category == cat,
+                            DailyFailureRecord.problem_category.like(f"{cat},%"),
+                            DailyFailureRecord.problem_category.like(f"%,{cat}"),
+                            DailyFailureRecord.problem_category.like(f"%,{cat},%"),
+                            DailyFailureRecord.problem_category.like(f"{cat}，%"),
+                            DailyFailureRecord.problem_category.like(f"%，{cat}"),
+                            DailyFailureRecord.problem_category.like(f"%，{cat}，%"),
+                        )
+                    )
+            filter_clauses.append(or_(*cat_clauses))
+        if kw:
+            filter_clauses.append(
+                or_(
+                    func.lower(func.coalesce(DailyFailureRecord.job_name, "")).contains(
+                        kw, autoescape=True
+                    ),
+                    func.lower(func.coalesce(DailyFailureRecord.display_name, "")).contains(
+                        kw, autoescape=True
+                    ),
+                    func.lower(func.coalesce(DailyFailureRecord.test_model, "")).contains(
+                        kw, autoescape=True
+                    ),
+                    func.lower(func.coalesce(DailyFailureRecord.notes, "")).contains(
+                        kw, autoescape=True
+                    ),
+                    func.lower(func.coalesce(DailyFailureRecord.owner_group_pl, "")).contains(
+                        kw, autoescape=True
+                    ),
+                )
+            )
+
+        total = int(
+            (
+                await db.execute(
+                    select(func.count(DailyFailureRecord.id))
+                    .join(ranked_cte, DailyFailureRecord.id == ranked_cte.c.id)
+                    .where(*filter_clauses)
+                )
+            ).scalar_one()
+            or 0
+        )
+
+        offset = (page - 1) * page_size
+        page_records = list(
+            (
+                await db.execute(
+                    select(DailyFailureRecord)
+                    .join(ranked_cte, DailyFailureRecord.id == ranked_cte.c.id)
+                    .where(*filter_clauses)
+                    .order_by(
+                        DailyFailureRecord.report_date.desc(),
+                        DailyFailureRecord.source_branch.asc(),
+                        DailyFailureRecord.run_id.desc(),
+                        DailyFailureRecord.job_name.asc(),
+                        DailyFailureRecord.id.desc(),
+                    )
+                    .offset(offset)
+                    .limit(page_size)
+                )
+            ).scalars().all()
+        )
+
+    live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, page_records)
+
+    return DailyFailurePageResponse(
+        items=[_serialize_daily_failure_job(rec, live_fos, live_pls) for rec in page_records],
+        total=total,
+        page=page,
+        page_size=page_size,
+        filter_options=DailyFailureFilterOptions(
+            branches=sorted(branch_options),
+            hardwares=sorted(hardware_options),
+            model_fos=sorted(fo_options),
+            owners=sorted(owner_options),
+        ),
+    )
+
+
 @router.get("/daily-failures", response_model=list[DailyFailureListResponse])
 async def list_daily_failures(
     db: DbSession,
@@ -3996,7 +5686,7 @@ async def list_daily_failures(
     processing_status: str | None = Query(None, description="按处理状态筛选: 未处理/处理中/已修复/已关闭"),
     notes_search: str | None = Query(None, description="按备注文本模糊搜索"),
 ):
-    """查询每日失败记录（从物化表 daily_failure_records 直查）"""
+    """查询每日失败记录（从物化表 daily_failure_records 直查，并实时关联 Nightly 用例模型FO）"""
     stmt = _daily_failure_query(
         start_date=start_date,
         end_date=end_date,
@@ -4012,39 +5702,14 @@ async def list_daily_failures(
         stmt = stmt.limit(10000)
 
     result = await db.execute(stmt)
-    records = result.scalars().all()
+    records = list(result.scalars().all())
+    live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, records)
 
     # 按日期分组
     grouped: dict[str, list[DailyFailureJob]] = {}
     for rec in records:
         date_str = str(rec.report_date)
-        grouped.setdefault(date_str, []).append(DailyFailureJob(
-            id=rec.id,
-            job_id=rec.job_id or 0,
-            run_id=rec.run_id,
-            workflow_name=rec.workflow_name,
-            job_name=rec.job_name,
-            conclusion=rec.conclusion,
-            started_at=rec.started_at,
-            completed_at=rec.completed_at,
-            duration_seconds=rec.duration_seconds,
-            hardware=rec.hardware,
-            owner=rec.owner,
-            owner_email=None,
-            display_name=rec.display_name,
-            test_model=rec.test_model,
-            model_fo=rec.model_fo,
-            deployment_type=rec.deployment_type,
-            processing_time=rec.processing_time,
-            closure_time=rec.closure_time,
-            processing_status=rec.processing_status or "未处理",
-            problem_category=rec.problem_category,
-            related_pr=rec.related_pr,
-            notes=rec.notes,
-            updated_by=rec.updated_by,
-            status_updated_at=rec.status_updated_at,
-            github_job_url=rec.github_job_url,
-        ))
+        grouped.setdefault(date_str, []).append(_serialize_daily_failure_job(rec, live_fos, live_pls))
 
     response: list[DailyFailureListResponse] = []
     for date_str in sorted(grouped.keys(), reverse=True):
@@ -4090,6 +5755,10 @@ async def export_daily_failures(
     )
     result = await db.execute(stmt)
     records = list(result.scalars().all())
+    live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, records)
+    for rec in records:
+        rec.model_fo = live_fos.get(rec.id, rec.model_fo)
+        rec.owner_group_pl = live_pls.get(rec.id, getattr(rec, "owner_group_pl", None))
     filename = f"daily_failures_{start_date or 'all'}_{end_date or 'all'}.csv"
     return Response(
         content=_serialize_daily_failures_csv(records),
@@ -4124,46 +5793,36 @@ async def update_failure_status(
                 detail="只有责任人、管理员或超级管理员可以更新处理状态",
             )
 
-    rec.processing_status = update.processing_status
-    if "owner" in update.model_fields_set:
+    update_fields = update.model_fields_set
+    if not update_fields:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="至少提供一个需要更新的字段",
+        )
+
+    if "processing_status" in update_fields and update.processing_status is not None:
+        rec.processing_status = update.processing_status
+    if "owner" in update_fields:
         rec.owner = update.owner.strip() if update.owner and update.owner.strip() else None
-    rec.problem_category = update.problem_category
-    rec.related_pr = update.related_pr
-    rec.notes = update.notes
-    rec.processing_time = update.processing_time
-    rec.closure_time = update.closure_time
+    if "problem_category" in update_fields:
+        rec.problem_category = _normalize_problem_categories_str(update.problem_category)
+    if "is_ci_issue" in update_fields:
+        rec.is_ci_issue = update.is_ci_issue
+    if "related_pr" in update_fields:
+        rec.related_pr = update.related_pr
+    if "notes" in update_fields:
+        rec.notes = update.notes
+    if "processing_time" in update_fields:
+        rec.processing_time = update.processing_time
+    if "closure_time" in update_fields:
+        rec.closure_time = update.closure_time
     rec.updated_by = current_user.username
     rec.status_updated_at = datetime.now(UTC)
     await db.commit()
     await db.refresh(rec)
 
-    return DailyFailureJob(
-        id=rec.id,
-        job_id=rec.job_id or 0,
-        run_id=rec.run_id,
-        workflow_name=rec.workflow_name,
-        job_name=rec.job_name,
-        conclusion=rec.conclusion,
-        started_at=rec.started_at,
-        completed_at=rec.completed_at,
-        duration_seconds=rec.duration_seconds,
-        hardware=rec.hardware,
-        owner=rec.owner,
-        owner_email=None,
-        display_name=rec.display_name,
-        test_model=rec.test_model,
-        model_fo=rec.model_fo,
-        deployment_type=rec.deployment_type,
-        processing_time=rec.processing_time,
-        closure_time=rec.closure_time,
-        processing_status=rec.processing_status or "未处理",
-        problem_category=rec.problem_category,
-        related_pr=rec.related_pr,
-        notes=rec.notes,
-        updated_by=rec.updated_by,
-        status_updated_at=rec.status_updated_at,
-        github_job_url=rec.github_job_url,
-    )
+    live_fos, live_pls = await _resolve_live_daily_failure_metadata(db, [rec])
+    return _serialize_daily_failure_job(rec, live_fos, live_pls)
 
 
 @router.put("/daily-failures/batch-status")
@@ -4202,7 +5861,9 @@ async def batch_update_failure_status(
         if "owner" in update_fields:
             rec.owner = update.owner.strip() if update.owner and update.owner.strip() else None
         if "problem_category" in update_fields:
-            rec.problem_category = update.problem_category
+            rec.problem_category = _normalize_problem_categories_str(update.problem_category)
+        if "is_ci_issue" in update_fields:
+            rec.is_ci_issue = update.is_ci_issue
         if "related_pr" in update_fields:
             rec.related_pr = update.related_pr
         if "notes" in update_fields:
@@ -4216,6 +5877,28 @@ async def batch_update_failure_status(
 
     await db.commit()
     return {"message": f"已更新 {len(records)} 条记录", "count": len(records)}
+
+
+class DailyFailureDeleteRequest(BaseModel):
+    ids: list[int] = Field(..., min_length=1, max_length=200)
+
+
+@router.post("/daily-failures/delete")
+async def delete_daily_failure_records(
+    payload: DailyFailureDeleteRequest,
+    db: DbSession,
+    _: CurrentAdminUser,
+):
+    """批量删除指定的每日失败追踪记录（需管理员）。"""
+    unique_ids = sorted({int(rid) for rid in payload.ids if rid and int(rid) > 0})
+    if not unique_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="ids 不能为空")
+    res = await db.execute(
+        delete(DailyFailureRecord).where(DailyFailureRecord.id.in_(unique_ids))
+    )
+    await db.commit()
+    deleted = int(getattr(res, "rowcount", 0) or 0)
+    return {"deleted": deleted, "message": f"已删除 {deleted} 条记录"}
 
 
 # ============ Nightly Gantt ============
@@ -4279,47 +5962,149 @@ async def get_nightly_gantt(
 
 # ============ Nightly Test Case CRUD ============
 
+@router.get("/nightly-config-cases")
+async def list_nightly_config_cases(
+    db: DbSession,
+    _: CurrentUser,
+    branch: str = Query("", description="分支名，默认首个匹配分支"),
+    coverage: str = Query("", description="按覆盖机型筛选"),
+    keyword: str = Query("", description="按用例名称 / 配置 / FO 搜索"),
+    page: int = Query(1, ge=1, description="页码"),
+    page_size: int = Query(20, ge=1, le=200, description="每页条数"),
+):
+    """直接从数据库 nightly_test_cases 分页并按条件筛选查询最新 Nightly 用例表。"""
+    from services.ci_nightly_config import get_nightly_config_cases
+
+    return await get_nightly_config_cases(
+        db,
+        branch=branch,
+        coverage=coverage,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/nightly-config-cases/sync")
+async def sync_nightly_config_cases_endpoint(
+    db: DbSession,
+    _: CurrentUser,
+    branch: str = Query("main", description="分支名，默认 main"),
+):
+    """从 GitHub 同步指定分支的 nightly_config.yaml 入库并返回最新用例表。"""
+    from services.ci_nightly_config import sync_nightly_config_cases
+
+    return await sync_nightly_config_cases(db, branch=branch)
+
+
+@router.put("/nightly-config-cases/model-fo")
+async def update_nightly_config_case_model_fo(
+    payload: NightlyConfigModelFoUpdateRequest,
+    db: DbSession,
+    _: CurrentUser,
+):
+    """更新 Nightly 用例的模型 FO，持久化到映射表与当日快照。"""
+    from services.ci_nightly_config import update_nightly_case_model_fo
+
+    return await update_nightly_case_model_fo(
+        db,
+        name=payload.name,
+        model_path=payload.model_path,
+        section=payload.section,
+        branch=payload.branch,
+        model_fo=payload.model_fo,
+    )
+
+
+@router.put("/nightly-config-cases/pl")
+async def update_nightly_config_case_pl(
+    payload: NightlyConfigPlUpdateRequest,
+    db: DbSession,
+    _: CurrentUser,
+):
+    """更新 Nightly 用例的 PL，持久化到映射表并同步到每日失败追踪。"""
+    from services.ci_nightly_config import update_nightly_case_pl
+
+    return await update_nightly_case_pl(
+        db,
+        name=payload.name,
+        model_path=payload.model_path,
+        section=payload.section,
+        branch=payload.branch,
+        pl=payload.pl,
+    )
+
+
+@router.get("/nightly-config-cases/export")
+async def export_nightly_config_cases_endpoint(
+    db: DbSession,
+    _: CurrentUser,
+    branch: str = Query("", description="分支名，默认首个匹配分支"),
+    coverage: str = Query("", description="按覆盖机型筛选"),
+    keyword: str = Query("", description="按用例名称 / 配置 / FO / PL 搜索"),
+):
+    """按当前筛选条件导出全部 Nightly 用例为 Excel（.xlsx），可直接编辑模型FO/PL后回导。"""
+    from services.ci_nightly_config import export_nightly_config_cases_xlsx
+
+    content, filename, row_count = await export_nightly_config_cases_xlsx(
+        db,
+        branch=branch,
+        coverage=coverage,
+        keyword=keyword,
+    )
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-Row-Count": str(row_count),
+        },
+    )
+
+
+@router.post("/nightly-config-cases/import")
+async def import_nightly_config_cases_endpoint(
+    db: DbSession,
+    _: CurrentUser,
+    file: UploadFile = File(..., description="与导出格式一致的 .xlsx 或 .csv 文件"),
+):
+    """导入与导出格式一致的 Nightly 用例文件，批量同步更新模型FO与PL。"""
+    from services.ci_nightly_config import import_nightly_config_cases_file
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="上传文件为空")
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件大小不能超过 5MB")
+    try:
+        return await import_nightly_config_cases_file(
+            db,
+            content=content,
+            filename=file.filename or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
 @router.get("/nightly-test-cases", response_model=list[NightlyTestCaseResponse])
 async def list_nightly_test_cases(
     db: DbSession,
-    report_date: str | None = Query(None, description="快照日期 YYYY-MM-DD，默认最新"),
-    start_date: str | None = Query(None, description="开始日期 YYYY-MM-DD（含）"),
-    end_date: str | None = Query(None, description="结束日期 YYYY-MM-DD（含）"),
-    source_branch: str | None = Query(None, description="来源分支，默认 main"),
-    workflow_name: str | None = Query(None, description="按 workflow 筛选"),
-    enabled: bool | None = Query(None, description="按启用状态筛选"),
+    source_branch: str | None = Query(None, description="来源分支，默认全部"),
+    hardware: str | None = Query(None, description="按硬件筛选"),
+    workflow_name: str | None = Query(None, description="按 workflow 筛选（兼容参数）"),
 ):
-    """列出 Nightly 用例，支持按日期和分支筛选"""
+    """列出最新 Nightly 用例，支持按分支和硬件筛选"""
     stmt = select(NightlyTestCase).order_by(
-        NightlyTestCase.report_date.desc(),
-        NightlyTestCase.workflow_name,
+        NightlyTestCase.source_branch,
+        NightlyTestCase.hardware,
         NightlyTestCase.job_name,
     )
-    if report_date and (start_date or end_date):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="report_date 不能与 start_date/end_date 同时使用",
-        )
-    if report_date:
-        stmt = stmt.where(NightlyTestCase.report_date == report_date)
-    if start_date:
-        try:
-            datetime.strptime(start_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="start_date 格式须为 YYYY-MM-DD")
-        stmt = stmt.where(NightlyTestCase.report_date >= start_date)
-    if end_date:
-        try:
-            datetime.strptime(end_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="end_date 格式须为 YYYY-MM-DD")
-        stmt = stmt.where(NightlyTestCase.report_date <= end_date)
     if source_branch:
         stmt = stmt.where(NightlyTestCase.source_branch == source_branch)
-    if workflow_name:
-        stmt = stmt.where(NightlyTestCase.workflow_name == workflow_name)
-    if enabled is not None:
-        stmt = stmt.where(NightlyTestCase.enabled == enabled)
+    if hardware:
+        stmt = stmt.where(NightlyTestCase.hardware == hardware)
+    elif workflow_name:
+        stmt = stmt.where(NightlyTestCase.hardware == hardware_from_workflow_name(workflow_name))
     result = await db.execute(stmt)
     return result.scalars().all()
 
@@ -4328,59 +6113,24 @@ async def list_nightly_test_cases(
 async def export_nightly_test_cases(
     current_user: CurrentAdminUser,
     db: DbSession,
-    report_date: str | None = Query(None, description="快照日期 YYYY-MM-DD"),
-    start_date: str | None = Query(None, description="开始日期 YYYY-MM-DD（含）"),
-    end_date: str | None = Query(None, description="结束日期 YYYY-MM-DD（含）"),
     source_branch: str | None = Query(None, description="来源分支"),
-    workflow_name: str | None = Query(None, description="按 workflow 筛选"),
-    enabled: bool | None = Query(None, description="按启用状态筛选"),
+    hardware: str | None = Query(None, description="按硬件筛选"),
+    workflow_name: str | None = Query(None, description="按 workflow 筛选（兼容参数）"),
 ):
     """Download filtered Nightly cases as an import-compatible JSON file."""
     del current_user  # authorization is enforced by CurrentAdminUser
 
     stmt = select(NightlyTestCase).order_by(
-        NightlyTestCase.report_date.desc(),
-        NightlyTestCase.workflow_name,
+        NightlyTestCase.source_branch,
+        NightlyTestCase.hardware,
         NightlyTestCase.job_name,
     )
-    if report_date and (start_date or end_date):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="report_date 不能与 start_date/end_date 同时使用",
-        )
-    if report_date:
-        try:
-            datetime.strptime(report_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="report_date 格式须为 YYYY-MM-DD",
-            ) from None
-        stmt = stmt.where(NightlyTestCase.report_date == report_date)
-    if start_date:
-        try:
-            datetime.strptime(start_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="start_date 格式须为 YYYY-MM-DD",
-            ) from None
-        stmt = stmt.where(NightlyTestCase.report_date >= start_date)
-    if end_date:
-        try:
-            datetime.strptime(end_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="end_date 格式须为 YYYY-MM-DD",
-            ) from None
-        stmt = stmt.where(NightlyTestCase.report_date <= end_date)
     if source_branch:
         stmt = stmt.where(NightlyTestCase.source_branch == source_branch)
-    if workflow_name:
-        stmt = stmt.where(NightlyTestCase.workflow_name == workflow_name)
-    if enabled is not None:
-        stmt = stmt.where(NightlyTestCase.enabled == enabled)
+    if hardware:
+        stmt = stmt.where(NightlyTestCase.hardware == hardware)
+    elif workflow_name:
+        stmt = stmt.where(NightlyTestCase.hardware == hardware_from_workflow_name(workflow_name))
 
     result = await db.execute(stmt)
     records = result.scalars().all()
@@ -4406,13 +6156,7 @@ async def export_nightly_test_case_runs(
     source_branch: str | None = Query(None, description="来源分支"),
     workflow_names: list[str] | None = Query(None, description="可重复传入的 Workflow 名称"),
 ):
-    """Export executed Nightly cases, enriched from snapshots and failure analysis.
-
-    The legacy endpoint above deliberately remains an import-compatible
-    configuration snapshot export.  This endpoint is for the user-facing
-    run-history report, so it can include GitHub links and an AI report link
-    without embedding the full report in the exported file.
-    """
+    """Export executed Nightly cases, enriched from latest Nightly definitions and failure analysis."""
     del current_user
     if start_date:
         try:
@@ -4425,24 +6169,17 @@ async def export_nightly_test_case_runs(
         except ValueError:
             raise HTTPException(status_code=400, detail="end_date 格式须为 YYYY-MM-DD") from None
 
-    # Exports must not depend on a later collector pass to materialize FO on
-    # old snapshots.  The persisted mapping is authoritative; the packaged
-    # JSON keeps exports complete while an older database has not yet been
-    # backfilled.
-    from tooling.parsers.nightly_config_parser import load_model_fo_map
-
-    fo_map = load_model_fo_map()
-    fo_map.update(await load_model_fo_mappings(db))
-    snapshots_stmt = select(NightlyTestCase).order_by(NightlyTestCase.report_date.desc())
+    fo_map = await load_model_fo_mappings(db)
+    snapshots_stmt = select(NightlyTestCase).order_by(
+        NightlyTestCase.hardware, NightlyTestCase.job_name
+    )
     if scope == "filtered":
-        if start_date:
-            snapshots_stmt = snapshots_stmt.where(NightlyTestCase.report_date >= start_date)
-        if end_date:
-            snapshots_stmt = snapshots_stmt.where(NightlyTestCase.report_date <= end_date)
         if source_branch:
             snapshots_stmt = snapshots_stmt.where(NightlyTestCase.source_branch == source_branch)
         if workflow_names:
-            snapshots_stmt = snapshots_stmt.where(NightlyTestCase.workflow_name.in_(workflow_names))
+            hw_list = [hardware_from_workflow_name(w) for w in workflow_names if w]
+            if hw_list:
+                snapshots_stmt = snapshots_stmt.where(NightlyTestCase.hardware.in_(hw_list))
     snapshots = list((await db.execute(snapshots_stmt)).scalars().all())
     if not snapshots:
         rows: list[dict[str, str]] = []
@@ -4548,18 +6285,25 @@ async def create_nightly_test_case(
     db: DbSession,
 ):
     """创建 Nightly 用例（需 admin）"""
+    del current_user
+    hardware = (data.hardware or "").strip() or hardware_from_workflow_name(data.workflow_name)
     existing = await db.execute(
         select(NightlyTestCase).where(
-            NightlyTestCase.workflow_name == data.workflow_name,
+            NightlyTestCase.source_branch == data.source_branch,
+            NightlyTestCase.hardware == hardware,
             NightlyTestCase.job_name == data.job_name,
         )
     )
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="该用例已存在")
-    tc = NightlyTestCase(**data.model_dump())
+    payload = data.model_dump(exclude={"workflow_name"})
+    payload["hardware"] = hardware
+    tc = NightlyTestCase(**payload)
     db.add(tc)
     if data.model_fo:
-        await set_model_fo_mapping(db, data.test_model, data.model_fo)
+        await set_case_model_fo_mapping(db, data.job_name, data.model_fo)
+    if data.pl:
+        await set_case_pl_mapping(db, data.job_name, data.pl)
     await db.commit()
     await db.refresh(tc)
     return tc
@@ -4572,7 +6316,8 @@ async def update_nightly_test_case(
     current_user: CurrentAdminUser,
     db: DbSession,
 ):
-    """更新 Nightly 用例（需 admin）"""
+    """更新 Nightly 用例（需 admin），修改 model_fo 时按用例名同步反馈到 model_fo_mappings"""
+    del current_user
     stmt = select(NightlyTestCase).where(NightlyTestCase.id == tc_id)
     result = await db.execute(stmt)
     tc = result.scalar_one_or_none()
@@ -4581,12 +6326,10 @@ async def update_nightly_test_case(
     changes = data.model_dump(exclude_unset=True)
     for field, value in changes.items():
         setattr(tc, field, value)
-    if "model_fo" in changes or "test_model" in changes:
-        await set_model_fo_mapping(
-            db,
-            changes.get("test_model", tc.test_model),
-            changes.get("model_fo", tc.model_fo),
-        )
+    if "model_fo" in changes:
+        await set_case_model_fo_mapping(db, tc.job_name, tc.model_fo)
+    if "pl" in changes:
+        await set_case_pl_mapping(db, tc.job_name, tc.pl)
     await db.commit()
     await db.refresh(tc)
     return tc
@@ -4599,6 +6342,7 @@ async def delete_nightly_test_case(
     db: DbSession,
 ):
     """删除 Nightly 用例（需 admin）"""
+    del current_user
     stmt = select(NightlyTestCase).where(NightlyTestCase.id == tc_id)
     result = await db.execute(stmt)
     tc = result.scalar_one_or_none()
@@ -4614,22 +6358,15 @@ async def sync_test_cases_from_yaml(
     current_user: CurrentAdminUser,
     db: DbSession,
 ):
-    """从本地 vllm-ascend 仓库的 nightly YAML 配置同步用例到静态表"""
+    """从本地 vllm-ascend 仓库的 nightly YAML 配置同步最新用例到 nightly_test_cases"""
+    del current_user
     from infrastructure.clients.github_cache import get_github_cache_for_repo
     from infrastructure.core.config import settings
     from tooling.parsers.nightly_config_parser import (
         CONFIG_PATH,
         NightlyConfigParser,
-        load_model_fo_map,
     )
 
-    seed_count = await seed_missing_model_fo_mappings(db, load_model_fo_map())
-    # This session has autoflush disabled.  Without an explicit flush, a
-    # first JSON import is not visible to the lookup below, leaving today's
-    # existing Nightly rows blank until a later synchronization.
-    if seed_count:
-        await db.flush()
-    fo_map = await load_model_fo_mappings(db)
     cache = get_github_cache_for_repo(settings.GITHUB_OWNER, settings.GITHUB_REPO)
     if not cache._is_repo_cloned():
         raise HTTPException(
@@ -4649,68 +6386,47 @@ async def sync_test_cases_from_yaml(
             detail=f"vllm-ascend 仓库未找到，nightly_dir={info['nightly_dir']}。请设置 VLLM_ASCEND_REPO_PATH 环境变量"
         )
 
-    from datetime import date as date_type
+    from services.ci_nightly_config import (
+        prune_unmatched_nightly_branches,
+        resolve_nightly_sync_branches,
+    )
 
-    today = str(date_type.today())
-
-    # 先做快照：从各活跃分支拉取 YAML
-    branches = cache.get_remote_branches("releases/")
-    target_branches = ["main"] + [b for b in branches if b.startswith("releases/")]
+    watch_cfg = await get_watch_config(db)
+    target_branches = await resolve_nightly_sync_branches(
+        db,
+        watch_cfg.defaultRepository,
+        watch_cfg.nightlySyncBranchPatterns,
+        fetch_github=False,
+    )
     total_created = 0
     total_updated = 0
+    total_deleted = 0
 
     for branch in target_branches:
         content = cache.get_file_content(CONFIG_PATH, branch)
         if content is None:
             continue
-        cases = NightlyConfigParser.parse_content(
-            content, report_date=today, source_branch=branch
+        stats = await sync_nightly_cases_from_yaml_content(
+            db,
+            branch=branch,
+            raw_yaml=content,
         )
-        if not cases:
-            continue
+        total_created += stats["created"]
+        total_updated += stats["updated"]
+        total_deleted += stats["deleted"]
 
-        for c in cases:
-            # 检查当天该分支是否已有
-            existing = await db.execute(
-                select(NightlyTestCase).where(
-                    NightlyTestCase.report_date == today,
-                    NightlyTestCase.source_branch == branch,
-                    NightlyTestCase.workflow_name == c.workflow,
-                    NightlyTestCase.job_name == c.name,
-                )
-            )
-            existing = existing.scalar_one_or_none()
+    total_deleted += await prune_unmatched_nightly_branches(db, watch_cfg.nightlySyncBranchPatterns)
 
-            if existing:
-                existing.test_model = c.model_path
-                existing.deployment_type = c.deployment
-                # Keep an explicit, manually maintained FO.  Otherwise a
-                # re-sync must repair older blank snapshots immediately.
-                if not (existing.model_fo or "").strip():
-                    existing.model_fo = lookup_model_fo(fo_map, c.model_path)
-                total_updated += 1
-            else:
-                db.add(NightlyTestCase(
-                    report_date=today,
-                    source_branch=branch,
-                    workflow_name=c.workflow,
-                    job_name=c.name,
-                    display_name=c.name,
-                    test_model=c.model_path,
-                    model_fo=lookup_model_fo(fo_map, c.model_path),
-                    deployment_type=c.deployment,
-                ))
-                total_created += 1
-
-    if total_created > 0 or total_updated > 0 or seed_count:
+    if total_created > 0 or total_updated > 0 or total_deleted > 0:
         await db.commit()
 
     return {
-        "message": f"YAML 同步完成（{today}，{len(target_branches)} 个分支）",
+        "message": f"YAML 同步完成（{len(target_branches)} 个分支）",
         "repo_info": info,
         "branches": target_branches,
         "created": total_created,
         "updated": total_updated,
+        "deleted": total_deleted,
     }
 
 
@@ -4996,3 +6712,109 @@ async def list_model_fo_master_suites(db: DbSession, current_user: CurrentUser):
         select(ModelFoMaster.suite).where(ModelFoMaster.enabled.is_(True)).distinct()
     )).scalars().all()
     return sorted([s for s in rows if s])
+
+
+# ============ CI Agent 评价（与 Daily 流水线完全解耦）============
+
+
+@router.get("/agent-evaluation/analyses")
+async def get_ci_agent_evaluations(
+    db: DbSession,
+    _user: CurrentUser,
+    page: int = Query(1, ge=1, description="页码（从 1 开始）"),
+    page_size: int = Query(20, ge=1, le=100, description="每页条数"),
+    start_date: date | None = Query(None, description="开始日期 YYYY-MM-DD（北京时间）"),
+    end_date: date | None = Query(None, description="结束日期 YYYY-MM-DD（北京时间）"),
+    keyword: str = Query("", max_length=255, description="用例名称 / Workflow / Run ID 模糊搜索"),
+    category: str | None = Query(None, description="按问题分类筛选"),
+    rating_status: Literal["all", "rated", "unrated", "garbage"] = Query(
+        "all", description="按评价状态筛选: all / rated / unrated / garbage"
+    ),
+):
+    """服务端分页查询已完成 CI 失败分析及其人工评价与准确率统计。"""
+    from services.ci_agent_evaluation import list_ci_evaluations
+
+    try:
+        return await list_ci_evaluations(
+            db,
+            page=page,
+            page_size=page_size,
+            start_date=start_date,
+            end_date=end_date,
+            keyword=keyword,
+            category=category,
+            rating_status=rating_status,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.put("/agent-evaluation/analyses/{eval_id}")
+async def update_ci_agent_evaluation(
+    eval_id: int,
+    body: dict[str, Any],
+    db: DbSession,
+    user: CurrentAdminUser,
+):
+    """保存或清空单条 CI Agent 评价记录（仅管理员/超级管理员可操作）。"""
+    from pydantic import ValidationError
+
+    from services.ci_agent_evaluation import (
+        CIEvaluationConflict,
+        CIEvaluationInput,
+        save_ci_evaluation,
+    )
+
+    try:
+        parsed = CIEvaluationInput.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=exc.errors(),
+        ) from exc
+
+    try:
+        return await save_ci_evaluation(
+            db,
+            eval_id=eval_id,
+            body=parsed,
+            reviewer=user.username,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CIEvaluationConflict as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.delete("/agent-evaluation/analyses")
+async def delete_ci_agent_evaluations_batch(
+    db: DbSession,
+    _user: CurrentAdminUser,
+    ids: list[int] = Query(..., description="要删除的评价记录 ID 列表"),
+):
+    """删除选中的 CI Agent 评价记录（仅删除评价表记录，不影响每日失败追踪报告）。"""
+    from services.ci_agent_evaluation import delete_ci_evaluations
+
+    if not ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="ids 不能为空")
+    if len(ids) > 200:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="单次最多删除 200 条")
+    deleted = await delete_ci_evaluations(db, ids=ids)
+    return {"deleted": deleted, "message": f"已删除 {deleted} 条评价记录"}
+
+
+@router.delete("/agent-evaluation/analyses/{eval_id}")
+async def delete_ci_agent_evaluation_one(
+    eval_id: int,
+    db: DbSession,
+    _user: CurrentAdminUser,
+):
+    """删除单条 CI Agent 评价记录。"""
+    from services.ci_agent_evaluation import delete_ci_evaluations
+
+    deleted = await delete_ci_evaluations(db, ids=[eval_id])
+    if deleted == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="评价记录不存在")
+    return {"deleted": deleted, "message": "已删除评价记录"}

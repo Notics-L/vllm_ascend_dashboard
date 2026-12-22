@@ -53,6 +53,19 @@ def test_application_startup_does_not_alter_existing_schema():
     assert "_migrate_test_case_columns" not in main_source
 
 
+def test_release_only_checks_existing_snapshots_and_recovery_never_selects_core():
+    production = ROOT / "operations" / "production"
+    deploy = (production / "deploy.sh").read_text(encoding="utf-8")
+    invocations = [line for line in deploy.splitlines() if 'bash "$SCRIPT_DIR/backup.sh"' in line]
+    assert invocations and all("--check-latest" in line for line in invocations)
+    assert "--check-latest --full" in deploy.split("latest_verified_backup() {")[1].split("\n}")[0]
+    restore = deploy.split("restore_database() {")[1].split("\n}")[0]
+    assert restore.index("scope=full") < restore.index("DROP DATABASE")
+    cron = (production / "install-backup-cron.sh").read_text(encoding="utf-8")
+    assert 'FREQUENCY="--daily"' in cron.split("while ")[0]
+    assert "0 2 * * * $BACKUP_SCRIPT --core" in cron
+
+
 def test_production_uses_one_explicit_migration_command():
     production_entrypoint = (ROOT / "operations" / "production" / "migrate.sh").read_text(encoding="utf-8")
     migration = (ROOT / "database" / "migrations" / "migrate.py").read_text(encoding="utf-8")
@@ -91,7 +104,44 @@ def test_collector_purge_permissions_are_table_scoped():
         "ci_jobs",
         "job_failure_analysis",
         "daily_failure_records",
+        "nightly_test_cases",
+        "ci_run_inputs_cache",
     }
+
+
+def test_schema_altering_migrations_precede_orm_seed_migrations():
+    migration = (ROOT / "database" / "migrations" / "migrate.py").read_text(encoding="utf-8")
+
+    assert migration.index("await migrate_simplify_nightly_test_cases()") < migration.index(
+        "await migrate_model_fo_mapping_seed()"
+    )
+    assert migration.index("await migrate_add_daily_failure_is_ci_issue()") < migration.index(
+        "await migrate_model_fo_mapping_seed()"
+    )
+    assert migration.index("await migrate_release_multi_repo_scope()") < migration.index(
+        "await migrate_release_compat_rules()"
+    )
+    assert migration.index("await migrate_release_multi_repo_scope()") < migration.index(
+        "await migrate_release_gate_configs()"
+    )
+
+
+def test_backend_dockerfile_copies_all_runtime_backend_packages():
+    dockerfile = (ROOT / "backend" / "api" / "Dockerfile").read_text(encoding="utf-8")
+    required_packages = (
+        "api",
+        "collector",
+        "failure_analysis",
+        "infrastructure",
+        "reporting",
+        "scheduler",
+        "services",
+        "tooling",
+    )
+    for pkg in required_packages:
+        assert f"COPY backend/{pkg}/ ./{pkg}/" in dockerfile, (
+            f"backend/api/Dockerfile must copy backend/{pkg}/"
+        )
 
 
 def test_ci_publishes_versioned_images_with_supply_chain_metadata():

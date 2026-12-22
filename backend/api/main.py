@@ -26,6 +26,7 @@ from api.middleware.usage_tracking import (
     stop_usage_tracking_worker,
 )
 from api.v1 import (
+    action_functions,
     alert_rules,
     auth,
     ci,
@@ -39,6 +40,7 @@ from api.v1 import (
     github_operations,
     image_build,
     image_build_monitor,
+    issue_board,
     issue_diagnosis,
     job_owners,
     logs,
@@ -213,34 +215,13 @@ async def _cleanup_stale_analyses():
 
 
 async def _migrate_nightly_test_cases_columns():
-    """Add report_date + source_branch to nightly_test_cases, update unique constraint"""
+    """Ensure nightly_test_cases uses the latest-only simplified schema."""
     try:
-        from sqlalchemy import inspect, text
-        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+        from database.migrations.simplify_nightly_test_cases import (
+            run as migrate_simplify_nightly_test_cases,
+        )
 
-        async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-        async with async_session() as db:
-            def _get_columns(sync_session):
-                return {c["name"] for c in inspect(sync_session.connection()).get_columns("nightly_test_cases")}
-            existing = await db.run_sync(_get_columns)
-            for name, sql_type in [("report_date", "DATE"), ("source_branch", "VARCHAR(100) DEFAULT 'main'")]:
-                if name not in existing:
-                    await db.execute(text(f"ALTER" f" TABLE nightly_test_cases ADD COLUMN {name} {sql_type}"))
-                    await db.commit()
-            # Drop old unique constraint, add new one
-            try:
-                await db.execute(text("ALTER" " TABLE nightly_test_cases DROP INDEX uq_nightly_test_case_workflow_job"))
-                await db.commit()
-            except Exception:
-                pass
-            try:
-                await db.execute(text(
-                    "ALTER" " TABLE nightly_test_cases ADD UNIQUE INDEX uq_nightly_test_case_date_branch_wf_job"
-                    " (report_date, source_branch, workflow_name, job_name)"
-                ))
-                await db.commit()
-            except Exception:
-                pass
+        await migrate_simplify_nightly_test_cases()
     except Exception as e:
         logger.warning("Nightly test case columns migration skipped (non-fatal): %s", e)
 
@@ -555,6 +536,7 @@ def create_app() -> FastAPI:
     app.include_router(performance.router, prefix="/api/v1/performance", tags=["性能数据"])
     app.include_router(users.router, prefix="/api/v1/users", tags=["用户管理"])
     app.include_router(workflows.router, prefix="/api/v1/workflows", tags=["Workflow 配置"])
+    app.include_router(action_functions.router, prefix="/api/v1/action-functions", tags=["Actions 函数"])
     app.include_router(workflow_actions.router, prefix="/api/v1/workflow-actions", tags=["Actions 操作"])
     app.include_router(job_owners.router, prefix="/api/v1/job-owners", tags=["Job 责任人"])
     app.include_router(system_config.router, prefix="/api/v1/system/config", tags=["系统配置"])
@@ -567,6 +549,7 @@ def create_app() -> FastAPI:
     app.include_router(daily_report.router, prefix="/api/v1", tags=["每日运行报告"])
     app.include_router(stats.router, prefix="/api/v1/stats", tags=["统计信息"])
     app.include_router(issue_diagnosis.router, prefix="/api/v1/issue-diagnosis", tags=["问题定位"])
+    app.include_router(issue_board.router, prefix="/api/v1/issue-board", tags=["Issue 看板"])
     app.include_router(alert_rules.router, prefix="/api/v1", tags=["告警规则"])
     app.include_router(pr_pipeline.router, prefix="/api/v1/pr-pipeline", tags=["PR 流水线"])
     app.include_router(test_board.router, prefix="/api/v1", tags=["测试看板"])

@@ -23,6 +23,10 @@ async def test_auto_failure_analysis_queues_all_failures_from_current_sync(monke
     ]
     create_task = AsyncMock(return_value=9001)
     monkeypatch.setattr(
+        "services.ci_agent_config.is_ci_auto_analysis_ready",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
         "infrastructure.tasks.task_manager.TaskManager.create_task",
         create_task,
     )
@@ -89,6 +93,10 @@ async def test_auto_failure_analysis_skips_jobs_with_active_tasks(monkeypatch):
     db.execute.side_effect = [_Result([("101",), ("102",)]), _Result([])]
     create_task = AsyncMock()
     monkeypatch.setattr(
+        "services.ci_agent_config.is_ci_auto_analysis_ready",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
         "infrastructure.tasks.task_manager.TaskManager.create_task",
         create_task,
     )
@@ -111,6 +119,10 @@ async def test_scheduler_analysis_rechecks_persisted_workflow_before_execution(m
             return None
 
     monkeypatch.setattr("collector.executor.SessionLocal", SessionContext)
+    monkeypatch.setattr(
+        "services.ci_agent_config.is_ci_auto_analysis_ready",
+        AsyncMock(return_value=True),
+    )
     analyze = AsyncMock()
     monkeypatch.setattr(
         "failure_analysis.failure_analysis.FailureAnalysisService.analyze_failed_job",

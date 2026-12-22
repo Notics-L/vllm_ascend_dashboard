@@ -28,7 +28,19 @@ from database.migrations.ci_npu_queue_snapshot_physical_running import (
     run as migrate_ci_npu_queue_snapshot_physical_running,
 )
 from database.migrations.ci_npu_queue_snapshots import run as migrate_ci_npu_queue_snapshots
+from database.migrations.ci_workflow_watch_config import run as migrate_ci_workflow_watch_config
+from database.migrations.add_daily_failure_is_ci_issue import (
+    run as migrate_add_daily_failure_is_ci_issue,
+)
+from database.migrations.add_nightly_case_pl import (
+    run as migrate_add_nightly_case_pl,
+)
+from database.migrations.ci_analysis_evaluations import (
+    run as migrate_ci_analysis_evaluations,
+)
+from database.migrations.simplify_nightly_test_cases import run as migrate_simplify_nightly_test_cases
 from database.migrations.daily_pipeline_case_counts import run as migrate_daily_case_counts
+from database.migrations.daily_pipeline_case_recommendation import run as migrate_daily_case_recommendation
 from database.migrations.daily_pipeline_collection import run as migrate_daily_collection
 from database.migrations.daily_pipeline_config import run as migrate_daily_pipeline_config
 from database.migrations.daily_pipeline_manual_processing import (
@@ -137,6 +149,7 @@ from database.migrations.release_runtime_signals import (
     run as migrate_release_runtime_signals,
 )
 from database.migrations.failure_analysis_quality import run as migrate_failure_analysis_quality
+from database.migrations.action_python_functions import run as migrate_python_functions
 from database.migrations.workflow_actions import run as migrate_workflow_actions
 from database.migrations.workflow_action_schedules import run as migrate_workflow_action_schedules
 from infrastructure.db.base import SessionLocal, engine
@@ -165,6 +178,7 @@ async def migrate() -> None:
     await migrate_daily_trigger_history()
     await migrate_daily_collection()
     await migrate_daily_case_counts()
+    await migrate_daily_case_recommendation()
     await migrate_daily_tracking()
     await migrate_daily_merged_pr()
     await migrate_daily_manual_processing()
@@ -173,6 +187,9 @@ async def migrate() -> None:
     await migrate_daily_retryable_nodes()
     await migrate_mysql_schema()
     await migrate_process_runtime()
+    await migrate_simplify_nightly_test_cases()
+    await migrate_add_daily_failure_is_ci_issue()
+    await migrate_add_nightly_case_pl()
     model_fo_result = await migrate_model_fo_mapping_seed()
     permission_result = await migrate_service_permissions()
     await migrate_npu_occupancy()
@@ -210,6 +227,7 @@ async def migrate() -> None:
     await migrate_release_third_party_source_metadata()
     await migrate_release_third_party_dependency_tree()
     await migrate_release_snapshot_phase_model()
+    await migrate_release_multi_repo_scope()
     await migrate_release_compat_rules()
     await migrate_release_preflight_results()
     await migrate_release_gate_configs()
@@ -217,7 +235,6 @@ async def migrate() -> None:
     await migrate_release_runtime_signals()
     await migrate_release_rule_candidates()
     await migrate_release_llm_analyses()
-    await migrate_release_multi_repo_scope()
     await migrate_failure_analysis_quality()
     image_build_monitor_result = await migrate_image_build_monitor()
     await migrate_image_build_workflows()
@@ -232,6 +249,9 @@ async def migrate() -> None:
     upstream_test_result = await migrate_upstream_test()
     await migrate_workflow_actions()
     await migrate_workflow_action_schedules()
+    await migrate_python_functions()
+    await migrate_ci_workflow_watch_config()
+    await migrate_ci_analysis_evaluations()
     notifications_result = await migrate_notifications()
     await migrate_users_email_optional()
     users_after = await _user_count()

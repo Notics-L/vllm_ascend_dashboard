@@ -1,9 +1,13 @@
 """Problem tracking queries and guarded processing transitions."""
 
 import logging
+import re
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import String, and_, case, cast, false, func, or_, select, update
 
+from daily_pipeline.agent_evaluation import record_interceptions
 from daily_pipeline.case_rerun import can_rerun_case
 from daily_pipeline.code_resolution import process_code_issue
 from daily_pipeline.collection_source import utc_datetime
@@ -45,6 +49,32 @@ from infrastructure.persistence.models import DailyPipelineProcessNode as Node
 from infrastructure.persistence.models import DailyPipelineProcessNodeExecution as Execution
 
 logger = logging.getLogger(__name__)
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _parse_filter_utc_naive(value: str | None) -> datetime | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    normalized = text.replace("Z", "+00:00") if text.endswith("Z") else text
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+        else:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_SHANGHAI_TZ)
+    return dt.astimezone(UTC).replace(tzinfo=None)
 
 PROGRESS = {
     "pending": "待处理",
@@ -116,6 +146,241 @@ class DailyTrackingService:
             self.failure_view(f, i, n, versions, shared, repository=repository)
             for f, i, n, repository, versions, shared in rows
         ]
+
+    async def failures_paginated(
+        self,
+        *,
+        run_id: str | None = None,
+        name: str | None = None,
+        hardware: list[str] | None = None,
+        group: list[str] | None = None,
+        problem_category: list[str] | None = None,
+        collected_start: str | None = None,
+        collected_end: str | None = None,
+        issue: list[str] | None = None,
+        processing_progress: list[str] | None = None,
+        processing_result: list[str] | None = None,
+        page: int = 1,
+        page_size: int = 10,
+    ) -> dict:
+        raw_hardwares = (
+            await self.db.scalars(
+                select(SourceNode.hardware)
+                .distinct()
+                .select_from(Failure)
+                .join(SourceNode, SourceNode.id == Failure.node_id)
+                .join(SourceRun, SourceRun.run_id == SourceNode.run_id)
+            )
+        ).all()
+        raw_categories = (
+            await self.db.scalars(
+                select(Failure.problem_category)
+                .distinct()
+                .select_from(Failure)
+                .join(SourceNode, SourceNode.id == Failure.node_id)
+                .join(SourceRun, SourceRun.run_id == SourceNode.run_id)
+            )
+        ).all()
+        raw_issues = (
+            await self.db.execute(
+                select(Issue.number, Issue.state)
+                .distinct()
+                .select_from(Failure)
+                .join(SourceNode, SourceNode.id == Failure.node_id)
+                .join(SourceRun, SourceRun.run_id == SourceNode.run_id)
+                .outerjoin(Issue, Issue.id == Failure.issue_id)
+            )
+        ).all()
+        raw_statuses = (
+            await self.db.scalars(
+                select(Failure.processing_status)
+                .distinct()
+                .select_from(Failure)
+                .join(SourceNode, SourceNode.id == Failure.node_id)
+                .join(SourceRun, SourceRun.run_id == SourceNode.run_id)
+            )
+        ).all()
+        filter_options = {
+            "hardware": sorted({hw or "—" for hw in raw_hardwares}),
+            "problemCategory": sorted({CATEGORIES.get(cat) or "未分类" for cat in raw_categories}),
+            "issue": sorted(
+                {
+                    "—" if num is None else f"#{num}-{'open' if st == 'open' else 'close'}"
+                    for num, st in raw_issues
+                }
+            ),
+            "processingProgress": sorted({PROGRESS[st] for st in raw_statuses if st in PROGRESS}),
+        }
+
+        filters = []
+        name_q = (name or "").strip().lower()
+        if name_q:
+            display_name_expr = case(
+                (
+                    and_(
+                        func.upper(func.coalesce(SourceNode.hardware, "")) == "CPU",
+                        SourceNode.vllm_version.is_not(None),
+                        SourceNode.vllm_version != "",
+                    ),
+                    SourceNode.name.concat(" (").concat(SourceNode.vllm_version).concat(")"),
+                ),
+                else_=SourceNode.name,
+            )
+            filters.append(func.lower(display_name_expr).like(f"%{_escape_like(name_q)}%", escape="\\"))
+
+        run_q = (run_id or "").strip()
+        if run_q:
+            filters.append(cast(SourceNode.run_id, String(64)).like(f"%{_escape_like(run_q)}%", escape="\\"))
+
+        hw_set = {v.strip() for v in (hardware or []) if v and v.strip()}
+        if hw_set:
+            hardware_expr = case(
+                (or_(SourceNode.hardware.is_(None), SourceNode.hardware == ""), "—"),
+                else_=SourceNode.hardware,
+            )
+            filters.append(hardware_expr.in_(sorted(hw_set)))
+
+        group_set = {v.strip() for v in (group or []) if v and v.strip()}
+        if group_set:
+            filters.append(SourceNode.case_type.in_(sorted(group_set)))
+
+        cat_set = {v.strip() for v in (problem_category or []) if v and v.strip()}
+        if cat_set:
+            cat_clauses = []
+            known_cats = [code for code, label in CATEGORIES.items() if label in cat_set]
+            if known_cats:
+                cat_clauses.append(Failure.problem_category.in_(sorted(known_cats)))
+            if "未分类" in cat_set:
+                cat_clauses.append(
+                    or_(Failure.problem_category.is_(None), Failure.problem_category.not_in(list(CATEGORIES)))
+                )
+            filters.append(or_(*cat_clauses) if cat_clauses else false())
+
+        issue_set = {v.strip() for v in (issue or []) if v and v.strip()}
+        if issue_set:
+            issue_clauses = []
+            for item in sorted(issue_set):
+                if item == "—":
+                    issue_clauses.append(Issue.id.is_(None))
+                else:
+                    match = re.fullmatch(r"#(\d+)-(open|close)", item)
+                    if match:
+                        issue_num = int(match.group(1))
+                        if match.group(2) == "open":
+                            issue_clauses.append(and_(Issue.number == issue_num, Issue.state == "open"))
+                        else:
+                            issue_clauses.append(
+                                and_(Issue.number == issue_num, or_(Issue.state.is_(None), Issue.state != "open"))
+                            )
+            filters.append(or_(*issue_clauses) if issue_clauses else false())
+
+        progress_set = {v.strip() for v in (processing_progress or []) if v and v.strip()}
+        if progress_set:
+            progress_codes = [code for code, label in PROGRESS.items() if label in progress_set]
+            filters.append(Failure.processing_status.in_(sorted(progress_codes)) if progress_codes else false())
+
+        result_set = {v.strip() for v in (processing_result or []) if v and v.strip()}
+        if result_set:
+            result_clauses = []
+            direct_statuses = []
+            if "已结束" in result_set:
+                direct_statuses.append("ended")
+            if "成功" in result_set:
+                direct_statuses.append("resolved")
+            if "失败" in result_set:
+                direct_statuses.append("unresolved")
+            if direct_statuses:
+                result_clauses.append(Failure.processing_status.in_(direct_statuses))
+            if "执行中" in result_set:
+                result_clauses.append(Failure.processing_status.not_in(("ended", "resolved", "unresolved")))
+            filters.append(or_(*result_clauses) if result_clauses else false())
+
+        start_dt = _parse_filter_utc_naive(collected_start)
+        end_dt = _parse_filter_utc_naive(collected_end)
+        if start_dt is not None:
+            filters.append(Failure.discovered_at >= start_dt)
+        if end_dt is not None:
+            filters.append(Failure.discovered_at <= end_dt)
+
+        count_stmt = (
+            select(func.count(Failure.id))
+            .select_from(Failure)
+            .join(SourceNode, SourceNode.id == Failure.node_id)
+            .join(SourceRun, SourceRun.run_id == SourceNode.run_id)
+            .outerjoin(Issue, Issue.id == Failure.issue_id)
+            .where(*filters)
+        )
+        total = int((await self.db.scalar(count_stmt)) or 0)
+        offset = (page - 1) * page_size
+        if total == 0 or offset >= total:
+            return {
+                "items": [],
+                "total": total,
+                "page": page,
+                "pageSize": page_size,
+                "filterOptions": filter_options,
+            }
+
+        page_rows = (
+            await self.db.execute(
+                select(Failure, Issue, SourceNode, SourceRun.repository)
+                .join(SourceNode, SourceNode.id == Failure.node_id)
+                .join(SourceRun, SourceRun.run_id == SourceNode.run_id)
+                .outerjoin(Issue, Issue.id == Failure.issue_id)
+                .where(*filters)
+                .order_by(Failure.discovered_at.desc(), Failure.id.desc())
+                .offset(offset)
+                .limit(page_size)
+            )
+        ).all()
+
+        version_flow_ids = {f.version_flow_id for f, _, _, _ in page_rows if f.version_flow_id is not None}
+        shared_owner_ids = {
+            f.shared_flow_owner_id for f, _, _, _ in page_rows if f.shared_flow_owner_id is not None
+        }
+        flow_counts = (
+            dict(
+                (
+                    await self.db.execute(
+                        select(Failure.version_flow_id, func.count())
+                        .where(Failure.version_flow_id.in_(version_flow_ids))
+                        .group_by(Failure.version_flow_id)
+                    )
+                ).all()
+            )
+            if version_flow_ids
+            else {}
+        )
+        shared_counts = (
+            dict(
+                (
+                    await self.db.execute(
+                        select(Failure.shared_flow_owner_id, func.count())
+                        .where(Failure.shared_flow_owner_id.in_(shared_owner_ids))
+                        .group_by(Failure.shared_flow_owner_id)
+                    )
+                ).all()
+            )
+            if shared_owner_ids
+            else {}
+        )
+        return {
+            "items": [
+                self.failure_view(
+                    f,
+                    i,
+                    n,
+                    flow_counts.get(f.version_flow_id),
+                    shared_counts.get(f.shared_flow_owner_id),
+                    repository=repository,
+                )
+                for f, i, n, repository in page_rows
+            ],
+            "total": total,
+            "page": page,
+            "pageSize": page_size,
+            "filterOptions": filter_options,
+        }
 
     def failure_view(self, f, issue, source, members=None, shared_members=None, *, repository=None):
         repository = repository or (issue.repository if issue else None)
@@ -333,6 +598,69 @@ class DailyTrackingService:
             }
             for i in rows
         ]
+
+    async def issues_paginated(
+        self,
+        *,
+        number: str | None = None,
+        title: str | None = None,
+        state: list[str] | None = None,
+        run_id: str | None = None,
+        page: int = 1,
+        page_size: int = 10,
+    ) -> dict:
+        filters = [Issue.deleted_at.is_(None)]
+        num_q = (number or "").strip().lstrip("#")
+        if num_q:
+            filters.append(cast(Issue.number, String(64)).like(f"%{_escape_like(num_q)}%", escape="\\"))
+
+        title_q = (title or "").strip().lower()
+        if title_q:
+            filters.append(func.lower(Issue.title).like(f"%{_escape_like(title_q)}%", escape="\\"))
+
+        state_set = {v.strip() for v in (state or []) if v and v.strip()}
+        if state_set:
+            filters.append(Issue.state.in_(sorted(state_set)))
+
+        run_q = (run_id or "").strip()
+        if run_q:
+            filters.append(
+                and_(
+                    Issue.run_id.is_not(None),
+                    cast(Issue.run_id, String(64)).like(f"%{_escape_like(run_q)}%", escape="\\"),
+                )
+            )
+
+        total = int((await self.db.scalar(select(func.count()).select_from(Issue).where(*filters))) or 0)
+        offset = (page - 1) * page_size
+        if total == 0 or offset >= total:
+            return {"items": [], "total": total, "page": page, "pageSize": page_size}
+
+        rows = list(
+            await self.db.scalars(
+                select(Issue)
+                .where(*filters)
+                .order_by(Issue.id.desc())
+                .offset(offset)
+                .limit(page_size)
+            )
+        )
+        return {
+            "items": [
+                {
+                    "number": i.number,
+                    "title": i.title,
+                    "state": i.state,
+                    "runId": i.run_id,
+                    "githubUrl": github_issue_url(i.repository, i.number),
+                    "processingProgress": None,
+                }
+                for i in rows
+            ],
+            "total": total,
+            "page": page,
+            "pageSize": page_size,
+        }
 
     async def _client(self, repository):
         settings = await read_settings(self.db, "github_token")
@@ -592,6 +920,8 @@ class DailyTrackingService:
             elif child.stage_code in AUTOMATIC_STAGES and child.status == "pending":
                 automatic_node = child.id
         await sync_shared_processing(self.db, failure)
+        if success and node.stage_code == "locating" and category == "code" and execution.source == "manual":
+            await record_interceptions(self.db, failure.id)
         await reconcile_case_availability(self.db)
         return automatic_node
 

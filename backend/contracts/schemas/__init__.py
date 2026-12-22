@@ -342,13 +342,128 @@ class WorkflowStatusRun(BaseModel):
     workflow_name: str
     display_name: str
     category: str
+    branch: str | None = None
     pr_number: int | None = None
     pr_url: str | None = None
     status: str
     conclusion: str | None = None
+    hardware: str | None = None
+    duration_seconds: int | None = None
+    tracked: bool = False
     created_at: datetime | None = None
     html_url: str | None = None
     cases: WorkflowCaseStats | None = None
+
+
+class WorkflowStatusSummary(BaseModel):
+    total: int = 0
+    success: int = 0
+    failure: int = 0
+    running: int = 0
+
+
+class WorkflowStatusPageResponse(BaseModel):
+    items: list[WorkflowStatusRun]
+    total: int
+    page: int
+    page_size: int
+    stats: WorkflowStatusSummary
+    filter_enabled: bool = False
+    enabled_rule_count: int = 0
+
+
+class WorkflowBranchWorkflowSummary(BaseModel):
+    """分支聚合卡片内的单个 Workflow 汇总（最新 Run + 该时段历史 Run）。"""
+
+    workflow_key: str
+    workflow_name: str
+    display_name: str
+    rule_display_name: str | None = None
+    latest_run: WorkflowStatusRun
+    runs: list[WorkflowStatusRun] = Field(default_factory=list)
+    total_runs: int = 0
+    success_runs: int = 0
+    failure_runs: int = 0
+    running_runs: int = 0
+
+
+class WorkflowBranchCard(BaseModel):
+    """按分支聚合的 Workflow 卡片。"""
+
+    branch: str
+    is_custom_branch: bool = False
+    workflows: list[WorkflowBranchWorkflowSummary] = Field(default_factory=list)
+    total_workflows: int = 0
+    success_workflows: int = 0
+    failure_workflows: int = 0
+    running_workflows: int = 0
+    latest_created_at: datetime | None = None
+
+
+class WorkflowStatusBranchCardsResponse(BaseModel):
+    """Workflow 状态按分支聚合卡片响应。"""
+
+    cards: list[WorkflowBranchCard] = Field(default_factory=list)
+    aggregation_rule_count: int = 0
+    total_branches: int = 0
+    total_workflows: int = 0
+    total_runs: int = 0
+
+
+class WorkflowBranchArchiveItem(BaseModel):
+    """分支卡片归档快照中的单条 Workflow 展示信息。"""
+
+    workflow_key: str = Field(..., min_length=1, max_length=255)
+    workflow_name: str = Field(..., min_length=1, max_length=255)
+    display_name: str = Field(..., min_length=1, max_length=255)
+    run_id: int = Field(..., ge=1)
+    status: str | None = None
+    conclusion: str | None = None
+    created_at: datetime | None = None
+    html_url: str | None = None
+    cases: WorkflowCaseStats | None = None
+    is_replaced: bool = False
+
+
+class WorkflowBranchArchiveCreateRequest(BaseModel):
+    """创建分支聚合卡片归档请求。"""
+
+    branch: str = Field(..., min_length=1, max_length=255)
+    is_custom_branch: bool = False
+    title: str | None = Field(default=None, max_length=255)
+    note: str | None = Field(default=None, max_length=500)
+    items: list[WorkflowBranchArchiveItem] = Field(..., min_length=1, max_length=200)
+
+
+class WorkflowBranchArchiveRecord(BaseModel):
+    """单条分支聚合卡片归档记录。"""
+
+    id: int
+    branch: str
+    is_custom_branch: bool = False
+    title: str | None = None
+    note: str | None = None
+    total_workflows: int = 0
+    success_workflows: int = 0
+    failure_workflows: int = 0
+    running_workflows: int = 0
+    items: list[WorkflowBranchArchiveItem] = Field(default_factory=list)
+    archived_by: str | None = None
+    archived_at: datetime
+
+
+class WorkflowBranchArchiveListResponse(BaseModel):
+    """历史归档分页响应。"""
+
+    items: list[WorkflowBranchArchiveRecord] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
+    branches: list[str] = Field(default_factory=list)
+
+
+class WorkflowStatusDeleteRequest(BaseModel):
+    run_ids: list[int] = Field(..., min_length=1, max_length=500)
 
 
 class CIJobBase(BaseModel):
@@ -462,11 +577,13 @@ class DailyFailureJob(BaseModel):
     display_name: str | None = None
     test_model: str | None = None
     model_fo: str | None = None
+    owner_group_pl: str | None = None
     deployment_type: str | None = None
     processing_time: datetime | None = None
     closure_time: datetime | None = None
     processing_status: str = "未处理"
     problem_category: str | None = None
+    is_ci_issue: bool | None = None
     related_pr: str | None = None
     notes: str | None = None
     updated_by: str | None = None
@@ -487,9 +604,13 @@ class DailyFailureStats(BaseModel):
 
 class DailyFailureUpdateRequest(BaseModel):
     """更新处理状态请求"""
-    processing_status: str = Field(..., pattern="^(未处理|处理中|已关闭)$")
+    processing_status: str | None = Field(
+        default=None,
+        pattern="^(未处理|处理中|已关闭)$",
+    )
     owner: str | None = Field(default=None, max_length=100)
     problem_category: str | None = None
+    is_ci_issue: bool | None = None
     related_pr: str | None = None
     notes: str | None = None
     processing_time: datetime | None = None
@@ -505,6 +626,7 @@ class DailyFailureBatchUpdateRequest(BaseModel):
     )
     owner: str | None = Field(default=None, max_length=100)
     problem_category: str | None = None
+    is_ci_issue: bool | None = None
     related_pr: str | None = None
     notes: str | None = None
     processing_time: datetime | None = None
@@ -518,57 +640,84 @@ class DailyFailureListResponse(BaseModel):
     jobs: list[DailyFailureJob]
 
 
+class DailyFailureFilterOptions(BaseModel):
+    """每日失败追踪筛选项"""
+    branches: list[str] = Field(default_factory=list)
+    hardwares: list[str] = Field(default_factory=list)
+    model_fos: list[str] = Field(default_factory=list)
+    owners: list[str] = Field(default_factory=list)
+
+
+class DailyFailurePageResponse(BaseModel):
+    """每日失败追踪服务端分页响应"""
+    items: list[DailyFailureJob]
+    total: int
+    page: int
+    page_size: int
+    filter_options: DailyFailureFilterOptions = Field(default_factory=DailyFailureFilterOptions)
+
+
 # ============ Nightly Test Case Schemas ============
 
 class NightlyTestCaseBase(BaseModel):
     """Nightly 用例基础字段"""
-    report_date: date | str | None = None
     source_branch: str = "main"
-    workflow_name: str = Field(..., max_length=100)
     job_name: str = Field(..., max_length=500)
-    display_name: str | None = Field(None, max_length=200)
-    test_model: str | None = Field(None, max_length=200)
+    hardware: str = Field("", max_length=50)
+    section: str = Field("single_node", max_length=50)
+    node_size: int = 1
+    test_model: str | None = None
+    runner_os: str | None = Field(None, max_length=150)
+    run_on_recipe: bool = False
     model_fo: str | None = Field(None, max_length=100)
-    owner: str | None = Field(None, max_length=100)
-    deployment_type: str | None = Field(None, max_length=100)
-    notes: str | None = None
-    enabled: bool = True
+    pl: str | None = Field(None, max_length=100)
 
 
 class NightlyTestCaseCreate(NightlyTestCaseBase):
     """创建用例"""
-    pass
+    workflow_name: str | None = Field(None, max_length=100)
 
 
 class NightlyTestCaseUpdate(BaseModel):
     """更新用例（所有字段可选）"""
-    report_date: str | None = None
     source_branch: str | None = None
-    workflow_name: str | None = Field(None, max_length=100)
     job_name: str | None = Field(None, max_length=500)
-    display_name: str | None = Field(None, max_length=200)
-    test_model: str | None = Field(None, max_length=200)
+    hardware: str | None = Field(None, max_length=50)
+    section: str | None = Field(None, max_length=50)
+    node_size: int | None = None
+    test_model: str | None = None
+    runner_os: str | None = Field(None, max_length=150)
+    run_on_recipe: bool = False
     model_fo: str | None = Field(None, max_length=100)
-    owner: str | None = Field(None, max_length=100)
-    deployment_type: str | None = Field(None, max_length=100)
-    notes: str | None = None
-    enabled: bool | None = None
+    pl: str | None = Field(None, max_length=100)
+
+
+class NightlyConfigModelFoUpdateRequest(BaseModel):
+    """更新 Nightly 用例表中的模型 FO（仅按用例名称绑定）"""
+    name: str = Field(..., min_length=1, max_length=500)
+    model_path: str | None = Field(None, max_length=500)
+    section: str | None = Field(None, max_length=64)
+    branch: str | None = Field(None, max_length=100)
+    model_fo: str | None = Field(None, max_length=100)
+
+
+class NightlyConfigPlUpdateRequest(BaseModel):
+    """更新 Nightly 用例表中的 PL（仅按用例名称绑定）"""
+    name: str = Field(..., min_length=1, max_length=500)
+    model_path: str | None = Field(None, max_length=500)
+    section: str | None = Field(None, max_length=64)
+    branch: str | None = Field(None, max_length=100)
+    pl: str | None = Field(None, max_length=100)
 
 
 class NightlyTestCaseResponse(NightlyTestCaseBase):
     """用例响应"""
     model_config = ConfigDict(from_attributes=True)
     id: int
+    workflow_name: str = ""
+    deployment_type: str = "single-node"
     created_at: datetime
     updated_at: datetime | None = None
-
-    @field_serializer('report_date')
-    def serialize_report_date(self, value: date | str | None) -> str | None:
-        if value is None:
-            return None
-        if isinstance(value, date):
-            return value.isoformat()
-        return value
 
 
 # ============ ModelFoMaster Schemas（模型-FO 映射主库）============

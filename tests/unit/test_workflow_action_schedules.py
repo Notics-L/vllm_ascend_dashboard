@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -12,6 +13,7 @@ from workflow_actions.schedule_schemas import WorkflowScheduleCreate, cron_previ
 from workflow_actions.schedules import (
     ScheduleRunningError,
     create_schedule,
+    delete_schedules,
     run_scheduled_task,
     set_schedule_enabled,
     trigger_schedule,
@@ -124,11 +126,38 @@ def test_cron_preview_matches_scheduler_weekdays(weekday, normalized):
 
 
 @pytest.mark.asyncio
-async def test_schedule_permission_is_required_for_creation():
+async def test_actions_permission_is_required_for_creation():
     db = FakeDB(permission=None)
-    with pytest.raises(PermissionError, match="无定时任务权限"):
+    with pytest.raises(PermissionError, match="无 Actions 模块操作权限"):
         await create_schedule(db, User(id=1, username="user"), schedule_request())
     assert db.added == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("deleted", "reloads"), [(2, 1), (1, 1), (0, 0)])
+async def test_bulk_delete_skips_missing_and_reloads_once(monkeypatch, deleted, reloads):
+    db = AsyncMock()
+    db.execute.side_effect = [FakeResult(1), FakeResult(None, rowcount=deleted)]
+    db.scalar.return_value = None
+    reload = AsyncMock()
+    monkeypatch.setattr("workflow_actions.schedules.emit_scheduler_reload", reload)
+    assert await delete_schedules(db, User(id=1), {1, 2}) == deleted
+    assert reload.await_count == reloads
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_bulk_delete_rolls_back_when_a_selected_function_is_running(monkeypatch):
+    db = AsyncMock()
+    db.execute.side_effect = [FakeResult(1), FakeResult(None, rowcount=1)]
+    db.scalar.return_value = 2
+    reload = AsyncMock()
+    monkeypatch.setattr("workflow_actions.schedules.emit_scheduler_reload", reload)
+    with pytest.raises(ScheduleRunningError):
+        await delete_schedules(db, User(id=1), {1, 2})
+    db.rollback.assert_awaited_once()
+    db.commit.assert_not_awaited()
+    reload.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -183,7 +212,7 @@ async def test_create_update_and_toggle_schedule():
 
 
 @pytest.mark.asyncio
-async def test_immediate_trigger_uses_schedule_permission_not_workflow_permission(monkeypatch):
+async def test_immediate_trigger_uses_actions_permission_not_workflow_permission(monkeypatch):
     schedule = SimpleNamespace(
         id=1,
         workflow_path=".github/workflows/a.yaml",

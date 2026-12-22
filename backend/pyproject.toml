@@ -64,7 +64,7 @@ build-backend = "hatchling.build"
 constraint-dependencies = [
     "brotli>=1.2.1",
     "certifi>=2026.10.18",
-    "filelock>=4.2.1",
+    "filelock>=4.3.0",
     "msgpack>=1.2.3",
     "multidict>=6.9.1",
     "pillow>=13.0.0",
@@ -97,6 +97,7 @@ packages = [
     "reporting",
     "scheduler",
     "seeds",
+    "services",
     "support_matrix",
     "test_board",
     "tooling",
@@ -144,6 +145,10 @@ warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
 module = "passlib.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "yaml"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

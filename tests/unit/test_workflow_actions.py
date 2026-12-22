@@ -90,7 +90,7 @@ async def test_schedule_viewer_can_read_details_but_cannot_manage():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        permission = await client.get("/workflow-actions/schedule-permission")
+        permission = await client.get("/workflow-actions/operation-permission")
         assert permission.json() == {"allowed": False}
 
         response = await client.get("/workflow-actions/schedules")
@@ -114,6 +114,7 @@ async def test_schedule_viewer_can_read_details_but_cannot_manage():
 
         for method, path, body in [
             ("POST", "/schedules", payload),
+            ("DELETE", "/schedules", {"ids": [1, 2]}),
             ("PUT", "/schedules/1", payload),
             ("PATCH", "/schedules/1/enabled", {"enabled": False}),
             ("POST", "/schedules/1/trigger", None),
@@ -192,34 +193,14 @@ def test_run_action_requires_run_id_and_valid_workflow_path():
         dispatch_request(workflow_path="schedule_nightly_test_a3.yaml")
 
 
-def test_batch_permission_paths_are_normalized_and_deduplicated():
-    request = WorkflowActionPermissionCreate(
-        usernames=["operator", "manager", "operator"],
-        workflow_paths=[
-            " .github/workflows/a.yaml ",
-            ".github/workflows/a.yaml",
-            ".github/workflows/b.yml",
-        ],
-        schedule_permission=True,
-    )
-    assert request.usernames == ["operator", "manager"]
-    assert request.schedule_permission is True
-    assert request.workflow_paths == [
-        ".github/workflows/a.yaml",
-        ".github/workflows/b.yml",
-    ]
-
-    update = WorkflowActionPermissionUpdate(
-        workflow_paths=[" .github/workflows/changed.yaml "]
-    )
-    assert update.workflow_paths == [".github/workflows/changed.yaml"]
-
-    schedule_only = WorkflowActionPermissionCreate(
-        usernames=["operator"],
-        workflow_paths=[],
-        schedule_permission=True,
-    )
-    assert schedule_only.workflow_paths == []
+def test_permissions_are_user_scoped():
+    request = WorkflowActionPermissionCreate(usernames=["operator", "operator"], actions_permission=True)
+    assert request.usernames == ["operator"]
+    assert not WorkflowActionPermissionUpdate(actions_permission=False).actions_permission
+    with pytest.raises(ValidationError):
+        WorkflowActionPermissionCreate(usernames=["operator"], workflow_paths=[".github/workflows/a.yaml"], actions_permission=True)
+    with pytest.raises(ValidationError):
+        WorkflowActionPermissionUpdate(workflow_paths=[], actions_permission=False)
 
 
 @pytest.mark.asyncio

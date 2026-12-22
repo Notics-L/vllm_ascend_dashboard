@@ -39,6 +39,7 @@ FEATURE_NAME_MAP = {
     "/api/v1/users": "用户管理", "/api/v1/project-dashboard": "项目看板",
     "/api/v1/resource-dashboard": "资源看板", "/api/v1/job-owners": "Job责任人",
     "/api/v1/issue-diagnosis": "问题定位", "/api/v1/alert": "告警规则",
+    "/api/v1/issue-board": "Issue看板",
     "/api/v1/pr-pipeline": "PR流水线", "/api/v1/commit-analysis": "Commit分析",
     "/api/v1/daily-summary": "每日总结", "/api/v1/stats": "统计信息",
 }

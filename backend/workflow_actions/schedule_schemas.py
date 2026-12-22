@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 from apscheduler.triggers.cron import CronTrigger  # type: ignore[import-untyped]
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PositiveInt, field_validator
 
 from workflow_actions.schemas import normalize_workflow_path
 
@@ -73,6 +73,10 @@ class WorkflowScheduleCreate(WorkflowScheduleBase):
 
 class WorkflowScheduleUpdate(WorkflowScheduleBase):
     pass
+
+
+class WorkflowScheduleDelete(BaseModel):
+    ids: set[PositiveInt] = Field(min_length=1)
 
 
 class WorkflowScheduleEnabledUpdate(BaseModel):

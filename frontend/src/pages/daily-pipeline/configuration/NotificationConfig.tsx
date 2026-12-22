@@ -97,9 +97,15 @@ export default function NotificationConfig({ active, canEdit = false }: { active
         toolBarRender={false} tableAlertRender={false}
         onChange={(_pagination, filters, _sorter, extra) => {
           if (extra.action === 'filter') {
-            setResult(filters.result?.[0] as DailyNotificationConsumptionResult | undefined)
-            setStatus(filters.status?.[0] as DailyNotificationConsumptionStatus | undefined)
+            const nextResult = filters.result?.[0] as DailyNotificationConsumptionResult | undefined
+            const nextStatus = filters.status?.[0] as DailyNotificationConsumptionStatus | undefined
+            const unchanged = page === 1 && nextResult === result && nextStatus === status
+            setResult(nextResult)
+            setStatus(nextStatus)
             setPage(1)
+            if (unchanged) {
+              void query.refetch()
+            }
           }
         }}
         {...dailyTableRefresh(query.refetch, loading, {

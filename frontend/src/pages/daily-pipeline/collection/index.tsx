@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Modal, message } from 'antd'
 import { DeleteOutlined } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
 import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
-import { useDailyCollectionRuns, useDeleteDailyCollectionRuns } from '../../../hooks/useDailyPipeline'
+import { useDailyCollectionRunsPage, useDeleteDailyCollectionRuns } from '../../../hooks/useDailyPipeline'
 import type { DailyCollectionRun } from '../../../types/dailyPipeline'
 import DailyCasePage from '../cases/DailyCasePage'
 import CollectionDuration from './CollectionDuration'
@@ -18,13 +18,20 @@ import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import './Collection.css'
 
 function DailyPipelineCollection() {
-  const runs = useDailyCollectionRuns()
-  const opening = useDailyTabOpening(true)
-  const loading = opening || runs.isFetching
-  useDailyQueryError(runs, '采集记录加载失败')
   const [historyId, setHistoryId] = useState<string | null>(null)
   const [selectedRunIds, setSelectedRunIds] = useState<number[]>([])
   const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const [resultFilters, setResultFilters] = useState<string[]>([])
+  const queryParams = useMemo(() => ({
+    results: resultFilters.length ? resultFilters : undefined,
+    page: currentPage,
+    pageSize,
+  }), [currentPage, pageSize, resultFilters])
+  const runs = useDailyCollectionRunsPage(queryParams)
+  const opening = useDailyTabOpening(true)
+  const loading = opening || runs.isFetching
+  useDailyQueryError(runs, '采集记录加载失败')
   const deleteRuns = useDeleteDailyCollectionRuns()
   const [modal, contextHolder] = Modal.useModal()
   const handleDelete = () => {
@@ -52,7 +59,16 @@ function DailyPipelineCollection() {
 
   const columns: ProColumns<DailyCollectionRun>[] = [
     { title: 'Run ID', key: 'runId', dataIndex: 'runId', width: 125, search: false },
-    { title: '流水线结果', dataIndex: 'result', width: 115, filters: ['执行中', '成功', '失败', '已取消'].map((value) => ({ text: value, value })), onFilter: (value, row) => row.result === value, valueType: 'select', valueEnum: { 执行中: '执行中', 成功: '成功', 失败: '失败', 已取消: '已取消' }, render: (_, row) => executionResult(row.result) },
+    {
+      title: '流水线结果',
+      dataIndex: 'result',
+      width: 115,
+      filters: ['执行中', '成功', '失败', '已取消'].map((value) => ({ text: value, value })),
+      filteredValue: resultFilters.length ? resultFilters : null,
+      valueType: 'select',
+      valueEnum: { 执行中: '执行中', 成功: '成功', 失败: '失败', 已取消: '已取消' },
+      render: (_, row) => executionResult(row.result),
+    },
     { title: '开始时间', dataIndex: 'startedAt', width: 180, search: false, render: (_, row) => formatCollectionTime(row.startedAt) },
     { title: '结束时间', dataIndex: 'endedAt', width: 180, search: false, render: (_, row) => formatCollectionTime(row.endedAt) },
     { title: '耗时', key: 'duration', width: 120, search: false, render: (_, row) => <CollectionDuration run={row} /> },
@@ -67,10 +83,31 @@ function DailyPipelineCollection() {
     {contextHolder}
     <div className="daily-collection-page">
       <ProTable<DailyCollectionRun> className="daily-collection-table" size="small" rowKey="runId" columns={columns}
-          dataSource={runs.data ?? []}
+          dataSource={runs.data?.items ?? []}
           cardProps={false}
+          onChange={(_pagination, tableFilters, _sorter, extra) => {
+            if (extra.action === 'filter') {
+              const next = (tableFilters.result ?? []).map(String)
+              const unchanged = currentPage === 1 && JSON.stringify(next) === JSON.stringify(resultFilters)
+              setResultFilters(next)
+              setCurrentPage(1)
+              if (unchanged) {
+                void runs.refetch()
+              }
+            }
+          }}
           headerTitle={<div className="daily-cases-actions"><Button danger size="small" icon={<DeleteOutlined />} onClick={handleDelete} disabled={!selectedRunIds.length || deleteRuns.isPending} loading={deleteRuns.isPending}>删除</Button></div>}
-          {...dailyTableRefresh(runs.refetch, loading || deleteRuns.isPending, { current: currentPage, onChange: setCurrentPage, defaultPageSize: 5, pageSizeOptions: ['5', '10', '20'], showSizeChanger: true })}
+          {...dailyTableRefresh(runs.refetch, loading || deleteRuns.isPending, {
+            current: currentPage,
+            pageSize,
+            total: runs.data?.total ?? 0,
+            onChange: (page, nextPageSize) => {
+              setCurrentPage(nextPageSize === pageSize ? page : 1)
+              setPageSize(nextPageSize)
+            },
+            pageSizeOptions: ['5', '10', '20'],
+            showSizeChanger: true,
+          })}
           tableAlertRender={false}
           rowSelection={{
             columnWidth: 48,
@@ -79,7 +116,7 @@ function DailyPipelineCollection() {
             onChange: (keys) => setSelectedRunIds(keys.map(Number)),
             getCheckboxProps: () => ({ disabled: deleteRuns.isPending }),
           }}
-          search={false} scroll={{ x: 1199 }}
+          search={false} scroll={{ x: 1199, y: 'var(--daily-collection-body-height)' }}
            />
     </div>
     <DailyTriggerHistory open={Boolean(historyId)} focusId={historyId} onClose={() => setHistoryId(null)} />

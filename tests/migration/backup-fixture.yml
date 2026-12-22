@@ -1,0 +1,9 @@
+services:
+  mysql:
+    image: mysql:8.0
+    network_mode: none
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?isolated test only}
+      MYSQL_DATABASE: dashboard_fixture
+    mem_limit: 768m
+    cpus: 1

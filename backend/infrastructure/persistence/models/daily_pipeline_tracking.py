@@ -81,6 +81,41 @@ class DailyAnalysisTurn(Base):
     claim = Column(String(32))
 
 
+class DailyAnalysisEvaluation(Base):
+    """One team assessment per immutable analysis result, independent of workflow state."""
+
+    __tablename__ = "daily_pipeline_analysis_evaluations"
+    turn_id = Column(
+        BigInteger, ForeignKey("daily_pipeline_analysis_turns.id", ondelete="CASCADE"),
+        primary_key=True, autoincrement=False,
+    )
+    classification = Column(String(8))
+    localization = Column(String(8))
+    reason = Column(Text)
+    # Older hand-written ratings are retained without enrolling historical turns.
+    recorded_at = Column(DATETIME(fsp=6))
+    deleted_at = Column(DATETIME(fsp=6))
+    reviewer = Column(String(255))
+    updated_at = Column(DATETIME(fsp=6), nullable=False)
+
+
+class DailyRecommendationInterception(Base):
+    """One confirmed recommendation hit per failed job and manual location attempt."""
+
+    __tablename__ = "daily_pipeline_recommendation_interceptions"
+    failure_id = Column(
+        BigInteger, ForeignKey("daily_pipeline_failures.id", ondelete="CASCADE"), primary_key=True,
+    )
+    execution_id = Column(
+        BigInteger, ForeignKey("daily_pipeline_process_node_executions.id", ondelete="CASCADE"), primary_key=True,
+    )
+    round_time = Column(DATETIME(fsp=6), nullable=False, index=True)
+    confirmed_pr = Column(BigInteger, nullable=False)
+    pr_numbers = Column(JSON, nullable=False)
+    reason = Column(Text)
+    deleted_at = Column(DATETIME(fsp=6))
+
+
 class DailyPipelineProcessNode(Base):
     __tablename__ = "daily_pipeline_process_nodes"
     __table_args__ = (UniqueConstraint("failure_id", "stage_code"), Index("ix_daily_processing_due", "status", "next_run_at"))

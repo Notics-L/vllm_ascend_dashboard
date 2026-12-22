@@ -48,13 +48,119 @@ export interface WorkflowStatusRun {
   workflow_name: string
   display_name: string
   category: WorkflowStatusCategory
+  branch?: string | null
   pr_number: number | null
   pr_url: string | null
   status: string
   conclusion: string | null
+  hardware?: string | null
+  duration_seconds?: number | null
+  tracked?: boolean
   created_at: string | null
   html_url: string | null
   cases: WorkflowCaseStats | null
+}
+
+export interface WorkflowStatusSummary {
+  total: number
+  success: number
+  failure: number
+  running: number
+}
+
+export interface WorkflowStatusPageResponse {
+  items: WorkflowStatusRun[]
+  total: number
+  page: number
+  page_size: number
+  stats: WorkflowStatusSummary
+  filter_enabled?: boolean
+  enabled_rule_count?: number
+}
+
+export interface WorkflowBranchWorkflowSummary {
+  workflow_key: string
+  workflow_name: string
+  display_name: string
+  rule_display_name?: string | null
+  latest_run: WorkflowStatusRun
+  runs: WorkflowStatusRun[]
+  total_runs: number
+  success_runs: number
+  failure_runs: number
+  running_runs: number
+}
+
+export interface WorkflowBranchCard {
+  branch: string
+  is_custom_branch: boolean
+  workflows: WorkflowBranchWorkflowSummary[]
+  total_workflows: number
+  success_workflows: number
+  failure_workflows: number
+  running_workflows: number
+  latest_created_at: string | null
+}
+
+export interface WorkflowStatusBranchCardsResponse {
+  cards: WorkflowBranchCard[]
+  aggregation_rule_count: number
+  total_branches: number
+  total_workflows: number
+  total_runs: number
+}
+
+export interface WorkflowBranchArchiveItem {
+  workflow_key: string
+  workflow_name: string
+  display_name: string
+  run_id: number
+  status: string | null
+  conclusion: string | null
+  created_at: string | null
+  html_url: string | null
+  cases?: WorkflowCaseStats | null
+  is_replaced?: boolean
+}
+
+export interface WorkflowBranchArchiveCreatePayload {
+  branch: string
+  is_custom_branch: boolean
+  title?: string | null
+  note?: string | null
+  items: WorkflowBranchArchiveItem[]
+}
+
+export interface WorkflowBranchArchiveRecord {
+  id: number
+  branch: string
+  is_custom_branch: boolean
+  title: string | null
+  note: string | null
+  total_workflows: number
+  success_workflows: number
+  failure_workflows: number
+  running_workflows: number
+  items: WorkflowBranchArchiveItem[]
+  archived_by: string | null
+  archived_at: string
+}
+
+export interface WorkflowBranchArchiveListResponse {
+  items: WorkflowBranchArchiveRecord[]
+  total: number
+  page: number
+  page_size: number
+  branches: string[]
+}
+
+export interface ActiveRunsRefreshResult {
+  checked: number
+  updated: number
+  skipped: number
+  failures_inserted: number
+  failures_deleted: number
+  throttled: boolean
 }
 
 export interface CIJob {
@@ -210,6 +316,13 @@ export interface CISyncResponse {
   collected_count?: number
 }
 
+export interface WorkflowStatusSyncResponse {
+  success: boolean
+  already_running: boolean
+  task_id: number | null
+  message: string
+}
+
 export interface SyncStatus {
   scheduler_running: boolean
   jobs: Array<{
@@ -271,9 +384,50 @@ export const getRuns = async (params?: {
 export const getWorkflowStatusRuns = async (params?: {
   start_time?: string
   end_time?: string
-  limit?: number
-}): Promise<WorkflowStatusRun[]> => {
-  const response = await api.get<WorkflowStatusRun[]>('/ci/workflow-status', { params })
+  categories?: string
+  hardware?: string
+  branch?: string
+  tracked_only?: boolean
+  include_cases?: boolean
+  page?: number
+  page_size?: number
+}): Promise<WorkflowStatusPageResponse> => {
+  const response = await api.get<WorkflowStatusPageResponse>('/ci/workflow-status', { params })
+  return response.data
+}
+
+/**
+ * 获取 Workflow Status 按分支聚合的 scheduled 卡片数据
+ */
+export const getWorkflowStatusBranchCards = async (params?: {
+  start_time?: string
+  end_time?: string
+  branch?: string
+  max_runs_per_workflow?: number
+}): Promise<WorkflowStatusBranchCardsResponse> => {
+  const response = await api.get<WorkflowStatusBranchCardsResponse>('/ci/workflow-status/branch-cards', { params })
+  return response.data
+}
+
+export const createWorkflowBranchArchive = async (
+  payload: WorkflowBranchArchiveCreatePayload,
+): Promise<WorkflowBranchArchiveRecord> => {
+  const response = await api.post<WorkflowBranchArchiveRecord>('/ci/workflow-status/branch-archives', payload)
+  return response.data
+}
+
+export const listWorkflowBranchArchives = async (params?: {
+  branch?: string
+  keyword?: string
+  page?: number
+  page_size?: number
+}): Promise<WorkflowBranchArchiveListResponse> => {
+  const response = await api.get<WorkflowBranchArchiveListResponse>('/ci/workflow-status/branch-archives', { params })
+  return response.data
+}
+
+export const deleteWorkflowBranchArchive = async (archiveId: number): Promise<{ deleted: boolean; id: number }> => {
+  const response = await api.delete<{ deleted: boolean; id: number }>(`/ci/workflow-status/branch-archives/${archiveId}`)
   return response.data
 }
 
@@ -282,6 +436,65 @@ export const getWorkflowStatusRuns = async (params?: {
  */
 export const refreshWorkflowRun = async (runId: number): Promise<WorkflowStatusRun> => {
   const response = await api.get<WorkflowStatusRun>(`/ci/runs/${runId}/live-status`)
+  return response.data
+}
+
+export interface RerunFailedJobsResponse {
+  success: boolean
+  run_id: number
+  repository: string
+  workflow: string
+  status_code?: number | null
+  action_log_id?: number | null
+  run_url?: string | null
+  message: string
+}
+
+/**
+ * 联动 Actions 模块重跑指定 CI Run 的失败用例，并在 Actions 操作日志留痕
+ */
+export const rerunWorkflowRunFailedJobs = async (runId: number): Promise<RerunFailedJobsResponse> => {
+  const response = await api.post<RerunFailedJobsResponse>(`/ci/runs/${runId}/rerun-failed-jobs`)
+  return response.data
+}
+
+/**
+ * 批量刷新已采集的非成功活跃 Run（不做新 Run 采集，已成功 Run 直接跳过）
+ */
+export const refreshActiveWorkflowRuns = async (limit = 20): Promise<ActiveRunsRefreshResult> => {
+  const response = await api.post<ActiveRunsRefreshResult>('/ci/workflow-status/refresh-active', null, {
+    params: { limit },
+  })
+  return response.data
+}
+
+/**
+ * 批量删除 Workflow Status 运行记录（级联清理关联 Jobs 与失败追踪）
+ */
+export const deleteWorkflowStatusRuns = async (runIds: number[]): Promise<{
+  deleted_runs: number
+  deleted_jobs: number
+  deleted_failures: number
+}> => {
+  const response = await api.post<{
+    deleted_runs: number
+    deleted_jobs: number
+    deleted_failures: number
+  }>('/ci/workflow-status/delete', { run_ids: runIds })
+  return response.data
+}
+
+/**
+ * 批量删除每日失败追踪记录（需管理员权限）
+ */
+export const deleteDailyFailures = async (ids: number[]): Promise<{
+  deleted: number
+  message: string
+}> => {
+  const response = await api.post<{
+    deleted: number
+    message: string
+  }>('/ci/daily-failures/delete', { ids })
   return response.data
 }
 
@@ -387,6 +600,14 @@ export const triggerSync = async (): Promise<CISyncResponse> => {
 }
 
 /**
+ * Workflow 状态页：按关注配置立即触发采集入库
+ */
+export const triggerWorkflowStatusSync = async (): Promise<WorkflowStatusSyncResponse> => {
+  const response = await api.post<WorkflowStatusSyncResponse>('/ci/workflow-status/sync')
+  return response.data
+}
+
+/**
  * 获取同步任务状态
  */
 export const getSyncStatus = async (): Promise<SyncStatus> => {
@@ -397,8 +618,10 @@ export const getSyncStatus = async (): Promise<SyncStatus> => {
 /**
  * 获取同步进度详情
  */
-export const getSyncProgress = async (): Promise<SyncProgress> => {
-  const response = await api.get<SyncProgress>('/ci/sync/progress')
+export const getSyncProgress = async (taskId?: number): Promise<SyncProgress> => {
+  const response = await api.get<SyncProgress>('/ci/sync/progress', {
+    params: taskId ? { task_id: taskId } : undefined,
+  })
   return response.data
 }
 
@@ -408,6 +631,8 @@ export interface DailyFailureJob {
   id: number
   job_id: number
   run_id: number
+  report_date?: string | null
+  source_branch?: string | null
   workflow_name: string
   job_name: string
   conclusion: string | null
@@ -430,6 +655,20 @@ export interface DailyFailureJob {
   updated_by: string | null
   status_updated_at: string | null
   github_job_url: string | null
+  // 扩展失败追踪字段（前端先行展示，后端持久化逐步接入）
+  branch?: string | null
+  test_yaml?: string | null
+  progress?: string | null
+  problem_description?: string | null
+  is_ci_issue?: boolean | null
+  ai_analysis_report?: string | null
+  dts_ticket?: string | null
+  owner_group_pl?: string | null
+  tags?: string[] | string | null
+  helper?: string | null
+  consecutive_failure_days?: number | null
+  introduced_pr?: string | null
+  fixed_pr?: string | null
 }
 
 export interface DailyFailureStats {
@@ -449,9 +688,10 @@ export interface DailyFailureListResponse {
 }
 
 export interface DailyFailureUpdateRequest {
-  processing_status: string
+  processing_status?: string
   owner?: string | null
   problem_category?: string | null
+  is_ci_issue?: boolean | null
   related_pr?: string | null
   notes?: string | null
   processing_time?: string | null
@@ -466,6 +706,72 @@ export interface DailyFailureQueryParams {
   workflow_name?: string
   processing_status?: string
   notes_search?: string
+}
+
+export interface DailyFailureFilterOptions {
+  branches: string[]
+  hardwares: string[]
+  model_fos: string[]
+  owners: string[]
+}
+
+export interface DailyFailurePageResponse {
+  items: DailyFailureJob[]
+  total: number
+  page: number
+  page_size: number
+  filter_options: DailyFailureFilterOptions
+}
+
+export interface DailyFailurePageQueryParams {
+  start_date?: string
+  end_date?: string
+  branches?: string[]
+  keyword?: string
+  run_id?: string
+  hardwares?: string[]
+  model_fos?: string[]
+  owners?: string[]
+  is_ci_issue?: 'yes' | 'no' | 'unset'
+  problem_categories?: string[]
+  page?: number
+  page_size?: number
+}
+
+/**
+ * 服务端筛选与分页获取每日失败追踪列表
+ */
+export const getDailyFailuresPage = async (
+  params?: DailyFailurePageQueryParams,
+): Promise<DailyFailurePageResponse> => {
+  const query = new URLSearchParams()
+  if (params?.start_date) query.set('start_date', params.start_date)
+  if (params?.end_date) query.set('end_date', params.end_date)
+  params?.branches?.forEach((v) => {
+    if (v) query.append('branches', v)
+  })
+  if (params?.keyword?.trim()) query.set('keyword', params.keyword.trim())
+  if (params?.run_id?.trim()) query.set('run_id', params.run_id.trim())
+  params?.hardwares?.forEach((v) => {
+    if (v) query.append('hardwares', v)
+  })
+  params?.model_fos?.forEach((v) => {
+    if (v) query.append('model_fos', v)
+  })
+  params?.owners?.forEach((v) => {
+    if (v) query.append('owners', v)
+  })
+  if (params?.is_ci_issue) query.set('is_ci_issue', params.is_ci_issue)
+  params?.problem_categories?.forEach((v) => {
+    if (v) query.append('problem_categories', v)
+  })
+  if (params?.page) query.set('page', String(params.page))
+  if (params?.page_size) query.set('page_size', String(params.page_size))
+  const qs = query.toString()
+  const response = await api.get<DailyFailurePageResponse>(
+    qs ? `/ci/daily-failures/paginated?${qs}` : '/ci/daily-failures/paginated',
+  )
+  return response.data
 }
 
 /**
@@ -535,8 +841,131 @@ export const batchAnalyzeDailyFailures = async (
 
 // ============ Nightly Test Case Management ============
 
+export interface NightlyConfigCaseItem {
+  key: string
+  workflow: string
+  hardware: string
+  section: string
+  section_label: string
+  deployment: string
+  name: string
+  model_path: string
+  models?: string[]
+  runner_os: string
+  run_on_recipe: boolean
+  size: number
+  model_fo: string
+  pl?: string
+}
+
+export interface NightlyConfigCasesResponse {
+  repository: string
+  branch: string
+  config_path: string
+  github_url: string
+  source: string
+  fetched_at?: string
+  synced_at?: string | null
+  branches: string[]
+  coverage_options?: string[]
+  page?: number
+  page_size?: number
+  total: number
+  items: NightlyConfigCaseItem[]
+}
+
+export const getNightlyConfigCases = async (params?: {
+  branch?: string
+  coverage?: string
+  keyword?: string
+  page?: number
+  page_size?: number
+}): Promise<NightlyConfigCasesResponse> => {
+  const response = await api.get<NightlyConfigCasesResponse>('/ci/nightly-config-cases', { params })
+  return response.data
+}
+
+export const syncNightlyConfigCases = async (params?: {
+  branch?: string
+}): Promise<NightlyConfigCasesResponse> => {
+  const response = await api.post<NightlyConfigCasesResponse>('/ci/nightly-config-cases/sync', undefined, { params })
+  return response.data
+}
+
+export const updateNightlyConfigCaseModelFo = async (payload: {
+  name: string
+  model_path?: string
+  section?: string
+  branch?: string
+  model_fo: string
+}): Promise<{ name: string; model_fo: string }> => {
+  const response = await api.put<{ name: string; model_fo: string }>(
+    '/ci/nightly-config-cases/model-fo',
+    payload,
+  )
+  return response.data
+}
+
+export const updateNightlyConfigCasePl = async (payload: {
+  name: string
+  model_path?: string
+  section?: string
+  branch?: string
+  pl: string
+}): Promise<{ name: string; pl: string }> => {
+  const response = await api.put<{ name: string; pl: string }>(
+    '/ci/nightly-config-cases/pl',
+    payload,
+  )
+  return response.data
+}
+
+export interface NightlyConfigImportResult {
+  total_rows: number
+  updated_cases: number
+  updated_fo: number
+  updated_pl: number
+  unchanged: number
+  unmatched_count: number
+  unmatched_names: string[]
+}
+
+export const exportNightlyConfigCases = async (params?: {
+  branch?: string
+  coverage?: string
+  keyword?: string
+}): Promise<{ blob: Blob; filename: string; rowCount: number }> => {
+  const response = await api.get<Blob>('/ci/nightly-config-cases/export', {
+    params,
+    responseType: 'blob',
+  })
+  const disposition = String(response.headers['content-disposition'] || '')
+  const match = disposition.match(/filename="?([^";]+)"?/i)
+  const fallbackName = `nightly_cases_${(params?.branch || 'all').replace(/[^a-zA-Z0-9._-]+/g, '_')}.xlsx`
+  const rowCount = Number(response.headers['x-export-row-count'] || 0)
+  return {
+    blob: response.data,
+    filename: match?.[1] || fallbackName,
+    rowCount,
+  }
+}
+
+export const importNightlyConfigCases = async (
+  file: File,
+): Promise<NightlyConfigImportResult> => {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.post<NightlyConfigImportResult>(
+    '/ci/nightly-config-cases/import',
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  )
+  return response.data
+}
+
 export interface NightlyTestCase {
   id: number
+  run_on_recipe: boolean
   report_date: string | null
   source_branch: string
   workflow_name: string
@@ -553,6 +982,7 @@ export interface NightlyTestCase {
 }
 
 export interface NightlyTestCaseCreate {
+  run_on_recipe?: boolean
   report_date?: string | null
   source_branch?: string | null
   workflow_name: string
@@ -567,6 +997,7 @@ export interface NightlyTestCaseCreate {
 }
 
 export interface NightlyTestCaseUpdate {
+  run_on_recipe?: boolean
   report_date?: string | null
   source_branch?: string | null
   workflow_name?: string | null
@@ -808,32 +1239,105 @@ export interface ComprehensiveReportWindow {
   end_beijing: string
   start_date: string
   end_date: string
+  all_time?: boolean
   hardware: string | null
   branch: string | null
   generated_at: string
+}
+
+export interface ComprehensiveReportFoItem {
+  fo: string
+  total: number
+  ci_issue: number
+  non_ci: number
+  unset: number
+}
+
+export interface ComprehensiveReportDimensionBreakdown {
+  name: string
+  total: number
+  ci_issue: number
+  non_ci: number
+  unset: number
+}
+
+export interface ComprehensiveReportCaseRank {
+  name: string
+  count: number
+  category: string
+  hardware: string
+  model_fo: string
+}
+
+export interface ComprehensiveReportCandidatePr {
+  url: string
+  pr_number: number | null
+  title: string
+  confidence: string
+}
+
+export interface ComprehensiveReportCulpritPr {
+  url: string
+  pr_number: number | null
+  title: string
+  confidence: string
+  confirmed: boolean
+  count: number
+  cases: string[]
+}
+
+export interface ComprehensiveReportEvaluationSummary {
+  total_records: number
+  counted: number
+  accurate: number
+  inaccurate: number
+  unlocated: number
+  pending: number
+  accuracy_rate: number | null
+  classification_rated: number
+  classification_accuracy: number | null
+  localization_rated: number
+  localization_accuracy: number | null
 }
 
 export interface ComprehensiveReportSummary {
   total_runs: number
   passed_runs: number
   failed_runs: number
+  running_runs?: number
   skipped_runs: number
   other_runs: number
   success_rate: number
+  workflow_by_category?: Record<string, number>
   total_failed: number
   failure_by_category: Record<string, number>
   failure_by_branch: Record<string, number>
   failure_by_hardware: Record<string, number>
   failure_by_model: Record<string, number>
+  failure_by_fo?: Record<string, number>
+  fo_breakdown?: ComprehensiveReportFoItem[]
+  hardware_breakdown?: ComprehensiveReportDimensionBreakdown[]
+  branch_breakdown?: ComprehensiveReportDimensionBreakdown[]
+  case_ranking?: ComprehensiveReportCaseRank[]
+  ci_issue_distribution?: Record<string, number>
+  top_culprit_prs?: ComprehensiveReportCulpritPr[]
   processing_distribution: Record<string, number>
   analysis_distribution: Record<string, number>
   unprocessed_failures: number
+  processing_failures?: number
+  closed_failures?: number
+  cancelled_failures?: number
+  closure_rate?: number
+  ai_analyzed_count?: number
+  ai_coverage_rate?: number
   top_failure_category: string | null
   top_failure_category_count: number
+  evaluation_summary?: ComprehensiveReportEvaluationSummary | null
   avg_duration_seconds: number | null
   p90_duration_seconds: number | null
   max_duration_seconds: number | null
   case_total: number
+  case_executed?: number
   case_pass_rate: number
 }
 
@@ -851,10 +1355,13 @@ export interface ComprehensiveReportFailure {
   source_branch: string
   workflow_name: string
   job_name: string
+  case_name?: string
   run_id: number
   job_id: number | null
   /** 若该行已按最新重跑结果更新，记录被替代的旧 run_id */
   rerun_of_run_id?: number | null
+  /** 若该用例在后续其他轮次中已通过，记录恢复的 run_id */
+  recovered_by_run_id?: number | null
   display_name: string | null
   test_model: string | null
   model_name?: string | null
@@ -869,6 +1376,14 @@ export interface ComprehensiveReportFailure {
   duration_seconds: number | null
   duration_text: string
   problem_category: string | null
+  secondary_categories?: string[]
+  is_ci_issue?: 'yes' | 'no' | null
+  ci_issue_reason?: string | null
+  reached_test_step?: boolean | null
+  headline?: string | null
+  pr_verdict?: string | null
+  culprit_pr_url?: string | null
+  candidate_prs?: ComprehensiveReportCandidatePr[]
   error_line: string | null
   problem_line: string
   root_cause_summary: string | null
@@ -886,9 +1401,12 @@ export interface ComprehensiveReportRun {
   run_id: number
   run_number?: number
   workflow_name: string
+  display_title?: string
+  category?: string
   branch: string
   hardware: string
   event: string
+  status?: string
   conclusion: string | null
   result: string
   started_at: string
@@ -905,6 +1423,13 @@ export interface ComprehensiveReportTrend {
   passed: number
   failed: number
   success_rate: number
+  case_pass_rate?: number
+  failure_total?: number
+  failure_ci_issue?: number
+  failure_non_ci?: number
+  failure_unset?: number
+  category_counts?: Record<string, number>
+  non_ci_category_counts?: Record<string, number>
 }
 
 export interface ComprehensiveReport {
@@ -914,8 +1439,21 @@ export interface ComprehensiveReport {
   runs: ComprehensiveReportRun[]
   failures: ComprehensiveReportFailure[]
   slowest_failed_jobs: ComprehensiveReportFailure[]
-  case_stats: { total: number; passed: number; failed: number; skipped: number; pass_rate: number }
+  case_stats: {
+    total: number
+    executed?: number
+    passed: number
+    failed: number
+    skipped: number
+    running?: number
+    tracked_runs?: number
+    pass_rate: number
+  }
   trends: ComprehensiveReportTrend[]
+  filter_options?: {
+    hardwares: string[]
+    branches: string[]
+  }
   charts?: Record<string, string>
   /** collect-raw-logs 端点返回的抓取统计（targets/collected/skipped_no_token）。 */
   _raw_log_stats?: { targets: number; collected: number; skipped_no_token?: boolean }
@@ -924,13 +1462,18 @@ export interface ComprehensiveReport {
 export function buildComprehensiveReportQueryString(params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
   collectRawLogs?: boolean
 }): string {
   const query = new URLSearchParams()
-  if (params?.start) query.set('start', params.start)
-  if (params?.end) query.set('end', params.end)
+  if (params?.allTime) {
+    query.set('all_time', 'true')
+  } else {
+    if (params?.start) query.set('start', params.start)
+    if (params?.end) query.set('end', params.end)
+  }
   if (params?.hardware && params.hardware !== 'all') query.set('hardware', params.hardware)
   if (params?.branch && params.branch !== 'all') query.set('branch', params.branch)
   if (params?.collectRawLogs) query.set('collect_raw_logs', 'true')
@@ -941,6 +1484,7 @@ export function buildComprehensiveReportQueryString(params?: {
 export const getComprehensiveReport = async (params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
   collectRawLogs?: boolean
@@ -956,6 +1500,7 @@ export const getComprehensiveReport = async (params?: {
 export const collectComprehensiveRawLogs = async (params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
 }): Promise<ComprehensiveReport> => {
@@ -979,6 +1524,7 @@ export interface AutoAnalyzeResult {
 export const autoAnalyzeComprehensiveReport = async (params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
 }): Promise<AutoAnalyzeResult> => {
@@ -994,19 +1540,14 @@ export const autoAnalyzeComprehensiveReport = async (params?: {
 export const downloadComprehensiveReport = async (format: 'pdf' | 'excel', params?: {
   start?: string | null
   end?: string | null
+  allTime?: boolean
   hardware?: string | null
   branch?: string | null
   collectRawLogs?: boolean
 }): Promise<void> => {
-  const query = new URLSearchParams()
-  if (params?.start) query.set('start', params.start)
-  if (params?.end) query.set('end', params.end)
-  if (params?.hardware && params.hardware !== 'all') query.set('hardware', params.hardware)
-  if (params?.branch && params.branch !== 'all') query.set('branch', params.branch)
-  if (params?.collectRawLogs) query.set('collect_raw_logs', 'true')
-  const qs = query.toString()
+  const qs = buildComprehensiveReportQueryString(params)
   const ext = format === 'pdf' ? 'pdf' : 'xlsx'
-  const response = await api.get<Blob>(`/ci/reports/comprehensive/export.${ext}${qs ? `?${qs}` : ''}`, {
+  const response = await api.get<Blob>(`/ci/reports/comprehensive/export.${ext}${qs}`, {
     responseType: 'blob',
     timeout: 300000,
   })

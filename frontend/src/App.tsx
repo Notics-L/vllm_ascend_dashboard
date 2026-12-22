@@ -8,10 +8,12 @@ import Login from './pages/Login'
 import Landing from './pages/Landing'
 import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
-import CIBoard from './pages/CIBoard'
+import CIBoard, { CIRouteLayout } from './pages/CIBoard'
+import WorkflowRuleEditorPage from './components/WorkflowRuleEditorPage'
 import RunnerMonitoring from './pages/RunnerMonitoring'
 import WorkflowDetail from './pages/WorkflowDetail'
-import WorkflowActions from './pages/WorkflowActions'
+import { WorkflowCreatePage } from './components/ActionFunctions'
+import { WorkflowCommands, WorkflowActionLogs } from './pages/WorkflowActions'
 import JobDetail from './pages/JobDetail'
 import JobRuns from './pages/JobRuns'
 import CIDailyReport from './pages/CIDailyReport'
@@ -19,6 +21,7 @@ import DailyPipelineOverview from './pages/daily-pipeline/overview'
 import DailyPipelineConfiguration from './pages/daily-pipeline/configuration'
 import DailyPipelineCollection from './pages/daily-pipeline/collection'
 import DailyPipelineIssueTracking from './pages/daily-pipeline/issue-tracking'
+import DailyAgentEvaluation from './pages/daily-pipeline/agent-evaluation'
 import IssueProgressPage from './pages/daily-pipeline/issue-tracking/IssueProgressPage'
 import DailyPipelineProcessingProgress from './pages/daily-pipeline/processing-progress'
 import CollectionDetailPage from './pages/daily-pipeline/collection/CollectionDetailPage'
@@ -58,6 +61,7 @@ import ImageBuild from './pages/ImageBuild'
 import { ImageBuildCollectionDetail } from './pages/ImageBuildCollection'
 import ImageBuildMonitor from './pages/ImageBuildMonitor'
 import UpstreamTest from './pages/UpstreamTest'
+import IssueBoard from './pages/IssueBoard'
 import UpstreamVersionDetail from './pages/upstream-test/VersionDetail'
 import UpstreamCiDetail from './pages/upstream-test/CiDetail'
 import UpstreamIssueDetail from './pages/upstream-test/IssueDetail'
@@ -111,7 +115,8 @@ function ProtectedRoute({ children, allowLanding = false }: { children: React.Re
   // 首先检查 token 是否存在
   if (!token) {
     if (allowLanding && location.pathname === '/') return <Landing />
-    return <Navigate to="/login" replace />
+    const target = `${location.pathname}${location.search}`
+    return <Navigate to="/login" replace state={{ from: target }} />
   }
 
   // 使用 React Query 获取最新用户信息
@@ -235,9 +240,29 @@ function App() {
               </ProtectedRoute>
             }>
               <Route index element={<Dashboard />} />
-              <Route path="ci" element={<CIBoard />} />
+              <Route path="ci" element={<CIRouteLayout />}>
+                <Route index element={<CIBoard />} />
+                <Route path="workflow-status" element={<CIBoard section="workflow-status" />} />
+                <Route path="nightly-cases" element={<CIBoard section="nightly-cases" />} />
+                <Route path="daily-failure" element={<CIBoard section="daily-failure" />} />
+                <Route path="agent-evaluation" element={<CIBoard section="agent-evaluation" />} />
+                <Route path="daily-report" element={<CIBoard section="daily-report" />} />
+                <Route path="config" element={<CIBoard section="config" />} />
+                <Route path="config/rules/new" element={<WorkflowRuleEditorPage />} />
+                <Route path="config/rules/:ruleId/edit" element={<WorkflowRuleEditorPage />} />
+                <Route path="runs/:runId" element={<WorkflowDetail />} />
+                <Route path="jobs/:jobId" element={<JobDetail />} />
+                <Route path="jobs/:workflowName/:jobName" element={<JobRuns />} />
+                <Route path="reports/:date" element={<CIDailyReport />} />
+              </Route>
               <Route path="runners" element={<RunnerMonitoring />} />
-              <Route path="workflow-actions" element={<WorkflowActions />} />
+              <Route path="workflow-actions">
+                <Route index element={<Navigate to="commands" replace />} />
+                <Route path="commands" element={<WorkflowCommands />} />
+                <Route path="commands/new" element={<WorkflowCreatePage />} />
+                <Route path="commands/:id/edit" element={<WorkflowCreatePage />} />
+                <Route path="logs" element={<WorkflowActionLogs />} />
+              </Route>
               <Route path="image-build" element={<ImageBuild />} />
               <Route path="image-build/collection/runs/:runId" element={<ImageBuildCollectionDetail />} />
               <Route path="image-build-monitor" element={<ImageBuildMonitor />} />
@@ -248,6 +273,7 @@ function App() {
                 <Route path="trigger" element={<Navigate to="/daily-pipeline/configuration" replace />} />
                 <Route path="collection" element={<DailyPipelineCollection />} />
                 <Route path="issue-tracking" element={<DailyPipelineIssueTracking />} />
+                <Route path="agent-evaluation" element={<DailyAgentEvaluation />} />
                 <Route path="issue-tracking/issues/:issueNumber/progress" element={<IssueProgressPage />} />
                 <Route path="issue-tracking/cases/:failureId/progress" element={<DailyPipelineProcessingProgress />} />
                 <Route path="processing-progress" element={<DailyPipelineProcessingProgress />} />
@@ -261,17 +287,13 @@ function App() {
               {/* Contributor Board - super_admin only */}
               <Route path="contributor-board" element={<SuperAdminRoute><ContributorBoard /></SuperAdminRoute>} />
               <Route path="contributor-board/detail/:login" element={<SuperAdminRoute><ContributorDetailPage /></SuperAdminRoute>} />
-              {/* CI 详情页面 */}
-              <Route path="ci/runs/:runId" element={<WorkflowDetail />} />
-              <Route path="ci/jobs/:jobId" element={<JobDetail />} />
-              <Route path="ci/jobs/:workflowName/:jobName" element={<JobRuns />} />
-              {/* CI 每日报告页面 */}
-              <Route path="ci/reports/:date" element={<CIDailyReport />} />
               {/* 模型管理页面 */}
               <Route path="models" element={<Models />} />
               <Route path="models/:id" element={<ModelDetail />} />
               {/* 上游测试 */}
               <Route path="upstream-test" element={<UpstreamTest />} />
+              {/* Issue 看板 */}
+              <Route path="issue-board" element={<IssueBoard />} />
               <Route path="upstream-test/version" element={<UpstreamVersionDetail />} />
               <Route path="upstream-test/ci" element={<UpstreamCiDetail />} />
               <Route path="upstream-test/issues" element={<UpstreamIssueDetail />} />

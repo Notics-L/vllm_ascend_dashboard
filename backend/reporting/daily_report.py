@@ -36,6 +36,13 @@ TEMPLATES_DIR = Path(__file__).parents[1] / "templates"
 
 REPORT_CONFIG_KEY = "daily_report_config"
 
+MAX_REPORT_CONTINUATIONS = 2
+REPORT_TRUNCATION_NOTICE = (
+    "\n\n---\n"
+    "> ⚠️ 报告因模型输出上限被截断，以上为已生成的完整内容。"
+    "如需更详细的报告，请缩小输入数据范围后重新生成。"
+)
+
 
 class DailyReportService:
     """每日运行报告服务"""
@@ -43,6 +50,15 @@ class DailyReportService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.file_store = DailyDataFileStore()
+
+    @staticmethod
+    def _trim_continuation_overlap(existing: str, continuation: str) -> str:
+        """Remove leading overlap where the model repeated the tail of existing content."""
+        max_overlap = min(len(existing), len(continuation), 1000)
+        for size in range(max_overlap, 0, -1):
+            if existing.endswith(continuation[:size]):
+                return continuation[size:]
+        return continuation
 
     async def _get_report_config(self) -> dict:
         """从数据库读取报告邮件配置（ProjectDashboardConfig 表）"""
@@ -519,7 +535,12 @@ class DailyReportService:
 
         读取 daily-report-writer 技能作为 system prompt，
         将全量看板数据作为 user prompt 传给 LLM。
+
+        当 LLM 因 max_tokens 上限截断（finish_reason="length"）时，自动发起
+        续写请求拼接完整内容，最多续写 MAX_REPORT_CONTINUATIONS 次。续写后
+        仍被截断则追加截断提示，确保用户感知到内容不完整。
         """
+        total_content = ""
         try:
             from agent.skill_registry import get_skill_registry
             from infrastructure.clients.llm_client import LLMClient
@@ -553,21 +574,68 @@ class DailyReportService:
             )
 
             client = LLMClient()
-            result = await client.generate(
-                provider=llm_config.provider,
-                model=llm_config.default_model,
-                api_key=llm_config.decrypted_api_key,
-                api_base=llm_config.api_base_url,
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                temperature=0.3,
-                max_tokens=16384,
-            )
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ]
+            continuation_count = 0
+            last_result = None
 
-            logger.info(f"AI report generated: tokens={result.prompt_tokens + result.completion_tokens}")
-            return result.content
+            while True:
+                last_result = await client.generate(
+                    provider=llm_config.provider,
+                    model=llm_config.default_model,
+                    api_key=llm_config.decrypted_api_key,
+                    api_base=llm_config.api_base_url,
+                    temperature=0.3,
+                    max_tokens=16384,
+                    messages=messages,
+                )
+                attempt_content = last_result.content or ""
+                if continuation_count > 0 and attempt_content:
+                    attempt_content = self._trim_continuation_overlap(
+                        total_content, attempt_content
+                    )
+                total_content += attempt_content
+
+                if last_result.finish_reason != "length":
+                    break
+                if continuation_count >= MAX_REPORT_CONTINUATIONS:
+                    total_content += REPORT_TRUNCATION_NOTICE
+                    logger.warning(
+                        "AI report truncated after %d continuations (finish_reason=length), "
+                        "appended truncation notice",
+                        continuation_count,
+                    )
+                    break
+
+                continuation_count += 1
+                messages = [
+                    *messages,
+                    {"role": "assistant", "content": total_content},
+                    {
+                        "role": "user",
+                        "content": (
+                            "请从中断处直接继续输出，不要重复已经输出的内容，"
+                            "保持 Markdown 格式和板块结构。"
+                        ),
+                    },
+                ]
+
+            logger.info(
+                "AI report generated: tokens=%d continuation_count=%d",
+                (last_result.prompt_tokens + last_result.completion_tokens) if last_result else 0,
+                continuation_count,
+            )
+            return total_content
 
         except Exception as e:
+            if total_content:
+                logger.warning(
+                    "AI report generation failed after partial output, returning partial: %s",
+                    e,
+                )
+                return total_content
             logger.error(f"AI report generation failed: {e}", exc_info=True)
             return None
 

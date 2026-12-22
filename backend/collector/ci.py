@@ -2,6 +2,7 @@
 CI 数据采集服务
 从 GitHub Actions API 采集 CI 运行数据并保存到数据库
 """
+import asyncio
 import hashlib
 import json
 import logging
@@ -11,7 +12,7 @@ import shutil
 import tempfile
 import zipfile
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,28 @@ from infrastructure.persistence.models import (
     NightlyTestCase,
     WorkflowConfig,
 )
+from infrastructure.persistence.run_attempts import extract_run_attempt
 from infrastructure.tasks.sync_progress import SyncProgress, get_sync_progress, reset_sync_progress
+from services.ci_run_sync import (
+    extract_renamed_branch,
+    infer_hardware_from_workflow,
+    is_run_succeeded,
+    match_watch_rules_for_run,
+    rule_could_match_without_inputs,
+    stamp_initial_completed_at,
+    stamp_renamed_branch,
+    sync_run_failure_records,
+)
+from services.ci_workflow_watch import (
+    WorkflowWatchConfigSchema,
+    get_watch_config,
+    load_or_fetch_run_inputs,
+    pick_sample_job_id,
+    resolve_branch_alias_for_matched_rules,
+    resolve_tracking_for_matched_rules,
+    rules_need_inputs,
+    watch_config_has_custom_tracking_branches,
+)
 from tooling.ci_version_snapshot import (
     PARSER_VERSION,
     get_version_snapshot,
@@ -279,6 +301,7 @@ class CICollector:
         days_back: int = 7,
         max_runs_per_workflow: int = 100,
         force_full_refresh: bool = False,
+        since_override: datetime | None = None,
     ) -> int:
         """
         采集 workflow 运行数据
@@ -292,42 +315,90 @@ class CICollector:
         Returns:
             新增或更新的记录数
         """
-        # 如果没有指定 workflow 列表，从数据库获取启用且包含测试用例的配置。
-        # CI 看板只关心真正执行测试的 workflow；纯构建、清理、发布等
-        # workflow 不进入同步，避免无效 run/job 膨胀数据量。
+        watch_config = await get_watch_config(self.db)
+        active_watch_rules = [r for r in watch_config.rules if r.enabled]
+
+        # 严格按「CI 运行 -> 配置」中已配置的代码仓与启用 Workflow 规则采集；未配置则不采集。
         if workflow_files is None:
-            test_workflow_names = select(NightlyTestCase.workflow_name).where(
-                NightlyTestCase.enabled,
-            ).distinct()
-            stmt = select(WorkflowConfig).where(
-                WorkflowConfig.enabled,
-                WorkflowConfig.workflow_name.in_(test_workflow_names),
-            )
-            result = await self.db.execute(stmt)
-            workflow_configs = result.scalars().all()
-            workflow_files = [
-                (
-                    config.workflow_file, config.hardware, config.event or None,
-                    config.actor, config.stats_start_hour, config.stats_end_hour,
-                    config.materialize_name_regex,
-                )
-                for config in workflow_configs
-            ]
+            if not (watch_config.defaultRepository or "").strip() or not active_watch_rules:
+                logger.info("Skipping CI collection: repository or enabled watch rules not configured")
+                return 0
+            existing_cfg_rows = (await self.db.execute(select(WorkflowConfig))).scalars().all()
+            cfg_by_file = {cfg.workflow_file: cfg for cfg in existing_cfg_rows}
+            from services.ci_workflow_watch import is_workflow_file_pattern, rule_matches_workflow
+
+            repo_workflows: list[dict[str, Any]] | None = None
+            if any(is_workflow_file_pattern(r.workflowFile) for r in active_watch_rules):
+                try:
+                    listed = await self.github.list_workflows()
+                    repo_workflows = [
+                        wf for wf in (listed.get("workflows") or [])
+                        if isinstance(wf, dict) and wf.get("path")
+                    ]
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Failed to list GitHub workflows for regex rule expansion: %s", exc)
+                    repo_workflows = []
+
+            seen_files: set[str] = set()
+            workflow_files = []
+            for rule in active_watch_rules:
+                wf_pattern = rule.workflowFile.strip()
+                if not wf_pattern:
+                    continue
+                if is_workflow_file_pattern(wf_pattern):
+                    matched_files = []
+                    for wf in (repo_workflows or []):
+                        wf_path = str(wf.get("path") or "").strip()
+                        wf_name = str(wf.get("name") or "").strip()
+                        if rule_matches_workflow(
+                            rule,
+                            workflow_name=wf_name,
+                            display_name=wf_name,
+                            workflow_path=wf_path,
+                        ):
+                            base_name = wf_path.rsplit("/", 1)[-1]
+                            if base_name:
+                                matched_files.append((base_name, None))
+                else:
+                    matched_files = [(wf_pattern, rule.displayName)]
+
+                for wf_file, custom_display in matched_files:
+                    if not wf_file or wf_file in seen_files:
+                        continue
+                    seen_files.add(wf_file)
+                    legacy_cfg = cfg_by_file.get(wf_file)
+                    hardware = (
+                        legacy_cfg.hardware
+                        if legacy_cfg is not None and legacy_cfg.hardware
+                        else infer_hardware_from_workflow(wf_file, custom_display)
+                    )
+                    # 严格按「CI 运行 -> 配置 -> Workflow 规则」过滤，不再继承旧 workflow_configs 的 actor / 时间窗口等隐形过滤条件
+                    workflow_files.append((
+                        wf_file,
+                        hardware,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        custom_display,
+                    ))
             logger.info(
-                "Loaded %d enabled workflows with test cases from database",
+                "Loaded %d workflows from enabled watch rules (repo=%s)",
                 len(workflow_files),
+                watch_config.defaultRepository,
             )
         else:
             # 即使调用方显式传入 workflow，也要应用相同的测试用例规则。
             # 这样手动同步、定时同步和历史调用路径不会产生不同的数据集。
+            hw_rows = (
+                await self.db.execute(select(NightlyTestCase.hardware).distinct())
+            ).scalars().all()
+            test_workflow_names = [f"Nightly-{hw}" for hw in hw_rows if hw]
             test_workflow_files = select(WorkflowConfig).where(
                 WorkflowConfig.enabled,
                 WorkflowConfig.workflow_file.in_(workflow_files),
-                WorkflowConfig.workflow_name.in_(
-                    select(NightlyTestCase.workflow_name).where(
-                        NightlyTestCase.enabled,
-                    ).distinct()
-                ),
+                WorkflowConfig.workflow_name.in_(test_workflow_names),
             )
             result = await self.db.execute(test_workflow_files)
             configs_by_file = {
@@ -340,7 +411,7 @@ class CICollector:
                 (
                     config.workflow_file, config.hardware, config.event or None,
                     config.actor, config.stats_start_hour, config.stats_end_hour,
-                    config.materialize_name_regex,
+                    config.materialize_name_regex, None,
                 )
                 for name in workflow_files
                 if (config := configs_by_file.get(name)) is not None
@@ -369,7 +440,15 @@ class CICollector:
 
         await self._persist_progress(progress)
 
-        since = datetime.now(UTC) - timedelta(days=days_back)
+        if since_override is not None:
+            since = since_override.replace(tzinfo=UTC) if since_override.tzinfo is None else since_override
+        elif days_back > 0:
+            # 按北京时间自然日零点往前推 days_back 天（如填 1 天则从昨天 00:00:00 CST 开始完整覆盖）
+            beijing_tz = timezone(timedelta(hours=8))
+            today_start_bj = datetime.now(beijing_tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            since = (today_start_bj - timedelta(days=days_back)).astimezone(UTC)
+        else:
+            since = datetime.now(UTC)
         total_collected = 0
 
         logger.info(f"Starting CI data collection since {since.isoformat()}, force_full_refresh={force_full_refresh}")
@@ -380,6 +459,7 @@ class CICollector:
             start_hour = wf_item[4]
             end_hour = wf_item[5]
             name_regex = wf_item[6]
+            preferred_display_name = wf_item[7] if len(wf_item) > 7 else None
             try:
                 # 更新当前正在处理的 workflow
                 progress.current_workflow = workflow_file
@@ -401,6 +481,8 @@ class CICollector:
                     stats_start_hour=start_hour,
                     stats_end_hour=end_hour,
                     materialize_name_regex=name_regex,
+                    watch_config=watch_config if active_watch_rules else None,
+                    preferred_display_name=preferred_display_name,
                 )
                 total_collected += collected
 
@@ -475,6 +557,8 @@ class CICollector:
         stats_start_hour: int | None = None,
         stats_end_hour: int | None = None,
         materialize_name_regex: str | None = None,
+        watch_config: WorkflowWatchConfigSchema | None = None,
+        preferred_display_name: str | None = None,
     ) -> int:
         """
         采集单个 workflow 的运行数据
@@ -552,7 +636,9 @@ class CICollector:
                 page += 1
                 continue
 
-            # 处理每条记录
+            # 1) 切出本页在时间窗口且满足 workflow 策略的候选 runs
+            page_candidates: list[dict[str, Any]] = []
+            reached_cutoff = False
             for run in runs:
                 created_at = self._parse_datetime(run.get("created_at"))
                 # 时间窗口按“实际开始时间”判断，与 CIResult.started_at 及
@@ -562,12 +648,10 @@ class CICollector:
                     run.get("run_started_at") or run.get("created_at")
                 )
                 run_id = run.get("id")
-
                 if created_at and created_at < since:
                     logger.info(f"Run {run_id} is older than {since}, stopping collection for {workflow_file}")
-                    await self.db.commit()
-                    return collected
-
+                    reached_cutoff = True
+                    break
                 if not matches_workflow_policy(
                     policy_time,
                     str(run.get("name") or "").strip(),
@@ -578,33 +662,341 @@ class CICollector:
                 ):
                     logger.debug("Run %s excluded by configured workflow conditions", run_id)
                     continue
+                page_candidates.append(run)
 
-                prefetched_jobs: list[dict[str, Any]] | None = None
-                if run.get("event") == "workflow_dispatch":
-                    try:
-                        prefetched_jobs = await self.github.get_job_list(run_id)
-                    except (GitHubAuthenticationError, GitHubRateLimitError):
-                        raise
-                    except Exception as exc:
-                        logger.warning(
-                            "Unable to inspect jobs for workflow dispatch run %s: %s",
-                            run_id,
-                            exc,
-                        )
-
-                if self._is_pr_nightly_dispatch(run, prefetched_jobs):
-                    deleted_rows = await self._purge_pr_nightly_dispatch(run_id)
-                    logger.info(
-                        "Skipped /nightly pr workflow dispatch run %s for %s; "
-                        "removed %d previously collected rows",
-                        run_id,
-                        workflow_file,
-                        deleted_rows,
+            # 2) 批量查已有 Run 状态与 inputs 缓存（整页合并为少量 SQL + 5 并发 GitHub 预取）
+            page_run_ids = [int(r["id"]) for r in page_candidates if r.get("id")]
+            existing_states: dict[
+                int, tuple[str | None, str | None, datetime | None, int | None]
+            ] = {}
+            completed_non_success_ids: list[int] = []
+            if not force_full_refresh and page_run_ids and hasattr(self.db, "execute"):
+                state_rows = (
+                    await self.db.execute(
+                        select(
+                            CIResult.run_id,
+                            CIResult.status,
+                            CIResult.conclusion,
+                            CIResult.completed_at,
+                            CIResult.data,
+                        ).where(CIResult.run_id.in_(page_run_ids))
                     )
+                ).all()
+                for rid, st, concl, comp_at, raw_data in state_rows:
+                    rid_i = int(rid)
+                    existing_states[rid_i] = (st, concl, comp_at, extract_run_attempt(raw_data))
+                    if (st or "").lower() == "completed" and not is_run_succeeded(st, concl):
+                        completed_non_success_ids.append(rid_i)
+
+            runs_with_jobs: set[int] = set()
+            if completed_non_success_ids and hasattr(self.db, "execute"):
+                job_run_rows = (
+                    await self.db.execute(
+                        select(CIJob.run_id).where(CIJob.run_id.in_(completed_non_success_ids)).distinct()
+                    )
+                ).scalars().all()
+                runs_with_jobs = {int(rid) for rid in job_run_rows}
+
+            live_by_id = {int(r["id"]): r for r in page_candidates if r.get("id")}
+            succeeded_skip_ids: set[int] = set()
+            for rid, (db_st, db_concl, db_comp_at, db_attempt) in existing_states.items():
+                if is_run_succeeded(db_st, db_concl):
+                    succeeded_skip_ids.add(rid)
                     continue
+                # 已结束的非成功 Run（failure/cancelled 等），若状态/结论/重跑次数/更新时间未变化
+                # 且本地已有 jobs，无需每次增量同步都重复拉取 GitHub jobs；重跑后字段一变即自动重拉。
+                if (db_st or "").lower() != "completed" or rid not in runs_with_jobs:
+                    continue
+                live_run = live_by_id.get(rid)
+                if not live_run:
+                    continue
+                live_st = str(live_run.get("status") or "").lower()
+                live_concl = live_run.get("conclusion")
+                live_attempt = extract_run_attempt(live_run)
+                live_updated = self._parse_datetime(live_run.get("updated_at"))
+                db_comp_naive = (
+                    db_comp_at.astimezone(UTC).replace(tzinfo=None)
+                    if (db_comp_at is not None and db_comp_at.tzinfo is not None)
+                    else db_comp_at
+                )
+                live_updated_naive = (
+                    live_updated.astimezone(UTC).replace(tzinfo=None)
+                    if (live_updated is not None and live_updated.tzinfo is not None)
+                    else live_updated
+                )
+                if (
+                    live_st == "completed"
+                    and db_concl == live_concl
+                    and (db_attempt or 1) == (live_attempt or 1)
+                    and db_comp_naive is not None
+                    and live_updated_naive is not None
+                    and db_comp_naive == live_updated_naive
+                ):
+                    succeeded_skip_ids.add(rid)
+            watch_needs_inputs = bool(watch_config is not None and rules_need_inputs(watch_config.rules))
+            page_inputs_cache: dict[int, Any] = {}
+            if watch_needs_inputs and page_run_ids and hasattr(self.db, "execute"):
+                from infrastructure.persistence.models.ci_workflow_watch import CIRunInputsCache
+
+                cached_rows = (
+                    await self.db.execute(
+                        select(CIRunInputsCache).where(CIRunInputsCache.run_id.in_(page_run_ids))
+                    )
+                ).scalars().all()
+                page_inputs_cache = {int(row.run_id): row for row in cached_rows}
+
+            # 预筛每条活跃 Run 的候选规则，确定需要并发预取 jobs 的 run_id 列表
+            active_entries: list[tuple[dict[str, Any], list[Any] | None]] = []
+            jobs_prefetch_ids: list[int] = []
+            for run in page_candidates:
+                run_id = run.get("id")
+                rid_int = int(run_id) if run_id else None
+                if rid_int is not None and rid_int in succeeded_skip_ids:
+                    logger.debug("Run %s already completed and unchanged; skipping re-fetch", run_id)
+                    continue
+                if watch_config is not None:
+                    run_name = str(run.get("name") or preferred_display_name or workflow_file)
+                    run_path = run.get("path") or f".github/workflows/{workflow_file}"
+                    candidate_rules = [
+                        r
+                        for r in watch_config.rules
+                        if rule_could_match_without_inputs(
+                            r,
+                            workflow_name=preferred_display_name or run_name,
+                            display_name=run_name,
+                            workflow_path=run_path,
+                            head_branch=run.get("head_branch"),
+                            event=run.get("event"),
+                        )
+                    ]
+                    if not candidate_rules:
+                        logger.debug("Run %s dropped at collection pre-filter (watch rules)", run_id)
+                        continue
+                    active_entries.append((run, candidate_rules))
+                    if rid_int is not None and hasattr(self.github, "get_job_list"):
+                        jobs_prefetch_ids.append(rid_int)
+                else:
+                    active_entries.append((run, None))
+                    if (
+                        rid_int is not None
+                        and run.get("event") == "workflow_dispatch"
+                        and hasattr(self.github, "get_job_list")
+                    ):
+                        jobs_prefetch_ids.append(rid_int)
+
+            # 5 并发预取本页所需 runs 的 jobs 列表（避免逐条串行等待 GitHub）
+            prefetched_jobs_by_run: dict[int, list[dict[str, Any]]] = {}
+            if jobs_prefetch_ids:
+                job_sem = asyncio.Semaphore(5)
+
+                async def _fetch_jobs_one(
+                    rid: int,
+                    sem: asyncio.Semaphore = job_sem,
+                ) -> tuple[int, list[dict[str, Any]] | None]:
+                    async with sem:
+                        try:
+                            return rid, await self.github.get_job_list(rid)
+                        except (GitHubAuthenticationError, GitHubRateLimitError):
+                            raise
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning("Unable to prefetch jobs for run %s: %s", rid, exc)
+                            return rid, []
+
+                fetched_pairs = await asyncio.gather(*(_fetch_jobs_one(rid) for rid in jobs_prefetch_ids))
+                for rid, jlist in fetched_pairs:
+                    if jlist is not None:
+                        prefetched_jobs_by_run[rid] = jlist
+
+            # 整页批量并发补拉缺失的 inputs 缓存（含活跃 Run + 缺少缓存的已成功旧 Run）
+            if watch_needs_inputs and watch_config is not None and hasattr(self.db, "execute"):
+                inputs_fetch_meta: dict[int, dict[str, Any]] = {}
+                missing_succeeded_ids = [
+                    rid for rid in succeeded_skip_ids if rid not in page_inputs_cache
+                ]
+                if missing_succeeded_ids:
+                    db_job_rows = (
+                        await self.db.execute(
+                            select(CIJob.run_id, CIJob.job_id, CIJob.job_name, CIJob.status, CIJob.conclusion).where(
+                                CIJob.run_id.in_(missing_succeeded_ids)
+                            )
+                        )
+                    ).all()
+                    db_jobs_by_run: dict[int, list[dict[str, Any]]] = {}
+                    for j_rid, j_id, j_name, j_st, j_concl in db_job_rows:
+                        db_jobs_by_run.setdefault(int(j_rid), []).append(
+                            {"id": j_id, "name": j_name, "status": j_st, "conclusion": j_concl}
+                        )
+                    run_by_id = {int(r["id"]): r for r in page_candidates if r.get("id")}
+                    for rid in missing_succeeded_ids:
+                        sample_job_id = pick_sample_job_id(db_jobs_by_run.get(rid))
+                        if not sample_job_id:
+                            continue
+                        r_raw = run_by_id.get(rid, {})
+                        inputs_fetch_meta[rid] = {
+                            "workflow_path": r_raw.get("path") or f".github/workflows/{workflow_file}",
+                            "head_branch": r_raw.get("head_branch"),
+                            "event": r_raw.get("event"),
+                            "run_status": r_raw.get("status") or "completed",
+                            "sample_job_id": sample_job_id,
+                        }
+
+                for run, candidate_rules in active_entries:
+                    rid = run.get("id")
+                    if not rid or not candidate_rules or not rules_need_inputs(candidate_rules):
+                        continue
+                    rid_int = int(rid)
+                    if rid_int in page_inputs_cache:
+                        continue
+                    sample_job_id = pick_sample_job_id(prefetched_jobs_by_run.get(rid_int))
+                    if not sample_job_id:
+                        continue
+                    inputs_fetch_meta[rid_int] = {
+                        "workflow_path": run.get("path") or f".github/workflows/{workflow_file}",
+                        "head_branch": run.get("head_branch"),
+                        "event": run.get("event"),
+                        "run_status": run.get("status"),
+                        "sample_job_id": sample_job_id,
+                    }
+
+                if inputs_fetch_meta:
+                    repo_for_inputs = (
+                        watch_config.defaultRepository
+                        or f"{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}"
+                    )
+                    fetched_inputs = await load_or_fetch_run_inputs(
+                        self.db,
+                        repo_for_inputs,
+                        inputs_fetch_meta,
+                        fetch_missing=True,
+                        max_fetch=len(inputs_fetch_meta),
+                    )
+                    page_inputs_cache.update(fetched_inputs)
+
+            # 对已跳过的完成成功 Run，同步刷新采集侧计算好的重命名分支（无需重拉 GitHub jobs）
+            if (
+                watch_config is not None
+                and succeeded_skip_ids
+                and watch_config_has_custom_tracking_branches(watch_config)
+                and hasattr(self.db, "execute")
+            ):
+                skip_rows = (
+                    await self.db.execute(
+                        select(CIResult).where(CIResult.run_id.in_(list(succeeded_skip_ids)))
+                    )
+                ).scalars().all()
+                run_by_id = {int(r["id"]): r for r in page_candidates if r.get("id")}
+                for existing_row in skip_rows:
+                    r_raw = run_by_id.get(int(existing_row.run_id), {})
+                    r_name = str(r_raw.get("name") or preferred_display_name or existing_row.workflow_name)
+                    r_path = r_raw.get("path") or f".github/workflows/{workflow_file}"
+                    r_branch = r_raw.get("head_branch") or existing_row.branch
+                    r_event = r_raw.get("event") or existing_row.event
+                    cached_s = page_inputs_cache.get(int(existing_row.run_id))
+                    r_inputs = (
+                        cached_s.inputs_json
+                        if (cached_s and isinstance(cached_s.inputs_json, dict) and cached_s.inputs_json)
+                        else None
+                    )
+                    matched_s = match_watch_rules_for_run(
+                        watch_config,
+                        workflow_name=preferred_display_name or r_name,
+                        display_name=r_name,
+                        workflow_path=r_path,
+                        head_branch=r_branch,
+                        event=r_event,
+                        inputs=r_inputs,
+                    )
+                    new_alias = (
+                        resolve_branch_alias_for_matched_rules(
+                            matched_s,
+                            head_branch=r_branch,
+                            event=r_event,
+                            inputs=r_inputs,
+                        )
+                        if matched_s
+                        else None
+                    )
+                    if extract_renamed_branch(existing_row.data) != new_alias:
+                        try:
+                            cur_payload = (
+                                json.loads(existing_row.data)
+                                if isinstance(existing_row.data, str) and existing_row.data.strip()
+                                else (existing_row.data if isinstance(existing_row.data, dict) else {})
+                            )
+                        except ValueError:
+                            cur_payload = {}
+                        if isinstance(cur_payload, dict):
+                            existing_row.data = json.dumps(stamp_renamed_branch(cur_payload, new_alias))
+
+            # 3) 纯本地落库循环（已预取 jobs 与 inputs，循环内不再串行等待外网）
+            for run, _candidate_rules in active_entries:
+                run_id = run.get("id")
+                rid_int = int(run_id) if run_id else None
+                prefetched_jobs: list[dict[str, Any]] | None = (
+                    prefetched_jobs_by_run.get(rid_int) if rid_int is not None else None
+                )
+                track_failures_for_run = True
+                track_branch_for_run: str | None = None
+                renamed_branch_for_run: str | None = None
+
+                # 方案 1：采集时按 Workflow 规则（分支 + 触发事件 + Input 条件组）过滤，不匹配直接丢弃
+                if watch_config is not None:
+                    run_name = str(run.get("name") or preferred_display_name or workflow_file)
+                    run_path = run.get("path") or f".github/workflows/{workflow_file}"
+                    run_branch = run.get("head_branch")
+                    run_event = run.get("event")
+                    cached = page_inputs_cache.get(rid_int) if rid_int is not None else None
+                    run_inputs: dict[str, str] | None = (
+                        cached.inputs_json
+                        if (cached and isinstance(cached.inputs_json, dict) and cached.inputs_json)
+                        else None
+                    )
+
+                    matched_rules = match_watch_rules_for_run(
+                        watch_config,
+                        workflow_name=preferred_display_name or run_name,
+                        display_name=run_name,
+                        workflow_path=run_path,
+                        head_branch=run_branch,
+                        event=run_event,
+                        inputs=run_inputs,
+                    )
+                    if not matched_rules:
+                        logger.debug("Run %s dropped at collection by watch rules (AND/OR)", run_id)
+                        continue
+                    track_failures_for_run, track_branch_for_run = resolve_tracking_for_matched_rules(
+                        matched_rules,
+                        head_branch=run_branch,
+                        event=run_event,
+                        inputs=run_inputs,
+                    )
+                    renamed_branch_for_run = track_branch_for_run or resolve_branch_alias_for_matched_rules(
+                        matched_rules,
+                        head_branch=run_branch,
+                        event=run_event,
+                        inputs=run_inputs,
+                    )
+
+                if watch_config is None:
+                    if self._is_pr_nightly_dispatch(run, prefetched_jobs):
+                        deleted_rows = await self._purge_pr_nightly_dispatch(run_id)
+                        logger.info(
+                            "Skipped /nightly pr workflow dispatch run %s for %s; "
+                            "removed %d previously collected rows",
+                            run_id,
+                            workflow_file,
+                            deleted_rows,
+                        )
+                        continue
 
                 # 保存或更新记录
-                updated = await self._save_ci_result(run, workflow_file, hardware)
+                updated = await self._save_ci_result(
+                    run,
+                    workflow_file,
+                    hardware,
+                    preferred_display_name=preferred_display_name,
+                    renamed_branch=renamed_branch_for_run,
+                )
                 # Flush the parent before collecting children. A failed insert
                 # must abort this run instead of leaving Jobs without a
                 # persisted CIResult (or giving them a fallback workflow name).
@@ -620,9 +1012,8 @@ class CICollector:
                     # 强制刷新模式下，即使已存在也要更新
                     logger.debug(f"Run {run_id} exists, but force refresh enabled")
 
-                # 获取并保存 job 详细信息（无论 run 是否已存在，都尝试获取 jobs）
+                # 获取并保存 job 详细信息，并按方案 B 实时同步失败追踪（失败立即落库，重跑成功在进展填入「重跑成功」）
                 try:
-                    # 在强制刷新模式下，也强制更新 runner 信息
                     await self._collect_jobs(
                         run_id,
                         run,
@@ -631,10 +1022,36 @@ class CICollector:
                         force_update_runner=force_full_refresh,
                         jobs=prefetched_jobs,
                     )
+                    await self.db.flush()
+                    if hasattr(self.db, "execute"):
+                        persisted_run = (
+                            await self.db.execute(select(CIResult).where(CIResult.run_id == run_id))
+                        ).scalar_one_or_none()
+                        if persisted_run is not None:
+                            persisted_jobs = list(
+                                (await self.db.execute(select(CIJob).where(CIJob.run_id == run_id))).scalars().all()
+                            )
+                            repo_name = (
+                                watch_config.defaultRepository
+                                if watch_config is not None
+                                else f"{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}"
+                            )
+                            await sync_run_failure_records(
+                                self.db,
+                                persisted_run,
+                                persisted_jobs,
+                                track_failures=track_failures_for_run,
+                                repository=repo_name,
+                                track_branch=track_branch_for_run,
+                            )
                 except (GitHubAuthenticationError, GitHubRateLimitError):
                     raise
                 except Exception as e:
                     logger.error(f"Failed to collect jobs for run {run_id}: {e}")
+
+            if reached_cutoff:
+                await self.db.commit()
+                return collected
 
             # 检查是否达到最大数量
             if raw_count < min(max_runs, 100):
@@ -658,6 +1075,8 @@ class CICollector:
         run: dict[str, Any],
         workflow_file: str,
         hardware: str,
+        preferred_display_name: str | None = None,
+        renamed_branch: str | None = None,
     ) -> bool:
         """
         保存或更新 CI 结果
@@ -681,16 +1100,24 @@ class CICollector:
 
         if existing:
             # 更新现有记录
-            return await self._update_ci_result(existing, run, hardware)
+            return await self._update_ci_result(existing, run, hardware, renamed_branch=renamed_branch)
         else:
             # 创建新记录
-            return await self._create_ci_result(run, workflow_file, hardware)
+            return await self._create_ci_result(
+                run,
+                workflow_file,
+                hardware,
+                preferred_display_name=preferred_display_name,
+                renamed_branch=renamed_branch,
+            )
 
     async def _create_ci_result(
         self,
         run: dict[str, Any],
         workflow_file: str,
         hardware: str,
+        preferred_display_name: str | None = None,
+        renamed_branch: str | None = None,
     ) -> bool:
         """创建新的 CI 结果记录"""
         try:
@@ -705,10 +1132,9 @@ class CICollector:
             result = await self.db.execute(stmt)
             config_workflow_name = result.scalar_one_or_none()
 
-            # 如果找不到配置，使用 GitHub API 返回的名称
+            # 如果找不到旧配置，优先使用规则展示名称，否则回退 GitHub 名称
             if config_workflow_name is None:
-                logger.warning(f"WorkflowConfig not found for {workflow_file}, using GitHub name")
-                config_workflow_name = run.get("name", workflow_file)
+                config_workflow_name = preferred_display_name or run.get("name") or workflow_file
 
             ci_result = CIResult(
                 workflow_name=config_workflow_name,
@@ -725,7 +1151,7 @@ class CICollector:
                 completed_at=self._parse_datetime(run.get("updated_at")),
                 duration_seconds=self._calculate_duration(run),
                 hardware=hardware,
-                data=json.dumps(run),
+                data=json.dumps(stamp_renamed_branch(stamp_initial_completed_at(run), renamed_branch)),
             )
 
             self.db.add(ci_result)
@@ -742,6 +1168,7 @@ class CICollector:
         existing: CIResult,
         run: dict[str, Any],
         hardware: str,
+        renamed_branch: str | None = None,
     ) -> bool:
         """更新现有 CI 结果记录"""
         try:
@@ -804,12 +1231,10 @@ class CICollector:
                 existing.hardware = hardware
                 needs_update = True
 
-            # 更新原始数据
-            previous_data = json.loads(existing.data) if existing.data else {}
-            if isinstance(previous_data, dict) and previous_data.get("dashboard_evidence"):
-                run = dict(run)
-                run["dashboard_evidence"] = previous_data["dashboard_evidence"]
-            existing.data = json.dumps(run)
+            # 更新原始数据（保留 dashboard_evidence、锁定首次完成时间并写入采集侧重命名分支）
+            existing.data = json.dumps(
+                stamp_renamed_branch(stamp_initial_completed_at(run, existing.data), renamed_branch)
+            )
             needs_update = True
 
             if needs_update:
@@ -965,10 +1390,8 @@ class CICollector:
 
             logger.info(f"Collected {saved_count} jobs for run {run_id} (new: {new_count}, updated: {update_count})")
 
-            # A completed version-probe Job supplies the actual checkout for the
-            # run. Failure here is intentionally non-fatal so ordinary CI
-            # collection can still complete.
-            await self._collect_run_version_snapshot(run_id, jobs)
+            # version_snapshot 不再在采集阶段串行下载全量 Job 日志；旧版详情页需要时通过
+            # POST /ci/runs/{run_id}/version-snapshot/refresh 按需补拉。
 
             # 注意：不在这里 commit，由外层统一 commit
             return saved_count

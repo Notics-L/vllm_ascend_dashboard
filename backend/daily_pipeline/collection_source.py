@@ -72,7 +72,7 @@ def case_definitions(config, hardware):
     def visit(value):
         if isinstance(value, dict):
             if value.get("name") and any(
-                key in value for key in ("config_file_path", "tests", "model_list")
+                key in value for key in ("config_file_path", "tests", "model_list", "run-on-recipe")
             ):
                 definitions[value["name"]] = value
             for item in value.values():
@@ -87,6 +87,13 @@ def case_definitions(config, hardware):
 
 def matches_case(job, name, definition):
     tail = job["name"].rsplit(" / ", 1)[-1]
+    # Recipe workflows decorate the execution name but dispatch the original
+    # matrix name. Only accept the alias for an opted-in case at the run's SHA.
+    matrix = re.match(r"^[^(]+\([^,]+,\s*([^,]+),", job["name"])
+    if tail.endswith("-Recipe") and matrix and matrix.group(1).strip() != name:
+        return False
+    if definition.get("run-on-recipe") is True and tail == f"{name}-Recipe":
+        return True
     identities = (name, definition.get("config_file_path"), definition.get("tests"))
     if tail in identities:
         return True
@@ -101,7 +108,6 @@ def matches_case(job, name, definition):
             pass
     # Skipped reusable jobs can expose an unresolved expression as their tail.
     # Their matrix still contains the exact configured name as its second item.
-    matrix = re.match(r"^[^(]+\([^,]+,\s*([^,]+),", job["name"])
     unresolved_test = re.match(r"\$\{\{\s*inputs\.(?:name|config_file_path|tests|model_list)\b", tail)
     return bool(unresolved_test and matrix and matrix.group(1).strip() == name)
 
@@ -211,11 +217,21 @@ class DailyCollectionSource:
     async def collect_snapshot(self, history: dict, known_runs: list[dict], pending_reruns=None):
         try:
             async with DailyCollectionClient(self.repository, self.credential) as client:
-                for run_id, expected_attempt in (pending_reruns or {}).items():
+                if not pending_reruns:
+                    return await self._collect(client, history, known_runs)
+                completed = []
+                for run_id, expected_attempt in pending_reruns.items():
                     run = await client.run(int(run_id))
-                    if int(run.get("run_attempt", 1)) < expected_attempt or run.get("status") != "completed":
-                        return None
-                return await self._collect(client, history, known_runs)
+                    if int(run.get("run_attempt", 1)) >= expected_attempt and run.get("status") == "completed":
+                        completed.append(run_id)
+                if not completed:
+                    return None
+                snapshot = await self._collect(client, history, known_runs)
+                snapshot["completed_reruns"] = completed
+                if len(completed) < len(pending_reruns):
+                    snapshot["complete"] = False
+                    snapshot["run"]["finished_at"] = None
+                return snapshot
         except CollectionSourceError:
             raise
         except (KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
@@ -274,6 +290,16 @@ class DailyCollectionSource:
                 pending = pending or expected
                 continue
             children.append((hardware, child))
+        # Rerunning a dispatch can produce a second Nightly Run for the same YAML.
+        # Keep previously associated Runs addressable by ID when the dispatch log changes.
+        discovered = {int(child["id"]) for _, child in children}
+        hardware_by_workflow = {workflow: hardware for hardware, workflow in WORKFLOWS.items()}
+        for known in known_runs:
+            child_id = int(known["run_id"])
+            hardware = hardware_by_workflow.get(known.get("workflow"))
+            if hardware and known.get("parent_run_id") == root_id and child_id not in discovered:
+                children.append((hardware, await client.run(child_id)))
+                discovered.add(child_id)
         record = run_record(root, collected_at)
         nodes = main_job_nodes(root_jobs)
         child_finished_at = []

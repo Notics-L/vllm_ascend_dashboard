@@ -7,40 +7,78 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 MIGRATE_SCRIPT="$SCRIPT_DIR/migrate.sh"
 COMPOSE_FILE="${DASHBOARD_COMPOSE_FILE:-$PROJECT_ROOT/deploy/compose/production/compose.yml}"
 ENV_FILE="${DASHBOARD_ENV_FILE:-/etc/vllm-ascend-dashboard/production.env}"
-BACKUP_DIR="${DASHBOARD_BACKUP_DIR:-$PROJECT_ROOT/backups}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 MAX_WAIT=120
 DATABASE_WRITERS=(backend scheduler collector daily-catalog image-build-scheduler)
+COMPOSE_PROFILES=(--profile full)
+ACTIONS_FUNCTIONS_ENABLED=false
 DO_PULL=true
 DRY_RUN=false
 RECOVER_FAILED_MIGRATION=false
 FAST=false
-FAST_BACKUP_MAX_AGE_HOURS="${DASHBOARD_FAST_BACKUP_MAX_AGE_HOURS:-24}"
+MODE=auto
 LOCK_DRAIN_SECONDS="${DASHBOARD_SCHEMA_LOCK_DRAIN_SECONDS:-30}"
-PRUNE_RELEASE_IMAGES="${DASHBOARD_PRUNE_RELEASE_IMAGES:-true}"
+ROLLBACK=false
+rollback_armed=false
+start_services=()
+started=$SECONDS
+step_started=$SECONDS
+current_step=preflight
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --rollback) ROLLBACK=true; shift ;;
         --no-pull) DO_PULL=false; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         --recover-failed-migration) RECOVER_FAILED_MIGRATION=true; shift ;;
-        --fast) FAST=true; shift ;;
+        --fast|--full)
+            [[ "$MODE" = auto ]] || { echo "Choose only one deployment mode" >&2; exit 2; }
+            MODE="${1#--}"; shift ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
-if $FAST && $RECOVER_FAILED_MIGRATION; then
+if [[ "$MODE" == fast ]] && $RECOVER_FAILED_MIGRATION; then
     echo "[ERROR] --fast cannot be combined with --recover-failed-migration" >&2
     exit 2
 fi
 
-step() { echo; echo "=== $1 ==="; }
+if $ROLLBACK; then
+    if $RECOVER_FAILED_MIGRATION || [[ "$MODE" != auto ]]; then
+        echo "Application rollback cannot be combined with migration or deployment modes" >&2
+        exit 2
+    fi
+    DO_PULL=false
+fi
+
+timing() { echo "[TIME] $current_step: $((SECONDS - step_started))s (total $((SECONDS - started))s)"; }
+step() {
+    timing
+    step_started=$SECONDS
+    current_step=$1
+    echo "=== $1 ==="
+}
+finish_release() {
+    local status=$?
+    trap - EXIT
+    if (( status != 0 )) && $rollback_armed; then
+        warn "application release failed; reverting only the affected application images"
+        if restore_applications; then
+            warn "previous services restored; deployment still failed, verify login and data"
+        else
+            warn "application rollback failed; manual intervention required"
+        fi
+    fi
+    timing
+    exit "$status"
+}
+trap finish_release EXIT
 ok() { echo "[OK] $1"; }
 warn() { echo "[WARN] $1"; }
 die() { echo "[ERROR] $1" >&2; exit 1; }
 compose() {
     DASHBOARD_RUNTIME_ENV_FILE="$ENV_FILE" \
-    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" --profile full "$@"
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "${COMPOSE_PROFILES[@]}" "$@"
 }
 
 runtime_file_path() {
@@ -81,67 +119,6 @@ service_image() {
     [[ -n "$container" ]] || return 1
     docker inspect --format '{{.Config.Image}}' "$container"
 }
-image_repository() {
-    local image="$1"
-    # Immutable production references are normally repo:tag.  Digest-pinned
-    # references are already immutable and do not have older local tags to
-    # prune.
-    image="${image%@*}"
-    if [[ "$image" =~ ^(.+):[^/:]+$ ]]; then
-        printf '%s\n' "${BASH_REMATCH[1]}"
-    else
-        printf '%s\n' "$image"
-    fi
-}
-image_id_is_active() {
-    local image_id="$1" active_id
-    shift
-    for active_id in "$@"; do
-        [[ "$image_id" == "$active_id" ]] && return 0
-    done
-    return 1
-}
-prune_superseded_dashboard_images() {
-    [[ "$PRUNE_RELEASE_IMAGES" == "true" ]] || {
-        warn "release image cleanup skipped (DASHBOARD_PRUNE_RELEASE_IMAGES=$PRUNE_RELEASE_IMAGES)"
-        return 0
-    }
-
-    local service image image_id repo candidate_repo candidate_tag candidate_id
-    local -a active_ids=() repositories=(
-        "vllm_ascend_dashboard-backend"
-        "vllm_ascend_dashboard-frontend"
-    )
-    for service in backend frontend scheduler collector; do
-        image="$(service_image "$service" 2>/dev/null || true)"
-        [[ -n "$image" ]] || continue
-        image_id="$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)"
-        [[ -n "$image_id" ]] && active_ids+=("$image_id")
-        repositories+=("$(image_repository "$image")")
-    done
-
-    # Only consider Dashboard backend/frontend repositories.  Other products
-    # sharing this Docker host are deliberately outside deployment scope.
-    while IFS=$'\t' read -r candidate_repo candidate_tag candidate_id; do
-        [[ "$candidate_repo" != "<none>" && "$candidate_tag" != "<none>" ]] || continue
-        case " ${repositories[*]} " in
-            *" $candidate_repo "*) ;;
-            *) continue ;;
-        esac
-        image_id_is_active "$candidate_id" "${active_ids[@]}" && continue
-        if docker ps -aq --filter "ancestor=$candidate_id" | grep -q .; then
-            warn "keeping old image in use by an existing container: $candidate_repo:$candidate_tag"
-            continue
-        fi
-        # No --force: Docker refuses deletion if a container still depends on
-        # the image, which is the required safety guard for rollback/runtime.
-        if docker image rm "$candidate_id" >/dev/null 2>&1; then
-            ok "removed superseded release image: $candidate_repo:$candidate_tag"
-        else
-            warn "could not remove superseded release image: $candidate_repo:$candidate_tag"
-        fi
-    done < <(docker image ls --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}')
-}
 service_is_healthy() {
     local container
     container="$(service_container "$1")"
@@ -167,7 +144,7 @@ stream_backup_without_gtid() {
 
 latest_verified_backup() {
     local output
-    output="$(bash "$SCRIPT_DIR/backup.sh" --check-latest 2>&1)" || die "no verified backup is available: $output"
+    output="$(bash "$SCRIPT_DIR/backup.sh" --check-latest --full 2>&1)" || die "no verified full backup is available: $output"
     printf '%s\n' "$output" | tail -1
 }
 
@@ -263,22 +240,32 @@ confirm_failed_migration_recovery() {
 }
 
 wait_for_health() {
-    local elapsed=0
-    while (( elapsed < MAX_WAIT )); do
-        if curl -fsS "http://127.0.0.1:${FRONTEND_PORT}/health" >/dev/null 2>&1 \
-            && service_is_healthy backend \
-            && service_is_healthy daily-catalog; then
+    local deadline=$((SECONDS + MAX_WAIT)) service health
+    local -a required=(backend daily-catalog scheduler collector) pending=()
+    if $ACTIONS_FUNCTIONS_ENABLED; then required+=(actions-function-runner); fi
+    if selected litellm; then required+=(litellm); fi
+    while (( SECONDS < deadline )); do
+        # One Compose query per poll, including services that were ready earlier.
+        health="$(compose ps --status running --format '{{.Service}} {{.Health}}')" || return 1
+        pending=()
+        for service in "${required[@]}"; do
+            [[ $'\n'"$health"$'\n' == *$'\n'"$service healthy"$'\n'* ]] || pending+=("$service")
+        done
+        if (( ${#pending[@]} == 0 )) &&
+            curl -fsS --connect-timeout 2 --max-time 4 "http://127.0.0.1:${FRONTEND_PORT}/health" >/dev/null 2>&1 &&
+            compose exec -T backend python -c 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()' >/dev/null 2>&1; then
             return 0
         fi
         sleep 2
-        elapsed=$((elapsed + 2))
     done
+    warn "health timeout: ${pending[*]:-HTTP probe}"
     return 1
 }
 
 restore_database() {
     local backup_file="$1"
     [[ -s "$backup_file" ]] || die "restore backup is missing: $backup_file"
+    grep -Fxq 'scope=full' "$backup_file.meta" || die "recovery requires a full archive"
     compose exec -T mysql sh -c \
         'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "DROP DATABASE IF EXISTS \`$1\`; CREATE DATABASE \`$1\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"' sh "$DATABASE_NAME"
     # Every restore targets an already-running MySQL instance.  Strip the
@@ -300,6 +287,8 @@ recover_failed_migration() {
     echo "[RECOVERY] verified backup: $backup_file"
     echo "[RECOVERY] backup metadata: users=$backup_users tables=$backup_tables"
     confirm_failed_migration_recovery
+    rm -f -- "$state" "$state.rollback"
+    touch "$BACKUP_DIR/.schema-$server_uuid"
     mapfile -t writer_ips < <(database_writer_ips)
     stop_database_writers
     terminate_owned_schema_lock_holders "${writer_ips[@]}"
@@ -327,6 +316,31 @@ command -v docker >/dev/null 2>&1 || die "docker is not installed"
 set -a
 source "$ENV_FILE"
 set +a
+case "${DASHBOARD_ACTIONS_FUNCTIONS_ENABLED:-false}" in
+    true)
+        ACTIONS_FUNCTIONS_ENABLED=true
+        COMPOSE_PROFILES+=(--profile actions-functions)
+        DATABASE_WRITERS+=(actions-function-runner)
+        [[ -n "${ACTIONS_SANDBOX_DOCKER_SOCKET:-}" && -S "$ACTIONS_SANDBOX_DOCKER_SOCKET" ]] \
+            || die "Actions requires its dedicated rootless Docker socket"
+        [[ "$(realpath -e -- "$ACTIONS_SANDBOX_DOCKER_SOCKET")" != /run/docker.sock ]] \
+            || die "Actions may not use the production Docker socket"
+        [[ -n "${ACTIONS_SANDBOX_DOCKER_CLI:-}" && -x "$ACTIONS_SANDBOX_DOCKER_CLI" ]] \
+            || die "Actions requires a compatible Docker CLI binary"
+        [[ "${ACTIONS_PYTHON_IMAGE:-}" =~ (^|@)sha256:[a-f0-9]{64}$ ]] \
+            || die "Actions requires a digest-pinned guest image"
+        runner_jwt_secret="${ACTIONS_FUNCTION_RUNNER_JWT_SECRET:-}"
+        [[ "$runner_jwt_secret" != "${JWT_SECRET:-}" && ${#runner_jwt_secret} -ge 32 ]] \
+            || die "Actions requires its own settings-validation secret (not the web JWT signing key)"
+        unset runner_jwt_secret
+        ;;
+    false)
+        [[ -z "$(docker ps -q --filter "label=com.docker.compose.project=${DASHBOARD_COMPOSE_PROJECT:-vllm_ascend_dashboard}" \
+            --filter label=com.docker.compose.service=actions-function-runner)" ]] \
+            || die "Actions runner is still running; stop it explicitly before disabling the profile"
+        ;;
+    *) die "DASHBOARD_ACTIONS_FUNCTIONS_ENABLED must be true or false" ;;
+esac
 if [[ -z "${WORKFLOW_ACTIONS_ENCRYPTION_KEY:-}" || "${WORKFLOW_ACTIONS_ENCRYPTION_KEY}" == replace-with-* ]]; then
     die "WORKFLOW_ACTIONS_ENCRYPTION_KEY is missing or uses a placeholder"
 fi
@@ -340,10 +354,21 @@ mysql_container="$(service_container mysql)"
 DATABASE_NAME="$(compose exec -T mysql sh -c 'printf %s "$MYSQL_DATABASE"')"
 [[ "$DATABASE_NAME" =~ ^[a-zA-Z0-9_]+$ ]] || die "unsafe MySQL database name"
 
+BACKUP_DIR="${DASHBOARD_BACKUP_DIR:-$PROJECT_ROOT/backups}"
+read -ra backup_dbs <<< "${DASHBOARD_BACKUP_DATABASES:-${MYSQL_DATABASE:-vllm_dashboard}}"
+[[ " ${backup_dbs[*]} " == *" $DATABASE_NAME "* ]] || die "backup scope excludes the live database"
+mkdir -p "$BACKUP_DIR"
+exec 8>"$BACKUP_DIR/.deploy.lock"
+flock -n 8 || die "another deployment is in progress"
+server_uuid="$(mysql_root 'SELECT @@server_uuid')"
+[[ "$server_uuid" =~ ^[a-fA-F0-9-]{36}$ ]] || die "invalid MySQL server UUID"
+state="$BACKUP_DIR/.release-$server_uuid-$DATABASE_NAME"
 if $RECOVER_FAILED_MIGRATION; then
+    ! $DRY_RUN || die "recovery cannot be combined with dry run"
     latest_backup="$(latest_verified_backup)"
     [[ -s "$latest_backup" && -s "$latest_backup.meta" ]] || die "verified recovery backup artifacts are missing"
     grep -q '^restore_verified=true$' "$latest_backup.meta" || die "selected recovery backup is not restore-verified"
+    grep -Fxq 'scope=full' "$latest_backup.meta" || die "recovery requires a full backup"
     recover_failed_migration "$latest_backup"
     exit 0
 fi
@@ -353,29 +378,92 @@ if ! $DRY_RUN; then
         || die "DEPLOY_ADMIN_USERNAME and DEPLOY_ADMIN_PASSWORD are required for login verification"
 fi
 
-step "1/9 Backup and restore verification"
-if $FAST; then
-    backup_output="$(DASHBOARD_FAST_BACKUP_MAX_AGE_HOURS="$FAST_BACKUP_MAX_AGE_HOURS" \
-        bash "$SCRIPT_DIR/backup.sh" --check-latest 2>&1)" \
-        || die "fast backup precondition failed: $backup_output"
-    warn "fast mode: no new dump created; using the latest verified backup"
+[[ -z "$(git -C "$PROJECT_ROOT" status --porcelain)" ]] || die "production checkout has local changes"
+pre_git_full="$(git -C "$PROJECT_ROOT" rev-parse HEAD)"
+target="$pre_git_full"
+if $DO_PULL; then
+    remote=upstream
+    if ! git -C "$PROJECT_ROOT" remote get-url upstream >/dev/null 2>&1; then
+        remote=origin
+        [[ "$(git -C "$PROJECT_ROOT" remote get-url origin)" =~ [:\/]vllm-ascend/vllm_ascend_dashboard(\.git)?$ ]] \
+            || die "configure upstream; origin does not point at the upstream repository"
+    fi
+    git -C "$PROJECT_ROOT" fetch "$remote" main || die "cannot fetch $remote/main"
+    target="$(git -C "$PROJECT_ROOT" rev-parse 'FETCH_HEAD^{commit}')"
+    git -C "$PROJECT_ROOT" merge-base --is-ancestor "$pre_git_full" "$target" || die "release is not a fast-forward"
+fi
+
+source "$SCRIPT_DIR/release-plan.sh"
+source "$SCRIPT_DIR/release-services.sh"
+rollback_file="$state.rollback"
+signature="$(runtime_signature)" || die "cannot fingerprint runtime configuration"
+proxy_signature_now="$(proxy_signature)" || die "cannot fingerprint LiteLLM configuration"
+previous_signature= previous_backend= previous_frontend= previous_proxy=
+baseline=""
+if [[ -s "$state" ]]; then
+    {
+        read -r baseline previous_image || baseline=""
+        read -r previous_signature previous_backend previous_frontend previous_proxy || true
+    } < "$state"
+    running_image="$(service_image backend || true)"
+    [[ -n "$running_image" && "$previous_image" == "$running_image" ]] || baseline=""
+fi
+if $ROLLBACK; then
+    load_rollback "$pre_git_full"
+    target=$rollback_target
+    plan=fast
+    runtime=false
+    litellm=false
 else
-    backup_output="$(bash "$SCRIPT_DIR/backup.sh" --verify-restore 2>&1)" || die "backup failed: $backup_output"
+    plan_release "$baseline" "$target" || die "cannot compare release versions"
+fi
+if [[ "$MODE" = fast && "$plan" != fast ]]; then
+    die "fast mode unsafe: missing trusted release baseline or database changes; use --full"
+fi
+if [[ "$MODE" != full && "$plan" == fast ]]; then
+    FAST=true
+fi
+if ! $ROLLBACK; then
+    if [[ -z "$previous_signature" || "$signature" != "$previous_signature" ]]; then
+        # Older releases did not record external configuration. Reconcile once.
+        runtime=true
+    fi
+    if [[ "$previous_frontend" != "$DASHBOARD_FRONTEND_IMAGE" ]]; then frontend=true; fi
+    if [[ "$previous_proxy" != "$proxy_signature_now" ]]; then litellm=true; fi
+    if ! $backend && [[ "$previous_backend" != "$DASHBOARD_BACKEND_IMAGE" ]]; then shared=true; fi
+    select_services
+fi
+ok "release plan: baseline=${baseline:-unknown} target=$target fast=$FAST rollback=$ROLLBACK services=${start_services[*]:-none}"
+if ! $ROLLBACK && $FAST && [[ "$baseline" == "$target" ]] && (( ${#start_services[@]} == 0 )); then
+    ok "no release or runtime changes; nothing to deploy"
+    exit 0
+fi
+step "1/9 Backup and restore verification"
+# Migration mode controls which services stop and whether migrate.sh runs.
+# It does not change the backup requirement. Whole-DB recovery is separate.
+if backup_output="$(bash "$SCRIPT_DIR/backup.sh" --check-latest --core 2>&1)"; then
+    scope=core
+elif full_output="$(bash "$SCRIPT_DIR/backup.sh" --check-latest --full 2>&1)"; then
+    scope=full
+    backup_output="$full_output"
+else
+    die "No verified snapshot available. Check scheduled backups. Core: $backup_output; full: $full_output"
 fi
 backup_file="$(echo "$backup_output" | tail -1)"
 [[ -s "$backup_file" && -s "$backup_file.meta" ]] || die "verified backup artifacts are missing"
-grep -q '^restore_verified=true$' "$backup_file.meta" || die "backup restore verification did not pass"
-ok "verified backup: $backup_file"
+grep -Fxq "scope=$scope" "$backup_file.meta" || die "wrong backup profile"
+grep -Fxq "server_uuid=$server_uuid" "$backup_file.meta" || die "backup belongs to another server"
+grep -Fxq 'restore_verified=true' "$backup_file.meta" || die "backup restore verification did not pass"
+ok "verified $scope backup: $backup_file"
 
 step "2/9 Record pre-deployment state"
 pre_users="$(get_user_count)"
 pre_tables="$(get_table_count)"
-pre_git_full="$(git -C "$PROJECT_ROOT" rev-parse HEAD)"
 pre_git="$(git -C "$PROJECT_ROOT" rev-parse --short HEAD)"
 (( pre_users > 0 && pre_tables > 0 )) || die "invalid pre-deployment database state"
 if $FAST; then
     service_is_healthy mysql || die "fast mode requires a healthy MySQL container"
-    service_is_healthy litellm || die "fast mode requires a healthy LiteLLM container"
+    selected litellm || service_is_healthy litellm || die "fast mode requires a healthy LiteLLM container"
 fi
 ok "commit=$pre_git users=$pre_users tables=$pre_tables"
 get_user_list | sed 's/^/  /'
@@ -385,47 +473,30 @@ if $DRY_RUN; then
     exit 0
 fi
 
-if $DO_PULL && [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain)" ]]; then
-    die "production checkout has local changes; archive and clear them before pulling upstream/main"
-fi
-if $FAST && ! $DO_PULL && [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain)" ]]; then
-    die "fast mode requires a clean production checkout when --no-pull is used"
-fi
-
 step "3/9 Update source"
 if $DO_PULL; then
-    git -C "$PROJECT_ROOT" pull --ff-only origin main || die "git pull --ff-only failed"
+    git -C "$PROJECT_ROOT" merge --ff-only "$target" || die "source update failed"
 else
     warn "source pull skipped"
 fi
 new_git_full="$(git -C "$PROJECT_ROOT" rev-parse HEAD)"
-new_git="$(git -C "$PROJECT_ROOT" rev-parse --short HEAD)"
-if $FAST && [[ "$pre_git_full" != "$new_git_full" ]]; then
-    # Demo seed data is never used by the production migration or runtime.
-    # It is safe to ship with an application-only release, unlike every
-    # other change under database/ (including migrations and bootstrap code).
-    database_changes="$(git -C "$PROJECT_ROOT" diff --name-only "$pre_git_full" "$new_git_full" -- \
-        database/ backend/infrastructure/persistence/ operations/production/migrate.sh | \
-        sed '/^database\/seed_local_demo\.py$/d')"
-    if [[ -n "$database_changes" ]]; then
-        echo "[ERROR] fast mode detected database-related changes; rerun without --fast:" >&2
-        echo "$database_changes" >&2
-        exit 1
-    fi
+if $ROLLBACK; then
+    [[ "$new_git_full" == "$pre_git_full" ]] || die "checkout changed during rollback"
+    new_git_full=$rollback_target
+else
+    [[ "$new_git_full" == "$target" ]] || die "checkout changed during backup"
 fi
-litellm_runtime_changed=false
-if [[ "$pre_git_full" != "$new_git_full" ]]; then
-    litellm_runtime_changes="$(git -C "$PROJECT_ROOT" diff --name-only "$pre_git_full" "$new_git_full" -- \
-        deploy/compose/production/compose.yml \
-        deploy/compose/production/litellm-entrypoint.sh)"
-    [[ -n "$litellm_runtime_changes" ]] && litellm_runtime_changed=true
-fi
+new_git="$(git -C "$PROJECT_ROOT" rev-parse --short "$new_git_full")"
 ok "$pre_git -> $new_git"
 
 step "4/9 Pull immutable release images"
-if $DO_PULL; then
+if $ROLLBACK; then
+    ok "using recorded application images"
+elif $DO_PULL; then
     if $FAST; then
-        compose pull backend frontend || die "application image pull failed; running services were not changed"
+        if (( ${#pull_services[@]} )); then
+            compose pull "${pull_services[@]}" || die "application image pull failed; running services were not changed"
+        fi
     else
         compose pull backend frontend litellm || die "image pull failed; running services were not changed"
     fi
@@ -434,15 +505,24 @@ else
 fi
 
 step "5/9 Run explicit MySQL migration"
+if ! $ROLLBACK && selected actions-function-runner; then
+    compose run --rm --no-deps -T actions-function-runner --probe \
+        || die "Actions sandbox probe failed; running services were not changed"
+    ok "Actions sandbox probe passed without a GitHub dispatch"
+fi
 if $FAST; then
     warn "fast mode: database migrations skipped (use the standard mode for schema changes)"
 else
+    rm -f -- "$state" "$rollback_file"
     stop_database_writers
     if ! wait_for_schema_lock_drain; then
         die "schema metadata locks remain; deployment stopped before migration without restoring the database"
     fi
     if ! bash "$MIGRATE_SCRIPT"; then
         warn "migration failed; database was not restored automatically"
+        if [[ "$scope" = core ]]; then
+            die "inspect the migration error and repair forward; a core snapshot is not a whole-database rollback point"
+        fi
         die "inspect the migration error, then run '$0 --recover-failed-migration' only if an explicit restore is required"
     fi
 
@@ -455,25 +535,37 @@ else
 fi
 
 step "6/9 Start updated containers"
-if $FAST; then
-    start_services=(frontend "${DATABASE_WRITERS[@]}")
-    # Most fast deployments leave the proxy untouched.  A changed LiteLLM
-    # runtime wrapper/config mount must be recreated once to take effect.
-    if $litellm_runtime_changed; then
-        start_services=(litellm "${start_services[@]}")
+if $ROLLBACK; then
+    restore_applications || die "application rollback failed"
+elif $FAST; then
+    if (( ${#start_services[@]} )); then
+        if $runtime || $litellm; then
+            rm -f -- "$rollback_file"
+        else
+            save_rollback || die "cannot record previous application images"
+            load_rollback "$new_git_full"
+            rollback_armed=true
+        fi
+        app_services=("${start_services[@]}")
+        if $litellm && ! $runtime; then
+            # A changed bind-mounted wrapper or seed is invisible to Compose's config hash.
+            compose up -d --no-deps --pull never --force-recreate litellm || die "LiteLLM startup failed"
+            app_services=("${start_services[@]:1}")
+        fi
+        if (( ${#app_services[@]} )); then
+            compose up -d --no-deps --pull never "${app_services[@]}" || die "application startup failed"
+        fi
+        refresh_proxy || die "cannot refresh frontend upstream"
     fi
 else
-    start_services=(mysql litellm frontend "${DATABASE_WRITERS[@]}")
-fi
-if ! compose up -d "${start_services[@]}"; then
-    die "container startup failed; database was not restored automatically"
+    compose up -d "${start_services[@]}" || die "container startup failed; database was not restored automatically"
 fi
 
 step "7/9 Health checks"
-if ! wait_for_health; then
+if ! $ROLLBACK && ! wait_for_health; then
     die "services failed health checks; database was not restored automatically"
 fi
-curl -fsS "http://127.0.0.1:${FRONTEND_PORT}/api/v1/daily-report/latest" >/dev/null 2>&1 \
+curl -fsS --connect-timeout 2 --max-time 5 "http://127.0.0.1:${FRONTEND_PORT}/api/v1/daily-report/latest" >/dev/null 2>&1 \
     && warn "daily report endpoint unexpectedly allowed anonymous access" || true
 ok "frontend, backend, and Daily scheduler containers are healthy"
 if service_is_healthy image-build-scheduler; then
@@ -484,7 +576,7 @@ fi
 
 step "8/9 Login and database preservation"
 login_payload="$(DEPLOY_ADMIN_USERNAME="$DEPLOY_ADMIN_USERNAME" DEPLOY_ADMIN_PASSWORD="$DEPLOY_ADMIN_PASSWORD" python3 -c 'import json,os; print(json.dumps({"username":os.environ["DEPLOY_ADMIN_USERNAME"],"password":os.environ["DEPLOY_ADMIN_PASSWORD"]}))')"
-login_response="$(curl -fsS -X POST "http://127.0.0.1:${FRONTEND_PORT}/api/v1/auth/login" -H 'Content-Type: application/json' --data-binary "$login_payload")" \
+login_response="$(curl -fsS --connect-timeout 3 --max-time 10 -X POST "http://127.0.0.1:${FRONTEND_PORT}/api/v1/auth/login" -H 'Content-Type: application/json' --data-binary @- <<< "$login_payload")" \
     || die "admin login failed; database was not restored automatically"
 echo "$login_response" | grep -q 'access_token' \
     || die "admin login response is invalid; database was not restored automatically"
@@ -497,21 +589,23 @@ ok "login passed; users=$pre_users->$post_users tables=$pre_tables->$post_tables
 get_user_list | sed 's/^/  /'
 
 step "9/9 Complete"
+deployed_image="$(service_image backend)" || die "unable to record deployed image"
+{
+    printf '%s %s\n' "$new_git_full" "$deployed_image"
+    if ! $ROLLBACK; then
+        printf '%s %s %s %s\n' "$signature" "$DASHBOARD_BACKEND_IMAGE" "$DASHBOARD_FRONTEND_IMAGE" "$proxy_signature_now"
+    fi
+} > "$state.tmp"
+mv -- "$state.tmp" "$state"
+rollback_armed=false
+if $ROLLBACK; then
+    rm -f -- "$rollback_file"
+    ok "application rollback complete; checkout and database unchanged"
+    exit 0
+fi
 ok "deployment complete: $pre_git -> $new_git"
 if $FAST; then
     ok "fast code-only deployment; verified backup retained at: $backup_file"
 else
     ok "verified backup retained at: $backup_file"
 fi
-
-step "Post-deploy release image cleanup"
-prune_superseded_dashboard_images
-
-step "Install daily download cleanup"
-install -m 750 "$SCRIPT_DIR/cleanup-downloads.sh" /usr/local/sbin/dashboard-cleanup-downloads
-cleanup_volume="${DASHBOARD_BACKEND_VOLUME:-vllm_ascend_dashboard_backend_data}"
-[[ "$cleanup_volume" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die "invalid cleanup volume name"
-sed "s/^DASHBOARD_BACKEND_VOLUME=.*/DASHBOARD_BACKEND_VOLUME=$cleanup_volume/" \
-    "$SCRIPT_DIR/dashboard-download-cleanup.cron" > /etc/cron.d/dashboard-download-cleanup
-chmod 644 /etc/cron.d/dashboard-download-cleanup
-ok "daily CI evidence and coverage download cleanup installed (04:00 server time)"

@@ -15,6 +15,16 @@ async def test_scheduled_and_manual_ci_sync_share_one_active_dedupe_key(monkeypa
     session.__aenter__.return_value = db
     session.__aexit__.return_value = False
     monkeypatch.setattr("scheduler.service.SessionLocal", Mock(return_value=session))
+    monkeypatch.setattr(
+        "services.ci_workflow_watch.get_watch_config",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                defaultRepository="vllm-project/vllm-ascend",
+                syncIntervalMinutes=30,
+                rules=[SimpleNamespace(enabled=True)],
+            )
+        ),
+    )
     create_task = AsyncMock(side_effect=[101, None, 102, None])
     monkeypatch.setattr("infrastructure.tasks.task_manager.TaskManager.create_task", create_task)
     scheduler = DataSyncScheduler()

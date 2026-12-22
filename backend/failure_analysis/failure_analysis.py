@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import re
+import threading
+import time
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
@@ -11,9 +13,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
-from sqlalchemy import and_, desc, select
+from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from failure_analysis.dsh import (
+    CIAnalysisContext,
+    build_ci_dsh_prompt,
+    build_storage_payload,
+    category_to_zh,
+    parse_ci_dsh_output,
+)
 from failure_analysis.failure_errors import classify_failure
 from infrastructure.clients.github_http import GitHubAsyncClient
 from infrastructure.core.config import settings
@@ -28,9 +37,11 @@ from infrastructure.persistence.models import (
     JobFailureAnalysis,
     ProjectDashboardConfig,
 )
-from infrastructure.persistence.models.daily_summary import LLMProviderConfig
 from infrastructure.storage.artifact_lifecycle import release_artifacts_after_analysis
 from infrastructure.storage.failure_analysis_file_store import FailureAnalysisFileStore
+from services.ci_agent_config import resolve_ci_agent_runtime_config, run_ci_dsh_analysis
+from services.ci_run_sync import _extract_case_name_from_job
+from services.ci_workflow_watch import get_watch_config
 
 logger = logging.getLogger(__name__)
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
@@ -108,14 +119,17 @@ class FailureAnalysisService:
         workflow_name: str,
         job_name: str,
         problem_category: str | None,
+        is_ci_issue: bool | None = None,
     ) -> int:
-        """Copy an analysis category to its materialized daily failure row.
+        """Copy AI analysis category and initial CI-issue verdict to daily_failure_records.
 
         GitHub's job id is the stable identity. The run/workflow/job tuple is
         only a compatibility fallback for historical rows without ``job_id``.
+        Manual edits to ``is_ci_issue`` (when ``updated_by`` is set and value is
+        already populated) are preserved rather than overwritten by re-analysis.
         """
         category = str(problem_category or "").strip()
-        if not category:
+        if not category and is_ci_issue is None:
             return 0
 
         result = await db.execute(
@@ -135,13 +149,27 @@ class FailureAnalysisService:
 
         changed = 0
         for record in records:
-            if record.problem_category != category:
-                record.problem_category = category
+            row_changed = False
+            updated_by = (getattr(record, "updated_by", None) or "").strip()
+            if category and (
+                not (getattr(record, "problem_category", None) or "").strip() or not updated_by
+            ):
+                if getattr(record, "problem_category", None) != category:
+                    record.problem_category = category
+                    row_changed = True
+            if is_ci_issue is not None and (
+                getattr(record, "is_ci_issue", None) is None or not updated_by
+            ):
+                if getattr(record, "is_ci_issue", None) != is_ci_issue:
+                    record.is_ci_issue = is_ci_issue
+                    row_changed = True
+            if row_changed:
                 changed += 1
         if changed:
             logger.info(
-                "Synced failure-analysis category %r to %d daily record(s) for job %s",
+                "Synced failure-analysis category=%r is_ci_issue=%r to %d daily record(s) for job %s",
                 category,
+                is_ci_issue,
                 changed,
                 job_id,
             )
@@ -186,36 +214,9 @@ class FailureAnalysisService:
             and item.get("code") == "missing_failure_facts"
         ]
 
-    async def _get_llm_config(self, db: AsyncSession):
-        stmt = select(LLMProviderConfig).where(LLMProviderConfig.is_active).limit(1)
-        result = await db.execute(stmt)
-        config = result.scalar_one_or_none()
-        if not config:
-            raise ValueError("No active LLM provider configured")
-        if not config.api_key:
-            raise ValueError(f"API Key not configured for provider: {config.provider}")
-        return config
-
-    async def _get_agent_config(self, db: AsyncSession) -> dict:
-        """Read failure-analysis Agent runtime limits."""
-        stmt = select(ProjectDashboardConfig).where(
-            ProjectDashboardConfig.config_key == "failure_analysis_agent_config"
-        )
-        result = await db.execute(stmt)
-        row = result.scalar_one_or_none()
-        if row and row.config_value:
-            return {"runtime": "claude_cli", **dict(row.config_value)}
-        # One-time compatibility with the former UI storage key. Legacy rows
-        # contain only limits and therefore intentionally stay on Claude CLI.
-        legacy_stmt = select(ProjectDashboardConfig).where(
-            ProjectDashboardConfig.config_key == "claude_code_cli_config"
-        )
-        legacy = (await db.execute(legacy_stmt)).scalar_one_or_none()
-        if legacy and legacy.config_value:
-            return {"runtime": "claude_cli", **dict(legacy.config_value)}
-        # Safe upgrade default: keep the established Claude Code CLI path until
-        # an administrator explicitly enables the custom evidence Agent.
-        return {"runtime": "claude_cli", "max_turns": 80, "timeout_seconds": 1800}
+    async def _get_agent_runtime_config(self, db: AsyncSession) -> tuple[dict, dict]:
+        """Read standalone CI Agent provider and runtime settings."""
+        return await resolve_ci_agent_runtime_config(db)
 
     def _get_default_prompt(self) -> str:
         from agent.skill_registry import get_skill_registry
@@ -318,6 +319,61 @@ class FailureAnalysisService:
                 return value
         return self._get_default_prompt()
 
+    async def _build_ci_analysis_context(
+        self,
+        job: CIJob,
+        ci_result: CIResult | None,
+        db: AsyncSession,
+    ) -> CIAnalysisContext:
+        repository = f"{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}"
+        try:
+            watch_cfg = await get_watch_config(db)
+            configured_repo = (watch_cfg.defaultRepository or "").strip()
+            if "/" in configured_repo:
+                repository = configured_repo
+        except Exception as exc:
+            logger.debug("Falling back to default repository for CI DSH context: %s", exc)
+
+        failure_url = (
+            getattr(job, "html_url", None)
+            or f"https://github.com/{repository}/actions/runs/{job.run_id}/job/{job.job_id}"
+        )
+
+        prev_filters = [
+            CIJob.workflow_name == job.workflow_name,
+            CIJob.job_name == job.job_name,
+            CIJob.conclusion == "success",
+            CIJob.job_id != job.job_id,
+        ]
+        if job.started_at is not None:
+            prev_filters.append(CIJob.started_at < job.started_at)
+        prev_stmt = (
+            select(CIJob)
+            .where(and_(*prev_filters))
+            .order_by(desc(CIJob.started_at), desc(CIJob.id))
+            .limit(1)
+        )
+        prev_job = (await db.execute(prev_stmt)).scalar_one_or_none()
+        success_url = ""
+        if prev_job is not None:
+            success_url = (
+                getattr(prev_job, "html_url", None)
+                or f"https://github.com/{repository}/actions/runs/{prev_job.run_id}/job/{prev_job.job_id}"
+            )
+
+        return CIAnalysisContext(
+            repository=repository,
+            failure_run_id=job.run_id,
+            failure_job_id=job.job_id,
+            failure_url=failure_url,
+            success_run_id=prev_job.run_id if prev_job else None,
+            success_job_id=prev_job.job_id if prev_job else None,
+            success_url=success_url,
+            case_name=_extract_case_name_from_job(job.job_name) or "",
+            branch=(ci_result.branch if ci_result and ci_result.branch else ""),
+            hardware=job.hardware or "",
+        )
+
     @release_artifacts_after_analysis
     async def analyze_failed_job(self, job_id: int, db: AsyncSession, force: bool = False, triggered_by: str = "manual"):
         stmt = select(CIJob).where(CIJob.job_id == job_id)
@@ -365,7 +421,7 @@ class FailureAnalysisService:
         # Fingerprint reuse is available only to explicit non-forced requests;
         # scheduler-originated work was normalized to force=True above.
         if not force:
-            llm_config = await self._get_llm_config(db)
+            dedup_provider_config, _ = await self._get_agent_runtime_config(db)
             dedup_stmt = select(JobFailureAnalysis).where(
                 and_(
                     JobFailureAnalysis.failure_fingerprint == fingerprint,
@@ -387,8 +443,8 @@ class FailureAnalysisService:
                 target.root_cause_summary = dedup_match.root_cause_summary
                 target.improvement_measures_summary = dedup_match.improvement_measures_summary
                 target.report_file_path = dedup_match.report_file_path
-                target.llm_provider = dedup_match.llm_provider or llm_config.provider
-                target.llm_model = dedup_match.llm_model or llm_config.default_model
+                target.llm_provider = dedup_match.llm_provider or dedup_provider_config["provider"]
+                target.llm_model = dedup_match.llm_model or dedup_provider_config["default_model"]
                 target.analysis_status = "reused"
                 target.triggered_by = triggered_by
                 if target not in db:
@@ -449,236 +505,132 @@ class FailureAnalysisService:
         await db.refresh(analysis)
 
         evidence_scope = ExitStack()
+        trace_events: list[dict] = []
+        pending_progress_tasks: set[asyncio.Task] = set()
+        loop = asyncio.get_running_loop()
+
+        def schedule_progress_write(phase: str) -> None:
+            snapshot = list(trace_events)
+            task = asyncio.create_task(
+                self._persist_pipeline_progress(analysis.id, phase, snapshot)
+            )
+            pending_progress_tasks.add(task)
+            task.add_done_callback(pending_progress_tasks.discard)
+
+        def on_dsh_event(event: dict) -> None:
+            def _apply() -> None:
+                trace_events.append(event)
+                kind = str(event.get("kind") or "")
+                phase = "dsh"
+                if kind == "tool/call":
+                    phase = "investigating"
+                elif kind == "turn/end":
+                    phase = "reporting"
+                schedule_progress_write(phase)
+
+            loop.call_soon_threadsafe(_apply)
+
         try:
-            # Read runtime configuration and prepare the evidence inside the
-            # same failure boundary as the LLM call.  Previously
-            # ``_build_job_context`` ran before this ``try`` block, so a 404
-            # from GitHub left the placeholder permanently in ``analyzing``.
-            llm_config = await self._get_llm_config(db)
-            agent_config = await self._get_agent_config(db)
-            runtime = str(agent_config.get("runtime", "claude_cli")).strip().lower()
-            if runtime not in {"claude_cli", "custom_agent"}:
-                logger.warning("Unknown failure-analysis runtime %r; using claude_cli", runtime)
-                runtime = "claude_cli"
-            max_turns_val = max(3, min(int(agent_config.get("max_turns", 80)), 1000))
-            timeout_val = max(60, min(int(agent_config.get("timeout_seconds", 1800)), 7200))
-            system_prompt = await self._get_system_prompt(db)
-            evidence_scope.enter_context(self._temporary_analysis_logs())
-            user_prompt = await self._build_job_context(
-                job,
-                db,
-                max_turns=max_turns_val,
-                timeout_seconds=timeout_val,
-                # The structured in-process pipeline has no native filesystem
-                # agent, so it still receives the primary evidence inline. The
-                # Claude CLI instead reads the same local files on demand.
-                inline_logs=runtime == "custom_agent",
-                preload_evidence=runtime == "custom_agent",
+            provider_config, dsh_config = await self._get_agent_runtime_config(db)
+            ci_context = await self._build_ci_analysis_context(job, ci_result, db)
+            user_prompt = build_ci_dsh_prompt(
+                ci_context,
+                workflow_name=canonical_workflow_name,
+                job_name=job.job_name,
             )
 
-            provider_config = {
-                "provider": llm_config.provider,
-                "api_key": llm_config.decrypted_api_key,
-                "api_base_url": llm_config.api_base_url,
-                "default_model": llm_config.default_model,
-            }
-            if runtime == "custom_agent":
-                llm_result = await self._run_evidence_pipeline(
-                    job_context=user_prompt,
-                    provider_config=provider_config,
-                    system_prompt=system_prompt,
-                    analysis=analysis,
-                    db=db,
-                    max_steps=max_turns_val,
-                    timeout_seconds=timeout_val,
-                    report_validation_retries=int(
-                        agent_config.get("report_validation_retries", 1)
-                    ),
-                    stage_config=agent_config,
-                )
-                executed_steps = llm_result.steps
-            else:
-                from infrastructure.clients.claude_code_cli import run_with_fallback
+            analysis.llm_provider = provider_config["provider"]
+            analysis.llm_model = provider_config["default_model"]
+            analysis.analysis_phase = "dsh"
+            analysis.agent_trace = []
+            analysis.agent_steps = 0
+            await db.commit()
 
-                logger.info("Failure analysis job %s routed to claude-code-cli", job_id)
-                analysis.analysis_phase = "claude_cli"
-                llm_result = await run_with_fallback(
+            logger.info(
+                "Failure analysis job %s routed to standalone CI DSH (provider=%s, model=%s)",
+                job_id,
+                dsh_config["provider"],
+                dsh_config["model"],
+            )
+            dsh_started = time.monotonic()
+            cancel_event = threading.Event()
+
+            async def _watch_cancellation() -> None:
+                from infrastructure.db.base import SessionLocal
+
+                while not cancel_event.is_set():
+                    await asyncio.sleep(2.0)
+                    try:
+                        async with SessionLocal() as check_db:
+                            cur_status = await check_db.scalar(
+                                select(JobFailureAnalysis.analysis_status).where(
+                                    JobFailureAnalysis.id == analysis.id
+                                )
+                            )
+                        if cur_status == "cancelled":
+                            cancel_event.set()
+                            return
+                    except Exception:  # noqa: BLE001
+                        pass
+
+            cancel_watcher = asyncio.create_task(_watch_cancellation())
+            try:
+                raw_content, executed_steps = await run_ci_dsh_analysis(
+                    dsh_config,
                     prompt=user_prompt,
-                    provider_config=provider_config,
-                    system_prompt=system_prompt,
-                    max_turns=max_turns_val,
-                    timeout_seconds=timeout_val,
-                    output_format="json",
+                    context=ci_context,
+                    on_event=on_dsh_event,
+                    cancel_event=cancel_event,
                 )
-                executed_steps = llm_result.turns
-            # 娓呮礂 GLM-5.1 鐨?<think> 鍜?tool call 鍣煶
-            raw = llm_result.content
-            raw = re.sub(r'<think>.*?</think>', '', raw, flags=re.DOTALL)
-            raw = re.sub(r'```bash\n.*?```', '', raw, flags=re.DOTALL)
-            raw = re.sub(r'curl -sL.*?(?=\n\n|\Z)', '', raw, flags=re.DOTALL)
-            raw = re.sub(r'LOGS=\$.*?(?=\n\n|\n#|\Z)', '', raw, flags=re.DOTALL)
+            finally:
+                cancel_watcher.cancel()
+                await asyncio.gather(cancel_watcher, return_exceptions=True)
 
-            # CLI 娌℃湁瀹為檯杩愯锛坱urns=0 鎴栬緭鍑哄お鐭級
-            if executed_steps == 0 and len(raw.strip()) < 50:
-                raise RuntimeError(
-                    f"{runtime} did not produce a valid analysis: "
-                    f"steps={executed_steps}, content_len={len(raw)}"
-                )
+            if pending_progress_tasks:
+                await asyncio.gather(*list(pending_progress_tasks), return_exceptions=True)
 
-            # 妫€娴?LLM/API 灞傞敊璇細CLI 浼氭妸涓婃父 API 閿欒锛堝 400 Invalid model name锛?
-            # 浣滀负 content 杩斿洖锛屾绫昏緭鍑轰笉鏄湁鏁堝垎鏋愮粨鏋滐紝搴旀爣璁颁负 failed
-            # 鑰岄潪琚?parse_llm_response 鍏滃簳涓?completed/鍏朵粬
-            api_err = self._detect_api_error(raw)
+            await db.refresh(analysis)
+            if analysis.analysis_status == "cancelled" or cancel_event.is_set():
+                analysis.analysis_status = "cancelled"
+                analysis.analysis_phase = "cancelled"
+                if trace_events:
+                    analysis.agent_trace = trace_events[-120:]
+                    analysis.agent_steps = len(trace_events)
+                await db.commit()
+                await db.refresh(analysis)
+                return analysis
+
+            generation_seconds = max(0, int(time.monotonic() - dsh_started))
+            api_err = self._detect_api_error(raw_content)
             if api_err:
                 raise RuntimeError(f"LLM API error: {api_err}")
 
-            report_json = self._extract_report_summary(raw)
-            # Keep the original CLI envelope as a second parsing source. The
-            # selected textual result can be only one sibling of a reasoning
-            # response; fields present in the envelope must not be discarded
-            # just because another sibling was selected for ``raw``.
-            raw_envelope = getattr(llm_result, "raw_json", None)
-            if raw_envelope:
-                envelope_summary = self._extract_report_summary(
-                    json.dumps(raw_envelope, ensure_ascii=False)
-                )
-                for key, value in envelope_summary.items():
-                    if not self._is_usable_report_summary_value(report_json.get(key)):
-                        report_json[key] = value
-            parsed = self.parse_llm_response(raw)
-            # Keep the stricter report renderer and the legacy parser in sync.
-            # Some CLI versions return a JSON envelope whose report is nested
-            # or JSON-encoded as a string.  ``parse_llm_response`` intentionally
-            # has broad fallbacks, but it cannot see those normalized fields
-            # unless we copy the validated values extracted above.
-            for key in REPORT_SUMMARY_FIELDS:
-                value = report_json.get(key)
-                if self._is_usable_report_summary_value(value):
-                    parsed[key] = value.strip()
-
-            # A few Claude CLI/gateway versions return a perfectly readable
-            # Markdown report but omit the final JSON envelope. Let the
-            # parser recover explicit ``根因``/``改进措施`` sections before
-            # deciding whether the renderer output is genuinely unusable.
-            for key in REPORT_SUMMARY_FIELDS:
-                if (
-                    not self._is_usable_report_summary_value(report_json.get(key))
-                    and self._is_usable_report_summary_value(parsed.get(key))
-                ):
-                    report_json[key] = parsed[key].strip()
-
-            missing_report_fields = [
-                key for key in REPORT_SUMMARY_FIELDS
-                if not self._is_usable_report_summary_value(report_json.get(key))
-            ]
-            if missing_report_fields and runtime == "custom_agent":
-                logger.warning(
-                    "Custom agent report is missing summary fields %s; "
-                    "using explicit insufficient-evidence summaries",
-                    missing_report_fields,
-                )
-                parsed["problem_category"] = (
-                    report_json.get("problem_category") or "其他"
-                )
-                parsed["root_cause_summary"] = (
-                    report_json.get("root_cause_summary")
-                    or "候选（证据不足）：未获得足够证据确认根因，请查看完整调查报告"
-                )
-                parsed["improvement_measures_summary"] = (
-                    report_json.get("improvement_measures_summary")
-                    or "补充失败日志、运行环境和关联变更证据后重新分析"
-                )
-            elif missing_report_fields:
-                if not raw.strip():
-                    raise RuntimeError(
-                        "Report renderer returned an empty report; missing JSON fields: "
-                        + ", ".join(missing_report_fields)
-                    )
-
-                # Do not turn an arbitrary CLI message (for example a shell
-                # diagnostic or a truncated transport error) into a completed
-                # analysis. A safe fallback is allowed only after at least one
-                # report field or a Markdown report heading was recovered.
-                has_report_signal = any(
-                    self._is_usable_report_summary_value(report_json.get(key))
-                    for key in REPORT_SUMMARY_FIELDS
-                ) or bool(self._extract_markdown_report_summary(raw))
-                if not has_report_signal:
-                    raise RuntimeError(
-                        "Report renderer returned an unstructured report; missing JSON fields: "
-                        + ", ".join(missing_report_fields)
-                    )
-
-                # A non-empty CLI response is still useful evidence even when
-                # the model stopped before the JSON footer. Persist the report
-                # as completed with explicit, uncertainty-preserving values so
-                # the UI does not show a false renderer failure. Markdown
-                # headings and aliases are recovered above; these final values
-                # are only a deterministic last resort.
-                logger.warning(
-                    "Report renderer omitted summary fields %s; preserving the "
-                    "report with safe fallback summaries",
-                    missing_report_fields,
-                )
-                for key, fallback in {
-                    "problem_category": "其他",
-                    "root_cause_summary": (
-                        "候选（证据不足）：模型未返回结构化根因摘要，请查看详细报告"
-                    ),
-                    "improvement_measures_summary": (
-                        "补充失败证据并重新生成结构化报告"
-                    ),
-                }.items():
-                    candidate = report_json.get(key) or parsed.get(key)
-                    parsed[key] = (
-                        candidate.strip()
-                        if self._is_usable_report_summary_value(candidate)
-                        else fallback
-                    )
-            if runtime == "custom_agent" and (
-                (analysis.validation_result or {}).get("verdict") not in {"pass", "likely"}
-                and not any(
-                    marker in parsed.get("root_cause_summary", "").lower()
-                    for marker in ("candidate", "unverified", "候选", "未验证", "可能", "推断", "证据不足")
-                )
-            ):
-                parsed["root_cause_summary"] = (
-                    "候选（证据不足）：" + parsed.get("root_cause_summary", "")
-                )
-            if not parsed.get("problem_category"):
-                raise RuntimeError(
-                    f"Failed to parse analysis result: {raw[:500]}"
-                )
-            report_content = parsed.get("full_report", raw)
-            try:
-                report_path = await self.file_store.save_report(
-                    job.workflow_name, job.job_name, job_id, report_content
-                )
-            except OSError as e:
-                logger.warning("Failed to save report file (non-fatal): %s", e)
-                report_path = None
+            structured, structured_ok = parse_ci_dsh_output(raw_content)
+            storage_payload = build_storage_payload(structured, context=ci_context)
+            category_zh = category_to_zh(structured.category)
 
             analysis.analysis_status = "completed"
             analysis.analysis_phase = "completed"
-            if not analysis.quality_status or analysis.quality_status == "unknown":
-                analysis.quality_status = "degraded" if missing_report_fields else "ok"
-                analysis.quality_issues = list(missing_report_fields) if missing_report_fields else []
-                analysis.report_source = analysis.report_source or "llm"
-            # 鐢熸垚鍏紑鍒嗕韩 token
-            if not analysis.share_token:
-                import secrets
-                analysis.share_token = secrets.token_urlsafe(32)
-            analysis.problem_category = self._clip_db_text(parsed["problem_category"], 20)
-            analysis.root_cause_summary = self._clip_db_text(parsed["root_cause_summary"], 500)
-            analysis.improvement_measures_summary = self._clip_db_text(
-                parsed["improvement_measures_summary"], 500
+            analysis.agent_trace = trace_events[-120:]
+            analysis.agent_steps = max(executed_steps, len(trace_events))
+            analysis.evidence_ledger = storage_payload
+            analysis.quality_status = "ok" if structured_ok else "degraded"
+            analysis.quality_issues = [] if structured_ok else ["unstructured_output"]
+            analysis.report_source = "ci-dsh"
+            analysis.problem_category = self._clip_db_text(category_zh, 20)
+            analysis.root_cause_summary = self._clip_db_text(
+                structured.headline or structured.summary, 500
             )
-            analysis.report_file_path = report_path
-            analysis.llm_provider = llm_config.provider
-            analysis.llm_model = llm_config.default_model
-            analysis.prompt_tokens = None  # CLI 妯″紡涓嶅彲鐢?
+            analysis.improvement_measures_summary = self._clip_db_text(
+                "\n".join(structured.suggestions) if structured.suggestions else (structured.suggestion or ""),
+                500,
+            )
+            analysis.report_file_path = None
+            analysis.llm_provider = provider_config["provider"]
+            analysis.llm_model = provider_config["default_model"]
+            analysis.prompt_tokens = None
             analysis.completion_tokens = None
-            analysis.generation_time_seconds = int(llm_result.duration_seconds)
+            analysis.generation_time_seconds = generation_seconds
 
             await self._sync_problem_category_to_daily_failure(
                 db,
@@ -687,18 +639,18 @@ class FailureAnalysisService:
                 workflow_name=canonical_workflow_name,
                 job_name=job.job_name,
                 problem_category=analysis.problem_category,
+                is_ci_issue=structured.is_ci_issue,
             )
+
+            from services.ci_agent_evaluation import record_ci_analysis_evaluation
+
+            record_ci_analysis_evaluation(db, analysis=analysis)
 
             await db.commit()
             await db.refresh(analysis)
-            # Commit the user-visible result before scheduling optional PDF work.
-            if report_content:
-                pdf_task = asyncio.create_task(self._generate_pdf_async(
-                    analysis.id, report_content, canonical_workflow_name, job.job_name, job_id
-                ))
-                _BACKGROUND_TASKS.add(pdf_task)
-                pdf_task.add_done_callback(_BACKGROUND_TASKS.discard)
         except Exception as e:
+            if pending_progress_tasks:
+                await asyncio.gather(*list(pending_progress_tasks), return_exceptions=True)
             await db.refresh(analysis)
             if analysis.analysis_status != "cancelled":
                 classified = classify_failure(
@@ -712,6 +664,12 @@ class FailureAnalysisService:
                 analysis.error_phase = classified.phase
                 analysis.error_message = classified.user_message[:500]
                 analysis.error_detail = classified.detail
+                if trace_events:
+                    analysis.agent_trace = trace_events[-120:]
+                    analysis.agent_steps = len(trace_events)
+                from services.ci_agent_evaluation import record_ci_analysis_evaluation
+
+                record_ci_analysis_evaluation(db, analysis=analysis)
             await db.commit()
             await db.refresh(analysis)
             logger.error(f"LLM analysis failed for job {job_id}: {e}")
@@ -750,7 +708,7 @@ class FailureAnalysisService:
                     )
                     .values(
                         analysis_phase=phase,
-                        agent_trace=trace[-80:],
+                        agent_trace=trace[-120:],
                         agent_steps=len(trace),
                         updated_at=datetime.now(UTC),
                     )
@@ -2664,25 +2622,71 @@ class FailureAnalysisService:
         return analysis
 
     async def list_analyses(self, filters: dict | None = None, db: AsyncSession = None):
-        stmt = select(JobFailureAnalysis)
+        conditions = []
+        join_ci_result = False
+        page: int | None = None
+        page_size: int | None = None
         if filters:
+            if filters.get("job_ids"):
+                conditions.append(JobFailureAnalysis.job_id.in_(filters["job_ids"]))
             if filters.get("problem_category"):
-                stmt = stmt.where(JobFailureAnalysis.problem_category == filters["problem_category"])
+                conditions.append(JobFailureAnalysis.problem_category == filters["problem_category"])
             if filters.get("analysis_status"):
-                stmt = stmt.where(JobFailureAnalysis.analysis_status == filters["analysis_status"])
+                conditions.append(JobFailureAnalysis.analysis_status == filters["analysis_status"])
             if filters.get("workflow_name"):
                 # Older analysis rows may contain GitHub's decorated Job
                 # display name.  The associated Run owns the stable workflow
                 # identity used by the page-level filter.
-                stmt = stmt.join(
-                    CIResult, CIResult.run_id == JobFailureAnalysis.run_id
-                ).where(CIResult.workflow_name == filters["workflow_name"])
+                join_ci_result = True
+                conditions.append(CIResult.workflow_name == filters["workflow_name"])
             if filters.get("days_back"):
                 cutoff = datetime.now(UTC) - timedelta(days=filters["days_back"])
-                stmt = stmt.where(JobFailureAnalysis.failure_date >= cutoff)
-        stmt = stmt.order_by(JobFailureAnalysis.failure_date.desc())
+                conditions.append(JobFailureAnalysis.failure_date >= cutoff)
+            page = filters.get("page")
+            page_size = filters.get("page_size")
+
+        if page is not None and page_size is not None:
+            count_stmt = select(func.count(JobFailureAnalysis.id))
+            page_stmt = select(JobFailureAnalysis)
+            if join_ci_result:
+                count_stmt = count_stmt.join(
+                    CIResult, CIResult.run_id == JobFailureAnalysis.run_id
+                )
+                page_stmt = page_stmt.join(
+                    CIResult, CIResult.run_id == JobFailureAnalysis.run_id
+                )
+            if conditions:
+                count_stmt = count_stmt.where(*conditions)
+                page_stmt = page_stmt.where(*conditions)
+            total = int((await db.execute(count_stmt)).scalar_one() or 0)
+            offset = (page - 1) * page_size
+            page_stmt = (
+                page_stmt.order_by(
+                    JobFailureAnalysis.failure_date.desc(),
+                    JobFailureAnalysis.id.desc(),
+                )
+                .offset(offset)
+                .limit(page_size)
+            )
+            items = list((await db.execute(page_stmt)).scalars().all())
+            if await self._normalize_completed_status(items, db):
+                for item in items:
+                    await db.refresh(item)
+            if filters and filters.get("analysis_status"):
+                items = [
+                    item for item in items
+                    if item.analysis_status == filters["analysis_status"]
+                ]
+            return {"total": total, "items": items}
+
+        stmt = select(JobFailureAnalysis)
+        if join_ci_result:
+            stmt = stmt.join(CIResult, CIResult.run_id == JobFailureAnalysis.run_id)
+        if conditions:
+            stmt = stmt.where(*conditions)
+        stmt = stmt.order_by(JobFailureAnalysis.failure_date.desc(), JobFailureAnalysis.id.desc())
         result = await db.execute(stmt)
-        items = result.scalars().all()
+        items = list(result.scalars().all())
         if await self._normalize_completed_status(items, db):
             for item in items:
                 await db.refresh(item)
