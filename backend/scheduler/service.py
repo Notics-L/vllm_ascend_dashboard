@@ -243,6 +243,18 @@ class DataSyncScheduler:
         except Exception as e:
             logger.error("Failed to add NPU queue snapshot job: %s", e, exc_info=True)
 
+        try:
+            self.scheduler.add_job(
+                self._collect_runner_snapshot_job,
+                trigger=IntervalTrigger(minutes=5),
+                id="runner_health_snapshot",
+                name="Runner Health Snapshot",
+                replace_existing=True,
+            )
+            logger.info("Runner health snapshots scheduled every 5 minutes")
+        except Exception as e:
+            logger.error("Failed to add runner health snapshot job: %s", e, exc_info=True)
+
         # NPU 指标数据清理任务 - 每天凌晨 00:00 执行
         try:
             self.scheduler.add_job(
@@ -1290,6 +1302,21 @@ class DataSyncScheduler:
             await db.commit()
         if task_id:
             logger.info("Queued NPU queue snapshot task %d", task_id)
+
+    @staticmethod
+    async def _collect_runner_snapshot_job() -> None:
+        """Persist runner health aggregates for the trend view."""
+        from runner_monitoring.snapshots import capture_snapshot
+
+        try:
+            async with SessionLocal() as db:
+                result = await capture_snapshot(db)
+            logger.info(
+                "Runner health snapshot captured: %d repositories",
+                result["repositories"],
+            )
+        except Exception as exc:
+            logger.warning("Runner health snapshot failed: %s", exc)
 
     @staticmethod
     async def _cleanup_resource_metrics_job() -> None:

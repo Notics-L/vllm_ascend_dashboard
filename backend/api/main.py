@@ -55,6 +55,7 @@ from api.v1 import (
     release_management,
     resource_dashboard,
     resource_metrics,
+    runners,
     stats,
     system_config,
     test_board,
@@ -541,6 +542,7 @@ def create_app() -> FastAPI:
     app.include_router(system_config.router, prefix="/api/v1/system/config", tags=["系统配置"])
     app.include_router(project_dashboard.router, prefix="/api/v1/project-dashboard", tags=["项目看板"])
     app.include_router(resource_dashboard.router, prefix="/api/v1/resource-dashboard", tags=["资源看板"])
+    app.include_router(runners.router, prefix="/api/v1/runners", tags=["Runner 管理"])
     app.include_router(resource_metrics.router, prefix="/api/v1/resource-dashboard", tags=["资源看板"])
     app.include_router(npu_occupancy.router, prefix="/api/v1/npu-occupancy", tags=["NPU 卡占用"])
     app.include_router(npu_queue.router, prefix="/api/v1/npu-queue", tags=["NPU 排队与需求"])

@@ -6,6 +6,7 @@ export interface KubernetesCluster {
   description?: string | null
   context?: string | null
   default_label_selector?: string | null
+  inventory_cluster_names?: string | null
   namespaces: string
   npu_resource_name: string
   enabled: boolean
@@ -22,6 +23,7 @@ export interface KubernetesClusterCreate {
   kubeconfig: string
   context?: string | null
   default_label_selector?: string | null
+  inventory_cluster_names?: string | null
   namespaces: string
   npu_resource_name: string
   enabled: boolean
@@ -34,6 +36,7 @@ export interface KubernetesClusterUpdate {
   kubeconfig?: string | null
   context?: string | null
   default_label_selector?: string | null
+  inventory_cluster_names?: string | null
   namespaces?: string
   npu_resource_name?: string
   enabled?: boolean

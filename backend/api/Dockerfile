@@ -50,6 +50,7 @@ COPY backend/reporting/ ./reporting/
 COPY backend/notifications/ ./notifications/
 COPY backend/project_dashboard/ ./project_dashboard/
 COPY backend/resource_dashboard/ ./resource_dashboard/
+COPY backend/runner_monitoring/ ./runner_monitoring/
 COPY backend/log_center/ ./log_center/
 COPY backend/tooling/ ./tooling/
 COPY backend/workflow_actions/ ./workflow_actions/

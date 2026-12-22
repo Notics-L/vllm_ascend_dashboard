@@ -124,3 +124,28 @@ def test_attach_live_metrics_falls_back_to_resource_pool_family() -> None:
     assert inventory["clusters"][0]["live"]["matched_by"] == "family"
     assert inventory["clusters"][1]["live"]["cluster_name"] == "A3"
     assert inventory["matrix"]["rows"][1]["live"]["npu_available"] == 160
+
+
+def test_attach_live_metrics_prefers_explicit_inventory_mapping() -> None:
+    inventory = {
+        "clusters": [{"cluster_name": "cn12-001", "alias": None, "models": []}],
+        "matrix": {"rows": [{"cluster_name": "cn12-001"}]},
+    }
+    metrics = [
+        {
+            "cluster_id": 9,
+            "cluster_name": "A3-560T",
+            "inventory_cluster_names": "cn12-001, gy-001",
+            "npu_total": 160,
+            "npu_used": 32,
+            "npu_available": 128,
+            "utilization": 20.0,
+            "executing_pods_count": 1,
+            "collected_at": "2026-12-21T00:00:00",
+        }
+    ]
+
+    attach_live_metrics(inventory, metrics)
+
+    assert inventory["clusters"][0]["live"]["matched_by"] == "explicit"
+    assert inventory["clusters"][0]["live"]["npu_available"] == 128

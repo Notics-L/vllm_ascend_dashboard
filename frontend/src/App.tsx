@@ -10,6 +10,7 @@ import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
 import CIBoard, { CIRouteLayout } from './pages/CIBoard'
 import WorkflowRuleEditorPage from './components/WorkflowRuleEditorPage'
+import RunnerMonitoring from './pages/RunnerMonitoring'
 import WorkflowDetail from './pages/WorkflowDetail'
 import { WorkflowCreatePage } from './components/ActionFunctions'
 import { WorkflowCommands, WorkflowActionLogs } from './pages/WorkflowActions'
@@ -254,6 +255,7 @@ function App() {
                 <Route path="jobs/:workflowName/:jobName" element={<JobRuns />} />
                 <Route path="reports/:date" element={<CIDailyReport />} />
               </Route>
+              <Route path="runners" element={<RunnerMonitoring />} />
               <Route path="workflow-actions">
                 <Route index element={<Navigate to="commands" replace />} />
                 <Route path="commands" element={<WorkflowCommands />} />

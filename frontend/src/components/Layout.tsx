@@ -77,6 +77,7 @@ const primaryNavigation: NavigationItem[] = [
           { key: '/ci/agent-evaluation', label: 'Agent 评价' },
         ],
       },
+      { key: '/runners', icon: <DeploymentUnitOutlined />, label: 'Runner 管理' },
       {
         key: '/workflow-actions',
         icon: <PlayCircleOutlined />,
@@ -167,6 +168,7 @@ const routeMeta = [
   { prefix: '/ci/daily-report', title: 'CI 运行 · 综合报告', section: '研发交付' },
   { prefix: '/ci/config', title: 'CI 运行 · 配置', section: '研发交付' },
   { prefix: '/ci', title: 'CI 运行', section: '研发交付' },
+  { prefix: '/runners', title: 'Runner 管理', section: '研发交付' },
   { prefix: '/workflow-actions/commands', title: 'Actions · 命令触发', section: '研发交付' },
   { prefix: '/workflow-actions/logs', title: 'Actions · 操作日志', section: '研发交付' },
   { prefix: '/image-build', title: '镜像 · 构建', section: '研发交付' },
