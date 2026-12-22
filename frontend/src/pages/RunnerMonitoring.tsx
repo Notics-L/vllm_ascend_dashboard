@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Card, Col, Descriptions, Drawer, Input, Row, Select, Space, Statistic, Table, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Card, Col, Descriptions, Drawer, Input, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link } from 'react-router-dom'
@@ -7,7 +7,9 @@ import { useQuery } from '@tanstack/react-query'
 import {
   RunnerInstance,
   RunnerInstanceFilters,
+  RunnerGroupSummary,
   RunnerJob,
+  getRunnerOverview,
   listRunnerInstances,
   listRunnerJobs,
 } from '../services/runnerMonitoring'
@@ -125,7 +127,7 @@ const RunnerDetailDrawer = ({
   )
 }
 
-export default function RunnerMonitoring() {
+function RunnerInstances() {
   const [filters, setFilters] = useState<RunnerInstanceFilters>({})
   const [selected, setSelected] = useState<RunnerInstance | null>(null)
   const { data, isLoading, error, refetch, isFetching } = useQuery({
@@ -263,5 +265,88 @@ export default function RunnerMonitoring() {
 
       <RunnerDetailDrawer runner={selected} onClose={() => setSelected(null)} />
     </Space>
+  )
+}
+
+
+const GroupSummaryTable = ({ title, data }: { title: string; data: RunnerGroupSummary[] }) => {
+  const columns: ColumnsType<RunnerGroupSummary> = [
+    { title: '名称', dataIndex: 'name', ellipsis: true },
+    { title: '总数', dataIndex: 'total', width: 80, align: 'right' },
+    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right' },
+    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right' },
+    { title: '离线', dataIndex: 'offline', width: 80, align: 'right' },
+    { title: '未知', dataIndex: 'unknown', width: 80, align: 'right' },
+    {
+      title: '忙碌率',
+      dataIndex: 'utilization',
+      width: 100,
+      align: 'right',
+      render: (value: number) => `${value.toFixed(1)}%`,
+    },
+  ]
+  return (
+    <Card size="small" title={title}>
+      <Table<RunnerGroupSummary>
+        rowKey="name"
+        size="small"
+        dataSource={data}
+        columns={columns}
+        pagination={false}
+        scroll={{ x: 640 }}
+      />
+    </Card>
+  )
+}
+
+function RunnerOverview() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['runner-overview'],
+    queryFn: getRunnerOverview,
+    refetchInterval: 30_000,
+  })
+  const totals = data?.totals || {}
+
+  if (error) {
+    return <Alert type="error" showIcon message="Runner 总览加载失败" description={(error as Error).message} />
+  }
+
+  return (
+    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      <Row gutter={[16, 16]}>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="Runner 总数" value={totals.total || 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="空闲" value={totals.idle || 0} valueStyle={{ color: '#52c41a' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="忙碌" value={totals.busy || 0} valueStyle={{ color: '#1677ff' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="离线" value={totals.offline || 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="未知" value={totals.unknown || 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="采集时间" value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14 }} /></Card></Col>
+      </Row>
+
+      {data?.errors && data.errors.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message="部分集群采集失败"
+          description={data.errors.map(item => `${item.cluster_name}: ${item.error}`).join('；')}
+        />
+      )}
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} xl={12}><GroupSummaryTable title="按集群分布" data={data?.by_cluster || []} /></Col>
+        <Col xs={24} xl={12}><GroupSummaryTable title="按资源池分布" data={data?.by_pool || []} /></Col>
+      </Row>
+      <GroupSummaryTable title="最忙资源池 Top 5" data={data?.top_busy_pools || []} />
+    </Space>
+  )
+}
+
+export default function RunnerMonitoring() {
+  return (
+    <Tabs
+      items={[
+        { key: 'overview', label: '总览', children: <RunnerOverview /> },
+        { key: 'instances', label: 'Runner 实例', children: <RunnerInstances /> },
+      ]}
+    />
   )
 }

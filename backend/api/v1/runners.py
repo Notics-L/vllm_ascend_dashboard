@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query
 from sqlalchemy import select
 
 from api.deps import CurrentUser, DbSession
-from contracts.schemas import RunnerInstanceListResponse, RunnerJob
+from contracts.schemas import RunnerInstanceListResponse, RunnerJob, RunnerOverviewResponse
 from infrastructure.persistence.models import CIJob, KubernetesClusterConfig
 from runner_monitoring.service import RunnerMonitoringService
 
@@ -21,6 +21,22 @@ def _iso(value: datetime | None) -> str | None:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     return value.isoformat()
+
+
+@router.get("/overview", response_model=RunnerOverviewResponse)
+async def get_runner_overview(
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """Aggregate live runner health by cluster and resource pool."""
+
+    stmt = select(KubernetesClusterConfig).where(KubernetesClusterConfig.enabled.is_(True))
+    stmt = stmt.order_by(
+        KubernetesClusterConfig.display_order.asc(),
+        KubernetesClusterConfig.name.asc(),
+    )
+    clusters = list((await db.execute(stmt)).scalars().all())
+    return await RunnerMonitoringService().overview(clusters)
 
 
 @router.get("/instances", response_model=RunnerInstanceListResponse)

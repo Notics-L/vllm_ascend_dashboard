@@ -51,3 +51,22 @@ class RunnerJob(BaseModel):
     duration_seconds: int | None = None
     job_url: str | None = None
     detail_url: str | None = None
+
+
+class RunnerGroupSummary(BaseModel):
+    name: str
+    total: int = 0
+    idle: int = 0
+    busy: int = 0
+    offline: int = 0
+    unknown: int = 0
+    utilization: float = 0
+
+
+class RunnerOverviewResponse(BaseModel):
+    generated_at: str
+    totals: dict[str, int] = Field(default_factory=dict)
+    by_cluster: list[RunnerGroupSummary] = Field(default_factory=list)
+    by_pool: list[RunnerGroupSummary] = Field(default_factory=list)
+    top_busy_pools: list[RunnerGroupSummary] = Field(default_factory=list)
+    errors: list[dict[str, str]] = Field(default_factory=list)

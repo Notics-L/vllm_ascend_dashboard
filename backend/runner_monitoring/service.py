@@ -124,6 +124,27 @@ def _runner_from_crd(cluster: KubernetesClusterConfig, runner: dict[str, Any]) -
     }
 
 
+def _group_summaries(
+    instances: list[dict[str, Any]], key: str, fallback: str = "未知"
+) -> list[dict[str, Any]]:
+    groups: dict[str, dict[str, Any]] = {}
+    for instance in instances:
+        name = instance.get(key) or fallback
+        group = groups.setdefault(
+            str(name),
+            {"name": str(name), "total": 0, "idle": 0, "busy": 0, "offline": 0, "unknown": 0, "utilization": 0.0},
+        )
+        group["total"] += 1
+        state = instance.get("status") or "unknown"
+        if state in ("idle", "busy", "offline"):
+            group[state] += 1
+        else:
+            group["unknown"] += 1
+    for group in groups.values():
+        group["utilization"] = round(group["busy"] / group["total"] * 100, 1) if group["total"] else 0.0
+    return sorted(groups.values(), key=lambda item: item["total"], reverse=True)
+
+
 class RunnerMonitoringService:
     def __init__(self) -> None:
         self.client_factory = KubernetesClientFactory()
@@ -169,6 +190,24 @@ class RunnerMonitoringService:
             "instances": instances,
             "totals": totals,
             "errors": errors,
+        }
+
+    async def overview(self, clusters: list[KubernetesClusterConfig]) -> dict[str, Any]:
+        """Aggregate a single live collection into overview cards and pool tables."""
+
+        result = await self.list_instances(clusters)
+        instances = result["instances"]
+        return {
+            "generated_at": result["generated_at"],
+            "totals": result["totals"],
+            "by_cluster": _group_summaries(instances, "cluster_name"),
+            "by_pool": _group_summaries(instances, "pool_name", fallback="未标注资源池"),
+            "top_busy_pools": sorted(
+                _group_summaries(instances, "pool_name", fallback="未标注资源池"),
+                key=lambda item: item["utilization"],
+                reverse=True,
+            )[:5],
+            "errors": result["errors"],
         }
 
     async def _safe_cluster_instances(

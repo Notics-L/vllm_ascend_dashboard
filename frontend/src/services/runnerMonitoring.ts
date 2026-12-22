@@ -69,3 +69,28 @@ export const listRunnerJobs = async (runnerName: string, limit = 20) => {
   )
   return response.data
 }
+
+
+export interface RunnerGroupSummary {
+  name: string
+  total: number
+  idle: number
+  busy: number
+  offline: number
+  unknown: number
+  utilization: number
+}
+
+export interface RunnerOverviewResponse {
+  generated_at: string
+  totals: Record<string, number>
+  by_cluster: RunnerGroupSummary[]
+  by_pool: RunnerGroupSummary[]
+  top_busy_pools: RunnerGroupSummary[]
+  errors: Array<{ cluster_name: string; error: string }>
+}
+
+export const getRunnerOverview = async () => {
+  const response = await api.get<RunnerOverviewResponse>('/runners/overview')
+  return response.data
+}
