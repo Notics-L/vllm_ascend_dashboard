@@ -73,8 +73,14 @@ def next_check(policy, cron, latest, now: datetime) -> tuple[bool, datetime | No
     if next_run is None:
         return False, None
     scheduled_at = next_run.astimezone(UTC).replace(tzinfo=None)
-    check_due = (scheduled_at - now).total_seconds() <= policy.leadMinutes * 60
-    return check_due and (latest is None or latest.planned_for != scheduled_at), scheduled_at
+    scan_from = scheduled_at - timedelta(minutes=policy.leadMinutes)
+    # Older manual scans populated planned_for even before the scan window.
+    already_checked = (
+        latest is not None
+        and latest.planned_for == scheduled_at
+        and latest.checked_at >= scan_from
+    )
+    return now >= scan_from and not already_checked, scheduled_at
 
 
 @dataclass
@@ -105,9 +111,13 @@ async def scan_recommendations(retry: ScanRetry | None = None, *, manual: bool =
         latest = await latest_batch(db, repository, branch, start)
         policy = CaseRecommendationSchedule.model_validate_json(settings.get(CASE_RECOMMENDATION_SCHEDULE_KEY) or "{}")
         schedule = await enabled_schedule(db, TRIGGER_TASK)
-        due, planned_for = next_check(policy, schedule, latest, checked)
-        if not manual and not due:
-            return
+        # Only a scheduled scan may mark its Daily slot as checked. A manual
+        # batch remains available for reuse after that scan compares the PRs.
+        planned_for = None
+        if not manual:
+            due, planned_for = next_check(policy, schedule, latest, checked)
+            if not due:
+                return
     retry_scope = (repository, branch, path, policy.model_dump_json(), schedule, planned_for)
     retry_seconds = policy.intervalMinutes * 60 if policy.strategy == "interval" else PRE_DAILY_SCAN_RETRY_SECONDS
     if retry and retry.scope == retry_scope and retry.attempted_at and (
@@ -172,6 +182,11 @@ async def scan_recommendations(retry: ScanRetry | None = None, *, manual: bool =
             latest.planned_for = planned_for
             if latest.status == "completed":
                 latest.scanned_at = cutoff
+            if planned_for is not None:
+                logger.info(
+                    "Daily scheduled scan unchanged: batch_id=%s status=%s PRs=%d planned_for=%s",
+                    latest.id, latest.status, len(pulls), planned_for,
+                )
             return
         if latest is not None and latest.status in ACTIVE_BATCH:
             latest.status = "superseded"
