@@ -676,6 +676,7 @@ _NIGHTLY_TEST_CASE_EXPORT_FIELDS = (
     "job_name",
     "test_model",
     "runner_os",
+    "run_on_recipe",
     "model_fo",
     "pl",
 )
