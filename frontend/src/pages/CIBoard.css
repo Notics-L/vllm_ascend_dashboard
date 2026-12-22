@@ -265,6 +265,108 @@
   font-size: 13px;
 }
 
+/* Single-viewport table layout for CI 运行 tables:
+ * Keeps outer page within 100vh (no outer vertical scrollbar caused by tables),
+ * and scrolls strictly inside the table container only when rows overflow. */
+@media (min-height: 580px) {
+  .app-content:has(.ci-viewport-section) {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - var(--app-header-height, 72px));
+    min-height: 0;
+    padding: 16px 24px 16px;
+    overflow: hidden;
+  }
+
+  .app-content:has(.ci-viewport-section) > .ci-board-page {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .ci-viewport-section {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+    gap: 12px;
+  }
+
+  .ci-viewport-section > .ci-filter-card {
+    flex: 0 0 auto;
+  }
+
+  .ci-viewport-section > .ci-viewport-table-card,
+  .ci-viewport-section > .ci-viewport-table-card > .ant-card-body,
+  .ci-viewport-section .ci-viewport-table-host,
+  .ci-viewport-section > .ant-space,
+  .ci-viewport-section > .ant-space > .ant-space-item:has(.ant-pro-card),
+  .ci-viewport-section .ant-pro-card,
+  .ci-viewport-section .ant-pro-card > .ant-pro-card-body,
+  .ci-viewport-section .ant-tabs,
+  .ci-viewport-section .ant-tabs-content-holder,
+  .ci-viewport-section .ant-tabs-content,
+  .ci-viewport-section .ant-tabs-tabpane-active,
+  .ci-viewport-section .ant-pro-table,
+  .ci-viewport-section .ant-pro-table > div:has(.ant-table-wrapper),
+  .ci-viewport-section .daily-table-refresh-layout,
+  .ci-viewport-section .ant-table-wrapper,
+  .ci-viewport-section .ant-table-wrapper > .ant-spin-nested-loading,
+  .ci-viewport-section .ant-table-wrapper > .ant-spin-nested-loading > .ant-spin-container,
+  .ci-viewport-section .ant-table-wrapper .ant-table,
+  .ci-viewport-section .ant-table-wrapper .ant-table-container {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .ci-viewport-section > .ant-space,
+  .ci-viewport-section > .ant-space > .ant-space-item:has(.ant-pro-card) {
+    width: 100%;
+    max-height: 100%;
+  }
+
+  .ci-viewport-section > .ci-viewport-table-card > .ant-card-body > :not(.daily-table-refresh-layout):not(.ci-viewport-table-host):not(.ant-table-wrapper),
+  .ci-viewport-section .ant-tabs-nav,
+  .ci-viewport-section .ant-pro-table-list-toolbar,
+  .ci-viewport-section .ant-pro-table-alert,
+  .ci-viewport-section .ant-table-pagination {
+    flex: 0 0 auto;
+  }
+
+  .ci-viewport-section .daily-table-refresh-layout {
+    padding-bottom: 0;
+  }
+
+  .ci-viewport-section .daily-cases-table {
+    padding-block-end: 0;
+  }
+
+  .ci-viewport-section .ant-table-wrapper .ant-table-content {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: auto !important;
+  }
+
+  .ci-viewport-section .ant-table-wrapper .ant-table-thead > tr > th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: #f8fafc;
+  }
+
+  .ci-viewport-section .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell-fix-left,
+  .ci-viewport-section .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell-fix-right {
+    z-index: 5 !important;
+  }
+
+  .ci-viewport-section .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix-left,
+  .ci-viewport-section .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix-right {
+    z-index: 2;
+  }
+}
+
 /* Buttons, Inputs, Tags, Badges (flat Daily Pipeline style, including portaled Drawers/Modals/Popovers) */
 .ci-board-page .ant-btn,
 body.ci-board-theme .ant-drawer .ant-btn,
@@ -305,6 +407,37 @@ body.ci-board-theme .ant-popover .ant-btn-primary:not(:disabled):not(.ant-btn-da
 body.ci-board-theme .ant-popconfirm .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):active {
   background: #0958d9;
   border-color: #0958d9;
+}
+
+.ci-board-page .ant-btn-primary.ant-btn-dangerous:not(:disabled),
+body.ci-board-theme .ant-drawer .ant-btn-primary.ant-btn-dangerous:not(:disabled),
+body.ci-board-theme .ant-modal .ant-btn-primary.ant-btn-dangerous:not(:disabled),
+body.ci-board-theme .ant-popover .ant-btn-primary.ant-btn-dangerous:not(:disabled),
+body.ci-board-theme .ant-popconfirm .ant-btn-primary.ant-btn-dangerous:not(:disabled) {
+  background: #ff4d4f;
+  border-color: #ff4d4f;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.ci-board-page .ant-btn-primary.ant-btn-dangerous:not(:disabled):hover,
+body.ci-board-theme .ant-drawer .ant-btn-primary.ant-btn-dangerous:not(:disabled):hover,
+body.ci-board-theme .ant-modal .ant-btn-primary.ant-btn-dangerous:not(:disabled):hover,
+body.ci-board-theme .ant-popover .ant-btn-primary.ant-btn-dangerous:not(:disabled):hover,
+body.ci-board-theme .ant-popconfirm .ant-btn-primary.ant-btn-dangerous:not(:disabled):hover {
+  background: #ff7875;
+  border-color: #ff7875;
+  box-shadow: none;
+  transform: none;
+}
+
+.ci-board-page .ant-btn-primary.ant-btn-dangerous:not(:disabled):active,
+body.ci-board-theme .ant-drawer .ant-btn-primary.ant-btn-dangerous:not(:disabled):active,
+body.ci-board-theme .ant-modal .ant-btn-primary.ant-btn-dangerous:not(:disabled):active,
+body.ci-board-theme .ant-popover .ant-btn-primary.ant-btn-dangerous:not(:disabled):active,
+body.ci-board-theme .ant-popconfirm .ant-btn-primary.ant-btn-dangerous:not(:disabled):active {
+  background: #d9363e;
+  border-color: #d9363e;
 }
 
 .ci-board-page .ant-btn-primary:not(:disabled)::after,
@@ -964,6 +1097,15 @@ body.ci-board-theme .ant-popover a:hover {
 }
 
 /* Responsive */
+.ci-inline-tag-empty-trigger {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  width: 100%;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
 .ci-inline-tag-placeholder {
   cursor: pointer;
   margin-inline-end: 0 !important;
@@ -971,7 +1113,15 @@ body.ci-board-theme .ant-popover a:hover {
   border-color: #d9d9d9 !important;
   background: #fafafa !important;
   color: #94a3b8 !important;
-  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+  opacity: 0;
+  transition: opacity 0.15s ease, border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.ci-failure-sheet-table .ant-table-tbody > tr > td:hover .ci-inline-tag-placeholder,
+.ci-inline-tag-empty-trigger:hover .ci-inline-tag-placeholder,
+.ci-inline-tag-empty-trigger.ant-dropdown-open .ci-inline-tag-placeholder,
+.ci-inline-tag-empty-trigger.ant-popover-open .ci-inline-tag-placeholder {
+  opacity: 1;
 }
 
 .ci-inline-tag-placeholder:hover {
@@ -1012,7 +1162,346 @@ body.ci-board-theme .ant-popover a:hover {
   color: #64748b;
 }
 
+/* Workflow Status — Branch Aggregation Cards */
+.ci-branch-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(560px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.ci-branch-card {
+  border-radius: 10px;
+  border: 1px solid #e6ebf2 !important;
+  border-top-width: 3px !important;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.ci-branch-card--success {
+  border-top-color: #16a34a !important;
+}
+
+.ci-branch-card--failure {
+  border-top-color: #ef4444 !important;
+}
+
+.ci-branch-card--running {
+  border-top-color: #1677ff !important;
+}
+
+.ci-branch-card--neutral {
+  border-top-color: #94a3b8 !important;
+}
+
+.ci-branch-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #fafbfd;
+  border-bottom: 1px solid #edf1f7;
+}
+
+.ci-branch-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ci-branch-card-icon {
+  color: #1677ff;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.ci-branch-card-branch {
+  font-size: 15px;
+  color: #0f172a;
+}
+
+.ci-branch-card-stats {
+  flex-shrink: 0;
+}
+
+.ci-branch-card-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.ci-branch-wf-item {
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.ci-branch-wf-item:last-child {
+  border-bottom: none;
+}
+
+.ci-branch-wf-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  flex-wrap: nowrap;
+}
+
+.ci-branch-wf-main:hover {
+  background: #f8fafc;
+}
+
+.ci-branch-wf-item--expanded .ci-branch-wf-main {
+  background: #f8fafc;
+}
+
+.ci-branch-wf-item--offlined .ci-branch-wf-main {
+  background: #fafbfd;
+  opacity: 0.78;
+}
+
+.ci-branch-wf-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 120px;
+}
+
+.ci-branch-wf-chevron {
+  font-size: 10px;
+  color: #94a3b8;
+  width: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ci-branch-wf-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ci-branch-wf-dot--success {
+  background: #16a34a;
+}
+
+.ci-branch-wf-dot--failure {
+  background: #ef4444;
+}
+
+.ci-branch-wf-dot--running {
+  background: #1677ff;
+}
+
+.ci-branch-wf-dot--neutral {
+  background: #94a3b8;
+}
+
+.ci-branch-wf-name {
+  font-size: 13px;
+  color: #1e293b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ci-branch-wf-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.ci-branch-wf-run-id {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ci-branch-wf-cases {
+  white-space: nowrap;
+}
+
+.ci-branch-wf-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ci-branch-wf-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ci-branch-wf-actions .ant-btn-sm,
+.ci-branch-wf-history-actions .ant-btn-sm {
+  font-size: 12px;
+  padding-inline: 6px;
+  height: 24px;
+}
+
+.ci-branch-card-offlined-section {
+  border-top: 1px dashed #e2e8f0;
+  background: #fafbfd;
+}
+
+.ci-branch-card-offlined-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ci-branch-card-offlined-toggle:hover {
+  background: #f1f5f9;
+}
+
+@media (max-width: 1280px) {
+  .ci-branch-wf-main {
+    flex-wrap: wrap;
+  }
+}
+
+.ci-branch-wf-history {
+  background: #f8fafc;
+  border-top: 1px dashed #e2e8f0;
+  padding: 6px 16px 8px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ci-branch-wf-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #eef2f6;
+  flex-wrap: wrap;
+}
+
+.ci-branch-wf-history-row--active {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.ci-branch-wf-history-row--offlined {
+  background: #f8fafc;
+  border-style: dashed;
+  border-color: #cbd5e1;
+  opacity: 0.72;
+}
+
+.ci-branch-wf-history-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 128px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ci-branch-wf-history-cases {
+  min-width: 78px;
+}
+
+.ci-branch-wf-history-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ci-branch-wf-history-actions {
+  margin-left: auto;
+}
+
+.ci-branch-wf-history-more {
+  font-size: 12px;
+  color: #64748b;
+  text-align: right;
+  padding-top: 2px;
+}
+
+.ci-branch-wf-main--readonly {
+  cursor: default;
+}
+
+.ci-branch-wf-main--readonly:hover {
+  background: transparent;
+}
+
+.ci-archive-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.ci-archive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ci-archive-card-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ci-archive-meta-line {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.ci-archive-note {
+  color: #334155;
+}
+
+.ci-archive-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.ci-archive-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  background: #ffffff;
+  border-radius: 6px;
+  border: 1px solid #eef2f6;
+}
+
 @media (max-width: 768px) {
+  .ci-branch-cards-grid {
+    grid-template-columns: 1fr;
+  }
+
   .ci-board-page .ant-card-body {
     padding: 14px;
   }

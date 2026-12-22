@@ -3,12 +3,15 @@ import { Button, DatePicker, InputNumber, Switch } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 
+export type CIDatePreset = 'today' | '7d' | '30d' | 'all'
+
 export interface CIDateRefreshBarProps {
   startDate: Dayjs | null
   endDate: Dayjs | null
   onStartChange?: (value: Dayjs | null) => void
   onEndChange?: (value: Dayjs | null) => void
   onRangeChange?: (start: Dayjs | null, end: Dayjs | null) => void
+  onPresetSelect?: (preset: CIDatePreset) => void
   onToday: () => void
   onAll?: () => void
   onRefresh?: () => void
@@ -29,6 +32,7 @@ export function CIDateRefreshBar({
   onStartChange,
   onEndChange,
   onRangeChange,
+  onPresetSelect,
   onToday,
   onAll,
   onRefresh,
@@ -100,7 +104,10 @@ export function CIDateRefreshBar({
           size="small"
           autoInsertSpace={false}
           className={`ci-date-quick-btn${isTodayActive ? ' is-active' : ''}`}
-          onClick={onToday}
+          onClick={() => {
+            onPresetSelect?.('today')
+            onToday()
+          }}
         >
           今天
         </Button>
@@ -108,7 +115,10 @@ export function CIDateRefreshBar({
           size="small"
           autoInsertSpace={false}
           className={`ci-date-quick-btn${is7dActive ? ' is-active' : ''}`}
-          onClick={() => handleQuickDays(7)}
+          onClick={() => {
+            onPresetSelect?.('7d')
+            handleQuickDays(7)
+          }}
         >
           近 7 天
         </Button>
@@ -116,7 +126,10 @@ export function CIDateRefreshBar({
           size="small"
           autoInsertSpace={false}
           className={`ci-date-quick-btn${is30dActive ? ' is-active' : ''}`}
-          onClick={() => handleQuickDays(30)}
+          onClick={() => {
+            onPresetSelect?.('30d')
+            handleQuickDays(30)
+          }}
         >
           近 30 天
         </Button>
@@ -125,7 +138,10 @@ export function CIDateRefreshBar({
             size="small"
             autoInsertSpace={false}
             className={`ci-date-quick-btn${isAllActive ? ' is-active' : ''}`}
-            onClick={onAll}
+            onClick={() => {
+              onPresetSelect?.('all')
+              onAll()
+            }}
           >
             全部
           </Button>
