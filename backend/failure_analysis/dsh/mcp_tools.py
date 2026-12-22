@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import os
 import re
 import zipfile
@@ -24,9 +25,13 @@ from sqlalchemy import select
 
 from infrastructure.clients.github_http import GitHubAsyncClient
 from infrastructure.core.config import settings
+from infrastructure.core.github_audit import github_audit_writer
+from infrastructure.core.github_config import load_github_runtime_config
 from infrastructure.core.github_credentials import global_github_credential
 from infrastructure.db.base import SessionLocal, engine
 from infrastructure.persistence.models import NightlyTestCase
+
+logger = logging.getLogger(__name__)
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 MAX_EXCERPT_LINES = 80
@@ -115,7 +120,7 @@ async def _gh_download_artifact_zip(
     resp = await client.get(endpoint, headers=headers, follow_redirects=False)
     if resp.status_code in (404, 410):
         return None, "GitHub Artifact 不存在或已过期"
-    if resp.status_code == 401:
+    if resp.status_code in (401, 403):
         return None, "GitHub Token 无权访问该 Artifact"
 
     download_url: str | None = None
@@ -194,6 +199,20 @@ def _slice_text_lines(
 async def serve() -> None:
     raw_ctx = os.environ.get("CI_DSH_CONTEXT_JSON", "{}")
     ctx = CIMcpContext.model_validate_json(raw_ctx)
+    try:
+        await _serve_with_context(ctx)
+    finally:
+        await engine.dispose()
+
+
+async def _serve_with_context(ctx: CIMcpContext) -> None:
+    try:
+        await load_github_runtime_config()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to load shared GitHub runtime config for ci_dsh_mcp: %s",
+            type(exc).__name__,
+        )
     repository = (ctx.repository or f"{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}").strip()
     allowed_repos = {repository, "vllm-project/vllm"}
     cred = global_github_credential(prefer_environment=True)
@@ -207,11 +226,14 @@ async def serve() -> None:
     server = FastMCP("CI Nightly failure evidence")
     readonly = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
 
-    async with GitHubAsyncClient(
-        audit_source="ci_dsh_mcp",
-        credential=cred,
-        timeout=45.0,
-    ) as client:
+    async with (
+        github_audit_writer("ci_dsh_mcp"),
+        GitHubAsyncClient(
+            audit_source="ci_dsh_mcp",
+            credential=cred,
+            timeout=45.0,
+        ) as client,
+    ):
 
         async def _load_run_artifacts(target: Literal["failure", "success"]) -> tuple[int | None, list[dict[str, Any]]]:
             run_id = ctx.failure_run_id if target == "failure" else ctx.success_run_id
@@ -637,10 +659,7 @@ async def serve() -> None:
                 "next_offset": offset + 12000 if len(data) > offset + 12000 else None,
             }
 
-        try:
-            await server.run_stdio_async()
-        finally:
-            await engine.dispose()
+        await server.run_stdio_async()
 
 
 if __name__ == "__main__":
