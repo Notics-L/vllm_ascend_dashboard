@@ -189,3 +189,29 @@ export const getRunnerTrend = async (hours = 24) => {
   const response = await api.get<RunnerTrendResponse>('/runners/trend', { params: { hours } })
   return response.data
 }
+
+
+export interface RunnerCapacityItem {
+  repository: string
+  configured_runners: number
+  live_total: number
+  idle: number
+  busy: number
+  offline: number
+  unknown: number
+  queued_jobs: number
+  utilization: number
+  severity: 'critical' | 'warning' | 'info' | 'ok' | string
+  recommendation: string
+}
+
+export interface RunnerCapacityResponse {
+  generated_at: string
+  totals: Record<string, number>
+  items: RunnerCapacityItem[]
+}
+
+export const getRunnerCapacity = async () => {
+  const response = await api.get<RunnerCapacityResponse>('/runners/capacity')
+  return response.data
+}

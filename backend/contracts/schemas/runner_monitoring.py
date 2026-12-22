@@ -138,3 +138,23 @@ class RunnerSnapshotResponse(BaseModel):
     captured_at: str
     repositories: int = 0
     errors: list[dict[str, str]] = Field(default_factory=list)
+
+
+class RunnerCapacityItem(BaseModel):
+    repository: str
+    configured_runners: int = 0
+    live_total: int = 0
+    idle: int = 0
+    busy: int = 0
+    offline: int = 0
+    unknown: int = 0
+    queued_jobs: int = 0
+    utilization: float = 0
+    severity: str = "ok"
+    recommendation: str = ""
+
+
+class RunnerCapacityResponse(BaseModel):
+    generated_at: str
+    totals: dict[str, int] = Field(default_factory=dict)
+    items: list[RunnerCapacityItem] = Field(default_factory=list)

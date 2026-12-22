@@ -12,11 +12,13 @@ import {
   RunnerJobFilters,
   RunnerInstanceFilters,
   RunnerAlert,
+  RunnerCapacityItem,
   RunnerGroupSummary,
   RunnerJob,
   RunnerRepositoryPool,
   getRunnerOverview,
   getRunnerAlerts,
+  getRunnerCapacity,
   getRunnerPools,
   getRunnerTrend,
   listRunnerInstances,
@@ -595,6 +597,70 @@ function RunnerPools({ onOpenInstances }: { onOpenInstances: (repository: string
   )
 }
 
+function RunnerCapacity() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['runner-capacity'],
+    queryFn: getRunnerCapacity,
+    refetchInterval: 60_000,
+  })
+  const totals = data?.totals || {}
+
+  const columns: ColumnsType<RunnerCapacityItem> = [
+    { title: '仓库', dataIndex: 'repository', width: 240, ellipsis: true },
+    { title: '配置', dataIndex: 'configured_runners', width: 80, align: 'right' },
+    { title: '实时', dataIndex: 'live_total', width: 80, align: 'right' },
+    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right' },
+    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right' },
+    { title: '离线', dataIndex: 'offline', width: 80, align: 'right' },
+    { title: '排队', dataIndex: 'queued_jobs', width: 80, align: 'right' },
+    {
+      title: '忙碌率',
+      dataIndex: 'utilization',
+      width: 90,
+      align: 'right',
+      render: (value: number) => `${value.toFixed(1)}%`,
+    },
+    {
+      title: '级别',
+      dataIndex: 'severity',
+      width: 90,
+      render: (value: string) => (
+        <Tag color={value === 'critical' ? 'red' : value === 'warning' ? 'orange' : value === 'info' ? 'blue' : 'green'}>
+          {value === 'critical' ? '严重' : value === 'warning' ? '警告' : value === 'info' ? '提示' : '正常'}
+        </Tag>
+      ),
+    },
+    { title: '建议', dataIndex: 'recommendation', ellipsis: true },
+  ]
+
+  return (
+    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      <Row gutter={[16, 16]}>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="仓库总数" value={totals.total || 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="严重" value={totals.critical || 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="警告" value={totals.warning || 0} valueStyle={{ color: '#fa8c16' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="提示" value={totals.info || 0} valueStyle={{ color: '#1677ff' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card><Statistic title="正常" value={totals.ok || 0} valueStyle={{ color: '#52c41a' }} /></Card></Col>
+      </Row>
+      {error ? (
+        <Alert type="error" showIcon message="容量分析加载失败" description={(error as Error).message} />
+      ) : (
+        <Card title="容量建议">
+          <Table<RunnerCapacityItem>
+            rowKey="repository"
+            size="small"
+            loading={isLoading}
+            dataSource={data?.items || []}
+            columns={columns}
+            scroll={{ x: 1200 }}
+            pagination={{ pageSize: 20, showSizeChanger: true }}
+          />
+        </Card>
+      )}
+    </Space>
+  )
+}
+
 function RunnerAlerts() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['runner-alerts'],
@@ -697,6 +763,7 @@ export default function RunnerMonitoring() {
           ),
         },
         { key: 'jobs', label: '队列与任务', children: <RunnerJobs /> },
+        { key: 'capacity', label: '容量分析', children: <RunnerCapacity /> },
         { key: 'alerts', label: '告警', children: <RunnerAlerts /> },
         { key: 'inventory', label: '资源拓扑', children: <ResourceInventoryTab /> },
       ]}

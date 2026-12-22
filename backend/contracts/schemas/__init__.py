@@ -1371,6 +1371,8 @@ from .resource_metrics import (
 from .runner_monitoring import (
     RunnerAlert,
     RunnerAlertResponse,
+    RunnerCapacityItem,
+    RunnerCapacityResponse,
     RunnerCurrentJob,
     RunnerGroupSummary,
     RunnerInstance,

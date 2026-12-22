@@ -10,6 +10,7 @@ from sqlalchemy import select
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
     RunnerAlertResponse,
+    RunnerCapacityResponse,
     RunnerInstanceListResponse,
     RunnerJob,
     RunnerOverviewResponse,
@@ -19,6 +20,7 @@ from contracts.schemas import (
 )
 from infrastructure.persistence.models import CIJob, CINpuJobFact, KubernetesClusterConfig
 from runner_monitoring.alerts import evaluate_alerts
+from runner_monitoring.capacity import evaluate_capacity
 from runner_monitoring.service import RunnerMonitoringService
 from runner_monitoring.snapshots import capture_snapshot, query_trend
 
@@ -229,3 +231,34 @@ async def get_runner_trend(
     """Return aggregated runner health trend points."""
 
     return await query_trend(db, hours=hours, repository=repository)
+
+
+@router.get("/capacity", response_model=RunnerCapacityResponse)
+async def get_runner_capacity(db: DbSession, current_user: CurrentUser):
+    """Recommend capacity actions per repository from inventory and live state."""
+
+    stmt = select(KubernetesClusterConfig).where(KubernetesClusterConfig.enabled.is_(True))
+    stmt = stmt.order_by(
+        KubernetesClusterConfig.display_order.asc(),
+        KubernetesClusterConfig.name.asc(),
+    )
+    clusters = list((await db.execute(stmt)).scalars().all())
+    live = await RunnerMonitoringService().list_instances(clusters)
+
+    queued_rows = (
+        await db.execute(
+            select(CINpuJobFact)
+            .where(CINpuJobFact.status == "queued")
+            .limit(1000)
+        )
+    ).scalars().all()
+    queued_jobs = [{"repository": row.repository} for row in queued_rows]
+
+    from resource_dashboard.cluster_inventory import load_inventory
+
+    configured: dict[str, int] = {}
+    for route in load_inventory().get("repositories") or []:
+        repository = str(route.get("repository") or "")
+        if repository:
+            configured[repository] = configured.get(repository, 0) + int(route.get("runner_count") or 0)
+    return evaluate_capacity(live["instances"], queued_jobs, configured)
