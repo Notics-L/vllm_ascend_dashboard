@@ -1182,3 +1182,155 @@ def test_rule_level_branch_alias_reuses_matched_rule_and_input_variables() -> No
     cleared = stamp_renamed_branch(stamped, None)
     assert extract_renamed_branch(cleared) is None
 
+
+@pytest.mark.asyncio
+async def test_collector_skips_unchanged_completed_failure_runs_and_reruns_when_updated() -> None:
+    import json
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from infrastructure.persistence.models import (
+        CIJob,
+        CIResult,
+        DailyFailureRecord,
+        NightlyTestCase,
+        WorkflowConfig,
+    )
+    from infrastructure.persistence.models.ci_workflow_watch import (
+        CIRunInputsCache,
+        CIWorkflowWatchConfig,
+    )
+    from infrastructure.tasks.sync_progress import SyncProgress
+
+    class _SyncToAsyncDB:
+        def __init__(self, session):
+            self._s = session
+
+        async def execute(self, stmt, *args, **kwargs):
+            return self._s.execute(stmt, *args, **kwargs)
+
+        async def get(self, entity, ident):
+            return self._s.get(entity, ident)
+
+        def add(self, obj):
+            self._s.add(obj)
+
+        async def flush(self):
+            self._s.flush()
+
+        async def commit(self):
+            self._s.commit()
+
+        async def close(self):
+            self._s.close()
+
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        CIWorkflowWatchConfig.__table__.create(conn, checkfirst=True)
+        CIRunInputsCache.__table__.create(conn, checkfirst=True)
+        WorkflowConfig.__table__.create(conn, checkfirst=True)
+        CIResult.__table__.create(conn, checkfirst=True)
+        CIJob.__table__.create(conn, checkfirst=True)
+        DailyFailureRecord.__table__.create(conn, checkfirst=True)
+        NightlyTestCase.__table__.create(conn, checkfirst=True)
+    db = _SyncToAsyncDB(sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)())
+    try:
+        now_aware = datetime.now(UTC).replace(microsecond=0)
+        now_dt = now_aware.replace(tzinfo=None)
+        now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        later_iso = (now_dt + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        # Pre-seed two completed failure runs with existing jobs
+        for rid in (9001, 9002):
+            db.add(
+                CIResult(
+                    workflow_name="Nightly-A2",
+                    run_id=rid,
+                    run_number=rid,
+                    status="completed",
+                    conclusion="failure",
+                    event="workflow_dispatch",
+                    branch="main",
+                    started_at=now_dt,
+                    completed_at=now_dt,
+                    data=json.dumps({"run_attempt": 1, "name": "Nightly-A2"}),
+                )
+            )
+            db.add(
+                CIJob(
+                    job_id=rid * 10,
+                    run_id=rid,
+                    workflow_name="Nightly-A2",
+                    job_name="single-node (main, Qwen.yaml) / Qwen",
+                    status="completed",
+                    conclusion="failure",
+                    data=json.dumps({"run_attempt": 1}),
+                )
+            )
+        await db.commit()
+
+        # Run 9001 is unchanged; Run 9002 was rerun (run_attempt=2, updated_at moved forward)
+        github = SimpleNamespace(
+            owner="vllm-project",
+            repo="vllm-ascend",
+            get_workflow_runs=AsyncMock(
+                return_value=[
+                    {
+                        "id": 9001,
+                        "name": "Nightly-A2",
+                        "path": ".github/workflows/schedule_nightly_test_a2.yaml",
+                        "head_branch": "main",
+                        "event": "workflow_dispatch",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "run_attempt": 1,
+                        "created_at": now_iso,
+                        "updated_at": now_iso,
+                    },
+                    {
+                        "id": 9002,
+                        "name": "Nightly-A2",
+                        "path": ".github/workflows/schedule_nightly_test_a2.yaml",
+                        "head_branch": "main",
+                        "event": "workflow_dispatch",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "run_attempt": 2,
+                        "created_at": now_iso,
+                        "updated_at": later_iso,
+                    },
+                ]
+            ),
+            get_job_list=AsyncMock(return_value=[]),
+            get_job_logs=AsyncMock(side_effect=AssertionError("full job logs must not be fetched during sync")),
+        )
+        watch_cfg = WorkflowWatchConfigSchema(
+            defaultRepository="vllm-project/vllm-ascend",
+            filterEnabled=True,
+            rules=[
+                WorkflowWatchRuleSchema(
+                    id="r-a2",
+                    workflowFile="schedule_nightly_test_a2.yaml",
+                    workflowBranch="main",
+                    enabled=True,
+                )
+            ],
+        )
+        collector = CICollector(github, db)  # type: ignore[arg-type]
+        collector._collect_jobs = AsyncMock(return_value=0)  # type: ignore[method-assign]
+        await collector._collect_single_workflow(
+            "schedule_nightly_test_a2.yaml",
+            since=now_aware - timedelta(days=1),
+            max_runs=50,
+            force_full_refresh=False,
+            progress=SyncProgress(),
+            watch_config=watch_cfg,
+            preferred_display_name="Nightly-A2",
+        )
+        # Only 9002 (changed rerun) fetched jobs; 9001 (unchanged completed failure) was skipped
+        assert [call.args[0] for call in github.get_job_list.await_args_list] == [9002]
+        assert github.get_job_logs.await_count == 0
+    finally:
+        await db.close()
+        engine.dispose()
