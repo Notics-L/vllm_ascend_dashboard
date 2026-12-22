@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import { Alert, Button, Card, Col, Descriptions, Drawer, Input, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link } from 'react-router-dom'
+import ResourceInventoryTab from './resource-inventory/ResourceInventoryTab'
 import { useQuery } from '@tanstack/react-query'
 import {
   RunnerInstance,
@@ -131,8 +133,16 @@ const RunnerDetailDrawer = ({
   )
 }
 
-function RunnerInstances() {
-  const [filters, setFilters] = useState<RunnerInstanceFilters>({})
+function RunnerInstances({
+  filters,
+  onFiltersChange,
+}: {
+  filters: RunnerInstanceFilters
+  onFiltersChange: Dispatch<SetStateAction<RunnerInstanceFilters>>
+}) {
+  const setFilters = (updater: SetStateAction<RunnerInstanceFilters>) => {
+    onFiltersChange(prev => (typeof updater === 'function' ? updater(prev) : updater))
+  }
   const [selected, setSelected] = useState<RunnerInstance | null>(null)
   const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ['runner-instances', filters],
@@ -455,7 +465,7 @@ function RunnerJobs() {
   )
 }
 
-function RunnerPools() {
+function RunnerPools({ onOpenInstances }: { onOpenInstances: (repository: string) => void }) {
   const [keyword, setKeyword] = useState('')
   const { data, isLoading, error } = useQuery({
     queryKey: ['runner-pools'],
@@ -532,6 +542,10 @@ function RunnerPools() {
             columns={columns}
             scroll={{ x: 1250 }}
             pagination={{ pageSize: 20, showSizeChanger: true }}
+            onRow={record => ({
+              onClick: () => onOpenInstances(record.repository),
+              style: { cursor: 'pointer' },
+            })}
           />
         )}
       </Card>
@@ -540,13 +554,33 @@ function RunnerPools() {
 }
 
 export default function RunnerMonitoring() {
+  const [activeTab, setActiveTab] = useState('overview')
+  const [instanceFilters, setInstanceFilters] = useState<RunnerInstanceFilters>({})
   return (
     <Tabs
+      activeKey={activeTab}
+      onChange={setActiveTab}
       items={[
         { key: 'overview', label: '总览', children: <RunnerOverview /> },
-        { key: 'instances', label: 'Runner 实例', children: <RunnerInstances /> },
-        { key: 'pools', label: '资源池', children: <RunnerPools /> },
+        {
+          key: 'instances',
+          label: 'Runner 实例',
+          children: <RunnerInstances filters={instanceFilters} onFiltersChange={setInstanceFilters} />,
+        },
+        {
+          key: 'pools',
+          label: '资源池',
+          children: (
+            <RunnerPools
+              onOpenInstances={repository => {
+                setInstanceFilters({ repository })
+                setActiveTab('instances')
+              }}
+            />
+          ),
+        },
         { key: 'jobs', label: '队列与任务', children: <RunnerJobs /> },
+        { key: 'inventory', label: '资源拓扑', children: <ResourceInventoryTab /> },
       ]}
     />
   )
