@@ -114,3 +114,29 @@ export const listRunnerJobFeed = async (filters: RunnerJobFilters = {}) => {
   })
   return response.data
 }
+
+
+export interface RunnerRepositoryPool {
+  repository: string
+  routes: number
+  configured_runners: number
+  target_clusters: string[]
+  chip_types: string[]
+  live_total: number
+  idle: number
+  busy: number
+  offline: number
+  unknown: number
+  utilization: number
+}
+
+export interface RunnerPoolListResponse {
+  generated_at: string
+  pools: RunnerRepositoryPool[]
+  errors: Array<{ cluster_name: string; error: string }>
+}
+
+export const getRunnerPools = async () => {
+  const response = await api.get<RunnerPoolListResponse>('/runners/pools')
+  return response.data
+}

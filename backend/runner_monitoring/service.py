@@ -13,6 +13,7 @@ from infrastructure.clients.kubernetes_client import (
     list_ephemeral_runners,
 )
 from infrastructure.persistence.models import KubernetesClusterConfig
+from resource_dashboard.cluster_inventory import load_inventory
 from resource_dashboard.service import parse_job_workflow_ref
 
 logger = logging.getLogger(__name__)
@@ -207,6 +208,79 @@ class RunnerMonitoringService:
                 key=lambda item: item["utilization"],
                 reverse=True,
             )[:5],
+            "errors": result["errors"],
+        }
+
+    async def repository_pools(self, clusters: list[KubernetesClusterConfig]) -> dict[str, Any]:
+        """Merge the static repository routes with live runner counts."""
+
+        inventory = load_inventory()
+        pools: dict[str, dict[str, Any]] = {}
+        for route in inventory.get("repositories") or []:
+            repository = str(route.get("repository") or "")
+            if not repository:
+                continue
+            pool = pools.setdefault(
+                repository,
+                {
+                    "repository": repository,
+                    "routes": 0,
+                    "configured_runners": 0,
+                    "target_clusters": set(),
+                    "chip_types": set(),
+                    "live_total": 0,
+                    "idle": 0,
+                    "busy": 0,
+                    "offline": 0,
+                    "unknown": 0,
+                    "utilization": 0.0,
+                },
+            )
+            pool["routes"] += 1
+            pool["configured_runners"] += int(route.get("runner_count") or 0)
+            pool["target_clusters"].update(str(item) for item in (route.get("target_clusters") or []))
+            pool["chip_types"].update(str(item) for item in (route.get("chip_types") or []))
+
+        result = await self.list_instances(clusters)
+        for instance in result["instances"]:
+            repository = str((instance.get("current_job") or {}).get("repository") or "")
+            if not repository:
+                continue
+            pool = pools.setdefault(
+                repository,
+                {
+                    "repository": repository,
+                    "routes": 0,
+                    "configured_runners": 0,
+                    "target_clusters": set(),
+                    "chip_types": set(),
+                    "live_total": 0,
+                    "idle": 0,
+                    "busy": 0,
+                    "offline": 0,
+                    "unknown": 0,
+                    "utilization": 0.0,
+                },
+            )
+            pool["live_total"] += 1
+            state = instance.get("status") or "unknown"
+            if state in ("idle", "busy", "offline"):
+                pool[state] += 1
+            else:
+                pool["unknown"] += 1
+
+        rows = []
+        for pool in pools.values():
+            pool["target_clusters"] = sorted(pool["target_clusters"])
+            pool["chip_types"] = sorted(pool["chip_types"])
+            pool["utilization"] = (
+                round(pool["busy"] / pool["live_total"] * 100, 1) if pool["live_total"] else 0.0
+            )
+            rows.append(pool)
+        rows.sort(key=lambda item: (item["live_total"], item["configured_runners"]), reverse=True)
+        return {
+            "generated_at": result["generated_at"],
+            "pools": rows,
             "errors": result["errors"],
         }
 

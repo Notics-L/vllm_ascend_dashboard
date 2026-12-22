@@ -8,7 +8,12 @@ from fastapi import APIRouter, Query
 from sqlalchemy import select
 
 from api.deps import CurrentUser, DbSession
-from contracts.schemas import RunnerInstanceListResponse, RunnerJob, RunnerOverviewResponse
+from contracts.schemas import (
+    RunnerInstanceListResponse,
+    RunnerJob,
+    RunnerOverviewResponse,
+    RunnerPoolListResponse,
+)
 from infrastructure.persistence.models import CIJob, CINpuJobFact, KubernetesClusterConfig
 from runner_monitoring.service import RunnerMonitoringService
 
@@ -37,6 +42,22 @@ async def get_runner_overview(
     )
     clusters = list((await db.execute(stmt)).scalars().all())
     return await RunnerMonitoringService().overview(clusters)
+
+
+@router.get("/pools", response_model=RunnerPoolListResponse)
+async def list_runner_pools(
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """Merge repository route inventory with live runner counts."""
+
+    stmt = select(KubernetesClusterConfig).where(KubernetesClusterConfig.enabled.is_(True))
+    stmt = stmt.order_by(
+        KubernetesClusterConfig.display_order.asc(),
+        KubernetesClusterConfig.name.asc(),
+    )
+    clusters = list((await db.execute(stmt)).scalars().all())
+    return await RunnerMonitoringService().repository_pools(clusters)
 
 
 @router.get("/instances", response_model=RunnerInstanceListResponse)

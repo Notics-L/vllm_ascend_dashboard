@@ -10,7 +10,9 @@ import {
   RunnerInstanceFilters,
   RunnerGroupSummary,
   RunnerJob,
+  RunnerRepositoryPool,
   getRunnerOverview,
+  getRunnerPools,
   listRunnerInstances,
   listRunnerJobFeed,
   listRunnerJobs,
@@ -453,12 +455,97 @@ function RunnerJobs() {
   )
 }
 
+function RunnerPools() {
+  const [keyword, setKeyword] = useState('')
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['runner-pools'],
+    queryFn: getRunnerPools,
+    refetchInterval: 30_000,
+  })
+
+  const pools = (data?.pools || []).filter(pool =>
+    !keyword || pool.repository.toLowerCase().includes(keyword.toLowerCase()),
+  )
+
+  const columns: ColumnsType<RunnerRepositoryPool> = [
+    { title: '仓库', dataIndex: 'repository', width: 240, ellipsis: true },
+    { title: '路由数', dataIndex: 'routes', width: 80, align: 'right' },
+    { title: '配置 Runners', dataIndex: 'configured_runners', width: 120, align: 'right' },
+    { title: '实时总数', dataIndex: 'live_total', width: 90, align: 'right' },
+    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right' },
+    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right' },
+    { title: '离线', dataIndex: 'offline', width: 80, align: 'right' },
+    {
+      title: '忙碌率',
+      dataIndex: 'utilization',
+      width: 90,
+      align: 'right',
+      render: (value: number) => `${value.toFixed(1)}%`,
+    },
+    {
+      title: '目标集群',
+      dataIndex: 'target_clusters',
+      width: 260,
+      render: (clusters: string[]) => (
+        <Space wrap size={2}>{(clusters || []).map(cluster => <Tag key={cluster} color="blue">{cluster}</Tag>)}</Space>
+      ),
+    },
+    {
+      title: '芯片',
+      dataIndex: 'chip_types',
+      width: 160,
+      render: (chips: string[]) => (
+        <Space wrap size={2}>{(chips || []).map(chip => <Tag key={chip}>{chip}</Tag>)}</Space>
+      ),
+    },
+  ]
+
+  return (
+    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      {data?.errors && data.errors.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message="部分集群采集失败"
+          description={data.errors.map(item => `${item.cluster_name}: ${item.error}`).join('；')}
+        />
+      )}
+      <Card
+        title="仓库资源池"
+        extra={
+          <Input.Search
+            allowClear
+            placeholder="按仓库过滤"
+            style={{ width: 260 }}
+            onSearch={value => setKeyword(value.trim())}
+          />
+        }
+      >
+        {error ? (
+          <Alert type="error" showIcon message="资源池加载失败" description={(error as Error).message} />
+        ) : (
+          <Table<RunnerRepositoryPool>
+            rowKey="repository"
+            size="small"
+            loading={isLoading}
+            dataSource={pools}
+            columns={columns}
+            scroll={{ x: 1250 }}
+            pagination={{ pageSize: 20, showSizeChanger: true }}
+          />
+        )}
+      </Card>
+    </Space>
+  )
+}
+
 export default function RunnerMonitoring() {
   return (
     <Tabs
       items={[
         { key: 'overview', label: '总览', children: <RunnerOverview /> },
         { key: 'instances', label: 'Runner 实例', children: <RunnerInstances /> },
+        { key: 'pools', label: '资源池', children: <RunnerPools /> },
         { key: 'jobs', label: '队列与任务', children: <RunnerJobs /> },
       ]}
     />

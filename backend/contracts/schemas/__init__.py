@@ -1375,6 +1375,8 @@ from .runner_monitoring import (
     RunnerInstanceListResponse,
     RunnerJob,
     RunnerOverviewResponse,
+    RunnerPoolListResponse,
+    RunnerRepositoryPool,
 )
 from .test_board import (
     FailureAnnotationRequest,

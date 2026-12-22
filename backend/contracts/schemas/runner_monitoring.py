@@ -75,3 +75,23 @@ class RunnerOverviewResponse(BaseModel):
     by_pool: list[RunnerGroupSummary] = Field(default_factory=list)
     top_busy_pools: list[RunnerGroupSummary] = Field(default_factory=list)
     errors: list[dict[str, str]] = Field(default_factory=list)
+
+
+class RunnerRepositoryPool(BaseModel):
+    repository: str
+    routes: int = 0
+    configured_runners: int = 0
+    target_clusters: list[str] = Field(default_factory=list)
+    chip_types: list[str] = Field(default_factory=list)
+    live_total: int = 0
+    idle: int = 0
+    busy: int = 0
+    offline: int = 0
+    unknown: int = 0
+    utilization: float = 0
+
+
+class RunnerPoolListResponse(BaseModel):
+    generated_at: str
+    pools: list[RunnerRepositoryPool] = Field(default_factory=list)
+    errors: list[dict[str, str]] = Field(default_factory=list)
