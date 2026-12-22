@@ -544,7 +544,8 @@ class CIDailyReportBuilder:
         window_run_ids = [r.run_id for r in runs if r.run_id]
         jobs = await self._query_jobs(start, end, window_run_ids, all_time=request.all_time)
         failure_records = await self._query_failure_records(request)
-        tracked_run_ids = await self._resolve_tracked_run_ids(runs)
+        tracked_branch_map = await self._resolve_tracked_branch_map(runs)
+        tracked_run_ids = set(tracked_branch_map.keys())
 
         # Re-run awareness: ONLY genuinely executed non-PR runs (success/failed, never skipped)
         # can resolve an earlier failure.
@@ -553,6 +554,10 @@ class CIDailyReportBuilder:
             (rec.workflow_name, rec.job_name, rec.source_branch or "main")
             for rec in failure_records
         }
+        for rec in failure_records:
+            rec_run = run_by_id.get(rec.run_id)
+            if rec_run and rec_run.branch:
+                rerun_keys.add((rec.workflow_name, rec.job_name, rec_run.branch))
         for job in jobs:
             run = run_by_id.get(job.run_id)
             rerun_keys.add((job.workflow_name, job.job_name, (run.branch if run else "main") or "main"))
@@ -586,6 +591,7 @@ class CIDailyReportBuilder:
             case_detail_by_run_job,
             request,
             rerun_map,
+            tracked_branch_map=tracked_branch_map,
         )
         case_stats = self._compute_case_stats(runs, jobs, case_runs, tracked_run_ids)
         evaluation_summary = await self._query_evaluation_summary(request)
@@ -639,6 +645,11 @@ class CIDailyReportBuilder:
     # ---- queries ----------------------------------------------------------
 
     async def _query_runs(self, request: ReportRequest) -> list[CIResult]:
+        from services.ci_workflow_watch import (
+            get_watch_config,
+            watch_config_has_custom_tracking_branches,
+        )
+
         stmt = select(CIResult)
         if not request.all_time:
             stmt = stmt.where(
@@ -647,10 +658,30 @@ class CIDailyReportBuilder:
             )
         if request.hardware:
             stmt = stmt.where(func.lower(CIResult.hardware) == request.hardware.lower())
+        filter_by_custom_branch = False
         if request.branch and request.branch != "all":
-            stmt = stmt.where(CIResult.branch.like(f"{request.branch}%"))
+            watch_config = await get_watch_config(self.db)
+            if watch_config_has_custom_tracking_branches(watch_config):
+                filter_by_custom_branch = True
+            else:
+                stmt = stmt.where(CIResult.branch.like(f"{request.branch}%"))
         stmt = stmt.order_by(CIResult.started_at.desc())
-        return list((await self.db.execute(stmt)).scalars().all())
+        runs = list((await self.db.execute(stmt)).scalars().all())
+        if not filter_by_custom_branch or not runs:
+            return runs
+
+        tracked_branch_map = await self._resolve_tracked_branch_map(runs)
+        branch_prefix = (request.branch or "").lower()
+        filtered: list[CIResult] = []
+        for run in runs:
+            effective_branch = (
+                (tracked_branch_map.get(run.run_id) if run.run_id in tracked_branch_map else None)
+                or run.branch
+                or ""
+            )
+            if effective_branch.lower().startswith(branch_prefix):
+                filtered.append(run)
+        return filtered
 
     async def _query_jobs(
         self,
@@ -824,14 +855,25 @@ class CIDailyReportBuilder:
         self,
         record: DailyFailureRecord,
         rerun_map: dict[tuple[str, str, str], list[CIJob]],
+        *,
+        actual_branch: str | None = None,
     ) -> CIJob | None:
         base = _to_utc(record.started_at or record.completed_at)
         if base is None:
             return None
-        candidates = rerun_map.get(
-            (record.workflow_name, record.job_name, record.source_branch or "main"),
-            [],
-        )
+        candidate_branches: list[str] = []
+        if actual_branch:
+            candidate_branches.append(actual_branch)
+        rec_branch = record.source_branch or "main"
+        if rec_branch not in candidate_branches:
+            candidate_branches.append(rec_branch)
+        candidates: list[CIJob] = []
+        seen_ids: set[int | None] = set()
+        for br in candidate_branches:
+            for job in rerun_map.get((record.workflow_name, record.job_name, br), []):
+                if job.job_id not in seen_ids:
+                    seen_ids.add(job.job_id)
+                    candidates.append(job)
         newer = [
             job
             for job in candidates
@@ -1009,6 +1051,7 @@ class CIDailyReportBuilder:
         case_detail: dict[tuple[int, int], dict[str, Any]],
         request: ReportRequest,
         rerun_map: dict[tuple[str, str, str], list[CIJob]] | None = None,
+        tracked_branch_map: dict[int, str | None] | None = None,
     ) -> list[dict[str, Any]]:
         from services.ci_run_sync import _extract_case_name_from_job
         from tooling.model_fo_mapping import lookup_case_model_fo
@@ -1091,7 +1134,11 @@ class CIDailyReportBuilder:
             # 若是后续其他轮次（不同 run_id）通过，则保留该追踪记录并标记 recovered_by_run_id，
             # 既保持与「每日失败追踪」和趋势数据 100% 一致，又直观提示该用例后续已恢复。
             rerun_job = (
-                self._latest_rerun_for_record(rec, rerun_map)
+                self._latest_rerun_for_record(
+                    rec,
+                    rerun_map,
+                    actual_branch=run.branch if run else None,
+                )
                 if rerun_map
                 else None
             )
@@ -1166,6 +1213,8 @@ class CIDailyReportBuilder:
                 continue
             if job.job_id and (job.run_id, job.job_id) in seen_run_job:
                 continue
+            if tracked_branch_map is not None and job.run_id not in tracked_branch_map:
+                continue
             run = run_by_id.get(job.run_id)
             if run is not None and _classify_run_category(run) == "PR":
                 continue
@@ -1176,9 +1225,13 @@ class CIDailyReportBuilder:
             job_ts = job.started_at or job.completed_at or (run.started_at if run else None)
             if not request.all_time and not _within_window(job_ts, request.start_utc, request.end_utc):
                 continue
-            branch = (run.branch if run else "main") or "main"
+            actual_branch = (run.branch if run else "main") or "main"
+            branch = (
+                (tracked_branch_map.get(job.run_id) if tracked_branch_map is not None else None)
+                or actual_branch
+            )
             if rerun_map:
-                newer = self._latest_rerun_for_job(job, branch, rerun_map)
+                newer = self._latest_rerun_for_job(job, actual_branch, rerun_map)
                 if newer is not None and (newer.conclusion or "").lower() == "success":
                     continue
             if request.hardware:
@@ -1884,21 +1937,21 @@ class CIDailyReportBuilder:
 
     # ---- stats ------------------------------------------------------------
 
-    async def _resolve_tracked_run_ids(self, runs: list[CIResult]) -> set[int]:
-        """Return run_ids belonging to tracked pipelines (trackFailures=True).
+    async def _resolve_tracked_branch_map(self, runs: list[CIResult]) -> dict[int, str | None]:
+        """Return ``{run_id: custom_branch_or_none}`` for tracked pipelines.
 
-        仅收集不跟踪的流水线（如镜像构建、trackFailures=False 规则匹配的流水线）
+        仅收集不跟踪的流水线（如镜像构建、trackFailures=False 或未命中追踪规则的流水线）
         不参与用例执行通过率统计。
         """
         if not runs:
-            return set()
-        from services.ci_run_sync import resolve_tracked_run_ids_for_watch_config
+            return {}
+        from services.ci_run_sync import resolve_tracked_branch_map_for_watch_config
         from services.ci_workflow_watch import get_watch_config
 
         watch_config = await get_watch_config(self.db)
         if not watch_config.rules:
             return {
-                run.run_id
+                run.run_id: None
                 for run in runs
                 if run.run_id and _classify_run_category(run) != "Image"
             }
@@ -1918,7 +1971,12 @@ class CIDailyReportBuilder:
                     "event": run.event,
                 }
             )
-        return await resolve_tracked_run_ids_for_watch_config(self.db, watch_config, run_entries)
+        return await resolve_tracked_branch_map_for_watch_config(self.db, watch_config, run_entries)
+
+    async def _resolve_tracked_run_ids(self, runs: list[CIResult]) -> set[int]:
+        """Return run_ids belonging to tracked pipelines."""
+        tracked_map = await self._resolve_tracked_branch_map(runs)
+        return set(tracked_map.keys())
 
     def _compute_case_stats(
         self,

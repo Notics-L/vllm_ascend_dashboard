@@ -20,6 +20,7 @@ from infrastructure.persistence.models import DailyFailureRecord
 from reporting.ci_daily_report_builder import CIDailyReportBuilder
 from services.ci_run_sync import (
     _resolve_track_failures_for_run,
+    _resolve_tracking_for_run,
     _source_branch_for_job,
     match_watch_rules_for_run,
     refresh_single_run_from_github,
@@ -28,14 +29,17 @@ from services.ci_run_sync import (
 from services.ci_workflow_watch import (
     WorkflowRuleGroupSchema,
     WorkflowRuleItemSchema,
+    WorkflowTrackingRuleSchema,
     WorkflowWatchConfigSchema,
     WorkflowWatchRuleSchema,
     _match_value,
     evaluate_watch_rules,
     is_workflow_file_pattern,
     pick_sample_job_id,
+    resolve_tracking_for_matched_rules,
     rule_matches_branch,
     rule_matches_workflow,
+    rules_need_inputs,
 )
 
 
@@ -344,8 +348,8 @@ async def test_refresh_single_run_resolves_inputs_before_track_failures(
         assert run_meta[2001]["sample_job_id"] == 9002
         return {2001: SimpleNamespace(inputs_json={"request_id": request_id})}
 
-    async def _fake_upsert(_db, run_obj, _live_run, _live_jobs, *, repository, track_failures):
-        del repository
+    async def _fake_upsert(_db, run_obj, _live_run, _live_jobs, *, repository, track_failures, track_branch=None):
+        del repository, track_branch
         call_order.append("upsert")
         captured_track.append(track_failures)
         return run_obj, [], {"inserted": 0, "updated": 0, "deleted": 0}
@@ -633,3 +637,257 @@ async def test_delete_daily_failure_records_executes_db_delete() -> None:
     assert res == {"deleted": 2, "message": "已删除 2 条记录"}
     assert db.committed is True
     assert len(executed) == 1
+
+
+def test_independent_tracking_rules_and_custom_branch_names() -> None:
+    rule = WorkflowWatchRuleSchema(
+        id="r-unified",
+        displayName="Nightly",
+        workflowFile="schedule_nightly_test_*.yaml",
+        workflowBranch=r"^(main|releases/v0\.3.*)$",
+        ruleGroups=[
+            WorkflowRuleGroupSchema(
+                id="g1",
+                logic="AND",
+                conditions=[WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch")],
+            )
+        ],
+        trackFailures=True,
+        trackingRules=[
+            WorkflowTrackingRuleSchema(
+                id="t1",
+                logic="AND",
+                conditions=[
+                    WorkflowRuleItemSchema(field="input", inputKey="request_id", operator="equals", value="presmoke"),
+                ],
+                branchName="presmoke",
+            ),
+            WorkflowTrackingRuleSchema(
+                id="t2",
+                logic="AND",
+                conditions=[
+                    WorkflowRuleItemSchema(field="input", inputKey="request_id", operator="equals", value="rc-check"),
+                ],
+                branchName="{branch}-rc",
+            ),
+            WorkflowTrackingRuleSchema(
+                id="t3",
+                logic="AND",
+                conditions=[
+                    WorkflowRuleItemSchema(field="input", inputKey="request_id", operator="regex", value=r"^$"),
+                ],
+                branchName=None,
+            ),
+        ],
+        enabled=True,
+    )
+    # Collection rule has no input conditions, but trackingRules does -> must still fetch inputs
+    assert rules_need_inputs([rule]) is True
+
+    cfg = WorkflowWatchConfigSchema(filterEnabled=True, rules=[rule])
+    run_main = SimpleNamespace(
+        run_id=3001,
+        workflow_name="Nightly-A2",
+        branch="main",
+        event="workflow_dispatch",
+        data='{"name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}',
+    )
+    run_rel = SimpleNamespace(
+        run_id=3002,
+        workflow_name="Nightly-A3",
+        branch="releases/v0.35.0rc",
+        event="workflow_dispatch",
+        data='{"name": "Nightly-A3", "path": ".github/workflows/schedule_nightly_test_a3.yaml"}',
+    )
+
+    assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": "presmoke"}) == (True, "presmoke")  # type: ignore[arg-type]
+    assert _resolve_tracking_for_run(cfg, run_rel, inputs={"request_id": "rc-check"}) == (True, "releases/v0.35.0rc-rc")  # type: ignore[arg-type]
+    assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": ""}) == (True, None)  # type: ignore[arg-type]
+    assert _resolve_tracking_for_run(cfg, run_main, inputs={"request_id": "ad-hoc"}) == (False, None)  # type: ignore[arg-type]
+
+    # Catch-all empty-condition tracking rule tracks remaining runs with default branch,
+    # while specific custom-branch rule still wins even if placed after catch-all.
+    rule_with_fallback = rule.model_copy(
+        update={
+            "trackingRules": [
+                WorkflowTrackingRuleSchema(id="fallback", logic="AND", conditions=[], branchName=None),
+                WorkflowTrackingRuleSchema(
+                    id="custom",
+                    logic="AND",
+                    conditions=[
+                        WorkflowRuleItemSchema(field="input", inputKey="request_id", operator="equals", value="presmoke"),
+                    ],
+                    branchName="presmoke",
+                ),
+            ]
+        }
+    )
+    assert resolve_tracking_for_matched_rules(
+        [rule_with_fallback],
+        head_branch="main",
+        event="workflow_dispatch",
+        inputs={"request_id": "presmoke"},
+    ) == (True, "presmoke")
+    assert resolve_tracking_for_matched_rules(
+        [rule_with_fallback],
+        head_branch="main",
+        event="workflow_dispatch",
+        inputs={"request_id": "anything-else"},
+    ) == (True, None)
+
+
+@pytest.mark.asyncio
+async def test_nightly_data_collector_writes_custom_tracking_branch_with_real_snapshot(monkeypatch) -> None:
+    now = datetime.now(UTC).replace(microsecond=0)
+    report_date = now.astimezone(timezone(timedelta(hours=8))).date().isoformat()
+
+    cfg = WorkflowWatchConfigSchema(
+        defaultRepository="vllm-project/vllm-ascend",
+        filterEnabled=True,
+        rules=[
+            WorkflowWatchRuleSchema(
+                id="r-single",
+                displayName="Nightly",
+                workflowFile="schedule_nightly_test_*.yaml",
+                workflowBranch=r"^(main|releases/v0\.3.*)$",
+                ruleGroups=[
+                    WorkflowRuleGroupSchema(
+                        id="g1",
+                        logic="AND",
+                        conditions=[WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch")],
+                    )
+                ],
+                trackFailures=True,
+                trackingRules=[
+                    WorkflowTrackingRuleSchema(
+                        id="t-presmoke",
+                        logic="AND",
+                        conditions=[
+                            WorkflowRuleItemSchema(field="input", inputKey="request_id", operator="equals", value="presmoke"),
+                        ],
+                        branchName="presmoke",
+                    ),
+                    WorkflowTrackingRuleSchema(
+                        id="t-default",
+                        logic="AND",
+                        conditions=[
+                            WorkflowRuleItemSchema(field="input", inputKey="request_id", operator="regex", value=r"^$"),
+                        ],
+                        branchName=None,
+                    ),
+                ],
+                enabled=True,
+            )
+        ],
+    )
+    monkeypatch.setattr("collector.nightly_data.get_watch_config", AsyncMock(return_value=cfg))
+    monkeypatch.setattr(
+        "services.ci_run_sync.load_or_fetch_run_inputs",
+        AsyncMock(
+            return_value={
+                701: SimpleNamespace(inputs_json={"request_id": "presmoke"}, workflow_path=None, head_branch=None, event=None),
+                702: SimpleNamespace(inputs_json={"request_id": ""}, workflow_path=None, head_branch=None, event=None),
+                703: SimpleNamespace(inputs_json={"request_id": "other"}, workflow_path=None, head_branch=None, event=None),
+            }
+        ),
+    )
+
+    jobs = [
+        SimpleNamespace(
+            job_id=71,
+            run_id=701,
+            workflow_name="Nightly-A2",
+            job_name="single-node (main, MiniMax-M3-A2.yaml) / MiniMax-M3-A2",
+            conclusion="failure",
+            started_at=now,
+            completed_at=now,
+            duration_seconds=60,
+            hardware="A2",
+            data={"run_attempt": 1, "head_branch": "main"},
+        ),
+        SimpleNamespace(
+            job_id=72,
+            run_id=702,
+            workflow_name="Nightly-A2",
+            job_name="single-node (main, MiniMax-M3-A2.yaml) / MiniMax-M3-A2",
+            conclusion="failure",
+            started_at=now,
+            completed_at=now,
+            duration_seconds=60,
+            hardware="A2",
+            data={"run_attempt": 1, "head_branch": "main"},
+        ),
+        SimpleNamespace(
+            job_id=73,
+            run_id=703,
+            workflow_name="Nightly-A2",
+            job_name="single-node (main, MiniMax-M3-A2.yaml) / MiniMax-M3-A2",
+            conclusion="failure",
+            started_at=now,
+            completed_at=now,
+            duration_seconds=60,
+            hardware="A2",
+            data={"run_attempt": 1, "head_branch": "main"},
+        ),
+    ]
+    workflow_rows = [
+        (701, "Nightly-A2", now, now, "main", {"run_attempt": 1, "name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}, "workflow_dispatch"),
+        (702, "Nightly-A2", now, now, "main", {"run_attempt": 1, "name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}, "workflow_dispatch"),
+        (703, "Nightly-A2", now, now, "main", {"run_attempt": 1, "name": "Nightly-A2", "path": ".github/workflows/schedule_nightly_test_a2.yaml"}, "workflow_dispatch"),
+    ]
+    snapshots = [
+        SimpleNamespace(
+            report_date=report_date,
+            source_branch="main",
+            hardware="A2",
+            section="single_node",
+            workflow_name="Nightly-A2",
+            job_name="MiniMax-M3-A2",
+            test_model="MiniMax-M3-A2.yaml",
+            display_name="MiniMax-M3-A2",
+            model_fo="FO-Alice",
+            pl="PL-Bob",
+            owner=None,
+            deployment_type="single-node",
+        )
+    ]
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalars(self):
+            return SimpleNamespace(all=lambda: self._rows)
+
+        def all(self):
+            return self._rows
+
+    class _FakeDB:
+        def __init__(self, results):
+            self._results = list(results)
+            self.added = []
+            self.commits = 0
+
+        async def execute(self, _stmt):
+            return _FakeResult(self._results.pop(0))
+
+        def add(self, obj):
+            self.added.append(obj)
+
+        async def commit(self):
+            self.commits += 1
+
+    db = _FakeDB([jobs, workflow_rows, snapshots, [], []])
+    collector = NightlyDataCollector(db)  # type: ignore[arg-type]
+    count = await collector.populate_daily_failure_records()
+
+    assert count == 2
+    by_run = {rec.run_id: rec for rec in db.added}
+    assert set(by_run.keys()) == {701, 702}
+    # Custom branch name written, while snapshot FO/PL still matched from real branch `main`
+    assert by_run[701].source_branch == "presmoke"
+    assert by_run[701].model_fo == "FO-Alice"
+    assert by_run[701].owner_group_pl == "PL-Bob"
+    # Default branch preserved for empty branchName tracking rule
+    assert by_run[702].source_branch == "main"
+    assert by_run[702].model_fo == "FO-Alice"

@@ -30,6 +30,7 @@ import {
   fetchCIAgentConfig,
   fetchWorkflowWatchConfigSection,
   formatRuleItem,
+  formatTrackingRuleSummary,
   getEffectiveRuleGroups,
   isNegativeRule,
   testCIAgentConfig,
@@ -430,8 +431,28 @@ export default function WorkflowStatusConfig() {
     {
       title: '失败追踪',
       dataIndex: 'trackFailures',
-      width: 88,
-      render: (_, row) => (row.trackFailures ? <Tag color="success" style={{ marginInlineEnd: 0 }}>是</Tag> : '否'),
+      width: 240,
+      render: (_, row) => {
+        if (!row.trackFailures) return '否'
+        const trs = row.trackingRules || []
+        if (trs.length === 0) {
+          return <Tag color="success" style={{ marginInlineEnd: 0 }}>是</Tag>
+        }
+        return (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+            <Tag color="success" style={{ marginInlineEnd: 0 }}>是</Tag>
+            {trs.map((tr, idx) => (
+              <Tag
+                key={tr.id || `tr-${idx}`}
+                color={tr.branchName?.trim() ? 'cyan' : 'default'}
+                style={{ marginInlineEnd: 0, maxWidth: '100%', whiteSpace: 'normal', wordBreak: 'break-word' }}
+              >
+                {formatTrackingRuleSummary(tr)}
+              </Tag>
+            ))}
+          </div>
+        )
+      },
     },
     {
       title: '启用',
@@ -701,7 +722,7 @@ export default function WorkflowStatusConfig() {
                   pageSizeOptions: ['10', '20', '50'],
                   showTotal: (total) => `共 ${total} 条`,
                 }}
-                scroll={{ x: 1140 }}
+                scroll={{ x: 1280 }}
               />
             ),
           },

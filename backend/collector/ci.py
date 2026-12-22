@@ -48,6 +48,7 @@ from services.ci_workflow_watch import (
     get_watch_config,
     load_or_fetch_run_inputs,
     pick_sample_job_id,
+    resolve_tracking_for_matched_rules,
     rules_need_inputs,
 )
 from tooling.ci_version_snapshot import (
@@ -669,6 +670,7 @@ class CICollector:
 
                 prefetched_jobs: list[dict[str, Any]] | None = None
                 track_failures_for_run = True
+                track_branch_for_run: str | None = None
 
                 # 方案 1：采集时按 Workflow 规则（分支 + 触发事件 + Input 条件组）过滤，不匹配直接丢弃
                 if watch_config is not None:
@@ -734,7 +736,12 @@ class CICollector:
                     if not matched_rules:
                         logger.debug("Run %s dropped at collection by watch rules (AND/OR)", run_id)
                         continue
-                    track_failures_for_run = any(r.trackFailures for r in matched_rules)
+                    track_failures_for_run, track_branch_for_run = resolve_tracking_for_matched_rules(
+                        matched_rules,
+                        head_branch=run_branch,
+                        event=run_event,
+                        inputs=run_inputs,
+                    )
 
                 if watch_config is None:
                     if prefetched_jobs is None and run.get("event") == "workflow_dispatch":
@@ -811,6 +818,7 @@ class CICollector:
                             persisted_jobs,
                             track_failures=track_failures_for_run,
                             repository=repo_name,
+                            track_branch=track_branch_for_run,
                         )
                 except (GitHubAuthenticationError, GitHubRateLimitError):
                     raise

@@ -17,6 +17,13 @@ export interface WorkflowRuleGroup {
   conditions: WorkflowRuleItem[]
 }
 
+export interface WorkflowTrackingRule {
+  id: string
+  logic: RuleLogic
+  conditions: WorkflowRuleItem[]
+  branchName?: string | null
+}
+
 export interface WorkflowWatchRule {
   id: string
   repository: string
@@ -27,6 +34,7 @@ export interface WorkflowWatchRule {
   ruleGroups?: WorkflowRuleGroup[]
   rules: WorkflowRuleItem[]
   trackFailures: boolean
+  trackingRules?: WorkflowTrackingRule[]
   enabled: boolean
 }
 
@@ -82,6 +90,7 @@ export const RULE_VALUE_PRESETS: Partial<Record<RuleFieldType, string[]>> = {
 }
 
 export const COMMON_INPUT_KEYS = [
+  'request_id',
   'vllm_ascend_branch',
   'source_ref',
   'isolated_build',
@@ -132,6 +141,17 @@ export function formatRuleGroupsExpression(
     return nonEmpty.length > 1 && validConds.length > 1 ? `(${joined})` : joined
   }).filter(Boolean)
   return parts.join(` ${groupLogic} `)
+}
+
+export function formatTrackingRuleSummary(rule: WorkflowTrackingRule): string {
+  const validConds = (rule.conditions || []).filter(
+    c => c.value?.trim() && (c.field !== 'input' || c.inputKey?.trim()),
+  )
+  const condText = validConds.length > 0
+    ? validConds.map(formatRuleItem).join(` ${rule.logic === 'OR' ? 'OR' : 'AND'} `)
+    : '其余全部'
+  const branchText = rule.branchName?.trim() || '默认分支'
+  return `${condText} → ${branchText}`
 }
 
 export const WORKFLOW_WATCH_CONFIG_QUERY_KEY = ['ci', 'workflow-watch-config'] as const

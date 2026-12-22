@@ -41,7 +41,7 @@ from services.ci_nightly_config import (
 from services.ci_run_sync import (
     parse_repo_owner_name,
     resolve_run_archive_timestamp,
-    resolve_tracked_run_ids_for_watch_config,
+    resolve_tracked_branch_map_for_watch_config,
 )
 from services.ci_workflow_watch import get_watch_config
 from tooling.model_fo_mapping import (
@@ -337,6 +337,7 @@ class NightlyDataCollector:
         # rules exist at all.
         watch_cfg = await get_watch_config(self.db)
         has_watch_rules_config = bool(watch_cfg.rules)
+        tracked_branch_by_run_id: dict[int, str | None] = {}
         purged_count = 0
         if has_watch_rules_config:
             candidate_run_ids = {job.run_id for job in tracked_jobs if job.run_id is not None}
@@ -345,13 +346,13 @@ class NightlyDataCollector:
                 for rid in candidate_run_ids
                 if rid in workflow_run_entries
             ]
-            tracked_run_ids = await resolve_tracked_run_ids_for_watch_config(
+            tracked_branch_by_run_id = await resolve_tracked_branch_map_for_watch_config(
                 self.db,
                 watch_cfg,
                 candidate_entries,
             )
             tracked_jobs = [
-                job for job in tracked_jobs if job.run_id in tracked_run_ids
+                job for job in tracked_jobs if job.run_id in tracked_branch_by_run_id
             ]
         else:
             excluded_run_ids = {
@@ -440,15 +441,16 @@ class NightlyDataCollector:
             )
             if report_date is None:
                 continue
-            branch = self._source_branch_for_job(
+            actual_branch = self._source_branch_for_job(
                 job,
                 workflow_branch.get(job.run_id),
             )
+            branch = (tracked_branch_by_run_id.get(job.run_id) or "").strip() or actual_branch
             key = (report_date, branch, job.workflow_name, job.job_name)
 
             snapshot = self._match_snapshot(
                 cases_by_branch_hw,
-                source_branch=branch,
+                source_branch=actual_branch,
                 workflow_name=job.workflow_name,
                 job_name=job.job_name or "",
             )

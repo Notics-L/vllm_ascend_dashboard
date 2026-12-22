@@ -35,6 +35,7 @@ from services.ci_workflow_watch import (
     get_watch_config,
     load_or_fetch_run_inputs,
     pick_sample_job_id,
+    resolve_tracking_for_matched_rules,
     rule_matches_branch,
     rule_matches_workflow,
     rules_need_inputs,
@@ -342,6 +343,7 @@ async def sync_run_failure_records(
     *,
     track_failures: bool,
     repository: str,
+    track_branch: str | None = None,
 ) -> dict[str, int]:
     """Option B realtime failure sync: insert/update failed jobs immediately, delete them once they succeed."""
     if not track_failures:
@@ -421,13 +423,14 @@ async def sync_run_failure_records(
     batch_ts = resolve_run_archive_timestamp(run.data, run.completed_at, run.started_at)
 
     for job in failed_jobs:
-        branch = _source_branch_for_job(job, run.branch)
+        actual_branch = _source_branch_for_job(job, run.branch)
+        branch = (track_branch or "").strip() or actual_branch
         case_name = _extract_case_name_from_job(job.job_name)
         snapshot = (
-            snap_by_branch_hw_job.get((branch, raw_hw, job.job_name))
-            or (snap_by_branch_hw_job.get((branch, raw_hw, case_name)) if case_name else None)
-            or snap_by_branch_job.get((branch, job.job_name))
-            or (snap_by_branch_job.get((branch, case_name)) if case_name else None)
+            snap_by_branch_hw_job.get((actual_branch, raw_hw, job.job_name))
+            or (snap_by_branch_hw_job.get((actual_branch, raw_hw, case_name)) if case_name else None)
+            or snap_by_branch_job.get((actual_branch, job.job_name))
+            or (snap_by_branch_job.get((actual_branch, case_name)) if case_name else None)
             or (snap_by_job.get(case_name) if case_name else None)
             or snap_by_job.get(job.job_name)
         )
@@ -573,6 +576,7 @@ async def upsert_run_and_jobs_from_github(
     *,
     repository: str,
     track_failures: bool,
+    track_branch: str | None = None,
 ) -> tuple[CIResult, list[CIJob], dict[str, int]]:
     """Persist live GitHub run + all jobs into CIResult/CIJob and sync failure records (Option B)."""
     run.status = str(live_run.get("status") or run.status or "unknown")
@@ -660,19 +664,20 @@ async def upsert_run_and_jobs_from_github(
         all_jobs,
         track_failures=track_failures,
         repository=repository,
+        track_branch=track_branch,
     )
     return run, all_jobs, failure_sync
 
 
-def _resolve_track_failures_for_run(
+def _resolve_tracking_for_run(
     watch_config: WorkflowWatchConfigSchema,
     run: CIResult,
     *,
     live_run: dict[str, Any] | None = None,
     inputs: dict[str, str] | None = None,
-) -> bool:
+) -> tuple[bool, str | None]:
     if not watch_config.rules:
-        return True
+        return True, None
     raw_data: dict[str, Any] = {}
     if run.data:
         try:
@@ -696,23 +701,44 @@ def _resolve_track_failures_for_run(
         inputs=inputs,
     )
     if not matched:
-        return False
-    return any(rule.trackFailures for rule in matched)
+        return False, None
+    return resolve_tracking_for_matched_rules(
+        matched,
+        head_branch=head_branch,
+        event=event,
+        inputs=inputs,
+    )
 
 
-async def resolve_tracked_run_ids_for_watch_config(
+def _resolve_track_failures_for_run(
+    watch_config: WorkflowWatchConfigSchema,
+    run: CIResult,
+    *,
+    live_run: dict[str, Any] | None = None,
+    inputs: dict[str, str] | None = None,
+) -> bool:
+    tracked, _ = _resolve_tracking_for_run(
+        watch_config,
+        run,
+        live_run=live_run,
+        inputs=inputs,
+    )
+    return tracked
+
+
+async def resolve_tracked_branch_map_for_watch_config(
     db: AsyncSession,
     watch_config: WorkflowWatchConfigSchema,
     run_entries: list[dict[str, Any]],
-) -> set[int]:
-    """Return run_ids matching at least one enabled watch rule with `trackFailures=True`.
+) -> dict[int, str | None]:
+    """Return ``{run_id: custom_branch_or_none}`` for every tracked run under ``watch_config``.
 
     Single source of truth shared by NightlyDataCollector failure materialization
-    and CIDailyReportBuilder tracked case pass-rate statistics.
+    and CIDailyReportBuilder tracked case pass-rate / branch statistics.
     """
     active_rules = [rule for rule in watch_config.rules if rule.enabled]
     if not active_rules or not run_entries:
-        return set()
+        return {}
 
     run_ids = [int(entry["run_id"]) for entry in run_entries if entry.get("run_id") is not None]
     inputs_cache: dict[int, Any] = {}
@@ -724,7 +750,7 @@ async def resolve_tracked_run_ids_for_watch_config(
             fetch_missing=False,
         )
 
-    tracked: set[int] = set()
+    tracked: dict[int, str | None] = {}
     for entry in run_entries:
         raw_rid = entry.get("run_id")
         if raw_rid is None:
@@ -732,18 +758,38 @@ async def resolve_tracked_run_ids_for_watch_config(
         rid = int(raw_rid)
         cached = inputs_cache.get(rid)
         run_inputs = cached.inputs_json if cached and isinstance(cached.inputs_json, dict) else {}
+        head_branch = entry.get("branch") or (cached.head_branch if cached else None)
+        event = entry.get("event") or (cached.event if cached else None)
         matched = match_watch_rules_for_run(
             watch_config,
             workflow_name=str(entry.get("workflow_name") or ""),
             display_name=str(entry.get("display_name") or entry.get("workflow_name") or ""),
             workflow_path=entry.get("workflow_path") or (cached.workflow_path if cached else None),
-            head_branch=entry.get("branch") or (cached.head_branch if cached else None),
-            event=entry.get("event") or (cached.event if cached else None),
+            head_branch=head_branch,
+            event=event,
             inputs=run_inputs,
         )
-        if matched and any(rule.trackFailures for rule in matched):
-            tracked.add(rid)
+        if not matched:
+            continue
+        is_tracked, custom_branch = resolve_tracking_for_matched_rules(
+            matched,
+            head_branch=head_branch,
+            event=event,
+            inputs=run_inputs,
+        )
+        if is_tracked:
+            tracked[rid] = custom_branch
     return tracked
+
+
+async def resolve_tracked_run_ids_for_watch_config(
+    db: AsyncSession,
+    watch_config: WorkflowWatchConfigSchema,
+    run_entries: list[dict[str, Any]],
+) -> set[int]:
+    """Return run_ids matching at least one enabled tracked watch rule."""
+    tracked_map = await resolve_tracked_branch_map_for_watch_config(db, watch_config, run_entries)
+    return set(tracked_map.keys())
 
 
 def _create_interactive_github_client(owner: str, repo: str) -> GitHubClient:
@@ -833,7 +879,7 @@ async def refresh_single_run_from_github(
         except Exception as exc:  # noqa: BLE001
             logger.debug("Skipped inputs cache refresh for run %s: %s", run.run_id, exc)
 
-    track_failures = _resolve_track_failures_for_run(
+    track_failures, track_branch = _resolve_tracking_for_run(
         watch_config,
         run,
         live_run=live_run,
@@ -846,6 +892,7 @@ async def refresh_single_run_from_github(
         live_jobs,
         repository=f"{owner}/{repo}",
         track_failures=track_failures,
+        track_branch=track_branch,
     )
 
     await db.commit()

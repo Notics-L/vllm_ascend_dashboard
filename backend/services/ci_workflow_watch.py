@@ -140,6 +140,15 @@ class WorkflowRuleGroupSchema(BaseModel):
     conditions: list[WorkflowRuleItemSchema] = Field(default_factory=list)
 
 
+class WorkflowTrackingRuleSchema(BaseModel):
+    """Independent failure-tracking rule attached to a WorkflowWatchRule."""
+
+    id: str = "track-1"
+    logic: RuleLogic = "AND"
+    conditions: list[WorkflowRuleItemSchema] = Field(default_factory=list)
+    branchName: str | None = Field(default=None, max_length=100)
+
+
 class WorkflowWatchRuleSchema(BaseModel):
     id: str
     repository: str = "vllm-project/vllm-ascend"
@@ -150,6 +159,7 @@ class WorkflowWatchRuleSchema(BaseModel):
     ruleGroups: list[WorkflowRuleGroupSchema] = Field(default_factory=list)
     rules: list[WorkflowRuleItemSchema] = Field(default_factory=list)
     trackFailures: bool = True
+    trackingRules: list[WorkflowTrackingRuleSchema] = Field(default_factory=list)
     enabled: bool = True
 
     @field_validator("workflowFile")
@@ -186,14 +196,43 @@ def effective_rule_groups(rule: WorkflowWatchRuleSchema) -> list[WorkflowRuleGro
 
 
 def rules_need_inputs(rules: list[WorkflowWatchRuleSchema]) -> bool:
-    """Return True if any enabled rule references an `input` condition."""
+    """Return True if any enabled rule (collection or failure tracking) references an `input` condition."""
     for rule in rules:
         if not rule.enabled:
             continue
         for group in effective_rule_groups(rule):
             if any(item.field == "input" for item in group.conditions):
                 return True
+        if rule.trackFailures:
+            for tr in rule.trackingRules:
+                if any(item.field == "input" for item in tr.conditions):
+                    return True
     return False
+
+
+def watch_config_has_custom_tracking_branches(config: WorkflowWatchConfigSchema) -> bool:
+    """Return True if any enabled tracked rule defines a custom tracking branch name."""
+    for rule in config.rules:
+        if not rule.enabled or not rule.trackFailures:
+            continue
+        for tr in rule.trackingRules:
+            if (tr.branchName or "").strip():
+                return True
+    return False
+
+
+def resolve_tracking_branch_name(
+    branch_name_template: str | None,
+    head_branch: str | None,
+) -> str | None:
+    """Expand an optional tracking branch alias (supporting `{branch}` placeholder)."""
+    raw = (branch_name_template or "").strip()
+    if not raw:
+        return None
+    if "{branch}" in raw:
+        raw = raw.replace("{branch}", (head_branch or "main").strip() or "main")
+    cleaned = raw.strip()
+    return cleaned[:100] if cleaned else None
 
 
 class WorkflowWatchConfigSchema(BaseModel):
@@ -342,6 +381,17 @@ async def save_watch_config(
                     "conditions": cleaned_legacy,
                 })
 
+        cleaned_tracking_rules: list[dict[str, Any]] = []
+        for idx, tr in enumerate(rule.trackingRules or []):
+            cleaned_conds = _clean_rule_items(tr.conditions)
+            cleaned_branch = (tr.branchName or "").strip()[:100] or None
+            cleaned_tracking_rules.append({
+                "id": (tr.id or "").strip() or f"track-{idx + 1}",
+                "logic": "OR" if tr.logic == "OR" else "AND",
+                "conditions": cleaned_conds,
+                "branchName": cleaned_branch,
+            })
+
         flattened_rules = [cond for g in cleaned_groups for cond in g["conditions"]]
         normalized_rules.append({
             "id": rule.id.strip() or f"rule-{len(normalized_rules) + 1}",
@@ -353,6 +403,7 @@ async def save_watch_config(
             "ruleGroups": cleaned_groups,
             "rules": flattened_rules,
             "trackFailures": bool(rule.trackFailures),
+            "trackingRules": cleaned_tracking_rules,
             "enabled": bool(rule.enabled),
         })
 
@@ -799,6 +850,69 @@ def _eval_rule_group(
         _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
         for item in group.conditions
     )
+
+
+def _eval_tracking_rule(
+    tracking_rule: WorkflowTrackingRuleSchema,
+    *,
+    head_branch: str | None,
+    event: str | None,
+    inputs_map: dict[str, str],
+) -> bool:
+    if not tracking_rule.conditions:
+        return True
+    if tracking_rule.logic == "OR":
+        return any(
+            _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            for item in tracking_rule.conditions
+        )
+    return all(
+        _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+        for item in tracking_rule.conditions
+    )
+
+
+def resolve_tracking_for_matched_rules(
+    matched_rules: list[WorkflowWatchRuleSchema],
+    *,
+    head_branch: str | None,
+    event: str | None,
+    inputs: dict[str, str] | None,
+) -> tuple[bool, str | None]:
+    """Evaluate failure-tracking switch & independent tracking rules across matched watch rules.
+
+    Returns ``(is_tracked, custom_branch_name_or_none)``:
+    - If a matched rule has ``trackFailures=True`` and ``trackingRules`` is empty,
+      all runs matched by that rule are tracked with the default branch (``None``).
+    - If ``trackingRules`` is non-empty, a run is tracked only when at least one
+      tracking rule matches (an empty-condition tracking rule acts as a catch-all).
+    - When multiple tracking rules match, the first matching rule with a non-empty
+      ``branchName`` supplies the custom branch name; otherwise default branch is used.
+    """
+    inputs_map = inputs or {}
+    is_tracked = False
+    chosen_branch: str | None = None
+
+    for rule in matched_rules:
+        if not rule.trackFailures:
+            continue
+        if not rule.trackingRules:
+            is_tracked = True
+            continue
+        for tr in rule.trackingRules:
+            if not _eval_tracking_rule(
+                tr,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+            ):
+                continue
+            is_tracked = True
+            if chosen_branch is None:
+                resolved = resolve_tracking_branch_name(tr.branchName, head_branch)
+                if resolved:
+                    chosen_branch = resolved
+    return is_tracked, chosen_branch
 
 
 def evaluate_watch_rules(
