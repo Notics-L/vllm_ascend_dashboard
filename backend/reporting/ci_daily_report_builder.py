@@ -1250,6 +1250,7 @@ class CIDailyReportBuilder:
             failed_step = _extract_first_failed_step(job.steps_data)
             if not job.job_id and job.run_id in seen_run:
                 continue
+            is_cancelled_job = (job.conclusion or "").strip().lower() == "cancelled"
             items.append(self._failure_item(
                 id=None,
                 report_date=format_beijing_date(
@@ -1273,13 +1274,13 @@ class CIDailyReportBuilder:
                 started_at=job.started_at,
                 completed_at=job.completed_at,
                 duration=job.duration_seconds,
-                category=category,
-                is_ci_issue=None,
+                category="workflow执行问题" if is_cancelled_job else category,
+                is_ci_issue=True if is_cancelled_job else None,
                 error_line=error_line,
                 analysis=analysis,
                 related_pr=None,
                 processing_status="未处理",
-                notes=None,
+                notes="用例被cancel" if is_cancelled_job else None,
                 github_url=self._github_job_url(job.run_id, job.job_id),
             ))
             if job.job_id:

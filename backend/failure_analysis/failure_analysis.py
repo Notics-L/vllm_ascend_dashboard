@@ -149,6 +149,8 @@ class FailureAnalysisService:
 
         changed = 0
         for record in records:
+            if (getattr(record, "conclusion", None) or "").strip().lower() == "cancelled":
+                continue
             row_changed = False
             updated_by = (getattr(record, "updated_by", None) or "").strip()
             if category and (

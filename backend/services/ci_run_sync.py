@@ -52,6 +52,8 @@ logger = logging.getLogger(__name__)
 BEIJING_TZ = timezone(timedelta(hours=8))
 FAILED_JOB_CONCLUSIONS = ("failure", "timed_out", "startup_failure", "cancelled")
 RERUN_SUCCESS_NOTE = "重跑成功"
+CANCELLED_JOB_NOTE = "用例被cancel"
+CANCELLED_JOB_CATEGORY = "workflow执行问题"
 _INFRA_JOB_RE = re.compile(
     r"^(build image|remove node taints|setup|prepare|cleanup|notify|summary|report)",
     re.IGNORECASE,
@@ -370,13 +372,54 @@ def _is_test_job_candidate(job_name: str, has_snapshot: bool) -> bool:
 
 
 def mark_rerun_succeeded_note(existing_notes: str | None) -> str:
-    """Fill or append '重跑成功' into progress notes idempotently without losing manual notes."""
+    """Fill or append '重跑成功' into progress notes idempotently without losing manual notes.
+
+    If progress only holds the auto-filled cancelled note ('用例被cancel'), replace it
+    cleanly with '重跑成功'.
+    """
     cleaned = (existing_notes or "").strip()
-    if not cleaned:
+    if not cleaned or cleaned == CANCELLED_JOB_NOTE:
         return RERUN_SUCCESS_NOTE
     if RERUN_SUCCESS_NOTE in cleaned:
         return cleaned
     return f"{cleaned}；{RERUN_SUCCESS_NOTE}"
+
+
+def apply_cancelled_failure_defaults(
+    record: Any,
+    *,
+    conclusion: str | None,
+    prev_conclusion: str | None = None,
+) -> bool:
+    """Apply or clear auto-filled defaults for cancelled jobs without overwriting manual edits."""
+    is_cancelled = (conclusion or "").strip().lower() == "cancelled"
+    was_cancelled = (prev_conclusion or "").strip().lower() == "cancelled"
+    has_manual_edit = bool((getattr(record, "updated_by", None) or "").strip())
+    if has_manual_edit:
+        return False
+
+    changed = False
+    if is_cancelled:
+        if getattr(record, "is_ci_issue", None) is None:
+            record.is_ci_issue = True
+            changed = True
+        if not (getattr(record, "problem_category", None) or "").strip():
+            record.problem_category = CANCELLED_JOB_CATEGORY
+            changed = True
+        if not (getattr(record, "notes", None) or "").strip():
+            record.notes = CANCELLED_JOB_NOTE
+            changed = True
+    elif was_cancelled:
+        if getattr(record, "is_ci_issue", None) is True:
+            record.is_ci_issue = None
+            changed = True
+        if (getattr(record, "problem_category", None) or "").strip() == CANCELLED_JOB_CATEGORY:
+            record.problem_category = None
+            changed = True
+        if (getattr(record, "notes", None) or "").strip() == CANCELLED_JOB_NOTE:
+            record.notes = None
+            changed = True
+    return changed
 
 
 def _latest_job_by_name(jobs: list[CIJob]) -> dict[str, CIJob]:
@@ -570,6 +613,7 @@ async def sync_run_failure_records(
                 if conflict is None:
                     existing.report_date = target_report_date
                     existing.source_branch = branch
+            prev_conclusion = existing.conclusion
             existing.run_id = run.run_id
             existing.job_id = job.job_id
             existing.conclusion = job.conclusion
@@ -578,6 +622,11 @@ async def sync_run_failure_records(
             existing.duration_seconds = job.duration_seconds
             existing.hardware = job.hardware or run.hardware
             existing.github_job_url = github_url
+            apply_cancelled_failure_defaults(
+                existing,
+                conclusion=job.conclusion,
+                prev_conclusion=prev_conclusion,
+            )
             if (not existing.display_name or existing.display_name == existing.job_name) and display_name:
                 existing.display_name = display_name
             if (not existing.test_model or existing.test_model == existing.job_name) and test_model:
@@ -590,6 +639,7 @@ async def sync_run_failure_records(
                 existing.deployment_type = deployment_type
             updated += 1
         else:
+            is_cancelled = (job.conclusion or "").strip().lower() == "cancelled"
             record = DailyFailureRecord(
                 report_date=report_date,
                 source_branch=branch,
@@ -607,6 +657,9 @@ async def sync_run_failure_records(
                 model_fo=model_fo,
                 owner_group_pl=owner_group_pl,
                 deployment_type=deployment_type,
+                is_ci_issue=True if is_cancelled else None,
+                problem_category=CANCELLED_JOB_CATEGORY if is_cancelled else None,
+                notes=CANCELLED_JOB_NOTE if is_cancelled else None,
                 github_job_url=github_url,
             )
             db.add(record)
