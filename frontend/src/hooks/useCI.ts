@@ -283,6 +283,17 @@ export const useBatchUpdateFailureStatus = () => {
   })
 }
 
+export const useDeleteDailyFailures = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (ids: number[]) => ciApi.deleteDailyFailures(ids),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
+    },
+  })
+}
+
 export const useBatchAnalyzeDailyFailures = () => {
   const queryClient = useQueryClient()
   return useMutation({

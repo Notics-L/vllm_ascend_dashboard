@@ -359,6 +359,20 @@ export const deleteWorkflowStatusRuns = async (runIds: number[]): Promise<{
 }
 
 /**
+ * 批量删除每日失败追踪记录（需管理员权限）
+ */
+export const deleteDailyFailures = async (ids: number[]): Promise<{
+  deleted: number
+  message: string
+}> => {
+  const response = await api.post<{
+    deleted: number
+    message: string
+  }>('/ci/daily-failures/delete', { ids })
+  return response.data
+}
+
+/**
  * 获取 CI 统计数据
  */
 export const getStats = async (params?: {

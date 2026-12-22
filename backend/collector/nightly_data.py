@@ -660,7 +660,13 @@ class NightlyDataCollector:
                 return head_branch.strip()
 
         branch_match = re.match(r"^\S+\s+\(([^,]+),", job.job_name or "")
-        return branch_match.group(1).strip() if branch_match else "main"
+        fallback = branch_match.group(1).strip() if branch_match else "main"
+        hyphen_match = re.match(
+            r"^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
+            fallback,
+            re.IGNORECASE,
+        )
+        return f"releases/{hyphen_match.group(1)}" if hyphen_match else fallback
 
     @staticmethod
     def _match_snapshot(

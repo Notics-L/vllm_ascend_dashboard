@@ -19,6 +19,7 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, Response, Up
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from pydantic import BaseModel, Field
 from sqlalchemy import String, case, cast, delete, false, func, or_, select, text, tuple_
 from sqlalchemy.orm import defer
 
@@ -4477,15 +4478,25 @@ async def _resolve_live_daily_failure_fos(
     return live_fos
 
 
+_HYPHEN_RELEASE_BRANCH_RE = re.compile(
+    r"^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_daily_failure_branch(raw: str | None) -> str | None:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    m = _HYPHEN_RELEASE_BRANCH_RE.match(cleaned)
+    if m:
+        return f"releases/{m.group(1)}"
+    return cleaned
+
+
 def _resolve_daily_failure_branch(rec: DailyFailureRecord) -> str | None:
-    """Resolve branch name consistently, preferring persisted source_branch over job_name prefix."""
-    cleaned = (getattr(rec, "source_branch", None) or "").strip()
-    if cleaned:
-        return cleaned
-    match = re.search(r"\(\s*([^,()]+)\s*,", rec.job_name or "")
-    if match and match.group(1).strip():
-        return match.group(1).strip()
-    return None
+    """Resolve branch name strictly from persisted source_branch (normalizing legacy releases-*)."""
+    return _normalize_daily_failure_branch(getattr(rec, "source_branch", None))
 
 
 def _resolve_daily_failure_hardware_label(rec: DailyFailureRecord) -> str:
@@ -4679,13 +4690,8 @@ async def list_daily_failures_paginated(
     matched_fo_tuples: set[tuple[str, str, str]] = set()
 
     for m_branch, m_wf, m_hw, m_dep, m_job, m_disp, m_fo, m_owner in meta_rows:
-        # 复用与展示完全一致的分支 / 机型 / 实时 FO 推导规则（优先保留真实 source_branch）
-        cleaned_branch = (m_branch or "").strip()
-        if cleaned_branch:
-            resolved_br: str | None = cleaned_branch
-        else:
-            b_match = re.search(r"\(\s*([^,()]+)\s*,", m_job or "")
-            resolved_br = b_match.group(1).strip() if (b_match and b_match.group(1).strip()) else None
+        # 仅按持久化的 source_branch 推导分支（兼容历史 releases-v* 规范化为 releases/v*）
+        resolved_br = _normalize_daily_failure_branch(m_branch)
         if resolved_br:
             branch_options.add(resolved_br)
         if branch_set and (resolved_br or "") in branch_set:
@@ -5113,6 +5119,28 @@ async def batch_update_failure_status(
 
     await db.commit()
     return {"message": f"已更新 {len(records)} 条记录", "count": len(records)}
+
+
+class DailyFailureDeleteRequest(BaseModel):
+    ids: list[int] = Field(..., min_length=1, max_length=200)
+
+
+@router.post("/daily-failures/delete")
+async def delete_daily_failure_records(
+    payload: DailyFailureDeleteRequest,
+    db: DbSession,
+    _: CurrentAdminUser,
+):
+    """批量删除指定的每日失败追踪记录（需管理员）。"""
+    unique_ids = sorted({int(rid) for rid in payload.ids if rid and int(rid) > 0})
+    if not unique_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="ids 不能为空")
+    res = await db.execute(
+        delete(DailyFailureRecord).where(DailyFailureRecord.id.in_(unique_ids))
+    )
+    await db.commit()
+    deleted = int(getattr(res, "rowcount", 0) or 0)
+    return {"deleted": deleted, "message": f"已删除 {deleted} 条记录"}
 
 
 # ============ Nightly Gantt ============

@@ -21,6 +21,7 @@ import {
   useBatchUpdateFailureStatus,
   useDailyFailures,
   useDailyFailuresPage,
+  useDeleteDailyFailures,
   useUpdateFailureStatus,
 } from '../hooks/useCI'
 import {
@@ -114,7 +115,6 @@ function DailyFailureTracking() {
   const exportFilterSeq = useRef(1)
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(30)
-  const [deletedIds, setDeletedIds] = useState<number[]>([])
   const [fieldDrafts, setFieldDrafts] = useState<Record<number, InlineRowUpdates>>({})
   const tableWrapperRef = useRef<HTMLDivElement | null>(null)
 
@@ -277,6 +277,7 @@ function DailyFailureTracking() {
   const analyzeMutation = useAnalyzeFailedJob()
   const cancelMutation = useCancelAnalysis()
   const batchAnalyzeMutation = useBatchAnalyzeDailyFailures()
+  const deleteFailuresMutation = useDeleteDailyFailures()
   const [submittingJobIds, setSubmittingJobIds] = useState<Set<number>>(() => new Set())
   const [cancellingJobIds, setCancellingJobIds] = useState<Set<number>>(() => new Set())
   const [analysisModalState, setAnalysisModalState] = useState<{
@@ -424,7 +425,6 @@ function DailyFailureTracking() {
 
   const pageJobs = useMemo<DailyFailureRow[]>(() => {
     if (!pageData?.items) return []
-    const deletedSet = new Set(deletedIds)
     return pageData.items
       .map((job) => {
         const draft = fieldDrafts[job.id]
@@ -438,16 +438,12 @@ function DailyFailureTracking() {
           ...(draft ? { ...draft, ...(draft.progress !== undefined ? { notes: draft.progress } : {}) } : {}),
         }
       })
-      .filter((job) => !deletedSet.has(job.id))
-  }, [analysisByJobId, deletedIds, fieldDrafts, pageData])
+  }, [analysisByJobId, fieldDrafts, pageData])
 
-  const totalPageItems = deletedIds.length > 0
-    ? Math.max(pageJobs.length, (pageData?.total ?? 0) - deletedIds.length)
-    : (pageData?.total ?? 0)
+  const totalPageItems = pageData?.total ?? 0
 
   const baseJobs = useMemo(() => {
     if (!data) return []
-    const deletedSet = new Set(deletedIds)
     const flattened = data
       .flatMap(day => day.jobs.map(job => {
         const draft = fieldDrafts[job.id]
@@ -461,7 +457,6 @@ function DailyFailureTracking() {
           ...(draft ? { ...draft, ...(draft.progress !== undefined ? { notes: draft.progress } : {}) } : {}),
         }
       }))
-      .filter(job => !deletedSet.has(job.id))
     return dedupeLatestPerRun(flattened).sort((a, b) => {
       if (a._date !== b._date) return b._date.localeCompare(a._date)
       const branchCmp = (resolveBranch(a) || '').localeCompare(resolveBranch(b) || '')
@@ -469,7 +464,7 @@ function DailyFailureTracking() {
       if (a.run_id !== b.run_id) return b.run_id - a.run_id
       return a.job_name.localeCompare(b.job_name)
     })
-  }, [analysisByJobId, data, deletedIds, fieldDrafts])
+  }, [analysisByJobId, data, fieldDrafts])
 
   const allJobs = useMemo(() => filterDailyFailureJobs(baseJobs, filters), [baseJobs, filters])
 
@@ -718,11 +713,15 @@ function DailyFailureTracking() {
     }
   }
 
-  const handleDeleteRows = (ids: number[]) => {
+  const handleDeleteRows = async (ids: number[]) => {
     if (ids.length === 0) return
-    setDeletedIds(prev => Array.from(new Set([...prev, ...ids])))
-    setSelectedRowKeys(prev => prev.filter(key => !ids.includes(Number(key))))
-    message.success(`已删除 ${ids.length} 条记录（前端预览，待接入后端删除接口）`)
+    try {
+      const res = await deleteFailuresMutation.mutateAsync(ids)
+      setSelectedRowKeys(prev => prev.filter(key => !ids.includes(Number(key))))
+      message.success(res.message || `已删除 ${res.deleted} 条记录`)
+    } catch (error) {
+      message.error(responseErrorText(error) || '删除失败')
+    }
   }
 
   const handleBatchDelete = () => {
@@ -730,7 +729,7 @@ function DailyFailureTracking() {
     if (ids.length === 0) return
     Modal.confirm({
       title: `确认删除选中的 ${ids.length} 条失败记录？`,
-      content: '删除后将从当前每日失败追踪列表中移除。',
+      content: '删除后将从每日失败追踪数据库中永久移除。',
       okText: '确认删除',
       cancelText: '取消',
       okButtonProps: { danger: true },
@@ -988,7 +987,7 @@ function DailyFailureTracking() {
       (record) => { void handleAnalyzeRow(record) },
       (record) => { void handleCancelRow(record) },
       handleOpenAnalysis,
-      (record) => handleDeleteRows([record.id]),
+      (record) => { void handleDeleteRows([record.id]) },
       (record, nextText) => { void handleUpdateProgress(record, nextText) },
       (record, patch) => { void handleUpdateInlineField(record, patch) },
     )
@@ -1098,6 +1097,7 @@ function DailyFailureTracking() {
                 size="small"
                 icon={<DeleteOutlined />}
                 disabled={selectedRowKeys.length === 0}
+                loading={deleteFailuresMutation.isPending}
                 onClick={handleBatchDelete}
               >
                 删除

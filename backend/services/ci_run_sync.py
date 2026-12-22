@@ -309,14 +309,21 @@ def _extract_yaml_from_job(job_name: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
+_HYPHEN_RELEASE_BRANCH_RE = re.compile(
+    r"^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
+    re.IGNORECASE,
+)
+
+
 def _source_branch_for_job(job: CIJob, run_branch: str | None) -> str:
-    cleaned_run_branch = (run_branch or "").strip()
-    if cleaned_run_branch:
-        return cleaned_run_branch
-    m = re.search(r"\(\s*([^,()]+)\s*,", job.job_name or "")
-    if m and m.group(1).strip():
-        return m.group(1).strip()
-    return "main"
+    del job
+    cleaned = (run_branch or "").strip()
+    if not cleaned:
+        return "main"
+    m = _HYPHEN_RELEASE_BRANCH_RE.match(cleaned)
+    if m:
+        return f"releases/{m.group(1)}"
+    return cleaned
 
 
 def _is_test_job_candidate(job_name: str, has_snapshot: bool) -> bool:

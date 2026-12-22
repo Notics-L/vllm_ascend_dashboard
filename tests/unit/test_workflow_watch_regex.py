@@ -9,7 +9,11 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from api.v1.ci import _resolve_daily_failure_branch
+from api.v1.ci import (
+    DailyFailureDeleteRequest,
+    _resolve_daily_failure_branch,
+    delete_daily_failure_records,
+)
 from collector.ci import CICollector
 from collector.nightly_data import NightlyDataCollector
 from infrastructure.persistence.models import DailyFailureRecord
@@ -591,12 +595,41 @@ def test_daily_failure_branch_resolution_prefers_real_branch_over_sanitized_job_
         job_name="single-node (releases-v0.34.0, qwen_3_6_27b_w8a8_A3) / qwen_3_6_27b_w8a8_A3",
     )
     assert _source_branch_for_job(job, "releases/v0.34.0") == "releases/v0.34.0"  # type: ignore[arg-type]
-    assert _source_branch_for_job(job, "") == "releases-v0.34.0"  # type: ignore[arg-type]
+    assert _source_branch_for_job(job, "releases-v0.34.0") == "releases/v0.34.0"  # type: ignore[arg-type]
+    assert _source_branch_for_job(job, "") == "main"  # type: ignore[arg-type]
 
     rec = SimpleNamespace(
         source_branch="releases/v0.34.0",
         job_name="single-node (releases-v0.34.0, qwen_3_6_27b_w8a8_A3) / qwen_3_6_27b_w8a8_A3",
     )
     assert _resolve_daily_failure_branch(rec) == "releases/v0.34.0"  # type: ignore[arg-type]
-    rec_fallback = SimpleNamespace(source_branch="", job_name=job.job_name)
-    assert _resolve_daily_failure_branch(rec_fallback) == "releases-v0.34.0"  # type: ignore[arg-type]
+    rec_legacy = SimpleNamespace(source_branch="releases-v0.35.0rc", job_name=job.job_name)
+    assert _resolve_daily_failure_branch(rec_legacy) == "releases/v0.35.0rc"  # type: ignore[arg-type]
+    rec_empty = SimpleNamespace(source_branch="", job_name=job.job_name)
+    assert _resolve_daily_failure_branch(rec_empty) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_delete_daily_failure_records_executes_db_delete() -> None:
+    executed: list[object] = []
+
+    class _FakeDB:
+        def __init__(self) -> None:
+            self.committed = False
+
+        async def execute(self, stmt):
+            executed.append(stmt)
+            return SimpleNamespace(rowcount=2)
+
+        async def commit(self) -> None:
+            self.committed = True
+
+    db = _FakeDB()
+    res = await delete_daily_failure_records(
+        DailyFailureDeleteRequest(ids=[4230, 4235, 4235]),
+        db=db,  # type: ignore[arg-type]
+        _=None,
+    )
+    assert res == {"deleted": 2, "message": "已删除 2 条记录"}
+    assert db.committed is True
+    assert len(executed) == 1

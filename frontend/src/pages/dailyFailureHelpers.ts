@@ -194,12 +194,17 @@ export function resolveHardwareInfo(record: DailyFailureJob): { base: string; la
   return { base, label: `${base}${suffix}`, color }
 }
 
+const HYPHEN_RELEASE_BRANCH_RE = /^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$/i
+
+function normalizeReleaseBranch(raw: string | null | undefined): string | null {
+  const cleaned = (raw || '').trim()
+  if (!cleaned) return null
+  const match = cleaned.match(HYPHEN_RELEASE_BRANCH_RE)
+  return match ? `releases/${match[1]}` : cleaned
+}
+
 export function resolveBranch(record: DailyFailureJob): string | null {
-  if (record.branch?.trim()) return record.branch.trim()
-  if (record.source_branch?.trim()) return record.source_branch.trim()
-  const match = record.job_name.match(/\(\s*([^,()]+)\s*,/)
-  if (match?.[1]?.trim()) return match[1].trim()
-  return null
+  return normalizeReleaseBranch(record.branch) || normalizeReleaseBranch(record.source_branch)
 }
 
 export function extractModelFromJobName(raw: string | null | undefined): string | null {
