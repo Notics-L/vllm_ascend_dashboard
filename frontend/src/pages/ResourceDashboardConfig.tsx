@@ -128,6 +128,7 @@ function ResourceDashboardConfig() {
       description: cluster.description,
       context: cluster.context,
       default_label_selector: cluster.default_label_selector,
+      inventory_cluster_names: cluster.inventory_cluster_names,
       namespaces: cluster.namespaces || 'vllm-project',
       npu_resource_name: cluster.npu_resource_name,
       enabled: cluster.enabled,
@@ -165,6 +166,13 @@ function ResourceDashboardConfig() {
   const columns: ColumnsType<KubernetesCluster> = [
     { title: '名称', dataIndex: 'name', width: 160 },
     { title: '描述', dataIndex: 'description', render: value => value || '-' },
+    {
+      title: '台账集群',
+      dataIndex: 'inventory_cluster_names',
+      render: value => value
+        ? value.split(',').map((item: string) => item.trim()).filter(Boolean).map((item: string) => <Tag key={item}>{item}</Tag>)
+        : '-',
+    },
     {
       title: '状态',
       dataIndex: 'enabled',
@@ -265,6 +273,13 @@ function ResourceDashboardConfig() {
           </Form.Item>
           <Form.Item name="description" label="描述">
             <Input placeholder="集群用途或备注" />
+          </Form.Item>
+          <Form.Item
+            name="inventory_cluster_names"
+            label="台账集群名/别名"
+            extra="用于把该资源池实时指标叠加到资源拓扑；多个用英文逗号分隔，例如 cn12-001,gy-001"
+          >
+            <Input placeholder="cn12-001,gy-001" />
           </Form.Item>
           <Form.Item
             name="kubeconfig"

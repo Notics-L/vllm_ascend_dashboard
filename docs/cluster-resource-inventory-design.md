@@ -113,6 +113,8 @@
 }
 ```
 
+集群配置新增 `inventory_cluster_names`（逗号分隔的台账集群名/别名），用于显式把资源池实时快照映射到物理集群；未配置时退回名称/别名与芯片族启发式匹配。
+
 `/inventory` 默认 `include_live=true`，会读取 `resource_npu_metrics` 每个集群最新快照，按集群名或别名匹配后写入 `clusters[].live` 与 `matrix.rows[].live`；匹配不到时 `live=null`，不影响静态台账。字段包含 `npu_total / npu_used / npu_available / utilization / executing_pods_count / collected_at / matched_by`。
 
 ### 5.2 GET `/inventory/routes?repository=`
@@ -198,6 +200,7 @@ python scripts/sync_cluster_inventory.py
 | `backend/contracts/schemas/resource_dashboard.py` | 新增 Pydantic 响应模型 |
 | `backend/contracts/schemas/__init__.py` | 导出新模型 |
 | `backend/api/v1/resource_dashboard.py` | 新增两个只读接口 |
+| `database/migrations/resource_dashboard_inventory_alias.py` | 集群配置新增台账别名列 |
 | `frontend/src/services/resourceDashboard.ts` | 新增类型与请求方法 |
 | `frontend/src/pages/resource-inventory/ResourceInventoryTab.tsx` | 新增页面组件 |
 | `frontend/src/pages/ResourceDashboard.tsx` | 新增 Tab 挂载 |

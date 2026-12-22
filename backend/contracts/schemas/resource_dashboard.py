@@ -24,12 +24,13 @@ class KubernetesClusterBase(BaseModel):
     description: str | None = Field(None, max_length=500)
     context: str | None = Field(None, max_length=200)
     default_label_selector: str | None = Field(None, max_length=500)
+    inventory_cluster_names: str | None = Field(None, max_length=500, description="逗号分隔的台账集群名或别名")
     namespaces: str = Field("vllm-project", min_length=1, max_length=500, description="逗号分隔的命名空间列表")
     npu_resource_name: str = Field("huawei.com/Ascend910", min_length=1, max_length=200)
     enabled: bool = True
     display_order: int = 0
 
-    @field_validator("default_label_selector", "context")
+    @field_validator("default_label_selector", "inventory_cluster_names", "context")
     @classmethod
     def normalize_empty_string(cls, value: str | None) -> str | None:
         if value is None:
@@ -53,12 +54,13 @@ class KubernetesClusterUpdate(BaseModel):
     kubeconfig: str | None = None
     context: str | None = Field(None, max_length=200)
     default_label_selector: str | None = Field(None, max_length=500)
+    inventory_cluster_names: str | None = Field(None, max_length=500)
     namespaces: str | None = Field(None, min_length=1, max_length=500)
     npu_resource_name: str | None = Field(None, min_length=1, max_length=200)
     enabled: bool | None = None
     display_order: int | None = None
 
-    @field_validator("kubeconfig", "default_label_selector", "context")
+    @field_validator("kubeconfig", "default_label_selector", "inventory_cluster_names", "context")
     @classmethod
     def normalize_empty_string(cls, value: str | None) -> str | None:
         if value is None:

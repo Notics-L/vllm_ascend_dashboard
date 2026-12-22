@@ -53,20 +53,28 @@ def _cluster_family(cluster: dict[str, Any]) -> str | None:
     return family
 
 
+def _metric_keys(item: dict[str, Any]) -> list[tuple[str, str]]:
+    keys = [(_normalize(item.get("cluster_name")), "name")]
+    explicit = str(item.get("inventory_cluster_names") or "")
+    keys.extend((_normalize(part), "explicit") for part in explicit.split(",") if part.strip())
+    return [(key, source) for key, source in keys if key]
+
+
 def _match_live(cluster: dict[str, Any], metrics: list[dict[str, Any]]) -> dict[str, Any] | None:
     tokens = _candidate_tokens(cluster)
     for item in metrics:
-        name = _normalize(item.get("cluster_name"))
-        for token, source in tokens:
-            if name and name == token:
-                return {**item, "matched_by": source}
+        for key, source in _metric_keys(item):
+            for token, token_source in tokens:
+                if key == token:
+                    matched_by = "explicit" if source == "explicit" else token_source
+                    return {**item, "matched_by": matched_by}
     for item in metrics:
-        name = _normalize(item.get("cluster_name"))
-        if len(name) < 4:
-            continue
-        for token, _source in tokens:
-            if len(token) >= 4 and (token in name or name in token):
-                return {**item, "matched_by": "alias"}
+        for key, _source in _metric_keys(item):
+            if len(key) < 4:
+                continue
+            for token, _token_source in tokens:
+                if len(token) >= 4 and (token in key or key in token):
+                    return {**item, "matched_by": "alias"}
     # Production clusters are logical pools (A2 / A3 / A3-560T / A5 / 310P).
     # Fall back to the chip family when no explicit alias mapping exists.
     family = _cluster_family(cluster)
@@ -82,7 +90,7 @@ async def load_latest_cluster_metrics(db: AsyncSession) -> list[dict[str, Any]]:
 
     from sqlalchemy import and_, func, select
 
-    from infrastructure.persistence.models import ResourceNpuMetrics
+    from infrastructure.persistence.models import KubernetesClusterConfig, ResourceNpuMetrics
 
     latest = (
         select(
@@ -92,16 +100,23 @@ async def load_latest_cluster_metrics(db: AsyncSession) -> list[dict[str, Any]]:
         .group_by(ResourceNpuMetrics.cluster_id)
         .subquery()
     )
-    stmt = select(ResourceNpuMetrics).join(
-        latest,
-        and_(
-            ResourceNpuMetrics.cluster_id == latest.c.cluster_id,
-            ResourceNpuMetrics.collected_at == latest.c.collected_at,
-        ),
+    stmt = (
+        select(ResourceNpuMetrics, KubernetesClusterConfig.inventory_cluster_names)
+        .join(
+            latest,
+            and_(
+                ResourceNpuMetrics.cluster_id == latest.c.cluster_id,
+                ResourceNpuMetrics.collected_at == latest.c.collected_at,
+            ),
+        )
+        .outerjoin(
+            KubernetesClusterConfig,
+            KubernetesClusterConfig.id == ResourceNpuMetrics.cluster_id,
+        )
     )
-    rows = (await db.execute(stmt)).scalars().all()
+    rows = (await db.execute(stmt)).all()
     result: list[dict[str, Any]] = []
-    for row in rows:
+    for row, inventory_cluster_names in rows:
         total = float(row.npu_total or 0)
         used = float(row.npu_used or 0)
         available = float(row.npu_available if row.npu_available is not None else total - used)
@@ -112,6 +127,7 @@ async def load_latest_cluster_metrics(db: AsyncSession) -> list[dict[str, Any]]:
             {
                 "cluster_id": int(row.cluster_id),
                 "cluster_name": row.cluster_name,
+                "inventory_cluster_names": inventory_cluster_names,
                 "npu_total": total,
                 "npu_used": used,
                 "npu_available": available,
