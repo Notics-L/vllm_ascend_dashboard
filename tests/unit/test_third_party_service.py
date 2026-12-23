@@ -7,6 +7,7 @@ from release_management.third_party_service import (
     derive_auto_baseline,
     detect_stage_conflict,
     normalize_version,
+    select_promotable_baselines,
     split_artifact_version,
     version_key,
 )
@@ -125,6 +126,25 @@ class TestAutoBaseline:
     def test_tie_prefers_first_max(self):
         result = derive_auto_baseline({"torch": {"2.13.0": 5, "2.12.0": 5}}, 5)
         assert result["torch"]["ratio"] == 1.0
+
+
+class TestPromotableBaselines:
+    def test_insufficient_samples_not_promoted(self):
+        counts = {"torch": {"2.13.0": 4}}
+        assert select_promotable_baselines(counts, 4) == {}
+
+    def test_stable_version_promoted(self):
+        counts = {"torch": {"2.13.0": 9, "2.12.0": 1}}
+        result = select_promotable_baselines(counts, 10)
+        assert result["torch"]["version"] == "2.13.0"
+
+    def test_low_coverage_not_promoted(self):
+        counts = {"torch": {"2.13.0": 7, "2.12.0": 3}}
+        assert "torch" not in select_promotable_baselines(counts, 10)
+
+    def test_high_sample_low_stability_not_promoted(self):
+        counts = {"triton": {"3.2.0": 5, "3.1.0": 4}}
+        assert select_promotable_baselines(counts, 10) == {}
 
 
 class TestStageConflict:

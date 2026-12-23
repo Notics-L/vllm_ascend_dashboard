@@ -31,6 +31,8 @@ _VER = r"(\d+(?:\.\d+)*[A-Za-z0-9._-]*?)(?=[\s,;)\]]|$)"
 # 自动软基线：最近 N 次绿色构建中，组件版本出现比例达阈值即视为稳定组合
 AUTO_BASELINE_WINDOW = 5
 AUTO_BASELINE_RATIO = 0.8
+AUTO_PROMOTE_WINDOW = 10
+AUTO_PROMOTE_MIN_SAMPLES = 5
 
 
 def derive_auto_baseline(
@@ -62,6 +64,24 @@ def derive_auto_baseline(
                 "runs": best_count,
             }
     return result
+
+
+def select_promotable_baselines(
+    version_counts: dict[str, dict[str, int]],
+    total_runs: int,
+    *,
+    min_samples: int = AUTO_PROMOTE_MIN_SAMPLES,
+    ratio: float = AUTO_BASELINE_RATIO,
+) -> dict[str, dict[str, Any]]:
+    """在更大窗口内持续稳定的组件版本，才允许自动晋级为硬基线。"""
+    if total_runs < min_samples:
+        return {}
+    stable = derive_auto_baseline(version_counts, total_runs, ratio)
+    return {
+        name: info
+        for name, info in stable.items()
+        if int(info.get("runs") or 0) >= min_samples
+    }
 
 
 def detect_stage_conflict(
@@ -632,6 +652,67 @@ class ThirdPartyService:
         )
         items = result.scalars().all()
         return [self._baseline_to_dict(b) for b in items]
+
+    async def auto_promote_stable_baselines(self, workflow_id: int) -> list[str]:
+        """把最近窗口内持续稳定的软基线自动晋级为硬基线。
+
+        仅当样本数 >= 5 且版本覆盖率 >= 80% 时晋级，避免偶发组合固化。
+        """
+        history_ids = (await self.db.execute(
+            select(ReleaseBuildRun.id)
+            .where(
+                ReleaseBuildRun.workflow_id == workflow_id,
+                ReleaseBuildRun.status == "success",
+                exists().where(ReleaseThirdPartyVersion.run_id == ReleaseBuildRun.id),
+            )
+            .order_by(ReleaseBuildRun.created_at_remote.desc())
+            .limit(AUTO_PROMOTE_WINDOW)
+        )).scalars().all()
+        if len(history_ids) < AUTO_PROMOTE_MIN_SAMPLES:
+            return []
+
+        rows = (await self.db.execute(
+            select(
+                ReleaseThirdPartyVersion.component_name,
+                ReleaseThirdPartyVersion.component_version,
+                ReleaseThirdPartyVersion.run_id,
+            ).where(ReleaseThirdPartyVersion.run_id.in_(history_ids))
+        )).all()
+
+        per_run: dict[tuple[str, str], set[int]] = {}
+        for name, version, run_id in rows:
+            if not name or not version:
+                continue
+            normalized = normalize_version(version)
+            if not normalized:
+                continue
+            per_run.setdefault((name, normalized), set()).add(run_id)
+
+        counts: dict[str, dict[str, int]] = {}
+        for (name, normalized), run_ids in per_run.items():
+            counts.setdefault(name, {})[normalized] = len(run_ids)
+
+        promotable = select_promotable_baselines(counts, len(history_ids))
+        existing = set((await self.db.execute(
+            select(ReleaseThirdPartyBaseline.component_name)
+        )).scalars().all())
+
+        promoted: list[str] = []
+        for name, info in sorted(promotable.items()):
+            if name in existing:
+                continue
+            self.db.add(ReleaseThirdPartyBaseline(
+                component_name=name,
+                approved_versions=json.dumps([info["version"]]),
+                notes=(
+                    f"由最近 {info['runs']}/{len(history_ids)} 次绿色构建自动晋级"
+                ),
+                is_active=True,
+            ))
+            promoted.append(name)
+        if promoted:
+            await self.db.commit()
+        return promoted
 
     async def create_or_update_baseline(
         self, data: dict[str, Any]

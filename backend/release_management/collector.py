@@ -588,8 +588,31 @@ class ReleaseWorkflowCollector:
                 collector = ReleaseWorkflowCollector(db, self.github)
                 await collector._detect_third_party(run_record_id, jobs)
                 await collector._auto_attribute_if_failed(run_record_id)
+                await collector._auto_promote_baselines_if_green(run_record_id)
         except Exception as e:
             logger.warning(f"Background third-party detection failed: {e}")
+
+    async def _auto_promote_baselines_if_green(self, run_record_id: int) -> None:
+        """绿色构建后，把持续稳定的软基线自动晋级为硬基线。"""
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or str(run.status or "").lower() != "success":
+            return
+        from release_management.third_party_service import ThirdPartyService
+
+        try:
+            promoted = await ThirdPartyService(self.db).auto_promote_stable_baselines(
+                run.workflow_id
+            )
+            if promoted:
+                logger.info(
+                    "Auto-promoted %s baselines for workflow %s",
+                    len(promoted),
+                    run.workflow_id,
+                )
+        except Exception as e:
+            logger.warning(
+                f"Auto promote baselines failed for run {run_record_id}: {e}"
+            )
 
     async def _auto_attribute_if_failed(self, run_record_id: int) -> None:
         """构建失败时自动生成溯源结论；外部依赖异常不影响主流程。"""
