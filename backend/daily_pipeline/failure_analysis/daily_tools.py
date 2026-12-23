@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import os
 import re
+import zipfile
 from itertools import islice
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import Field
+
+from infrastructure.storage.artifact_reader import (
+    MAX_ARTIFACT_BYTES,
+    ArtifactIndex,
+    build_artifact_index,
+    filter_and_sort_artifacts,
+    read_artifact_text_file,
+)
 
 from .agent import GITHUB_MCP_TOKEN, AnalysisRequest, parse_actions_link
 
@@ -32,6 +42,9 @@ class DailyEvidence:
         self._workspace = workspace
         self._jobs: dict[Target, dict] = {}
         self._logs: dict[str, tuple[list[str], bool]] = {}
+        self._run_artifacts: dict[Target, tuple[str, int, list[dict]]] = {}
+        self._allowed_artifacts: dict[int, dict] = {}
+        self._artifact_zips: dict[int, tuple[bytes, ArtifactIndex]] = {}
 
     def _list_jobs(self, path: str) -> list[dict] | None:
         jobs: list[dict] = []
@@ -192,6 +205,163 @@ class DailyEvidence:
             "next_line": window[limit][0] if len(window) > limit else None,
         }
 
+    def _load_run_artifacts(self, target: Target) -> tuple[str | None, int | None, list[dict]]:
+        url = self._request.failure_url if target == "failure" else self._request.success_url
+        if url is None:
+            return None, None, []
+        if target in self._run_artifacts:
+            return self._run_artifacts[target]
+        link = parse_actions_link(url)
+        run_id = int(link.run_id)
+        collected: list[dict] = []
+        for page in range(1, MAX_JOB_PAGES + 1):
+            resp = self._get(
+                f"/repos/{link.repository}/actions/runs/{run_id}/artifacts",
+                params={"page": page, "per_page": JOBS_PER_PAGE},
+            )
+            payload = resp.json()
+            for item in payload.get("artifacts") or []:
+                artifact_id = int(item["id"])
+                meta = {
+                    "id": artifact_id,
+                    "name": str(item.get("name") or ""),
+                    "size_bytes": int(item.get("size_in_bytes") or 0),
+                    "expired": bool(item.get("expired", False)),
+                    "repository": link.repository,
+                    "run_id": run_id,
+                    "target": target,
+                }
+                collected.append(meta)
+                self._allowed_artifacts[artifact_id] = meta
+            if "next" not in resp.links:
+                break
+        self._run_artifacts[target] = (link.repository, run_id, collected)
+        return link.repository, run_id, collected
+
+    def list_daily_run_artifacts(
+        self,
+        target: Target = "failure",
+        name_filter: Annotated[str, Field(max_length=200)] = "",
+    ) -> dict:
+        """List GitHub Actions artifacts for the failed or baseline Run, prioritizing case matches."""
+        repository, run_id, artifacts = self._load_run_artifacts(target)
+        if repository is None or run_id is None:
+            return {"missing": f"No {target} Run available"}
+        return {
+            "run_id": run_id,
+            "run_url": f"https://github.com/{repository}/actions/runs/{run_id}",
+            "target": target,
+        } | filter_and_sort_artifacts(
+            artifacts,
+            case_name=self._request.case_name or "",
+            name_filter=name_filter,
+        )
+
+    def _download_artifact_zip(self, repository: str, artifact_id: int) -> tuple[bytes | None, str | None]:
+        try:
+            response = self._client.get(
+                f"/repos/{repository}/actions/artifacts/{artifact_id}/zip",
+                follow_redirects=False,
+            )
+        except httpx.RequestError:
+            return None, "GitHub Artifact 下载请求失败"
+
+        if response.status_code in (404, 410):
+            return None, "GitHub Artifact 不存在或已过期"
+        if response.status_code in (401, 403):
+            return None, "GitHub Token 无权访问该 Artifact"
+
+        if response.is_redirect:
+            location = response.headers.get("location") or ""
+            if urlparse(location).scheme != "https":
+                return None, "GitHub 未返回有效的 Artifact 下载重定向地址"
+            buf = bytearray()
+            try:
+                # Build an unauthenticated request so the GitHub Bearer token is never sent to signed storage URLs.
+                redirect_request = httpx.Request("GET", location)
+                stream_resp = self._client.send(
+                    redirect_request, stream=True, follow_redirects=True
+                )
+                try:
+                    if stream_resp.status_code in (404, 410):
+                        return None, "GitHub Artifact 下载链接已失效"
+                    stream_resp.raise_for_status()
+                    for chunk in stream_resp.iter_bytes(chunk_size=65536):
+                        buf.extend(chunk)
+                        if len(buf) > MAX_ARTIFACT_BYTES:
+                            return None, f"Artifact 体积超过 {MAX_ARTIFACT_BYTES // (1024 * 1024)} MB 上限"
+                finally:
+                    stream_resp.close()
+                return bytes(buf), None
+            except httpx.HTTPError:
+                return None, "GitHub Artifact 下载失败"
+
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            return None, f"GitHub Artifact 下载失败 (HTTP {exc.response.status_code})"
+        if len(response.content) > MAX_ARTIFACT_BYTES:
+            return None, f"Artifact 体积超过 {MAX_ARTIFACT_BYTES // (1024 * 1024)} MB 上限"
+        return response.content, None
+
+    def read_daily_artifact(
+        self,
+        artifact_id: Annotated[int, Field(ge=1)],
+        file_path: Annotated[str, Field(max_length=500)] = "",
+        query: Annotated[str, Field(max_length=200)] = "",
+        start_line: Annotated[int, Field(ge=1)] = 1,
+        limit: Annotated[int, Field(ge=1, le=60)] = 40,
+        from_end: bool = False,
+    ) -> dict:
+        """List files (file_path='') or read/search a text log inside a Run artifact zip (auto-expands nested .tar.gz/.tgz/.zip)."""
+        if artifact_id not in self._allowed_artifacts:
+            self._load_run_artifacts("failure")
+            if self._request.success_url:
+                self._load_run_artifacts("success")
+        meta = self._allowed_artifacts.get(artifact_id)
+        if not meta:
+            raise ValueError("Artifact ID is outside the allowed Daily failure/success runs")
+        if meta["expired"]:
+            return {"missing": f"Artifact {meta['name']} ({artifact_id}) 已过期"}
+        if meta["size_bytes"] > MAX_ARTIFACT_BYTES:
+            return {
+                "missing": (
+                    f"Artifact {meta['name']} 体积 {meta['size_bytes'] / (1024 * 1024):.1f} MB "
+                    f"超过 {MAX_ARTIFACT_BYTES // (1024 * 1024)} MB 安全上限"
+                )
+            }
+
+        cached = self._artifact_zips.get(artifact_id)
+        if cached is None:
+            zip_bytes, err = self._download_artifact_zip(meta["repository"], artifact_id)
+            if err or zip_bytes is None:
+                return {"missing": err or "无法下载 Artifact"}
+            try:
+                index = build_artifact_index(zip_bytes)
+            except zipfile.BadZipFile:
+                return {"missing": f"Artifact {meta['name']} 不是有效的 ZIP 压缩包"}
+            cached = (zip_bytes, index)
+            self._artifact_zips[artifact_id] = cached
+
+        zip_bytes, index = cached
+        base = {
+            "artifact_id": artifact_id,
+            "artifact_name": meta["name"],
+            "run_id": meta["run_id"],
+            "run_url": f"https://github.com/{meta['repository']}/actions/runs/{meta['run_id']}",
+            "target": meta["target"],
+        }
+        return base | read_artifact_text_file(
+            zip_bytes,
+            index,
+            file_path,
+            query=query,
+            start_line=start_line,
+            limit=limit,
+            from_end=from_end,
+            max_line_length=MAX_LINE_LENGTH,
+        )
+
 
 def main() -> None:
     from mcp.server.fastmcp import FastMCP
@@ -211,6 +381,8 @@ def main() -> None:
         annotations = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
         server.add_tool(evidence.get_daily_job_context, annotations=annotations)
         server.add_tool(evidence.search_daily_job_log, annotations=annotations)
+        server.add_tool(evidence.list_daily_run_artifacts, annotations=annotations)
+        server.add_tool(evidence.read_daily_artifact, annotations=annotations)
         server.run(transport="stdio")
 
 

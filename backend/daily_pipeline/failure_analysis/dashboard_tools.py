@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import zipfile
 from contextlib import AsyncExitStack
 from itertools import islice
 from typing import Annotated, Literal
@@ -18,11 +19,21 @@ from daily_pipeline.failure_analysis.daily_tools import (
     MAX_EXCERPT_LINES,
     MAX_LINE_LENGTH,
 )
-from infrastructure.clients.daily_pipeline_collection import DailyCollectionClient
+from infrastructure.clients.daily_pipeline_collection import (
+    CollectionSourceError,
+    DailyCollectionClient,
+)
 from infrastructure.core.github_audit import github_audit_writer
 from infrastructure.core.github_credentials import daily_github_credential
 from infrastructure.db.base import SessionLocal
 from infrastructure.persistence.daily_pipeline_settings import read_settings
+from infrastructure.storage.artifact_reader import (
+    MAX_ARTIFACT_BYTES,
+    ArtifactIndex,
+    build_artifact_index,
+    filter_and_sort_artifacts,
+    read_artifact_text_file,
+)
 
 
 async def serve():
@@ -40,8 +51,38 @@ async def serve():
         }
         client = clients[repository]
         cache = {}
+        run_artifacts_cache: dict[str, tuple[int, list[dict]]] = {}
+        allowed_artifacts: dict[int, dict] = {}
+        artifact_zip_cache: dict[int, tuple[bytes, ArtifactIndex]] = {}
         server = FastMCP("Daily failure evidence")
         readonly = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
+
+        async def _load_run_artifacts(target: Literal["failure", "success"]) -> tuple[int | None, list[dict]]:
+            url = request.failure_url if target == "failure" else request.success_url
+            if not url:
+                return None, []
+            link = parse_actions_link(url)
+            if link.repository != repository:
+                return None, []
+            run_id = int(link.run_id)
+            if target in run_artifacts_cache:
+                return run_artifacts_cache[target]
+            raw_items = await client.artifacts(run_id)
+            collected: list[dict] = []
+            for item in raw_items:
+                artifact_id = int(item["id"])
+                meta = {
+                    "id": artifact_id,
+                    "name": str(item.get("name") or ""),
+                    "size_bytes": int(item.get("size_in_bytes") or 0),
+                    "expired": bool(item.get("expired", False)),
+                    "run_id": run_id,
+                    "target": target,
+                }
+                collected.append(meta)
+                allowed_artifacts[artifact_id] = meta
+            run_artifacts_cache[target] = (run_id, collected)
+            return run_id, collected
 
         @server.tool(annotations=readonly)
         async def get_daily_job_context(target: Literal["failure", "success"] = "failure") -> dict:
@@ -100,6 +141,103 @@ async def serve():
                 "next_line": hits[-1][0] if len(hits) > limit else None,
                 "lines": [{"line": i, "text": line[:MAX_LINE_LENGTH]} for i, line in hits[:limit]],
             }
+
+        @server.tool(annotations=readonly)
+        async def list_daily_run_artifacts(
+            target: Literal["failure", "success"] = "failure",
+            name_filter: Annotated[str, Field(max_length=200)] = "",
+        ) -> dict:
+            """List GitHub Actions artifacts for the failed or baseline Run, prioritizing case matches."""
+            try:
+                run_id, artifacts = await _load_run_artifacts(target)
+            except CollectionSourceError as exc:
+                return {"missing": str(exc)}
+            if run_id is None:
+                return {"missing": f"No {target} Run available"}
+            return {
+                "run_id": run_id,
+                "run_url": f"https://github.com/{repository}/actions/runs/{run_id}",
+                "target": target,
+            } | filter_and_sort_artifacts(
+                artifacts,
+                case_name=request.case_name or "",
+                name_filter=name_filter,
+            )
+
+        @server.tool(annotations=readonly)
+        async def read_daily_artifact(
+            artifact_id: Annotated[int, Field(ge=1)],
+            file_path: Annotated[str, Field(max_length=500)] = "",
+            query: Annotated[str, Field(max_length=200)] = "",
+            start_line: Annotated[int, Field(ge=1)] = 1,
+            limit: Annotated[int, Field(ge=1, le=60)] = 40,
+            from_end: bool = False,
+        ) -> dict:
+            """List files (file_path='') or read/search a text log inside a Run artifact zip (auto-expands nested .tar.gz/.tgz/.zip)."""
+            if artifact_id not in allowed_artifacts:
+                try:
+                    await _load_run_artifacts("failure")
+                    if request.success_url:
+                        await _load_run_artifacts("success")
+                except CollectionSourceError as exc:
+                    return {"missing": str(exc)}
+            meta = allowed_artifacts.get(artifact_id)
+            if not meta:
+                raise ValueError("Artifact ID is outside the allowed Daily failure/success runs")
+            if meta["expired"]:
+                return {"missing": f"Artifact {meta['name']} ({artifact_id}) 已过期"}
+            if meta["size_bytes"] > MAX_ARTIFACT_BYTES:
+                return {
+                    "missing": (
+                        f"Artifact {meta['name']} 体积 {meta['size_bytes'] / (1024 * 1024):.1f} MB "
+                        f"超过 {MAX_ARTIFACT_BYTES // (1024 * 1024)} MB 安全上限"
+                    )
+                }
+
+            cached = artifact_zip_cache.get(artifact_id)
+            if cached is None:
+                try:
+                    zip_bytes = await client.download(
+                        f"{client.prefix}/actions/artifacts/{artifact_id}/zip"
+                    )
+                except CollectionSourceError as exc:
+                    return {"missing": str(exc)}
+                if zip_bytes is None:
+                    return {"missing": f"Artifact {meta['name']} ({artifact_id}) 不存在或已过期"}
+                if len(zip_bytes) > MAX_ARTIFACT_BYTES:
+                    return {
+                        "missing": (
+                            f"Artifact {meta['name']} 体积超过 "
+                            f"{MAX_ARTIFACT_BYTES // (1024 * 1024)} MB 安全上限"
+                        )
+                    }
+                try:
+                    index = build_artifact_index(zip_bytes)
+                except zipfile.BadZipFile:
+                    return {"missing": f"Artifact {meta['name']} 不是有效的 ZIP 压缩包"}
+                cached = (zip_bytes, index)
+                artifact_zip_cache[artifact_id] = cached
+
+            zip_bytes, index = cached
+            run_id = meta["run_id"]
+            base = {
+                "artifact_id": artifact_id,
+                "artifact_name": meta["name"],
+                "run_id": run_id,
+                "run_url": f"https://github.com/{repository}/actions/runs/{run_id}",
+                "target": meta["target"],
+            }
+            result = read_artifact_text_file(
+                zip_bytes,
+                index,
+                file_path,
+                query=query,
+                start_line=start_line,
+                limit=limit,
+                from_end=from_end,
+                max_line_length=MAX_LINE_LENGTH,
+            )
+            return base | result
 
         @server.tool(annotations=readonly)
         async def read_repository(

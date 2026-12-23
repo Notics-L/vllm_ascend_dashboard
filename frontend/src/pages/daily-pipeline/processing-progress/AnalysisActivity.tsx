@@ -11,6 +11,8 @@ type Activity = { event: Event; label: string; state: ActivityState }
 const toolNames: Record<string, string> = {
   mcp__daily__get_daily_job_context: '读取 Job 和执行步骤',
   mcp__daily__search_daily_job_log: '检索 Job 日志',
+  mcp__daily__list_daily_run_artifacts: '查看构件列表',
+  mcp__daily__read_daily_artifact: '读取构件日志',
   mcp__daily__read_repository: '查阅仓库代码和提交',
 }
 const icons = {

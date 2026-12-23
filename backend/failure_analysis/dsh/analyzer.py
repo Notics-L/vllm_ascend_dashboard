@@ -118,7 +118,7 @@ def build_ci_dsh_prompt(context: CIAnalysisContext, *, workflow_name: str, job_n
         "再按需使用关键词（如 `Traceback`、`Error`、`FAILED`、`AssertionError`、`RuntimeError`）检索关键报错上下文。\n"
         "3. **按需查看 Artifact 日志**：当控制台日志只有外层包装报错（如 `some aisbench cases failed`、服务启动异常、精度下降或缺少详细堆栈/NPU日志）时，"
         "调用 `list_ci_run_artifacts(target=\"failure\", name_filter=...)` 查找与本用例相关的 Artifact（如 `aisbench-outputs-*`、`*-ascend-logs`），"
-        "再用 `read_ci_artifact(artifact_id, file_path=\"\")` 查看压缩包内文件列表并按需读取关键日志文件；必要时也可对比 `target=\"success\"` 的基线 Artifact。"
+        "再用 `read_ci_artifact(artifact_id, file_path=\"\")` 查看压缩包内文件列表（支持自动递归展开嵌套的 `.tar.gz`/`.tgz`/`.zip`，如 `ascend-logs.tar.gz` 内的 `rank-0.log`、`vllm*_logs.txt`、`plog`）并按需读取关键日志文件；必要时也可对比 `target=\"success\"` 的基线 Artifact。"
         "不要盲目下载与本用例无关的 Artifact。\n"
         "4. **按需查看同轮次其他 Job**：当怀疑是环境故障、镜像/依赖问题或 workflow 整体异常时，"
         "调用 `list_ci_run_jobs(target=\"failure\")` 判断同轮次其他用例是否大面积在相同步骤失败，还是仅当前用例单独失败。\n"
