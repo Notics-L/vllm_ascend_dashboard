@@ -69,3 +69,37 @@ export function formatDuration(seconds: number | null | undefined): string {
 export function truncateText(text: string, max = 28): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
+
+export function buildWorkflowBranchOptions(
+  runBranches: Array<string | null | undefined>,
+  fallbackBranches: Array<string | null | undefined> = [],
+  selectedBranch = 'all',
+): Array<{ label: string; value: string }> {
+  const unique = new Set<string>()
+  for (const br of [...runBranches, ...fallbackBranches]) {
+    const cleaned = (br || '').trim()
+    if (cleaned) unique.add(cleaned)
+  }
+  const cleanedSelected = (selectedBranch || '').trim()
+  if (cleanedSelected && cleanedSelected !== 'all') {
+    unique.add(cleanedSelected)
+  }
+  const sorted = Array.from(unique).sort((a, b) => {
+    if (a === 'main' && b !== 'main') return -1
+    if (b === 'main' && a !== 'main') return 1
+    return a.localeCompare(b)
+  })
+  return [
+    { label: '全部分支', value: 'all' },
+    ...sorted.map((br) => ({ label: br, value: br })),
+  ]
+}
+
+export function filterRunsByBranch<T extends { branch?: string | null }>(
+  runs: T[],
+  selectedBranch: string,
+): T[] {
+  const target = (selectedBranch || '').trim().toLowerCase()
+  if (!target || target === 'all') return runs
+  return runs.filter((run) => (run.branch || '').trim().toLowerCase() === target)
+}

@@ -45,7 +45,9 @@ import {
 import {
   CATEGORY_COLORS,
   buildPresetRange,
+  buildWorkflowBranchOptions,
   detectPresetFromRange,
+  filterRunsByBranch,
   truncateText,
   type DimTab,
   type DistTab,
@@ -58,6 +60,7 @@ const { RangePicker } = DatePicker
 
 const REPORT_WF_CATEGORY_OPTIONS: WorkflowStatusCategory[] = ['PR', 'Daily', 'scheduled', 'Weekly', 'Image']
 const REPORT_WF_CATEGORIES_STORAGE_KEY = 'ci-report-workflow-categories'
+const REPORT_WF_BRANCH_STORAGE_KEY = 'ci-report-workflow-branch'
 const REPORT_TREND_MODE_STORAGE_KEY = 'ci-report-trend-mode'
 
 const readStoredReportTrendMode = (): TrendMode => {
@@ -65,6 +68,13 @@ const readStoredReportTrendMode = (): TrendMode => {
   const stored = window.localStorage.getItem(REPORT_TREND_MODE_STORAGE_KEY)
   if (stored === 'duration' || stored === 'failures' || stored === 'pass_rate') return stored
   return 'failures'
+}
+
+const readStoredReportWfBranch = (): string => {
+  if (typeof window === 'undefined') return 'all'
+  const stored = window.localStorage.getItem(REPORT_WF_BRANCH_STORAGE_KEY)
+  const cleaned = (stored || '').trim()
+  return cleaned || 'all'
 }
 
 const readStoredReportWfCategories = (): WorkflowStatusCategory[] => {
@@ -98,6 +108,7 @@ function CIDailyComprehensiveReport() {
   )
   const [trendMode, setTrendMode] = useState<TrendMode>(() => readStoredReportTrendMode())
   const [wfCategories, setWfCategories] = useState<WorkflowStatusCategory[]>(() => readStoredReportWfCategories())
+  const [wfBranch, setWfBranch] = useState<string>(() => readStoredReportWfBranch())
   const [nonCiDrill, setNonCiDrill] = useState(false)
   const [focusedNonCiCat, setFocusedNonCiCat] = useState<string | null>(null)
   const [distTab, setDistTab] = useState<DistTab>('category')
@@ -162,7 +173,30 @@ function CIDailyComprehensiveReport() {
     }
   }, [wfCategories])
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REPORT_WF_BRANCH_STORAGE_KEY, wfBranch)
+    } catch {
+      // Ignore storage quota / private-mode errors
+    }
+  }, [wfBranch])
+
   const activeReport: ComprehensiveReport | undefined = rawLogsReport ?? liveReport
+
+  const wfBranchSelectOptions = useMemo(
+    () =>
+      buildWorkflowBranchOptions(
+        durationRuns.map((run) => run.branch),
+        queryParams.branch ? [] : (activeReport?.filter_options?.branches ?? []),
+        wfBranch,
+      ),
+    [durationRuns, queryParams.branch, activeReport?.filter_options?.branches, wfBranch],
+  )
+
+  const filteredDurationRuns = useMemo(
+    () => filterRunsByBranch(durationRuns, wfBranch),
+    [durationRuns, wfBranch],
+  )
 
   useEffect(() => {
     if (!syncing || !syncProgress) return
@@ -526,6 +560,7 @@ function CIDailyComprehensiveReport() {
               style={{ width: 146 }}
               onChange={(v) => {
                 setRawLogsReport(null)
+                setWfBranch('all')
                 setQueryParams((prev) => ({ ...prev, branch: v === 'all' ? null : v }))
               }}
             />
@@ -574,8 +609,21 @@ function CIDailyComprehensiveReport() {
         setFocusedNonCiCat={setFocusedNonCiCat}
         activeNonCiCategories={activeNonCiCategories}
         trendData={trendData}
-        durationRuns={durationRuns}
+        durationRuns={filteredDurationRuns}
         durationLoading={durationLoading}
+        durationToolbarRightExtra={(
+          <Select
+            size="small"
+            value={wfBranch}
+            options={wfBranchSelectOptions}
+            onChange={(value) => setWfBranch(value || 'all')}
+            showSearch
+            optionFilterProp="label"
+            popupMatchSelectWidth={false}
+            style={{ width: 152 }}
+            aria-label="按分支筛选 Workflow 运行情况"
+          />
+        )}
         durationToolbarExtra={(
           <Space size={8} wrap>
             <span className="ci-filter-label">分类筛选</span>

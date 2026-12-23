@@ -33,6 +33,7 @@ interface CIBuildDurationChartProps {
   loading: boolean
   embedded?: boolean
   toolbarExtra?: ReactNode
+  toolbarRightExtra?: ReactNode
   modeStorageKey?: string
 }
 
@@ -117,7 +118,14 @@ function BuildOverviewTooltip({
   )
 }
 
-function CIBuildDurationChart({ runs, loading, embedded = false, toolbarExtra, modeStorageKey }: CIBuildDurationChartProps) {
+function CIBuildDurationChart({
+  runs,
+  loading,
+  embedded = false,
+  toolbarExtra,
+  toolbarRightExtra,
+  modeStorageKey,
+}: CIBuildDurationChartProps) {
   const [mode, setMode] = useState<ChartMode>(() => {
     if (!modeStorageKey || typeof window === 'undefined') return 'runs'
     return window.localStorage.getItem(modeStorageKey) === 'overview' ? 'overview' : 'runs'
@@ -195,12 +203,15 @@ function CIBuildDurationChart({ runs, loading, embedded = false, toolbarExtra, m
             </Text>
             {toolbarExtra}
           </div>
-          <Segmented
-            size="small"
-            value={mode}
-            onChange={(value) => setMode(value as ChartMode)}
-            options={[{ label: 'Runs', value: 'runs' }, { label: 'Overview', value: 'overview' }]}
-          />
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            {toolbarRightExtra}
+            <Segmented
+              size="small"
+              value={mode}
+              onChange={(value) => setMode(value as ChartMode)}
+              options={[{ label: 'Runs', value: 'runs' }, { label: 'Overview', value: 'overview' }]}
+            />
+          </div>
         </div>
         {chartBody}
       </Spin>
