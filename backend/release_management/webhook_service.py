@@ -11,6 +11,10 @@ from infrastructure.persistence.models import ReleaseSnapshot, ReleaseWorkflow
 from release_management.dependency_parser import parse_repository_files
 from release_management.gate_apply import CONCLUSION_MAP, build_summary, evaluate_gate
 from release_management.preflight_service import PreflightService
+from release_management.release_notification_service import (
+    event_severity,
+    publish_event,
+)
 from release_management.snapshot_builder import SnapshotBuilder, build_snapshot
 from release_management.source_registry import PHASE_DECLARED, PHASE_RESOLVED
 
@@ -295,7 +299,7 @@ async def handle_webhook(
         )
 
     results: list[dict[str, Any]] = []
-    published: dict[str, Any] = {"check_runs": 0, "comment": False}
+    published: dict[str, Any] = {"check_runs": 0, "comment": False, "events": 0}
     try:
         for workflow in workflows:
             result = await PreflightService(db).preflight_by_commit(
@@ -358,8 +362,48 @@ async def handle_webhook(
                 "gate": gate,
                 "findings": findings,
             })
+        for item in results:
+            if item["status"] != "evaluated":
+                continue
+            summary = item.get("summary") or {}
+            gate = item.get("gate") or {}
+            severity = event_severity(summary.get("status"), gate.get("decision"))
+            if severity is None:
+                continue
+            try:
+                await publish_event(
+                    db,
+                    event_type="release_preflight",
+                    severity=severity,
+                    title=(
+                        f"发布件预检 {summary.get('status', 'unknown')}"
+                        f" · {item['workflow_name']}"
+                    ),
+                    summary=render_summary_markdown(parsed, [item]),
+                    payload={
+                        "workflow_id": item["workflow_id"],
+                        "workflow_name": item["workflow_name"],
+                        "commit_sha": parsed.get("commit_sha"),
+                        "branch": parsed.get("branch"),
+                        "pr_number": parsed.get("pr_number"),
+                        "status": summary.get("status"),
+                        "gate_decision": gate.get("decision"),
+                        "findings": item.get("findings") or [],
+                    },
+                    dedupe_key=(
+                        f"release-gate:{item['workflow_id']}:"
+                        f"{parsed.get('commit_sha')}"
+                    ),
+                )
+                published["events"] += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Publish release event failed: %s", exc)
+
         if github is not None and results:
-            published = await publish_results(github, parsed, results)
+            published = {
+                **published,
+                **(await publish_results(github, parsed, results)),
+            }
     finally:
         if github is not None:
             await github.close()
