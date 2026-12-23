@@ -1284,6 +1284,20 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         : <Text type="secondary">—</Text>,
     },
     {
+      title: '声明/解析',
+      width: 110,
+      render: (_: unknown, record: ThirdPartySnapshotComponent) =>
+        record.stage_conflict ? (
+          <Tooltip
+            title={`声明 ${record.declared_version || '—'} ≠ 解析 ${record.resolved_version || '—'}`}
+          >
+            <Tag color="orange">不一致</Tag>
+          </Tooltip>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
+    },
+    {
       title: '基线',
       dataIndex: 'baseline_status',
       width: 118,
@@ -1748,6 +1762,15 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 title="无基线"
                 value={snapshot.components.filter(c => c.baseline_status === 'no_baseline').length}
                 valueStyle={{ color: '#8c8c8c' }}
+              />
+            </Card>
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Card size="small" style={{ background: '#fff7e6', border: '1px solid #ffd591' }}>
+              <Statistic
+                title="声明/解析不一致"
+                value={snapshot.components.filter(c => c.stage_conflict).length}
+                valueStyle={{ color: '#fa8c16' }}
               />
             </Card>
           </Col>

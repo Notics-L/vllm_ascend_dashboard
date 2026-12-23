@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from release_management.third_party_service import (
     ThirdPartyService,
     derive_auto_baseline,
+    detect_stage_conflict,
     normalize_version,
     split_artifact_version,
     version_key,
@@ -124,3 +125,18 @@ class TestAutoBaseline:
     def test_tie_prefers_first_max(self):
         result = derive_auto_baseline({"torch": {"2.13.0": 5, "2.12.0": 5}}, 5)
         assert result["torch"]["ratio"] == 1.0
+
+
+class TestStageConflict:
+    def test_same_normalized_version_is_ok(self):
+        assert detect_stage_conflict("2.13.0", "2.13.0") is False
+
+    def test_different_version_conflicts(self):
+        assert detect_stage_conflict("2.13.0", "2.12.0") is True
+
+    def test_variant_difference_conflicts(self):
+        assert detect_stage_conflict("2.13.0+cpu", "2.13.0") is True
+
+    def test_missing_stage_is_ok(self):
+        assert detect_stage_conflict(None, "2.13.0") is False
+        assert detect_stage_conflict("2.13.0", "") is False

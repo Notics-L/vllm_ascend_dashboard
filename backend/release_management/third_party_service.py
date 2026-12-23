@@ -64,6 +64,16 @@ def derive_auto_baseline(
     return result
 
 
+def detect_stage_conflict(
+    declared_version: str | None,
+    resolved_version: str | None,
+) -> bool:
+    """声明态（pyproject/requirements）与解析态（uv.lock）版本是否不一致。"""
+    if not declared_version or not resolved_version:
+        return False
+    return normalize_version(declared_version) != normalize_version(resolved_version)
+
+
 DETECTION_PATTERNS: dict[str, dict[str, str]] = {
     # ── vLLM ──
     "vLLM": {
@@ -1304,6 +1314,11 @@ class ThirdPartyService:
             name = state.get("component_name") or _state_key[0]
             item: ReleaseSnapshotItem = state["item"]
             version = item.public_version or item.raw_version
+            declared_detail = state["phase_details"].get("declared") or {}
+            resolved_detail = state["phase_details"].get("resolved") or {}
+            declared_version = declared_detail.get("public_version") or declared_detail.get("raw_version")
+            resolved_version = resolved_detail.get("public_version") or resolved_detail.get("raw_version")
+            stage_conflict = detect_stage_conflict(declared_version, resolved_version)
             (
                 baseline_status,
                 approved_versions,
@@ -1327,6 +1342,9 @@ class ThirdPartyService:
                 "phases": sorted(set(state["phases"]), key=lambda p: PHASE_RANK.get(p, 0)),
                 "phase_details": state["phase_details"],
                 "version_conflict": len(state["versions"]) > 1,
+                "stage_conflict": stage_conflict,
+                "declared_version": declared_version,
+                "resolved_version": resolved_version,
                 "detected_versions": sorted(state["versions"], key=version_key),
                 "component_category": item.component_category,
                 "source_line": item.raw_version,
