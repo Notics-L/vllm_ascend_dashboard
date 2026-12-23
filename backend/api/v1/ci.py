@@ -4306,7 +4306,6 @@ async def get_comprehensive_report(
         ReportRequest,
         parse_window,
     )
-    from reporting.ci_report_charts import render_report_charts
 
     try:
         start_utc, end_utc = parse_window(start, end)
@@ -4333,6 +4332,8 @@ async def get_comprehensive_report(
     charts: dict[str, Any] = {}
     if include_charts:
         try:
+            from reporting.ci_report_charts import render_report_charts
+
             charts = render_report_charts(report)
         except Exception as e:
             logger.warning("render CI report charts failed: %s", e)
