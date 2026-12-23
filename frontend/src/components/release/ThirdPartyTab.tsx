@@ -1578,11 +1578,26 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           <Select
             value={wfId}
             onChange={(v) => { setWfId(v); setSelectedRunId(undefined) }}
-            style={{ width: 240 }}
+            style={{ width: 320 }}
             placeholder="选择工作流"
             showSearch
+            popupMatchSelectWidth={false}
             filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-            options={wfOptions.map(w => ({ label: w.workflow_name, value: w.id }))}
+            options={wfOptions.map(w => ({
+              label: `${w.workflow_name} · ${w.workflow_path}`,
+              value: w.id,
+              name: w.workflow_name,
+              path: w.workflow_path,
+            }))}
+            optionRender={(option) => {
+              const data = option.data as { name?: string; path?: string }
+              return (
+                <div>
+                  <div>{data.name || option.label}</div>
+                  <div style={{ fontSize: 12, color: '#8c8c8c' }}>{data.path}</div>
+                </div>
+              )
+            }}
           />
         </Col>
         <Col>
