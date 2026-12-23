@@ -44,6 +44,23 @@ def calc_duration(start: str | None, end: str | None) -> float:
         return 0.0
 
 
+def select_dependency_files(paths: list[str], limit: int = 20) -> list[str]:
+    """从仓库文件树中挑选与三方依赖相关的文件，根目录优先。"""
+    selected: list[str] = []
+    for path in paths:
+        basename = path.rsplit("/", 1)[-1]
+        if (
+            (basename.startswith("requirements") and basename.endswith(".txt"))
+            or (basename.startswith("constraints") and basename.endswith(".txt"))
+            or basename in ("pyproject.toml", "uv.lock", "poetry.lock", "requirements.lock")
+            or basename.endswith(".lock")
+            or basename.startswith("Dockerfile")
+        ):
+            selected.append(path)
+    selected.sort(key=lambda p: (p.count("/"), p))
+    return selected[:limit]
+
+
 class ReleaseWorkflowCollector:
     """发布件工作流采集器"""
 
@@ -538,20 +555,8 @@ class ReleaseWorkflowCollector:
             logger.warning(f"Failed to list repository tree for run {run_record_id}: {e}")
             return {}
 
-        selected: list[str] = []
-        for path in paths:
-            basename = path.rsplit("/", 1)[-1]
-            if (
-                (basename.startswith("requirements") and basename.endswith(".txt"))
-                or (basename.startswith("constraints") and basename.endswith(".txt"))
-                or basename in ("pyproject.toml", "uv.lock", "poetry.lock", "requirements.lock")
-                or basename.endswith(".lock")
-                or basename.startswith("Dockerfile")
-            ):
-                selected.append(path)
         # 根目录优先，限制数量控制 API 调用
-        selected.sort(key=lambda p: (p.count("/"), p))
-        selected = selected[:20]
+        selected = select_dependency_files(paths)
 
         files: dict[str, str] = {}
         for path in selected:
