@@ -164,6 +164,38 @@ async def collect_commit_snapshots(
 CHECK_CONCLUSION = {"pass": "success", "warn": "neutral", "block": "failure"}
 
 
+def apply_branch_block_policy(
+    gate: dict[str, Any] | None,
+    branch: str | None,
+    patterns: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """仅允许配置的分支真正阻断，其余分支把 block 降级为 warn。"""
+    if not gate or gate.get("decision") != "block":
+        return gate
+    if patterns is None:
+        from infrastructure.core.config import settings
+
+        patterns = [
+            item.strip()
+            for item in (settings.RELEASE_BLOCK_BRANCHES or "").split(",")
+            if item.strip()
+        ]
+    if not patterns:
+        return gate
+
+    from release_management.gate_service import match_branch
+
+    if any(match_branch(pattern, branch) for pattern in patterns):
+        return gate
+    downgraded = dict(gate)
+    downgraded["decision"] = "warn"
+    downgraded["reason"] = (
+        f"{gate.get('reason') or ''}"
+        f"（分支 {branch or '-'} 不在阻断范围，降级为告警）"
+    ).strip()
+    return downgraded
+
+
 def build_detail_url(run_id: int | None) -> str | None:
     """拼装前端详情链接；未配置 DASHBOARD_PUBLIC_URL 时返回 None。"""
     from infrastructure.core.config import settings
@@ -352,7 +384,10 @@ async def handle_webhook(
                         int(preflight_id),
                         labels=parsed.get("labels") or [],
                     )
-                    gate = (evaluated or {}).get("decision")
+                    gate = apply_branch_block_policy(
+                        (evaluated or {}).get("decision"),
+                        parsed.get("branch"),
+                    )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Gate evaluation failed: %s", exc)
             findings = [
@@ -410,6 +445,7 @@ async def handle_webhook(
                         f"{parsed.get('commit_sha')}"
                     ),
                     merge_window_minutes=10,
+                    deliver=True,
                 )
                 published["events"] += 1
             except Exception as exc:  # noqa: BLE001

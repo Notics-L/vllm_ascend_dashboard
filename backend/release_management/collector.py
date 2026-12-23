@@ -647,6 +647,7 @@ class ReleaseWorkflowCollector:
                         f"{record.get('verdict')}"
                     ),
                     merge_window_minutes=10,
+                    deliver=True,
                 )
             except Exception as e:
                 logger.warning(f"Publish attribution event failed: {e}")

@@ -50,6 +50,7 @@ async def publish_event(
     payload: dict[str, Any],
     dedupe_key: str,
     merge_window_minutes: int = 0,
+    deliver: bool = False,
 ) -> dict[str, Any]:
     """按 dedupe_key 幂等写入通知事件，供通知中心展示/后续投递。
 
@@ -97,4 +98,63 @@ async def publish_event(
     db.add(event)
     await db.commit()
     await db.refresh(event)
-    return {"id": event.id, "created": True}
+    result: dict[str, Any] = {"id": event.id, "created": True}
+    if deliver:
+        result["delivery"] = await _deliver_event(db, event)
+    return result
+
+
+async def _deliver_event(
+    db: AsyncSession, event: NotificationEvent
+) -> dict[str, Any]:
+    """按配置实际投递渠道；未启用或无可达渠道时仅保留事件。"""
+    from infrastructure.core.config import settings
+
+    if not settings.RELEASE_NOTIFY_ENABLED:
+        return {"dispatched": False, "reason": "disabled"}
+
+    configured = [
+        item.strip()
+        for item in (settings.RELEASE_NOTIFY_EMAILS or "").split(",")
+        if item.strip()
+    ]
+    recipients = list(configured)
+    if not recipients:
+        from infrastructure.persistence.models import NotificationContact
+
+        recipients = list((await db.execute(
+            select(NotificationContact.email).where(
+                NotificationContact.enabled.is_(True),
+                NotificationContact.email.is_not(None),
+            )
+        )).scalars().all())
+    recipients = [email for email in recipients if email]
+    if not recipients:
+        return {"dispatched": False, "reason": "no_recipients"}
+
+    from notifications.service import NotificationDispatcher
+
+    dispatcher = NotificationDispatcher(db)
+    channels = await dispatcher.resolve_channels(event.severity)
+    body = f"<p>{event.summary or ''}</p>"
+    detail_url = (event.payload or {}).get("details_url")
+    if detail_url:
+        body += f'<p><a href="{detail_url}">查看详情</a></p>'
+    try:
+        result = await dispatcher.dispatch(
+            email_subject=event.title,
+            email_html=body,
+            email_recipients=recipients,
+            channels=channels,
+            source=SOURCE,
+            event_type=event.event_type,
+            severity=event.severity,
+            title=event.title,
+            summary=event.summary,
+            payload=event.payload or {},
+            dedupe_key=event.dedupe_key,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Release notification dispatch failed: %s", exc)
+        return {"dispatched": False, "reason": str(exc)}
+    return {"dispatched": True, "result": result}

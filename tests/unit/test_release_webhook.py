@@ -4,6 +4,7 @@ import hmac
 from hashlib import sha256
 
 from release_management.webhook_service import (
+    apply_branch_block_policy,
     extract_webhook_event,
     publish_results,
     render_summary_markdown,
@@ -96,6 +97,32 @@ class TestVerifySignature:
 
     def test_empty_secret_is_rejected(self):
         assert verify_signature("", b"body", "sha256=deadbeef") is False
+
+
+class TestBranchBlockPolicy:
+    def _gate(self):
+        return {"decision": "block", "mode": "block", "reason": "存在阻断项"}
+
+    def test_main_branch_keeps_block(self):
+        result = apply_branch_block_policy(self._gate(), "main", ["main", "release/*"])
+        assert result["decision"] == "block"
+
+    def test_release_branch_keeps_block(self):
+        result = apply_branch_block_policy(self._gate(), "release/v0.32", ["main", "release/*"])
+        assert result["decision"] == "block"
+
+    def test_feature_branch_downgrades_to_warn(self):
+        result = apply_branch_block_policy(self._gate(), "feat/x", ["main", "release/*"])
+        assert result["decision"] == "warn"
+        assert "降级" in result["reason"]
+
+    def test_empty_patterns_keep_block(self):
+        result = apply_branch_block_policy(self._gate(), "feat/x", [])
+        assert result["decision"] == "block"
+
+    def test_warn_gate_unchanged(self):
+        gate = {"decision": "warn", "reason": "仅告警"}
+        assert apply_branch_block_policy(gate, "feat/x", ["main"])["decision"] == "warn"
 
 
 class _FakeGithub:

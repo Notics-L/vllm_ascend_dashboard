@@ -5,7 +5,7 @@ from typing import Any
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "mode": "warn",
-    "min_confidence": 0.8,
+    "min_confidence": 0.85,
     "exempt_labels": ["compat-exempt"],
     "branch_pattern": "",
 }
@@ -26,7 +26,7 @@ def normalize_mode(mode: Any, default: str = "warn") -> str:
     return value if value in VALID_MODES else default
 
 
-def _normalize_confidence(value: Any, default: float = 0.8) -> float:
+def _normalize_confidence(value: Any, default: float = 0.85) -> float:
     try:
         return float(value)
     except (TypeError, ValueError):
