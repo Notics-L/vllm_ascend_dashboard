@@ -492,8 +492,9 @@ class NightlyDataCollector:
                 # failure is more actionable than an earlier cancellation of
                 # the same test on the same reporting day.
                 prev_conclusion = getattr(existing, "conclusion", None)
+                previous_job_id = existing.job_id
+                upgraded_to_failure = False
                 if job.conclusion == "failure" and prev_conclusion != "failure":
-                    previous_job_id = existing.job_id
                     existing.run_id = job.run_id
                     existing.job_id = job.job_id
                     existing.conclusion = job.conclusion
@@ -512,6 +513,8 @@ class NightlyDataCollector:
                         prev_conclusion=prev_conclusion,
                     ):
                         corrected_count += 1
+                    if job.job_id is not None and previous_job_id != job.job_id:
+                        upgraded_to_failure = True
                 elif (job.conclusion or "").strip().lower() == "cancelled":
                     if apply_cancelled_failure_defaults(
                         existing,
@@ -554,10 +557,12 @@ class NightlyDataCollector:
                     existing.problem_category = problem_category
                     category_sync_count += 1
                 existing_keys.add(key)
-                # A forced refresh must be eligible for automatic analysis as
-                # well, but only when this job is the record currently bound
-                # to the daily test case.
-                if job.job_id is not None and existing.job_id == job.job_id:
+                # Only newly created rows or existing rows newly upgraded from
+                # a non-failure conclusion (e.g. cancelled -> rerun failure)
+                # should trigger automatic analysis. Re-adding untouched
+                # historical rows would replay up to 14 days of old failures on
+                # every sync.
+                if upgraded_to_failure and job.job_id is not None and existing.job_id == job.job_id:
                     self.last_materialized_job_ids.add(job.job_id)
                 continue
 

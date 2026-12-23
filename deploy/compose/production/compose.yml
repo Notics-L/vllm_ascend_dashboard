@@ -350,6 +350,7 @@ services:
       - DATA_DIR=/app/data
       - NODE_ID=collector-prod-1
       - CAPABILITIES=python
+      - CI_AUTO_FAILURE_ANALYSIS_MAX_CONCURRENT=${CI_AUTO_FAILURE_ANALYSIS_MAX_CONCURRENT:-2}
     command: python -m collector
     volumes:
       - backend_data:/app/data
@@ -369,7 +370,7 @@ services:
       resources:
         limits:
           cpus: '1.0'
-          memory: 1G
+          memory: ${COLLECTOR_MEMORY_LIMIT:-2G}
     profiles:
       - full
 

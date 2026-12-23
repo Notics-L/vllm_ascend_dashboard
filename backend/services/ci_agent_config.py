@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -28,6 +29,7 @@ DEFAULT_CI_AGENT_CONFIG: dict[str, Any] = {
     "model": "",
     "maxTokens": 16384,
     "automatic": False,
+    "automaticEnabledAt": None,
 }
 
 
@@ -38,6 +40,7 @@ class CIAgentConfigResponse(BaseModel):
     model: str = ""
     maxTokens: int = Field(default=16384, ge=1, le=1048576)
     automatic: bool = False
+    automaticEnabledAt: str | None = None
     keyConfigured: bool = False
 
 
@@ -81,12 +84,33 @@ async def _load_raw_ci_agent_config(db: AsyncSession) -> dict[str, Any]:
     return {}
 
 
+def _parse_utc_naive(raw: Any) -> datetime | None:
+    if isinstance(raw, datetime):
+        if raw.tzinfo is not None:
+            return raw.astimezone(UTC).replace(tzinfo=None)
+        return raw
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if not cleaned:
+            return None
+        try:
+            parsed = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(UTC).replace(tzinfo=None)
+        return parsed
+    return None
+
+
 def _to_public_response(stored: dict[str, Any]) -> CIAgentConfigResponse:
     merged = {**DEFAULT_CI_AGENT_CONFIG, **stored}
     api = merged.get("api")
     if api not in {"openai-completions", "anthropic-messages"}:
         api = "openai-completions"
     provider = str(merged.get("provider") or "ci-model").strip() or "ci-model"
+    raw_enabled_at = merged.get("automaticEnabledAt")
+    enabled_at_str = raw_enabled_at.strip() if isinstance(raw_enabled_at, str) and raw_enabled_at.strip() else None
     return CIAgentConfigResponse(
         provider=provider,
         api=api,
@@ -94,6 +118,7 @@ def _to_public_response(stored: dict[str, Any]) -> CIAgentConfigResponse:
         model=str(merged.get("model") or ""),
         maxTokens=max(1, min(1048576, int(merged.get("maxTokens") or 16384))),
         automatic=bool(merged.get("automatic", False)),
+        automaticEnabledAt=enabled_at_str if bool(merged.get("automatic", False)) else None,
         keyConfigured=bool(str(merged.get("key") or "").strip()),
     )
 
@@ -125,6 +150,16 @@ async def save_ci_agent_config(
             raise ValueError("首次配置或变更模型地址时，请填写 API Key")
     else:
         values["key"] = ""
+
+    was_automatic = bool(previous.get("automatic", False))
+    if values.get("automatic"):
+        prev_enabled_at = previous.get("automaticEnabledAt")
+        if was_automatic and isinstance(prev_enabled_at, str) and prev_enabled_at.strip():
+            values["automaticEnabledAt"] = prev_enabled_at.strip()
+        else:
+            values["automaticEnabledAt"] = datetime.now(UTC).replace(microsecond=0).isoformat()
+    else:
+        values["automaticEnabledAt"] = None
 
     if row is not None:
         row.config_value = values
@@ -195,16 +230,38 @@ async def resolve_ci_agent_runtime_config(db: AsyncSession) -> tuple[dict[str, A
     return provider_config, dsh_config
 
 
-async def is_ci_auto_analysis_ready(db: AsyncSession) -> bool:
-    """Return True only when CI DSH auto-analysis is enabled and credentials are configured."""
-    stored = await _load_raw_ci_agent_config(db)
+async def get_ci_auto_analysis_state(db: AsyncSession) -> tuple[bool, datetime | None]:
+    """Return ``(ready, enabled_at_utc_naive)`` for automatic CI failure analysis.
+
+    ``enabled_at_utc_naive`` marks when automatic analysis was turned on so the
+    scheduler never retroactively analyzes historical failures that completed
+    before the switch was enabled.
+    """
+    stmt = select(ProjectDashboardConfig).where(
+        ProjectDashboardConfig.config_key == CI_AGENT_CONFIG_KEY
+    )
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    stored = dict(row.config_value) if row and isinstance(row.config_value, dict) else {}
     public = _to_public_response(stored)
-    return bool(
+    ready = bool(
         public.automatic
         and public.baseURL
         and public.model
         and public.keyConfigured
     )
+    if not ready:
+        return False, None
+
+    enabled_at = _parse_utc_naive(stored.get("automaticEnabledAt"))
+    if enabled_at is None and row is not None:
+        enabled_at = _parse_utc_naive(getattr(row, "updated_at", None))
+    return True, enabled_at
+
+
+async def is_ci_auto_analysis_ready(db: AsyncSession) -> bool:
+    """Return True only when CI DSH auto-analysis is enabled and credentials are configured."""
+    ready, _ = await get_ci_auto_analysis_state(db)
+    return ready
 
 
 async def run_ci_dsh_analysis(

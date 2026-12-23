@@ -10,7 +10,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from collector.ci import CICollector
@@ -31,6 +31,10 @@ from infrastructure.tasks.sync_progress import SyncProgress
 from .worker import CollectorWorker, TaskContext
 
 logger = logging.getLogger(__name__)
+
+# Cancelled jobs already have deterministic CI attribution (workflow执行问题 / 用例被cancel)
+# and should not consume automatic LLM analysis quota; manual triggers remain allowed.
+AUTO_FAILURE_ANALYSIS_CONCLUSIONS = ("failure", "timed_out", "startup_failure")
 
 class CollectorRunner:
     """将具体采集逻辑绑定到 CollectorWorker。"""
@@ -283,28 +287,27 @@ class CollectorRunner:
         db: AsyncSession,
         job_ids: set[int],
     ) -> dict[str, int]:
-        """Queue every failed Nightly job materialized by this sync.
+        """Queue newly materialized failed Nightly jobs from this sync.
 
         Analysis is deliberately enqueued as a durable Collector task rather
         than executed inline, so a slow LLM or missing job log cannot extend
-        or fail the CI synchronization task. Records without an analysis row
-        and legacy ``reused`` records are eligible for automatic work. The
-        Automatic work is forced so every newly
-        materialized job gets a real analysis; the cross-job failure
-        fingerprint cache is reserved for explicit non-forced requests.
+        or fail the CI synchronization task. Only jobs without an existing
+        analysis row that completed after automatic analysis was enabled are
+        eligible, preventing historical failures from being replayed when the
+        switch is toggled on or during backfill syncs.
         """
         from infrastructure.tasks.task_manager import TaskManager
-        from services.ci_agent_config import is_ci_auto_analysis_ready
+        from services.ci_agent_config import get_ci_auto_analysis_state
 
         if not getattr(settings, "CI_AUTO_FAILURE_ANALYSIS_ENABLED", True):
             return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
 
-        failure_conclusions = ("failure", "timed_out", "startup_failure", "cancelled")
         new_job_ids = {int(job_id) for job_id in job_ids if job_id is not None}
         if not new_job_ids:
             return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
 
-        if not await is_ci_auto_analysis_ready(db):
+        auto_ready, enabled_at = await get_ci_auto_analysis_state(db)
+        if not auto_ready:
             return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
 
         # A queued failure-analysis task has no JobFailureAnalysis row until
@@ -348,22 +351,20 @@ class CollectorRunner:
             )
             .outerjoin(JobFailureAnalysis, JobFailureAnalysis.job_id == DailyFailureRecord.job_id)
             .where(
-                CIJob.conclusion.in_(failure_conclusions),
+                CIJob.conclusion.in_(AUTO_FAILURE_ANALYSIS_CONCLUSIONS),
                 DailyFailureRecord.job_id.isnot(None),
                 # A queued Collector task has no analysis row until it starts;
                 # TaskManager's stable dedupe key makes a repeated scan safe.
-                # ``reused`` rows are legacy cross-job results and must be
-                # re-analyzed once so their report belongs to this concrete
-                # GitHub job instead of another test case.
-                or_(
-                    JobFailureAnalysis.id.is_(None),
-                    JobFailureAnalysis.analysis_status == "reused",
-                ),
+                JobFailureAnalysis.id.is_(None),
                 DailyFailureRecord.job_id.in_(new_job_ids),
             )
             .group_by(DailyFailureRecord.job_id)
             .order_by(latest_job_started_at.desc(), first_record_id)
         )
+        if enabled_at is not None:
+            candidate_query = candidate_query.where(
+                func.coalesce(CIJob.completed_at, CIJob.started_at) >= enabled_at,
+            )
         if active_job_ids:
             candidate_query = candidate_query.where(~DailyFailureRecord.job_id.in_(active_job_ids))
 
@@ -440,11 +441,20 @@ class CollectorRunner:
         force = triggered_by == "scheduler" or bool(task_params.get("force", False))
         async with SessionLocal() as db:
             if triggered_by == "scheduler":
-                from services.ci_agent_config import is_ci_auto_analysis_ready
+                from services.ci_agent_config import get_ci_auto_analysis_state
 
-                if not await is_ci_auto_analysis_ready(db):
+                auto_ready, enabled_at = await get_ci_auto_analysis_state(db)
+                if not auto_ready:
                     logger.info("Skipping automatic failure analysis for job %d: CI Agent auto_analysis not ready", job_id)
                     return
+                eligibility_filters = [
+                    CIJob.job_id == job_id,
+                    CIJob.conclusion.in_(AUTO_FAILURE_ANALYSIS_CONCLUSIONS),
+                ]
+                if enabled_at is not None:
+                    eligibility_filters.append(
+                        func.coalesce(CIJob.completed_at, CIJob.started_at) >= enabled_at,
+                    )
                 eligible = await db.scalar(
                     select(CIJob.job_id)
                     .join(
@@ -469,14 +479,14 @@ class CollectorRunner:
                             WorkflowConfig.auto_failure_analysis_enabled.is_(True),
                         ),
                     )
-                    .where(
-                        CIJob.job_id == job_id,
-                        CIJob.conclusion.in_(("failure", "timed_out", "startup_failure", "cancelled")),
-                    )
+                    .where(*eligibility_filters)
                     .limit(1)
                 )
                 if eligible is None:
-                    logger.info("Skipping automatic failure analysis for job %d without a linked persisted workflow", job_id)
+                    logger.info(
+                        "Skipping automatic failure analysis for job %d: ineligible workflow, conclusion, or predates auto-analysis activation",
+                        job_id,
+                    )
                     return
             await FailureAnalysisService().analyze_failed_job(
                 job_id=job_id,

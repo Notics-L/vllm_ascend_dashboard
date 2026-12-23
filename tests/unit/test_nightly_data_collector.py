@@ -393,7 +393,7 @@ def test_populate_daily_failure_records_uses_persisted_workflow_not_job_raw_name
     assert collector.last_materialized_job_ids == {123}
 
 
-def test_populate_daily_failure_records_marks_existing_jobs_for_auto_analysis():
+def test_populate_daily_failure_records_skips_existing_jobs_from_auto_analysis():
     now = datetime.now(UTC).replace(microsecond=0)
     report_date = now.astimezone(timezone(timedelta(hours=8))).date().isoformat()
     job = SimpleNamespace(
@@ -428,6 +428,7 @@ def test_populate_daily_failure_records_marks_existing_jobs_for_auto_analysis():
         job_name=job.job_name,
         job_id=123,
         run_id=456,
+        conclusion="failure",
         problem_category=None,
     )
     db = _FakeSession([
@@ -442,7 +443,7 @@ def test_populate_daily_failure_records_marks_existing_jobs_for_auto_analysis():
     count = asyncio.run(collector.populate_daily_failure_records())
 
     assert count == 0
-    assert collector.last_materialized_job_ids == {123}
+    assert collector.last_materialized_job_ids == set()
 
 
 def test_populate_daily_failure_records_replaces_cancelled_with_failure():
