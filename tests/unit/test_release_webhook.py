@@ -67,6 +67,19 @@ class TestExtractWebhookEvent:
     def test_missing_repository(self):
         assert extract_webhook_event("push", {"after": "abc", "ref": "refs/heads/x"}) is None
 
+    def test_pull_request_labels_extracted(self):
+        payload = _repo_payload(
+            action="opened",
+            number=1,
+            pull_request={
+                "head": {"sha": "a", "ref": "b"},
+                "labels": [{"name": "compat-exempt"}],
+            },
+        )
+        event = extract_webhook_event("pull_request", payload)
+        assert event is not None
+        assert event["labels"] == ["compat-exempt"]
+
 
 class TestVerifySignature:
     def test_valid_signature(self):
@@ -163,3 +176,17 @@ class TestPublishResults:
         text = render_summary_markdown(_parsed(), _results("block"))
         assert "发布件配套预检" in text
         assert "block 1" in text
+
+    def test_gate_decision_overrides_summary(self):
+        github = _FakeGithub()
+        results = _results("block")
+        results[0]["gate"] = {
+            "decision": "warn",
+            "mode": "warn",
+            "reason": "门禁模式为 warn，仅告警",
+            "blocked_findings": [],
+            "downgraded_findings": [],
+        }
+        asyncio.run(publish_results(github, _parsed(), results))
+        assert github.check_runs[0]["conclusion"] == "neutral"
+        assert "门禁" in github.check_runs[0]["title"]

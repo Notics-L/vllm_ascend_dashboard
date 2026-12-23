@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import ReleaseSnapshot, ReleaseWorkflow
 from release_management.dependency_parser import parse_repository_files
+from release_management.gate_apply import CONCLUSION_MAP, build_summary, evaluate_gate
 from release_management.preflight_service import PreflightService
 from release_management.snapshot_builder import SnapshotBuilder, build_snapshot
 from release_management.source_registry import PHASE_DECLARED, PHASE_RESOLVED
@@ -60,6 +61,11 @@ def extract_webhook_event(
             "commit_sha": commit_sha,
             "branch": head.get("ref"),
             "pr_number": payload.get("number") or pr.get("number"),
+            "labels": [
+                str(label.get("name"))
+                for label in (pr.get("labels") or [])
+                if label.get("name")
+            ],
             "sender": sender,
         }
 
@@ -79,6 +85,7 @@ def extract_webhook_event(
             "commit_sha": commit_sha,
             "branch": branch,
             "pr_number": None,
+            "labels": [],
             "sender": sender,
         }
 
@@ -165,12 +172,19 @@ def render_summary_markdown(parsed: dict[str, Any], results: list[dict[str, Any]
             )
             continue
         summary = item.get("summary") or {}
+        gate = item.get("gate") or {}
+        gate_text = (
+            f"｜门禁 `{gate.get('decision')}`（{gate.get('reason') or '—'}）"
+            if gate
+            else "｜门禁 未启用"
+        )
         lines.append(
             f"- **{item['workflow_name']}**：`{summary.get('status', 'unknown')}`"
             f" — block {summary.get('block_count', 0)}"
             f" / warn {summary.get('warn_count', 0)}"
             f" / info {summary.get('info_count', 0)}"
             f" / pass {summary.get('pass_count', 0)}"
+            f"{gate_text}"
         )
     lines.extend([
         "",
@@ -201,15 +215,27 @@ async def publish_results(
         if item["status"] != "evaluated":
             continue
         summary = item.get("summary") or {}
+        gate = item.get("gate") or {}
+        decision = str(gate.get("decision") or "")
+        conclusion = CONCLUSION_MAP.get(decision) or CHECK_CONCLUSION.get(
+            str(summary.get("status", "")), "neutral"
+        )
+        title = (
+            f"预检：{summary.get('status', 'unknown')}"
+            f"｜门禁：{decision or '未启用'}"
+        )
+        body = (
+            build_summary(gate, {**item, **summary})
+            if gate
+            else render_check_summary(item)
+        )
         try:
             await github.create_check_run(
                 name=f"三方件配套预检 · {item['workflow_name']}",
                 head_sha=parsed["commit_sha"],
-                title=f"预检结论：{summary.get('status', 'unknown')}",
-                summary=render_check_summary(item),
-                conclusion=CHECK_CONCLUSION.get(
-                    str(summary.get("status", "")), "neutral"
-                ),
+                title=title,
+                summary=body,
+                conclusion=conclusion,
             )
             published["check_runs"] += 1
         except Exception as exc:  # noqa: BLE001
@@ -292,12 +318,25 @@ async def handle_webhook(
                             else "webhook"
                         ),
                     )
+            gate = None
+            preflight_id = (result or {}).get("id")
+            if preflight_id is not None:
+                try:
+                    evaluated = await evaluate_gate(
+                        db,
+                        int(preflight_id),
+                        labels=parsed.get("labels") or [],
+                    )
+                    gate = (evaluated or {}).get("decision")
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Gate evaluation failed: %s", exc)
             results.append({
                 "workflow_id": workflow.id,
                 "workflow_name": workflow.workflow_name,
                 "status": "evaluated" if result else "pending_snapshot",
                 "collected_snapshots": collected,
                 "summary": (result or {}).get("summary"),
+                "gate": gate,
             })
         if github is not None and results:
             published = await publish_results(github, parsed, results)
