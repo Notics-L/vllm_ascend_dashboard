@@ -1,12 +1,22 @@
 """
 发布件管理 API 路由
 """
+import json
 import logging
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from sqlalchemy import func, select
 from starlette.responses import StreamingResponse
 
@@ -43,6 +53,7 @@ from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
 from release_management.service import ReleaseManagementService
 from release_management.third_party_service import ThirdPartyService
+from release_management.webhook_service import handle_webhook, verify_signature
 
 logger = logging.getLogger(__name__)
 
@@ -1900,4 +1911,26 @@ async def recompute_runtime_signals(
     if not texts:
         raise HTTPException(400, "请提供 log_text 或 log_texts")
     return await RuntimeSignalService(db).detect(run_id, texts)
+
+
+@router.post("/release-management/webhooks/github")
+async def github_webhook(db: DbSession, request: Request):
+    """GitHub Webhook：PR/push 触发 commit 预检。
+
+    需配置 GITHUB_WEBHOOK_SECRET（fail-closed）；GitHub 侧需设置
+    Content-Type: application/json 与相同的 secret，事件选择
+    Pull requests 与 Pushes。
+    """
+    if not settings.GITHUB_WEBHOOK_SECRET:
+        raise HTTPException(503, "未配置 GITHUB_WEBHOOK_SECRET，已拒绝 webhook 请求")
+    body = await request.body()
+    signature = request.headers.get("x-hub-signature-256")
+    if not verify_signature(settings.GITHUB_WEBHOOK_SECRET, body, signature):
+        raise HTTPException(401, "Webhook 签名校验失败")
+    try:
+        payload = json.loads(body or b"{}")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, "Webhook 载荷不是合法 JSON") from exc
+    event = request.headers.get("x-github-event")
+    return await handle_webhook(db, event, payload)
 

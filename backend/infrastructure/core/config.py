@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     GITHUB_TOKEN: str = ""
     GITHUB_OWNER: str = "vllm-project"
     GITHUB_REPO: str = "vllm-ascend"
+    # GitHub Webhook HMAC 密钥；为空时拒绝 webhook 请求（fail-closed）
+    GITHUB_WEBHOOK_SECRET: str = ""
 
     # Daily 模块独立调度服务的内部控制地址。
     DAILY_PIPELINE_SCHEDULER_URL: str = "http://daily-catalog:9001"
