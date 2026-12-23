@@ -150,6 +150,83 @@ async def collect_commit_snapshots(
     return stored
 
 
+CHECK_CONCLUSION = {"pass": "success", "warn": "neutral", "block": "failure"}
+
+
+def render_summary_markdown(parsed: dict[str, Any], results: list[dict[str, Any]]) -> str:
+    """将预检结果渲染为 PR 评论的 Markdown。"""
+    short_sha = str(parsed.get("commit_sha") or "")[:8]
+    lines = [f"## 发布件配套预检 · `{short_sha}`", ""]
+    for item in results:
+        if item["status"] != "evaluated":
+            lines.append(
+                f"- **{item['workflow_name']}**：待采集快照"
+                f"（已写入 {item.get('collected_snapshots', 0)} 个阶段）"
+            )
+            continue
+        summary = item.get("summary") or {}
+        lines.append(
+            f"- **{item['workflow_name']}**：`{summary.get('status', 'unknown')}`"
+            f" — block {summary.get('block_count', 0)}"
+            f" / warn {summary.get('warn_count', 0)}"
+            f" / info {summary.get('info_count', 0)}"
+            f" / pass {summary.get('pass_count', 0)}"
+        )
+    lines.extend([
+        "",
+        "_由发布件管理自动生成；阻断与豁免规则见「基线治理」页。_",
+    ])
+    return "\n".join(lines)
+
+
+def render_check_summary(item: dict[str, Any]) -> str:
+    summary = item.get("summary") or {}
+    return (
+        f"结论：{summary.get('status', 'unknown')}\n\n"
+        f"- block: {summary.get('block_count', 0)}\n"
+        f"- warn: {summary.get('warn_count', 0)}\n"
+        f"- info: {summary.get('info_count', 0)}\n"
+        f"- pass: {summary.get('pass_count', 0)}"
+    )
+
+
+async def publish_results(
+    github: "GitHubClient",
+    parsed: dict[str, Any],
+    results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """回写 Check Run 与 PR 评论，失败不影响主流程。"""
+    published: dict[str, Any] = {"check_runs": 0, "comment": False}
+    for item in results:
+        if item["status"] != "evaluated":
+            continue
+        summary = item.get("summary") or {}
+        try:
+            await github.create_check_run(
+                name=f"三方件配套预检 · {item['workflow_name']}",
+                head_sha=parsed["commit_sha"],
+                title=f"预检结论：{summary.get('status', 'unknown')}",
+                summary=render_check_summary(item),
+                conclusion=CHECK_CONCLUSION.get(
+                    str(summary.get("status", "")), "neutral"
+                ),
+            )
+            published["check_runs"] += 1
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Create check run failed: %s", exc)
+
+    pr_number = parsed.get("pr_number")
+    if pr_number:
+        try:
+            await github.create_pr_comment(
+                int(pr_number), render_summary_markdown(parsed, results)
+            )
+            published["comment"] = True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Create PR comment failed: %s", exc)
+    return published
+
+
 async def handle_webhook(
     db: AsyncSession,
     event: str | None,
@@ -184,6 +261,7 @@ async def handle_webhook(
         )
 
     results: list[dict[str, Any]] = []
+    published: dict[str, Any] = {"check_runs": 0, "comment": False}
     try:
         for workflow in workflows:
             result = await PreflightService(db).preflight_by_commit(
@@ -221,6 +299,8 @@ async def handle_webhook(
                 "collected_snapshots": collected,
                 "summary": (result or {}).get("summary"),
             })
+        if github is not None and results:
+            published = await publish_results(github, parsed, results)
     finally:
         if github is not None:
             await github.close()
@@ -230,4 +310,5 @@ async def handle_webhook(
         "status": "pending" if pending else "evaluated",
         "event": parsed,
         "results": results,
+        "published": published,
     }

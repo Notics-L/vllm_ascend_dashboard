@@ -1,9 +1,12 @@
 """Unit tests for GitHub webhook parsing and signature verification."""
+import asyncio
 import hmac
 from hashlib import sha256
 
 from release_management.webhook_service import (
     extract_webhook_event,
+    publish_results,
+    render_summary_markdown,
     verify_signature,
 )
 
@@ -80,3 +83,83 @@ class TestVerifySignature:
 
     def test_empty_secret_is_rejected(self):
         assert verify_signature("", b"body", "sha256=deadbeef") is False
+
+
+class _FakeGithub:
+    def __init__(self):
+        self.check_runs = []
+        self.comments = []
+
+    async def create_check_run(self, **kwargs):
+        self.check_runs.append(kwargs)
+
+    async def create_pr_comment(self, pr_number, body):
+        self.comments.append((pr_number, body))
+
+
+def _parsed(pr_number=7):
+    return {
+        "kind": "pull_request",
+        "commit_sha": "abcdef1234567890",
+        "pr_number": pr_number,
+        "branch": "feat/x",
+        "sender": "alice",
+    }
+
+
+def _results(status="block"):
+    return [
+        {
+            "workflow_id": 1,
+            "workflow_name": "Nightly",
+            "status": "evaluated",
+            "collected_snapshots": 0,
+            "summary": {
+                "status": status,
+                "block_count": 1,
+                "warn_count": 0,
+                "info_count": 0,
+                "pass_count": 2,
+            },
+        }
+    ]
+
+
+class TestPublishResults:
+    def test_block_maps_to_failure_and_comment_created(self):
+        github = _FakeGithub()
+        published = asyncio.run(publish_results(github, _parsed(), _results("block")))
+        assert published == {"check_runs": 1, "comment": True}
+        assert github.check_runs[0]["conclusion"] == "failure"
+        assert github.comments[0][0] == 7
+
+    def test_pass_maps_to_success(self):
+        github = _FakeGithub()
+        asyncio.run(publish_results(github, _parsed(), _results("pass")))
+        assert github.check_runs[0]["conclusion"] == "success"
+
+    def test_push_without_pr_skips_comment(self):
+        github = _FakeGithub()
+        published = asyncio.run(
+            publish_results(github, _parsed(pr_number=None), _results("warn"))
+        )
+        assert published["comment"] is False
+        assert github.comments == []
+        assert github.check_runs[0]["conclusion"] == "neutral"
+
+    def test_pending_result_skips_check_run(self):
+        github = _FakeGithub()
+        results = [{
+            "workflow_id": 1,
+            "workflow_name": "Nightly",
+            "status": "pending_snapshot",
+            "collected_snapshots": 0,
+            "summary": None,
+        }]
+        asyncio.run(publish_results(github, _parsed(), results))
+        assert github.check_runs == []
+
+    def test_render_markdown_contains_status(self):
+        text = render_summary_markdown(_parsed(), _results("block"))
+        assert "发布件配套预检" in text
+        assert "block 1" in text
