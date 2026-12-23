@@ -35,6 +35,28 @@ export interface CIResult {
 
 export type WorkflowStatusCategory = 'PR' | 'Daily' | 'scheduled' | 'Weekly' | 'Image' | 'Other'
 
+/**
+ * 内部硬编码的 Workflow 分类展示名映射（仅用于前端展示层转换）：
+ * - 后端 `/ci/workflow-status` 接口、筛选参数（`categories=scheduled`）及浏览器 `localStorage`
+ *   均继续保留原始规范键值 `'scheduled'`，以兼容既有规则、接口调用与本地缓存；
+ * - 展示给用户时硬编码将 `'scheduled'` 转换为 `'Nightly'`（其余分类保持原名）。
+ */
+export const WORKFLOW_STATUS_CATEGORY_LABELS: Record<WorkflowStatusCategory, string> = {
+  PR: 'PR',
+  Daily: 'Daily',
+  scheduled: 'Nightly',
+  Weekly: 'Weekly',
+  Image: 'Image',
+  Other: 'Other',
+}
+
+/**
+ * 将后端 Workflow 分类原始值转换为前端展示文案（硬编码内部转换：`scheduled` -> `Nightly`）。
+ */
+export function getWorkflowStatusCategoryLabel(category: WorkflowStatusCategory | string): string {
+  return WORKFLOW_STATUS_CATEGORY_LABELS[category as WorkflowStatusCategory] ?? category
+}
+
 export interface WorkflowCaseStats {
   total: number
   success: number

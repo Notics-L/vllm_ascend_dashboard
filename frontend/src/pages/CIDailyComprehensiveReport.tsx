@@ -31,6 +31,7 @@ import {
   autoAnalyzeComprehensiveReport,
   collectComprehensiveRawLogs,
   downloadComprehensiveReport,
+  getWorkflowStatusCategoryLabel,
   triggerSync,
   type CIResult,
   type ComprehensiveReport,
@@ -590,7 +591,7 @@ function CIDailyComprehensiveReport() {
                   ))
                 }}
               >
-                {category}
+                {getWorkflowStatusCategoryLabel(category)}
               </Checkbox>
             ))}
             <Button
