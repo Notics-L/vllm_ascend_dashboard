@@ -286,6 +286,9 @@ export interface ThirdPartySnapshotComponent {
   repository_url: string | null
   baseline_status: 'compliant' | 'violation' | 'no_baseline'
   approved_versions: string[]
+  baseline_source?: 'manual' | 'auto_green' | null
+  baseline_level?: 'hard' | 'soft' | null
+  baseline_confidence?: number | null
   primary_reason?: string | null
   confidence?: number | null
   parse_ok?: boolean

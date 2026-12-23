@@ -28,6 +28,42 @@ logger = logging.getLogger(__name__)
 # 版本号通用后缀：B020, RC1, rc1, master 等
 _VER = r"(\d+(?:\.\d+)*[A-Za-z0-9._-]*?)(?=[\s,;)\]]|$)"
 
+# 自动软基线：最近 N 次绿色构建中，组件版本出现比例达阈值即视为稳定组合
+AUTO_BASELINE_WINDOW = 5
+AUTO_BASELINE_RATIO = 0.8
+
+
+def derive_auto_baseline(
+    version_counts: dict[str, dict[str, int]],
+    total_runs: int,
+    ratio: float = AUTO_BASELINE_RATIO,
+) -> dict[str, dict[str, Any]]:
+    """由历史绿色构建的版本分布推导软基线。
+
+    version_counts: {组件名: {归一化版本: 出现该版本的 run 数}}
+    返回: {组件名: {version, ratio, runs}}，仅保留覆盖率 >= ratio 的组件。
+    """
+    if total_runs <= 0:
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for component, counts in version_counts.items():
+        best_version: str | None = None
+        best_count = 0
+        for version, count in counts.items():
+            if count > best_count:
+                best_version, best_count = version, count
+        if best_version is None:
+            continue
+        coverage = best_count / total_runs
+        if coverage >= ratio:
+            result[component] = {
+                "version": best_version,
+                "ratio": round(coverage, 4),
+                "runs": best_count,
+            }
+    return result
+
+
 DETECTION_PATTERNS: dict[str, dict[str, str]] = {
     # ── vLLM ──
     "vLLM": {
@@ -1043,22 +1079,72 @@ class ThirdPartyService:
             for source in sources
         ]
 
+    async def _load_auto_baseline_map(self, run: ReleaseBuildRun) -> dict[str, dict[str, Any]]:
+        """基于最近 N 次绿色构建推导软基线（L3）。"""
+        history_ids = (await self.db.execute(
+            select(ReleaseBuildRun.id)
+            .where(
+                ReleaseBuildRun.workflow_id == run.workflow_id,
+                ReleaseBuildRun.id != run.id,
+                ReleaseBuildRun.status == "success",
+                exists().where(ReleaseThirdPartyVersion.run_id == ReleaseBuildRun.id),
+            )
+            .order_by(ReleaseBuildRun.created_at_remote.desc())
+            .limit(AUTO_BASELINE_WINDOW)
+        )).scalars().all()
+        if not history_ids:
+            return {}
+
+        rows = (await self.db.execute(
+            select(
+                ReleaseThirdPartyVersion.component_name,
+                ReleaseThirdPartyVersion.component_version,
+                ReleaseThirdPartyVersion.run_id,
+            ).where(ReleaseThirdPartyVersion.run_id.in_(history_ids))
+        )).all()
+
+        per_run: dict[tuple[str, str], set[int]] = {}
+        for name, version, run_id in rows:
+            if not name or not version:
+                continue
+            normalized = normalize_version(version)
+            if not normalized:
+                continue
+            per_run.setdefault((name, normalized), set()).add(run_id)
+
+        counts: dict[str, dict[str, int]] = {}
+        for (name, normalized), run_ids in per_run.items():
+            counts.setdefault(name, {})[normalized] = len(run_ids)
+
+        return derive_auto_baseline(counts, len(history_ids))
+
     def _baseline_payload(
         self,
         name: str,
         version: str,
         baseline_map: dict[str, ReleaseThirdPartyBaseline],
-    ) -> tuple[str, list[str]]:
+        auto_baseline_map: dict[str, dict[str, Any]] | None = None,
+    ) -> tuple[str, list[str], str | None, str | None, float | None]:
         baseline = baseline_map.get(name)
-        if not baseline:
-            return "no_baseline", []
-        approved_versions = json.loads(baseline.approved_versions or "[]")
-        status = (
-            "compliant"
-            if self._check_compliance(version, baseline)
-            else "violation"
-        )
-        return status, approved_versions
+        if baseline:
+            approved_versions = json.loads(baseline.approved_versions or "[]")
+            status = (
+                "compliant"
+                if self._check_compliance(version, baseline)
+                else "violation"
+            )
+            return status, approved_versions, "manual", "hard", 1.0
+
+        auto = (auto_baseline_map or {}).get(name)
+        if auto:
+            status = (
+                "compliant"
+                if normalize_version(version) == auto["version"]
+                else "violation"
+            )
+            return status, [auto["version"]], "auto_green", "soft", auto["ratio"]
+
+        return "no_baseline", [], None, None, None
 
     async def _get_snapshot_payload(
         self, run: ReleaseBuildRun
@@ -1075,6 +1161,7 @@ class ThirdPartyService:
                 select(ReleaseThirdPartyBaseline).where(ReleaseThirdPartyBaseline.is_active)
             )).scalars().all()
         }
+        auto_baseline_map = await self._load_auto_baseline_map(run)
 
         states: dict[tuple[str, str | None], dict[str, Any]] = {}
         phases: list[dict[str, Any]] = []
@@ -1160,9 +1247,13 @@ class ThirdPartyService:
             name = state.get("component_name") or _state_key[0]
             item: ReleaseSnapshotItem = state["item"]
             version = item.public_version or item.raw_version
-            baseline_status, approved_versions = self._baseline_payload(
-                name, version, baseline_map
-            )
+            (
+                baseline_status,
+                approved_versions,
+                baseline_source,
+                baseline_level,
+                baseline_confidence,
+            ) = self._baseline_payload(name, version, baseline_map, auto_baseline_map)
             sources = self._sources_payload(state["sources"])
             components.append({
                 "component_name": name,
@@ -1196,6 +1287,9 @@ class ThirdPartyService:
                 "parse_note": item.parse_note,
                 "baseline_status": baseline_status,
                 "approved_versions": approved_versions,
+                "baseline_source": baseline_source,
+                "baseline_level": baseline_level,
+                "baseline_confidence": baseline_confidence,
                 "sources": sources,
             })
 
@@ -1329,6 +1423,7 @@ class ThirdPartyService:
             select(ReleaseThirdPartyBaseline).where(ReleaseThirdPartyBaseline.is_active)
         )
         baseline_map = {b.component_name: b for b in baselines_result.scalars().all()}
+        auto_baseline_map = await self._load_auto_baseline_map(run)
 
         grouped: dict[str, list[ReleaseThirdPartyVersion]] = {}
         for v in versions:
@@ -1352,16 +1447,15 @@ class ThirdPartyService:
             display_version = chosen_key or chosen.component_version
             _, artifact = split_artifact_version(chosen.component_version)
 
-            baseline = baseline_map.get(name)
-            baseline_status = "no_baseline"
-            approved_versions: list[str] = []
-            if baseline:
-                approved_versions = json.loads(baseline.approved_versions or "[]")
-                baseline_status = (
-                    "compliant"
-                    if self._check_compliance(display_version, baseline)
-                    else "violation"
-                )
+            (
+                baseline_status,
+                approved_versions,
+                baseline_source,
+                baseline_level,
+                baseline_confidence,
+            ) = self._baseline_payload(
+                name, display_version, baseline_map, auto_baseline_map
+            )
 
             components.append({
                 "component_name": name,
@@ -1378,6 +1472,9 @@ class ThirdPartyService:
                 "repository_url": chosen.repository_url,
                 "baseline_status": baseline_status,
                 "approved_versions": approved_versions,
+                "baseline_source": baseline_source,
+                "baseline_level": baseline_level,
+                "baseline_confidence": baseline_confidence,
             })
 
         components.sort(key=lambda c: c["component_name"])

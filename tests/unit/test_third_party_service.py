@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from release_management.third_party_service import (
     ThirdPartyService,
+    derive_auto_baseline,
     normalize_version,
     split_artifact_version,
     version_key,
@@ -104,3 +105,22 @@ class TestLogExtraction:
             "CANN": "921",
             "memfabric_hybrid": "1.3.1",
         }
+
+
+class TestAutoBaseline:
+    def test_stable_version_becomes_soft_baseline(self):
+        result = derive_auto_baseline({"torch": {"2.13.0": 4, "2.12.0": 1}}, 5)
+        assert result["torch"]["version"] == "2.13.0"
+        assert result["torch"]["ratio"] == 0.8
+        assert result["torch"]["runs"] == 4
+
+    def test_unstable_component_is_excluded(self):
+        result = derive_auto_baseline({"triton": {"3.2.0": 2, "3.1.0": 3}}, 5)
+        assert "triton" not in result
+
+    def test_empty_history_returns_empty(self):
+        assert derive_auto_baseline({"torch": {"2.13.0": 0}}, 0) == {}
+
+    def test_tie_prefers_first_max(self):
+        result = derive_auto_baseline({"torch": {"2.13.0": 5, "2.12.0": 5}}, 5)
+        assert result["torch"]["ratio"] == 1.0

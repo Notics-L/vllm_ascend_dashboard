@@ -75,6 +75,7 @@ import {
   type ThirdPartyVersionHistory,
   type ThirdPartyRunItem,
   type ThirdPartySnapshot,
+  type ThirdPartySnapshotComponent,
   type ThirdPartyRunDiff,
   type ThirdPartyDiffItem,
   type ThirdPartyDependencyTree,
@@ -1244,8 +1245,19 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       title: '基线',
       dataIndex: 'baseline_status',
-      width: 90,
-      render: (status: string) => <BaselineStatusTag status={status} />,
+      width: 118,
+      render: (status: string, record: ThirdPartySnapshotComponent) => (
+        <Space size={4} wrap>
+          <BaselineStatusTag status={status} />
+          {record.baseline_source === 'auto_green' && (
+            <Tooltip
+              title={`按最近绿色构建自动生成（覆盖率 ${Math.round((record.baseline_confidence ?? 0) * 100)}%）`}
+            >
+              <Tag color="blue" bordered={false}>自动</Tag>
+            </Tooltip>
+          )}
+        </Space>
+      ),
     },
     {
       title: '批准版本',
