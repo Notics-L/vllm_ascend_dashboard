@@ -871,6 +871,16 @@ async def list_baselines(
     return await tp.list_baselines()
 
 
+@router.get("/release-management/third-party/baselines/auto")
+async def list_auto_baselines(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(..., description="发布件工作流 ID"),
+):
+    """列出由最近绿色构建自动推导的软基线候选。"""
+    return await ThirdPartyService(db).list_auto_baselines(workflow_id)
+
+
 @router.post("/release-management/third-party/baselines")
 async def create_or_update_baseline(
     db: DbSession,

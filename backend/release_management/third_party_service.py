@@ -557,6 +557,63 @@ class ThirdPartyService:
 
         return sorted(component_map.values(), key=lambda c: c["component_name"])
 
+    async def list_auto_baselines(self, workflow_id: int) -> list[dict[str, Any]]:
+        """列出某工作流由绿色构建自动推导的软基线候选。"""
+        history_ids = (await self.db.execute(
+            select(ReleaseBuildRun.id)
+            .where(
+                ReleaseBuildRun.workflow_id == workflow_id,
+                ReleaseBuildRun.status == "success",
+                exists().where(ReleaseThirdPartyVersion.run_id == ReleaseBuildRun.id),
+            )
+            .order_by(ReleaseBuildRun.created_at_remote.desc())
+            .limit(AUTO_BASELINE_WINDOW)
+        )).scalars().all()
+        if not history_ids:
+            return []
+
+        rows = (await self.db.execute(
+            select(
+                ReleaseThirdPartyVersion.component_name,
+                ReleaseThirdPartyVersion.component_version,
+                ReleaseThirdPartyVersion.run_id,
+                ReleaseThirdPartyVersion.component_category,
+            ).where(ReleaseThirdPartyVersion.run_id.in_(history_ids))
+        )).all()
+
+        per_run: dict[tuple[str, str], set[int]] = {}
+        category: dict[str, str | None] = {}
+        for name, version, run_id, cat in rows:
+            if not name or not version:
+                continue
+            normalized = normalize_version(version)
+            if not normalized:
+                continue
+            per_run.setdefault((name, normalized), set()).add(run_id)
+            category.setdefault(name, cat)
+
+        counts: dict[str, dict[str, int]] = {}
+        for (name, normalized), run_ids in per_run.items():
+            counts.setdefault(name, {})[normalized] = len(run_ids)
+
+        auto = derive_auto_baseline(counts, len(history_ids))
+        manual_names = set((await self.db.execute(
+            select(ReleaseThirdPartyBaseline.component_name)
+        )).scalars().all())
+
+        return [
+            {
+                "component_name": name,
+                "component_category": category.get(name),
+                "version": info["version"],
+                "ratio": info["ratio"],
+                "runs": info["runs"],
+                "total_runs": len(history_ids),
+                "promoted": name in manual_names,
+            }
+            for name, info in sorted(auto.items())
+        ]
+
     async def list_baselines(self) -> list[dict[str, Any]]:
         result = await self.db.execute(
             select(ReleaseThirdPartyBaseline).order_by(

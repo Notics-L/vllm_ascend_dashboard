@@ -162,6 +162,16 @@ export interface ThirdPartyComponent {
   baseline_status?: 'compliant' | 'violation' | 'no_baseline'
 }
 
+export interface AutoBaseline {
+  component_name: string
+  component_category?: string | null
+  version: string
+  ratio: number
+  runs: number
+  total_runs: number
+  promoted: boolean
+}
+
 export interface ThirdPartyBaseline {
   id: number
   component_name: string
@@ -963,6 +973,14 @@ export const getVersionHistory = async (componentName: string, limit = 50, branc
 
 export const getBaselines = async () => {
   const response = await api.get<ThirdPartyBaseline[]>('/release-management/third-party/baselines')
+  return response.data
+}
+
+export const getAutoBaselines = async (workflowId: number) => {
+  const response = await api.get<AutoBaseline[]>(
+    '/release-management/third-party/baselines/auto',
+    { params: { workflow_id: workflowId } },
+  )
   return response.data
 }
 

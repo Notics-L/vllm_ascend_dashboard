@@ -12,6 +12,7 @@ import {
   message,
   Modal,
   Popconfirm,
+  Progress,
   Row,
   Select,
   Space,
@@ -49,6 +50,7 @@ import {
   SafetyOutlined,
   SearchOutlined,
   SwapOutlined,
+  ThunderboltOutlined,
   UploadOutlined,
 } from '@ant-design/icons'
 
@@ -56,6 +58,7 @@ import {
   getThirdPartyOverview,
   getVersionHistory,
   getBaselines,
+  getAutoBaselines,
   createOrUpdateBaseline,
   deleteBaseline,
   exportBaselines,
@@ -69,6 +72,7 @@ import {
   resolveDependencyTree,
   getDependencyTreeDiff,
   type ThirdPartyComponent,
+  type AutoBaseline,
   type ThirdPartyBaseline,
   type ThirdPartyBaselineImportRow,
   type ThirdPartyBaselineImportPreview,
@@ -829,6 +833,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
+  const [autoBaselines, setAutoBaselines] = useState<AutoBaseline[]>([])
+  const [autoLoading, setAutoLoading] = useState(false)
   const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
@@ -889,6 +895,41 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const loadBaselines = useCallback(() => {
     getBaselines().then(setBaselines).catch(() => {})
   }, [])
+
+  const loadAutoBaselines = useCallback((wf: number | undefined) => {
+    if (!wf) {
+      setAutoBaselines([])
+      return
+    }
+    setAutoLoading(true)
+    getAutoBaselines(wf)
+      .then(setAutoBaselines)
+      .catch(() => setAutoBaselines([]))
+      .finally(() => setAutoLoading(false))
+  }, [])
+
+  useEffect(() => {
+    loadAutoBaselines(wfId)
+  }, [wfId, loadAutoBaselines])
+
+  const handlePromoteAutoBaseline = async (row: AutoBaseline) => {
+    try {
+      await createOrUpdateBaseline({
+        component_name: row.component_name,
+        component_category: row.component_category || undefined,
+        approved_versions: [row.version],
+        min_version: null,
+        max_version: null,
+        notes: `由最近 ${row.total_runs} 次绿色构建自动晋级（覆盖率 ${Math.round(row.ratio * 100)}%）`,
+        is_active: true,
+      })
+      message.success(`${row.component_name} 已晋级为硬基线`)
+      loadBaselines()
+      loadAutoBaselines(wfId)
+    } catch {
+      message.error('晋级失败，请重试')
+    }
+  }
 
   const handleBatchDeleteBaselines = async () => {
     try {
@@ -2019,9 +2060,99 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </div>
   )
 
+  const autoBaselineColumns: TableColumnsType<AutoBaseline> = [
+    { title: '组件', dataIndex: 'component_name', width: 200 },
+    {
+      title: '建议版本',
+      dataIndex: 'version',
+      width: 140,
+      render: (v: string) => <Tag color="geekblue">{v}</Tag>,
+    },
+    {
+      title: '覆盖率',
+      dataIndex: 'ratio',
+      width: 140,
+      render: (v: number) => <Progress percent={Math.round(v * 100)} size="small" />,
+    },
+    {
+      title: '样本',
+      width: 130,
+      render: (_: unknown, r: AutoBaseline) => `${r.runs}/${r.total_runs} 次绿色`,
+    },
+    {
+      title: '状态',
+      dataIndex: 'promoted',
+      width: 100,
+      render: (p: boolean) =>
+        p ? <Tag color="green">已晋级</Tag> : <Tag color="orange">待晋级</Tag>,
+    },
+    {
+      title: '操作',
+      width: 130,
+      render: (_: unknown, r: AutoBaseline) => (
+        <Button
+          size="small"
+          type="link"
+          disabled={r.promoted}
+          onClick={() => handlePromoteAutoBaseline(r)}
+        >
+          晋级为硬基线
+        </Button>
+      ),
+    },
+  ]
+
+  const autoBaselineCard = (
+    <Card
+      bordered={false}
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={
+        <span>
+          <ThunderboltOutlined /> 自动软基线
+          {autoBaselines.length > 0 && (
+            <Tag color="blue" style={{ marginLeft: 8 }}>{autoBaselines.length}</Tag>
+          )}
+        </span>
+      }
+      extra={
+        <Space>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            最近 5 次绿色构建 · 覆盖率 ≥ 80%
+          </Text>
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            onClick={() => loadAutoBaselines(wfId)}
+            disabled={!wfId}
+          >
+            刷新
+          </Button>
+        </Space>
+      }
+    >
+      {!wfId ? (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="请先在“发布件体检”中选择工作流"
+        />
+      ) : (
+        <Table
+          dataSource={autoBaselines}
+          rowKey="component_name"
+          size="small"
+          loading={autoLoading}
+          pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 条候选` }}
+          columns={autoBaselineColumns}
+        />
+      )}
+    </Card>
+  )
+
   /* ─── 基线治理：低频运维（基线 + 规则 + 门禁） ─── */
   const governanceTab = (
     <div>
+      {autoBaselineCard}
       {baselineTab}
       <Collapse
         style={{ marginTop: 16 }}
