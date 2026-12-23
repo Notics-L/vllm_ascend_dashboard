@@ -274,7 +274,36 @@ async def test_build_report_7d_reuses_window_for_trends_and_scopes_lookups(monke
             root_cause_summary="NPU timeout",
             agent_trace=[{"step": 1, "payload": "big" * 500}],
         )
+        # Untracked Image build run + job (should NOT even be queried by _query_jobs)
+        untracked_run = CIResult(
+            workflow_name="Image Build",
+            run_id=9099,
+            run_number=99,
+            status="completed",
+            conclusion="success",
+            event="schedule",
+            branch="main",
+            hardware="A3",
+            started_at=run_dt_utc,
+            completed_at=run_dt_utc + timedelta(minutes=10),
+            duration_seconds=600,
+            data=json.dumps({"name": "Image Build", "run_attempt": 1}),
+        )
+        untracked_job = CIJob(
+            job_id=9999,
+            run_id=9099,
+            workflow_name="Image Build",
+            job_name="build-image",
+            status="completed",
+            conclusion="success",
+            started_at=run_dt_utc,
+            completed_at=run_dt_utc + timedelta(minutes=10),
+            hardware="A3",
+            data=json.dumps({"run_attempt": 1}),
+        )
         db.add(run)
+        db.add(untracked_run)
+        db.add(untracked_job)
         db.add(stale_job)
         db.add(passed_job)
         db.add(always_pass_job)
@@ -286,13 +315,19 @@ async def test_build_report_7d_reuses_window_for_trends_and_scopes_lookups(monke
 
         builder = CIDailyReportBuilder(db)  # type: ignore[arg-type]
 
+        captured_job_run_ids: list[list[int]] = []
         captured_rerun_keys: list[set[tuple[str, str, str]]] = []
         captured_analysis_ids: list[set[int]] = []
         captured_steps_ids: list[set[int]] = []
 
+        orig_query_jobs = builder._query_jobs
         orig_rerun = builder._query_rerun_jobs
         orig_analyses = builder._query_analyses
         orig_steps = builder._query_job_steps_data
+
+        async def _spy_query_jobs(start, end, run_ids, *args, **kwargs):
+            captured_job_run_ids.append(list(run_ids))
+            return await orig_query_jobs(start, end, run_ids, *args, **kwargs)
 
         async def _spy_rerun(keys, *args, **kwargs):
             captured_rerun_keys.append(set(keys))
@@ -306,6 +341,7 @@ async def test_build_report_7d_reuses_window_for_trends_and_scopes_lookups(monke
             captured_steps_ids.append(set(ids))
             return await orig_steps(ids)
 
+        monkeypatch.setattr(builder, "_query_jobs", _spy_query_jobs)
         monkeypatch.setattr(builder, "_query_rerun_jobs", _spy_rerun)
         monkeypatch.setattr(builder, "_query_analyses", _spy_analyses)
         monkeypatch.setattr(builder, "_query_job_steps_data", _spy_steps)
@@ -337,6 +373,9 @@ async def test_build_report_7d_reuses_window_for_trends_and_scopes_lookups(monke
         assert failure["failed_steps"] == ["Run Pytest (YAML)"]
         assert failure["root_cause_summary"] == "NPU timeout"
 
+        # Untracked Image run (9099) is excluded from _query_jobs while still counted in runs/trends
+        assert captured_job_run_ids == [[9001]]
+
         # Scoped lookups never include passed jobs (9101/9103) or stale attempt-1 failure
         assert captured_rerun_keys == [{("Nightly-A3", failed_job.job_name, "main")}]
         assert 9101 not in captured_analysis_ids[0]
@@ -354,9 +393,10 @@ async def test_build_report_7d_reuses_window_for_trends_and_scopes_lookups(monke
         ]
         assert len(ci_results_full_queries) == 1
 
-        # Trend day matching run_bj_date reflects the exact 66.7% case_pass_rate
+        # Trend day matching run_bj_date reflects both runs (total=2) and exact 66.7% case_pass_rate
         day_trend = next(p for p in report["trends"] if p["date"] == run_bj_date.strftime("%Y-%m-%d"))
-        assert day_trend["total"] == 1
+        assert day_trend["total"] == 2
+        assert day_trend["passed"] == 1
         assert day_trend["failed"] == 1
         assert day_trend["case_pass_rate"] == 66.7
 
