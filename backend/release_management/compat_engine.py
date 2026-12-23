@@ -11,6 +11,7 @@ from release_management.compat_rule_service import (
     match_environment,
     version_satisfies,
 )
+from release_management.version_model import normalize_version
 
 CORE_NPU_COMPONENTS = {"torch-npu", "cann", "vllm ascend"}
 LOW_CONFIDENCE = 0.6
@@ -336,3 +337,55 @@ def evaluate_snapshot(
         "findings": findings,
         "summary": summarize(findings),
     }
+
+
+def detect_stage_conflicts(
+    items_by_phase: dict[str, list[Any]],
+) -> list[dict[str, Any]]:
+    """检测声明态（精确 pin）与解析态锁定版本不一致，产出 finding。
+
+    仅比较精确声明（is_pinned），避免 ``>=2.0`` 之类的范围约束误报。
+    """
+    declared_items = items_by_phase.get("declared") or []
+    resolved_items = items_by_phase.get("resolved") or []
+    if not declared_items or not resolved_items:
+        return []
+
+    resolved: dict[str, str] = {}
+    for item in resolved_items:
+        name = _get(item, "component_name")
+        version = _get(item, "public_version") or _get(item, "raw_version")
+        if name and version:
+            resolved.setdefault(str(name), str(version))
+
+    findings: list[dict[str, Any]] = []
+    for item in declared_items:
+        if not _get(item, "is_pinned"):
+            continue
+        name = _get(item, "component_name")
+        if not name or name not in resolved:
+            continue
+        declared_version = _get(item, "public_version") or _get(item, "raw_version")
+        if not declared_version:
+            continue
+        resolved_version = resolved[name]
+        if normalize_version(str(declared_version)) == normalize_version(resolved_version):
+            continue
+        findings.append({
+            "rule_id": None,
+            "rule_name": "stage-consistency",
+            "left_component": name,
+            "right_component": None,
+            "status": "warning",
+            "severity": "warn",
+            "confidence": 0.95,
+            "message": (
+                f"{name} 声明版本 {declared_version} 与锁定版本 {resolved_version} 不一致"
+            ),
+            "evidence": {
+                "kind": "stage_conflict",
+                "declared_version": str(declared_version),
+                "resolved_version": resolved_version,
+            },
+        })
+    return findings

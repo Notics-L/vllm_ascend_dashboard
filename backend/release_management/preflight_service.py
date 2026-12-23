@@ -17,6 +17,7 @@ from infrastructure.persistence.models import (
 )
 from release_management.compat_engine import (
     aggregate_findings,
+    detect_stage_conflicts,
     evaluate_snapshot,
     summarize,
 )
@@ -105,6 +106,10 @@ class PreflightService:
         snapshots = await self._snapshots(workflow_id, commit_sha)
         if not snapshots:
             return None
+        items_by_phase: dict[str, list[ReleaseSnapshotItem]] = {}
+        for snapshot in snapshots:
+            items_by_phase[snapshot.phase] = await self._items(snapshot.id)
+        stage_findings = detect_stage_conflicts(items_by_phase)
         repo_owner, repo_name = await self._workflow_repo(workflow_id)
         rules = await self._active_rules(repo_owner, repo_name)
 
@@ -114,8 +119,21 @@ class PreflightService:
         merged_env: dict[str, Any] = {}
 
         for snapshot in snapshots:
-            items = await self._items(snapshot.id)
+            items = items_by_phase.get(snapshot.phase, [])
             result = evaluate_snapshot(snapshot, items, rules, env_override)
+            if snapshot.phase == "declared" and stage_findings:
+                result["findings"] = [
+                    *result["findings"],
+                    *[
+                        {
+                            **finding,
+                            "phase": snapshot.phase,
+                            "snapshot_id": snapshot.id,
+                        }
+                        for finding in stage_findings
+                    ],
+                ]
+                result["summary"] = summarize(result["findings"])
             await replace_findings(self.db, snapshot.id, result["findings"])
             phase_summary[result["phase"]] = result["summary"]
             phase_results.append({
