@@ -186,6 +186,14 @@ def render_summary_markdown(parsed: dict[str, Any], results: list[dict[str, Any]
             f" / pass {summary.get('pass_count', 0)}"
             f"{gate_text}"
         )
+        details = item.get("findings") or []
+        for detail in details[:10]:
+            lines.append(
+                f"  - `{detail.get('severity')}` {detail.get('component') or '—'}"
+                f"：{detail.get('message') or '—'}"
+            )
+        if len(details) > 10:
+            lines.append(f"  - … 共 {len(details)} 项，详见发布件管理")
     lines.extend([
         "",
         "_由发布件管理自动生成；阻断与豁免规则见「基线治理」页。_",
@@ -330,6 +338,17 @@ async def handle_webhook(
                     gate = (evaluated or {}).get("decision")
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Gate evaluation failed: %s", exc)
+            findings = [
+                {
+                    "component": finding.get("left_component")
+                    or finding.get("right_component"),
+                    "status": finding.get("status"),
+                    "severity": finding.get("severity"),
+                    "message": finding.get("message"),
+                }
+                for finding in ((result or {}).get("findings") or [])
+                if finding.get("status") != "pass"
+            ]
             results.append({
                 "workflow_id": workflow.id,
                 "workflow_name": workflow.workflow_name,
@@ -337,6 +356,7 @@ async def handle_webhook(
                 "collected_snapshots": collected,
                 "summary": (result or {}).get("summary"),
                 "gate": gate,
+                "findings": findings,
             })
         if github is not None and results:
             published = await publish_results(github, parsed, results)

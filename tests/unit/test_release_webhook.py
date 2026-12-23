@@ -134,6 +134,14 @@ def _results(status="block"):
                 "info_count": 0,
                 "pass_count": 2,
             },
+            "findings": [
+                {
+                    "component": "torch",
+                    "status": "violation",
+                    "severity": "block",
+                    "message": "torch 与 triton 不兼容",
+                }
+            ],
         }
     ]
 
@@ -176,6 +184,11 @@ class TestPublishResults:
         text = render_summary_markdown(_parsed(), _results("block"))
         assert "发布件配套预检" in text
         assert "block 1" in text
+
+    def test_render_markdown_lists_findings(self):
+        text = render_summary_markdown(_parsed(), _results("block"))
+        assert "torch" in text
+        assert "torch 与 triton 不兼容" in text
 
     def test_gate_decision_overrides_summary(self):
         github = _FakeGithub()
