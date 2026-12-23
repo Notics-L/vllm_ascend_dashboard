@@ -44,6 +44,31 @@ def calc_duration(start: str | None, end: str | None) -> float:
         return 0.0
 
 
+FAILED_RUN_STATUSES = {"failure", "timed_out", "startup_failure"}
+
+
+def is_failed_run_status(status: str | None) -> bool:
+    """判断构建状态是否属于需要自动溯源的失败类。"""
+    return str(status or "").lower() in FAILED_RUN_STATUSES
+
+
+def select_dependency_files(paths: list[str], limit: int = 20) -> list[str]:
+    """从仓库文件树中挑选与三方依赖相关的文件，根目录优先。"""
+    selected: list[str] = []
+    for path in paths:
+        basename = path.rsplit("/", 1)[-1]
+        if (
+            (basename.startswith("requirements") and basename.endswith(".txt"))
+            or (basename.startswith("constraints") and basename.endswith(".txt"))
+            or basename in ("pyproject.toml", "uv.lock", "poetry.lock", "requirements.lock")
+            or basename.endswith(".lock")
+            or basename.startswith("Dockerfile")
+        ):
+            selected.append(path)
+    selected.sort(key=lambda p: (p.count("/"), p))
+    return selected[:limit]
+
+
 class ReleaseWorkflowCollector:
     """发布件工作流采集器"""
 
@@ -538,20 +563,8 @@ class ReleaseWorkflowCollector:
             logger.warning(f"Failed to list repository tree for run {run_record_id}: {e}")
             return {}
 
-        selected: list[str] = []
-        for path in paths:
-            basename = path.rsplit("/", 1)[-1]
-            if (
-                (basename.startswith("requirements") and basename.endswith(".txt"))
-                or (basename.startswith("constraints") and basename.endswith(".txt"))
-                or basename in ("pyproject.toml", "uv.lock", "poetry.lock", "requirements.lock")
-                or basename.endswith(".lock")
-                or basename.startswith("Dockerfile")
-            ):
-                selected.append(path)
         # 根目录优先，限制数量控制 API 调用
-        selected.sort(key=lambda p: (p.count("/"), p))
-        selected = selected[:20]
+        selected = select_dependency_files(paths)
 
         files: dict[str, str] = {}
         for path in selected:
@@ -574,8 +587,93 @@ class ReleaseWorkflowCollector:
             async with SessionLocal() as db:
                 collector = ReleaseWorkflowCollector(db, self.github)
                 await collector._detect_third_party(run_record_id, jobs)
+                await collector._auto_attribute_if_failed(run_record_id)
+                await collector._auto_promote_baselines_if_green(run_record_id)
         except Exception as e:
             logger.warning(f"Background third-party detection failed: {e}")
+
+    async def _auto_promote_baselines_if_green(self, run_record_id: int) -> None:
+        """绿色构建后，把持续稳定的软基线自动晋级为硬基线。"""
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or str(run.status or "").lower() != "success":
+            return
+        from release_management.third_party_service import ThirdPartyService
+
+        try:
+            promoted = await ThirdPartyService(self.db).auto_promote_stable_baselines(
+                run.workflow_id
+            )
+            if promoted:
+                logger.info(
+                    "Auto-promoted %s baselines for workflow %s",
+                    len(promoted),
+                    run.workflow_id,
+                )
+        except Exception as e:
+            logger.warning(
+                f"Auto promote baselines failed for run {run_record_id}: {e}"
+            )
+
+    async def _auto_attribute_if_failed(self, run_record_id: int) -> None:
+        """构建失败时自动生成溯源结论；外部依赖异常不影响主流程。"""
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or not is_failed_run_status(run.status):
+            return
+        from infrastructure.core.github_credentials import global_github_configured
+        from release_management.attribution_service import AttributionService
+
+        try:
+            records = await AttributionService(self.db).recompute(
+                run_record_id, include_github=global_github_configured()
+            )
+            await self._publish_attribution_events(run, records or [])
+        except Exception as e:
+            logger.warning(
+                f"Auto attribution failed for run {run_record_id}: {e}"
+            )
+
+    async def _publish_attribution_events(self, run, records: list[dict]) -> None:
+        """将高置信度溯源结论投递到通知中心。"""
+        from release_management.release_notification_service import (
+            attribution_severity,
+            publish_event,
+        )
+
+        for record in records:
+            severity = attribution_severity(record.get("verdict"))
+            if severity is None:
+                continue
+            component = record.get("component_name") or "unknown"
+            try:
+                await publish_event(
+                    self.db,
+                    event_type="release_attribution",
+                    severity=severity,
+                    title=(
+                        f"构建溯源 [{record.get('verdict')}]"
+                        f" · {record.get('component_name') or '未定位组件'}"
+                    ),
+                    summary=record.get("verdict_reason"),
+                    payload={
+                        "run_id": run.id,
+                        "workflow_id": run.workflow_id,
+                        "commit_sha": run.commit_sha,
+                        "attribution_id": record.get("id"),
+                        "component_name": record.get("component_name"),
+                        "verdict": record.get("verdict"),
+                        "confidence": record.get("confidence"),
+                        "authors": record.get("authors") or [],
+                        "candidate_prs": record.get("candidate_prs") or [],
+                    },
+                    dedupe_key=(
+                        f"release-attribution:{run.id}:{component}:"
+                        f"{record.get('verdict')}"
+                    ),
+                    merge_window_minutes=10,
+                    deliver=True,
+                )
+            except Exception as e:
+                logger.warning(f"Publish attribution event failed: {e}")
 
     @staticmethod
     def _build_conclusion_summary(jobs: list[dict]) -> dict:

@@ -21,6 +21,16 @@ class Settings(BaseSettings):
     GITHUB_TOKEN: str = ""
     GITHUB_OWNER: str = "vllm-project"
     GITHUB_REPO: str = "vllm-ascend"
+    # GitHub Webhook HMAC 密钥；为空时拒绝 webhook 请求（fail-closed）
+    GITHUB_WEBHOOK_SECRET: str = ""
+    # 前端访问地址，用于拼装 Check Run / 通知中的详情链接
+    DASHBOARD_PUBLIC_URL: str = ""
+    # 发布件通知：是否实际投递渠道（默认只落事件到通知中心）
+    RELEASE_NOTIFY_ENABLED: bool = False
+    # 发布件通知收件人邮箱，逗号分隔；为空时取启用的通知联系人
+    RELEASE_NOTIFY_EMAILS: str = ""
+    # 允许阻断的分支模式，逗号分隔；其余分支即使门禁 block 也降级为告警
+    RELEASE_BLOCK_BRANCHES: str = "main,release/*"
 
     # Daily 模块独立调度服务的内部控制地址。
     DAILY_PIPELINE_SCHEDULER_URL: str = "http://daily-catalog:9001"

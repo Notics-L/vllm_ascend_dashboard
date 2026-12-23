@@ -730,6 +730,38 @@ class GitHubClient:
         """
         return await self._request("GET", f"/repos/{self.owner}/{self.repo}")
 
+    async def create_check_run(
+        self,
+        *,
+        name: str,
+        head_sha: str,
+        title: str,
+        summary: str,
+        conclusion: str = "neutral",
+        details_url: str | None = None,
+    ) -> dict[str, Any]:
+        """创建 Check Run，将预检结论回写到 commit / PR。"""
+        data: dict[str, Any] = {
+            "name": name,
+            "head_sha": head_sha,
+            "status": "completed",
+            "conclusion": conclusion,
+            "output": {"title": title, "summary": summary[:65000]},
+        }
+        if details_url:
+            data["details_url"] = details_url
+        return await self._request(
+            "POST", f"/repos/{self.owner}/{self.repo}/check-runs", data=data
+        )
+
+    async def create_pr_comment(self, pr_number: int, body: str) -> dict[str, Any]:
+        """在 PR 下创建评论（issues comments API）。"""
+        return await self._request(
+            "POST",
+            f"/repos/{self.owner}/{self.repo}/issues/{pr_number}/comments",
+            data={"body": body},
+        )
+
     async def list_workflows(
         self,
         owner: str | None = None,

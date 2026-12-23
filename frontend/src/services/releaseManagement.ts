@@ -162,6 +162,42 @@ export interface ThirdPartyComponent {
   baseline_status?: 'compliant' | 'violation' | 'no_baseline'
 }
 
+export interface PreflightMetrics {
+  workflow_id: number
+  window_days: number
+  total_preflights: number
+  matched_runs: number
+  evaluated: number
+  true_positive: number
+  false_positive: number
+  false_negative: number
+  true_negative: number
+  precision: number | null
+  recall: number | null
+  accuracy: number | null
+  daily: Array<{
+    date: string
+    evaluated: number
+    true_positive: number
+    false_positive: number
+    false_negative: number
+    true_negative: number
+    precision: number | null
+    recall: number | null
+    accuracy: number | null
+  }>
+}
+
+export interface AutoBaseline {
+  component_name: string
+  component_category?: string | null
+  version: string
+  ratio: number
+  runs: number
+  total_runs: number
+  promoted: boolean
+}
+
 export interface ThirdPartyBaseline {
   id: number
   component_name: string
@@ -286,6 +322,12 @@ export interface ThirdPartySnapshotComponent {
   repository_url: string | null
   baseline_status: 'compliant' | 'violation' | 'no_baseline'
   approved_versions: string[]
+  stage_conflict?: boolean
+  declared_version?: string | null
+  resolved_version?: string | null
+  baseline_source?: 'manual' | 'auto_green' | null
+  baseline_level?: 'hard' | 'soft' | null
+  baseline_confidence?: number | null
   primary_reason?: string | null
   confidence?: number | null
   parse_ok?: boolean
@@ -960,6 +1002,22 @@ export const getVersionHistory = async (componentName: string, limit = 50, branc
 
 export const getBaselines = async () => {
   const response = await api.get<ThirdPartyBaseline[]>('/release-management/third-party/baselines')
+  return response.data
+}
+
+export const getPreflightMetrics = async (workflowId: number, days = 30) => {
+  const response = await api.get<PreflightMetrics>(
+    '/release-management/third-party/preflight-metrics',
+    { params: { workflow_id: workflowId, days } },
+  )
+  return response.data
+}
+
+export const getAutoBaselines = async (workflowId: number) => {
+  const response = await api.get<AutoBaseline[]>(
+    '/release-management/third-party/baselines/auto',
+    { params: { workflow_id: workflowId } },
+  )
   return response.data
 }
 

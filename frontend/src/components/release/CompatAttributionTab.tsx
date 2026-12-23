@@ -18,6 +18,7 @@ import {
   Switch,
   Table,
   Tag,
+  Timeline,
   Tree,
   Typography,
 } from 'antd'
@@ -61,6 +62,13 @@ const VERDICT_META: Record<string, { color: string; label: string }> = {
 function VerdictTag({ value }: { value: string }) {
   const info = VERDICT_META[value] || { color: 'default', label: value }
   return <Tag color={info.color}>{info.label}</Tag>
+}
+
+const VERDICT_ACTION: Record<string, string> = {
+  confirmed: '回滚或修复该变更后重跑，并补充回归用例',
+  likely: '人工确认关联变更并复核运行环境，再决定是否回滚',
+  candidate: '补充证据（日志 / 文件 / commit）后重新计算',
+  insufficient: '扩大检索范围或补充失败日志后重新计算',
 }
 
 const AVATAR_COLORS = ['#1677ff', '#722ed1', '#13c2c2', '#fa8c16', '#eb2f96', '#52c41a']
@@ -426,11 +434,20 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
   )
 }
 
-export default function CompatAttributionTab() {
+interface CompatAttributionTabProps {
+  workflowId?: number
+  runId?: number
+}
+
+export default function CompatAttributionTab({
+  workflowId: linkedWorkflowId,
+  runId: linkedRunId,
+}: CompatAttributionTabProps = {}) {
+  const linked = linkedWorkflowId !== undefined
   const [workflows, setWorkflows] = useState<Array<{ value: number; label: string }>>([])
-  const [workflowId, setWorkflowId] = useState<number | undefined>()
+  const [workflowId, setWorkflowId] = useState<number | undefined>(linkedWorkflowId)
   const [runs, setRuns] = useState<ThirdPartyRunItem[]>([])
-  const [runId, setRunId] = useState<number | undefined>()
+  const [runId, setRunId] = useState<number | undefined>(linkedRunId)
   const [runPickerOpen, setRunPickerOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
   const [aiAttr, setAiAttr] = useState<AttributionFinding | null>(null)
@@ -453,6 +470,10 @@ export default function CompatAttributionTab() {
   }, [])
 
   useEffect(() => {
+    if (linked) {
+      setWorkflowId(linkedWorkflowId)
+      return
+    }
     if (!workflowId) {
       setRuns([])
       setRunId(undefined)
@@ -465,7 +486,25 @@ export default function CompatAttributionTab() {
       .finally(() => setRunsLoading(false))
     setRunId(undefined)
     setRows([])
-  }, [workflowId])
+  }, [workflowId, linked, linkedWorkflowId])
+
+  useEffect(() => {
+    if (!linked) return
+    if (linkedRunId === undefined) {
+      setRunId(undefined)
+      setRows([])
+      return
+    }
+    setRunId(linkedRunId)
+    setLoading(true)
+    getRunAttribution(linkedRunId)
+      .then((items) => setRows(items))
+      .catch(() => {
+        setRows([])
+        message.error('查询溯源结果失败')
+      })
+      .finally(() => setLoading(false))
+  }, [linked, linkedRunId])
 
   const load = useCallback(async () => {
     if (!runId) {
@@ -617,38 +656,57 @@ export default function CompatAttributionTab() {
 
   return (
     <Card bordered={false} size="small">
-      <Row gutter={[12, 12]} align="middle" style={{ marginBottom: 16 }}>
-        <Col>
-          <Select
-            placeholder="选择工作流"
-            style={{ width: 220 }}
-            showSearch
-            optionFilterProp="label"
-            value={workflowId}
-            onChange={setWorkflowId}
-            options={workflows}
-          />
-        </Col>
-        <Col>
-          <Button
-            icon={<DownOutlined />}
-            loading={runsLoading}
-            disabled={!workflowId}
-            onClick={() => setRunPickerOpen(true)}
-            style={{ width: 360, textAlign: 'left' }}
-          >
-            {(() => {
-              const selected = runs.find((run) => run.id === runId)
-              return selected
-                ? `#${selected.id} · ${selected.status} · ${(selected.commit_sha || '').slice(0, 8)} · ${selected.branch || ''}`
-                : '选择构建执行'
-            })()}
-          </Button>
-        </Col>
-        <Col>
+      {!linked ? (
+        <Row gutter={[12, 12]} align="middle" style={{ marginBottom: 16 }}>
+          <Col>
+            <Select
+              placeholder="选择工作流"
+              style={{ width: 220 }}
+              showSearch
+              optionFilterProp="label"
+              value={workflowId}
+              onChange={setWorkflowId}
+              options={workflows}
+            />
+          </Col>
+          <Col>
+            <Button
+              icon={<DownOutlined />}
+              loading={runsLoading}
+              disabled={!workflowId}
+              onClick={() => setRunPickerOpen(true)}
+              style={{ width: 360, textAlign: 'left' }}
+            >
+              {(() => {
+                const selected = runs.find((run) => run.id === runId)
+                return selected
+                  ? `#${selected.id} · ${selected.status} · ${(selected.commit_sha || '').slice(0, 8)} · ${selected.branch || ''}`
+                  : '选择构建执行'
+              })()}
+            </Button>
+          </Col>
+          <Col>
+            <Space>
+              <Button icon={<SearchOutlined />} loading={loading} onClick={load} disabled={!runId}>
+                查询
+              </Button>
+              <Button
+                type="primary"
+                icon={<ThunderboltOutlined />}
+                onClick={() => setModalOpen(true)}
+                disabled={!runId}
+              >
+                重新计算
+              </Button>
+            </Space>
+          </Col>
+        </Row>
+      ) : (
+        <Row align="middle" justify="space-between" style={{ marginBottom: 12 }}>
+          <Text type="secondary">沿用上方构建选择，自动展示该执行的溯源证据链</Text>
           <Space>
             <Button icon={<SearchOutlined />} loading={loading} onClick={load} disabled={!runId}>
-              查询
+              刷新
             </Button>
             <Button
               type="primary"
@@ -659,8 +717,8 @@ export default function CompatAttributionTab() {
               重新计算
             </Button>
           </Space>
-        </Col>
-      </Row>
+        </Row>
+      )}
 
       {rows.length > 0 && (
         <Alert
@@ -683,7 +741,11 @@ export default function CompatAttributionTab() {
       {rows.length === 0 && !loading ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="暂无溯源结果，选择执行后点击“查询”或“重新计算”"
+          description={
+            linked
+              ? '当前构建暂无溯源结论；若构建失败，可点击“重新计算”生成证据链'
+              : '暂无溯源结果，选择执行后点击“查询”或“重新计算”'
+          }
         />
       ) : (
         <Table
@@ -882,9 +944,78 @@ export default function CompatAttributionTab() {
                   <Paragraph style={{ margin: '2px 0 0' }}>
                     {detailRow.verdict_reason || '—'}
                   </Paragraph>
+                  <Text type="secondary" style={{ fontSize: 12 }}>建议动作</Text>
+                  <Paragraph style={{ margin: '2px 0 0', fontWeight: 500 }}>
+                    {VERDICT_ACTION[detailRow.verdict] || '—'}
+                  </Paragraph>
                 </div>
               </div>
             </div>
+
+            <Card
+              size="small"
+              bordered={false}
+              title="因果时间线"
+              bodyStyle={{ padding: '12px 16px' }}
+            >
+              <Timeline
+                items={(() => {
+                  const ev = detailRow.evidence || {}
+                  const logSignals = Array.isArray(ev.log_signals)
+                    ? (ev.log_signals as Array<Record<string, unknown>>)
+                    : []
+                  const errorLines = Array.isArray(ev.error_lines)
+                    ? (ev.error_lines as unknown[])
+                    : []
+                  const changedFiles = Array.isArray(ev.changed_files)
+                    ? (ev.changed_files as unknown[])
+                    : []
+                  const snapshotChanges = Array.isArray(ev.snapshot_changes)
+                    ? (ev.snapshot_changes as unknown[])
+                    : []
+                  const firstCommit = (detailRow.candidate_commits || [])[0] as
+                    | Record<string, unknown>
+                    | undefined
+                  const firstPr = (detailRow.candidate_prs || [])[0] as
+                    | Record<string, unknown>
+                    | undefined
+                  const nodes = [
+                    {
+                      color: 'volcano',
+                      label: '日志症状',
+                      value: String(logSignals[0]?.line || errorLines[0] || ''),
+                    },
+                    { color: 'red', label: '命中规则 / 组件', value: detailRow.component_name || '' },
+                    { color: 'orange', label: '快照差异', value: String(snapshotChanges[0] ?? '') },
+                    { color: 'gold', label: '声明文件', value: String(changedFiles[0] || '') },
+                    {
+                      color: 'geekblue',
+                      label: '提交',
+                      value: String(firstCommit?.sha || firstCommit?.html_url || ''),
+                    },
+                    {
+                      color: 'purple',
+                      label: 'PR',
+                      value: String(firstPr?.html_url || firstPr?.number || ''),
+                    },
+                    { color: 'green', label: '作者', value: (detailRow.authors || [])[0] || '' },
+                  ]
+                  return nodes.map((node) => ({
+                    color: node.value ? node.color : 'gray',
+                    children: (
+                      <Space size={8} wrap>
+                        <Text strong>{node.label}</Text>
+                        {node.value ? (
+                          <Text>{node.value}</Text>
+                        ) : (
+                          <Text type="secondary">证据缺口</Text>
+                        )}
+                      </Space>
+                    ),
+                  }))
+                })()}
+              />
+            </Card>
 
             <Section icon={<UserOutlined />} title="作者">
               <PersonAvatars values={detailRow.authors} />

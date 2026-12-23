@@ -12,6 +12,7 @@ import {
   message,
   Modal,
   Popconfirm,
+  Progress,
   Row,
   Select,
   Space,
@@ -49,13 +50,25 @@ import {
   SafetyOutlined,
   SearchOutlined,
   SwapOutlined,
+  ThunderboltOutlined,
   UploadOutlined,
 } from '@ant-design/icons'
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 
 import {
   getThirdPartyOverview,
   getVersionHistory,
   getBaselines,
+  getAutoBaselines,
+  getPreflightMetrics,
   createOrUpdateBaseline,
   deleteBaseline,
   exportBaselines,
@@ -69,12 +82,15 @@ import {
   resolveDependencyTree,
   getDependencyTreeDiff,
   type ThirdPartyComponent,
+  type AutoBaseline,
+  type PreflightMetrics,
   type ThirdPartyBaseline,
   type ThirdPartyBaselineImportRow,
   type ThirdPartyBaselineImportPreview,
   type ThirdPartyVersionHistory,
   type ThirdPartyRunItem,
   type ThirdPartySnapshot,
+  type ThirdPartySnapshotComponent,
   type ThirdPartyRunDiff,
   type ThirdPartyDiffItem,
   type ThirdPartyDependencyTree,
@@ -828,6 +844,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
+  const [autoBaselines, setAutoBaselines] = useState<AutoBaseline[]>([])
+  const [autoLoading, setAutoLoading] = useState(false)
+  const [metrics, setMetrics] = useState<PreflightMetrics | null>(null)
   const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
@@ -888,6 +907,51 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const loadBaselines = useCallback(() => {
     getBaselines().then(setBaselines).catch(() => {})
   }, [])
+
+  const loadAutoBaselines = useCallback((wf: number | undefined) => {
+    if (!wf) {
+      setAutoBaselines([])
+      return
+    }
+    setAutoLoading(true)
+    getAutoBaselines(wf)
+      .then(setAutoBaselines)
+      .catch(() => setAutoBaselines([]))
+      .finally(() => setAutoLoading(false))
+  }, [])
+
+  useEffect(() => {
+    loadAutoBaselines(wfId)
+  }, [wfId, loadAutoBaselines])
+
+  useEffect(() => {
+    if (!wfId) {
+      setMetrics(null)
+      return
+    }
+    getPreflightMetrics(wfId)
+      .then(setMetrics)
+      .catch(() => setMetrics(null))
+  }, [wfId])
+
+  const handlePromoteAutoBaseline = async (row: AutoBaseline) => {
+    try {
+      await createOrUpdateBaseline({
+        component_name: row.component_name,
+        component_category: row.component_category || undefined,
+        approved_versions: [row.version],
+        min_version: null,
+        max_version: null,
+        notes: `由最近 ${row.total_runs} 次绿色构建自动晋级（覆盖率 ${Math.round(row.ratio * 100)}%）`,
+        is_active: true,
+      })
+      message.success(`${row.component_name} 已晋级为硬基线`)
+      loadBaselines()
+      loadAutoBaselines(wfId)
+    } catch {
+      message.error('晋级失败，请重试')
+    }
+  }
 
   const handleBatchDeleteBaselines = async () => {
     try {
@@ -1242,10 +1306,35 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         : <Text type="secondary">—</Text>,
     },
     {
+      title: '声明/解析',
+      width: 110,
+      render: (_: unknown, record: ThirdPartySnapshotComponent) =>
+        record.stage_conflict ? (
+          <Tooltip
+            title={`声明 ${record.declared_version || '—'} ≠ 解析 ${record.resolved_version || '—'}`}
+          >
+            <Tag color="orange">不一致</Tag>
+          </Tooltip>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
+    },
+    {
       title: '基线',
       dataIndex: 'baseline_status',
-      width: 90,
-      render: (status: string) => <BaselineStatusTag status={status} />,
+      width: 118,
+      render: (status: string, record: ThirdPartySnapshotComponent) => (
+        <Space size={4} wrap>
+          <BaselineStatusTag status={status} />
+          {record.baseline_source === 'auto_green' && (
+            <Tooltip
+              title={`按最近绿色构建自动生成（覆盖率 ${Math.round((record.baseline_confidence ?? 0) * 100)}%）`}
+            >
+              <Tag color="blue" bordered={false}>自动</Tag>
+            </Tooltip>
+          )}
+        </Space>
+      ),
     },
     {
       title: '批准版本',
@@ -1489,11 +1578,26 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           <Select
             value={wfId}
             onChange={(v) => { setWfId(v); setSelectedRunId(undefined) }}
-            style={{ width: 240 }}
+            style={{ width: 320 }}
             placeholder="选择工作流"
             showSearch
+            popupMatchSelectWidth={false}
             filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-            options={wfOptions.map(w => ({ label: w.workflow_name, value: w.id }))}
+            options={wfOptions.map(w => ({
+              label: `${w.workflow_name} · ${w.workflow_path}`,
+              value: w.id,
+              name: w.workflow_name,
+              path: w.workflow_path,
+            }))}
+            optionRender={(option) => {
+              const data = option.data as { name?: string; path?: string }
+              return (
+                <div>
+                  <div>{data.name || option.label}</div>
+                  <div style={{ fontSize: 12, color: '#8c8c8c' }}>{data.path}</div>
+                </div>
+              )
+            }}
           />
         </Col>
         <Col>
@@ -1695,6 +1799,15 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 title="无基线"
                 value={snapshot.components.filter(c => c.baseline_status === 'no_baseline').length}
                 valueStyle={{ color: '#8c8c8c' }}
+              />
+            </Card>
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Card size="small" style={{ background: '#fff7e6', border: '1px solid #ffd591' }}>
+              <Statistic
+                title="声明/解析不一致"
+                value={snapshot.components.filter(c => c.stage_conflict).length}
+                valueStyle={{ color: '#fa8c16' }}
               />
             </Card>
           </Col>
@@ -1980,36 +2093,239 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </Card>
   )
 
+  /* ─── 发布件体检：默认主视图（结论 + 快照 + 概览/证据链下钻） ─── */
+  const inspectionTab = (
+    <div>
+      {snapshotTab}
+      <Collapse
+        style={{ marginTop: 16 }}
+        items={[
+          {
+            key: 'overview',
+            label: (
+              <span>
+                <FolderOpenOutlined /> 组件概览
+                {overviewComponents.length > 0 && <Tag style={{ marginLeft: 8 }}>{overviewComponents.length}</Tag>}
+              </span>
+            ),
+            children: overviewTab,
+          },
+          {
+            key: 'attribution',
+            label: <span><SearchOutlined /> 失败证据链</span>,
+            children: <CompatAttributionTab workflowId={wfId} runId={selectedRunId} />,
+          },
+        ]}
+      />
+    </div>
+  )
+
+  const trendData = (metrics?.daily ?? []).map((item) => ({
+    date: item.date.slice(5),
+    accuracy: item.accuracy == null ? null : Math.round(item.accuracy * 1000) / 10,
+    precision: item.precision == null ? null : Math.round(item.precision * 1000) / 10,
+    recall: item.recall == null ? null : Math.round(item.recall * 1000) / 10,
+  }))
+
+  const metricsCard = (
+    <Card
+      bordered={false}
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={<span><ThunderboltOutlined /> 预检准确率（近 30 天）</span>}
+      extra={
+        <Button
+          size="small"
+          icon={<ReloadOutlined />}
+          disabled={!wfId}
+          onClick={() => {
+            if (wfId) {
+              getPreflightMetrics(wfId).then(setMetrics).catch(() => setMetrics(null))
+            }
+          }}
+        >
+          刷新
+        </Button>
+      }
+    >
+      {!wfId ? (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="请先在“发布件体检”中选择工作流"
+        />
+      ) : !metrics || metrics.evaluated === 0 ? (
+        <Text type="secondary">
+          暂无可匹配构建结果的预检记录（预检后需有同 commit 的构建运行）
+        </Text>
+      ) : (
+        <>
+          <Row gutter={16}>
+            <Col xs={12} md={6}>
+              <Statistic title="准确率" value={(metrics.accuracy ?? 0) * 100} precision={1} suffix="%" />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic title="精确率" value={(metrics.precision ?? 0) * 100} precision={1} suffix="%" />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic title="召回率" value={(metrics.recall ?? 0) * 100} precision={1} suffix="%" />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic title="样本数" value={metrics.evaluated} />
+            </Col>
+          </Row>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            TP {metrics.true_positive} · FP {metrics.false_positive} · FN{' '}
+            {metrics.false_negative} · TN {metrics.true_negative}（预检{' '}
+            {metrics.total_preflights} 条，已匹配 {metrics.matched_runs} 条）
+          </Text>
+          {trendData.length > 0 && (
+            <div style={{ height: 220, marginTop: 16 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={trendData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="date" fontSize={12} />
+                  <YAxis domain={[0, 100]} unit="%" fontSize={12} />
+                  <RechartsTooltip />
+                  <Line type="monotone" dataKey="accuracy" name="准确率" stroke="#5B50F5" />
+                  <Line type="monotone" dataKey="precision" name="精确率" stroke="#52C41A" />
+                  <Line type="monotone" dataKey="recall" name="召回率" stroke="#FA8C16" />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
+  )
+
+  const autoBaselineColumns: TableColumnsType<AutoBaseline> = [
+    { title: '组件', dataIndex: 'component_name', width: 200 },
+    {
+      title: '建议版本',
+      dataIndex: 'version',
+      width: 140,
+      render: (v: string) => <Tag color="geekblue">{v}</Tag>,
+    },
+    {
+      title: '覆盖率',
+      dataIndex: 'ratio',
+      width: 140,
+      render: (v: number) => <Progress percent={Math.round(v * 100)} size="small" />,
+    },
+    {
+      title: '样本',
+      width: 130,
+      render: (_: unknown, r: AutoBaseline) => `${r.runs}/${r.total_runs} 次绿色`,
+    },
+    {
+      title: '状态',
+      dataIndex: 'promoted',
+      width: 100,
+      render: (p: boolean) =>
+        p ? <Tag color="green">已晋级</Tag> : <Tag color="orange">待晋级</Tag>,
+    },
+    {
+      title: '操作',
+      width: 130,
+      render: (_: unknown, r: AutoBaseline) => (
+        <Button
+          size="small"
+          type="link"
+          disabled={r.promoted}
+          onClick={() => handlePromoteAutoBaseline(r)}
+        >
+          晋级为硬基线
+        </Button>
+      ),
+    },
+  ]
+
+  const autoBaselineCard = (
+    <Card
+      bordered={false}
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={
+        <span>
+          <ThunderboltOutlined /> 自动软基线
+          {autoBaselines.length > 0 && (
+            <Tag color="blue" style={{ marginLeft: 8 }}>{autoBaselines.length}</Tag>
+          )}
+        </span>
+      }
+      extra={
+        <Space>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            最近 5 次绿色构建 · 覆盖率 ≥ 80%
+          </Text>
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            onClick={() => loadAutoBaselines(wfId)}
+            disabled={!wfId}
+          >
+            刷新
+          </Button>
+        </Space>
+      }
+    >
+      {!wfId ? (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="请先在“发布件体检”中选择工作流"
+        />
+      ) : (
+        <Table
+          dataSource={autoBaselines}
+          rowKey="component_name"
+          size="small"
+          loading={autoLoading}
+          pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 条候选` }}
+          columns={autoBaselineColumns}
+        />
+      )}
+    </Card>
+  )
+
+  /* ─── 基线治理：低频运维（基线 + 规则 + 门禁） ─── */
+  const governanceTab = (
+    <div>
+      {metricsCard}
+      {autoBaselineCard}
+      {baselineTab}
+      <Collapse
+        style={{ marginTop: 16 }}
+        items={[
+          {
+            key: 'rules',
+            label: <span><SafetyOutlined /> 配套关系规则</span>,
+            children: <CompatRulesTab />,
+          },
+          {
+            key: 'gate',
+            label: <span><SafetyOutlined /> 门禁策略</span>,
+            children: <CompatGateTab />,
+          },
+        ]}
+      />
+    </div>
+  )
+
   const tabItems: TabsProps['items'] = [
     {
-      key: 'snapshot',
-      label: <span><SwapOutlined /> 版本快照</span>,
-      children: snapshotTab,
+      key: 'inspection',
+      label: <span><SwapOutlined /> 发布件体检</span>,
+      children: inspectionTab,
     },
     {
-      key: 'overview',
-      label: <span><FolderOpenOutlined /> 组件概览 {overviewComponents.length > 0 && <Tag style={{ marginLeft: 8 }}>{overviewComponents.length}</Tag>}</span>,
-      children: overviewTab,
-    },
-    {
-      key: 'compat-rules',
-      label: <span><SafetyOutlined /> 配套关系</span>,
-      children: <CompatRulesTab />,
-    },
-    {
-      key: 'compat-gate',
-      label: <span><SafetyOutlined /> 门禁</span>,
-      children: <CompatGateTab />,
-    },
-    {
-      key: 'attribution',
-      label: <span><SearchOutlined /> 失败溯源</span>,
-      children: <CompatAttributionTab />,
-    },
-    {
-      key: 'baselines',
-      label: <span><CheckCircleOutlined /> 基线管理 {baselines.length > 0 && <Tag color="green" style={{ marginLeft: 8 }}>{baselines.length}</Tag>}</span>,
-      children: baselineTab,
+      key: 'governance',
+      label: (
+        <span>
+          <CheckCircleOutlined /> 基线治理
+          {baselines.length > 0 && <Tag color="green" style={{ marginLeft: 8 }}>{baselines.length}</Tag>}
+        </span>
+      ),
+      children: governanceTab,
     },
   ]
 

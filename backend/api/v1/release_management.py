@@ -1,12 +1,22 @@
 """
 发布件管理 API 路由
 """
+import json
 import logging
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from sqlalchemy import func, select
 from starlette.responses import StreamingResponse
 
@@ -37,12 +47,14 @@ from release_management.llm_analysis_service import (
     LLMOutputError,
     LLMUnavailable,
 )
+from release_management.preflight_metrics_service import PreflightMetricsService
 from release_management.preflight_service import PreflightService
 from release_management.report_generator import ReportGenerator
 from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
 from release_management.service import ReleaseManagementService
 from release_management.third_party_service import ThirdPartyService
+from release_management.webhook_service import handle_webhook, verify_signature
 
 logger = logging.getLogger(__name__)
 
@@ -869,6 +881,16 @@ async def list_baselines(
 ):
     tp = ThirdPartyService(db)
     return await tp.list_baselines()
+
+
+@router.get("/release-management/third-party/baselines/auto")
+async def list_auto_baselines(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(..., description="发布件工作流 ID"),
+):
+    """列出由最近绿色构建自动推导的软基线候选。"""
+    return await ThirdPartyService(db).list_auto_baselines(workflow_id)
 
 
 @router.post("/release-management/third-party/baselines")
@@ -1890,4 +1912,37 @@ async def recompute_runtime_signals(
     if not texts:
         raise HTTPException(400, "请提供 log_text 或 log_texts")
     return await RuntimeSignalService(db).detect(run_id, texts)
+
+
+@router.get("/release-management/third-party/preflight-metrics")
+async def get_preflight_metrics(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(..., description="发布件工作流 ID"),
+    days: int = Query(30, ge=1, le=365, description="统计窗口天数"),
+):
+    """预检准确率：预测 block 与实际构建失败的对比。"""
+    return await PreflightMetricsService(db).metrics(workflow_id, days)
+
+
+@router.post("/release-management/webhooks/github")
+async def github_webhook(db: DbSession, request: Request):
+    """GitHub Webhook：PR/push 触发 commit 预检。
+
+    需配置 GITHUB_WEBHOOK_SECRET（fail-closed）；GitHub 侧需设置
+    Content-Type: application/json 与相同的 secret，事件选择
+    Pull requests 与 Pushes。
+    """
+    if not settings.GITHUB_WEBHOOK_SECRET:
+        raise HTTPException(503, "未配置 GITHUB_WEBHOOK_SECRET，已拒绝 webhook 请求")
+    body = await request.body()
+    signature = request.headers.get("x-hub-signature-256")
+    if not verify_signature(settings.GITHUB_WEBHOOK_SECRET, body, signature):
+        raise HTTPException(401, "Webhook 签名校验失败")
+    try:
+        payload = json.loads(body or b"{}")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, "Webhook 载荷不是合法 JSON") from exc
+    event = request.headers.get("x-github-event")
+    return await handle_webhook(db, event, payload)
 
