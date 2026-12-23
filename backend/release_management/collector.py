@@ -600,13 +600,55 @@ class ReleaseWorkflowCollector:
         from release_management.attribution_service import AttributionService
 
         try:
-            await AttributionService(self.db).recompute(
+            records = await AttributionService(self.db).recompute(
                 run_record_id, include_github=global_github_configured()
             )
+            await self._publish_attribution_events(run, records or [])
         except Exception as e:
             logger.warning(
                 f"Auto attribution failed for run {run_record_id}: {e}"
             )
+
+    async def _publish_attribution_events(self, run, records: list[dict]) -> None:
+        """将高置信度溯源结论投递到通知中心。"""
+        from release_management.release_notification_service import (
+            attribution_severity,
+            publish_event,
+        )
+
+        for record in records:
+            severity = attribution_severity(record.get("verdict"))
+            if severity is None:
+                continue
+            component = record.get("component_name") or "unknown"
+            try:
+                await publish_event(
+                    self.db,
+                    event_type="release_attribution",
+                    severity=severity,
+                    title=(
+                        f"构建溯源 [{record.get('verdict')}]"
+                        f" · {record.get('component_name') or '未定位组件'}"
+                    ),
+                    summary=record.get("verdict_reason"),
+                    payload={
+                        "run_id": run.id,
+                        "workflow_id": run.workflow_id,
+                        "commit_sha": run.commit_sha,
+                        "attribution_id": record.get("id"),
+                        "component_name": record.get("component_name"),
+                        "verdict": record.get("verdict"),
+                        "confidence": record.get("confidence"),
+                        "authors": record.get("authors") or [],
+                        "candidate_prs": record.get("candidate_prs") or [],
+                    },
+                    dedupe_key=(
+                        f"release-attribution:{run.id}:{component}:"
+                        f"{record.get('verdict')}"
+                    ),
+                )
+            except Exception as e:
+                logger.warning(f"Publish attribution event failed: {e}")
 
     @staticmethod
     def _build_conclusion_summary(jobs: list[dict]) -> dict:

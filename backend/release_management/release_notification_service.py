@@ -29,6 +29,16 @@ def event_severity(
     return None
 
 
+def attribution_severity(verdict: str | None) -> str | None:
+    """溯源结论严重级：已确认 critical、很可能 warning，其余不通知。"""
+    value = str(verdict or "").lower()
+    if value == "confirmed":
+        return "critical"
+    if value == "likely":
+        return "warning"
+    return None
+
+
 async def publish_event(
     db: AsyncSession,
     *,
