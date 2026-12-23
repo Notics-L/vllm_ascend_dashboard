@@ -1980,36 +1980,70 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </Card>
   )
 
+  /* ─── 发布件体检：默认主视图（结论 + 快照 + 概览/证据链下钻） ─── */
+  const inspectionTab = (
+    <div>
+      {snapshotTab}
+      <Collapse
+        style={{ marginTop: 16 }}
+        items={[
+          {
+            key: 'overview',
+            label: (
+              <span>
+                <FolderOpenOutlined /> 组件概览
+                {overviewComponents.length > 0 && <Tag style={{ marginLeft: 8 }}>{overviewComponents.length}</Tag>}
+              </span>
+            ),
+            children: overviewTab,
+          },
+          {
+            key: 'attribution',
+            label: <span><SearchOutlined /> 失败证据链</span>,
+            children: <CompatAttributionTab workflowId={wfId} runId={selectedRunId} />,
+          },
+        ]}
+      />
+    </div>
+  )
+
+  /* ─── 基线治理：低频运维（基线 + 规则 + 门禁） ─── */
+  const governanceTab = (
+    <div>
+      {baselineTab}
+      <Collapse
+        style={{ marginTop: 16 }}
+        items={[
+          {
+            key: 'rules',
+            label: <span><SafetyOutlined /> 配套关系规则</span>,
+            children: <CompatRulesTab />,
+          },
+          {
+            key: 'gate',
+            label: <span><SafetyOutlined /> 门禁策略</span>,
+            children: <CompatGateTab />,
+          },
+        ]}
+      />
+    </div>
+  )
+
   const tabItems: TabsProps['items'] = [
     {
-      key: 'snapshot',
-      label: <span><SwapOutlined /> 版本快照</span>,
-      children: snapshotTab,
+      key: 'inspection',
+      label: <span><SwapOutlined /> 发布件体检</span>,
+      children: inspectionTab,
     },
     {
-      key: 'overview',
-      label: <span><FolderOpenOutlined /> 组件概览 {overviewComponents.length > 0 && <Tag style={{ marginLeft: 8 }}>{overviewComponents.length}</Tag>}</span>,
-      children: overviewTab,
-    },
-    {
-      key: 'compat-rules',
-      label: <span><SafetyOutlined /> 配套关系</span>,
-      children: <CompatRulesTab />,
-    },
-    {
-      key: 'compat-gate',
-      label: <span><SafetyOutlined /> 门禁</span>,
-      children: <CompatGateTab />,
-    },
-    {
-      key: 'attribution',
-      label: <span><SearchOutlined /> 失败溯源</span>,
-      children: <CompatAttributionTab />,
-    },
-    {
-      key: 'baselines',
-      label: <span><CheckCircleOutlined /> 基线管理 {baselines.length > 0 && <Tag color="green" style={{ marginLeft: 8 }}>{baselines.length}</Tag>}</span>,
-      children: baselineTab,
+      key: 'governance',
+      label: (
+        <span>
+          <CheckCircleOutlined /> 基线治理
+          {baselines.length > 0 && <Tag color="green" style={{ marginLeft: 8 }}>{baselines.length}</Tag>}
+        </span>
+      ),
+      children: governanceTab,
     },
   ]
 
