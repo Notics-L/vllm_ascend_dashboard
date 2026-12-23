@@ -47,6 +47,7 @@ from release_management.llm_analysis_service import (
     LLMOutputError,
     LLMUnavailable,
 )
+from release_management.preflight_metrics_service import PreflightMetricsService
 from release_management.preflight_service import PreflightService
 from release_management.report_generator import ReportGenerator
 from release_management.rule_mining_service import RuleMiningService
@@ -1911,6 +1912,17 @@ async def recompute_runtime_signals(
     if not texts:
         raise HTTPException(400, "请提供 log_text 或 log_texts")
     return await RuntimeSignalService(db).detect(run_id, texts)
+
+
+@router.get("/release-management/third-party/preflight-metrics")
+async def get_preflight_metrics(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(..., description="发布件工作流 ID"),
+    days: int = Query(30, ge=1, le=365, description="统计窗口天数"),
+):
+    """预检准确率：预测 block 与实际构建失败的对比。"""
+    return await PreflightMetricsService(db).metrics(workflow_id, days)
 
 
 @router.post("/release-management/webhooks/github")

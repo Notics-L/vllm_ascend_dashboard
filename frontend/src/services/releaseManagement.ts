@@ -162,6 +162,21 @@ export interface ThirdPartyComponent {
   baseline_status?: 'compliant' | 'violation' | 'no_baseline'
 }
 
+export interface PreflightMetrics {
+  workflow_id: number
+  window_days: number
+  total_preflights: number
+  matched_runs: number
+  evaluated: number
+  true_positive: number
+  false_positive: number
+  false_negative: number
+  true_negative: number
+  precision: number | null
+  recall: number | null
+  accuracy: number | null
+}
+
 export interface AutoBaseline {
   component_name: string
   component_category?: string | null
@@ -976,6 +991,14 @@ export const getVersionHistory = async (componentName: string, limit = 50, branc
 
 export const getBaselines = async () => {
   const response = await api.get<ThirdPartyBaseline[]>('/release-management/third-party/baselines')
+  return response.data
+}
+
+export const getPreflightMetrics = async (workflowId: number, days = 30) => {
+  const response = await api.get<PreflightMetrics>(
+    '/release-management/third-party/preflight-metrics',
+    { params: { workflow_id: workflowId, days } },
+  )
   return response.data
 }
 

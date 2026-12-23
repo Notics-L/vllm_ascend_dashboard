@@ -59,6 +59,7 @@ import {
   getVersionHistory,
   getBaselines,
   getAutoBaselines,
+  getPreflightMetrics,
   createOrUpdateBaseline,
   deleteBaseline,
   exportBaselines,
@@ -73,6 +74,7 @@ import {
   getDependencyTreeDiff,
   type ThirdPartyComponent,
   type AutoBaseline,
+  type PreflightMetrics,
   type ThirdPartyBaseline,
   type ThirdPartyBaselineImportRow,
   type ThirdPartyBaselineImportPreview,
@@ -835,6 +837,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
   const [autoBaselines, setAutoBaselines] = useState<AutoBaseline[]>([])
   const [autoLoading, setAutoLoading] = useState(false)
+  const [metrics, setMetrics] = useState<PreflightMetrics | null>(null)
   const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
@@ -911,6 +914,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   useEffect(() => {
     loadAutoBaselines(wfId)
   }, [wfId, loadAutoBaselines])
+
+  useEffect(() => {
+    if (!wfId) {
+      setMetrics(null)
+      return
+    }
+    getPreflightMetrics(wfId)
+      .then(setMetrics)
+      .catch(() => setMetrics(null))
+  }, [wfId])
 
   const handlePromoteAutoBaseline = async (row: AutoBaseline) => {
     try {
@@ -2083,6 +2096,62 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </div>
   )
 
+  const metricsCard = (
+    <Card
+      bordered={false}
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={<span><ThunderboltOutlined /> 预检准确率（近 30 天）</span>}
+      extra={
+        <Button
+          size="small"
+          icon={<ReloadOutlined />}
+          disabled={!wfId}
+          onClick={() => {
+            if (wfId) {
+              getPreflightMetrics(wfId).then(setMetrics).catch(() => setMetrics(null))
+            }
+          }}
+        >
+          刷新
+        </Button>
+      }
+    >
+      {!wfId ? (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="请先在“发布件体检”中选择工作流"
+        />
+      ) : !metrics || metrics.evaluated === 0 ? (
+        <Text type="secondary">
+          暂无可匹配构建结果的预检记录（预检后需有同 commit 的构建运行）
+        </Text>
+      ) : (
+        <>
+          <Row gutter={16}>
+            <Col xs={12} md={6}>
+              <Statistic title="准确率" value={(metrics.accuracy ?? 0) * 100} precision={1} suffix="%" />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic title="精确率" value={(metrics.precision ?? 0) * 100} precision={1} suffix="%" />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic title="召回率" value={(metrics.recall ?? 0) * 100} precision={1} suffix="%" />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic title="样本数" value={metrics.evaluated} />
+            </Col>
+          </Row>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            TP {metrics.true_positive} · FP {metrics.false_positive} · FN{' '}
+            {metrics.false_negative} · TN {metrics.true_negative}（预检{' '}
+            {metrics.total_preflights} 条，已匹配 {metrics.matched_runs} 条）
+          </Text>
+        </>
+      )}
+    </Card>
+  )
+
   const autoBaselineColumns: TableColumnsType<AutoBaseline> = [
     { title: '组件', dataIndex: 'component_name', width: 200 },
     {
@@ -2175,6 +2244,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   /* ─── 基线治理：低频运维（基线 + 规则 + 门禁） ─── */
   const governanceTab = (
     <div>
+      {metricsCard}
       {autoBaselineCard}
       {baselineTab}
       <Collapse
