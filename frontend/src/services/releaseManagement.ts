@@ -175,6 +175,17 @@ export interface PreflightMetrics {
   precision: number | null
   recall: number | null
   accuracy: number | null
+  daily: Array<{
+    date: string
+    evaluated: number
+    true_positive: number
+    false_positive: number
+    false_negative: number
+    true_negative: number
+    precision: number | null
+    recall: number | null
+    accuracy: number | null
+  }>
 }
 
 export interface AutoBaseline {

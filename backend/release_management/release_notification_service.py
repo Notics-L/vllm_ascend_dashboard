@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -48,14 +49,40 @@ async def publish_event(
     summary: str | None,
     payload: dict[str, Any],
     dedupe_key: str,
+    merge_window_minutes: int = 0,
 ) -> dict[str, Any]:
-    """按 dedupe_key 幂等写入通知事件，供通知中心展示/后续投递。"""
+    """按 dedupe_key 幂等写入通知事件，供通知中心展示/后续投递。
+
+    merge_window_minutes > 0 时，同来源/类型的时间窗内事件合并计数，抑制风暴。
+    """
     key = dedupe_key[:255]
     existing = (await db.execute(
         select(NotificationEvent).where(NotificationEvent.dedupe_key == key)
     )).scalar_one_or_none()
     if existing is not None:
         return {"id": existing.id, "created": False}
+
+    if merge_window_minutes > 0:
+        since = datetime.now(UTC) - timedelta(minutes=merge_window_minutes)
+        recent = (await db.execute(
+            select(NotificationEvent)
+            .where(
+                NotificationEvent.source == SOURCE,
+                NotificationEvent.event_type == event_type,
+                NotificationEvent.created_at >= since,
+            )
+            .order_by(NotificationEvent.created_at.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        if recent is not None:
+            merged = dict(recent.payload or {})
+            merged["occurrences"] = int(merged.get("occurrences") or 1) + 1
+            merged["latest_payload"] = payload
+            recent.payload = merged
+            recent.summary = summary or recent.summary
+            recent.title = title[:500]
+            await db.commit()
+            return {"id": recent.id, "created": False, "merged": True}
 
     event = NotificationEvent(
         source=SOURCE,

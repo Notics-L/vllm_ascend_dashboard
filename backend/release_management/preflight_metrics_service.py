@@ -83,4 +83,21 @@ class PreflightMetricsService:
             "total_preflights": len(preflights),
             "matched_runs": len(pairs),
         })
+
+        daily_pairs: dict[str, list[tuple[str, str]]] = {}
+        for item in preflights:
+            if not item.commit_sha or item.commit_sha not in status_by_commit:
+                continue
+            day = (
+                item.created_at.date().isoformat()
+                if item.created_at
+                else "unknown"
+            )
+            daily_pairs.setdefault(day, []).append(
+                (item.status, status_by_commit[item.commit_sha])
+            )
+        result["daily"] = [
+            {"date": day, **compute_preflight_metrics(daily_pairs[day])}
+            for day in sorted(daily_pairs)
+        ]
         return result

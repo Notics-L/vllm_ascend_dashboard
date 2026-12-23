@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     GITHUB_REPO: str = "vllm-ascend"
     # GitHub Webhook HMAC 密钥；为空时拒绝 webhook 请求（fail-closed）
     GITHUB_WEBHOOK_SECRET: str = ""
+    # 前端访问地址，用于拼装 Check Run / 通知中的详情链接
+    DASHBOARD_PUBLIC_URL: str = ""
 
     # Daily 模块独立调度服务的内部控制地址。
     DAILY_PIPELINE_SCHEDULER_URL: str = "http://daily-catalog:9001"

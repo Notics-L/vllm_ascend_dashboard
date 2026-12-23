@@ -53,6 +53,15 @@ import {
   ThunderboltOutlined,
   UploadOutlined,
 } from '@ant-design/icons'
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 
 import {
   getThirdPartyOverview,
@@ -2096,6 +2105,13 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </div>
   )
 
+  const trendData = (metrics?.daily ?? []).map((item) => ({
+    date: item.date.slice(5),
+    accuracy: item.accuracy == null ? null : Math.round(item.accuracy * 1000) / 10,
+    precision: item.precision == null ? null : Math.round(item.precision * 1000) / 10,
+    recall: item.recall == null ? null : Math.round(item.recall * 1000) / 10,
+  }))
+
   const metricsCard = (
     <Card
       bordered={false}
@@ -2147,6 +2163,21 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             {metrics.false_negative} · TN {metrics.true_negative}（预检{' '}
             {metrics.total_preflights} 条，已匹配 {metrics.matched_runs} 条）
           </Text>
+          {trendData.length > 0 && (
+            <div style={{ height: 220, marginTop: 16 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={trendData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="date" fontSize={12} />
+                  <YAxis domain={[0, 100]} unit="%" fontSize={12} />
+                  <RechartsTooltip />
+                  <Line type="monotone" dataKey="accuracy" name="准确率" stroke="#5B50F5" />
+                  <Line type="monotone" dataKey="precision" name="精确率" stroke="#52C41A" />
+                  <Line type="monotone" dataKey="recall" name="召回率" stroke="#FA8C16" />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </>
       )}
     </Card>

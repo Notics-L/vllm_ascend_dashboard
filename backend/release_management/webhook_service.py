@@ -164,6 +164,18 @@ async def collect_commit_snapshots(
 CHECK_CONCLUSION = {"pass": "success", "warn": "neutral", "block": "failure"}
 
 
+def build_detail_url(run_id: int | None) -> str | None:
+    """拼装前端详情链接；未配置 DASHBOARD_PUBLIC_URL 时返回 None。"""
+    from infrastructure.core.config import settings
+
+    base = (settings.DASHBOARD_PUBLIC_URL or "").rstrip("/")
+    if not base:
+        return None
+    if run_id:
+        return f"{base}/release-management/runs/{run_id}"
+    return f"{base}/release-management"
+
+
 def render_summary_markdown(parsed: dict[str, Any], results: list[dict[str, Any]]) -> str:
     """将预检结果渲染为 PR 评论的 Markdown。"""
     short_sha = str(parsed.get("commit_sha") or "")[:8]
@@ -248,6 +260,7 @@ async def publish_results(
                 title=title,
                 summary=body,
                 conclusion=conclusion,
+                details_url=item.get("details_url"),
             )
             published["check_runs"] += 1
         except Exception as exc:  # noqa: BLE001
@@ -361,6 +374,7 @@ async def handle_webhook(
                 "summary": (result or {}).get("summary"),
                 "gate": gate,
                 "findings": findings,
+                "details_url": build_detail_url((result or {}).get("run_id")),
             })
         for item in results:
             if item["status"] != "evaluated":
@@ -389,11 +403,13 @@ async def handle_webhook(
                         "status": summary.get("status"),
                         "gate_decision": gate.get("decision"),
                         "findings": item.get("findings") or [],
+                        "details_url": item.get("details_url"),
                     },
                     dedupe_key=(
                         f"release-gate:{item['workflow_id']}:"
                         f"{parsed.get('commit_sha')}"
                     ),
+                    merge_window_minutes=10,
                 )
                 published["events"] += 1
             except Exception as exc:  # noqa: BLE001
