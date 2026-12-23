@@ -44,6 +44,14 @@ def calc_duration(start: str | None, end: str | None) -> float:
         return 0.0
 
 
+FAILED_RUN_STATUSES = {"failure", "timed_out", "startup_failure"}
+
+
+def is_failed_run_status(status: str | None) -> bool:
+    """判断构建状态是否属于需要自动溯源的失败类。"""
+    return str(status or "").lower() in FAILED_RUN_STATUSES
+
+
 def select_dependency_files(paths: list[str], limit: int = 20) -> list[str]:
     """从仓库文件树中挑选与三方依赖相关的文件，根目录优先。"""
     selected: list[str] = []
@@ -579,8 +587,26 @@ class ReleaseWorkflowCollector:
             async with SessionLocal() as db:
                 collector = ReleaseWorkflowCollector(db, self.github)
                 await collector._detect_third_party(run_record_id, jobs)
+                await collector._auto_attribute_if_failed(run_record_id)
         except Exception as e:
             logger.warning(f"Background third-party detection failed: {e}")
+
+    async def _auto_attribute_if_failed(self, run_record_id: int) -> None:
+        """构建失败时自动生成溯源结论；外部依赖异常不影响主流程。"""
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or not is_failed_run_status(run.status):
+            return
+        from infrastructure.core.github_credentials import global_github_configured
+        from release_management.attribution_service import AttributionService
+
+        try:
+            await AttributionService(self.db).recompute(
+                run_record_id, include_github=global_github_configured()
+            )
+        except Exception as e:
+            logger.warning(
+                f"Auto attribution failed for run {run_record_id}: {e}"
+            )
 
     @staticmethod
     def _build_conclusion_summary(jobs: list[dict]) -> dict:
