@@ -55,6 +55,12 @@ from release_management.release_exemption_store import (
     list_exemptions,
     revoke_exemption,
 )
+from release_management.release_upstream_matrix import (
+    load_entries as load_matrix_entries,
+)
+from release_management.release_upstream_matrix import (
+    save_entries as save_matrix_entries,
+)
 from release_management.report_generator import ReportGenerator
 from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
@@ -1985,6 +1991,22 @@ async def delete_release_exemption(
     if not await revoke_exemption(db, exemption_id):
         raise HTTPException(404, "豁免不存在")
     return {"revoked": True}
+
+
+@router.get("/release-management/upstream-matrix")
+async def get_upstream_matrix(db: DbSession, current_user: CurrentUser):
+    """获取离线导入的上游支持矩阵。"""
+    return {"entries": await load_matrix_entries(db)}
+
+
+@router.put("/release-management/upstream-matrix")
+async def update_upstream_matrix(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    raw = body.get("entries") if isinstance(body, dict) else body
+    return {"entries": await save_matrix_entries(db, raw)}
 
 
 @router.post("/release-management/webhooks/github")

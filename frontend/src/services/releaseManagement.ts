@@ -192,6 +192,12 @@ export interface ReleaseRuntimeConfig {
   webhook_async: boolean
 }
 
+export interface UpstreamMatrixEntry {
+  component: string
+  version: string
+  requires: Record<string, string>
+}
+
 export interface ReleaseExemption {
   id: string
   scope_type: 'global' | 'workflow' | 'commit' | 'pr'
@@ -1041,6 +1047,21 @@ export const updateReleaseRuntimeConfig = async (
   const response = await api.put<ReleaseRuntimeConfig>(
     '/release-management/runtime-config',
     payload,
+  )
+  return response.data
+}
+
+export const getUpstreamMatrix = async () => {
+  const response = await api.get<{ entries: UpstreamMatrixEntry[] }>(
+    '/release-management/upstream-matrix',
+  )
+  return response.data
+}
+
+export const updateUpstreamMatrix = async (entries: UpstreamMatrixEntry[]) => {
+  const response = await api.put<{ entries: UpstreamMatrixEntry[] }>(
+    '/release-management/upstream-matrix',
+    { entries },
   )
   return response.data
 }

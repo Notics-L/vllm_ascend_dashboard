@@ -71,6 +71,8 @@ import {
   getBaselines,
   getAutoBaselines,
   getPreflightMetrics,
+  getUpstreamMatrix,
+  updateUpstreamMatrix,
   getReleaseExemptions,
   createReleaseExemption,
   revokeReleaseExemption,
@@ -93,6 +95,7 @@ import {
   type PreflightMetrics,
   type ReleaseExemption,
   type ReleaseRuntimeConfig,
+  type UpstreamMatrixEntry,
   type ThirdPartyBaseline,
   type ThirdPartyBaselineImportRow,
   type ThirdPartyBaselineImportPreview,
@@ -862,6 +865,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [exemptionOpen, setExemptionOpen] = useState(false)
   const [exemptionSaving, setExemptionSaving] = useState(false)
   const [exemptionForm] = Form.useForm()
+  const [matrixEntries, setMatrixEntries] = useState<UpstreamMatrixEntry[]>([])
+  const [matrixOpen, setMatrixOpen] = useState(false)
+  const [matrixText, setMatrixText] = useState('')
+  const [matrixSaving, setMatrixSaving] = useState(false)
   const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
@@ -957,6 +964,12 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   useEffect(() => {
     getReleaseExemptions().then(setExemptions).catch(() => setExemptions([]))
+  }, [])
+
+  useEffect(() => {
+    getUpstreamMatrix()
+      .then((result) => setMatrixEntries(result.entries || []))
+      .catch(() => setMatrixEntries([]))
   }, [])
 
   const reloadExemptions = () => {
@@ -2360,6 +2373,64 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </>
   )
 
+  const handleOpenMatrix = () => {
+    setMatrixText(JSON.stringify(matrixEntries, null, 2))
+    setMatrixOpen(true)
+  }
+
+  const handleSaveMatrix = async () => {
+    try {
+      const parsed = JSON.parse(matrixText || '[]')
+      const entries = Array.isArray(parsed) ? parsed : parsed.entries
+      setMatrixSaving(true)
+      const result = await updateUpstreamMatrix(entries || [])
+      setMatrixEntries(result.entries || [])
+      setMatrixOpen(false)
+      message.success('上游矩阵已保存')
+    } catch {
+      message.error('JSON 解析或保存失败')
+    } finally {
+      setMatrixSaving(false)
+    }
+  }
+
+  const matrixCard = (
+    <>
+      <Card
+        bordered={false}
+        size="small"
+        style={{ marginBottom: 16 }}
+        title={<span><SafetyOutlined /> 上游支持矩阵</span>}
+        extra={<Button size="small" onClick={handleOpenMatrix}>导入 / 编辑</Button>}
+      >
+        <Space size={8} wrap>
+          <Tag color="geekblue">{matrixEntries.length} 条规则</Tag>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            导入组件版本与配套依赖的对应关系，预检时自动校验实际版本是否匹配
+          </Text>
+        </Space>
+      </Card>
+      <Modal
+        title="导入上游支持矩阵"
+        open={matrixOpen}
+        width={720}
+        confirmLoading={matrixSaving}
+        onOk={handleSaveMatrix}
+        onCancel={() => setMatrixOpen(false)}
+      >
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          {'格式示例：[{"component":"vllm-ascend","version":"0.9.0","requires":{"torch":"2.6.0"}}]'}
+        </Text>
+        <Input.TextArea
+          rows={14}
+          value={matrixText}
+          onChange={(e) => setMatrixText(e.target.value)}
+          style={{ fontFamily: 'monospace', marginTop: 8 }}
+        />
+      </Modal>
+    </>
+  )
+
   const runtimeCard = (
     <Card
       bordered={false}
@@ -2557,6 +2628,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     <div>
       {runtimeCard}
       {exemptionCard}
+      {matrixCard}
       {metricsCard}
       {autoBaselineCard}
       {baselineTab}

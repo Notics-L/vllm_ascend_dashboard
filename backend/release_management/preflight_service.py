@@ -22,6 +22,12 @@ from release_management.compat_engine import (
     summarize,
 )
 from release_management.preflight_store import replace_findings, save_preflight_result
+from release_management.release_upstream_matrix import (
+    evaluate_matrix,
+)
+from release_management.release_upstream_matrix import (
+    load_entries as load_matrix_entries,
+)
 from release_management.repo_scope import filter_rules_by_scope
 
 
@@ -110,6 +116,15 @@ class PreflightService:
         for snapshot in snapshots:
             items_by_phase[snapshot.phase] = await self._items(snapshot.id)
         stage_findings = detect_stage_conflicts(items_by_phase)
+        versions: dict[str, str] = {}
+        for phase in ("resolved", "declared", "observed"):
+            for item in items_by_phase.get(phase, []):
+                version = item.public_version or item.raw_version
+                if item.component_name and version:
+                    versions.setdefault(item.component_name, version)
+        matrix_findings = evaluate_matrix(
+            await load_matrix_entries(self.db), versions
+        )
         repo_owner, repo_name = await self._workflow_repo(workflow_id)
         rules = await self._active_rules(repo_owner, repo_name)
 
@@ -121,7 +136,12 @@ class PreflightService:
         for snapshot in snapshots:
             items = items_by_phase.get(snapshot.phase, [])
             result = evaluate_snapshot(snapshot, items, rules, env_override)
-            if snapshot.phase == "declared" and stage_findings:
+            extra_findings = (
+                [*stage_findings, *matrix_findings]
+                if snapshot.phase == "declared"
+                else []
+            )
+            if extra_findings:
                 result["findings"] = [
                     *result["findings"],
                     *[
@@ -130,7 +150,7 @@ class PreflightService:
                             "phase": snapshot.phase,
                             "snapshot_id": snapshot.id,
                         }
-                        for finding in stage_findings
+                        for finding in extra_findings
                     ],
                 ]
                 result["summary"] = summarize(result["findings"])
