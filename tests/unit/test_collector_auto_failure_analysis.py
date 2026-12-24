@@ -243,3 +243,215 @@ async def test_ci_agent_config_stamps_preserves_and_clears_automatic_watermark(m
     ready_legacy, enabled_legacy = await get_ci_auto_analysis_state(db)
     assert ready_legacy is True
     assert enabled_legacy == datetime(2026, 12, 22, 12, 0, 0)
+
+
+@pytest.mark.asyncio
+async def test_auto_failure_analysis_watermark_catchup_queues_missing_failures_and_excludes_prior_tasks(
+    monkeypatch,
+):
+    enabled_at = datetime(2026, 12, 23, 2, 6, 29)
+    db = AsyncMock()
+    db.execute.side_effect = [
+        _Result([("201", "running"), ("202", "dead"), ("203", "completed")]),
+        _Result([(204,), (205,)]),
+    ]
+    create_task = AsyncMock(return_value=9002)
+    monkeypatch.setattr(
+        "services.ci_agent_config.get_ci_auto_analysis_state",
+        AsyncMock(return_value=(True, enabled_at)),
+    )
+    monkeypatch.setattr(
+        "infrastructure.tasks.task_manager.TaskManager.create_task",
+        create_task,
+    )
+
+    result = await CollectorRunner(SimpleNamespace())._enqueue_auto_failure_analysis(
+        db,
+        set(),
+        include_pending_since_watermark=True,
+    )
+
+    assert result == {"selected": 2, "queued": 2, "skipped": 0, "active": 1}
+    assert [call.args[2]["job_id"] for call in create_task.await_args_list] == [204, 205]
+
+    tasks_query_sql = str(db.execute.await_args_list[0].args[0])
+    assert "created_at >= :enabled_at" in tasks_query_sql
+
+    candidate_stmt = db.execute.await_args_list[1].args[0]
+    candidate_sql = str(candidate_stmt.compile(compile_kwargs={"literal_binds": True}))
+    assert "coalesce(ci_jobs.completed_at, ci_jobs.started_at) >=" in candidate_sql
+    assert "daily_failure_records.job_id NOT IN" in candidate_sql
+    for excluded_id in ("201", "202", "203"):
+        assert excluded_id in candidate_sql
+
+
+@pytest.mark.asyncio
+async def test_sync_run_failure_records_reports_new_and_rerun_failed_job_ids():
+    import json
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from infrastructure.persistence.models import (
+        CIJob,
+        CIResult,
+        DailyFailureRecord,
+        JobOwner,
+        ModelFoMapping,
+        NightlyTestCase,
+    )
+    from services.ci_run_sync import sync_run_failure_records
+
+    engine = create_engine("sqlite:///:memory:")
+    for tbl in (
+        CIResult.__table__,
+        CIJob.__table__,
+        DailyFailureRecord.__table__,
+        NightlyTestCase.__table__,
+        JobOwner.__table__,
+        ModelFoMapping.__table__,
+    ):
+        tbl.create(engine)
+    sync_session = sessionmaker(bind=engine)()
+
+    class _AsyncSessionAdapter:
+        def __init__(self, inner):
+            self._inner = inner
+
+        async def execute(self, stmt, params=None):
+            return self._inner.execute(stmt, params or {})
+
+        def add(self, obj):
+            self._inner.add(obj)
+
+        async def commit(self):
+            self._inner.commit()
+
+        async def close(self):
+            self._inner.close()
+
+    db = _AsyncSessionAdapter(sync_session)
+    try:
+        ts1 = datetime(2026, 12, 23, 18, 16, 0)
+        run1 = CIResult(
+            workflow_name="Nightly-A5",
+            run_id=51401402293,
+            run_number=200,
+            status="completed",
+            conclusion="failure",
+            event="schedule",
+            branch="main",
+            hardware="A5",
+            started_at=ts1,
+            completed_at=ts1,
+            data=json.dumps({"run_attempt": 1, "head_branch": "main"}),
+        )
+        failed_job = CIJob(
+            run_id=51401402293,
+            job_id=158822319902,
+            workflow_name="Nightly-A5",
+            job_name="single-node (main, qwen3.6-27B-w8a8c8-A5, linux-a5-8, qwen3.6-27B-w8a8c8-A5.yaml)",
+            status="completed",
+            conclusion="failure",
+            started_at=ts1,
+            completed_at=ts1,
+            duration_seconds=300,
+            hardware="A5",
+            data=json.dumps({"run_attempt": 1, "head_branch": "main"}),
+        )
+        cancelled_job = CIJob(
+            run_id=51401402293,
+            job_id=158822320419,
+            workflow_name="Nightly-A5",
+            job_name="single-node (main, Qwen4-35B-A3B-W4A8C8-A5-PD, linux-a5-8, Qwen4-35B-A3B-W4A8C8-A5-PD.yaml)",
+            status="completed",
+            conclusion="cancelled",
+            started_at=ts1,
+            completed_at=ts1,
+            duration_seconds=300,
+            hardware="A5",
+            data=json.dumps({"run_attempt": 1, "head_branch": "main"}),
+        )
+
+        ids1: set[int] = set()
+        res1 = await sync_run_failure_records(
+            db,  # type: ignore[arg-type]
+            run1,
+            [failed_job, cancelled_job],
+            track_failures=True,
+            repository="vllm-project/vllm-ascend",
+            materialized_job_ids=ids1,
+        )
+        await db.commit()
+        assert res1 == {"inserted": 2, "updated": 0, "deleted": 0}
+        # Only actual failure job is reported; cancelled job is skipped.
+        assert ids1 == {158822319902}
+
+        # Repeated sync of the same attempt does not re-report unchanged job_id.
+        ids2: set[int] = set()
+        await sync_run_failure_records(
+            db,  # type: ignore[arg-type]
+            run1,
+            [failed_job, cancelled_job],
+            track_failures=True,
+            repository="vllm-project/vllm-ascend",
+            materialized_job_ids=ids2,
+        )
+        await db.commit()
+        assert ids2 == set()
+
+        # Attempt 2: both the previously failed job and previously cancelled job fail with new job_ids.
+        ts2 = datetime(2026, 12, 24, 0, 35, 0)
+        run2 = CIResult(
+            workflow_name="Nightly-A5",
+            run_id=51401402293,
+            run_number=200,
+            status="completed",
+            conclusion="failure",
+            event="schedule",
+            branch="main",
+            hardware="A5",
+            started_at=ts1,
+            completed_at=ts2,
+            data=json.dumps({"run_attempt": 2, "head_branch": "main"}),
+        )
+        rerun_failed_a = CIJob(
+            run_id=51401402293,
+            job_id=159067488106,
+            workflow_name="Nightly-A5",
+            job_name=failed_job.job_name,
+            status="completed",
+            conclusion="failure",
+            started_at=ts2,
+            completed_at=ts2,
+            duration_seconds=300,
+            hardware="A5",
+            data=json.dumps({"run_attempt": 2, "head_branch": "main"}),
+        )
+        rerun_failed_b = CIJob(
+            run_id=51401402293,
+            job_id=159067488267,
+            workflow_name="Nightly-A5",
+            job_name=cancelled_job.job_name,
+            status="completed",
+            conclusion="failure",
+            started_at=ts2,
+            completed_at=ts2,
+            duration_seconds=300,
+            hardware="A5",
+            data=json.dumps({"run_attempt": 2, "head_branch": "main"}),
+        )
+        ids3: set[int] = set()
+        await sync_run_failure_records(
+            db,  # type: ignore[arg-type]
+            run2,
+            [failed_job, cancelled_job, rerun_failed_a, rerun_failed_b],
+            track_failures=True,
+            repository="vllm-project/vllm-ascend",
+            materialized_job_ids=ids3,
+        )
+        await db.commit()
+        assert ids3 == {159067488106, 159067488267}
+    finally:
+        await db.close()
+        engine.dispose()

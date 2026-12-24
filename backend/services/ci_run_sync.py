@@ -454,6 +454,7 @@ async def sync_run_failure_records(
     track_failures: bool,
     repository: str,
     track_branch: str | None = None,
+    materialized_job_ids: set[int] | None = None,
 ) -> dict[str, int]:
     """Option B realtime failure sync: insert/update failed jobs immediately; keep rows and mark '重跑成功' in notes when rerun succeeds."""
     if not track_failures:
@@ -621,6 +622,7 @@ async def sync_run_failure_records(
                     existing.report_date = target_report_date
                     existing.source_branch = branch
             prev_conclusion = existing.conclusion
+            previous_job_id = existing.job_id
             existing.run_id = run.run_id
             existing.job_id = job.job_id
             existing.conclusion = job.conclusion
@@ -644,6 +646,17 @@ async def sync_run_failure_records(
                 existing.owner_group_pl = owner_group_pl
             if not existing.deployment_type and deployment_type:
                 existing.deployment_type = deployment_type
+            is_cancelled = (job.conclusion or "").strip().lower() == "cancelled"
+            if (
+                materialized_job_ids is not None
+                and job.job_id is not None
+                and not is_cancelled
+                and (
+                    previous_job_id != job.job_id
+                    or (prev_conclusion or "").strip().lower() == "cancelled"
+                )
+            ):
+                materialized_job_ids.add(int(job.job_id))
             updated += 1
         else:
             is_cancelled = (job.conclusion or "").strip().lower() == "cancelled"
@@ -672,6 +685,8 @@ async def sync_run_failure_records(
             db.add(record)
             existing_by_job_id[job.job_id] = record
             existing_by_run_job[(run.run_id, job.job_name)] = record
+            if materialized_job_ids is not None and job.job_id is not None and not is_cancelled:
+                materialized_job_ids.add(int(job.job_id))
             inserted += 1
 
     # 首次运行（非重跑）时统一同一个 run_id 下所有未删除记录的归档日期为完成日期（北京时间）；

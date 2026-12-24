@@ -10,7 +10,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from collector.ci import CICollector
@@ -241,9 +241,14 @@ class CollectorRunner:
 
                     nightly_data = NightlyDataCollector(db)
                     materialized = await nightly_data.sync()
+                    materialized_job_ids = (
+                        collector.last_materialized_job_ids
+                        | nightly_data.last_materialized_job_ids
+                    )
                     auto_analysis = await self._enqueue_auto_failure_analysis(
                         db,
-                        nightly_data.last_materialized_job_ids,
+                        materialized_job_ids,
+                        include_pending_since_watermark=True,
                     )
                     await db.commit()
                     logger.info(
@@ -273,6 +278,7 @@ class CollectorRunner:
             auto_analysis = await self._enqueue_auto_failure_analysis(
                 db,
                 nightly_data.last_materialized_job_ids,
+                include_pending_since_watermark=True,
             )
             await db.commit()
         logger.info(
@@ -286,6 +292,8 @@ class CollectorRunner:
         self,
         db: AsyncSession,
         job_ids: set[int],
+        *,
+        include_pending_since_watermark: bool = False,
     ) -> dict[str, int]:
         """Queue newly materialized failed Nightly jobs from this sync.
 
@@ -295,6 +303,12 @@ class CollectorRunner:
         analysis row that completed after automatic analysis was enabled are
         eligible, preventing historical failures from being replayed when the
         switch is toggled on or during backfill syncs.
+
+        When ``include_pending_since_watermark`` is True, also catches up
+        unanalyzed failures completed after ``enabled_at`` (within the last 7
+        days) that were materialized through realtime refresh or prior sync
+        paths and have never had a ``failure_analysis`` task created since
+        ``enabled_at``.
         """
         from infrastructure.tasks.task_manager import TaskManager
         from services.ci_agent_config import get_ci_auto_analysis_state
@@ -303,31 +317,58 @@ class CollectorRunner:
             return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
 
         new_job_ids = {int(job_id) for job_id in job_ids if job_id is not None}
-        if not new_job_ids:
+        if not new_job_ids and not include_pending_since_watermark:
             return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
 
         auto_ready, enabled_at = await get_ci_auto_analysis_state(db)
         if not auto_ready:
             return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
 
+        use_watermark_catchup = include_pending_since_watermark and enabled_at is not None
+        if not new_job_ids and not use_watermark_catchup:
+            return {"selected": 0, "queued": 0, "skipped": 0, "active": 0}
+
         # A queued failure-analysis task has no JobFailureAnalysis row until
         # the Collector starts it. Count and exclude those tasks explicitly;
         # otherwise every sync would repeatedly select the same queued jobs
         # and never fill an available slot with the next pending failure.
-        active_tasks_result = await db.execute(
-            text("""
-                SELECT JSON_UNQUOTE(JSON_EXTRACT(task_params, '$.job_id'))
-                FROM collection_tasks
-                WHERE task_type = 'failure_analysis'
-                  AND status IN ('pending', 'running')
-            """)
-        )
-        active_task_rows = active_tasks_result.all()
-        active_job_ids = {
-            int(job_id)
-            for (job_id,) in active_task_rows
-            if job_id is not None and str(job_id).strip().isdigit()
-        }
+        # In watermark catch-up mode we also exclude any job that already had a
+        # failure_analysis task created since enabled_at (completed/dead/cancelled)
+        # so failed or manually cancelled jobs are never re-queued in a loop.
+        if use_watermark_catchup:
+            tasks_result = await db.execute(
+                text("""
+                    SELECT JSON_UNQUOTE(JSON_EXTRACT(task_params, '$.job_id')), status
+                    FROM collection_tasks
+                    WHERE task_type = 'failure_analysis'
+                      AND (status IN ('pending', 'running') OR created_at >= :enabled_at)
+                """),
+                {"enabled_at": enabled_at},
+            )
+            task_rows = tasks_result.all()
+            active_count = sum(1 for _job_id, status in task_rows if status in ("pending", "running"))
+            excluded_job_ids = {
+                int(job_id)
+                for job_id, _status in task_rows
+                if job_id is not None and str(job_id).strip().isdigit()
+            }
+        else:
+            active_tasks_result = await db.execute(
+                text("""
+                    SELECT JSON_UNQUOTE(JSON_EXTRACT(task_params, '$.job_id'))
+                    FROM collection_tasks
+                    WHERE task_type = 'failure_analysis'
+                      AND status IN ('pending', 'running')
+                """)
+            )
+            active_task_rows = active_tasks_result.all()
+            active_count = len(active_task_rows)
+            excluded_job_ids = {
+                int(job_id)
+                for (job_id,) in active_task_rows
+                if job_id is not None and str(job_id).strip().isdigit()
+            }
+
         first_record_id = func.min(DailyFailureRecord.id)
         latest_job_started_at = func.max(CIJob.started_at)
         candidate_query = (
@@ -356,17 +397,36 @@ class CollectorRunner:
                 # A queued Collector task has no analysis row until it starts;
                 # TaskManager's stable dedupe key makes a repeated scan safe.
                 JobFailureAnalysis.id.is_(None),
-                DailyFailureRecord.job_id.in_(new_job_ids),
             )
             .group_by(DailyFailureRecord.job_id)
             .order_by(latest_job_started_at.desc(), first_record_id)
         )
-        if enabled_at is not None:
-            candidate_query = candidate_query.where(
-                func.coalesce(CIJob.completed_at, CIJob.started_at) >= enabled_at,
+        if use_watermark_catchup:
+            assert enabled_at is not None
+            catchup_since = max(
+                enabled_at,
+                datetime.now(UTC).replace(tzinfo=None) - timedelta(days=7),
             )
-        if active_job_ids:
-            candidate_query = candidate_query.where(~DailyFailureRecord.job_id.in_(active_job_ids))
+            if new_job_ids:
+                candidate_query = candidate_query.where(
+                    or_(
+                        DailyFailureRecord.job_id.in_(new_job_ids),
+                        func.coalesce(CIJob.completed_at, CIJob.started_at) >= catchup_since,
+                    ),
+                    func.coalesce(CIJob.completed_at, CIJob.started_at) >= enabled_at,
+                )
+            else:
+                candidate_query = candidate_query.where(
+                    func.coalesce(CIJob.completed_at, CIJob.started_at) >= catchup_since,
+                )
+        else:
+            candidate_query = candidate_query.where(DailyFailureRecord.job_id.in_(new_job_ids))
+            if enabled_at is not None:
+                candidate_query = candidate_query.where(
+                    func.coalesce(CIJob.completed_at, CIJob.started_at) >= enabled_at,
+                )
+        if excluded_job_ids:
+            candidate_query = candidate_query.where(~DailyFailureRecord.job_id.in_(excluded_job_ids))
 
         records_result = await db.execute(candidate_query)
         selected_job_ids = list(dict.fromkeys(
@@ -377,7 +437,7 @@ class CollectorRunner:
                 "selected": 0,
                 "queued": 0,
                 "skipped": 0,
-                "active": len(active_task_rows),
+                "active": active_count,
             }
 
         queued = 0
@@ -406,7 +466,7 @@ class CollectorRunner:
             "selected": len(selected_job_ids),
             "queued": queued,
             "skipped": skipped,
-            "active": len(active_task_rows),
+            "active": active_count,
         }
 
     async def _run_model_sync(self, ctx: TaskContext, task_params: dict):

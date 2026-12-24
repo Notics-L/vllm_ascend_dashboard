@@ -100,6 +100,7 @@ class CICollector:
         self.db = db_session
         self.progress_callback = progress_callback
         self.sync_progress = sync_progress
+        self.last_materialized_job_ids: set[int] = set()
 
     @staticmethod
     def _evidence_root() -> Path:
@@ -315,6 +316,7 @@ class CICollector:
         Returns:
             新增或更新的记录数
         """
+        self.last_materialized_job_ids.clear()
         watch_config = await get_watch_config(self.db)
         active_watch_rules = [r for r in watch_config.rules if r.enabled]
 
@@ -1046,6 +1048,7 @@ class CICollector:
                                 track_failures=track_failures_for_run,
                                 repository=repo_name,
                                 track_branch=track_branch_for_run,
+                                materialized_job_ids=self.last_materialized_job_ids,
                             )
                 except (GitHubAuthenticationError, GitHubRateLimitError):
                     raise
