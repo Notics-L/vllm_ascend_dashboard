@@ -1752,6 +1752,57 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         />
       )}
 
+      {/* 体检结论聚合 */}
+      {snapshot && (() => {
+        const violations = snapshot.components.filter(c => c.baseline_status === 'violation')
+        const stageConflicts = snapshot.components.filter(c => c.stage_conflict)
+        const noBaseline = snapshot.components.filter(c => c.baseline_status === 'no_baseline')
+        const phaseConflicts = snapshot.conflicts?.length || 0
+        const riskCount = violations.length + stageConflicts.length + phaseConflicts
+        const changedCount = (diff?.diffs || []).filter(d => d.change_type !== 'unchanged').length
+        const status = riskCount > 0 ? 'error' : noBaseline.length > 0 ? 'warning' : 'success'
+        const title = riskCount > 0
+          ? `发现 ${riskCount} 项配套风险，建议确认后再放行`
+          : noBaseline.length > 0
+            ? `配套检查通过，但 ${noBaseline.length} 个组件暂无基线`
+            : '配套检查通过，可以放行'
+        const riskItems = [
+          ...violations.map(c => `${c.component_name}(基线违规)`),
+          ...stageConflicts.map(c => `${c.component_name}(声明/解析不一致)`),
+        ].slice(0, 6)
+        const background = status === 'error' ? '#fff1f0' : status === 'warning' ? '#fffbe6' : '#f6ffed'
+        const border = status === 'error' ? '#ffa39e' : status === 'warning' ? '#ffe58f' : '#b7eb8f'
+        return (
+          <Card
+            size="small"
+            style={{ marginBottom: 16, background, border: `1px solid ${border}` }}
+          >
+            <Space direction="vertical" size={4} style={{ width: '100%' }}>
+              <Space wrap>
+                {status === 'success' ? (
+                  <CheckCircleOutlined style={{ color: '#52c41a' }} />
+                ) : (
+                  <ExclamationCircleOutlined style={{ color: status === 'error' ? '#ff4d4f' : '#faad14' }} />
+                )}
+                <Text strong>{title}</Text>
+              </Space>
+              <Space size={8} wrap>
+                <Tag>变更 {changedCount}</Tag>
+                <Tag color={violations.length ? 'red' : 'default'}>基线违规 {violations.length}</Tag>
+                <Tag color={stageConflicts.length ? 'orange' : 'default'}>声明/解析不一致 {stageConflicts.length}</Tag>
+                <Tag color={phaseConflicts ? 'orange' : 'default'}>阶段冲突 {phaseConflicts}</Tag>
+                <Tag>无基线 {noBaseline.length}</Tag>
+              </Space>
+              {riskItems.length > 0 && (
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  重点关注：{riskItems.join('、')}
+                </Text>
+              )}
+            </Space>
+          </Card>
+        )
+      })()}
+
       {/* 配套预检 */}
       <CompatPreflightCard runId={selectedRunId} commitSha={snapshot?.commit_sha} />
 
