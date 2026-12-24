@@ -50,6 +50,11 @@ from release_management.llm_analysis_service import (
 from release_management.preflight_metrics_service import PreflightMetricsService
 from release_management.preflight_service import PreflightService
 from release_management.release_config_store import get_runtime_config, save_runtime_config
+from release_management.release_exemption_store import (
+    create_exemption,
+    list_exemptions,
+    revoke_exemption,
+)
 from release_management.report_generator import ReportGenerator
 from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
@@ -1939,6 +1944,47 @@ async def update_release_runtime_config(
     body: dict = Body(default_factory=dict),
 ):
     return await save_runtime_config(db, body)
+
+
+@router.get("/release-management/exemptions")
+async def get_release_exemptions(db: DbSession, current_user: CurrentUser):
+    """列出发布件门禁豁免（含已过期项，active 字段标识是否生效）。"""
+    return await list_exemptions(db)
+
+
+@router.post("/release-management/exemptions")
+async def create_release_exemption(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    approved_by = (
+        getattr(current_user, "username", None)
+        or getattr(current_user, "email", None)
+        or "unknown"
+    )
+    try:
+        return await create_exemption(
+            db,
+            scope_type=str(body.get("scope_type") or "global"),
+            scope_value=str(body.get("scope_value") or ""),
+            reason=str(body.get("reason") or ""),
+            approved_by=str(approved_by),
+            days=int(body.get("days") or 7),
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/release-management/exemptions/{exemption_id}")
+async def delete_release_exemption(
+    db: DbSession,
+    current_user: CurrentUser,
+    exemption_id: str,
+):
+    if not await revoke_exemption(db, exemption_id):
+        raise HTTPException(404, "豁免不存在")
+    return {"revoked": True}
 
 
 @router.post("/release-management/webhooks/github")

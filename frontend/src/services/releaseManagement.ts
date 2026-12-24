@@ -192,6 +192,17 @@ export interface ReleaseRuntimeConfig {
   webhook_async: boolean
 }
 
+export interface ReleaseExemption {
+  id: string
+  scope_type: 'global' | 'workflow' | 'commit' | 'pr'
+  scope_value: string
+  reason: string
+  approved_by: string
+  created_at: string
+  expires_at: string
+  active: boolean
+}
+
 export interface AutoBaseline {
   component_name: string
   component_category?: string | null
@@ -1030,6 +1041,31 @@ export const updateReleaseRuntimeConfig = async (
   const response = await api.put<ReleaseRuntimeConfig>(
     '/release-management/runtime-config',
     payload,
+  )
+  return response.data
+}
+
+export const getReleaseExemptions = async () => {
+  const response = await api.get<ReleaseExemption[]>('/release-management/exemptions')
+  return response.data
+}
+
+export const createReleaseExemption = async (payload: {
+  scope_type: string
+  scope_value?: string
+  reason?: string
+  days?: number
+}) => {
+  const response = await api.post<ReleaseExemption>(
+    '/release-management/exemptions',
+    payload,
+  )
+  return response.data
+}
+
+export const revokeReleaseExemption = async (id: string) => {
+  const response = await api.delete<{ revoked: boolean }>(
+    `/release-management/exemptions/${id}`,
   )
   return response.data
 }

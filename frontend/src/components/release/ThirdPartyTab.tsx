@@ -9,6 +9,7 @@ import {
   Empty,
   Form,
   Input,
+  InputNumber,
   message,
   Modal,
   Popconfirm,
@@ -70,6 +71,9 @@ import {
   getBaselines,
   getAutoBaselines,
   getPreflightMetrics,
+  getReleaseExemptions,
+  createReleaseExemption,
+  revokeReleaseExemption,
   getReleaseRuntimeConfig,
   updateReleaseRuntimeConfig,
   createOrUpdateBaseline,
@@ -87,6 +91,7 @@ import {
   type ThirdPartyComponent,
   type AutoBaseline,
   type PreflightMetrics,
+  type ReleaseExemption,
   type ReleaseRuntimeConfig,
   type ThirdPartyBaseline,
   type ThirdPartyBaselineImportRow,
@@ -853,6 +858,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [metrics, setMetrics] = useState<PreflightMetrics | null>(null)
   const [runtimeConfig, setRuntimeConfig] = useState<ReleaseRuntimeConfig | null>(null)
   const [runtimeSaving, setRuntimeSaving] = useState(false)
+  const [exemptions, setExemptions] = useState<ReleaseExemption[]>([])
+  const [exemptionOpen, setExemptionOpen] = useState(false)
+  const [exemptionSaving, setExemptionSaving] = useState(false)
+  const [exemptionForm] = Form.useForm()
   const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
@@ -945,6 +954,47 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       .then(setRuntimeConfig)
       .catch(() => setRuntimeConfig(null))
   }, [])
+
+  useEffect(() => {
+    getReleaseExemptions().then(setExemptions).catch(() => setExemptions([]))
+  }, [])
+
+  const reloadExemptions = () => {
+    getReleaseExemptions().then(setExemptions).catch(() => setExemptions([]))
+  }
+
+  const handleCreateExemption = async () => {
+    try {
+      const values = await exemptionForm.validateFields()
+      setExemptionSaving(true)
+      await createReleaseExemption({
+        scope_type: values.scope_type,
+        scope_value: values.scope_value || '',
+        reason: values.reason || '',
+        days: Number(values.days || 7),
+      })
+      message.success('豁免已创建')
+      setExemptionOpen(false)
+      exemptionForm.resetFields()
+      reloadExemptions()
+    } catch (e) {
+      const err = e as { errorFields?: unknown }
+      if (err?.errorFields) return
+      message.error('创建豁免失败')
+    } finally {
+      setExemptionSaving(false)
+    }
+  }
+
+  const handleRevokeExemption = async (id: string) => {
+    try {
+      await revokeReleaseExemption(id)
+      message.success('已撤销豁免')
+      reloadExemptions()
+    } catch {
+      message.error('撤销豁免失败')
+    }
+  }
 
   const handleToggleWebhookAsync = async (checked: boolean) => {
     setRuntimeSaving(true)
@@ -2202,6 +2252,114 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </div>
   )
 
+  const exemptionColumns: TableColumnsType<ReleaseExemption> = [
+    {
+      title: '范围',
+      dataIndex: 'scope_type',
+      width: 100,
+      render: (v: string) =>
+        ({ global: '全局', workflow: '工作流', commit: 'Commit', pr: 'PR' } as Record<string, string>)[v] || v,
+    },
+    {
+      title: '作用域值',
+      dataIndex: 'scope_value',
+      width: 170,
+      render: (v: string) => v || '—',
+    },
+    { title: '原因', dataIndex: 'reason', ellipsis: true },
+    { title: '审批人', dataIndex: 'approved_by', width: 120 },
+    {
+      title: '到期',
+      dataIndex: 'expires_at',
+      width: 170,
+      render: (v: string) => (v ? formatTimezone(v) : '—'),
+    },
+    {
+      title: '状态',
+      dataIndex: 'active',
+      width: 90,
+      render: (active: boolean) =>
+        active ? <Tag color="green">生效中</Tag> : <Tag>已过期</Tag>,
+    },
+    {
+      title: '操作',
+      width: 80,
+      render: (_: unknown, r: ReleaseExemption) => (
+        <Popconfirm title="撤销该豁免？" onConfirm={() => handleRevokeExemption(r.id)}>
+          <Button size="small" type="link" danger>撤销</Button>
+        </Popconfirm>
+      ),
+    },
+  ]
+
+  const exemptionCard = (
+    <>
+      <Card
+        bordered={false}
+        size="small"
+        style={{ marginBottom: 16 }}
+        title={<span><SafetyOutlined /> 门禁豁免</span>}
+        extra={
+          <Button size="small" type="primary" onClick={() => setExemptionOpen(true)}>
+            新增豁免
+          </Button>
+        }
+      >
+        <Table
+          rowKey="id"
+          size="small"
+          dataSource={exemptions}
+          columns={exemptionColumns}
+          pagination={{ pageSize: 5, showTotal: (t) => `共 ${t} 条` }}
+          locale={{ emptyText: '暂无豁免记录' }}
+        />
+      </Card>
+      <Modal
+        title="新增门禁豁免"
+        open={exemptionOpen}
+        confirmLoading={exemptionSaving}
+        onOk={handleCreateExemption}
+        onCancel={() => setExemptionOpen(false)}
+      >
+        <Form
+          form={exemptionForm}
+          layout="vertical"
+          initialValues={{ scope_type: 'global', days: 7 }}
+        >
+          <Form.Item name="scope_type" label="豁免范围" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'global', label: '全局' },
+                { value: 'workflow', label: '工作流' },
+                { value: 'commit', label: 'Commit' },
+                { value: 'pr', label: 'PR' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate>
+            {({ getFieldValue }) =>
+              getFieldValue('scope_type') !== 'global' && (
+                <Form.Item
+                  name="scope_value"
+                  label="作用域值"
+                  rules={[{ required: true, message: '请输入工作流 ID / Commit / PR 号' }]}
+                >
+                  <Input placeholder="工作流 ID、完整 commit sha 或 PR 号" />
+                </Form.Item>
+              )
+            }
+          </Form.Item>
+          <Form.Item name="days" label="有效天数" rules={[{ required: true }]}>
+            <InputNumber min={1} max={365} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="reason" label="豁免原因">
+            <Input.TextArea rows={2} placeholder="说明为何允许绕过该阻断" />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </>
+  )
+
   const runtimeCard = (
     <Card
       bordered={false}
@@ -2398,6 +2556,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const governanceTab = (
     <div>
       {runtimeCard}
+      {exemptionCard}
       {metricsCard}
       {autoBaselineCard}
       {baselineTab}

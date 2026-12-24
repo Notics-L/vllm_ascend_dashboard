@@ -197,6 +197,26 @@ def apply_branch_block_policy(
     return downgraded
 
 
+def apply_active_exemptions(
+    gate: dict[str, Any] | None,
+    exemptions: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """命中有效豁免时，把 block 降级为 warn。"""
+    if not gate or gate.get("decision") != "block" or not exemptions:
+        return gate
+    matched = exemptions[0]
+    downgraded = dict(gate)
+    downgraded["decision"] = "warn"
+    downgraded["exempted"] = True
+    downgraded["exemption_source"] = f"exemption:{matched.get('id')}"
+    downgraded["reason"] = (
+        f"{gate.get('reason') or ''}"
+        f"（命中豁免：{matched.get('reason') or matched.get('id')}"
+        f"，到期 {matched.get('expires_at') or '-'}）"
+    ).strip()
+    return downgraded
+
+
 def build_detail_url(run_id: int | None) -> str | None:
     """拼装前端详情链接；未配置 DASHBOARD_PUBLIC_URL 时返回 None。"""
     from infrastructure.core.config import settings
@@ -410,6 +430,17 @@ async def _process_webhook(
                         (evaluated or {}).get("decision"),
                         parsed.get("branch"),
                     )
+                    from release_management.release_exemption_store import (
+                        active_exemptions,
+                    )
+
+                    exemptions = await active_exemptions(
+                        db,
+                        workflow_id=workflow.id,
+                        commit_sha=parsed.get("commit_sha"),
+                        pr_number=parsed.get("pr_number"),
+                    )
+                    gate = apply_active_exemptions(gate, exemptions)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Gate evaluation failed: %s", exc)
             findings = [
