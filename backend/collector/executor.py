@@ -27,6 +27,7 @@ from infrastructure.persistence.models import (
     WorkflowConfig,
 )
 from infrastructure.tasks.sync_progress import SyncProgress
+from services.ci_run_sync import RERUN_SUCCESS_NOTE
 
 from .worker import CollectorWorker, TaskContext
 
@@ -394,6 +395,10 @@ class CollectorRunner:
             .where(
                 CIJob.conclusion.in_(AUTO_FAILURE_ANALYSIS_CONCLUSIONS),
                 DailyFailureRecord.job_id.isnot(None),
+                or_(
+                    DailyFailureRecord.notes.is_(None),
+                    ~DailyFailureRecord.notes.contains(RERUN_SUCCESS_NOTE),
+                ),
                 # A queued Collector task has no analysis row until it starts;
                 # TaskManager's stable dedupe key makes a repeated scan safe.
                 JobFailureAnalysis.id.is_(None),
@@ -510,6 +515,10 @@ class CollectorRunner:
                 eligibility_filters = [
                     CIJob.job_id == job_id,
                     CIJob.conclusion.in_(AUTO_FAILURE_ANALYSIS_CONCLUSIONS),
+                    or_(
+                        DailyFailureRecord.notes.is_(None),
+                        ~DailyFailureRecord.notes.contains(RERUN_SUCCESS_NOTE),
+                    ),
                 ]
                 if enabled_at is not None:
                     eligibility_filters.append(
@@ -544,7 +553,7 @@ class CollectorRunner:
                 )
                 if eligible is None:
                     logger.info(
-                        "Skipping automatic failure analysis for job %d: ineligible workflow, conclusion, or predates auto-analysis activation",
+                        "Skipping automatic failure analysis for job %d: ineligible workflow, conclusion, rerun succeeded, or predates auto-analysis activation",
                         job_id,
                     )
                     return

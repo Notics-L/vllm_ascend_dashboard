@@ -1751,15 +1751,17 @@ class CIDailyReportBuilder:
         from failure_analysis.failure_analysis import FailureAnalysisService
         from infrastructure.persistence.models import JobFailureAnalysis as _JFA
         from infrastructure.tasks.task_manager import TaskManager
+        from services.ci_run_sync import RERUN_SUCCESS_NOTE
 
         failures = report.get("failures", [])
         # 尚无 AI 分析记录，或上次分析失败/取消/降级/待分析的失败项均需（重新）分析。
-        # 仅跳过「分析中」与已成功的记录，避免重复入队。
+        # 跳过「重跑成功」、「分析中」与已成功的记录，避免重复或无效入队。
         retryable_statuses = {"failed", "cancelled", "degraded", "pending"}
         targets = [
             f for f in failures
             if (f.get("conclusion") or "").lower() == "failure"
             and f.get("job_id")
+            and RERUN_SUCCESS_NOTE not in str(f.get("notes") or "")
             and (
                 not f.get("analysis_id")
                 or (f.get("analysis_status") or "") in retryable_statuses

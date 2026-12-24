@@ -651,6 +651,7 @@ async def sync_run_failure_records(
                 materialized_job_ids is not None
                 and job.job_id is not None
                 and not is_cancelled
+                and RERUN_SUCCESS_NOTE not in (existing.notes or "")
                 and (
                     previous_job_id != job.job_id
                     or (prev_conclusion or "").strip().lower() == "cancelled"

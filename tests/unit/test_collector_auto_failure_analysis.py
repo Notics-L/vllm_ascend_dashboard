@@ -69,6 +69,7 @@ async def test_auto_failure_analysis_queues_only_new_failures_after_watermark(mo
     assert "reused" not in candidate_sql
     assert "cancelled" not in candidate_sql
     assert "coalesce(ci_jobs.completed_at, ci_jobs.started_at) >=" in candidate_sql
+    assert "重跑成功" in candidate_sql
 
 
 @pytest.mark.asyncio
@@ -158,6 +159,7 @@ async def test_scheduler_analysis_rechecks_persisted_workflow_and_watermark_befo
     probe_sql = str(db.scalar.await_args.args[0].compile(compile_kwargs={"literal_binds": True}))
     assert "coalesce(ci_jobs.completed_at, ci_jobs.started_at) >=" in probe_sql
     assert "cancelled" not in probe_sql
+    assert "重跑成功" in probe_sql
 
     # Eligible workflow is found, then no failed analysis row needs a retry.
     db.scalar.side_effect = [123, None]
@@ -455,3 +457,141 @@ async def test_sync_run_failure_records_reports_new_and_rerun_failed_job_ids():
     finally:
         await db.close()
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_auto_failure_analysis_skips_records_marked_rerun_succeeded(monkeypatch):
+    from datetime import date
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from infrastructure.persistence.models import (
+        CIJob,
+        CIResult,
+        DailyFailureRecord,
+        JobFailureAnalysis,
+        WorkflowConfig,
+    )
+
+    engine = create_engine("sqlite:///:memory:")
+    for tbl in (
+        WorkflowConfig.__table__,
+        CIResult.__table__,
+        CIJob.__table__,
+        DailyFailureRecord.__table__,
+        JobFailureAnalysis.__table__,
+    ):
+        tbl.create(engine)
+    sync_session = sessionmaker(bind=engine)()
+
+    class _AsyncSessionAdapter:
+        def __init__(self, inner):
+            self._inner = inner
+
+        async def execute(self, stmt, params=None):
+            if "collection_tasks" in str(stmt):
+                return _Result([])
+            return self._inner.execute(stmt, params or {})
+
+        async def close(self):
+            self._inner.close()
+
+    db = _AsyncSessionAdapter(sync_session)
+    try:
+        enabled_at = datetime(2026, 12, 23, 2, 0, 0)
+        ts = datetime(2026, 12, 24, 1, 0, 0)
+        sync_session.add(
+            WorkflowConfig(
+                workflow_name="Nightly-A5",
+                workflow_file="nightly_a5.yaml",
+                hardware="A5",
+                enabled=True,
+                auto_failure_analysis_enabled=True,
+            )
+        )
+        sync_session.add(
+            CIResult(
+                workflow_name="Nightly-A5",
+                run_id=51401402293,
+                run_number=201,
+                status="completed",
+                conclusion="failure",
+                event="schedule",
+                branch="main",
+                hardware="A5",
+                started_at=ts,
+                completed_at=ts,
+            )
+        )
+        cases = [
+            (1001, "case-no-notes", None),
+            (1002, "case-other-notes", "环境抖动已触发重跑"),
+            (1003, "case-rerun-ok", "重跑成功"),
+            (1004, "case-manual-plus-rerun-ok", "环境抖动已触发重跑；重跑成功"),
+        ]
+        for jid, name, notes in cases:
+            sync_session.add(
+                CIJob(
+                    run_id=51401402293,
+                    job_id=jid,
+                    workflow_name="Nightly-A5",
+                    job_name=name,
+                    status="completed",
+                    conclusion="failure",
+                    started_at=ts,
+                    completed_at=ts,
+                    hardware="A5",
+                )
+            )
+            sync_session.add(
+                DailyFailureRecord(
+                    report_date=date(2026, 12, 24),
+                    source_branch="main",
+                    workflow_name="Nightly-A5",
+                    job_name=name,
+                    run_id=51401402293,
+                    job_id=jid,
+                    conclusion="failure",
+                    started_at=ts,
+                    completed_at=ts,
+                    hardware="A5",
+                    notes=notes,
+                )
+            )
+        sync_session.commit()
+
+        create_task = AsyncMock(return_value=9100)
+        monkeypatch.setattr(
+            "services.ci_agent_config.get_ci_auto_analysis_state",
+            AsyncMock(return_value=(True, enabled_at)),
+        )
+        monkeypatch.setattr(
+            "infrastructure.tasks.task_manager.TaskManager.create_task",
+            create_task,
+        )
+
+        result = await CollectorRunner(SimpleNamespace())._enqueue_auto_failure_analysis(
+            db,  # type: ignore[arg-type]
+            {1001, 1002, 1003, 1004},
+        )
+        assert result == {"selected": 2, "queued": 2, "skipped": 0, "active": 0}
+        assert {call.args[2]["job_id"] for call in create_task.await_args_list} == {1001, 1002}
+    finally:
+        await db.close()
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_report_auto_analyze_missing_skips_rerun_succeeded_notes():
+    from reporting.ci_daily_report_builder import CIDailyReportBuilder
+
+    builder = CIDailyReportBuilder(AsyncMock())
+    report = {
+        "failures": [
+            {"job_id": 2001, "conclusion": "failure", "notes": "重跑成功"},
+            {"job_id": 2002, "conclusion": "failure", "notes": "环境抖动；重跑成功"},
+        ]
+    }
+    res = await builder.auto_analyze_missing(report)
+    assert res == {"triggered": 0, "skipped": 0, "total_failures": 2, "errors": []}
