@@ -1,4 +1,5 @@
 """GitHub Webhook 事件解析与预检触发。"""
+import asyncio
 import hmac
 import logging
 from hashlib import sha256
@@ -314,8 +315,12 @@ async def handle_webhook(
     db: AsyncSession,
     event: str | None,
     payload: dict[str, Any],
+    background: bool = False,
 ) -> dict[str, Any]:
-    """解析事件并对该仓库下所有启用的工作流执行 commit 预检。"""
+    """解析事件并对该仓库下所有启用的工作流执行 commit 预检。
+
+    background=True 时立即返回 accepted，由后台任务完成采集/预检/回写。
+    """
     parsed = extract_webhook_event(event, payload)
     if not parsed:
         return {"status": "ignored", "reason": "unsupported event or payload"}
@@ -334,6 +339,23 @@ async def handle_webhook(
             "event": parsed,
         }
 
+    if background:
+        workflow_ids = [workflow.id for workflow in workflows]
+        asyncio.create_task(_run_webhook_background(parsed, workflow_ids))
+        return {
+            "status": "accepted",
+            "event": parsed,
+            "workflow_ids": workflow_ids,
+        }
+
+    return await _process_webhook(db, parsed, workflows)
+
+
+async def _process_webhook(
+    db: AsyncSession,
+    parsed: dict[str, Any],
+    workflows: list[ReleaseWorkflow],
+) -> dict[str, Any]:
     from infrastructure.clients.github_client import GitHubClient
     from infrastructure.core.github_credentials import global_github_configured
 
@@ -467,3 +489,22 @@ async def handle_webhook(
         "results": results,
         "published": published,
     }
+
+
+async def _run_webhook_background(
+    parsed: dict[str, Any], workflow_ids: list[int]
+) -> None:
+    """后台独立 session 处理 webhook，避免请求内长时采集。"""
+    from infrastructure.db.base import SessionLocal
+
+    try:
+        async with SessionLocal() as db:
+            workflows = list((await db.execute(
+                select(ReleaseWorkflow).where(
+                    ReleaseWorkflow.id.in_(workflow_ids)
+                )
+            )).scalars().all())
+            if workflows:
+                await _process_webhook(db, parsed, workflows)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Background webhook processing failed: %s", exc)

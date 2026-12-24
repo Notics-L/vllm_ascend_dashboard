@@ -50,6 +50,7 @@ import {
   SafetyOutlined,
   SearchOutlined,
   SwapOutlined,
+  SettingOutlined,
   ThunderboltOutlined,
   UploadOutlined,
 } from '@ant-design/icons'
@@ -69,6 +70,8 @@ import {
   getBaselines,
   getAutoBaselines,
   getPreflightMetrics,
+  getReleaseRuntimeConfig,
+  updateReleaseRuntimeConfig,
   createOrUpdateBaseline,
   deleteBaseline,
   exportBaselines,
@@ -84,6 +87,7 @@ import {
   type ThirdPartyComponent,
   type AutoBaseline,
   type PreflightMetrics,
+  type ReleaseRuntimeConfig,
   type ThirdPartyBaseline,
   type ThirdPartyBaselineImportRow,
   type ThirdPartyBaselineImportPreview,
@@ -847,6 +851,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [autoBaselines, setAutoBaselines] = useState<AutoBaseline[]>([])
   const [autoLoading, setAutoLoading] = useState(false)
   const [metrics, setMetrics] = useState<PreflightMetrics | null>(null)
+  const [runtimeConfig, setRuntimeConfig] = useState<ReleaseRuntimeConfig | null>(null)
+  const [runtimeSaving, setRuntimeSaving] = useState(false)
   const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
@@ -933,6 +939,27 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       .then(setMetrics)
       .catch(() => setMetrics(null))
   }, [wfId])
+
+  useEffect(() => {
+    getReleaseRuntimeConfig()
+      .then(setRuntimeConfig)
+      .catch(() => setRuntimeConfig(null))
+  }, [])
+
+  const handleToggleWebhookAsync = async (checked: boolean) => {
+    setRuntimeSaving(true)
+    try {
+      const next = await updateReleaseRuntimeConfig({ webhook_async: checked })
+      setRuntimeConfig(next)
+      message.success(
+        checked ? '已开启 webhook 后台处理' : '已关闭 webhook 后台处理',
+      )
+    } catch {
+      message.error('保存运行配置失败')
+    } finally {
+      setRuntimeSaving(false)
+    }
+  }
 
   const handlePromoteAutoBaseline = async (row: AutoBaseline) => {
     try {
@@ -2124,6 +2151,31 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </div>
   )
 
+  const runtimeCard = (
+    <Card
+      bordered={false}
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={<span><SettingOutlined /> 运行配置</span>}
+    >
+      <Space align="start">
+        <Switch
+          checked={Boolean(runtimeConfig?.webhook_async)}
+          loading={runtimeSaving}
+          onChange={handleToggleWebhookAsync}
+        />
+        <div>
+          <Text strong>Webhook 后台处理</Text>
+          <div>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              开启后 PR/push 立即返回 accepted，采集与预检在后台完成，避免大仓库超时
+            </Text>
+          </div>
+        </div>
+      </Space>
+    </Card>
+  )
+
   const trendData = (metrics?.daily ?? []).map((item) => ({
     date: item.date.slice(5),
     accuracy: item.accuracy == null ? null : Math.round(item.accuracy * 1000) / 10,
@@ -2294,6 +2346,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   /* ─── 基线治理：低频运维（基线 + 规则 + 门禁） ─── */
   const governanceTab = (
     <div>
+      {runtimeCard}
       {metricsCard}
       {autoBaselineCard}
       {baselineTab}

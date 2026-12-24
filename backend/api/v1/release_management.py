@@ -49,6 +49,7 @@ from release_management.llm_analysis_service import (
 )
 from release_management.preflight_metrics_service import PreflightMetricsService
 from release_management.preflight_service import PreflightService
+from release_management.release_config_store import get_runtime_config, save_runtime_config
 from release_management.report_generator import ReportGenerator
 from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
@@ -1925,6 +1926,21 @@ async def get_preflight_metrics(
     return await PreflightMetricsService(db).metrics(workflow_id, days)
 
 
+@router.get("/release-management/runtime-config")
+async def get_release_runtime_config(db: DbSession, current_user: CurrentUser):
+    """发布件运行时配置（页面可改，DB 优先于 env）。"""
+    return await get_runtime_config(db)
+
+
+@router.put("/release-management/runtime-config")
+async def update_release_runtime_config(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    return await save_runtime_config(db, body)
+
+
 @router.post("/release-management/webhooks/github")
 async def github_webhook(db: DbSession, request: Request):
     """GitHub Webhook：PR/push 触发 commit 预检。
@@ -1944,5 +1960,8 @@ async def github_webhook(db: DbSession, request: Request):
     except json.JSONDecodeError as exc:
         raise HTTPException(400, "Webhook 载荷不是合法 JSON") from exc
     event = request.headers.get("x-github-event")
-    return await handle_webhook(db, event, payload)
+    runtime = await get_runtime_config(db)
+    return await handle_webhook(
+        db, event, payload, background=bool(runtime.get("webhook_async"))
+    )
 

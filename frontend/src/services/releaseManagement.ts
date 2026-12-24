@@ -188,6 +188,10 @@ export interface PreflightMetrics {
   }>
 }
 
+export interface ReleaseRuntimeConfig {
+  webhook_async: boolean
+}
+
 export interface AutoBaseline {
   component_name: string
   component_category?: string | null
@@ -1009,6 +1013,23 @@ export const getPreflightMetrics = async (workflowId: number, days = 30) => {
   const response = await api.get<PreflightMetrics>(
     '/release-management/third-party/preflight-metrics',
     { params: { workflow_id: workflowId, days } },
+  )
+  return response.data
+}
+
+export const getReleaseRuntimeConfig = async () => {
+  const response = await api.get<ReleaseRuntimeConfig>(
+    '/release-management/runtime-config',
+  )
+  return response.data
+}
+
+export const updateReleaseRuntimeConfig = async (
+  payload: Partial<ReleaseRuntimeConfig>,
+) => {
+  const response = await api.put<ReleaseRuntimeConfig>(
+    '/release-management/runtime-config',
+    payload,
   )
   return response.data
 }

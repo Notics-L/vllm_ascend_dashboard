@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     RELEASE_NOTIFY_EMAILS: str = ""
     # 允许阻断的分支模式，逗号分隔；其余分支即使门禁 block 也降级为告警
     RELEASE_BLOCK_BRANCHES: str = "main,release/*"
+    # webhook 是否后台处理（大仓库采集避免请求超时）
+    RELEASE_WEBHOOK_ASYNC: bool = False
 
     # Daily 模块独立调度服务的内部控制地址。
     DAILY_PIPELINE_SCHEDULER_URL: str = "http://daily-catalog:9001"
