@@ -61,6 +61,9 @@ from release_management.release_upstream_matrix import (
 from release_management.release_upstream_matrix import (
     save_entries as save_matrix_entries,
 )
+from release_management.release_upstream_matrix import (
+    sync_from_repository,
+)
 from release_management.report_generator import ReportGenerator
 from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
@@ -2008,6 +2011,26 @@ async def update_upstream_matrix(
 ):
     raw = body.get("entries") if isinstance(body, dict) else body
     return {"entries": await save_matrix_entries(db, raw)}
+
+
+@router.post("/release-management/upstream-matrix/sync")
+async def sync_upstream_matrix(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    """从仓库文件同步上游矩阵（JSON 数组或 {entries}）。"""
+    try:
+        entries = await sync_from_repository(
+            db,
+            owner=str(body.get("owner") or settings.GITHUB_OWNER),
+            repo=str(body.get("repo") or settings.GITHUB_REPO),
+            path=str(body.get("path") or ".github/compat-matrix.json"),
+            ref=body.get("ref") or None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"同步上游矩阵失败: {exc}") from exc
+    return {"entries": entries}
 
 
 @router.post("/release-management/webhooks/github")

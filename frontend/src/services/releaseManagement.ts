@@ -1067,6 +1067,16 @@ export const updateUpstreamMatrix = async (entries: UpstreamMatrixEntry[]) => {
   return response.data
 }
 
+export const syncUpstreamMatrix = async (
+  payload: { owner?: string; repo?: string; path?: string; ref?: string } = {},
+) => {
+  const response = await api.post<{ entries: UpstreamMatrixEntry[] }>(
+    '/release-management/upstream-matrix/sync',
+    payload,
+  )
+  return response.data
+}
+
 export const getReleaseExemptions = async () => {
   const response = await api.get<ReleaseExemption[]>('/release-management/exemptions')
   return response.data

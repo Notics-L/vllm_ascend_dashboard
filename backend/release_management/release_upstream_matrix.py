@@ -1,6 +1,7 @@
 """上游支持矩阵（离线导入）：校验组件版本与配套依赖的匹配关系。"""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from sqlalchemy import select
@@ -39,6 +40,11 @@ def normalize_entries(raw: Any) -> list[dict[str, Any]]:
             "requires": normalized_requires,
         })
     return entries
+
+
+def parse_matrix_content(text: str) -> list[dict[str, Any]]:
+    """解析仓库中的矩阵文件（JSON：数组或 {entries: [...]}）。"""
+    return normalize_entries(json.loads(text or "[]"))
 
 
 def evaluate_matrix(
@@ -113,3 +119,22 @@ async def save_entries(db: AsyncSession, raw: Any) -> list[dict[str, Any]]:
         row.config_value = entries
     await db.commit()
     return entries
+
+
+async def sync_from_repository(
+    db: AsyncSession,
+    *,
+    owner: str,
+    repo: str,
+    path: str,
+    ref: str | None = None,
+) -> list[dict[str, Any]]:
+    """从仓库拉取矩阵 JSON 并保存；失败向上抛出由调用方处理。"""
+    from infrastructure.clients.github_client import GitHubClient
+
+    client = GitHubClient(owner=owner, repo=repo)
+    try:
+        content = await client.get_repository_file_content(path, ref)
+    finally:
+        await client.close()
+    return await save_entries(db, parse_matrix_content(content))

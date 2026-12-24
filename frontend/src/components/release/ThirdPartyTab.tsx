@@ -73,6 +73,7 @@ import {
   getPreflightMetrics,
   getUpstreamMatrix,
   updateUpstreamMatrix,
+  syncUpstreamMatrix,
   getReleaseExemptions,
   createReleaseExemption,
   revokeReleaseExemption,
@@ -853,6 +854,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [depDiffOpen, setDepDiffOpen] = useState(false)
   const [depDiffLoading, setDepDiffLoading] = useState(false)
   const [depDiffOnlyChanged, setDepDiffOnlyChanged] = useState(true)
+  const [depExpandedKeys, setDepExpandedKeys] = useState<string[]>([])
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
@@ -869,6 +871,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [matrixOpen, setMatrixOpen] = useState(false)
   const [matrixText, setMatrixText] = useState('')
   const [matrixSaving, setMatrixSaving] = useState(false)
+  const [matrixSyncing, setMatrixSyncing] = useState(false)
   const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
@@ -1240,6 +1243,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       children: n.children.map(toNode),
     })
     return (depTree?.roots || []).map(toNode)
+  }, [depTree])
+
+  const allDepKeys = useMemo(() => {
+    const walk = (nodes: ThirdPartyDependencyNode[]): string[] =>
+      nodes.flatMap((node) => [node.path, ...walk(node.children)])
+    return depTree ? walk(depTree.roots) : []
+  }, [depTree])
+
+  useEffect(() => {
+    setDepExpandedKeys((depTree?.roots || []).map((node) => node.path))
   }, [depTree])
 
 
@@ -2090,6 +2103,20 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               >
                 {depTree ? '重新解析' : '解析依赖树'}
               </Button>
+              <Button
+                size="small"
+                onClick={() => setDepExpandedKeys(allDepKeys)}
+                disabled={!depTree}
+              >
+                全部展开
+              </Button>
+              <Button
+                size="small"
+                onClick={() => setDepExpandedKeys([])}
+                disabled={!depTree}
+              >
+                折叠
+              </Button>
             </Space>
           }
           size="small"
@@ -2100,7 +2127,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           ) : depTree && depTree.roots.length > 0 ? (
             <Tree
               treeData={depTreeData}
-              defaultExpandAll={false}
+              expandedKeys={depExpandedKeys}
+              onExpand={(keys) => setDepExpandedKeys(keys.map(String))}
               height={520}
               itemHeight={32}
               virtual
@@ -2399,6 +2427,19 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }
 
+  const handleSyncMatrix = async () => {
+    setMatrixSyncing(true)
+    try {
+      const result = await syncUpstreamMatrix()
+      setMatrixEntries(result.entries || [])
+      message.success('已从仓库同步上游矩阵')
+    } catch {
+      message.error('同步失败，请检查仓库路径、分支与网络')
+    } finally {
+      setMatrixSyncing(false)
+    }
+  }
+
   const matrixCard = (
     <>
       <Card
@@ -2406,7 +2447,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         size="small"
         style={{ marginBottom: 16 }}
         title={<span><SafetyOutlined /> 上游支持矩阵</span>}
-        extra={<Button size="small" onClick={handleOpenMatrix}>导入 / 编辑</Button>}
+        extra={
+          <Space>
+            <Button size="small" loading={matrixSyncing} onClick={handleSyncMatrix}>
+              从仓库同步
+            </Button>
+            <Button size="small" onClick={handleOpenMatrix}>导入 / 编辑</Button>
+          </Space>
+        }
       >
         <Space size={8} wrap>
           <Tag color="geekblue">{matrixEntries.length} 条规则</Tag>
