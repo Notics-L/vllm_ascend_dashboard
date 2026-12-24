@@ -33,6 +33,25 @@ def is_active(exemption: dict[str, Any], now: datetime | None = None) -> bool:
     return True
 
 
+def covers_findings(
+    exemption: dict[str, Any],
+    blocked_findings: list[dict[str, Any]],
+) -> bool:
+    """判断豁免是否覆盖全部阻断项；rule 为空表示整条豁免。"""
+    rule = str(exemption.get("rule") or "")
+    if not rule or not blocked_findings:
+        return True
+    for finding in blocked_findings:
+        candidates = {
+            str(finding.get("rule_name") or ""),
+            str(finding.get("rule_id") or ""),
+            str(finding.get("left_component") or ""),
+        }
+        if rule not in candidates:
+            return False
+    return True
+
+
 def match_exemption(
     exemption: dict[str, Any],
     *,
@@ -93,6 +112,7 @@ async def create_exemption(
     scope_value: str,
     reason: str,
     approved_by: str,
+    rule: str = "",
     days: int = DEFAULT_DAYS,
 ) -> dict[str, Any]:
     if scope_type not in SCOPE_TYPES:
@@ -107,6 +127,7 @@ async def create_exemption(
         "scope_value": scope_value if scope_type != "global" else "",
         "reason": reason,
         "approved_by": approved_by,
+        "rule": rule,
         "created_at": now.isoformat(),
         "expires_at": (now + timedelta(days=window)).isoformat(),
     }

@@ -984,6 +984,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         scope_type: values.scope_type,
         scope_value: values.scope_value || '',
         reason: values.reason || '',
+        rule: values.rule || '',
         days: Number(values.days || 7),
       })
       message.success('豁免已创建')
@@ -2279,6 +2280,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       width: 170,
       render: (v: string) => v || '—',
     },
+    { title: '限定规则', dataIndex: 'rule', width: 140, render: (v: string) => v || '整条' },
     { title: '原因', dataIndex: 'reason', ellipsis: true },
     { title: '审批人', dataIndex: 'approved_by', width: 120 },
     {
@@ -2361,6 +2363,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 </Form.Item>
               )
             }
+          </Form.Item>
+          <Form.Item name="rule" label="限定规则 / 组件（可选）">
+            <Input placeholder="留空表示整条豁免；填规则名或组件名则只豁免该阻断项" />
           </Form.Item>
           <Form.Item name="days" label="有效天数" rules={[{ required: true }]}>
             <InputNumber min={1} max={365} style={{ width: '100%' }} />

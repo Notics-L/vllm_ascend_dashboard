@@ -1976,6 +1976,7 @@ async def create_release_exemption(
             scope_value=str(body.get("scope_value") or ""),
             reason=str(body.get("reason") or ""),
             approved_by=str(approved_by),
+            rule=str(body.get("rule") or ""),
             days=int(body.get("days") or 7),
         )
     except (TypeError, ValueError) as exc:

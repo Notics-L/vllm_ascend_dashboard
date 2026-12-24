@@ -1,7 +1,11 @@
 """Unit tests for release exemption matching and expiry."""
 from datetime import UTC, datetime, timedelta
 
-from release_management.release_exemption_store import is_active, match_exemption
+from release_management.release_exemption_store import (
+    covers_findings,
+    is_active,
+    match_exemption,
+)
 
 
 def _exemption(**extra):
@@ -21,6 +25,24 @@ class TestIsActive:
 
     def test_missing_expiry_is_active(self):
         assert is_active(_exemption()) is True
+
+
+class TestCoversFindings:
+    def test_empty_rule_covers_all(self):
+        findings = [{"rule_name": "torch-triton"}]
+        assert covers_findings({"rule": ""}, findings) is True
+
+    def test_rule_matching_all_findings(self):
+        findings = [{"rule_name": "torch-triton"}, {"rule_name": "torch-triton"}]
+        assert covers_findings({"rule": "torch-triton"}, findings) is True
+
+    def test_rule_not_covering_other_finding(self):
+        findings = [{"rule_name": "torch-triton"}, {"rule_name": "cann-python"}]
+        assert covers_findings({"rule": "torch-triton"}, findings) is False
+
+    def test_component_rule(self):
+        findings = [{"left_component": "torch"}]
+        assert covers_findings({"rule": "torch"}, findings) is True
 
 
 class TestMatchExemption:

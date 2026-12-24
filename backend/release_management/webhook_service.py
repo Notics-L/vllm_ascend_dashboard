@@ -204,7 +204,19 @@ def apply_active_exemptions(
     """命中有效豁免时，把 block 降级为 warn。"""
     if not gate or gate.get("decision") != "block" or not exemptions:
         return gate
-    matched = exemptions[0]
+    from release_management.release_exemption_store import covers_findings
+
+    blocked = gate.get("blocked_findings") or []
+    matched = next(
+        (
+            exemption
+            for exemption in exemptions
+            if covers_findings(exemption, blocked)
+        ),
+        None,
+    )
+    if matched is None:
+        return gate
     downgraded = dict(gate)
     downgraded["decision"] = "warn"
     downgraded["exempted"] = True

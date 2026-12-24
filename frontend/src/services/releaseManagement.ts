@@ -204,6 +204,7 @@ export interface ReleaseExemption {
   scope_value: string
   reason: string
   approved_by: string
+  rule?: string
   created_at: string
   expires_at: string
   active: boolean
@@ -1075,6 +1076,7 @@ export const createReleaseExemption = async (payload: {
   scope_type: string
   scope_value?: string
   reason?: string
+  rule?: string
   days?: number
 }) => {
   const response = await api.post<ReleaseExemption>(
