@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Card, Table, Tag } from 'antd'
+import { Table, Tag } from 'antd'
 import { getWorkflowActionLogs, type WorkflowActionLog } from '../services/workflowActions'
 import { formatTimezone } from '../utils/timezone'
 import ActionFunctions from '../components/ActionFunctions'
@@ -29,56 +29,54 @@ export function WorkflowActionLogs() {
   })
 
   return (
-    <div className="stripe-page-container">
-      <Card>
-        <Table<WorkflowActionLog>
-          scroll={{ x: 1000 }}
-          rowKey="id"
-          loading={logsQuery.isLoading}
-          dataSource={logsQuery.data?.items || []}
-          columns={[
-            { title: '触发者', dataIndex: 'username', width: 160 },
-            {
-              title: '触发时间',
-              dataIndex: 'created_at',
-              width: 200,
-              render: (value: string) => formatTimezone(value),
-            },
-            {
-              title: '触发事件', key: 'event', width: 120,
-              render: (_, row) => triggerEvents[row.action] ?? row.action,
-            },
-            { title: '操作内容', dataIndex: 'command_text' },
-            {
-              title: '执行状态', key: 'status', width: 110,
-              render: (_, row) => {
-                const state = row.function_status && functionStates[row.function_status]
-                return state ? <Tag color={state.color}>{state.label}</Tag> : '—'
-              },
-            },
-            {
-              title: '工作流 / GitHub Run ID', key: 'github_runs', width: 320,
-              render: (_, row) => row.github_runs?.length ? row.github_runs.map((run, index) => (
-                <div key={index} style={{ marginBlock: 4, overflowWrap: 'anywhere' }}>
-                  <div>{run.workflow}</div>
-                  <small>{run.repository} · {run.run_id
-                    ? <a href={`https://github.com/${run.repository}/actions/runs/${run.run_id}`}
-                        target="_blank" rel="noreferrer">#{run.run_id}</a>
-                    : '未返回 Run ID'}</small>
-                </div>
-              )) : '—',
-            },
-          ]}
-          pagination={{
-            current: page,
-            pageSize: 20,
-            total: logsQuery.data?.total || 0,
-            showSizeChanger: false,
-            onChange: setPage,
-          }}
-        />
-      </Card>
-    </div>
+    <Table<WorkflowActionLog>
+      className="workspace-table"
+      scroll={{ x: 940 }}
+      rowKey="id"
+      loading={logsQuery.isLoading}
+      dataSource={logsQuery.data?.items || []}
+      columns={[
+        { title: '触发者', dataIndex: 'username', width: 118 },
+        {
+          title: '触发时间',
+          dataIndex: 'created_at',
+          width: 184,
+          render: (value: string) => formatTimezone(value),
+        },
+        {
+          title: '触发事件', key: 'event', width: 120,
+          render: (_, row) => triggerEvents[row.action] ?? row.action,
+        },
+        { title: '操作内容', dataIndex: 'command_text' },
+        {
+          title: '执行状态', key: 'status', width: 110,
+          render: (_, row) => {
+            const state = row.function_status && functionStates[row.function_status]
+            return state ? <Tag color={state.color}>{state.label}</Tag> : '—'
+          },
+        },
+        {
+          title: '工作流 / GitHub Run ID', key: 'github_runs', width: 300,
+          render: (_, row) => row.github_runs?.length ? row.github_runs.map((run, index) => (
+            <div key={index} style={{ marginBlock: 4, overflowWrap: 'anywhere' }}>
+              <div>{run.workflow}</div>
+              <small>{run.repository} · {run.run_id
+                ? <a href={`https://github.com/${run.repository}/actions/runs/${run.run_id}`}
+                    target="_blank" rel="noreferrer">#{run.run_id}</a>
+                : '未返回 Run ID'}</small>
+            </div>
+          )) : '—',
+        },
+      ]}
+      pagination={{
+        current: page,
+        pageSize: 20,
+        total: logsQuery.data?.total || 0,
+        showSizeChanger: false,
+        hideOnSinglePage: true,
+        onChange: setPage,
+      }}
+    />
   )
 }
 

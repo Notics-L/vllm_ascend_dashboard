@@ -5,7 +5,7 @@
 }
 
 .daily-collection-table .ant-table-body {
-  height: var(--daily-collection-body-height);
+  max-height: var(--daily-collection-body-height);
   overflow-y: auto !important;
   scrollbar-gutter: stable;
 }

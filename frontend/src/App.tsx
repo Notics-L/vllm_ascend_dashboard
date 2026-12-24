@@ -11,7 +11,6 @@ import { credentialsRejected, serviceUnavailable } from './services/api'
 import { appBasePath } from './utils/basePath'
 
 // Route-level code splitting: keeps the initial JS payload lean while preserving every route.
-const Landing = lazy(() => import('./pages/Landing'))
 const Register = lazy(() => import('./pages/Register'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const CIBoard = lazy(() => import('./pages/CIBoard'))
@@ -24,7 +23,6 @@ const WorkflowCommands = lazy(() => import('./pages/WorkflowActions').then((m) =
 const WorkflowActionLogs = lazy(() => import('./pages/WorkflowActions').then((m) => ({ default: m.WorkflowActionLogs })))
 const JobDetail = lazy(() => import('./pages/JobDetail'))
 const JobRuns = lazy(() => import('./pages/JobRuns'))
-const CIDailyReport = lazy(() => import('./pages/CIDailyReport'))
 const DailyPipelineOverview = lazy(() => import('./pages/daily-pipeline/overview'))
 const DailyPipelineConfiguration = lazy(() => import('./pages/daily-pipeline/configuration'))
 const DailyPipelineCollection = lazy(() => import('./pages/daily-pipeline/collection'))
@@ -40,7 +38,6 @@ const Admin = lazy(() => import('./pages/Admin'))
 const GitHubOperations = lazy(() => import('./pages/GitHubOperations'))
 const Models = lazy(() => import('./pages/Models'))
 const ModelDetail = lazy(() => import('./pages/ModelDetail'))
-const ModelDailyReport = lazy(() => import('./pages/ModelDailyReport'))
 const ModelBoardConfig = lazy(() => import('./pages/ModelBoardConfig'))
 const CIBoardConfig = lazy(() => import('./pages/CIBoardConfig'))
 const GitHubActivityDetail = lazy(() => import('./pages/GitHubActivityDetail'))
@@ -120,15 +117,14 @@ function UserCheckFailure({ error, retry }: { error: unknown; retry: () => void 
 }
 
 // 需要登录的路由保护组件
-function ProtectedRoute({ children, allowLanding = false }: { children: React.ReactNode; allowLanding?: boolean }) {
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem('access_token')
   const location = useLocation()
   const { data: currentUser, isLoading, error, refetch } = useCurrentUser()
 
   // 首先检查 token 是否存在
   if (!token) {
-    if (allowLanding && location.pathname === '/') return <Landing />
-    const target = `${location.pathname}${location.search}`
+    const target = `${location.pathname}${location.search}${location.hash}`
     return <Navigate to="/login" replace state={{ from: target }} />
   }
 
@@ -215,24 +211,54 @@ function App() {
         locale={zhCN}
         theme={{
           token: {
-            colorPrimary: '#5b46f5',
-            colorInfo: '#5b46f5',
-            colorSuccess: '#16a34a',
-            colorWarning: '#d97706',
-            colorError: '#dc2626',
-            colorText: '#10213a',
-            colorTextSecondary: '#52627a',
-            colorBorder: '#dfe6ef',
-            colorBgLayout: '#f6f8fc',
+            colorPrimary: '#1163d8',
+            colorInfo: '#1163d8',
+            colorLink: '#105fcf',
+            colorSuccess: '#138258',
+            colorWarning: '#c2730a',
+            colorError: '#d63444',
+            colorText: '#12233f',
+            colorTextSecondary: '#415575',
+            colorTextTertiary: '#5f718b',
+            colorTextPlaceholder: '#73829a',
+            colorTextDisabled: '#75849a',
+            colorBorder: '#d3deeb',
+            colorBorderSecondary: '#e4ebf4',
+            colorBgLayout: '#f5f8fc',
             borderRadius: 10,
+            borderRadiusLG: 16,
             controlHeight: 38,
-            fontFamily: "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+            fontFamily: 'var(--font-primary)',
+            fontSizeHeading3: 24,
+            fontWeightStrong: 600,
+            controlOutline: 'rgba(17, 99, 216, .12)',
           },
           components: {
-            Button: { fontWeight: 600, primaryShadow: '0 8px 20px rgba(91, 70, 245, 0.2)' },
-            Card: { headerBg: '#ffffff' },
-            Table: { headerBg: '#f7f9fc', headerColor: '#52627a' },
-            Menu: { itemBorderRadius: 9 },
+            Button: {
+              fontWeight: 600, primaryShadow: 'var(--action-shadow)',
+              defaultShadow: 'inset 0 1px 1px white, 0 2px 4px #1b47700a',
+              defaultBorderColor: '#cfdbeb', defaultColor: '#283f5f', defaultHoverBg: '#f6faff',
+              borderRadius: 11, borderRadiusSM: 8,
+            },
+            Select: { optionSelectedBg: '#e8f2ff', optionSelectedColor: '#0b53bd', optionActiveBg: '#f4f8ff' },
+            DatePicker: { cellHoverBg: '#edf5ff' },
+            Statistic: { titleFontSize: 14, contentFontSize: 26 },
+            Tag: { defaultBg: '#f1f5fa', defaultColor: '#435675' },
+            Card: { headerBg: 'transparent', headerFontSize: 15 },
+            Table: {
+              headerBg: '#f3f7fc', headerColor: '#354b69', rowHoverBg: '#f4f8ff',
+              rowSelectedBg: '#edf5ff', rowSelectedHoverBg: '#e1efff',
+              cellPaddingBlock: 13, headerSplitColor: '#e1e9f3',
+            },
+            Menu: {
+              itemBorderRadius: 11, itemHeight: 40, itemMarginInline: 0, itemMarginBlock: 3,
+              itemColor: '#3d506b', itemHoverBg: '#eff5fc', itemHoverColor: '#124da8',
+              itemSelectedColor: '#075acf', itemSelectedBg: '#e5f0ff',
+              subMenuItemBg: 'transparent', iconSize: 17,
+            },
+            Segmented: { trackBg: '#eaf0f8', itemSelectedColor: '#105fcf', trackPadding: 4 },
+            Tabs: { horizontalItemGutter: 24 },
+            Pagination: { itemActiveBg: '#edf5ff' },
           },
         }}
       >
@@ -251,7 +277,7 @@ function App() {
               <Route
                 path="/"
                 element={
-                  <ProtectedRoute allowLanding>
+                  <ProtectedRoute>
                     <Layout />
                   </ProtectedRoute>
                 }
@@ -270,7 +296,6 @@ function App() {
                   <Route path="runs/:runId" element={<WorkflowDetail />} />
                   <Route path="jobs/:jobId" element={<JobDetail />} />
                   <Route path="jobs/:workflowName/:jobName" element={<JobRuns />} />
-                  <Route path="reports/:date" element={<CIDailyReport />} />
                 </Route>
                 <Route path="runners" element={<RunnerMonitoring />} />
                 <Route path="workflow-actions">
@@ -317,8 +342,6 @@ function App() {
                 <Route path="upstream-test/landscape" element={<UpstreamLandscape />} />
                 <Route path="upstream-test/feature-review" element={<UpstreamFeatureReview />} />
                 <Route path="resources" element={<ResourceDashboard />} />
-                {/* 模型每日报告页面 */}
-                <Route path="models/reports/:date" element={<ModelDailyReport />} />
                 {/* 告警规则 */}
                 <Route path="alert-rules" element={<AlertRulesManagement />} />
                 {/* 问题定位（所有用户） */}

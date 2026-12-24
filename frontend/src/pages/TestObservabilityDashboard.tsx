@@ -508,8 +508,8 @@ function TestObservabilityDashboard() {
         <Text className="stripe-page-description">
           测试健康评分、Flaky 检测、失败分类与责任矩阵
         </Text>
-        <div style={{ marginTop: 16 }}>
-          <Space>
+        <div className="test-board-actions">
+          <Space wrap>
             <Button
               icon={<SyncOutlined />}
               loading={syncMutation.isPending}
@@ -534,6 +534,7 @@ function TestObservabilityDashboard() {
       </div>
 
       <Tabs
+        className="workspace-tabs"
         activeKey={activeTab}
         onChange={setActiveTab}
         destroyInactiveTabPane
@@ -543,75 +544,46 @@ function TestObservabilityDashboard() {
             label: <Space><DashboardOutlined /><span>概览</span></Space>,
             children: (
               <div>
-                <Row gutter={16} style={{ marginBottom: 24 }}>
-                  <Col span={6}>
-                    <Card loading={overviewLoading}>
-                      <Statistic
-                        title="健康评分"
-                        value={overview?.health_score?.overall ? Math.round(overview.health_score.overall) : 0}
-                        suffix={`/ ${overview?.health_score?.level || '-'}`}
-                        valueStyle={{ color: getHealthColor(overview?.health_score?.level || null) }}
-                      />
-                    </Card>
-                  </Col>
-                  <Col span={6}>
-                    <Card loading={overviewLoading}>
-                      <Statistic
-                        title="总用例"
-                        value={overview?.total_cases || 0}
-                        prefix={<CheckCircleOutlined />}
-                      />
-                    </Card>
-                  </Col>
-                  <Col span={6}>
-                    <Card loading={overviewLoading}>
-                      <Statistic
-                        title="7天通过率"
-                        value={overview?.pass_rate_7d ? Math.round(overview.pass_rate_7d * 100) : 0}
-                        suffix="%"
-                        valueStyle={{ color: (overview?.pass_rate_7d || 0) >= 0.9 ? '#3f8600' : '#cf1322' }}
-                      />
-                    </Card>
-                  </Col>
-                  <Col span={6}>
-                    <Card loading={overviewLoading}>
-                      <Statistic
-                        title="Flaky用例"
-                        value={overview?.flaky_case_count || 0}
-                        prefix={<WarningOutlined />}
-                        valueStyle={{ color: (overview?.flaky_case_count || 0) > 0 ? '#cf1322' : '#3f8600' }}
-                      />
-                    </Card>
-                  </Col>
-                </Row>
-
-                <Row gutter={16} style={{ marginBottom: 24 }}>
-                  <Col span={6}>
-                    <Card loading={overviewLoading}>
-                      <Statistic title="需关注" value={overview?.attention_case_count || 0} prefix={<BugOutlined />} />
-                    </Card>
-                  </Col>
-                  <Col span={6}>
-                    <Card loading={overviewLoading}>
-                      <Statistic
-                        title="P50时长"
-                        value={overview?.avg_duration_p50 ? Math.round(overview.avg_duration_p50) : 0}
-                        suffix="秒"
-                        prefix={<ClockCircleOutlined />}
-                      />
-                    </Card>
-                  </Col>
-                  <Col span={6}>
-                    <Card loading={overviewLoading}>
-                      <Statistic
-                        title={<Tooltip title={`超过 ${overview?.stale_days ?? 7} 天未运行、已标记为"已退出"并从监控中隐藏的用例数`}>已退出用例（隐藏）</Tooltip>}
-                        value={overview?.stale_case_count || 0}
-                        prefix={<ExclamationCircleOutlined />}
-                        valueStyle={{ color: (overview?.stale_case_count || 0) > 0 ? '#faad14' : '#3f8600' }}
-                      />
-                    </Card>
-                  </Col>
-                </Row>
+                <Card className="test-summary" loading={overviewLoading}>
+                  <div className="test-summary-grid">
+                    <Statistic
+                      title="健康评分"
+                      value={overview?.health_score?.overall ? Math.round(overview.health_score.overall) : 0}
+                      suffix={`/ ${overview?.health_score?.level || '-'}`}
+                      valueStyle={{ color: getHealthColor(overview?.health_score?.level || null) }}
+                    />
+                    <Statistic
+                      title="总用例"
+                      value={overview?.total_cases || 0}
+                      prefix={<CheckCircleOutlined />}
+                    />
+                    <Statistic
+                      title="7天通过率"
+                      value={overview?.pass_rate_7d ? Math.round(overview.pass_rate_7d * 100) : 0}
+                      suffix="%"
+                      valueStyle={{ color: (overview?.pass_rate_7d || 0) >= 0.9 ? '#3f8600' : '#cf1322' }}
+                    />
+                    <Statistic
+                      title="Flaky用例"
+                      value={overview?.flaky_case_count || 0}
+                      prefix={<WarningOutlined />}
+                      valueStyle={{ color: (overview?.flaky_case_count || 0) > 0 ? '#cf1322' : '#3f8600' }}
+                    />
+                    <Statistic title="需关注" value={overview?.attention_case_count || 0} prefix={<BugOutlined />} />
+                    <Statistic
+                      title="P50时长"
+                      value={overview?.avg_duration_p50 ? Math.round(overview.avg_duration_p50) : 0}
+                      suffix="秒"
+                      prefix={<ClockCircleOutlined />}
+                    />
+                    <Statistic
+                      title={<Tooltip title={`超过 ${overview?.stale_days ?? 7} 天未运行、已标记为"已退出"并从监控中隐藏的用例数`}>已退出用例（隐藏）</Tooltip>}
+                      value={overview?.stale_case_count || 0}
+                      prefix={<ExclamationCircleOutlined />}
+                      valueStyle={{ color: (overview?.stale_case_count || 0) > 0 ? '#faad14' : '#3f8600' }}
+                    />
+                  </div>
+                </Card>
 
                 <Card title={<Tooltip title="其中「覆盖率」为负责人覆盖率（已分配 owner 的用例占比），测试代码覆盖率见「E2E 特性覆盖/PR 流水线覆盖」Tab">健康度雷达图</Tooltip>} style={{ marginBottom: 24 }}>
                   {overview?.health_score ? (

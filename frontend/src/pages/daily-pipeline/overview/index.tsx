@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Alert, Badge, Card, Col, ConfigProvider, Empty, Progress, Radio, Row, Skeleton, Tabs } from 'antd'
+import { Alert, Badge, Card, Col, Empty, Progress, Radio, Row, Skeleton, Tabs, theme } from 'antd'
 import { Link } from 'react-router-dom'
 import { useDailyOverview } from '../../../hooks/useDailyPipeline'
 import OverviewChart from './OverviewChart'
@@ -11,6 +11,7 @@ import './Overview.css'
 const formatCount = (value: number) => value.toLocaleString('zh-CN')
 
 function DailyPipelineOverview() {
+  const { token } = theme.useToken()
   const [days, setDays] = useState<7 | 14>(14)
   const [view, setView] = useState<'count' | 'rate' | 'recent'>('count')
   const { data, isLoading, isError, isPlaceholderData } = useDailyOverview(days)
@@ -22,16 +23,16 @@ function DailyPipelineOverview() {
   }))
   const charts = useMemo(() => data ? {
     miniCount: overviewMini(data, 'count'), miniRate: overviewMini(data, 'rate'),
-    trend: overviewTrend(data, activeView === 'rate' ? 'rate' : 'count'),
-    categories: overviewCategories(data), processing: overviewProcessing(data),
-  } : null, [data, activeView])
+    trend: overviewTrend(data, activeView === 'rate' ? 'rate' : 'count', token),
+    categories: overviewCategories(data, token), processing: overviewProcessing(data, token),
+  } : null, [data, activeView, token])
   const summary = data?.summary
   const ranking = [...(data?.hardware ?? [])].map((item) => ({ ...item, count: item.enabled + item.disabled }))
     .sort((a, b) => b.count - a.count || a.hardware.localeCompare(b.hardware))
   const metrics = summary && charts ? [
     { name: 'Daily 用例', value: formatCount(summary.totalCases), scope: '当前',
       footer: `启用 ${formatCount(summary.enabledCases)} · 禁用 ${formatCount(summary.totalCases - summary.enabledCases)}`,
-      content: <Progress percent={summary.totalCases ? summary.enabledCases / summary.totalCases * 100 : 0} showInfo={false} strokeColor="#1677ff" /> },
+      content: <Progress percent={summary.totalCases ? summary.enabledCases / summary.totalCases * 100 : 0} showInfo={false} strokeColor={token.colorPrimary} /> },
     { name: '流水线执行', value: formatCount(summary.totalRuns), scope: `近 ${data.trend.length} 天`,
       footer: `已结束 ${formatCount(summary.completedRuns)} · 排队或执行中 ${formatCount(summary.runningRuns)}`,
       content: runDays > 1
@@ -48,7 +49,7 @@ function DailyPipelineOverview() {
       content: <Badge color="#8c8c8c" text={`Closed ${formatCount(summary.closedIssues)}`} /> },
   ] : []
 
-  return <ConfigProvider theme={{ token: { colorPrimary: '#1677ff', borderRadius: 8, fontSize: 14, colorText: '#1f2937', colorTextSecondary: '#667085' } }}>
+  return (
     <div className="daily-overview">
       <header className="daily-overview-header">
         <h1>流水线概览</h1>
@@ -92,7 +93,7 @@ function DailyPipelineOverview() {
               <div className="daily-overview-section-label">硬件用例分布</div>
               {ranking.length ? <ul>{ranking.map((item) => <li key={item.hardware} className="daily-overview-rank-entry">
                 <div><span>{item.hardware.toUpperCase()}</span><strong>{formatCount(item.count)}</strong></div>
-                <Progress percent={item.enabled / item.count * 100} showInfo={false} size="small" strokeColor="#1677ff"
+                <Progress percent={item.enabled / item.count * 100} showInfo={false} size="small" strokeColor={token.colorPrimary}
                   aria-label={`${item.hardware} 启用 ${item.enabled} 条，禁用 ${item.disabled} 条`} />
                 <small>启用 {formatCount(item.enabled)} · 禁用 {formatCount(item.disabled)}</small>
               </li>)}</ul> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无用例" />}
@@ -125,7 +126,7 @@ function DailyPipelineOverview() {
         <RunDurationCard runs={data.recentRuns ?? []} />
       </div>}
     </div>
-  </ConfigProvider>
+  )
 }
 
 export default DailyPipelineOverview

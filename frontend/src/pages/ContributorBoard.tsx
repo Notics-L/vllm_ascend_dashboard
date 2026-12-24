@@ -3679,7 +3679,7 @@ function SyncHistoryTab() {
     return () => window.removeEventListener('sync-history-refresh', handler)
   }, [])
 
-  const statusConfig: Record<string, { color: string; label: string; icon: JSX.Element | null }> = {
+  const statusConfig: Record<string, { color: string; label: string; icon: React.ReactElement | null }> = {
     pending: { color: 'default', label: '等待中', icon: <ClockCircleOutlined /> },
     running: { color: 'processing', label: '执行中', icon: <ClockCircleOutlined /> },
     completed: { color: 'success', label: '成功', icon: <CheckCircleOutlined /> },
@@ -3688,7 +3688,7 @@ function SyncHistoryTab() {
     cancelled: { color: 'orange', label: '已取消', icon: <StopOutlined /> },
   }
 
-  const syncTypeConfig: Record<string, { color: string; label: string; icon: JSX.Element }> = {
+  const syncTypeConfig: Record<string, { color: string; label: string; icon: React.ReactElement }> = {
     full: { color: 'blue', label: '全量', icon: <ReloadOutlined /> },
     incremental: { color: 'green', label: '增量', icon: <CalendarOutlined /> },
     range: { color: 'orange', label: '范围', icon: <ColumnHeightOutlined /> },

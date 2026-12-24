@@ -673,7 +673,7 @@ function SystemConfig() {
 
   // 渲染数据库类型标签
   const renderDatabaseTypeTag = (type: string) => {
-    const typeMap: Record<string, { color: string; icon: JSX.Element }> = {
+    const typeMap: Record<string, { color: string; icon: React.ReactElement }> = {
       sqlite: { color: 'blue', icon: <DatabaseOutlined /> },
       mysql: { color: 'green', icon: <DatabaseOutlined /> },
     }
@@ -1884,7 +1884,7 @@ function SystemConfig() {
   }
 
   return (
-    <div style={{ padding: 24 }}>
+    <div className="stripe-page-container">
       {/* 页面标题 */}
       <div style={{ marginBottom: 24 }}>
         <Title level={3} style={{ margin: 0, display: 'inline-block', marginRight: 16 }}>

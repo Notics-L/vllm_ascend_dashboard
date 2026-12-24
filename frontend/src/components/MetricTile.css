@@ -1,0 +1,106 @@
+.metric-tile {
+  --accent: var(--brand-600);
+  --lens-color: #f8fbff;
+  isolation: isolate;
+  position: relative;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 21px 22px;
+  border-radius: 18px;
+  border: 1px solid #ffffffbc;
+  background: linear-gradient(155deg, #ffffff80, #ffffff24 62%, #ffffff56);
+  backdrop-filter: blur(22px) saturate(120%);
+  box-shadow: var(--glass-shadow);
+  transition: box-shadow .18s;
+}
+
+.metric-lens {
+  position: absolute;
+  z-index: -1;
+  inset: -1px;
+  pointer-events: none;
+  border-radius: inherit;
+  background-color: var(--lens-color);
+  opacity: .30;
+}
+
+/* A narrow, directional reflection follows the rim, never the text. */
+.metric-lens::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: inherit;
+  box-shadow: inset 2px 2px 3px #fff, inset -2px -2px 4px #fff;
+}
+
+.metric-lens > .absolute {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.metric-tile--indigo { --accent: #575cc8; }
+.metric-tile--slate { --accent: #506584; }
+.metric-tile--warning { --accent: var(--status-warning); }
+.metric-tile--danger { --accent: var(--status-danger); }
+.metric-tile--success { --accent: var(--status-success); }
+
+.metric-symbol {
+  order: 1;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--accent);
+  font-size: 21px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 1px 2px #ffffff80, inset 0 -1px 2px #ffffff45;
+}
+
+.metric-tile .ant-statistic-title {
+  margin-bottom: 8px;
+  line-height: 20px;
+}
+
+.app-content .metric-tile .ant-statistic-content {
+  font-size: clamp(27px, 2vw, 34px);
+}
+
+.metric-drill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+  color: var(--accent);
+}
+
+.metric-drill .anticon {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  opacity: 0;
+  transition: opacity .18s;
+}
+
+.metric-tile:has(.metric-drill):is(:hover, :focus-within) {
+  box-shadow: var(--shadow-card-hover), 0 0 0 1px var(--brand-200);
+}
+
+.metric-tile:hover .metric-drill .anticon,
+.metric-drill:focus-visible .anticon { opacity: 1; }
+
+@media (max-width: 720px) {
+  .metric-tile { padding: 14px; border-radius: 14px; }
+  .metric-symbol { width: 32px; height: 32px; font-size: 16px; border-radius: 11px; }
+}
+
+@media (max-width: 380px) {
+  .metric-symbol { display: none; }
+}

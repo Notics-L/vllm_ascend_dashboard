@@ -521,13 +521,6 @@ class CIStats(BaseModel):
     last_7_days: dict | None = None
 
 
-class WorkflowLatestResult(BaseModel):
-    """Workflow 最新运行结果"""
-    workflow_name: str
-    hardware: str | None = None
-    latest_run: dict | None = None
-
-
 class CITrend(BaseModel):
     """CI 趋势数据点"""
     date: str
@@ -543,15 +536,6 @@ class CISyncResponse(BaseModel):
     success: bool
     message: str
     collected_count: int | None = None
-
-
-class CIDailyReport(BaseModel):
-    """CI 每日报告"""
-    date: str
-    summary: dict
-    workflow_results: list[dict]
-    job_stats: list[dict] | None = None
-    markdown_report: str
 
 
 # ============ Daily Failure Tracking Schemas ============

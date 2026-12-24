@@ -26,10 +26,13 @@ export const longTimeoutApiClient = axios.create({
   withCredentials: false,
 })
 
+const isPublicAuth = (url?: string) => url === '/auth/login' || url === '/auth/register'
+
 for (const client of [apiClient, longTimeoutApiClient]) {
   client.interceptors.request.use((config) => {
     // Breakpoints can pause the entire API worker during local development.
     if (import.meta.env.DEV) config.timeout = 0
+    if (isPublicAuth(config.url)) return config
     const token = localStorage.getItem('access_token')
     if (token) config.headers.Authorization = `Bearer ${token}`
     return config
@@ -86,6 +89,8 @@ apiClient.interceptors.response.use(
   async (error: AxiosError<{ detail?: string }>) => {
     const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined
 
+    // 登录凭据错误不应刷新旧会话或重放密码请求。
+    if (isPublicAuth(originalRequest?.url)) return Promise.reject(error)
     if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       // 如果是重复刷新 token 的请求，或者没有 refresh token，跳转登录
       if (originalRequest.url?.includes('/auth/refresh')) {

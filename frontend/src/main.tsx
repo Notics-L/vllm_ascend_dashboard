@@ -1,3 +1,6 @@
+import '@ant-design/v5-patch-for-react-19'
+import '@fontsource-variable/inter/wght.css'
+import '@fontsource-variable/noto-sans-sc/wght.css'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.tsx'

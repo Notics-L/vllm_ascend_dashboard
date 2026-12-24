@@ -308,7 +308,7 @@ function JobRuns() {
   }
 
   return (
-    <div style={{ padding: 24 }}>
+    <div className="stripe-page-container">
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Space>
           <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/ci?tab=job')}>

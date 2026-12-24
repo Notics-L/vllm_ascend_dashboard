@@ -36,18 +36,15 @@
  * Page Layout - Stripe Design System
  */
 
-/* Page Container */
+/* The workspace owns the gutters. A page groups content, not another card. */
 .stripe-page-container {
-  padding: var(--space-24);
-  background-color: #ffffff;
-  min-height: 100vh;
+  min-width: 0;
+  width: 100%;
 }
 
 /* Page Header */
 .stripe-page-header {
-  margin-bottom: var(--space-32);
-  padding-bottom: var(--space-24);
-  border-bottom: 1px solid var(--border-default);
+  margin-bottom: 20px;
   text-align: left;
 }
 
@@ -55,12 +52,12 @@
   text-align: center;
 }
 
-.stripe-page-title {
+.stripe-page-header .stripe-page-title {
   font-family: var(--font-primary);
-  font-size: var(--text-section-heading);
-  font-weight: var(--weight-regular);
-  color: var(--deep-navy);
-  margin-bottom: var(--space-8) !important;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 4px !important;
   font-feature-settings: "ss01" on;
   letter-spacing: var(--tracking-section);
   display: flex;
@@ -75,14 +72,14 @@
 
 .stripe-page-icon {
   color: var(--stripe-purple);
-  font-size: 28px;
+  font-size: 1em;
 }
 
-.stripe-page-description {
+.stripe-page-header .stripe-page-description {
   font-family: var(--font-primary);
-  font-size: var(--text-body);
+  font-size: 14px;
   font-weight: var(--weight-regular);
-  color: var(--color-body);
+  color: var(--text-tertiary);
   font-feature-settings: "ss01" on;
 }
 
@@ -96,9 +93,7 @@
   background: #ffffff;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-comfortable);
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 30px 45px -30px,
-    rgba(0, 0, 0, 0.1) 0px 18px 36px -18px;
+  box-shadow: var(--shadow-card);
   margin-bottom: var(--space-24);
 }
 
@@ -107,7 +102,7 @@
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
   font-size: var(--text-body);
-  color: var(--deep-navy);
+  color: var(--text-secondary);
   font-feature-settings: "ss01" on;
 }
 
@@ -124,16 +119,6 @@
   color: var(--stripe-purple);
 }
 
-/* Responsive */
-@media (max-width: 768px) {
-  .stripe-page-container {
-    padding: var(--space-16);
-  }
-
-  .stripe-page-title {
-    font-size: var(--text-sub-heading-lg);
-  }
-}
 
 /**
  * Common Component Styles - Stripe Design System
@@ -337,30 +322,6 @@
   gap: var(--space-24);
 }
 
-/* Page Header */
-.stripe-page-header {
-  margin-bottom: var(--space-32);
-  padding-bottom: var(--space-24);
-  border-bottom: 1px solid var(--border-default);
-}
-
-.stripe-page-title {
-  font-family: var(--font-primary);
-  font-size: var(--text-section-heading);
-  font-weight: var(--weight-light);
-  color: var(--deep-navy);
-  margin-bottom: var(--space-8) !important;
-  font-feature-settings: "ss01" on;
-  letter-spacing: var(--tracking-section);
-}
-
-.stripe-page-description {
-  font-family: var(--font-primary);
-  font-size: var(--text-body);
-  color: var(--color-body);
-  font-feature-settings: "ss01" on;
-}
-
 /* Toolbar */
 .stripe-toolbar {
   display: flex;
@@ -500,7 +461,7 @@
     gap: var(--space-16);
   }
 
-  .stripe-page-title {
-    font-size: var(--text-sub-heading-lg);
+  .stripe-page-header .stripe-page-title {
+    font-size: 20px;
   }
 }

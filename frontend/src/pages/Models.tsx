@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Card,
   Table,
   Space,
   Input,
@@ -139,7 +138,7 @@ function Models() {
       ),
       children: (
         <>
-          <Card className="stripe-card stripe-filter-card">
+          <div className="stripe-filter-card">
             <Space size="middle" wrap>
               <Input
                 placeholder="搜索模型名称"
@@ -159,25 +158,24 @@ function Models() {
                 allowClear
               />
             </Space>
-          </Card>
-          <Card className="stripe-card stripe-table-card">
-            <Table
-              columns={columns}
-              dataSource={models}
-              loading={isLoading}
-              rowKey="id"
-              pagination={{
-                pageSize: 20,
-                showSizeChanger: false,
-              }}
-              scroll={{ x: 1000 }}
-              className="stripe-table"
-              onRow={(record) => ({
-                onClick: () => navigate(`/models/${record.id}`),
-                style: { cursor: 'pointer' },
-              })}
-            />
-          </Card>
+          </div>
+          <Table
+            columns={columns}
+            dataSource={models}
+            loading={isLoading}
+            rowKey="id"
+            pagination={{
+              pageSize: 20,
+              showSizeChanger: false,
+              hideOnSinglePage: true,
+            }}
+            scroll={{ x: 730 }}
+            className="workspace-table"
+            onRow={(record) => ({
+              onClick: () => navigate(`/models/${record.id}`),
+              style: { cursor: 'pointer' },
+            })}
+          />
         </>
       ),
     },
@@ -214,10 +212,10 @@ function Models() {
       </div>
 
       <Tabs
+        className="workspace-tabs"
         activeKey={activeTab}
         onChange={setActiveTab}
         items={tabItems}
-        size="large"
       />
     </div>
   )

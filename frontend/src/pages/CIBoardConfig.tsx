@@ -204,7 +204,6 @@ function CIBoardConfig() {
       queryClient.invalidateQueries({ queryKey: ['ci-runs'] })
       queryClient.invalidateQueries({ queryKey: ['ci-stats'] })
       queryClient.invalidateQueries({ queryKey: ['ci-trends'] })
-      queryClient.invalidateQueries({ queryKey: ['workflow-latest-results'] })
     } else if (progress && ['failed', 'dead'].includes(progress.status) && isSyncing) {
       message.error(`同步失败：${progress.error_message || '任务已终止'}`)
       setIsSyncing(false)
@@ -705,7 +704,7 @@ function CIBoardConfig() {
   }
 
   return (
-    <div style={{ padding: 24 }}>
+    <div className="stripe-page-container">
       {/* 页面标题 */}
       <div style={{ marginBottom: 24 }}>
         <Title level={3} style={{ margin: 0 }}>
