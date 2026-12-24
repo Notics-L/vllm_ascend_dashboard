@@ -887,8 +887,6 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   /* ─── 加载快照 ─── */
   const loadSnapshot = useCallback(async (runId: number) => {
     setSnapshotLoading(true)
-    setSnapshot(null)
-    setDiff(null)
     try {
       const [snap, diffData] = await Promise.all([
         getThirdPartyRunSnapshot(runId),
@@ -897,6 +895,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       setSnapshot(snap)
       setDiff(diffData)
     } catch {
+      setSnapshot(null)
+      setDiff(null)
       message.error('加载版本快照失败')
     } finally {
       setSnapshotLoading(false)
@@ -975,12 +975,15 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   }
 
   /* ─── 加载概览 ─── */
+  const selectedIdsKey = (selectedIds || []).join(',')
   const loadOverview = useCallback(() => {
-    const ids = selectedIds && selectedIds.length > 0 ? selectedIds : (wfId ? [wfId] : null)
+    const ids = selectedIdsKey
+      ? selectedIdsKey.split(',').map(Number)
+      : (wfId ? [wfId] : null)
     getThirdPartyOverview(ids, selectedRunId)
       .then(setOverviewComponents)
       .catch(() => setOverviewComponents([]))
-  }, [selectedIds, wfId, selectedRunId])
+  }, [selectedIdsKey, wfId, selectedRunId])
 
   useEffect(() => {
     loadOverview()
@@ -1032,10 +1035,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       loadSnapshot(selectedRunId)
       loadDepTree(selectedRunId)
     } else {
+      setSnapshot(null)
       setDepTree(null)
       setDepDiff(null)
     }
-  }, [selectedRunId, loadSnapshot, loadDepTree, loadOverview])
+  }, [selectedRunId, loadSnapshot, loadDepTree])
 
   const handleResolveDepTree = async () => {
     if (!selectedRunId) return
