@@ -23,6 +23,8 @@ _usage_stop_event: asyncio.Event | None = None
 # application pool and leave the board stuck in its loading state.
 EXCLUDED_PATHS = (
     "/health",
+    "/healthz",
+    "/readyz",
     "/docs",
     "/redoc",
     "/openapi.json",

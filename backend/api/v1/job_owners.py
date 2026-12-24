@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import and_, case, func, select
 
-from api.deps import DbSession
+from api.deps import CurrentUser, DbSession
 from contracts.schemas import (
     CIJobResponse,
     JobOwnerCreate,
@@ -35,10 +35,11 @@ async def list_hidden_jobs(
 
 @router.post("/toggle-hidden", response_model=JobOwnerResponse)
 async def toggle_job_hidden(
+    db: DbSession,
+    _user: CurrentUser,
     workflow_name: str = Query(..., description="Workflow 名称"),
     job_name: str = Query(..., description="Job 名称"),
     is_hidden: bool = Query(..., description="是否隐藏"),
-    db: DbSession = None  # type: ignore
 ):
     """切换 Job 可见性状态（通过 JobOwner.is_hidden 字段）"""
     # 查找现有记录
@@ -247,7 +248,8 @@ async def get_job_owner(
 @router.post("", response_model=JobOwnerResponse, status_code=status.HTTP_201_CREATED)
 async def create_job_owner(
     owner_data: JobOwnerCreate,
-    db: DbSession
+    db: DbSession,
+    _user: CurrentUser,
 ):
     """创建新的 Job 责任人配置"""
     # 检查 workflow_name + job_name 是否已存在
@@ -274,7 +276,8 @@ async def create_job_owner(
 async def update_job_owner(
     owner_id: int,
     owner_data: JobOwnerUpdate,
-    db: DbSession
+    db: DbSession,
+    _user: CurrentUser,
 ):
     """更新 Job 责任人配置"""
     stmt = select(JobOwner).where(JobOwner.id == owner_id)
@@ -301,7 +304,8 @@ async def update_job_owner(
 @router.delete("/{owner_id}")
 async def delete_job_owner(
     owner_id: int,
-    db: DbSession
+    db: DbSession,
+    _user: CurrentUser,
 ):
     """删除 Job 责任人配置"""
     stmt = select(JobOwner).where(JobOwner.id == owner_id)
@@ -323,7 +327,8 @@ async def delete_job_owner(
 @router.post("/{owner_id}/toggle-hidden")
 async def toggle_job_hidden_by_id(
     owner_id: int,
-    db: DbSession
+    db: DbSession,
+    _user: CurrentUser,
 ):
     """切换 Job 隐藏/显示状态"""
     stmt = select(JobOwner).where(JobOwner.id == owner_id)

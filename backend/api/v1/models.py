@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
-from api.deps import CurrentAdminUser, DbSession
+from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from contracts.schemas import (
     Message,
     ModelComparisonResponse,
@@ -1048,6 +1048,7 @@ async def update_startup_commands(
 async def generate_startup_command(
     db: DbSession,
     model_id: int,
+    _user: CurrentUser,
     vllm_version: str | None = Query(None, description="vLLM 版本")
 ):
     """从 YAML 配置生成启动命令"""

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Avatar,
@@ -10,6 +10,7 @@ import {
   Layout as AntLayout,
   Menu,
   Space,
+  Spin,
   Tag,
   Tooltip,
   message,
@@ -422,7 +423,15 @@ function Layout() {
             ? 'app-content app-content-wide'
             : 'app-content'}
         >
-          <Outlet />
+          <Suspense
+            fallback={
+              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 260 }}>
+                <Spin size="large" />
+              </div>
+            }
+          >
+            <Outlet />
+          </Suspense>
         </Content>
       </AntLayout>
 

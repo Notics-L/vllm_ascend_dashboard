@@ -123,7 +123,7 @@ const useToggleWorkflow = () => {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
-      api.patch(`/workflows/${id}/toggle`, { enabled }),
+      api.put(`/workflows/${id}`, { enabled }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ci-workflows'] })
       message.success('状态已更新')

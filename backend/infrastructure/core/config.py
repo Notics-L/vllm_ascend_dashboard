@@ -37,8 +37,8 @@ class Settings(BaseSettings):
 
     # 数据库配置
     DATABASE_URL: str = "mysql+aiomysql://dashboard:dashboard123@localhost:3306/vllm_dashboard"
-    DB_POOL_SIZE: int = 5
-    DB_MAX_OVERFLOW: int = 5
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 15
     DB_POOL_TIMEOUT: int = 60
 
     # Phase B 拆分逻辑数据库后的独立 URL（第一阶段指向同一实例）
@@ -103,10 +103,14 @@ class Settings(BaseSettings):
         "http://123.57.0.174",
         "http://localhost:3000",
         "http://localhost:3001",
+        "http://localhost:5000",
         "http://localhost:5173",
+        "http://localhost:5174",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:3001",
+        "http://127.0.0.1:5000",
         "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
     ]
 
     # 数据目录

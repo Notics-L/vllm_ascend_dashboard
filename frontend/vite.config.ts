@@ -36,7 +36,10 @@ export default defineConfig(({ mode }) => {
           manualChunks: {
             "react-vendor": ["react", "react-dom", "react-router-dom"],
             "antd-vendor": ["antd", "@ant-design/icons"],
+            "pro-vendor": ["@ant-design/pro-components"],
             "charts-vendor": ["recharts"],
+            "echarts-vendor": ["echarts"],
+            "flow-vendor": ["@xyflow/react"],
             "utils-vendor": ["axios", "dayjs"],
           },
         },

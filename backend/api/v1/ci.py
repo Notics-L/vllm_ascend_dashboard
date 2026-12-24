@@ -4344,6 +4344,7 @@ async def get_comprehensive_report(
 @router.post("/reports/comprehensive/collect-raw-logs")
 async def collect_comprehensive_raw_logs(
     db: DbSession,
+    _user: CurrentUser,
     start: str | None = Query(default=None, description="窗口起始，北京时间 'YYYY-MM-DD HH:MM'；缺省默认昨日 20:00"),
     end: str | None = Query(default=None, description="窗口结束，北京时间 'YYYY-MM-DD HH:MM'；缺省默认当日 09:00"),
     all_time: bool = Query(default=False, description="为 true 时覆盖全部保留周期内的数据"),
@@ -4384,6 +4385,7 @@ async def collect_comprehensive_raw_logs(
 @router.post("/reports/comprehensive/auto-analyze")
 async def auto_analyze_comprehensive_report(
     db: DbSession,
+    _user: CurrentUser,
     start: str | None = Query(default=None, description="窗口起始，北京时间 'YYYY-MM-DD HH:MM'；缺省默认昨日 20:00"),
     end: str | None = Query(default=None, description="窗口结束，北京时间 'YYYY-MM-DD HH:MM'；缺省默认当日 09:00"),
     all_time: bool = Query(default=False, description="为 true 时覆盖全部保留周期内的数据"),

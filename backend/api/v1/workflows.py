@@ -5,7 +5,7 @@ Workflow 配置管理 API
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 
-from api.deps import DbSession
+from api.deps import CurrentAdminUser, DbSession
 from contracts.schemas import WorkflowConfigCreate, WorkflowConfigResponse, WorkflowConfigUpdate
 from infrastructure.persistence.models import WorkflowConfig
 
@@ -49,7 +49,8 @@ async def get_workflow(
 @router.post("", response_model=WorkflowConfigResponse, status_code=status.HTTP_201_CREATED)
 async def create_workflow(
     workflow_data: WorkflowConfigCreate,
-    db: DbSession
+    db: DbSession,
+    _admin: CurrentAdminUser,
 ):
     """创建新的 workflow 配置"""
     # 去除首尾空格
@@ -99,7 +100,8 @@ async def create_workflow(
 async def update_workflow(
     workflow_id: int,
     workflow_data: WorkflowConfigUpdate,
-    db: DbSession
+    db: DbSession,
+    _admin: CurrentAdminUser,
 ):
     """更新 workflow 配置"""
     stmt = select(WorkflowConfig).where(WorkflowConfig.id == workflow_id)
@@ -128,7 +130,8 @@ async def update_workflow(
 @router.delete("/{workflow_id}")
 async def delete_workflow(
     workflow_id: int,
-    db: DbSession
+    db: DbSession,
+    _admin: CurrentAdminUser,
 ):
     """删除 workflow 配置"""
     stmt = select(WorkflowConfig).where(WorkflowConfig.id == workflow_id)
@@ -150,7 +153,8 @@ async def delete_workflow(
 @router.post("/{workflow_id}/toggle")
 async def toggle_workflow(
     workflow_id: int,
-    db: DbSession
+    db: DbSession,
+    _admin: CurrentAdminUser,
 ):
     """切换 workflow 启用/禁用状态"""
     stmt = select(WorkflowConfig).where(WorkflowConfig.id == workflow_id)

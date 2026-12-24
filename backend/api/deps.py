@@ -61,7 +61,11 @@ async def get_current_user(
         except HTTPException:
             raise
         except Exception as e:
-            logger.warning(f"Token blacklist check failed, skipping: {e}")
+            logger.error("Token blacklist check failed (fail-closed): %s", e)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="认证状态校验服务暂时不可用，请稍后重试",
+            ) from e
 
     username: str = payload.get("sub")
     if username is None:
