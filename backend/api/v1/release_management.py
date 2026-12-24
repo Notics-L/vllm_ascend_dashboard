@@ -1005,10 +1005,11 @@ async def list_third_party_runs(
     current_user: CurrentUser,
     workflow_id: int = Query(None),
     limit: int = Query(50, ge=1, le=200),
+    branch: str = Query(None),
 ):
     """列出已同步三方件数据的构建执行"""
     tp = ThirdPartyService(db)
-    return await tp.list_runs_with_third_party(workflow_id, limit)
+    return await tp.list_runs_with_third_party(workflow_id, limit, branch)
 
 
 @router.get("/release-management/third-party/run-snapshot/{run_id}")

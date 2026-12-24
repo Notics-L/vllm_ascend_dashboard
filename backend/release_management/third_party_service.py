@@ -1115,6 +1115,7 @@ class ThirdPartyService:
         self,
         workflow_id: int | None = None,
         limit: int = 50,
+        branch: str | None = None,
     ) -> list[dict[str, Any]]:
         """列出已同步三方件数据的构建执行列表"""
         from sqlalchemy import exists
@@ -1131,6 +1132,8 @@ class ThirdPartyService:
         )
         if workflow_id:
             stmt = stmt.where(ReleaseBuildRun.workflow_id == workflow_id)
+        if branch:
+            stmt = stmt.where(ReleaseBuildRun.branch == branch)
 
         result = await self.db.execute(stmt)
         runs = result.scalars().all()
@@ -1172,6 +1175,8 @@ class ThirdPartyService:
                 "commit_sha": (r.commit_sha or "")[:8],
                 "created_at": r.created_at_remote.isoformat() if r.created_at_remote else None,
                 "component_count": comp_counts.get(r.id, 0),
+                "exec_duration": r.exec_duration,
+                "wall_duration": r.wall_duration,
             }
             for r in runs
         ]

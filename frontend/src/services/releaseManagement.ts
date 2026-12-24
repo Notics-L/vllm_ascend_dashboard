@@ -292,6 +292,8 @@ export interface ThirdPartyRunItem {
   commit_sha: string
   created_at: string | null
   component_count: number
+  exec_duration?: number | null
+  wall_duration?: number | null
 }
 
 export interface ThirdPartySnapshotSource {
@@ -1160,9 +1162,10 @@ export const getComplianceCheck = async (runId: number) => {
   return response.data
 }
 
-export const getThirdPartyRuns = async (workflowId?: number, limit = 50) => {
+export const getThirdPartyRuns = async (workflowId?: number, limit = 50, branch?: string) => {
   const params: Record<string, unknown> = { limit }
   if (workflowId) params.workflow_id = workflowId
+  if (branch) params.branch = branch
   const response = await api.get<ThirdPartyRunItem[]>('/release-management/third-party/runs', { params })
   return response.data
 }
