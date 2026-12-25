@@ -12,16 +12,19 @@ class TestBuildStatusSeries:
     def test_groups_by_day_and_outcome(self):
         runs = [
             SimpleNamespace(
+                id=1,
                 created_at_remote=datetime(2026, 12, 24, 8, tzinfo=UTC),
                 github_run_id=1,
                 status="success",
             ),
             SimpleNamespace(
+                id=2,
                 created_at_remote=datetime(2026, 12, 24, 9, tzinfo=UTC),
                 github_run_id=2,
                 status="failure",
             ),
             SimpleNamespace(
+                id=3,
                 created_at_remote=datetime(2026, 12, 25, 8, tzinfo=UTC),
                 github_run_id=3,
                 status="in_progress",
@@ -29,8 +32,8 @@ class TestBuildStatusSeries:
         ]
         series = build_status_series(runs)
         assert series == [
-            {"date": "12-24", "success": 1, "failure": 1, "other": 0, "total": 2},
-            {"date": "12-25", "success": 0, "failure": 0, "other": 1, "total": 1},
+            {"date": "12-24", "success": 1, "failure": 1, "other": 0, "total": 2, "run_ids": [1, 2]},
+            {"date": "12-25", "success": 0, "failure": 0, "other": 1, "total": 1, "run_ids": [3]},
         ]
 
 

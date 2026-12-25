@@ -3438,7 +3438,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         >
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={metricsTrend.build_status}>
+              <BarChart
+                data={metricsTrend.build_status}
+                onClick={(state) => {
+                  const active = (state as {
+                    activePayload?: Array<{ payload?: { run_ids?: number[] } }>
+                  }).activePayload
+                  const runId = active?.[0]?.payload?.run_ids?.[0]
+                  if (runId) handleTrendDrill(runId)
+                }}
+              >
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="date" fontSize={12} />
                 <YAxis fontSize={12} allowDecimals={false} />

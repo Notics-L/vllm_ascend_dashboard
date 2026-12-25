@@ -735,6 +735,7 @@ def build_status_series(runs: list[ReleaseBuildRun]) -> list[dict[str, Any]]:
             "failure": 0,
             "other": 0,
             "total": 0,
+            "run_ids": [],
         })
         status = str(run.status or "").lower()
         if status == "success":
@@ -744,6 +745,7 @@ def build_status_series(runs: list[ReleaseBuildRun]) -> list[dict[str, Any]]:
         else:
             bucket["other"] += 1
         bucket["total"] += 1
+        bucket["run_ids"].append(run.id)
     return list(buckets.values())
 
 

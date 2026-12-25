@@ -1362,6 +1362,7 @@ export interface MetricsTrendResult {
     failure: number
     other: number
     total: number
+    run_ids?: number[]
   }>
   preflight_trend?: Array<{
     date: string
