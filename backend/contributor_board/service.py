@@ -78,6 +78,15 @@ logger = logging.getLogger(__name__)
 _TIER_ORDER = {"INCENTIVE": 0, "ENCOURAGE": 1, "IMPROVE": 2, "REPLACE": 3}
 # 兼容旧四象限名（前端/旧参数可能传 star/active/observer/at_risk）
 _LEGACY_TIER_MAP = {"star": "INCENTIVE", "active": "ENCOURAGE", "observer": "ENCOURAGE", "at_risk": "REPLACE"}
+_KNOWN_BOT_LOGINS = {
+    "dependabot", "dependabot[bot]", "renovate", "renovate[bot]",
+    "github-actions", "github-actions[bot]", "pre-commit-ci", "pre-commit-ci[bot]",
+}
+
+
+def _is_bot_login(login: str | None) -> bool:
+    value = (login or "").strip().lower()
+    return value.endswith("[bot]") or value in _KNOWN_BOT_LOGINS
 
 
 @dataclass
@@ -163,6 +172,7 @@ class ContributorBoardService:
         if repo_name:
             base = base.where(ContributorProfile.repo_name == repo_name)
         rows = (await db.execute(base)).scalars().all()
+        rows = [r for r in rows if not _is_bot_login(r.login)]
         if not repo_name:
             rows = await self._aggregate_profiles(db, rows)
         days = max(1, int(days))
@@ -258,6 +268,7 @@ class ContributorBoardService:
         y_axis_type: str | None = None,
         days: int = 30,
         search: str | None = None,
+        sort_rules: list[dict[str, str]] | None = None,
     ) -> ContributorRankingResponse:
         base = select(ContributorProfile)
         if repo_name:
@@ -265,6 +276,7 @@ class ContributorBoardService:
         tier = _normalize_tier(quadrant)
 
         rows = (await db.execute(base)).scalars().all()
+        rows = [r for r in rows if not _is_bot_login(r.login)]
         if not repo_name:
             rows = await self._aggregate_profiles(db, rows)
         if role_type == "author":
@@ -310,9 +322,12 @@ class ContributorBoardService:
 
         total = len(rows)
 
-        # 内存排序（使用库内累计 score）
-        sort_key = self._sort_key(sort_by)
-        rows.sort(key=sort_key, reverse=(sort_order != "asc"))
+        # 内存排序。多列排序由 API 传入规则数组，服务端对全部筛选结果执行。
+        if sort_rules:
+            self._sort_rows(rows, sort_rules)
+        else:
+            sort_key = self._sort_key(sort_by)
+            rows.sort(key=sort_key, reverse=(sort_order != "asc"))
 
         items = []
         for i, r in enumerate(rows[offset:offset + limit]):
@@ -385,6 +400,7 @@ class ContributorBoardService:
         if repo_name:
             stmt = stmt.where(ContributorProfile.repo_name == repo_name)
         rows = (await db.execute(stmt)).scalars().all()
+        rows = [r for r in rows if not _is_bot_login(r.login)]
         if not repo_name:
             rows = await self._aggregate_profiles(db, rows)
 
@@ -443,6 +459,7 @@ class ContributorBoardService:
         if repo_name:
             stmt = stmt.where(ContributorProfile.repo_name == repo_name)
         rows = (await db.execute(stmt)).scalars().all()
+        rows = [r for r in rows if not _is_bot_login(r.login)]
         if not repo_name:
             rows = await self._aggregate_profiles(db, rows)
         days = max(1, int(days))
@@ -1041,13 +1058,18 @@ class ContributorBoardService:
             default=None,
         )
 
-        profile_stmt = select(
-            func.count(func.distinct(ContributorProfile.login)),
-            func.coalesce(func.sum(ContributorProfile.commit_count), 0),
-        )
+        profile_stmt = select(ContributorProfile.login, ContributorProfile.commit_count)
         if repo_name:
             profile_stmt = profile_stmt.where(ContributorProfile.repo_name == repo_name)
-        profile_count, profile_commits = (await db.execute(profile_stmt)).one()
+        profile_rows = (await db.execute(profile_stmt)).all()
+        seen_logins: set[str] = set()
+        profile_commits = 0
+        for login, commits in profile_rows:
+            if _is_bot_login(login):
+                continue
+            seen_logins.add(login)
+            profile_commits += int(commits or 0)
+        profile_count = len(seen_logins)
         plan_stmt = select(func.count(ImageBuildPlan.id))
         if repo_name:
             plan_stmt = plan_stmt.where(ImageBuildPlan.repo_name == repo_name)
@@ -1507,6 +1529,8 @@ class ContributorBoardService:
         )
         buckets: dict[str, dict[str, Any]] = {}
         for row in rows:
+            if _is_bot_login(row.login):
+                continue
             bucket = buckets.setdefault(row.login, {
                 "contributor_id": row.contributor_id,
                 "dates": set(),
@@ -1656,6 +1680,15 @@ class ContributorBoardService:
                 return r.active_days_90 or 0
             return r.total_score or 0  # score 默认
         return _key
+
+    def _sort_rows(self, rows: list[Any], rules: list[dict[str, str]]) -> None:
+        """按多个规则做稳定排序，每个规则独立指定升降序。"""
+        for rule in reversed(rules):
+            field = str(rule.get("field") or "").strip()
+            if not field:
+                continue
+            order = str(rule.get("order") or "desc").lower()
+            rows.sort(key=self._sort_key(field), reverse=(order != "asc"))
 
     @staticmethod
     def _type_distribution(rows: list[ContributorProfile]) -> dict[str, int]:

@@ -310,10 +310,21 @@ export const getRanking = async (
     y_axis_type?: string | null
     days?: number
     search?: string
+    sort_rules?: Array<{ field: string; order: string }>
   }
 ) => {
+  const sortRules = params?.sort_rules?.length
+    ? JSON.stringify(params.sort_rules)
+    : undefined
   const response = await api.get<ContributorRanking>('/contributor-board/ranking', {
-    params: { ...params, type, limit, offset: params?.offset ?? 0, days: params?.days ?? 30 },
+    params: {
+      ...params,
+      sort_rules: sortRules,
+      type,
+      limit,
+      offset: params?.offset ?? 0,
+      days: params?.days ?? 30,
+    },
   })
   return response.data
 }

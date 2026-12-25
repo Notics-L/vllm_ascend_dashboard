@@ -2,6 +2,7 @@
 贡献者看板 API 路由
 """
 import io
+import json
 import logging
 from datetime import date
 
@@ -232,15 +233,29 @@ async def get_ranking(
     y_axis_type: str | None = Query(None, description="[deprecated] 排行榜不使用 Y 轴判定"),
     days: int = Query(30, ge=1, le=3650, description="活跃窗口（天），只筛选窗口内有活动的贡献者，不改变累计分数"),
     search: str | None = Query(None, description="按用户名、工号、公司、邮箱搜索"),
+    sort_rules: str | None = Query(None, description="多列排序 JSON 数组，如 [{\"field\":\"review_count\",\"order\":\"desc\"}]"),
 ):
     """获取排行榜（完全复用 PR 流水线贡献者数据，管理员可见）"""
     service = get_contributor_board_service()
     # type 优先，role_type 作为 deprecated 兼容
     effective_type = type or role_type or "author"
+    parsed_rules = None
+    if sort_rules:
+        try:
+            value = json.loads(sort_rules)
+            if isinstance(value, list):
+                parsed_rules = [
+                    {"field": str(item.get("field")), "order": str(item.get("order", "desc"))}
+                    for item in value
+                    if isinstance(item, dict) and item.get("field")
+                ]
+        except (TypeError, ValueError):
+            logger.warning("Ignoring invalid sort_rules=%r", sort_rules)
     return await service.get_ranking(
         db, role_type=effective_type, repo_name=repo_name,
         sort_by=sort_by, sort_order=sort_order, offset=offset, limit=limit,
         quadrant=quadrant, y_axis_type=y_axis_type, days=days, search=search,
+        sort_rules=parsed_rules,
     )
 
 

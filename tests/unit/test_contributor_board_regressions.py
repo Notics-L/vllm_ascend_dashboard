@@ -157,7 +157,13 @@ def test_profiles_from_multiple_repositories_are_merged_by_login(monkeypatch):
             last_seen=date(2026, 12, 1),
         )
 
-    rows = [_row("org/repo-a", 3, 100, "2026-12-01"), _row("org/repo-b", 4, 50, "2026-12-02")]
+    bot_row = _row("org/repo-a", 99, 999, "2026-12-01")
+    bot_row.login = "dependabot[bot]"
+    rows = [
+        _row("org/repo-a", 3, 100, "2026-12-01"),
+        _row("org/repo-b", 4, 50, "2026-12-02"),
+        bot_row,
+    ]
     merged = asyncio.run(ContributorBoardService()._aggregate_profiles(_FakeDB(), rows))  # type: ignore[arg-type]
     assert len(merged) == 1
     person = merged[0]
@@ -168,3 +174,20 @@ def test_profiles_from_multiple_repositories_are_merged_by_login(monkeypatch):
     assert person.review_count == 4
     assert person.active_days_90 == 2
     assert person.total_score > 0
+
+
+def test_multi_sort_applies_all_rules_in_order():
+    rows = [
+        SimpleNamespace(review_count=5, pr_merged=1),
+        SimpleNamespace(review_count=5, pr_merged=3),
+        SimpleNamespace(review_count=9, pr_merged=0),
+    ]
+    ContributorBoardService()._sort_rows(
+        rows,
+        [
+            {"field": "review_count", "order": "desc"},
+            {"field": "merged_count", "order": "asc"},
+        ],
+    )
+    assert [row.review_count for row in rows] == [9, 5, 5]
+    assert [row.pr_merged for row in rows] == [0, 1, 3]

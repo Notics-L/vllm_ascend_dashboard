@@ -853,6 +853,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         // 排行榜不再使用 Y 轴判定
         days: rankingDays,
         search: searchText.trim() || undefined,
+        sort_rules: sortRules,
       })
       setRankings(data.rankings)
       setRankingTotal(data.total)
@@ -902,6 +903,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
           quadrant: quadrantFilter || undefined,
           days: rankingDays,
           search: searchText.trim() || undefined,
+          sort_rules: sortRules,
         })
         all.push(...data.rankings)
         if (all.length >= data.total || data.rankings.length === 0) break
