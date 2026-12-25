@@ -916,3 +916,201 @@ async def test_workflow_branch_archive_syncs_live_run_completion_and_persists_sn
     finally:
         await db.close()
         engine.dispose()
+
+
+def test_hardcoded_hyphen_release_branch_normalization() -> None:
+    from services.ci_run_sync import extract_renamed_branch, stamp_renamed_branch
+    from services.ci_workflow_watch import (
+        normalize_hyphen_release_branch,
+        resolve_tracking_branch_name,
+    )
+
+    assert normalize_hyphen_release_branch("releases-v0.34.0") == "releases/v0.34.0"
+    assert normalize_hyphen_release_branch("releases-v0.35.0rc") == "releases/v0.35.0rc"
+    assert normalize_hyphen_release_branch("releases-v0.34.0-rc1") == "releases/v0.34.0-rc1"
+    assert normalize_hyphen_release_branch("presmoke-releases-v0.34.0") == "presmoke-releases/v0.34.0"
+    assert normalize_hyphen_release_branch("presmoke-releases/v0.34.0") == "presmoke-releases/v0.34.0"
+    assert normalize_hyphen_release_branch("presmoke-main") == "presmoke-main"
+    assert normalize_hyphen_release_branch("main") == "main"
+    assert normalize_hyphen_release_branch(None) is None
+
+    assert (
+        resolve_tracking_branch_name(
+            "presmoke-{inputs.vllm_ascend_branch}",
+            "releases/v0.34.0",
+            inputs={"vllm_ascend_branch": "releases-v0.34.0"},
+        )
+        == "presmoke-releases/v0.34.0"
+    )
+    assert (
+        resolve_tracking_branch_name(
+            "presmoke-{inputs.vllm_ascend_branch}",
+            "main",
+            inputs={"vllm_ascend_branch": "releases/v0.34.0"},
+        )
+        == "presmoke-releases/v0.34.0"
+    )
+    assert (
+        resolve_tracking_branch_name(
+            "{inputs.vllm_ascend_branch}-presmoke",
+            "main",
+            inputs={"vllm_ascend_branch": "releases-v0.35.0rc"},
+        )
+        == "releases/v0.35.0rc-presmoke"
+    )
+
+    # Legacy stamped renamed_branch in CIResult.data is normalized on read and write
+    legacy_payload = {"dashboard_evidence": {"renamed_branch": "presmoke-releases-v0.34.0"}}
+    assert extract_renamed_branch(legacy_payload) == "presmoke-releases/v0.34.0"
+    stamped = stamp_renamed_branch({}, "presmoke-releases-v0.34.0")
+    assert stamped["dashboard_evidence"]["renamed_branch"] == "presmoke-releases/v0.34.0"
+
+
+@pytest.mark.asyncio
+async def test_branch_cards_merge_presmoke_image_build_and_nightly_release_runs() -> None:
+    """Presmoke image build (releases/v0.34.0) and nightly tests (releases-v0.34.0) share one card."""
+    from api.v1.ci import list_workflow_status_branch_cards
+    from services.ci_workflow_watch import save_watch_config
+
+    engine, db = _create_sqlite_session()
+    try:
+        cfg = WorkflowWatchConfigSchema(
+            defaultRepository="vllm-project/vllm-ascend",
+            filterEnabled=True,
+            rules=[
+                WorkflowWatchRuleSchema(
+                    id="r-presmoke-nightly",
+                    repository="vllm-project/vllm-ascend",
+                    workflowFile="schedule_nightly_test_*.yaml",
+                    workflowBranch=r"^(main|releases/v0\.3.*)$",
+                    displayName="presmoke_nightly",
+                    ruleGroups=[
+                        WorkflowRuleGroupSchema(
+                            id="g-nightly",
+                            logic="AND",
+                            conditions=[
+                                WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                                WorkflowRuleItemSchema(
+                                    field="input",
+                                    inputKey="image_repo_suffix",
+                                    operator="equals",
+                                    value="-presmoke",
+                                ),
+                            ],
+                        )
+                    ],
+                    branchAlias="presmoke-{inputs.vllm_ascend_branch}",
+                    trackFailures=True,
+                    participateAggregation=True,
+                    enabled=True,
+                ),
+                WorkflowWatchRuleSchema(
+                    id="r-presmoke-image",
+                    repository="vllm-project/vllm-ascend",
+                    workflowFile="schedule_nightly_image_build_with_base.yaml",
+                    workflowBranch=r"^(main|releases/v0\.3.*)$",
+                    displayName="nightly_image_build_presmoke",
+                    ruleGroups=[
+                        WorkflowRuleGroupSchema(
+                            id="g-image",
+                            logic="AND",
+                            conditions=[
+                                WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                                WorkflowRuleItemSchema(
+                                    field="input",
+                                    inputKey="isolated_build",
+                                    operator="equals",
+                                    value="true",
+                                ),
+                            ],
+                        )
+                    ],
+                    branchAlias="presmoke-{inputs.vllm_ascend_branch}",
+                    trackFailures=False,
+                    participateAggregation=True,
+                    enabled=True,
+                ),
+            ],
+        )
+        await save_watch_config(db, cfg, updated_by="tester")  # type: ignore[arg-type]
+
+        ts1 = datetime(2026, 12, 24, 17, 6, 45)
+        ts2 = datetime(2026, 12, 24, 23, 56, 37)
+        db.add(
+            CIResult(
+                workflow_name="nightly_image_build",
+                run_id=51631072726,
+                run_number=51631072726,
+                status="completed",
+                conclusion="failure",
+                event="workflow_dispatch",
+                branch="main",
+                started_at=ts1,
+                created_at=ts1,
+                data=json.dumps(
+                    {
+                        "name": "Nightly Image Build (with base)",
+                        "path": ".github/workflows/schedule_nightly_image_build_with_base.yaml",
+                        "head_branch": "main",
+                        "event": "workflow_dispatch",
+                        "run_attempt": 1,
+                    }
+                ),
+            )
+        )
+        db.add(
+            CIRunInputsCache(
+                run_id=51631072726,
+                repository="vllm-project/vllm-ascend",
+                workflow_path=".github/workflows/schedule_nightly_image_build_with_base.yaml",
+                head_branch="main",
+                event="workflow_dispatch",
+                inputs_json={"isolated_build": "true", "vllm_ascend_branch": "releases/v0.34.0"},
+            )
+        )
+        db.add(
+            CIResult(
+                workflow_name="Nightly-A2",
+                run_id=51689979085,
+                run_number=51689979085,
+                status="completed",
+                conclusion="success",
+                event="workflow_dispatch",
+                branch="releases/v0.34.0",
+                started_at=ts2,
+                created_at=ts2,
+                data=json.dumps(
+                    {
+                        "name": "Nightly-A2 (scheduled)",
+                        "path": ".github/workflows/schedule_nightly_test_a2.yaml",
+                        "head_branch": "releases/v0.34.0",
+                        "event": "workflow_dispatch",
+                        "run_attempt": 1,
+                    }
+                ),
+            )
+        )
+        db.add(
+            CIRunInputsCache(
+                run_id=51689979085,
+                repository="vllm-project/vllm-ascend",
+                workflow_path=".github/workflows/schedule_nightly_test_a2.yaml",
+                head_branch="releases/v0.34.0",
+                event="workflow_dispatch",
+                inputs_json={"image_repo_suffix": "-presmoke", "vllm_ascend_branch": "releases-v0.34.0"},
+            )
+        )
+        await db.commit()
+
+        resp = await list_workflow_status_branch_cards(
+            db=db,  # type: ignore[arg-type]
+            _=SimpleNamespace(username="tester"),  # type: ignore[arg-type]
+            max_runs_per_workflow=20,
+        )
+        assert [c.branch for c in resp.cards] == ["presmoke-releases/v0.34.0"]
+        card = resp.cards[0]
+        assert card.total_workflows == 2
+        assert {w.workflow_name for w in card.workflows} == {"Nightly-A2", "nightly_image_build"}
+    finally:
+        await db.close()
+        engine.dispose()

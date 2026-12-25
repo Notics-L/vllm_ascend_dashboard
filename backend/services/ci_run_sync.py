@@ -34,6 +34,7 @@ from services.ci_workflow_watch import (
     effective_rule_groups,
     get_watch_config,
     load_or_fetch_run_inputs,
+    normalize_hyphen_release_branch,
     pick_sample_job_id,
     resolve_branch_alias_for_matched_rules,
     resolve_tracking_for_matched_rules,
@@ -147,7 +148,7 @@ def stamp_renamed_branch(
     merged = dict(run_payload)
     cur_evidence = merged.get("dashboard_evidence")
     evidence: dict[str, Any] = dict(cur_evidence) if isinstance(cur_evidence, dict) else {}
-    cleaned = (renamed_branch or "").strip()[:100]
+    cleaned = (normalize_hyphen_release_branch(renamed_branch) or "")[:100]
     if cleaned:
         evidence["renamed_branch"] = cleaned
     else:
@@ -166,7 +167,7 @@ def extract_renamed_branch(run_data: Any) -> str | None:
     if isinstance(evidence, dict):
         raw = evidence.get("renamed_branch")
         if isinstance(raw, str) and raw.strip():
-            return raw.strip()
+            return normalize_hyphen_release_branch(raw)
     return None
 
 
@@ -352,21 +353,9 @@ def _extract_yaml_from_job(job_name: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-_HYPHEN_RELEASE_BRANCH_RE = re.compile(
-    r"^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
-    re.IGNORECASE,
-)
-
-
 def _source_branch_for_job(job: CIJob, run_branch: str | None) -> str:
     del job
-    cleaned = (run_branch or "").strip()
-    if not cleaned:
-        return "main"
-    m = _HYPHEN_RELEASE_BRANCH_RE.match(cleaned)
-    if m:
-        return f"releases/{m.group(1)}"
-    return cleaned
+    return normalize_hyphen_release_branch(run_branch) or "main"
 
 
 def _is_test_job_candidate(job_name: str, has_snapshot: bool) -> bool:

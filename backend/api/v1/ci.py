@@ -102,6 +102,7 @@ from services.ci_workflow_watch import (
     get_watch_config,
     is_workflow_file_pattern,
     load_or_fetch_run_inputs,
+    normalize_hyphen_release_branch,
     resolve_branch_alias_for_matched_rules,
     resolve_tracking_for_matched_rules,
     rule_matches_workflow,
@@ -4972,20 +4973,8 @@ async def _resolve_live_daily_failure_fos(
     return live_fos
 
 
-_HYPHEN_RELEASE_BRANCH_RE = re.compile(
-    r"^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
-    re.IGNORECASE,
-)
-
-
 def _normalize_daily_failure_branch(raw: str | None) -> str | None:
-    cleaned = (raw or "").strip()
-    if not cleaned:
-        return None
-    m = _HYPHEN_RELEASE_BRANCH_RE.match(cleaned)
-    if m:
-        return f"releases/{m.group(1)}"
-    return cleaned
+    return normalize_hyphen_release_branch(raw)
 
 
 def _resolve_daily_failure_branch(rec: DailyFailureRecord) -> str | None:

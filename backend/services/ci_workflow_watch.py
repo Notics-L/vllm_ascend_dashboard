@@ -241,6 +241,28 @@ def watch_config_has_custom_tracking_branches(config: WorkflowWatchConfigSchema)
     return False
 
 
+# TEMPORARY HARDCODED CONVERSION RULE (remove once upstream nightly test
+# workflows stop converting `releases/<ver>` -> `releases-<ver>` via `tr '/' '-'`):
+# `schedule_nightly_test_*.yaml` rewrites `inputs.vllm_ascend_branch` from
+# `releases/v0.34.0` to `releases-v0.34.0` before passing it into reusable test
+# jobs, whereas `schedule_nightly_image_build_with_base.yaml` keeps `releases/v0.34.0`.
+# Restoring `releases-<ver>` -> `releases/<ver>` (standalone or prefixed, e.g.
+# `presmoke-releases-v0.34.0` -> `presmoke-releases/v0.34.0`) keeps branch cards,
+# workflow lists, and failure tracking unified.
+_HARDCODED_HYPHEN_RELEASE_BRANCH_RE = re.compile(
+    r"(^|[-_/])releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
+    re.IGNORECASE,
+)
+
+
+def normalize_hyphen_release_branch(raw: str | None) -> str | None:
+    """Hardcoded conversion: normalize `releases-<ver>` hyphen back to `releases/<ver>`."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    return _HARDCODED_HYPHEN_RELEASE_BRANCH_RE.sub(r"\1releases/\2", cleaned)
+
+
 def resolve_tracking_branch_name(
     branch_name_template: str | None,
     head_branch: str | None,
@@ -258,7 +280,7 @@ def resolve_tracking_branch_name(
         def _replace_input(match: re.Match[str]) -> str:
             nonlocal missing_var
             key = match.group(1)
-            val = str(inputs.get(key, "")).strip()
+            val = normalize_hyphen_release_branch(str(inputs.get(key, ""))) or ""
             if not val:
                 missing_var = True
                 return ""
@@ -268,8 +290,9 @@ def resolve_tracking_branch_name(
         if missing_var:
             return None
     if "{branch}" in raw:
-        raw = raw.replace("{branch}", (head_branch or "main").strip() or "main")
-    cleaned = raw.strip()
+        branch_val = normalize_hyphen_release_branch(head_branch) or "main"
+        raw = raw.replace("{branch}", branch_val)
+    cleaned = normalize_hyphen_release_branch(raw)
     return cleaned[:100] if cleaned else None
 
 
