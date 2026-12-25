@@ -8,6 +8,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "min_confidence": 0.85,
     "exempt_labels": ["compat-exempt"],
     "branch_pattern": "",
+    "block_finding_types": [],
 }
 
 VALID_MODES = {"off", "warn", "block"}
@@ -94,6 +95,9 @@ def resolve_config(
         "min_confidence": _normalize_confidence(_get(chosen, "min_confidence")),
         "exempt_labels": list(_get(chosen, "exempt_labels") or DEFAULT_CONFIG["exempt_labels"]),
         "branch_pattern": _get(chosen, "branch_pattern") or "",
+        "block_finding_types": [
+            str(item) for item in (_get(chosen, "block_finding_types") or [])
+        ],
         "config_id": _get(chosen, "id"),
     }
 
@@ -111,10 +115,19 @@ def _has_conflict(finding: dict[str, Any]) -> bool:
     return bool(evidence.get("rule_conflict"))
 
 
-def is_blockable(finding: dict[str, Any], min_confidence: float) -> bool:
-    if str(finding.get("status") or "") != "violation":
+def is_blockable(
+    finding: dict[str, Any],
+    min_confidence: float,
+    *,
+    allow_warning_types: set[str] | None = None,
+) -> bool:
+    rule_name = str(finding.get("rule_name") or "")
+    extra_allowed = bool(allow_warning_types and rule_name in allow_warning_types)
+    status = str(finding.get("status") or "")
+    if status != "violation" and not (extra_allowed and status == "warning"):
         return False
-    if str(finding.get("severity") or "") != "block":
+    severity = str(finding.get("severity") or "")
+    if severity != "block" and not (extra_allowed and severity in {"warn", "block"}):
         return False
     confidence = finding.get("confidence")
     if confidence is None:
@@ -124,7 +137,11 @@ def is_blockable(finding: dict[str, Any], min_confidence: float) -> bool:
             return False
     except (TypeError, ValueError):
         return False
-    return _env_matched(finding) and not _has_conflict(finding)
+    if _has_conflict(finding):
+        return False
+    if extra_allowed:
+        return True
+    return _env_matched(finding)
 
 
 def decide_gate(
@@ -162,8 +179,20 @@ def decide_gate(
 
     status = str(preflight.get("status") or "warn")
     findings = list(preflight.get("findings") or [])
+    block_finding_types = {
+        str(item) for item in (config.get("block_finding_types") or [])
+    }
 
-    if status != "block":
+    def _is_extra_blockable(finding: dict[str, Any]) -> bool:
+        return (
+            str(finding.get("rule_name") or "") in block_finding_types
+            and str(finding.get("status") or "") in {"violation", "warning"}
+            and str(finding.get("severity") or "") in {"warn", "block"}
+        )
+
+    extra_block_findings = [finding for finding in findings if _is_extra_blockable(finding)]
+
+    if status != "block" and not extra_block_findings:
         decision = "pass" if status in {"pass", "skipped"} else "warn"
         return {
             "decision": decision,
@@ -176,7 +205,9 @@ def decide_gate(
         }
 
     block_findings = [
-        finding for finding in findings if str(finding.get("severity") or "") == "block"
+        finding for finding in findings
+        if str(finding.get("severity") or "") == "block"
+        or (finding in extra_block_findings)
     ]
     if not block_findings:
         return {
@@ -192,7 +223,12 @@ def decide_gate(
     blocked: list[dict[str, Any]] = []
     downgraded: list[dict[str, Any]] = []
     for finding in block_findings:
-        if is_blockable(finding, min_confidence):
+        env_independent = str(finding.get("rule_name") or "") in block_finding_types
+        if is_blockable(
+            finding,
+            min_confidence,
+            allow_warning_types=block_finding_types,
+        ):
             blocked.append({
                 "rule_id": finding.get("rule_id"),
                 "rule_name": finding.get("rule_name"),
@@ -203,7 +239,11 @@ def decide_gate(
                 "rule_id": finding.get("rule_id"),
                 "rule_name": finding.get("rule_name"),
                 "confidence": finding.get("confidence"),
-                "reason": _downgrade_reason(finding, min_confidence),
+                "reason": _downgrade_reason(
+                    finding,
+                    min_confidence,
+                    env_independent=env_independent,
+                ),
             })
 
     if mode != "block":
@@ -240,10 +280,15 @@ def decide_gate(
     }
 
 
-def _downgrade_reason(finding: dict[str, Any], min_confidence: float) -> str:
+def _downgrade_reason(
+    finding: dict[str, Any],
+    min_confidence: float,
+    *,
+    env_independent: bool = False,
+) -> str:
     if _has_conflict(finding):
         return "规则存在冲突，按 fail-open 降级为告警"
-    if not _env_matched(finding):
+    if not env_independent and not _env_matched(finding):
         return "环境未明确命中，按 fail-open 降级为告警"
     confidence = finding.get("confidence")
     return f"规则置信度 {confidence} < {min_confidence}，降级为告警"

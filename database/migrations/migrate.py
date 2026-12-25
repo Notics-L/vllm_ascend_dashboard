@@ -140,6 +140,9 @@ from database.migrations.release_compat_rules import (
 from database.migrations.release_gate_configs import (
     run as migrate_release_gate_configs,
 )
+from database.migrations.release_gate_block_types import (
+    run as migrate_release_gate_block_types,
+)
 from database.migrations.release_preflight_results import (
     run as migrate_release_preflight_results,
 )
@@ -241,6 +244,7 @@ async def migrate() -> None:
     await migrate_release_compat_rules()
     await migrate_release_preflight_results()
     await migrate_release_gate_configs()
+    await migrate_release_gate_block_types()
     await migrate_release_attribution_findings()
     await migrate_release_runtime_signals()
     await migrate_release_rule_candidates()

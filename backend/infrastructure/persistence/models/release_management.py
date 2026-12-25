@@ -443,6 +443,7 @@ class ReleaseGateConfig(Base):
     mode = Column(String(20), nullable=False, default="warn")
     min_confidence = Column(Numeric(4, 3), nullable=False, default=0.8)
     exempt_labels = Column(JSON)
+    block_finding_types = Column(JSON)
     notes = Column(String(500))
     created_by = Column(String(255))
     updated_by = Column(String(255))

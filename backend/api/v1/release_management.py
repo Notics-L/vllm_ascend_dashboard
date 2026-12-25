@@ -1822,6 +1822,9 @@ async def upsert_gate_config(
     exempt_labels = body.get("exempt_labels") or []
     if not isinstance(exempt_labels, list):
         raise HTTPException(400, "exempt_labels 必须是字符串数组")
+    block_finding_types = body.get("block_finding_types") or []
+    if not isinstance(block_finding_types, list):
+        raise HTTPException(400, "block_finding_types 必须是字符串数组")
     workflow_id = body.get("workflow_id")
     if workflow_id is not None:
         try:
@@ -1840,6 +1843,7 @@ async def upsert_gate_config(
         mode=mode,
         min_confidence=min_confidence,
         exempt_labels=[str(item) for item in exempt_labels],
+        block_finding_types=[str(item) for item in block_finding_types],
         notes=body.get("notes"),
         user=current_user.username,
     )

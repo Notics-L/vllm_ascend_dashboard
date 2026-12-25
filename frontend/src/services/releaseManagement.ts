@@ -606,6 +606,7 @@ export interface GateConfig {
   mode: 'off' | 'warn' | 'block'
   min_confidence: number
   exempt_labels: string[]
+  block_finding_types?: string[]
   notes?: string | null
   created_by?: string | null
   updated_by?: string | null

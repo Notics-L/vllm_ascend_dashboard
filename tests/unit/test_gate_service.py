@@ -142,3 +142,63 @@ def test_decide_gate_block_without_block_findings():
 def test_decide_gate_warn_mode_never_blocks():
     result = decide_gate({"status": "block", "findings": [_finding()]}, {"mode": "warn"})
     assert result["decision"] == "warn"
+
+
+def _extra_finding(confidence: float = 0.9) -> dict:
+    return {
+        "rule_id": None,
+        "rule_name": "dependency-conflict",
+        "status": "warning",
+        "severity": "warn",
+        "confidence": confidence,
+        "message": "依赖约束冲突",
+        "evidence": {"kind": "declared_vs_resolved"},
+    }
+
+
+def test_block_finding_types_allow_warning_finding_to_block():
+    result = decide_gate(
+        {"status": "warn", "findings": [_extra_finding()]},
+        {"mode": "block", "min_confidence": 0.8, "block_finding_types": ["dependency-conflict"]},
+    )
+    assert result["decision"] == "block"
+    assert len(result["blocked_findings"]) == 1
+
+
+def test_block_finding_types_not_configured_keeps_warn():
+    result = decide_gate(
+        {"status": "warn", "findings": [_extra_finding()]},
+        {"mode": "block", "min_confidence": 0.8},
+    )
+    assert result["decision"] == "warn"
+
+
+def test_block_finding_types_respects_mode_and_confidence():
+    warn_mode = decide_gate(
+        {"status": "warn", "findings": [_extra_finding()]},
+        {"mode": "warn", "block_finding_types": ["dependency-conflict"]},
+    )
+    assert warn_mode["decision"] == "warn"
+
+    low_confidence = decide_gate(
+        {"status": "warn", "findings": [_extra_finding(0.5)]},
+        {"mode": "block", "min_confidence": 0.8, "block_finding_types": ["dependency-conflict"]},
+    )
+    assert low_confidence["decision"] == "warn"
+    assert low_confidence["downgraded_findings"]
+    assert "置信度" in low_confidence["reason"]
+
+
+def test_resolve_config_carries_block_finding_types():
+    config = resolve_config(
+        [{
+            "id": 1,
+            "workflow_id": None,
+            "branch_pattern": "",
+            "mode": "block",
+            "block_finding_types": ["metric-anomaly"],
+        }],
+        1,
+        "main",
+    )
+    assert config["block_finding_types"] == ["metric-anomaly"]
