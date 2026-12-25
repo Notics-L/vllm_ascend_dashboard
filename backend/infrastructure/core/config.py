@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     # 三方件下载量定时刷新开关与间隔（分钟）
     RELEASE_METRICS_REFRESH_ENABLED: bool = True
     RELEASE_METRICS_REFRESH_INTERVAL_MINUTES: int = 360
+    # 三方件日级下载量历史采集（用于月度/年度趋势）
+    RELEASE_DOWNLOAD_HISTORY_ENABLED: bool = True
+    RELEASE_DOWNLOAD_HISTORY_INTERVAL_MINUTES: int = 1440
+    # 历史构建依赖树补解析
+    RELEASE_TREE_BACKFILL_ENABLED: bool = True
+    RELEASE_TREE_BACKFILL_INTERVAL_MINUTES: int = 1440
 
     # Daily 模块独立调度服务的内部控制地址。
     DAILY_PIPELINE_SCHEDULER_URL: str = "http://daily-catalog:9001"

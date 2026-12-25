@@ -937,10 +937,10 @@ async def _compute_quadrants_for_logins(
     排行榜象限是"综合性质量视图"，与四象限看板（维度选择）语义分离：
     X=contribution_score（综合贡献，越高越好）
     Y=low_activity_score（低产出/低活动，越低越好，综合积压 PR + 不活跃）
-    - INCENTIVE 激励区: 高贡献 + 高活跃（健康）
-    - IMPROVE  改进区: 高贡献 + 低活跃（贡献高但积压/不活跃，需改进）
-    - ENCOURAGE 鼓励区: 低贡献 + 高活跃（潜力新人/纯 reviewer）
-    - REPLACE  置换区: 低贡献 + 低活跃（需要关注）
+    - INCENTIVE 核心区: 高贡献 + 高活跃（健康）
+    - IMPROVE  成长区: 高贡献 + 低活跃（贡献高但积压/不活跃，需成长支持）
+    - ENCOURAGE 参与区: 低贡献 + 高活跃（潜力新人/纯 reviewer）
+    - REPLACE  观察区: 低贡献 + 低活跃（仅作观察，不作权限处理依据）
     """
     from contributor_board.quadrant_engine import calculate_quadrants
 

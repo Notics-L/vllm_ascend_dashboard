@@ -6,10 +6,10 @@ Y 轴: review_ratio  (检视参与度 = review / (review+pr_total), 越高越好
       —— 区分「写代码的人」与「做检视/方案的人」。
 
 象限含义:
-- INCENTIVE (激励区): 高 score 高 review_ratio   -> 高质量 + 强检视/协作
-- IMPROVE   (改进区): 高 score 低 review_ratio   -> 高产出但偏单兵, 缺检视协作
-- ENCOURAGE (鼓励区): 低 score 高 review_ratio   -> 检视/方案贡献者(Reviewer), 代码少
-- REPLACE   (置换区): 低 score 低 review_ratio   -> 低产出且低协作, 需关注
+- INCENTIVE (核心区): 高 score 高 review_ratio   -> 高质量 + 强检视/协作
+- IMPROVE   (成长区): 高 score 低 review_ratio   -> 高产出但偏单兵, 缺检视协作
+- ENCOURAGE (参与区): 低 score 高 review_ratio   -> 检视/方案贡献者(Reviewer), 代码少
+- REPLACE   (观察区): 低 score 低 review_ratio   -> 当前贡献或协作参与度较低, 仅作观察
 
 阈值用中位数自适应切分, 保证四象限分布均衡。
 """

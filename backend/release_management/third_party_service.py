@@ -18,8 +18,10 @@ from infrastructure.persistence.models import (
     ReleaseSnapshotItem,
     ReleaseSnapshotItemSource,
     ReleaseThirdPartyBaseline,
+    ReleaseThirdPartyDependency,
     ReleaseThirdPartyVersion,
 )
+from release_management.dependency_audit import normalize_package_name
 from release_management.source_registry import PHASE_LABELS, PHASE_RANK, PHASES
 
 logger = logging.getLogger(__name__)
@@ -1342,6 +1344,32 @@ class ThirdPartyService:
         }
         auto_baseline_map = await self._load_auto_baseline_map(run)
 
+        metric_rows = (await self.db.execute(
+            select(
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+                func.max(ReleaseThirdPartyDependency.size_bytes),
+                func.max(ReleaseThirdPartyDependency.download_count),
+                func.max(ReleaseThirdPartyDependency.download_count_at),
+            )
+            .where(ReleaseThirdPartyDependency.run_id == run.id)
+            .group_by(
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+            )
+        )).all()
+        metrics_exact: dict[tuple[str, str], dict[str, Any]] = {}
+        metrics_by_name: dict[str, list[dict[str, Any]]] = {}
+        for dep_name, dep_version, size_bytes, download_count, download_at in metric_rows:
+            normalized_name = normalize_package_name(dep_name) or (dep_name or "").lower()
+            payload = {
+                "size_bytes": int(size_bytes) if size_bytes is not None else None,
+                "download_count": int(download_count) if download_count is not None else None,
+                "download_count_at": download_at.isoformat() if download_at else None,
+            }
+            metrics_exact[(normalized_name, dep_version or "")] = payload
+            metrics_by_name.setdefault(normalized_name, []).append(payload)
+
         states: dict[tuple[str, str | None], dict[str, Any]] = {}
         phases: list[dict[str, Any]] = []
         phase_summary: dict[str, dict[str, Any]] = {}
@@ -1439,6 +1467,12 @@ class ThirdPartyService:
                 baseline_confidence,
             ) = self._baseline_payload(name, version, baseline_map, auto_baseline_map)
             sources = self._sources_payload(state["sources"])
+            normalized_name = normalize_package_name(name) or (name or "").lower()
+            metric = metrics_exact.get((normalized_name, version or ""))
+            if metric is None:
+                candidates = metrics_by_name.get(normalized_name) or []
+                if len(candidates) == 1:
+                    metric = candidates[0]
             components.append({
                 "component_name": name,
                 "component_version": version,
@@ -1478,6 +1512,9 @@ class ThirdPartyService:
                 "baseline_level": baseline_level,
                 "baseline_confidence": baseline_confidence,
                 "sources": sources,
+                "size_bytes": (metric or {}).get("size_bytes"),
+                "download_count": (metric or {}).get("download_count"),
+                "download_count_at": (metric or {}).get("download_count_at"),
             })
 
         components.sort(key=lambda c: c["component_name"])

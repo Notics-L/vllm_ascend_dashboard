@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from infrastructure.persistence.models import (
     ReleaseCompatFinding,
     ReleaseCompatRule,
     ReleaseDependencyEdge,
+    ReleaseDependencyFallback,
     ReleasePreflightResult,
     ReleaseSnapshot,
     ReleaseSnapshotItem,
@@ -112,45 +114,78 @@ class PreflightService:
         )).scalars().all())
 
     async def _fallback_dependency_findings(
-        self, declared_items: list[ReleaseSnapshotItem]
+        self,
+        declared_items: list[ReleaseSnapshotItem],
+        declared_snapshot: ReleaseSnapshot,
     ) -> list[dict[str, Any]]:
         """无 lockfile 时用 PyPI metadata 推断依赖边，结论一律降级为 info。"""
         roots = build_declared_roots(declared_items)
         if not roots:
             return []
-        try:
-            tree = await resolve_dependency_tree(
-                roots, max_depth=2, max_nodes=80
+        snapshot_hash = declared_snapshot.snapshot_hash or ""
+        cache = (await self.db.execute(
+            select(ReleaseDependencyFallback).where(
+                ReleaseDependencyFallback.snapshot_id == declared_snapshot.id
             )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Fallback dependency resolution failed: %s", exc)
-            return []
+        )).scalars().first()
+        cache_valid = bool(
+            cache
+            and snapshot_hash
+            and cache.snapshot_hash == snapshot_hash
+            and cache.resolved_versions
+        )
+        if cache_valid:
+            resolved_items = list(cache.resolved_versions or [])
+            edges = list(cache.edges or [])
+        else:
+            try:
+                tree = await resolve_dependency_tree(
+                    roots, max_depth=2, max_nodes=80
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Fallback dependency resolution failed: %s", exc)
+                return []
 
-        nodes = flatten_tree(tree)
-        resolved_items: list[dict[str, Any]] = []
-        edges: list[dict[str, Any]] = []
-        seen_edges: set[tuple[str, str, str]] = set()
-        for node in nodes:
-            if node.status != "resolved":
-                continue
-            resolved_items.append({
-                "component_name": node.name,
-                "public_version": node.version,
-            })
-            if not node.parent_name:
-                continue
-            key = (node.parent_name, node.name, node.constraint)
-            if key in seen_edges:
-                continue
-            seen_edges.add(key)
-            edges.append({
-                "parent_name": node.parent_name,
-                "child_name": node.name,
-                "child_specifier": node.constraint,
-                "source_type": "pypi-metadata",
-                "source_file": "PyPI metadata",
-                "confidence": 0.6,
-            })
+            nodes = flatten_tree(tree)
+            resolved_items = []
+            edges = []
+            seen_edges: set[tuple[str, str, str]] = set()
+            for node in nodes:
+                if node.status != "resolved":
+                    continue
+                resolved_items.append({
+                    "component_name": node.name,
+                    "public_version": node.version,
+                })
+                if not node.parent_name:
+                    continue
+                key = (node.parent_name, node.name, node.constraint)
+                if key in seen_edges:
+                    continue
+                seen_edges.add(key)
+                edges.append({
+                    "parent_name": node.parent_name,
+                    "child_name": node.name,
+                    "child_specifier": node.constraint,
+                    "source_type": "pypi-metadata",
+                    "source_file": "PyPI metadata",
+                    "confidence": 0.6,
+                })
+            if not resolved_items:
+                return []
+            if cache is not None:
+                cache.snapshot_hash = snapshot_hash
+                cache.resolved_versions = resolved_items
+                cache.edges = edges
+                cache.updated_at = datetime.now(UTC)
+            else:
+                self.db.add(ReleaseDependencyFallback(
+                    snapshot_id=declared_snapshot.id,
+                    snapshot_hash=snapshot_hash,
+                    resolved_versions=resolved_items,
+                    edges=edges,
+                ))
+            await self.db.flush()
 
         findings = audit_dependency_constraints(
             declared_items=declared_items,
@@ -206,8 +241,14 @@ class PreflightService:
             edges=edges,
         )
         declared_items = items_by_phase.get("declared", [])
-        if not edges and declared_items:
-            fallback_findings = await self._fallback_dependency_findings(declared_items)
+        declared_snapshot = next(
+            (snapshot for snapshot in snapshots if snapshot.phase == "declared"),
+            None,
+        )
+        if not edges and declared_items and declared_snapshot is not None:
+            fallback_findings = await self._fallback_dependency_findings(
+                declared_items, declared_snapshot
+            )
             seen_keys = {
                 (
                     finding.get("left_component"),

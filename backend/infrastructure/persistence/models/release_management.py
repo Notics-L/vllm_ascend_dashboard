@@ -193,6 +193,47 @@ class ReleaseDependencyEdge(Base):
     )
 
 
+class ReleaseDependencyFallback(Base):
+    """无 lockfile 时按 PyPI metadata 推断的依赖图缓存。"""
+    __tablename__ = "release_dependency_fallbacks"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    snapshot_id = Column(
+        BigInteger,
+        ForeignKey("release_snapshots.id"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    snapshot_hash = Column(String(64))
+    resolved_versions = Column(JSON)
+    edges = Column(JSON)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class ReleasePackageDownloadHistory(Base):
+    """三方包下载量日级历史（用于月度/年度趋势）。"""
+    __tablename__ = "release_package_download_history"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    package_name = Column(String(255), nullable=False, index=True)
+    stat_date = Column(Date, nullable=False, index=True)
+    downloads = Column(BigInteger, nullable=False, default=0)
+    collected_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "package_name", "stat_date",
+            name="uq_release_pkg_download_history",
+        ),
+    )
+
+
 class ReleaseAIEvaluation(Base):
     """AI 评估报告表"""
     __tablename__ = "release_ai_evaluations"
@@ -420,6 +461,7 @@ class ReleaseGateConfig(Base):
     mode = Column(String(20), nullable=False, default="warn")
     min_confidence = Column(Numeric(4, 3), nullable=False, default=0.8)
     exempt_labels = Column(JSON)
+    block_finding_types = Column(JSON)
     notes = Column(String(500))
     created_by = Column(String(255))
     updated_by = Column(String(255))

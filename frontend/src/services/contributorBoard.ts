@@ -173,6 +173,7 @@ export interface QuadrantData {
   period_end: string | null
   total_count: number
   quadrant_counts: Record<string, number>
+  last_synced_at?: string | null
 }
 
 export interface ContributorDetail {
@@ -233,6 +234,7 @@ export interface ContributorRanking {
   rankings: RankingItem[]
   total: number
   repo_name: string | null
+  last_synced_at?: string | null
 }
 
 export interface TrendPoint {
@@ -307,10 +309,22 @@ export const getRanking = async (
     quadrant?: string | null
     y_axis_type?: string | null
     days?: number
+    search?: string
+    sort_rules?: Array<{ field: string; order: string }>
   }
 ) => {
+  const sortRules = params?.sort_rules?.length
+    ? JSON.stringify(params.sort_rules)
+    : undefined
   const response = await api.get<ContributorRanking>('/contributor-board/ranking', {
-    params: { ...params, type, limit, offset: params?.offset ?? 0, days: params?.days ?? 30 },
+    params: {
+      ...params,
+      sort_rules: sortRules,
+      type,
+      limit,
+      offset: params?.offset ?? 0,
+      days: params?.days ?? 30,
+    },
   })
   return response.data
 }
@@ -350,6 +364,8 @@ export interface SyncRecord {
   synced_at: string | null
   progress_percent: number
   progress_message: string | null
+  heartbeat_at?: string | null
+  lease_expires_at?: string | null
   trigger_source: string
   started_at: string | null
   completed_at: string | null
@@ -455,6 +471,7 @@ export interface SyncSummary {
   completed_count: number
   failed_count: number
   running_count: number
+  cancelled_count: number
   total_contributors: number
   total_commits: number
   total_build_plans: number

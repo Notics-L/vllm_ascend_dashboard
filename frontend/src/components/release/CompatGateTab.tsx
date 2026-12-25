@@ -144,6 +144,7 @@ export default function CompatGateTab() {
       mode: 'warn',
       min_confidence: 0.8,
       exempt_labels: ['compat-exempt'],
+      block_finding_types: [],
       notes: '',
     })
     setModalOpen(true)
@@ -159,6 +160,7 @@ export default function CompatGateTab() {
       mode: config.mode,
       min_confidence: config.min_confidence,
       exempt_labels: config.exempt_labels,
+      block_finding_types: config.block_finding_types || [],
       notes: config.notes || '',
     })
     setModalOpen(true)
@@ -175,6 +177,7 @@ export default function CompatGateTab() {
         mode: values.mode,
         min_confidence: values.min_confidence,
         exempt_labels: values.exempt_labels || [],
+        block_finding_types: values.block_finding_types || [],
         notes: values.notes || null,
       })
       message.success('门禁配置已保存')
@@ -256,6 +259,13 @@ export default function CompatGateTab() {
       key: 'exempt_labels',
       render: (labels: string[]) =>
         labels?.length ? labels.map((label) => <Tag key={label}>{label}</Tag>) : '—',
+    },
+    {
+      title: '可阻断 finding',
+      dataIndex: 'block_finding_types',
+      key: 'block_finding_types',
+      render: (types: string[]) =>
+        types?.length ? types.map((type) => <Tag key={type} color="red">{type}</Tag>) : '—',
     },
     { title: '备注', dataIndex: 'notes', key: 'notes', render: (value: string) => value || '—' },
     {
@@ -578,12 +588,29 @@ export default function CompatGateTab() {
           <Form.Item name="exempt_labels" label="豁免标签（PR label）">
             <Select mode="tags" tokenSeparators={[',']} placeholder="compat-exempt" />
           </Form.Item>
+          <Form.Item
+            name="block_finding_types"
+            label="允许阻断的 finding 类型"
+            tooltip="默认全部仅告警；配置后需将门禁模式设为「阻断」才会生效，环境无关结论不再要求 env_match"
+          >
+            <Select
+              mode="multiple"
+              placeholder="不配置则依赖冲突与指标异常仅告警"
+              options={[
+                { value: 'dependency-conflict', label: '依赖约束冲突（dependency-conflict）' },
+                { value: 'metric-anomaly', label: '指标异常（metric-anomaly）' },
+                { value: 'stage-consistency', label: '阶段一致性（stage-consistency）' },
+              ]}
+            />
+          </Form.Item>
           <Form.Item name="notes" label="备注">
             <Input.TextArea rows={2} />
           </Form.Item>
         </Form>
-        <Tooltip title="仅当规则置信度达标、环境明确命中且无规则冲突时才会真正阻断">
-          <Text type="secondary">阻断条件：confidence ≥ 阈值 且 环境命中 且 无规则冲突</Text>
+        <Tooltip title="普通规则需置信度达标、环境明确命中且无规则冲突；配置为可阻断类型的 finding 不要求环境命中">
+          <Text type="secondary">
+            阻断条件：confidence ≥ 阈值 且 无规则冲突；普通规则需环境命中，可阻断类型不要求环境命中
+          </Text>
         </Tooltip>
       </Modal>
     </Space>

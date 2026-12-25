@@ -46,6 +46,21 @@ def calc_duration(start: str | None, end: str | None) -> float:
         return 0.0
 
 
+_INCOMPLETE_RUN_STATUSES = {
+    "in_progress",
+    "queued",
+    "waiting",
+    "pending",
+    "requested",
+}
+
+
+def run_preflight_ready(status: str | None) -> bool:
+    """构建结束后才自动触发预检，避免对进行中的执行生成无效指标结论。"""
+    normalized = str(status or "").strip().lower()
+    return bool(normalized) and normalized not in _INCOMPLETE_RUN_STATUSES
+
+
 FAILED_RUN_STATUSES = {"failure", "timed_out", "startup_failure"}
 
 
@@ -602,8 +617,38 @@ class ReleaseWorkflowCollector:
                 await collector._detect_third_party(run_record_id, jobs)
                 await collector._auto_attribute_if_failed(run_record_id)
                 await collector._auto_promote_baselines_if_green(run_record_id)
+                await collector._auto_preflight_if_ready(run_record_id)
+                await collector._auto_resolve_dependency_tree(run_record_id)
         except Exception as e:
             logger.warning(f"Background third-party detection failed: {e}")
+
+    async def _auto_resolve_dependency_tree(
+        self, run_record_id: int
+    ) -> dict[str, Any] | None:
+        """构建结束后自动用 lock 快照或已持久化的回退图生成依赖树。"""
+        from release_management.dependency_tree_service import DependencyTreeService
+
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or not run.commit_sha or not run_preflight_ready(run.status):
+            return None
+        try:
+            result = await DependencyTreeService(self.db).resolve_tree(
+                run.id, cache_only=True
+            )
+            if result:
+                logger.info(
+                    "Auto-resolved lock dependency tree for run %s: %s nodes",
+                    run.id,
+                    result.get("node_count"),
+                )
+            return result
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Auto resolve dependency tree failed for run %s: %s",
+                run.id,
+                exc,
+            )
+            return None
 
     async def _auto_promote_baselines_if_green(self, run_record_id: int) -> None:
         """绿色构建后，把持续稳定的软基线自动晋级为硬基线。"""
@@ -644,6 +689,188 @@ class ReleaseWorkflowCollector:
             logger.warning(
                 f"Auto attribution failed for run {run_record_id}: {e}"
             )
+
+    async def _auto_preflight_if_ready(
+        self, run_record_id: int, *, force: bool = False
+    ) -> dict[str, Any] | None:
+        """构建完成后自动生成预检结论，并投递门禁决策与通知事件。"""
+        from sqlalchemy import select as sa_select
+
+        from infrastructure.persistence.models import (
+            ReleasePreflightResult,
+            ReleaseWorkflow,
+        )
+        from release_management.gate_apply import evaluate_gate
+        from release_management.gate_store import GateStore
+        from release_management.preflight_service import PreflightService
+        from release_management.release_exemption_store import active_exemptions
+        from release_management.release_notification_service import (
+            event_severity,
+            publish_event,
+        )
+        from release_management.webhook_service import (
+            apply_active_exemptions,
+            apply_branch_block_policy,
+            build_detail_url,
+        )
+
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or not run.commit_sha or not run_preflight_ready(run.status):
+            return None
+        if not force:
+            existing = (await self.db.execute(
+                sa_select(ReleasePreflightResult.created_at)
+                .where(ReleasePreflightResult.run_id == run.id)
+                .order_by(ReleasePreflightResult.created_at.desc())
+                .limit(1)
+            )).scalars().first()
+            if existing is not None:
+                completed = run.completed_at_remote
+                if completed is None:
+                    return None
+                existing_aware = (
+                    existing.replace(tzinfo=UTC)
+                    if existing.tzinfo is None else existing
+                )
+                completed_aware = (
+                    completed.replace(tzinfo=UTC)
+                    if completed.tzinfo is None else completed
+                )
+                if existing_aware >= completed_aware:
+                    return None
+
+        try:
+            result = await PreflightService(self.db).preflight_by_run(
+                run.id, created_by="auto:run-completed"
+            )
+            if not result:
+                return None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Auto preflight failed for run %s: %s", run.id, exc)
+            return None
+
+        gate: dict[str, Any] | None = None
+        try:
+            evaluated = await evaluate_gate(self.db, int(result["id"]), labels=[])
+            if evaluated:
+                decision = apply_branch_block_policy(
+                    evaluated["decision"], run.branch
+                )
+                exemptions = await active_exemptions(
+                    self.db,
+                    workflow_id=run.workflow_id,
+                    commit_sha=run.commit_sha,
+                    pr_number=None,
+                )
+                decision = apply_active_exemptions(decision, exemptions)
+                gate = decision
+                record = await GateStore(self.db).save_decision(
+                    preflight=result,
+                    decision=decision,
+                    details={
+                        "config": evaluated.get("config"),
+                        "labels": [],
+                        "auto": True,
+                        "blocked_findings": decision.get("blocked_findings"),
+                        "downgraded_findings": decision.get("downgraded_findings"),
+                    },
+                )
+                if decision.get("decision") not in (None, "skipped"):
+                    try:
+                        from infrastructure.clients.github_api import (
+                            GitHubAPIService,
+                        )
+                        from infrastructure.core.github_credentials import (
+                            global_github_configured,
+                        )
+                        from release_management.gate_apply import (
+                            CONCLUSION_MAP,
+                            build_summary,
+                        )
+
+                        if global_github_configured():
+                            client = GitHubAPIService()
+                            check = await client.create_check_run(
+                                run.commit_sha,
+                                CONCLUSION_MAP.get(decision["decision"], "neutral"),
+                                f"构建预检：{decision['decision']}",
+                                build_summary(decision, result),
+                                details_url=build_detail_url(run.id),
+                                name="release-build-preflight",
+                            )
+                            if check and check.get("id") is not None:
+                                await GateStore(self.db).update_writeback(
+                                    record["id"], check_run_id=check.get("id")
+                                )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "Auto preflight check writeback failed for run %s: %s",
+                            run.id,
+                            exc,
+                        )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Auto gate evaluation failed for run %s: %s", run.id, exc)
+
+        summary = result.get("summary") or {}
+        severity = event_severity(
+            summary.get("status"), (gate or {}).get("decision")
+        )
+        if severity is None:
+            return result
+
+        workflow = await self.db.get(ReleaseWorkflow, run.workflow_id)
+        workflow_name = (
+            workflow.workflow_name if workflow else f"workflow-{run.workflow_id}"
+        )
+        findings = [
+            {
+                "component": finding.get("left_component")
+                or finding.get("right_component"),
+                "status": finding.get("status"),
+                "severity": finding.get("severity"),
+                "message": finding.get("message"),
+            }
+            for finding in (result.get("findings") or [])
+            if finding.get("status") != "pass"
+        ]
+        try:
+            await publish_event(
+                self.db,
+                event_type="release_preflight",
+                severity=severity,
+                title=(
+                    f"构建预检 {summary.get('status', 'unknown')}"
+                    f" · {workflow_name} #{run.github_run_id}"
+                ),
+                summary=(
+                    f"构建 #{run.github_run_id} 预检结论：{summary.get('status')}"
+                    f"（block={summary.get('block_count', 0)}, "
+                    f"warn={summary.get('warn_count', 0)}, "
+                    f"info={summary.get('info_count', 0)}）"
+                ),
+                payload={
+                    "workflow_id": run.workflow_id,
+                    "workflow_name": workflow_name,
+                    "run_id": run.id,
+                    "github_run_id": run.github_run_id,
+                    "commit_sha": run.commit_sha,
+                    "branch": run.branch,
+                    "status": summary.get("status"),
+                    "gate_decision": (gate or {}).get("decision"),
+                    "findings": findings,
+                    "details_url": build_detail_url(run.id),
+                },
+                dedupe_key=(
+                    f"release-run-preflight:{run.workflow_id}:"
+                    f"{run.commit_sha}:{run.id}"
+                ),
+                deliver=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Auto preflight notification failed for run %s: %s", run.id, exc
+            )
+        return result
 
     async def _publish_attribution_events(self, run, records: list[dict]) -> None:
         """将高置信度溯源结论投递到通知中心。"""

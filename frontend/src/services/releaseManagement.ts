@@ -362,6 +362,9 @@ export interface ThirdPartySnapshotComponent {
   parse_ok?: boolean
   parse_note?: string | null
   sources?: ThirdPartySnapshotSource[]
+  size_bytes?: number | null
+  download_count?: number | null
+  download_count_at?: string | null
 }
 
 export interface ThirdPartySnapshot {
@@ -606,6 +609,7 @@ export interface GateConfig {
   mode: 'off' | 'warn' | 'block'
   min_confidence: number
   exempt_labels: string[]
+  block_finding_types?: string[]
   notes?: string | null
   created_by?: string | null
   updated_by?: string | null
@@ -740,6 +744,7 @@ export interface ThirdPartyDependencyTree {
   resolved_at: string | null
   node_count: number
   max_depth: number
+  source?: 'lockfile' | 'pypi' | string
   roots: ThirdPartyDependencyNode[]
   nodes: ThirdPartyDependencyNode[]
 }
@@ -1193,6 +1198,7 @@ export interface ThirdPartyBranchPreflightResult {
   workflow_id: number
   workflow_name?: string
   branch: string
+  source?: 'github' | 'observed' | string | null
   head: { sha: string; short_sha: string; message?: string | null; date?: string | null } | null
   head_is_observed: boolean
   observed_run: {
@@ -1216,6 +1222,7 @@ export interface ThirdPartyBranchPreflightResult {
     findings: Array<{ left_component?: string; right_component?: string; status?: string; severity?: string; message?: string }>
     created_at: string | null
   } | null
+  notice?: string | null
   error: string | null
 }
 
@@ -1259,6 +1266,7 @@ export interface MetricsTrendResult {
   duration: MetricTrendPoint[]
   dependency_size: MetricTrendPoint[]
   top_dependencies?: Array<{ name: string; version: string | null; size_bytes: number | null }>
+  top_downloads?: Array<{ name: string; version: string | null; download_count: number | null }>
   anomalies: Array<{
     run_id: number
     github_run_id: number
@@ -1276,6 +1284,32 @@ export const getThirdPartyMetricsTrend = async (workflowId: number, branch?: str
   const params: Record<string, unknown> = { workflow_id: workflowId, days }
   if (branch) params.branch = branch
   const response = await api.get<MetricsTrendResult>('/release-management/third-party/metrics-trend', { params })
+  return response.data
+}
+
+export interface PackageTrendResult {
+  package: string
+  display_name: string
+  granularity: 'month' | 'year'
+  downloads: Array<{ period: string; downloads: number }>
+  sizes: Array<{ date: string; version: string | null; size_bytes: number }>
+  note?: string | null
+}
+
+export const getThirdPartyPackageTrend = async (
+  componentName: string,
+  granularity: 'month' | 'year' = 'month',
+  branch?: string,
+) => {
+  const params: Record<string, unknown> = {
+    component_name: componentName,
+    granularity,
+  }
+  if (branch) params.branch = branch
+  const response = await api.get<PackageTrendResult>(
+    '/release-management/third-party/package-trend',
+    { params },
+  )
   return response.data
 }
 
@@ -1297,7 +1331,11 @@ export const getThirdPartyRunDiff = async (runId: number) => {
 }
 
 export const redetectThirdParty = async (runId: number) => {
-  const response = await api.post<{ run_id: number; detected: number }>(
+  const response = await api.post<{
+    run_id: number
+    detected: number
+    preflight_status?: string | null
+  }>(
     `/release-management/third-party/redetect/${runId}`,
   )
   return response.data

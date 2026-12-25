@@ -20,6 +20,7 @@ def _config_dict(row: ReleaseGateConfig) -> dict[str, Any]:
         "mode": row.mode,
         "min_confidence": float(row.min_confidence) if row.min_confidence is not None else 0.8,
         "exempt_labels": list(row.exempt_labels or []),
+        "block_finding_types": list(row.block_finding_types or []),
         "notes": row.notes,
         "created_by": row.created_by,
         "updated_by": row.updated_by,
@@ -104,6 +105,7 @@ class GateStore:
         mode: str,
         min_confidence: float,
         exempt_labels: list[str],
+        block_finding_types: list[str] | None = None,
         notes: str | None,
         user: str | None,
     ) -> dict[str, Any]:
@@ -140,6 +142,7 @@ class GateStore:
         row.mode = normalize_mode(mode)
         row.min_confidence = min_confidence
         row.exempt_labels = list(exempt_labels or [])
+        row.block_finding_types = list(block_finding_types or [])
         row.notes = notes
         row.updated_by = user
         await self.db.commit()

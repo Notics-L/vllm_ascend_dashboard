@@ -116,18 +116,28 @@
 | 2026-12-25 | 无 lock 回退审计 | 完成 | 无 lockfile 时用 PyPI metadata 推断依赖边，结论统一降级为 info 并标注 fallback；与现有约束 finding 去重合并 |
 | 2026-12-25 | 时间轴异常标注 | 完成 | 版本历史接口计算每个 run 的指标异常，时间轴节点与表格展示异常指标标签 |
 | 2026-12-25 | 下载量定时聚合 | 完成 | 新增 `refresh_download_counts`，按包级最近刷新时间选取过期包，调度任务默认每 6 小时执行；下载量仍只作信息展示 |
+| 2026-12-25 | 回退结果持久化 | 完成 | 新增 `ReleaseDependencyFallback` 表与迁移，按声明快照 id 和快照哈希缓存 PyPI metadata 推断结果，声明内容变化后自动重算 |
+| 2026-12-25 | 依赖树对齐 lock 真值 | 完成 | 解析依赖树时优先使用 commit 的 resolved 快照条目与依赖边构树；无 lock 快照时回退 PyPI metadata；解析结果保留已有的体积/下载量缓存，并返回来源标记 |
+| 2026-12-25 | 构建完成后自动预检 | 完成 | 三方件后台检测结束后，对已完成的 run 自动执行预检；计算门禁决策并保存，按配置回写 `release-build-preflight` Check Run，产生 warn/block 时投递通知事件；重新检测接口返回预检状态 |
+| 2026-12-25 | 分支预检降级容错 | 完成 | GitHub 未配置或读取分支失败时，自动降级到该分支最近一次已采集依赖快照的构建并继续预检；结果返回数据来源与降级提示 |
+| 2026-12-25 | 门禁可配置阻断 | 完成 | 门禁配置新增 `block_finding_types`；默认保持 warn，配置后依赖冲突、指标异常等环境无关 finding 可在 block 模式下阻断，并参与豁免与降级判定 |
+| 2026-12-25 | 依赖树自动解析与体积补全 | 完成 | 构建结束后自动用 lock 快照生成依赖树（无 lock 时保持手动解析）；定时任务在刷新下载量时同步补全依赖树中缺失的体积字段 |
+| 2026-12-25 | 组件表体积/下载量与趋势图 | 完成 | 组件快照表补充体积、下载量列；新增日级下载量历史表与采集任务；组件历史弹窗新增趋势图，支持月度/年度下载量与体积变化折线图 |
+| 2026-12-25 | 趋势数据与自动预检隐患修复 | 完成 | 下载量历史刷新改为按日期合并更新，不再删除更早的历史数据；自动预检在构建完成前已有预检记录时会重新执行；分支快照采集失败时保留已有快照继续预检 |
+| 2026-12-25 | 无 lock 自动依赖树与 Top 下载量 | 完成 | 自动依赖树复用预检持久化的 PyPI 回退图，无 lock 仓库无需手动解析即可展示回退树；健康趋势新增最近构建的 Top 依赖下载量，Top 依赖改为取最近有依赖数据的构建 |
+| 2026-12-25 | 历史构建依赖树回填 | 完成 | 新增定时任务扫描近期已完成但缺少依赖树的构建，依次尝试 lock 快照、持久化回退图与 PyPI 解析补做依赖树，配合定时体积补全补齐历史趋势数据 |
 
 ### 变更清单
 
 - 后端：`dependency_audit.py`、`dependency_parser.py`、`dependency_resolver.py`（未改）、`snapshot_builder.py`、`release_metric_service.py`、`metric_parse.py`、`preflight_service.py`、`branch_preflight_service.py`、`collector.py`、`webhook_service.py`、`third_party_service.py`、`models/release_management.py`、`api/v1/release_management.py`
-- 迁移：`database/migrations/release_dependency_edges.py`、`database/migrations/migrate.py`
+- 迁移：`database/migrations/release_dependency_edges.py`、`database/migrations/release_dependency_fallbacks.py`、`database/migrations/release_gate_block_types.py`、`database/migrations/release_package_download_history.py`、`database/migrations/migrate.py`
 - 前端：`ThirdPartyTab.tsx`、`BranchPreflightTab.tsx`、`services/releaseManagement.ts`
-- 测试：`tests/unit/test_dependency_audit.py`
+- 测试：`tests/unit/test_dependency_audit.py`、`tests/unit/test_dependency_tree_lock.py`、`tests/unit/test_run_preflight_ready.py`、`tests/unit/test_package_trend.py`
 
 ### 验证结果
 
-- `tests/unit/test_dependency_audit.py` 20 passed；
-- 发布件相关单测合计 146 passed；
+- `tests/unit/test_dependency_audit.py` 20 passed，`tests/unit/test_dependency_tree_lock.py` 4 passed，`tests/unit/test_run_preflight_ready.py` 2 passed；
+- 发布件相关单测合计 160 passed；
 - 前端 `tsc --noEmit` 通过，变更文件 eslint 通过；
 - 未在真实 MySQL 与 GitHub 环境执行迁移和端到端采集，上线前需按部署规范备份后执行 `operations/production/migrate.sh` 并验证。
 

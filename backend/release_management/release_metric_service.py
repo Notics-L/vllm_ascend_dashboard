@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from statistics import median
 from typing import Any
 
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
     ReleaseBuildRun,
+    ReleasePackageDownloadHistory,
     ReleaseThirdPartyDependency,
 )
 
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 PYPI_JSON = "https://pypi.org/pypi"
 PYPISTATS_RECENT = "https://pypistats.org/api/packages/{name}/recent"
+PYPISTATS_OVERALL = "https://pypistats.org/api/packages/{name}/overall"
 _TIMEOUT = httpx.Timeout(20.0, connect=8.0)
 
 BASELINE_WINDOW = 20
@@ -341,6 +343,213 @@ async def refresh_download_counts(
     }
 
 
+def select_size_targets(
+    rows: list[tuple[str, str | None, int | None]],
+    limit: int = 200,
+) -> list[tuple[str, str | None]]:
+    """按最近 run 优先选出仍缺体积数据的 (包名, 版本)。"""
+    ordered = sorted(rows, key=lambda row: row[2] or 0, reverse=True)
+    return [(name, version) for name, version, _ in ordered if name][:limit]
+
+
+async def _fetch_package_size(
+    client: httpx.AsyncClient, name: str, version: str | None
+) -> int | None:
+    try:
+        if version:
+            resp = await client.get(f"{PYPI_JSON}/{name}/{version}/json")
+            if resp.status_code == 200:
+                data = resp.json()
+                size = _max_size(
+                    data.get("urls")
+                    or (data.get("releases") or {}).get(version)
+                )
+                if size is not None:
+                    return size
+        resp = await client.get(f"{PYPI_JSON}/{name}/json")
+        if resp.status_code == 200:
+            data = resp.json()
+            latest = (data.get("info") or {}).get("version")
+            return _max_size(
+                (data.get("releases") or {}).get(latest) if latest else None
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("PyPI size refresh failed for %s %s: %s", name, version, exc)
+    return None
+
+
+async def refresh_dependency_sizes(
+    db: AsyncSession,
+    *,
+    limit: int = 200,
+    concurrency: int = 4,
+) -> dict[str, int]:
+    """为依赖树中缺失体积的包补全 PyPI release 大小。"""
+    rows = (await db.execute(
+        select(
+            ReleaseThirdPartyDependency.name,
+            ReleaseThirdPartyDependency.version,
+            func.max(ReleaseThirdPartyDependency.run_id),
+        )
+        .where(ReleaseThirdPartyDependency.size_bytes.is_(None))
+        .group_by(
+            ReleaseThirdPartyDependency.name,
+            ReleaseThirdPartyDependency.version,
+        )
+    )).all()
+    targets = select_size_targets(
+        [(row[0], row[1], row[2]) for row in rows], limit
+    )
+    if not targets:
+        return {"packages": 0, "updated_rows": 0, "failed": 0}
+
+    sem = asyncio.Semaphore(concurrency)
+    results: dict[tuple[str, str | None], int | None] = {}
+    async with httpx.AsyncClient(
+        timeout=_TIMEOUT,
+        follow_redirects=True,
+        headers={"User-Agent": "vllm-ascend-dashboard/metrics"},
+    ) as client:
+        async def worker(name: str, version: str | None) -> None:
+            async with sem:
+                results[(name, version)] = await _fetch_package_size(
+                    client, name, version
+                )
+
+        await asyncio.gather(*(worker(name, version) for name, version in targets))
+
+    updated_rows = 0
+    for (name, version), size in results.items():
+        if size is None:
+            continue
+        result = await db.execute(
+            update(ReleaseThirdPartyDependency)
+            .where(
+                ReleaseThirdPartyDependency.name == name,
+                ReleaseThirdPartyDependency.version == version,
+            )
+            .values(size_bytes=size)
+        )
+        if result.rowcount and result.rowcount > 0:
+            updated_rows += result.rowcount
+    await db.commit()
+    return {
+        "packages": len(targets),
+        "updated_rows": updated_rows,
+        "failed": sum(1 for size in results.values() if size is None),
+    }
+
+
+async def _fetch_download_history(
+    client: httpx.AsyncClient, name: str
+) -> list[tuple[date, int]] | None:
+    try:
+        resp = await client.get(PYPISTATS_OVERALL.format(name=name))
+        if resp.status_code != 200:
+            return None
+        data = (resp.json() or {}).get("data") or []
+        rows = [
+            row for row in data
+            if isinstance(row, dict)
+            and row.get("date") is not None
+            and row.get("downloads") is not None
+        ]
+        if not rows:
+            return []
+        without_mirrors = [
+            row for row in rows if row.get("category") == "without_mirrors"
+        ]
+        chosen = without_mirrors or rows
+        parsed: list[tuple[date, int]] = []
+        for row in chosen:
+            try:
+                stat_date = date.fromisoformat(str(row["date"])[:10])
+                downloads = int(row["downloads"])
+            except (TypeError, ValueError):
+                continue
+            parsed.append((stat_date, downloads))
+        parsed.sort(key=lambda item: item[0])
+        return parsed
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("pypistats history failed for %s: %s", name, exc)
+        return None
+
+
+async def refresh_download_history(
+    db: AsyncSession,
+    package_names: list[str] | None = None,
+    *,
+    limit: int = 200,
+    max_days: int = 400,
+    concurrency: int = 4,
+) -> dict[str, int]:
+    """拉取 pypistats 日级下载量并写入历史表，供月度/年度趋势使用。"""
+    if package_names is None:
+        rows = (await db.execute(
+            select(
+                ReleaseThirdPartyDependency.name,
+                func.max(ReleaseThirdPartyDependency.run_id),
+            )
+            .group_by(ReleaseThirdPartyDependency.name)
+            .order_by(func.max(ReleaseThirdPartyDependency.run_id).desc())
+            .limit(limit)
+        )).all()
+        names = [row[0] for row in rows if row[0]]
+    else:
+        names = [str(name) for name in package_names if name][:limit]
+    if not names:
+        return {"packages": 0, "rows": 0, "failed": 0}
+
+    sem = asyncio.Semaphore(concurrency)
+    results: dict[str, list[tuple[date, int]] | None] = {}
+    async with httpx.AsyncClient(
+        timeout=_TIMEOUT,
+        follow_redirects=True,
+        headers={"User-Agent": "vllm-ascend-dashboard/metrics"},
+    ) as client:
+        async def worker(name: str) -> None:
+            async with sem:
+                results[name] = await _fetch_download_history(client, name)
+
+        await asyncio.gather(*(worker(name) for name in names))
+
+    cutoff = date.today() - timedelta(days=max_days)
+    now = datetime.now(UTC)
+    history_rows = (await db.execute(
+        select(ReleasePackageDownloadHistory).where(
+            ReleasePackageDownloadHistory.package_name.in_(list(results.keys()))
+        )
+    )).scalars().all()
+    existing = {
+        (row.package_name, row.stat_date): row
+        for row in history_rows
+    }
+    total_rows = 0
+    success = 0
+    failed = 0
+    for name, series in results.items():
+        if series is None:
+            failed += 1
+            continue
+        kept = [(stat_date, downloads) for stat_date, downloads in series if stat_date >= cutoff]
+        for stat_date, downloads in kept:
+            row = existing.get((name, stat_date))
+            if row is None:
+                db.add(ReleasePackageDownloadHistory(
+                    package_name=name,
+                    stat_date=stat_date,
+                    downloads=downloads,
+                    collected_at=now,
+                ))
+            else:
+                row.downloads = downloads
+                row.collected_at = now
+        total_rows += len(kept)
+        success += 1
+    await db.commit()
+    return {"packages": success, "rows": total_rows, "failed": failed}
+
+
 def _metric_finding(
     metric: str,
     *,
@@ -474,8 +683,18 @@ async def metrics_trend(
     run_ids = [r.id for r in runs]
     dep_totals = await _dependency_totals(db, run_ids)
     top_dependencies: list[dict[str, Any]] = []
-    if runs:
-        latest_run = runs[-1]
+    top_downloads: list[dict[str, Any]] = []
+    latest_run = None
+    if run_ids:
+        dep_run_ids = set((await db.execute(
+            select(ReleaseThirdPartyDependency.run_id)
+            .where(ReleaseThirdPartyDependency.run_id.in_(run_ids))
+            .distinct()
+        )).scalars().all())
+        latest_run = next(
+            (run for run in reversed(runs) if run.id in dep_run_ids), None
+        )
+    if latest_run is not None:
         rows = (await db.execute(
             select(
                 ReleaseThirdPartyDependency.name,
@@ -500,6 +719,31 @@ async def metrics_trend(
                 "size_bytes": int(row[2]) if row[2] else None,
             }
             for row in rows
+        ]
+        download_rows = (await db.execute(
+            select(
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+                func.max(ReleaseThirdPartyDependency.download_count).label("download_count"),
+            )
+            .where(
+                ReleaseThirdPartyDependency.run_id == latest_run.id,
+                ReleaseThirdPartyDependency.download_count.is_not(None),
+            )
+            .group_by(
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+            )
+            .order_by(func.max(ReleaseThirdPartyDependency.download_count).desc())
+            .limit(10)
+        )).all()
+        top_downloads = [
+            {
+                "name": row[0],
+                "version": row[1],
+                "download_count": int(row[2]) if row[2] else None,
+            }
+            for row in download_rows
         ]
 
     def _label(run: ReleaseBuildRun) -> str:
@@ -549,5 +793,6 @@ async def metrics_trend(
         "duration": series(duration_values, DURATION_RATIO, "duration"),
         "dependency_size": series(dep_values, DEPENDENCY_RATIO, "dependency_size"),
         "top_dependencies": top_dependencies,
+        "top_downloads": top_downloads,
         "anomalies": anomalies,
     }

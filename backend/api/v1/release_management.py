@@ -1085,6 +1085,25 @@ async def get_third_party_metrics_trend(
     )
 
 
+@router.get("/release-management/third-party/package-trend")
+async def get_third_party_package_trend(
+    db: DbSession,
+    current_user: CurrentUser,
+    component_name: str = Query(...),
+    granularity: str = Query("month", pattern="^(month|year)$"),
+    branch: str | None = Query(None),
+):
+    """返回单个组件的月度/年度下载量趋势与体积变化。"""
+    from release_management.package_trend_service import get_package_trend
+
+    return await get_package_trend(
+        db,
+        component_name=component_name,
+        granularity=granularity,
+        branch=branch,
+    )
+
+
 @router.get("/release-management/third-party/run-snapshot/{run_id}")
 async def get_third_party_run_snapshot(
     db: DbSession,
@@ -1173,11 +1192,20 @@ async def redetect_third_party(
         jobs = await github.get_job_list(run.github_run_id)
         collector = ReleaseWorkflowCollector(db, github)
         detected = await collector._detect_third_party(run.id, jobs)
+        preflight = None
+        try:
+            preflight = await collector._auto_preflight_if_ready(run.id, force=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Auto preflight after redetect failed for run {run_id}: {exc}")
     except Exception as e:
         logger.error(f"Failed to redetect third-party for run {run_id}: {e}")
         raise HTTPException(500, f"补采失败: {e}")
 
-    return {"run_id": run_id, "detected": detected}
+    return {
+        "run_id": run_id,
+        "detected": detected,
+        "preflight_status": (preflight or {}).get("status") if preflight else None,
+    }
 
 
 @router.get("/release-management/third-party/dependency-tree/{run_id}")
@@ -1202,7 +1230,7 @@ async def resolve_dependency_tree(
     max_depth: int = Query(3, ge=1, le=6),
     max_nodes: int = Query(250, ge=10, le=1000),
 ):
-    """基于 PyPI metadata 解析并持久化三方件依赖树"""
+    """解析并持久化三方件依赖树：优先 lockfile 快照，缺失时回退 PyPI metadata"""
     run = await db.get(ReleaseBuildRun, run_id)
     if not run:
         raise HTTPException(404, f"构建记录 {run_id} 不存在")
@@ -1813,6 +1841,9 @@ async def upsert_gate_config(
     exempt_labels = body.get("exempt_labels") or []
     if not isinstance(exempt_labels, list):
         raise HTTPException(400, "exempt_labels 必须是字符串数组")
+    block_finding_types = body.get("block_finding_types") or []
+    if not isinstance(block_finding_types, list):
+        raise HTTPException(400, "block_finding_types 必须是字符串数组")
     workflow_id = body.get("workflow_id")
     if workflow_id is not None:
         try:
@@ -1831,6 +1862,7 @@ async def upsert_gate_config(
         mode=mode,
         min_confidence=min_confidence,
         exempt_labels=[str(item) for item in exempt_labels],
+        block_finding_types=[str(item) for item in block_finding_types],
         notes=body.get("notes"),
         user=current_user.username,
     )

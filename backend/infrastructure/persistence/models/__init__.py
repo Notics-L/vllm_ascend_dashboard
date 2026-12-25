@@ -59,7 +59,8 @@ __all__ = [
     "ImageBuildCollectionRun", "ImageBuildConfig", "ImageBuildScheduledTask", "ImageBuildTriggerRecord", "ImageBuildTriggerTask",
     "ReleaseThirdPartyVersion", "ReleaseThirdPartyBaseline",
     "ReleaseSnapshot", "ReleaseSnapshotItem", "ReleaseSnapshotItemSource",
-    "ReleaseDependencyEdge",
+    "ReleaseDependencyEdge", "ReleaseDependencyFallback",
+    "ReleasePackageDownloadHistory",
     "ReleaseCompatRule", "ReleaseCompatFinding", "ReleasePreflightResult",
     "ReleaseGateConfig", "ReleaseGateDecision", "ReleaseAttributionFinding",
     "ReleaseLLMAnalysis", "ReleaseRuleCandidate", "ReleaseRuntimeSignal",
@@ -111,9 +112,11 @@ from infrastructure.persistence.models.release_management import (
     ReleaseCompatFinding,
     ReleaseCompatRule,
     ReleaseDependencyEdge,
+    ReleaseDependencyFallback,
     ReleaseGateConfig,
     ReleaseGateDecision,
     ReleaseLLMAnalysis,
+    ReleasePackageDownloadHistory,
     ReleasePreflightResult,
     ReleaseRuleCandidate,
     ReleaseRuntimeSignal,
@@ -1348,10 +1351,13 @@ class ContributorProfile(Base):
     commit_count = Column(Integer, default=0)
     code_files = Column(Integer, default=0)
     doc_files = Column(Integer, default=0)
+    code_additions = Column(Integer, default=0)
+    code_deletions = Column(Integer, default=0)
     pr_merged = Column(Integer, default=0)
     pr_open = Column(Integer, default=0)
     pr_closed = Column(Integer, default=0)
     active_days_90 = Column(Integer, default=0)
+    active_dates_90 = Column(JSON, nullable=True)
     span_days = Column(Integer, default=0)
 
     # ── Reviewer 角色指标 ──
@@ -1385,12 +1391,15 @@ class ContributorProfile(Base):
             "commit_count": self.commit_count or 0,
             "code_files": self.code_files or 0,
             "doc_files": self.doc_files or 0,
+            "code_additions": self.code_additions or 0,
+            "code_deletions": self.code_deletions or 0,
             "pr_merged": self.pr_merged or 0,
             "pr_open": self.pr_open or 0,
             "pr_closed": self.pr_closed or 0,
             "pr_total": (self.pr_merged or 0) + (self.pr_open or 0) + (self.pr_closed or 0),
             "pr_merge_rate": round((self.pr_merged or 0) / max(1, (self.pr_merged or 0) + (self.pr_open or 0) + (self.pr_closed or 0)), 4),
             "active_days_90": self.active_days_90 or 0,
+            "active_dates_90": self.active_dates_90 or [],
             "span_days": self.span_days or 0,
             "review_count": self.review_count or 0,
             "approval_count": self.approval_count or 0,
@@ -1458,12 +1467,51 @@ class ContributorSyncRecord(Base):
     synced_at = Column(TIMESTAMP)
     progress_percent = Column(Float, default=0)
     progress_message = Column(String(500))
+    heartbeat_at = Column(TIMESTAMP, nullable=True)
+    lease_expires_at = Column(TIMESTAMP, nullable=True, index=True)
     trigger_source = Column(String(32), nullable=False, default="manual")
     # 关联的 background_task_records.id（用于 cancel 时跨表取消）
     background_task_id = Column(Integer, nullable=True, index=True)
     started_at = Column(TIMESTAMP, nullable=True)
     completed_at = Column(TIMESTAMP, nullable=True)
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
+
+
+class ContributorReviewEvent(Base):
+    """单条 GitHub Review 事件，用于增量同步幂等去重。
+
+    Review 是 PR 生命周期中持续变化的数据。仅按 PR 创建时间累加画像会漏掉
+    旧 PR 上的新 Review，按 PR 更新窗口累加又会重复计数，因此单独立事件表。
+    """
+    __tablename__ = "contributor_review_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    repo_name = Column(String(200), nullable=False, index=True)
+    pr_number = Column(Integer, nullable=False, index=True)
+    reviewer = Column(String(100), nullable=False, index=True)
+    review_id = Column(BigInteger, nullable=True, index=True)
+    state = Column(String(30), nullable=False)
+    submitted_at = Column(TIMESTAMP, nullable=False)
+    created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
+    updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "repo_name", "pr_number", "reviewer", "submitted_at",
+            name="uq_review_event_repo_pr_reviewer_time",
+        ),
+    )
+
+
+class ContributorSyncCursor(Base):
+    """每个仓库独立的画像同步游标。"""
+    __tablename__ = "contributor_sync_cursors"
+
+    repo_name = Column(String(200), primary_key=True)
+    last_success_at = Column(TIMESTAMP, nullable=True)
+    last_since_date = Column(Date, nullable=True)
+    last_until_date = Column(Date, nullable=True)
+    updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 
 
 class ContributorSyncCheckpoint(Base):

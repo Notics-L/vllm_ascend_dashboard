@@ -33,6 +33,9 @@ async def compute_weights_from_db(db: Any, repo_name: str | None = None) -> tupl
     if repo_name:
         stmt = stmt.where(ContributorProfile.repo_name == repo_name)
     profiles = (await db.execute(stmt)).scalars().all()
+    if not repo_name:
+        from contributor_board.service import ContributorBoardService
+        profiles = await ContributorBoardService()._aggregate_profiles(db, profiles)
 
     metrics_data: list[dict[str, Any]] = []
     for p in profiles:

@@ -270,6 +270,8 @@ class TreeNode:
     requires_python: str | None = None
     summary: str | None = None
     size_bytes: int | None = None
+    download_count: int | None = None
+    download_count_at: Any = None
     children: list[TreeNode] = field(default_factory=list)
 
 
