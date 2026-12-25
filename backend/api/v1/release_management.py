@@ -1044,6 +1044,34 @@ async def run_third_party_branch_preflight(
     )
 
 
+@router.post("/release-management/third-party/dependency-tree/{run_id}/enrich-metrics")
+async def enrich_third_party_dependency_metrics(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    """补全依赖树节点的体积与下载量（PyPI / pypistats）。"""
+    from release_management.release_metric_service import enrich_run_metrics
+
+    return await enrich_run_metrics(db, run_id)
+
+
+@router.get("/release-management/third-party/metrics-trend")
+async def get_third_party_metrics_trend(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str = Query(None),
+    days: int = Query(30, ge=1, le=180),
+):
+    """镜像体积 / 构建时长 / 依赖体积趋势与异常点。"""
+    from release_management.release_metric_service import metrics_trend
+
+    return await metrics_trend(
+        db, workflow_id=workflow_id, branch=branch, days=days
+    )
+
+
 @router.get("/release-management/third-party/run-snapshot/{run_id}")
 async def get_third_party_run_snapshot(
     db: DbSession,

@@ -93,6 +93,9 @@ import {
   getThirdPartyRuns,
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
+  getThirdPartyMetricsTrend,
+  enrichThirdPartyDependencyMetrics,
+  type MetricsTrendResult,
   redetectThirdParty,
   getDependencyTree,
   resolveDependencyTree,
@@ -121,6 +124,25 @@ import { formatTimezone } from '@/utils/timezone'
 import type { Workflow } from '@/services/releaseManagement'
 
 const { Text } = Typography
+
+function formatBytes(value?: number | null): string {
+  if (value == null || value <= 0) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let size = value
+  let idx = 0
+  while (size >= 1024 && idx < units.length - 1) {
+    size /= 1024
+    idx += 1
+  }
+  return `${size.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`
+}
+
+function formatCount(value?: number | null): string {
+  if (value == null) return '—'
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`
+  return String(value)
+}
 
 /* ===================== 基线状态标签 ===================== */
 
@@ -920,6 +942,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [depDiffLoading, setDepDiffLoading] = useState(false)
   const [depDiffOnlyChanged, setDepDiffOnlyChanged] = useState(true)
   const [depExpandedKeys, setDepExpandedKeys] = useState<string[]>([])
+  const [metricsEnriching, setMetricsEnriching] = useState(false)
+  const [metricsTrend, setMetricsTrend] = useState<MetricsTrendResult | null>(null)
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
@@ -978,6 +1002,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }, [])
 
+  const branchOptions = useMemo(() => {
+    const seen = new Set<string>()
+    const opts: { label: string; value: string }[] = []
+    for (const r of runs) {
+      if (!r.branch || seen.has(r.branch)) continue
+      seen.add(r.branch)
+      opts.push({ label: r.branch, value: r.branch })
+    }
+    return opts
+  }, [runs])
+
   const loadSnapshot = useCallback(async (runId: number) => {
     setSnapshotLoading(true)
     try {
@@ -1026,6 +1061,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       .then(setMetrics)
       .catch(() => setMetrics(null))
   }, [wfId])
+
+  useEffect(() => {
+    if (!wfId) {
+      setMetricsTrend(null)
+      return
+    }
+    getThirdPartyMetricsTrend(wfId, branch, 30)
+      .then(setMetricsTrend)
+      .catch(() => setMetricsTrend(null))
+  }, [wfId, branch])
 
   useEffect(() => {
     getReleaseRuntimeConfig()
@@ -1203,6 +1248,21 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }, [selectedRunId, loadSnapshot, loadDepTree])
 
+  const handleEnrichMetrics = async () => {
+    if (!selectedRunId) return
+    setMetricsEnriching(true)
+    try {
+      const result = await enrichThirdPartyDependencyMetrics(selectedRunId)
+      await loadDepTree(selectedRunId)
+      message.success(`已补全 ${result.updated} 个节点的体积/下载量`)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '补全失败，请稍后重试')
+    } finally {
+      setMetricsEnriching(false)
+    }
+  }
+
   const handleResolveDepTree = async () => {
     if (!selectedRunId) return
     setDepTreeResolving(true)
@@ -1219,8 +1279,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }
 
-  const handleDiffDepTree = async () => {
-    if (!selectedRunId) return
+  const handleDiffDepTree = async () => {    if (!selectedRunId) return
     setDepDiffLoading(true)
     try {
       const result = await getDependencyTreeDiff(selectedRunId, true)
@@ -1306,6 +1365,12 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             <Text type="secondary" style={{ fontSize: 12 }}>{n.version_constraint}</Text>
           )}
           {n.status === 'unresolved' && <Tag color="red" style={{ marginInlineEnd: 0 }}>未解析</Tag>}
+          {n.size_bytes != null && (
+            <Text type="secondary" style={{ fontSize: 12 }}>{formatBytes(n.size_bytes)}</Text>
+          )}
+          {n.download_count != null && (
+            <Text type="secondary" style={{ fontSize: 12 }}>下载 {formatCount(n.download_count)}</Text>
+          )}
         </div>
       ),
       children: n.children.map(toNode),
@@ -2173,6 +2238,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               </Button>
               <Button
                 size="small"
+                loading={metricsEnriching}
+                onClick={handleEnrichMetrics}
+                disabled={!selectedRunId || !depTree}
+              >
+                刷新体积/下载量
+              </Button>
+              <Button
+                size="small"
                 onClick={() => setDepExpandedKeys(allDepKeys)}
                 disabled={!depTree}
               >
@@ -2805,6 +2878,75 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   const healthTrendTab = (
     <div>
+      <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
+        <Space wrap>
+          <Text strong>分支</Text>
+          <Select
+            value={branch}
+            onChange={setBranch}
+            style={{ width: 220 }}
+            placeholder="选择分支"
+            showSearch
+            options={branchOptions}
+            disabled={!wfId}
+          />
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            趋势基于该工作流分支近 30 天构建；异常按中位数阈值标注
+          </Text>
+        </Space>
+      </Card>
+      {metricsTrend && (metricsTrend.image_size.length > 0 || metricsTrend.dependency_size.length > 0) && (
+        <div>
+          {metricsTrend.image_size.some((p) => p.value != null) && (
+            <Card
+              bordered={false}
+              size="small"
+              style={{ marginBottom: 16 }}
+              title={<span><ThunderboltOutlined /> 镜像体积趋势{branch ? `（${branch}）` : ''}</span>}
+            >
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={metricsTrend.image_size.map((p) => ({
+                    label: p.date,
+                    gb: p.value == null ? null : Math.round((p.value / 1024 / 1024 / 1024) * 100) / 100,
+                    anomaly: p.anomaly,
+                  }))}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="label" fontSize={12} />
+                    <YAxis unit="GB" fontSize={12} />
+                    <RechartsTooltip />
+                    <Line type="monotone" dataKey="gb" name="镜像体积(GB)" stroke="#722ED1" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          )}
+          {metricsTrend.dependency_size.some((p) => p.value != null) && (
+            <Card
+              bordered={false}
+              size="small"
+              style={{ marginBottom: 16 }}
+              title={<span><FolderOpenOutlined /> 依赖体积趋势{branch ? `（${branch}）` : ''}</span>}
+            >
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={metricsTrend.dependency_size.map((p) => ({
+                    label: p.date,
+                    mb: p.value == null ? null : Math.round((p.value / 1024 / 1024) * 10) / 10,
+                    anomaly: p.anomaly,
+                  }))}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="label" fontSize={12} />
+                    <YAxis unit="MB" fontSize={12} />
+                    <RechartsTooltip />
+                    <Line type="monotone" dataKey="mb" name="依赖总体积(MB)" stroke="#FA8C16" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
       <Card
         bordered={false}
         size="small"

@@ -724,6 +724,9 @@ export interface ThirdPartyDependencyNode {
   extras: string[]
   requires_python: string | null
   summary: string | null
+  size_bytes?: number | null
+  download_count?: number | null
+  download_count_at?: string | null
   children: ThirdPartyDependencyNode[]
 }
 
@@ -1219,6 +1222,45 @@ export const runThirdPartyBranchPreflight = async (workflowId: number, branch: s
   const response = await api.post<ThirdPartyBranchPreflightResult>('/release-management/third-party/branch-preflight', null, {
     params: { workflow_id: workflowId, branch, refresh },
   })
+  return response.data
+}
+
+export interface MetricTrendPoint {
+  date: string
+  run_id: number
+  github_run_id: number
+  value: number | null
+  anomaly: boolean
+}
+
+export interface MetricsTrendResult {
+  workflow_id: number
+  branch: string | null
+  days: number
+  image_size: MetricTrendPoint[]
+  duration: MetricTrendPoint[]
+  dependency_size: MetricTrendPoint[]
+  anomalies: Array<{
+    run_id: number
+    github_run_id: number
+    date: string
+    metric: string
+    actual: number | null
+    baseline: number | null
+  }>
+}
+
+export const getThirdPartyMetricsTrend = async (workflowId: number, branch?: string, days = 30) => {
+  const params: Record<string, unknown> = { workflow_id: workflowId, days }
+  if (branch) params.branch = branch
+  const response = await api.get<MetricsTrendResult>('/release-management/third-party/metrics-trend', { params })
+  return response.data
+}
+
+export const enrichThirdPartyDependencyMetrics = async (runId: number) => {
+  const response = await api.post<{ updated: number; total: number }>(
+    `/release-management/third-party/dependency-tree/${runId}/enrich-metrics`,
+  )
   return response.data
 }
 

@@ -62,6 +62,7 @@ class ReleaseBuildRun(Base):
     wait_duration = Column(Float, default=0)
     exec_duration = Column(Float, default=0)
     wall_duration = Column(Float, default=0)
+    image_size_bytes = Column(BigInteger)
     num_jobs = Column(Integer, default=0)
     conclusion_summary = Column(Text)
     created_at = Column(DateTime, default=lambda: datetime.now(UTC))
@@ -155,6 +156,9 @@ class ReleaseThirdPartyDependency(Base):
     requires_python = Column(String(100))
     summary = Column(Text)
     source_type = Column(String(50), default="pypi")
+    size_bytes = Column(BigInteger)
+    download_count = Column(BigInteger)
+    download_count_at = Column(DateTime)
     resolved_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
     __table_args__ = (

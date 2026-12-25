@@ -20,6 +20,7 @@ from infrastructure.persistence.models import (
     ReleaseBuildRun,
     ReleaseWorkflow,
 )
+from release_management.metric_parse import parse_image_size_bytes
 from release_management.parser import JobNameParser
 from release_management.runtime_signal_service import RuntimeSignalService
 from release_management.snapshot_builder import SnapshotBuilder, build_snapshot
@@ -461,6 +462,12 @@ class ReleaseWorkflowCollector:
                     )
 
             if log_contents:
+                image_size = parse_image_size_bytes(log_contents)
+                if image_size:
+                    run = await self.db.get(ReleaseBuildRun, run_record_id)
+                    if run is not None and not run.image_size_bytes:
+                        run.image_size_bytes = image_size
+                        await self.db.commit()
                 tp_service = ThirdPartyService(self.db)
                 try:
                     detected = await tp_service.detect_from_logs_batch(

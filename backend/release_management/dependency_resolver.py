@@ -58,6 +58,16 @@ class ResolvedPackage:
     requires_dist: list[str] = field(default_factory=list)
     requires_python: str | None = None
     summary: str | None = None
+    size_bytes: int | None = None
+
+
+def _max_file_size(files: list[dict[str, Any]] | None) -> int | None:
+    sizes = [
+        f.get("size")
+        for f in (files or [])
+        if isinstance(f.get("size"), int) and f.get("size") > 0
+    ]
+    return max(sizes) if sizes else None
 
 
 class PypiMetadataResolver:
@@ -177,6 +187,9 @@ class PypiMetadataResolver:
                     requires_dist=info.get("requires_dist") or [],
                     requires_python=info.get("requires_python"),
                     summary=info.get("summary"),
+                    size_bytes=_max_file_size(
+                        data.get("urls") or (data.get("releases") or {}).get(exact)
+                    ),
                 )
 
         latest = await self._fetch_json(f"{PYPI_BASE}/{name}/json")
@@ -193,6 +206,9 @@ class PypiMetadataResolver:
                 requires_dist=info.get("requires_dist") or [],
                 requires_python=info.get("requires_python"),
                 summary=info.get("summary"),
+                size_bytes=_max_file_size(
+                    (latest.get("releases") or {}).get(candidate)
+                ),
             )
         version_data = await self._fetch_json(f"{PYPI_BASE}/{name}/{candidate}/json")
         if not version_data:
@@ -204,6 +220,10 @@ class PypiMetadataResolver:
             requires_dist=vinfo.get("requires_dist") or [],
             requires_python=vinfo.get("requires_python"),
             summary=vinfo.get("summary"),
+            size_bytes=_max_file_size(
+                version_data.get("urls")
+                or (version_data.get("releases") or {}).get(candidate)
+            ),
         )
 
 
@@ -249,6 +269,7 @@ class TreeNode:
     extras: list[str] = field(default_factory=list)
     requires_python: str | None = None
     summary: str | None = None
+    size_bytes: int | None = None
     children: list[TreeNode] = field(default_factory=list)
 
 
@@ -321,6 +342,7 @@ async def resolve_dependency_tree(
                 extras=sorted(extras),
                 requires_python=resolved.requires_python,
                 summary=resolved.summary,
+                size_bytes=resolved.size_bytes,
             )
             nodes.append(node)
             total += 1

@@ -97,6 +97,7 @@ class DependencyTreeService:
                 requires_python=(node.requires_python or "")[:100] or None,
                 summary=node.summary,
                 source_type="pypi",
+                size_bytes=node.size_bytes,
                 resolved_at=now,
             ))
         await self.db.commit()
@@ -244,6 +245,11 @@ class DependencyTreeService:
             "extras": [e for e in (row.extras or "").split(",") if e],
             "requires_python": row.requires_python,
             "summary": row.summary,
+            "size_bytes": row.size_bytes,
+            "download_count": row.download_count,
+            "download_count_at": (
+                row.download_count_at.isoformat() if row.download_count_at else None
+            ),
             "children": [],
         }
 
@@ -262,6 +268,9 @@ class DependencyTreeService:
             "extras": node.extras,
             "requires_python": node.requires_python,
             "summary": node.summary,
+            "size_bytes": node.size_bytes,
+            "download_count": None,
+            "download_count_at": None,
             "children": (
                 [DependencyTreeService._node_to_dict(c) for c in node.children]
                 if include_children else []
