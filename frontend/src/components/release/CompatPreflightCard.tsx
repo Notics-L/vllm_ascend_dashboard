@@ -26,6 +26,10 @@ import type {
   PreflightResult,
   PreflightStatus,
 } from '../../services/releaseManagement'
+import {
+  FindingComponentCell,
+  FindingEvidenceView,
+} from './PreflightFindingDetail'
 
 const { Text, Paragraph } = Typography
 
@@ -136,14 +140,8 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
     {
       title: '组件',
       key: 'component',
-      width: 200,
-      render: (_, row) => (
-        <Space size={4}>
-          <Tag>{row.left_component || '—'}</Tag>
-          <Text type="secondary">↔</Text>
-          <Tag>{row.right_component || '—'}</Tag>
-        </Space>
-      ),
+      width: 240,
+      render: (_, row) => <FindingComponentCell finding={row} />,
     },
     {
       title: '状态',
@@ -271,13 +269,8 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
                 pagination={false}
                 scroll={{ x: 900 }}
                 expandable={{
-                  expandedRowRender: (row) => (
-                    <Paragraph style={{ margin: 0 }}>
-                      <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                        {JSON.stringify(row.evidence || {}, null, 2)}
-                      </pre>
-                    </Paragraph>
-                  ),
+                  rowExpandable: (row) => !!row.evidence && Object.keys(row.evidence).length > 0,
+                  expandedRowRender: (row) => <FindingEvidenceView evidence={row.evidence} />,
                 }}
               />
             )}

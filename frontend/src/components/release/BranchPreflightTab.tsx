@@ -28,6 +28,10 @@ import {
 } from '@/services/releaseManagement'
 import { formatTimezone } from '@/utils/timezone'
 import MarkdownRenderer from '@/components/MarkdownRenderer'
+import {
+  FindingComponentCell,
+  FindingEvidenceView,
+} from './PreflightFindingDetail'
 
 const { Text } = Typography
 
@@ -263,13 +267,15 @@ export default function BranchPreflightTab({
                 dataSource={findings}
                 pagination={false}
                 locale={{ emptyText: '未发现阻断/告警项' }}
+                expandable={{
+                  rowExpandable: (row) => !!row.evidence && Object.keys(row.evidence).length > 0,
+                  expandedRowRender: (row) => <FindingEvidenceView evidence={row.evidence} />,
+                }}
                 columns={[
                   {
                     title: '组件',
-                    width: 180,
-                    render: (_: unknown, r) => r.right_component
-                      ? `${r.left_component || '—'} ← ${r.right_component}`
-                      : (r.left_component || '—'),
+                    width: 240,
+                    render: (_: unknown, r) => <FindingComponentCell finding={r} />,
                   },
                   {
                     title: '级别',

@@ -1225,7 +1225,17 @@ export interface ThirdPartyBranchPreflightResult {
     commit_sha: string
     status: string
     summary: { status?: string; block?: number; warn?: number; info?: number; pass?: number }
-    findings: Array<{ left_component?: string; right_component?: string; status?: string; severity?: string; message?: string }>
+    findings: Array<{
+      left_component?: string | null
+      right_component?: string | null
+      status?: string
+      severity?: string
+      message?: string | null
+      rule_name?: string | null
+      confidence?: number | null
+      phases?: string[]
+      evidence?: Record<string, unknown>
+    }>
     created_at: string | null
   } | null
   notice?: string | null
