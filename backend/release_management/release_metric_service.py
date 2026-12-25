@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infrastructure.persistence.models import (
     ReleaseBuildRun,
     ReleasePackageDownloadHistory,
+    ReleasePreflightResult,
     ReleaseThirdPartyDependency,
 )
 
@@ -721,6 +722,58 @@ async def build_metric_findings(
     return findings
 
 
+def build_status_series(runs: list[ReleaseBuildRun]) -> list[dict[str, Any]]:
+    """按日期聚合成败/失败/其他构建数量。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        created = run.created_at_remote
+        label = created.strftime("%m-%d") if created else f"#{run.github_run_id}"
+        bucket = buckets.setdefault(label, {
+            "date": label,
+            "success": 0,
+            "failure": 0,
+            "other": 0,
+            "total": 0,
+        })
+        status = str(run.status or "").lower()
+        if status == "success":
+            bucket["success"] += 1
+        elif status in {"failure", "timed_out", "startup_failure"}:
+            bucket["failure"] += 1
+        else:
+            bucket["other"] += 1
+        bucket["total"] += 1
+    return list(buckets.values())
+
+
+def build_preflight_risk_series(
+    preflights: list[ReleasePreflightResult],
+) -> list[dict[str, Any]]:
+    """按日期聚合预检次数与 finding 风险数量。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for row in preflights:
+        created = row.created_at
+        label = created.strftime("%m-%d") if created else "unknown"
+        bucket = buckets.setdefault(label, {
+            "date": label,
+            "preflights": 0,
+            "pass": 0,
+            "warn": 0,
+            "block": 0,
+            "block_findings": 0,
+            "warn_findings": 0,
+            "info_findings": 0,
+        })
+        status = str(row.status or "")
+        if status in {"pass", "warn", "block"}:
+            bucket[status] += 1
+        bucket["preflights"] += 1
+        bucket["block_findings"] += int(row.block_count or 0)
+        bucket["warn_findings"] += int(row.warn_count or 0)
+        bucket["info_findings"] += int(row.info_count or 0)
+    return list(buckets.values())
+
+
 async def metrics_trend(
     db: AsyncSession,
     *,
@@ -742,6 +795,19 @@ async def metrics_trend(
     if branch:
         stmt = stmt.where(ReleaseBuildRun.branch == branch)
     runs = (await db.execute(stmt)).scalars().all()
+    preflight_stmt = (
+        select(ReleasePreflightResult)
+        .where(
+            ReleasePreflightResult.workflow_id == workflow_id,
+            ReleasePreflightResult.created_at >= since,
+        )
+        .order_by(ReleasePreflightResult.created_at.asc())
+    )
+    if branch:
+        preflight_stmt = preflight_stmt.where(
+            ReleasePreflightResult.branch == branch
+        )
+    preflights = (await db.execute(preflight_stmt)).scalars().all()
     run_ids = [r.id for r in runs]
     dep_totals = await _dependency_totals(db, run_ids)
     top_dependencies: list[dict[str, Any]] = []
@@ -853,6 +919,55 @@ async def metrics_trend(
                 })
         return out
 
+    success_runs = sum(
+        1 for run in runs if str(run.status or "").lower() == "success"
+    )
+    failure_runs = sum(
+        1 for run in runs
+        if str(run.status or "").lower()
+        in {"failure", "timed_out", "startup_failure"}
+    )
+    successful_durations = [
+        float(run.wall_duration or run.exec_duration or 0)
+        for run in runs
+        if str(run.status or "").lower() == "success"
+        and (run.wall_duration or run.exec_duration)
+    ]
+    latest_image = next(
+        (run.image_size_bytes for run in reversed(runs) if run.image_size_bytes),
+        None,
+    )
+    latest_duration = next(
+        (
+            float(run.wall_duration or run.exec_duration or 0)
+            for run in reversed(runs)
+            if (run.wall_duration or run.exec_duration)
+        ),
+        None,
+    )
+    latest_preflight_status = next(
+        (str(row.status) for row in reversed(preflights) if row.status),
+        None,
+    )
+    summary = {
+        "total_runs": len(runs),
+        "success_runs": success_runs,
+        "failure_runs": failure_runs,
+        "success_rate": (
+            round(success_runs / len(runs), 4) if runs else None
+        ),
+        "avg_duration_seconds": (
+            round(sum(successful_durations) / len(successful_durations), 1)
+            if successful_durations else None
+        ),
+        "latest_image_size": latest_image,
+        "latest_duration_seconds": latest_duration,
+        "preflights": len(preflights),
+        "preflight_block": sum(int(row.block_count or 0) for row in preflights),
+        "preflight_warn": sum(int(row.warn_count or 0) for row in preflights),
+        "latest_preflight_status": latest_preflight_status,
+    }
+
     return {
         "workflow_id": workflow_id,
         "branch": branch,
@@ -868,5 +983,8 @@ async def metrics_trend(
         ),
         "top_dependencies": top_dependencies,
         "top_downloads": top_downloads,
+        "build_status": build_status_series(runs),
+        "preflight_trend": build_preflight_risk_series(preflights),
+        "summary": summary,
         "anomalies": anomalies,
     }

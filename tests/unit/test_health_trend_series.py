@@ -1,0 +1,65 @@
+"""Tests for health trend aggregation series."""
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+from release_management.release_metric_service import (
+    build_preflight_risk_series,
+    build_status_series,
+)
+
+
+class TestBuildStatusSeries:
+    def test_groups_by_day_and_outcome(self):
+        runs = [
+            SimpleNamespace(
+                created_at_remote=datetime(2026, 12, 24, 8, tzinfo=UTC),
+                github_run_id=1,
+                status="success",
+            ),
+            SimpleNamespace(
+                created_at_remote=datetime(2026, 12, 24, 9, tzinfo=UTC),
+                github_run_id=2,
+                status="failure",
+            ),
+            SimpleNamespace(
+                created_at_remote=datetime(2026, 12, 25, 8, tzinfo=UTC),
+                github_run_id=3,
+                status="in_progress",
+            ),
+        ]
+        series = build_status_series(runs)
+        assert series == [
+            {"date": "12-24", "success": 1, "failure": 1, "other": 0, "total": 2},
+            {"date": "12-25", "success": 0, "failure": 0, "other": 1, "total": 1},
+        ]
+
+
+class TestPreflightRiskSeries:
+    def test_aggregates_findings_by_day(self):
+        preflights = [
+            SimpleNamespace(
+                created_at=datetime(2026, 12, 24, 8, tzinfo=UTC),
+                status="warn",
+                block_count=0,
+                warn_count=2,
+                info_count=1,
+            ),
+            SimpleNamespace(
+                created_at=datetime(2026, 12, 24, 10, tzinfo=UTC),
+                status="block",
+                block_count=1,
+                warn_count=0,
+                info_count=0,
+            ),
+        ]
+        series = build_preflight_risk_series(preflights)
+        assert series == [{
+            "date": "12-24",
+            "preflights": 2,
+            "pass": 0,
+            "warn": 1,
+            "block": 1,
+            "block_findings": 1,
+            "warn_findings": 2,
+            "info_findings": 1,
+        }]

@@ -1347,6 +1347,36 @@ export interface MetricsTrendResult {
   dependency_size: MetricTrendPoint[]
   top_dependencies?: Array<{ name: string; version: string | null; size_bytes: number | null }>
   top_downloads?: Array<{ name: string; version: string | null; download_count: number | null }>
+  build_status?: Array<{
+    date: string
+    success: number
+    failure: number
+    other: number
+    total: number
+  }>
+  preflight_trend?: Array<{
+    date: string
+    preflights: number
+    pass: number
+    warn: number
+    block: number
+    block_findings: number
+    warn_findings: number
+    info_findings: number
+  }>
+  summary?: {
+    total_runs: number
+    success_runs: number
+    failure_runs: number
+    success_rate: number | null
+    avg_duration_seconds: number | null
+    latest_image_size: number | null
+    latest_duration_seconds: number | null
+    preflights: number
+    preflight_block: number
+    preflight_warn: number
+    latest_preflight_status: string | null
+  }
   anomalies: Array<{
     run_id: number
     github_run_id: number

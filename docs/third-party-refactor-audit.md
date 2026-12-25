@@ -132,18 +132,19 @@
 | 2026-12-25 | 时间轴体检跳转与详情增强 | 完成 | 版本历史返回内部 run id 并按工作流过滤，修复“查看该次体检”使用 GitHub run id 导致的跳转失败；预检 finding 按严重级别排序；溯源评分证据改为带权重的结构化项展示 |
 | 2026-12-25 | 组件时间轴筛选 | 完成 | 时间轴新增状态筛选、指标异常筛选与版本关键词搜索，筛选后与“仅看变更”联动并重置分批加载 |
 | 2026-12-25 | 分支关联 PR 风险筛查 | 完成 | 分支概览默认返回以当前分支为 base 的待合入 PR；已合入 PR 改为可选，窗口默认近 1 天并支持 1-7 天参数；新增 PR 筛查接口并对 PR 提交采集快照执行预检；页面按 block/warn/info 风险排序展示 |
+| 2026-12-25 | 健康趋势扩展 | 完成 | 新增 7/30/90 天统计周期切换、构建成功率与预检风险摘要、按日构建结果趋势与预检 finding 风险趋势 |
 
 ### 变更清单
 
 - 后端：`dependency_audit.py`、`dependency_parser.py`、`dependency_resolver.py`（未改）、`snapshot_builder.py`、`release_metric_service.py`、`metric_parse.py`、`preflight_service.py`、`branch_preflight_service.py`、`collector.py`、`webhook_service.py`、`third_party_service.py`、`models/release_management.py`、`api/v1/release_management.py`
 - 迁移：`database/migrations/release_dependency_edges.py`、`database/migrations/release_dependency_fallbacks.py`、`database/migrations/release_gate_block_types.py`、`database/migrations/release_package_download_history.py`、`database/migrations/migrate.py`
 - 前端：`ThirdPartyTab.tsx`、`BranchPreflightTab.tsx`、`services/releaseManagement.ts`
-- 测试：`tests/unit/test_dependency_audit.py`、`tests/unit/test_dependency_tree_lock.py`、`tests/unit/test_run_preflight_ready.py`、`tests/unit/test_package_trend.py`
+- 测试：`tests/unit/test_dependency_audit.py`、`tests/unit/test_dependency_tree_lock.py`、`tests/unit/test_run_preflight_ready.py`、`tests/unit/test_package_trend.py`、`tests/unit/test_health_trend_series.py`
 
 ### 验证结果
 
 - `tests/unit/test_dependency_audit.py` 20 passed，`tests/unit/test_dependency_tree_lock.py` 4 passed，`tests/unit/test_run_preflight_ready.py` 2 passed；
-- 发布件相关单测合计 161 passed；
+- 发布件相关单测合计 163 passed；
 - 前端 `tsc --noEmit` 通过，变更文件 eslint 通过；
 - 未在真实 MySQL 与 GitHub 环境执行迁移和端到端采集，上线前需按部署规范备份后执行 `operations/production/migrate.sh` 并验证。
 

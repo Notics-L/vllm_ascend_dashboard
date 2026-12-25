@@ -1258,6 +1258,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [depExpandedKeys, setDepExpandedKeys] = useState<string[]>([])
   const [metricsEnriching, setMetricsEnriching] = useState(false)
   const [metricsTrend, setMetricsTrend] = useState<MetricsTrendResult | null>(null)
+  const [trendDays, setTrendDays] = useState(30)
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
@@ -1366,10 +1367,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       setMetricsTrend(null)
       return
     }
-    getThirdPartyMetricsTrend(wfId, branch, 30)
+    getThirdPartyMetricsTrend(wfId, branch, trendDays)
       .then(setMetricsTrend)
       .catch(() => setMetricsTrend(null))
-  }, [wfId, branch])
+  }, [wfId, branch, trendDays])
 
   useEffect(() => {
     getReleaseRuntimeConfig()
@@ -3219,12 +3220,67 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     <div>
       <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
         <Space wrap>
+          <Text strong>统计周期</Text>
+          <Select
+            size="small"
+            value={trendDays}
+            onChange={setTrendDays}
+            style={{ width: 100 }}
+            options={[
+              { value: 7, label: '近 7 天' },
+              { value: 30, label: '近 30 天' },
+              { value: 90, label: '近 90 天' },
+            ]}
+          />
           <Text type="secondary" style={{ fontSize: 12 }}>
-            趋势基于顶部所选工作流与分支近 30 天构建；异常标记来自后端中位数与 MAD 基线
+            趋势基于顶部所选工作流与分支近 {trendDays} 天构建；异常标记来自后端中位数与 MAD 基线
             {branch ? `（当前分支：${branch}）` : ''}
           </Text>
         </Space>
       </Card>
+      {metricsTrend?.summary && (
+        <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
+          <Row gutter={16}>
+            <Col xs={12} md={6}>
+              <Statistic
+                title="构建成功率"
+                value={
+                  metricsTrend.summary.success_rate == null
+                    ? '—'
+                    : Number((metricsTrend.summary.success_rate * 100).toFixed(1))
+                }
+                suffix={metricsTrend.summary.success_rate == null ? undefined : '%'}
+                valueStyle={{ color: '#389e0d' }}
+              />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic
+                title="平均构建时长"
+                value={formatSeconds(metricsTrend.summary.avg_duration_seconds)}
+              />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic
+                title="最近镜像体积"
+                value={formatBytes(metricsTrend.summary.latest_image_size)}
+              />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic
+                title="预检风险（阻断/告警）"
+                value={`${metricsTrend.summary.preflight_block} / ${metricsTrend.summary.preflight_warn}`}
+                valueStyle={{
+                  color: metricsTrend.summary.preflight_block > 0
+                    ? '#cf1322'
+                    : metricsTrend.summary.preflight_warn > 0
+                      ? '#d46b08'
+                      : '#389e0d',
+                }}
+              />
+            </Col>
+          </Row>
+        </Card>
+      )}
       {metricsTrend && (metricsTrend.image_size.length > 0 || metricsTrend.dependency_size.length > 0) && (
         <div>
           {metricsTrend.image_size.some((p) => p.value != null) && (
@@ -3318,6 +3374,50 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </div>
         )}
       </Card>
+      {metricsTrend?.build_status && metricsTrend.build_status.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SwapOutlined /> 构建结果趋势{branch ? `（${branch}）` : ''}</span>}
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={metricsTrend.build_status}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="date" fontSize={12} />
+                <YAxis fontSize={12} allowDecimals={false} />
+                <RechartsTooltip />
+                <Bar dataKey="success" stackId="status" name="成功" fill="#52C41A" />
+                <Bar dataKey="failure" stackId="status" name="失败" fill="#FF4D4F" />
+                <Bar dataKey="other" stackId="status" name="其他" fill="#BFBFBF" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend?.preflight_trend && metricsTrend.preflight_trend.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SafetyOutlined /> 预检风险趋势{branch ? `（${branch}）` : ''}</span>}
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={metricsTrend.preflight_trend}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="date" fontSize={12} />
+                <YAxis fontSize={12} allowDecimals={false} />
+                <RechartsTooltip />
+                <Bar dataKey="block_findings" stackId="risk" name="阻断 finding" fill="#FF4D4F" />
+                <Bar dataKey="warn_findings" stackId="risk" name="告警 finding" fill="#FA8C16" />
+                <Bar dataKey="info_findings" stackId="risk" name="提示 finding" fill="#1677FF" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
       <Card
         bordered={false}
         size="small"
