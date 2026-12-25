@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infrastructure.persistence.models import (
     ReleaseBuildRun,
     ReleaseDependencyEdge,
+    ReleaseDependencyFallback,
     ReleaseSnapshot,
     ReleaseSnapshotItem,
     ReleaseThirdPartyDependency,
@@ -326,6 +327,49 @@ class DependencyTreeService:
             max_nodes=max_nodes,
         )
 
+    async def _resolve_fallback_tree(
+        self,
+        run_id: int,
+        *,
+        max_depth: int,
+        max_nodes: int,
+    ) -> list[TreeNode] | None:
+        """用预检阶段持久化的 PyPI 回退依赖图构建依赖树。"""
+        run = await self.db.get(ReleaseBuildRun, run_id)
+        if not run or not run.commit_sha:
+            return None
+        declared_snapshot = (await self.db.execute(
+            select(ReleaseSnapshot)
+            .where(
+                ReleaseSnapshot.workflow_id == run.workflow_id,
+                ReleaseSnapshot.commit_sha == run.commit_sha,
+                ReleaseSnapshot.phase == "declared",
+            )
+            .order_by(ReleaseSnapshot.updated_at.desc())
+            .limit(1)
+        )).scalars().first()
+        if declared_snapshot is None:
+            return None
+        fallback = (await self.db.execute(
+            select(ReleaseDependencyFallback).where(
+                ReleaseDependencyFallback.snapshot_id == declared_snapshot.id
+            )
+        )).scalars().first()
+        if fallback is None or not fallback.resolved_versions:
+            return None
+        declared_items = list((await self.db.execute(
+            select(ReleaseSnapshotItem).where(
+                ReleaseSnapshotItem.snapshot_id == declared_snapshot.id
+            )
+        )).scalars().all())
+        return build_tree_from_lock(
+            list(fallback.resolved_versions or []),
+            list(fallback.edges or []),
+            declared_items,
+            max_depth=max_depth,
+            max_nodes=max_nodes,
+        )
+
     async def resolve_tree(
         self,
         run_id: int,
@@ -333,6 +377,7 @@ class DependencyTreeService:
         max_depth: int = 3,
         max_nodes: int = 250,
         lock_only: bool = False,
+        cache_only: bool = False,
     ) -> dict[str, Any] | None:
         existing_rows = list((await self.db.execute(
             select(ReleaseThirdPartyDependency).where(
@@ -349,7 +394,13 @@ class DependencyTreeService:
         )
         source = "lockfile"
         if tree is None:
-            if lock_only:
+            tree = await self._resolve_fallback_tree(
+                run_id, max_depth=max_depth, max_nodes=max_nodes
+            )
+            if tree is not None:
+                source = "pypi"
+        if tree is None:
+            if lock_only or cache_only:
                 return None
             roots = await self._build_roots(run_id)
             resolver = PypiMetadataResolver()

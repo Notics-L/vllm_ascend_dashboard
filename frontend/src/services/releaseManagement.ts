@@ -1266,6 +1266,7 @@ export interface MetricsTrendResult {
   duration: MetricTrendPoint[]
   dependency_size: MetricTrendPoint[]
   top_dependencies?: Array<{ name: string; version: string | null; size_bytes: number | null }>
+  top_downloads?: Array<{ name: string; version: string | null; download_count: number | null }>
   anomalies: Array<{
     run_id: number
     github_run_id: number

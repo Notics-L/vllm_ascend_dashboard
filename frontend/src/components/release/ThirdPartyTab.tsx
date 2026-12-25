@@ -3304,6 +3304,36 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </div>
         </Card>
       )}
+      {metricsTrend && (metricsTrend.top_downloads?.length || 0) > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><DownloadOutlined /> 最近一次构建的 Top 依赖下载量</span>}
+        >
+          <div style={{ height: Math.max(220, (metricsTrend.top_downloads?.length || 0) * 32) }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                layout="vertical"
+                data={(metricsTrend.top_downloads || []).map((item) => ({
+                  label: `${item.name}${item.version ? ` ${item.version}` : ''}`,
+                  downloads: item.download_count ?? 0,
+                }))}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis
+                  type="number"
+                  fontSize={12}
+                  tickFormatter={(value) => formatCount(Number(value))}
+                />
+                <YAxis type="category" dataKey="label" width={220} fontSize={12} />
+                <RechartsTooltip formatter={(value) => [formatCount(Number(value)), '下载量']} />
+                <Bar dataKey="downloads" name="下载量" fill="#1677FF" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
       {metricsTrend && metricsTrend.anomalies.length > 0 && (
         <Card
           bordered={false}

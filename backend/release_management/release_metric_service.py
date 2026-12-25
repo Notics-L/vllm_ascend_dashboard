@@ -683,8 +683,18 @@ async def metrics_trend(
     run_ids = [r.id for r in runs]
     dep_totals = await _dependency_totals(db, run_ids)
     top_dependencies: list[dict[str, Any]] = []
-    if runs:
-        latest_run = runs[-1]
+    top_downloads: list[dict[str, Any]] = []
+    latest_run = None
+    if run_ids:
+        dep_run_ids = set((await db.execute(
+            select(ReleaseThirdPartyDependency.run_id)
+            .where(ReleaseThirdPartyDependency.run_id.in_(run_ids))
+            .distinct()
+        )).scalars().all())
+        latest_run = next(
+            (run for run in reversed(runs) if run.id in dep_run_ids), None
+        )
+    if latest_run is not None:
         rows = (await db.execute(
             select(
                 ReleaseThirdPartyDependency.name,
@@ -709,6 +719,31 @@ async def metrics_trend(
                 "size_bytes": int(row[2]) if row[2] else None,
             }
             for row in rows
+        ]
+        download_rows = (await db.execute(
+            select(
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+                func.max(ReleaseThirdPartyDependency.download_count).label("download_count"),
+            )
+            .where(
+                ReleaseThirdPartyDependency.run_id == latest_run.id,
+                ReleaseThirdPartyDependency.download_count.is_not(None),
+            )
+            .group_by(
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+            )
+            .order_by(func.max(ReleaseThirdPartyDependency.download_count).desc())
+            .limit(10)
+        )).all()
+        top_downloads = [
+            {
+                "name": row[0],
+                "version": row[1],
+                "download_count": int(row[2]) if row[2] else None,
+            }
+            for row in download_rows
         ]
 
     def _label(run: ReleaseBuildRun) -> str:
@@ -758,5 +793,6 @@ async def metrics_trend(
         "duration": series(duration_values, DURATION_RATIO, "duration"),
         "dependency_size": series(dep_values, DEPENDENCY_RATIO, "dependency_size"),
         "top_dependencies": top_dependencies,
+        "top_downloads": top_downloads,
         "anomalies": anomalies,
     }
