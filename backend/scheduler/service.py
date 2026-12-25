@@ -636,6 +636,29 @@ class DataSyncScheduler:
                 f"Failed to add release download history job: {e}", exc_info=True
             )
 
+        # 历史构建依赖树补解析
+        try:
+            if getattr(settings, "RELEASE_TREE_BACKFILL_ENABLED", True):
+                backfill_interval = getattr(
+                    settings, "RELEASE_TREE_BACKFILL_INTERVAL_MINUTES", 1440
+                )
+                self.scheduler.add_job(
+                    self._backfill_release_dependency_trees_job,
+                    trigger=IntervalTrigger(minutes=backfill_interval),
+                    id="release_dependency_tree_backfill",
+                    name="Release Dependency Tree Backfill",
+                    replace_existing=True,
+                )
+                logger.info(
+                    "Release dependency tree backfill scheduled every %s minutes",
+                    backfill_interval,
+                )
+        except Exception as e:
+            logger.error(
+                f"Failed to add release dependency tree backfill job: {e}",
+                exc_info=True,
+            )
+
         # 镜像构建监控 - 定时检测失败/未触发/卡住并邮件通知
         try:
             monitor_enabled = getattr(settings, 'IMAGE_BUILD_MONITOR_ENABLED', True)
@@ -2030,6 +2053,29 @@ class DataSyncScheduler:
             except Exception as e:
                 logger.error(
                     "Release download history refresh failed: %s", e, exc_info=True
+                )
+            finally:
+                await db.close()
+
+    async def _backfill_release_dependency_trees_job(self):
+        """Periodically resolve dependency trees for recent runs missing them."""
+        async with SessionLocal() as db:
+            try:
+                from release_management.dependency_tree_service import (
+                    backfill_missing_dependency_trees,
+                )
+
+                result = await backfill_missing_dependency_trees(db)
+                logger.info(
+                    "Release dependency tree backfill: candidates=%s resolved=%s skipped=%s failed=%s",
+                    result.get("candidates"),
+                    result.get("resolved"),
+                    result.get("skipped"),
+                    result.get("failed"),
+                )
+            except Exception as e:
+                logger.error(
+                    "Release dependency tree backfill failed: %s", e, exc_info=True
                 )
             finally:
                 await db.close()

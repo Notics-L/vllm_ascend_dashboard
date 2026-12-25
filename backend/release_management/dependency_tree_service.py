@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict, deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -33,6 +33,61 @@ logger = logging.getLogger(__name__)
 
 _ROOT_SOURCE_TYPES = ("requirements", "pyproject", "dockerfile")
 _EXCLUDED_CATEGORIES = {"core", "image"}
+_BACKFILL_INCOMPLETE_STATUSES = {
+    "in_progress",
+    "queued",
+    "waiting",
+    "pending",
+    "requested",
+}
+
+
+async def backfill_missing_dependency_trees(
+    db: AsyncSession,
+    *,
+    days: int = 30,
+    limit: int = 20,
+    allow_pypi: bool = True,
+) -> dict[str, int]:
+    """为近期已完成但缺少依赖树的构建补做解析。"""
+    since = datetime.now(UTC) - timedelta(days=days)
+    existing_run_ids = select(ReleaseThirdPartyDependency.run_id)
+    candidates = (await db.execute(
+        select(ReleaseBuildRun)
+        .where(
+            ReleaseBuildRun.created_at_remote >= since,
+            ReleaseBuildRun.commit_sha.is_not(None),
+            ReleaseBuildRun.status.not_in(list(_BACKFILL_INCOMPLETE_STATUSES)),
+            ~ReleaseBuildRun.id.in_(existing_run_ids),
+        )
+        .order_by(ReleaseBuildRun.created_at_remote.desc())
+        .limit(limit)
+    )).scalars().all()
+
+    service = DependencyTreeService(db)
+    resolved = 0
+    skipped = 0
+    failed = 0
+    for run in candidates:
+        try:
+            result = await service.resolve_tree(run.id, cache_only=True)
+            if result is None and allow_pypi:
+                result = await service.resolve_tree(run.id)
+            if result and (result.get("node_count") or 0) > 0:
+                resolved += 1
+            else:
+                skipped += 1
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            logger.warning(
+                "Backfill dependency tree failed for run %s: %s", run.id, exc
+            )
+    return {
+        "candidates": len(candidates),
+        "resolved": resolved,
+        "skipped": skipped,
+        "failed": failed,
+    }
 
 
 def _value(obj: Any, key: str, default: Any = None) -> Any:
