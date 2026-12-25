@@ -1066,7 +1066,8 @@ async def scan_third_party_branch_prs(
     current_user: CurrentUser,
     workflow_id: int = Query(...),
     branch: str = Query(...),
-    include_merged: bool = Query(True),
+    include_merged: bool = Query(False),
+    merged_days: int = Query(1, ge=1, le=7),
 ):
     """筛查以当前分支为 base 的待合入与近期已合入 PR 的预检风险。"""
     from release_management.branch_preflight_service import scan_branch_prs
@@ -1076,6 +1077,7 @@ async def scan_third_party_branch_prs(
         workflow_id=workflow_id,
         branch=branch,
         include_merged=include_merged,
+        merged_days=merged_days,
         created_by=f"branch-pr-scan:{current_user.username}",
     )
 

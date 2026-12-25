@@ -1302,7 +1302,8 @@ export const getThirdPartyBranchOverview = async (workflowId: number, branch: st
 export const scanThirdPartyBranchPrs = async (
   workflowId: number,
   branch: string,
-  includeMerged = true,
+  includeMerged = false,
+  mergedDays = 1,
 ) => {
   const response = await api.post<{
     workflow_id: number
@@ -1310,7 +1311,12 @@ export const scanThirdPartyBranchPrs = async (
     candidates: ThirdPartyPrCandidate[]
     error: string | null
   }>('/release-management/third-party/branch-pr-scan', null, {
-    params: { workflow_id: workflowId, branch, include_merged: includeMerged },
+    params: {
+      workflow_id: workflowId,
+      branch,
+      include_merged: includeMerged,
+      merged_days: mergedDays,
+    },
   })
   return response.data
 }

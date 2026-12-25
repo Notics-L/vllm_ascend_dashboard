@@ -59,7 +59,7 @@ def _commit_url(workflow: ReleaseWorkflow, sha: str | None) -> str | None:
 
 MAX_OPEN_PR_CANDIDATES = 10
 MAX_MERGED_PR_CANDIDATES = 5
-PR_MERGED_WINDOW_DAYS = 30
+DEFAULT_MERGED_WINDOW_DAYS = 1
 
 
 def _parse_dt(value: str | None) -> datetime | None:
@@ -128,15 +128,20 @@ async def _pr_candidates(
     github: Any,
     workflow: ReleaseWorkflow,
     branch: str,
+    *,
+    include_merged: bool = False,
+    merged_days: int = DEFAULT_MERGED_WINDOW_DAYS,
 ) -> list[dict[str, Any]]:
-    """列出以当前分支为 base 的待合入 PR 与近期已合入 PR。"""
+    """列出以当前分支为 base 的待合入 PR，可选加入近期已合入 PR。"""
     open_prs = await github.list_pull_requests_by_base(
         branch, state="open", limit=MAX_OPEN_PR_CANDIDATES
     )
-    merged_prs = await github.list_pull_requests_by_base(
-        branch, state="closed", limit=MAX_MERGED_PR_CANDIDATES
-    )
-    cutoff = datetime.now(UTC) - timedelta(days=PR_MERGED_WINDOW_DAYS)
+    merged_prs: list[dict[str, Any]] = []
+    if include_merged:
+        merged_prs = await github.list_pull_requests_by_base(
+            branch, state="closed", limit=MAX_MERGED_PR_CANDIDATES
+        )
+    cutoff = datetime.now(UTC) - timedelta(days=max(1, merged_days))
     candidates: list[dict[str, Any]] = []
     seen: set[tuple[int | None, str | None]] = set()
     for pr in open_prs + merged_prs:
@@ -521,10 +526,11 @@ async def scan_branch_prs(
     *,
     workflow_id: int,
     branch: str,
-    include_merged: bool = True,
+    include_merged: bool = False,
+    merged_days: int = DEFAULT_MERGED_WINDOW_DAYS,
     created_by: str | None = None,
 ) -> dict[str, Any]:
-    """对以当前分支为 base 的待合入/近期已合入 PR 做预检筛查。"""
+    """对以当前分支为 base 的待合入 PR 做预检筛查，可选加入近期已合入 PR。"""
     from infrastructure.clients.github_client import GitHubClient
     from infrastructure.core.github_credentials import global_github_configured
     from release_management.webhook_service import collect_commit_snapshots
@@ -542,11 +548,16 @@ async def scan_branch_prs(
 
     github = GitHubClient(owner=workflow.repo_owner, repo=workflow.repo_name)
     try:
-        candidates = await _pr_candidates(db, github, workflow, branch)
+        candidates = await _pr_candidates(
+            db,
+            github,
+            workflow,
+            branch,
+            include_merged=include_merged,
+            merged_days=merged_days,
+        )
         results: list[dict[str, Any]] = []
         for candidate in candidates:
-            if candidate["state"] == "merged" and not include_merged:
-                continue
             sha = candidate.get("target_sha")
             if not sha:
                 candidate["error"] = "PR 缺少可用 commit"

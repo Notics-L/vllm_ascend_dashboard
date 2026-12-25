@@ -10,6 +10,7 @@ import {
   Row,
   Space,
   Statistic,
+  Switch,
   Table,
   Tag,
   Typography,
@@ -45,6 +46,29 @@ const statusColor: Record<string, string> = {
   unknown: 'default',
 }
 
+const PR_PREFLIGHT_RANK: Record<string, number> = {
+  block: 0,
+  warn: 1,
+  info: 2,
+  pass: 3,
+}
+
+function sortPrCandidates(items: ThirdPartyPrCandidate[]): ThirdPartyPrCandidate[] {
+  return [...items].sort((a, b) => {
+    if (a.error && !b.error) return 1
+    if (b.error && !a.error) return -1
+    if (a.error && b.error) return 0
+    const aRank = a.preflight
+      ? (PR_PREFLIGHT_RANK[a.preflight.status] ?? 4)
+      : 5
+    const bRank = b.preflight
+      ? (PR_PREFLIGHT_RANK[b.preflight.status] ?? 4)
+      : 5
+    if (aRank !== bRank) return aRank - bRank
+    return String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+  })
+}
+
 interface BranchPreflightTabProps {
   workflowId?: number
   branch?: string
@@ -61,10 +85,12 @@ export default function BranchPreflightTab({
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [running, setRunning] = useState(false)
   const [prScanning, setPrScanning] = useState(false)
+  const [includeMerged, setIncludeMerged] = useState(false)
   const [result, setResult] = useState<ThirdPartyBranchPreflightResult | null>(null)
 
   const loadOverview = useCallback(async (wfId: number, targetBranch: string) => {
     setLoadingOverview(true)
+    setIncludeMerged(false)
     try {
       const data = await getThirdPartyBranchOverview(wfId, targetBranch)
       setResult(data)
@@ -107,7 +133,7 @@ export default function BranchPreflightTab({
     if (!workflowId || !branch) return
     setPrScanning(true)
     try {
-      const data = await scanThirdPartyBranchPrs(workflowId, branch)
+      const data = await scanThirdPartyBranchPrs(workflowId, branch, includeMerged)
       setResult((prev) => (
         prev ? { ...prev, pr_candidates: data.candidates } : prev
       ))
@@ -270,24 +296,32 @@ export default function BranchPreflightTab({
             style={{ marginBottom: 16 }}
             title="分支关联 PR 风险筛查"
             extra={
-              <Button
-                size="small"
-                icon={<ReloadOutlined />}
-                loading={prScanning}
-                disabled={!workflowId || !branch}
-                onClick={handleScanPrs}
-              >
-                筛查待合入/已合入 PR
-              </Button>
+              <Space>
+                <Text type="secondary" style={{ fontSize: 12 }}>包含近 1 天已合入</Text>
+                <Switch
+                  size="small"
+                  checked={includeMerged}
+                  onChange={setIncludeMerged}
+                />
+                <Button
+                  size="small"
+                  icon={<ReloadOutlined />}
+                  loading={prScanning}
+                  disabled={!workflowId || !branch}
+                  onClick={handleScanPrs}
+                >
+                  筛查 PR
+                </Button>
+              </Space>
             }
           >
             <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
-              以当前分支为 base 的待合入 PR 与近 30 天已合入 PR；筛查会读取对应提交的依赖快照并执行预检。
+              默认只筛查以当前分支为 base 的待合入 PR；开启“包含近 1 天已合入”后追加近 24 小时已合入 PR。筛查会读取对应提交的依赖快照并执行预检。
             </Text>
             <Table
               size="small"
               rowKey={(record) => `${record.number}-${record.target_sha}`}
-              dataSource={result.pr_candidates || []}
+              dataSource={sortPrCandidates(result.pr_candidates || [])}
               pagination={false}
               locale={{ emptyText: '暂无关联 PR' }}
               scroll={{ x: 1000 }}
