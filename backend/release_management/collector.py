@@ -615,11 +615,40 @@ class ReleaseWorkflowCollector:
             async with SessionLocal() as db:
                 collector = ReleaseWorkflowCollector(db, self.github)
                 await collector._detect_third_party(run_record_id, jobs)
+                await collector._auto_resolve_dependency_tree(run_record_id)
                 await collector._auto_attribute_if_failed(run_record_id)
                 await collector._auto_promote_baselines_if_green(run_record_id)
                 await collector._auto_preflight_if_ready(run_record_id)
         except Exception as e:
             logger.warning(f"Background third-party detection failed: {e}")
+
+    async def _auto_resolve_dependency_tree(
+        self, run_record_id: int
+    ) -> dict[str, Any] | None:
+        """构建结束后自动用 lock 快照生成依赖树；无 lock 时保持手动解析。"""
+        from release_management.dependency_tree_service import DependencyTreeService
+
+        run = await self.db.get(ReleaseBuildRun, run_record_id)
+        if not run or not run.commit_sha or not run_preflight_ready(run.status):
+            return None
+        try:
+            result = await DependencyTreeService(self.db).resolve_tree(
+                run.id, lock_only=True
+            )
+            if result:
+                logger.info(
+                    "Auto-resolved lock dependency tree for run %s: %s nodes",
+                    run.id,
+                    result.get("node_count"),
+                )
+            return result
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Auto resolve dependency tree failed for run %s: %s",
+                run.id,
+                exc,
+            )
+            return None
 
     async def _auto_promote_baselines_if_green(self, run_record_id: int) -> None:
         """绿色构建后，把持续稳定的软基线自动晋级为硬基线。"""

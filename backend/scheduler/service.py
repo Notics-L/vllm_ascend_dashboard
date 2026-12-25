@@ -2014,15 +2014,21 @@ class DataSyncScheduler:
         async with SessionLocal() as db:
             try:
                 from release_management.release_metric_service import (
+                    refresh_dependency_sizes,
                     refresh_download_counts,
                 )
 
                 result = await refresh_download_counts(db)
+                size_result = await refresh_dependency_sizes(db)
                 logger.info(
-                    "Release download counts refreshed: packages=%s updated_rows=%s failed=%s",
+                    "Release dependency metrics refreshed: download(packages=%s updated_rows=%s failed=%s) "
+                    "size(packages=%s updated_rows=%s failed=%s)",
                     result.get("packages"),
                     result.get("updated_rows"),
                     result.get("failed"),
+                    size_result.get("packages"),
+                    size_result.get("updated_rows"),
+                    size_result.get("failed"),
                 )
             except Exception as e:
                 logger.error(

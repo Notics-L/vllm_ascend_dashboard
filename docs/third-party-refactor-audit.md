@@ -121,6 +121,7 @@
 | 2026-12-25 | 构建完成后自动预检 | 完成 | 三方件后台检测结束后，对已完成的 run 自动执行预检；计算门禁决策并保存，按配置回写 `release-build-preflight` Check Run，产生 warn/block 时投递通知事件；重新检测接口返回预检状态 |
 | 2026-12-25 | 分支预检降级容错 | 完成 | GitHub 未配置或读取分支失败时，自动降级到该分支最近一次已采集依赖快照的构建并继续预检；结果返回数据来源与降级提示 |
 | 2026-12-25 | 门禁可配置阻断 | 完成 | 门禁配置新增 `block_finding_types`；默认保持 warn，配置后依赖冲突、指标异常等环境无关 finding 可在 block 模式下阻断，并参与豁免与降级判定 |
+| 2026-12-25 | 依赖树自动解析与体积补全 | 完成 | 构建结束后自动用 lock 快照生成依赖树（无 lock 时保持手动解析）；定时任务在刷新下载量时同步补全依赖树中缺失的体积字段 |
 
 ### 变更清单
 
@@ -132,7 +133,7 @@
 ### 验证结果
 
 - `tests/unit/test_dependency_audit.py` 20 passed，`tests/unit/test_dependency_tree_lock.py` 4 passed，`tests/unit/test_run_preflight_ready.py` 2 passed；
-- 发布件相关单测合计 156 passed；
+- 发布件相关单测合计 157 passed；
 - 前端 `tsc --noEmit` 通过，变更文件 eslint 通过；
 - 未在真实 MySQL 与 GitHub 环境执行迁移和端到端采集，上线前需按部署规范备份后执行 `operations/production/migrate.sh` 并验证。
 

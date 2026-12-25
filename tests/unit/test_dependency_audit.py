@@ -18,6 +18,7 @@ from release_management.release_metric_service import (
     build_anomaly_index,
     robust_baseline,
     select_stale_package_names,
+    select_size_targets,
 )
 
 
@@ -266,3 +267,14 @@ class TestStalePackageSelection:
         ]
         names = select_stale_package_names(rows, now - timedelta(days=7))
         assert names == ["never", "old"]
+
+    def test_size_targets_prefer_latest_run(self):
+        rows = [
+            ("pkg-a", "1.0", 1),
+            ("pkg-b", "2.0", 5),
+            ("pkg-c", None, 3),
+        ]
+        assert select_size_targets(rows, limit=2) == [
+            ("pkg-b", "2.0"),
+            ("pkg-c", None),
+        ]

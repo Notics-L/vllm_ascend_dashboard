@@ -327,8 +327,13 @@ class DependencyTreeService:
         )
 
     async def resolve_tree(
-        self, run_id: int, *, max_depth: int = 3, max_nodes: int = 250
-    ) -> dict[str, Any]:
+        self,
+        run_id: int,
+        *,
+        max_depth: int = 3,
+        max_nodes: int = 250,
+        lock_only: bool = False,
+    ) -> dict[str, Any] | None:
         existing_rows = list((await self.db.execute(
             select(ReleaseThirdPartyDependency).where(
                 ReleaseThirdPartyDependency.run_id == run_id
@@ -344,6 +349,8 @@ class DependencyTreeService:
         )
         source = "lockfile"
         if tree is None:
+            if lock_only:
+                return None
             roots = await self._build_roots(run_id)
             resolver = PypiMetadataResolver()
             try:

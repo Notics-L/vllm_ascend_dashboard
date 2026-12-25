@@ -341,6 +341,103 @@ async def refresh_download_counts(
     }
 
 
+def select_size_targets(
+    rows: list[tuple[str, str | None, int | None]],
+    limit: int = 200,
+) -> list[tuple[str, str | None]]:
+    """按最近 run 优先选出仍缺体积数据的 (包名, 版本)。"""
+    ordered = sorted(rows, key=lambda row: row[2] or 0, reverse=True)
+    return [(name, version) for name, version, _ in ordered if name][:limit]
+
+
+async def _fetch_package_size(
+    client: httpx.AsyncClient, name: str, version: str | None
+) -> int | None:
+    try:
+        if version:
+            resp = await client.get(f"{PYPI_JSON}/{name}/{version}/json")
+            if resp.status_code == 200:
+                data = resp.json()
+                size = _max_size(
+                    data.get("urls")
+                    or (data.get("releases") or {}).get(version)
+                )
+                if size is not None:
+                    return size
+        resp = await client.get(f"{PYPI_JSON}/{name}/json")
+        if resp.status_code == 200:
+            data = resp.json()
+            latest = (data.get("info") or {}).get("version")
+            return _max_size(
+                (data.get("releases") or {}).get(latest) if latest else None
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("PyPI size refresh failed for %s %s: %s", name, version, exc)
+    return None
+
+
+async def refresh_dependency_sizes(
+    db: AsyncSession,
+    *,
+    limit: int = 200,
+    concurrency: int = 4,
+) -> dict[str, int]:
+    """为依赖树中缺失体积的包补全 PyPI release 大小。"""
+    rows = (await db.execute(
+        select(
+            ReleaseThirdPartyDependency.name,
+            ReleaseThirdPartyDependency.version,
+            func.max(ReleaseThirdPartyDependency.run_id),
+        )
+        .where(ReleaseThirdPartyDependency.size_bytes.is_(None))
+        .group_by(
+            ReleaseThirdPartyDependency.name,
+            ReleaseThirdPartyDependency.version,
+        )
+    )).all()
+    targets = select_size_targets(
+        [(row[0], row[1], row[2]) for row in rows], limit
+    )
+    if not targets:
+        return {"packages": 0, "updated_rows": 0, "failed": 0}
+
+    sem = asyncio.Semaphore(concurrency)
+    results: dict[tuple[str, str | None], int | None] = {}
+    async with httpx.AsyncClient(
+        timeout=_TIMEOUT,
+        follow_redirects=True,
+        headers={"User-Agent": "vllm-ascend-dashboard/metrics"},
+    ) as client:
+        async def worker(name: str, version: str | None) -> None:
+            async with sem:
+                results[(name, version)] = await _fetch_package_size(
+                    client, name, version
+                )
+
+        await asyncio.gather(*(worker(name, version) for name, version in targets))
+
+    updated_rows = 0
+    for (name, version), size in results.items():
+        if size is None:
+            continue
+        result = await db.execute(
+            update(ReleaseThirdPartyDependency)
+            .where(
+                ReleaseThirdPartyDependency.name == name,
+                ReleaseThirdPartyDependency.version == version,
+            )
+            .values(size_bytes=size)
+        )
+        if result.rowcount and result.rowcount > 0:
+            updated_rows += result.rowcount
+    await db.commit()
+    return {
+        "packages": len(targets),
+        "updated_rows": updated_rows,
+        "failed": sum(1 for size in results.values() if size is None),
+    }
+
+
 def _metric_finding(
     metric: str,
     *,
