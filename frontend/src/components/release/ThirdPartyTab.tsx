@@ -3325,6 +3325,63 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }
 
+  const handleExportTrendCsv = () => {
+    if (!metricsTrend) return
+    const imageByRun = new Map(
+      metricsTrend.image_size.map((point) => [point.run_id, point]),
+    )
+    const dependencyByRun = new Map(
+      metricsTrend.dependency_size.map((point) => [point.run_id, point]),
+    )
+    const anomaliesByRun = new Map<number, string[]>()
+    for (const item of metricsTrend.anomalies) {
+      const list = anomaliesByRun.get(item.run_id) || []
+      list.push({
+        image_size: '镜像体积',
+        duration: '构建时长',
+        dependency_size: '依赖总体积',
+      }[item.metric] || item.metric)
+      anomaliesByRun.set(item.run_id, list)
+    }
+    const header = [
+      '日期',
+      'Run ID',
+      'GitHub Run ID',
+      '镜像体积(字节)',
+      '构建时长(秒)',
+      '排队等待(秒)',
+      '实际执行(秒)',
+      '依赖总体积(字节)',
+      '指标异常',
+    ]
+    const rows = metricsTrend.duration.map((point) => {
+      const image = imageByRun.get(point.run_id)
+      const dependency = dependencyByRun.get(point.run_id)
+      return [
+        point.date,
+        point.run_id,
+        point.github_run_id,
+        image?.value ?? '',
+        point.value ?? '',
+        point.wait ?? '',
+        point.exec ?? '',
+        dependency?.value ?? '',
+        (anomaliesByRun.get(point.run_id) || []).join('；'),
+      ]
+    })
+    const escape = (value: unknown) => `"${String(value).replace(/"/g, '""')}"`
+    const csv = [header, ...rows]
+      .map((row) => row.map(escape).join(','))
+      .join('\n')
+    const blob = new Blob([`\ufeff${csv}`], {
+      type: 'text/csv;charset=utf-8;',
+    })
+    downloadBlob(
+      blob,
+      `third_party_health_trend_${branch || 'all'}_${new Date().toISOString().slice(0, 10)}.csv`,
+    )
+  }
+
   const preflightStatusData = useMemo(() => {
     const totals = { pass: 0, warn: 0, block: 0 }
     for (const point of metricsTrend?.preflight_trend || []) {
@@ -3415,6 +3472,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             onClick={handleCopyTrendSummary}
           >
             复制趋势摘要
+          </Button>
+          <Button
+            size="small"
+            icon={<DownloadOutlined />}
+            disabled={!metricsTrend}
+            onClick={handleExportTrendCsv}
+          >
+            导出趋势 CSV
           </Button>
           <Text type="secondary" style={{ fontSize: 12 }}>
             历史耗时不一致 {metricsTrend?.summary?.duration_inconsistent_runs ?? 0} 条
@@ -3942,9 +4007,20 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               <BarChart
                 layout="vertical"
                 data={metricsTrend.component_change_top.map((item) => ({
+                  component: item.component,
                   label: `${item.component}${item.latest_version ? ` ${item.latest_version}` : ''}`,
                   changes: item.changes,
                 }))}
+                onClick={(state) => {
+                  const active = (state as {
+                    activePayload?: Array<{ payload?: { component?: string } }>
+                  }).activePayload
+                  const component = active?.[0]?.payload?.component
+                  if (component) {
+                    setHistoryComponent(component)
+                    setHistoryDrawerOpen(true)
+                  }
+                }}
               >
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis type="number" fontSize={12} allowDecimals={false} />
@@ -3974,6 +4050,13 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                         ? 0
                         : Math.round((item.avg_duration_seconds / 60) * 10) / 10,
                     }))}
+                    onClick={(state) => {
+                      const active = (state as {
+                        activePayload?: Array<{ payload?: { event?: string } }>
+                      }).activePayload
+                      const event = active?.[0]?.payload?.event
+                      if (event) setTrendEvent(event)
+                    }}
                   >
                     <CartesianGrid strokeDasharray="3 3" />
                     <XAxis dataKey="event" fontSize={12} />
@@ -3991,7 +4074,20 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 rowKey="event"
                 dataSource={metricsTrend.event_breakdown}
                 columns={[
-                  { title: '事件', dataIndex: 'event' },
+                  {
+                    title: '事件',
+                    dataIndex: 'event',
+                    render: (event: string) => (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ paddingInline: 0 }}
+                        onClick={() => setTrendEvent(event)}
+                      >
+                        {event}
+                      </Button>
+                    ),
+                  },
                   { title: '构建数', dataIndex: 'total', width: 70 },
                   {
                     title: '成功率',
@@ -4026,9 +4122,20 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               <BarChart
                 layout="vertical"
                 data={metricsTrend.component_size_change_top.map((item) => ({
+                  component: item.component,
                   label: `${item.component}${item.latest_version ? ` ${item.latest_version}` : ''}`,
                   changes: item.changes,
                 }))}
+                onClick={(state) => {
+                  const active = (state as {
+                    activePayload?: Array<{ payload?: { component?: string } }>
+                  }).activePayload
+                  const component = active?.[0]?.payload?.component
+                  if (component) {
+                    setHistoryComponent(component)
+                    setHistoryDrawerOpen(true)
+                  }
+                }}
               >
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis type="number" fontSize={12} allowDecimals={false} />
