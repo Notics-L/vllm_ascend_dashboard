@@ -75,4 +75,10 @@ it('restores the summary, individual runs, model reports and both community proj
   for (const path of ['/ci/runs/101', '/ci/daily-report', '/models/42', '/github-activity/ascend', '/github-activity/vllm']) {
     expect(html).toContain('href="' + path + '"')
   }
+  expect(html).toContain('共 4 项')
+  expect(html).toContain('通过 1')
+  expect(html).toContain('异常 1')
+  expect(html).toContain('共 1 个')
+  expect(html).toContain('快捷工作台')
+  expect(html).toContain('Ctrl K')
 })

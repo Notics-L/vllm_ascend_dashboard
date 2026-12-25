@@ -203,3 +203,30 @@
 .up-tone-muted {
   color: var(--text-tertiary);
 }
+
+/* Embedded flush KPI bands and inline tab strips inside .ws-section-card--flush */
+.up-embedded-kpi-band {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.up-inline-tabs-bar {
+  padding: 4px 20px 0;
+  border-block-start: 1px solid var(--border-divider);
+}
+
+.up-inline-tabs-bar .ant-tabs-nav {
+  margin-block-end: 0;
+}
+
+.up-page .ws-kpi-band .ant-statistic-content {
+  font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 600px) {
+  .up-inline-tabs-bar {
+    padding: 4px 14px 0;
+  }
+}

@@ -5,20 +5,18 @@ import dayjs from "dayjs";
 import {
   Alert,
   Button,
-  Col,
   Drawer,
   Empty,
   Progress,
-  Row,
   Segmented,
   Select,
   Slider,
   Space,
-  Spin,
   Table,
   Tag,
   Typography,
 } from "antd";
+import { LoadingState, RefreshProgress } from "../components/LoadingFeedback";
 import {
   Area,
   AreaChart,
@@ -632,18 +630,22 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       ? Math.round((physicalRunning / physicalCapacity) * 100)
       : 0;
 
+  const poolSectionFetching =
+    (poolMode === "current" && resourceQuery.isFetching && physicalRows.length > 0) ||
+    (poolMode === "usage" && usageQuery.isFetching && dailyPoolUsage.length > 0) ||
+    (poolMode === "machines" && heatmapQuery.isFetching && Boolean(heatmapQuery.data?.nodes.length));
+
   if (queueQuery.isLoading)
     return (
-      <div className="npu-demand-page" style={themeVars}>
+      <div className="npu-demand-page ws-container-scope ws-stack" style={themeVars}>
         <div className="npu-demand-state npu-demand-loading">
-          <Spin />
-          <Text type="secondary">正在加载 NPU 队列数据…</Text>
+          <LoadingState layout="section" label="正在加载 NPU 队列数据…" />
         </div>
       </div>
     );
   if (queueQuery.isError || !data)
     return (
-      <div className="npu-demand-page" style={themeVars}>
+      <div className="npu-demand-page ws-container-scope ws-stack" style={themeVars}>
         <Alert
           type="error"
           showIcon
@@ -653,182 +655,183 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       </div>
     );
   return (
-    <div className="npu-demand-page" style={themeVars}>
-      <Row className="npu-demand-focus-row" gutter={[16, 16]}>
-        <Col xs={24} sm={24} md={24} lg={12} xl={12}>
-          <section
-            className="npu-demand-card npu-demand-pressure"
-            aria-labelledby="npu-pressure-title"
-          >
-            <div className="npu-demand-focus-heading">
-              <h3 id="npu-pressure-title">01 当前资源压力</h3>
-              <Tag
-                className={`npu-demand-tag ${totals.waitingCards > 0 ? "npu-demand-tag--warning" : "npu-demand-tag--success"}`}
-              >
-                {totals.waitingCards > 0 ? "存在排队压力" : "资源充足"}
-              </Tag>
-            </div>
-            <div
-              className="npu-demand-capacity-bar"
-              aria-label={
-                physicalCapacity === null
-                  ? "物理 NPU 资源暂不可用"
-                  : `物理 NPU 已运行 ${physicalRunning} 卡，空闲 ${physicalIdle} 卡`
-              }
+    <div className="npu-demand-page ws-container-scope ws-stack" style={themeVars}>
+      <div className="ws-bento-2col npu-demand-focus-row">
+        <section
+          className="npu-demand-card npu-demand-pressure"
+          aria-labelledby="npu-pressure-title"
+          aria-busy={(queueQuery.isFetching || resourceQuery.isFetching) || undefined}
+        >
+          {(queueQuery.isFetching || resourceQuery.isFetching) && (
+            <RefreshProgress label="正在刷新资源压力快照" />
+          )}
+          <div className="npu-demand-focus-heading">
+            <h3 id="npu-pressure-title">01 当前资源压力</h3>
+            <Tag
+              className={`npu-demand-tag ${totals.waitingCards > 0 ? "npu-demand-tag--warning" : "npu-demand-tag--success"}`}
             >
-              <span style={{ width: `${physicalUtilization}%` }} />
-            </div>
-            <div className="npu-demand-capacity-label">
-              {physicalCapacity === null ? (
-                <span>物理资源快照暂不可用</span>
-              ) : (
-                <>
-                  <span>
-                    已运行 <b>{physicalRunning}</b> 卡
-                  </span>
-                  <span>
-                    空闲 <b>{physicalIdle}</b> 卡
-                  </span>
-                </>
-              )}
-            </div>
-            <Row className="npu-demand-pressure-metrics" gutter={[16, 16]}>
-              <Col xs={12} sm={12} md={6} lg={12} xl={12} xxl={6}>
-                <div
-                  className={`npu-demand-kpi-tile npu-demand-kpi-tile--danger${totals.waitingCards > 0 ? " npu-demand-kpi-tile--alert" : ""}`}
-                >
-                  <span>当前等待需求</span>
-                  <strong>
-                    {number(totals.waitingCards)} <em>卡</em>
-                  </strong>
-                </div>
-              </Col>
-              <Col xs={12} sm={12} md={6} lg={12} xl={12} xxl={6}>
-                <div className="npu-demand-kpi-tile">
-                  <span>等待 Pod</span>
-                  <strong>
-                    {number(totals.waitingJobs)} <em>个</em>
-                  </strong>
-                </div>
-              </Col>
-              <Col xs={12} sm={12} md={6} lg={12} xl={12} xxl={6}>
-                <div className="npu-demand-kpi-tile">
-                  <span>严重等待（近 24h）</span>
-                  <strong>
-                    {number(totals.seriousLast24Hours)} <em>个</em>
-                  </strong>
-                </div>
-              </Col>
-              <Col xs={12} sm={12} md={6} lg={12} xl={12} xxl={6}>
-                <div className="npu-demand-kpi-tile">
-                  <span>最长等待（近 24h）</span>
-                  <strong>
-                    {longestWait.value} <em>{longestWait.unit}</em>
-                    {longestWait.suffix && <em className="npu-demand-duration-suffix">{longestWait.suffix}</em>}
-                  </strong>
-                </div>
-              </Col>
-            </Row>
-            <Text className="npu-demand-pressure-note">
-              当前等待需求仅统计 Kubernetes Pending Pod；尚未创建 Pod 的 CI Job 不计入卡等待。严重等待和最长等待统计近 24 小时内采集到的 Pod 调度等待，严重阈值为超过 60 分钟。
-            </Text>
-          </section>
-        </Col>
-        <Col xs={24} sm={24} md={24} lg={12} xl={12}>
-          <section
-            className="npu-demand-card npu-demand-delay"
-            aria-labelledby="npu-delay-title"
+              {totals.waitingCards > 0 ? "存在排队压力" : "资源充足"}
+            </Tag>
+          </div>
+          <div
+            className="npu-demand-capacity-bar"
+            aria-label={
+              physicalCapacity === null
+                ? "物理 NPU 资源暂不可用"
+                : `物理 NPU 已运行 ${physicalRunning} 卡，空闲 ${physicalIdle} 卡`
+            }
           >
-            <div className="npu-demand-focus-heading npu-demand-focus-heading--stack">
-              <h3 id="npu-delay-title">总延迟时长趋势</h3>
-              <Text type="secondary">
-                计算：GitHub Job 创建（created_at）至开始运行（started_at）；仅已上卡且等待不少于 2 分钟。
-              </Text>
+            <span style={{ width: `${physicalUtilization}%` }} />
+          </div>
+          <div className="npu-demand-capacity-label">
+            {physicalCapacity === null ? (
+              <span>物理资源快照暂不可用</span>
+            ) : (
+              <>
+                <span>
+                  已运行 <b>{physicalRunning}</b> 卡
+                </span>
+                <span>
+                  空闲 <b>{physicalIdle}</b> 卡
+                </span>
+              </>
+            )}
+          </div>
+          <div className="ws-kpi-band npu-demand-pressure-metrics">
+            <div
+              className={`ws-kpi-item npu-demand-kpi-tile npu-demand-kpi-tile--danger${totals.waitingCards > 0 ? " npu-demand-kpi-tile--alert" : ""}`}
+            >
+              <span>当前等待需求</span>
+              <strong>
+                {number(totals.waitingCards)} <em>卡</em>
+              </strong>
             </div>
-            <div className="npu-demand-delay-chart">
-              {data.dailyQueue.length === 0 ? (
-                <div className="npu-demand-state npu-demand-state--compact">
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无延迟趋势数据" />
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%" minHeight={148}>
-                  <LineChart
-                    data={data.dailyQueue}
-                    margin={{ top: 4, right: 24, left: -18, bottom: 0 }}
-                  >
-                    <CartesianGrid {...gridProps} />
-                    <XAxis
-                      {...axisProps}
-                      dataKey="date"
-                      axisLine={false}
-                      fontSize={11}
-                      interval={0}
-                      tickFormatter={(value: string) => value.slice(5)}
-                    />
-                    <YAxis
-                      {...axisProps}
-                      axisLine={false}
-                      unit="m"
-                      fontSize={11}
-                    />
-                    <Tooltip {...tooltipProps} />
-                    <Line
-                      type="monotone"
-                      dataKey="p90"
-                      stroke={ct.warning}
-                      strokeWidth={2.5}
-                      dot={false}
-                      connectNulls={false}
-                      name="P90"
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="p50"
-                      stroke={ct.primary}
-                      strokeWidth={2.5}
-                      dot={false}
-                      connectNulls={false}
-                      name="P50"
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
+            <div className="ws-kpi-item npu-demand-kpi-tile">
+              <span>等待 Pod</span>
+              <strong>
+                {number(totals.waitingJobs)} <em>个</em>
+              </strong>
             </div>
-            <div className="npu-demand-delay-metrics">
-              <span>
-                P50{" "}
-                <b>
-                  {data.queueDelaySummary.p50 === null
-                    ? "—"
-                    : `${number(data.queueDelaySummary.p50)} min`}
-                </b>
-              </span>
-              <span>
-                P90{" "}
-                <b>
-                  {data.queueDelaySummary.p90 === null
-                    ? "—"
-                    : `${number(data.queueDelaySummary.p90)} min`}
-                </b>
-              </span>
-              <span>
-                已上卡样本 <b>{number(data.queueDelaySummary.samples)} 个</b>
-              </span>
-              {todayQueueSamples === 0 && <span>今日暂无已上卡样本</span>}
+            <div className="ws-kpi-item npu-demand-kpi-tile">
+              <span>严重等待（近 24h）</span>
+              <strong>
+                {number(totals.seriousLast24Hours)} <em>个</em>
+              </strong>
             </div>
-          </section>
-        </Col>
-      </Row>
+            <div className="ws-kpi-item npu-demand-kpi-tile">
+              <span>最长等待（近 24h）</span>
+              <strong>
+                {longestWait.value} <em>{longestWait.unit}</em>
+                {longestWait.suffix && <em className="npu-demand-duration-suffix">{longestWait.suffix}</em>}
+              </strong>
+            </div>
+          </div>
+          <Text className="npu-demand-pressure-note">
+            当前等待需求仅统计 Kubernetes Pending Pod；尚未创建 Pod 的 CI Job 不计入卡等待。严重等待和最长等待统计近 24 小时内采集到的 Pod 调度等待，严重阈值为超过 60 分钟。
+          </Text>
+        </section>
+        <section
+          className="npu-demand-card npu-demand-delay"
+          aria-labelledby="npu-delay-title"
+          aria-busy={queueQuery.isFetching || undefined}
+        >
+          {queueQuery.isFetching && <RefreshProgress label="正在刷新总延迟趋势" />}
+          <div className="npu-demand-focus-heading npu-demand-focus-heading--stack">
+            <h3 id="npu-delay-title">总延迟时长趋势</h3>
+            <Text type="secondary">
+              计算：GitHub Job 创建（created_at）至开始运行（started_at）；仅已上卡且等待不少于 2 分钟。
+            </Text>
+          </div>
+          <div className="npu-demand-delay-chart">
+            {data.dailyQueue.length === 0 ? (
+              <div className="npu-demand-state npu-demand-state--compact">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无延迟趋势数据" />
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%" minHeight={148}>
+                <LineChart
+                  data={data.dailyQueue}
+                  margin={{ top: 4, right: 24, left: -18, bottom: 0 }}
+                >
+                  <CartesianGrid {...gridProps} />
+                  <XAxis
+                    {...axisProps}
+                    dataKey="date"
+                    axisLine={false}
+                    fontSize={11}
+                    interval={0}
+                    tickFormatter={(value: string) => value.slice(5)}
+                  />
+                  <YAxis
+                    {...axisProps}
+                    axisLine={false}
+                    unit="m"
+                    fontSize={11}
+                  />
+                  <Tooltip {...tooltipProps} />
+                  <Line
+                    type="monotone"
+                    dataKey="p90"
+                    stroke={ct.warning}
+                    strokeWidth={2.5}
+                    dot={false}
+                    connectNulls={false}
+                    name="P90"
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="p50"
+                    stroke={ct.primary}
+                    strokeWidth={2.5}
+                    dot={false}
+                    connectNulls={false}
+                    name="P50"
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+          <div className="npu-demand-delay-metrics">
+            <span>
+              P50{" "}
+              <b>
+                {data.queueDelaySummary.p50 === null
+                  ? "—"
+                  : `${number(data.queueDelaySummary.p50)} min`}
+              </b>
+            </span>
+            <span>
+              P90{" "}
+              <b>
+                {data.queueDelaySummary.p90 === null
+                  ? "—"
+                  : `${number(data.queueDelaySummary.p90)} min`}
+              </b>
+            </span>
+            <span>
+              已上卡样本 <b>{number(data.queueDelaySummary.samples)} 个</b>
+            </span>
+            {todayQueueSamples === 0 && <span>今日暂无已上卡样本</span>}
+          </div>
+        </section>
+      </div>
 
-      <section className="npu-demand-card npu-demand-task-queue" aria-labelledby="npu-task-queue-title">
+      <section
+        className="npu-demand-card npu-demand-task-queue"
+        aria-labelledby="npu-task-queue-title"
+        aria-busy={taskTimelineQuery.isFetching || undefined}
+      >
+        {taskTimelineQuery.isFetching && (timelineTaskPods.length > 0 || timelineCiWaitingJobs.length > 0) && (
+          <RefreshProgress label="正在刷新任务排队时间线" />
+        )}
         <div className="npu-demand-section-heading">
           <div>
             <h2 id="npu-task-queue-title">02 各任务排队情况</h2>
             <Text type="secondary">只统计 Kubernetes Pod 从创建到上卡的调度等待；切换资源池后与当前资源汇总使用相同快照。橙色：Pod 创建后至上卡前的等待调度阶段；蓝色：已上卡运行。悬浮等待超过 2 分钟的橙色线段，可查看该等待阶段最后一次采集到的调度器原因。</Text>
           </div>
         </div>
-        <div className="npu-demand-toolbar npu-demand-task-toolbar">
-          <div className="npu-demand-toolbar-filters">
+        <div className="ws-command-bar ws-command-bar--subtle npu-demand-toolbar npu-demand-task-toolbar">
+          <div className="ws-command-bar__start npu-demand-toolbar-filters">
             <Select
               value={taskPool}
               style={{ minWidth: 180 }}
@@ -843,14 +846,13 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               <Slider min={0} max={3600} step={30} value={minimumWaitSeconds} onChange={setMinimumWaitSeconds} tooltip={{ formatter: (value) => `${value ?? 0} 秒` }} />
             </div>
           </div>
-          <div className="npu-demand-toolbar-actions">
+          <div className="ws-command-bar__end npu-demand-toolbar-actions">
             <Button type="text" shape="circle" size="small" icon={<ReloadOutlined />} title="重置到最近 24 小时" aria-label="重置到最近 24 小时" onClick={resetTimelineWindow} />
           </div>
         </div>
         {taskTimelineQuery.isLoading && !timelineTaskPods.length && !timelineCiWaitingJobs.length ? (
           <div className="npu-demand-state">
-            <Spin />
-            <Text type="secondary">正在加载任务排队时间线…</Text>
+            <LoadingState layout="section" label="正在加载任务排队时间线…" />
           </div>
         ) : taskTimelineQuery.isError ? (
           <Alert type="error" showIcon message="任务资源快照获取失败" />
@@ -980,7 +982,9 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         ref={poolSectionRef}
         className="npu-demand-card npu-demand-pool-section"
         aria-labelledby="npu-pool-title"
+        aria-busy={poolSectionFetching || undefined}
       >
+        {poolSectionFetching && <RefreshProgress label="正在刷新资源视图" />}
         <div className="npu-demand-section-heading">
           <div>
             <h2 id="npu-pool-title">03 当前资源</h2>
@@ -989,8 +993,8 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
             </Text>
           </div>
         </div>
-        <div className="npu-demand-toolbar">
-          <div className="npu-demand-toolbar-filters">
+        <div className="ws-command-bar ws-command-bar--subtle npu-demand-toolbar">
+          <div className="ws-command-bar__start npu-demand-toolbar-filters">
             <Select
               value={sectionPool}
               style={{ minWidth: 180 }}
@@ -1008,7 +1012,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               ]}
             />
           </div>
-          <div className="npu-demand-toolbar-actions">
+          <div className="ws-command-bar__end npu-demand-toolbar-actions">
             <Segmented
               value={poolMode}
               onChange={(value) => {
@@ -1028,12 +1032,17 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         </div>
         <div className={`npu-demand-section-scroll is-${poolModeDirection}`} key={poolMode}>
         {poolMode === "current" ? (
+          resourceQuery.isLoading && physicalRows.length === 0 ? (
+            <div className="npu-demand-state">
+              <LoadingState layout="section" label="正在加载 Kubernetes 资源快照…" />
+            </div>
+          ) : (
           <Table
             rowKey="key"
             className="npu-demand-pool-table"
             size="middle"
             pagination={false}
-            loading={resourceQuery.isLoading}
+            loading={false}
             locale={{
               emptyText: (
                 <Empty
@@ -1198,14 +1207,14 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               },
             ]}
           />
+          )
         ) : poolMode === "usage" ? (
           <div className="npu-demand-single-history">
             <h3>每日资源消耗（卡时）</h3>
             <Text type="secondary">基于 Kubernetes NPU 快照积分计算</Text>
-            {usageQuery.isLoading ? (
+            {usageQuery.isLoading && dailyPoolUsage.length === 0 ? (
               <div className="npu-demand-state">
-                <Spin />
-                <Text type="secondary">正在计算资源消耗…</Text>
+                <LoadingState layout="section" label="正在计算资源消耗…" />
               </div>
             ) : usageQuery.isError ? (
               <Alert type="error" showIcon message="资源消耗加载失败" />
@@ -1243,15 +1252,14 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               <span>{heatmapQuery.data?.overall_utilization ?? 0}%</span>
               <Text type="secondary">最近 7 天</Text>
             </div>
-            {heatmapQuery.isLoading ? (
+            {heatmapQuery.isLoading && !heatmapQuery.data ? (
               <div className="npu-demand-state">
-                <Spin />
-                <Text type="secondary">正在计算机器使用率…</Text>
+                <LoadingState layout="section" label="正在计算机器使用率…" />
               </div>
             ) : heatmapQuery.isError ? (
               <Alert type="error" showIcon message="机器使用率加载失败" />
             ) : heatmapQuery.data?.nodes.length ? (
-              <div className="npu-machine-heatmap-scroll">
+              <div className="npu-machine-heatmap-scroll" tabIndex={0} role="region" aria-label="机器时间利用率热力图">
                 <div
                   className="npu-machine-heatmap"
                   style={{
@@ -1308,7 +1316,11 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       <section
         className="npu-demand-card npu-demand-trend-section"
         aria-labelledby="npu-running-trend-title"
+        aria-busy={trendQuery.isFetching || undefined}
       >
+        {trendQuery.isFetching && trend.length > 0 && (
+          <RefreshProgress label="正在刷新排队与运行趋势" />
+        )}
         <div className="npu-demand-section-heading">
           <div>
             <h2 id="npu-running-trend-title">03 Queue / Running 趋势</h2>
@@ -1317,8 +1329,8 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
             </Text>
           </div>
         </div>
-        <div className="npu-demand-toolbar">
-          <div className="npu-demand-toolbar-filters">
+        <div className="ws-command-bar ws-command-bar--subtle npu-demand-toolbar">
+          <div className="ws-command-bar__start npu-demand-toolbar-filters">
             <Select
               value={trendPool}
               style={{ minWidth: 180 }}
@@ -1335,7 +1347,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               ]}
             />
           </div>
-          <div className="npu-demand-toolbar-actions">
+          <div className="ws-command-bar__end npu-demand-toolbar-actions">
             <Segmented
               value={trendMode}
               onChange={(value) => {
@@ -1353,8 +1365,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         <div className={`npu-demand-section-scroll is-${trendModeDirection}`} key={`${trendPool}:${trendMode}`}>
         {trendQuery.isLoading && !trend.length ? (
           <div className="npu-demand-state">
-            <Spin />
-            <Text type="secondary">正在加载排队与运行趋势…</Text>
+            <LoadingState layout="section" label="正在加载排队与运行趋势…" />
           </div>
         ) : trendQuery.isError ? (
           <Alert type="error" showIcon message="排队与运行趋势加载失败" />
@@ -1462,7 +1473,11 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       <section
         className="npu-demand-card npu-demand-task-section"
         aria-labelledby="npu-task-title"
+        aria-busy={costQuery.isFetching || undefined}
       >
+        {costQuery.isFetching && costData.length > 0 && (
+          <RefreshProgress label="正在刷新消耗排行" />
+        )}
         <div className="npu-demand-section-heading npu-demand-section-heading--center">
           <div>
             <h2 id="npu-task-title">05 任务与资源需求分析</h2>
@@ -1624,8 +1639,8 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
           </>
         ) : (
           <div className="npu-demand-cost-view">
-            <div className="npu-demand-toolbar npu-demand-cost-toolbar">
-              <div className="npu-demand-toolbar-filters npu-demand-cost-filter">
+            <div className="ws-command-bar ws-command-bar--subtle npu-demand-toolbar npu-demand-cost-toolbar">
+              <div className="ws-command-bar__start npu-demand-toolbar-filters npu-demand-cost-filter">
                 <Select
                   value={costPool}
                   style={{ minWidth: 180 }}
@@ -1647,7 +1662,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                     : ""}
                 </Text>
               </div>
-              <div className="npu-demand-toolbar-actions">
+              <div className="ws-command-bar__end npu-demand-toolbar-actions">
                 <div className="npu-demand-cost-toggle">
                   <button
                     type="button"
@@ -1688,8 +1703,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
             </div>
             {costQuery.isLoading && !costData.length ? (
               <div className="npu-demand-state">
-                <Spin />
-                <Text type="secondary">正在加载消耗排行…</Text>
+                <LoadingState layout="section" label="正在加载消耗排行…" />
               </div>
             ) : costData.length === 0 ? (
               <div className="npu-demand-state">
@@ -1802,10 +1816,9 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         onClose={() => setSelectedPoint(null)}
         width={760}
       >
-        {selectedPoint && trendDetailQuery.isLoading && (
+        {selectedPoint && trendDetailQuery.isLoading && !trendDetailQuery.data && (
           <div className="npu-demand-state">
-            <Spin />
-            <Text type="secondary">正在加载历史快照…</Text>
+            <LoadingState layout="section" label="正在加载历史快照…" />
           </div>
         )}
         {selectedPoint && trendDetailQuery.isError && (
@@ -1817,42 +1830,46 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
           />
         )}
         {selectedPoint && trendDetailQuery.data && (
-          <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          <div className="ws-stack" style={{ position: "relative" }} aria-busy={trendDetailQuery.isFetching || undefined}>
+            {trendDetailQuery.isFetching && <RefreshProgress label="正在刷新历史快照" />}
             <Alert
               type="info"
               showIcon
               message={`${dayjs(trendDetailQuery.data.capturedAt).format("YYYY-MM-DD HH:mm")}：等待 ${trendDetailQuery.data.waitingCards} 卡 / ${trendDetailQuery.data.waitingJobs} Pod；运行 ${trendDetailQuery.data.runningCards} 卡 / ${trendDetailQuery.data.runningJobs} Pod`}
             />
-            <Table<QueueTrendPod>
-              rowKey={(pod) =>
-                `${pod.cluster_id}/${pod.namespace ?? ""}/${pod.name}`
-              }
-              dataSource={trendDetailQuery.data.pods}
-              pagination={false}
-              locale={{
-                emptyText: (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该时点暂无 Pod 明细" />
-                ),
-              }}
-              columns={[
-                { title: "Pod", dataIndex: "name" },
-                { title: "资源池", dataIndex: "cluster_name" },
-                { title: "命名空间", dataIndex: "namespace" },
-                {
-                  title: "状态",
-                  dataIndex: "phase",
-                  render: (value) => (
-                    <Tag
-                      className={`npu-demand-tag ${value === "Pending" ? "npu-demand-tag--warning" : "npu-demand-tag--info"}`}
-                    >
-                      {value}
-                    </Tag>
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="时点 Pod 明细">
+              <Table<QueueTrendPod>
+                className="workspace-table"
+                rowKey={(pod) =>
+                  `${pod.cluster_id}/${pod.namespace ?? ""}/${pod.name}`
+                }
+                dataSource={trendDetailQuery.data.pods}
+                pagination={false}
+                locale={{
+                  emptyText: (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该时点暂无 Pod 明细" />
                   ),
-                },
-                { title: "卡数", dataIndex: "npu", align: "right" },
-              ]}
-            />
-          </Space>
+                }}
+                columns={[
+                  { title: "Pod", dataIndex: "name" },
+                  { title: "资源池", dataIndex: "cluster_name" },
+                  { title: "命名空间", dataIndex: "namespace" },
+                  {
+                    title: "状态",
+                    dataIndex: "phase",
+                    render: (value) => (
+                      <Tag
+                        className={`npu-demand-tag ${value === "Pending" ? "npu-demand-tag--warning" : "npu-demand-tag--info"}`}
+                      >
+                        {value}
+                      </Tag>
+                    ),
+                  },
+                  { title: "卡数", dataIndex: "npu", align: "right" },
+                ]}
+              />
+            </div>
+          </div>
         )}
       </Drawer>
       <Drawer

@@ -1,36 +1,55 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Input, Modal, Tooltip, type InputRef } from 'antd'
 import {
+  AlertOutlined,
+  AppstoreOutlined,
+  BgColorsOutlined,
+  DashboardOutlined,
   EnterOutlined,
   HistoryOutlined,
   LinkOutlined,
+  MoonOutlined,
   PushpinOutlined,
   SearchOutlined,
   StarFilled,
   StarOutlined,
+  SunOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons'
 import type { NavItem } from './navigation'
+import { preloadRoute } from '../utils/routePreload'
 import {
   DEFAULT_RECOMMENDED_PATHS,
   OPEN_COMMAND_PALETTE_EVENT,
+  buildQuickActions,
   filterCommandItems,
+  filterQuickActions,
   flattenNavigationCommands,
   normalizeCommandPath,
+  openAppearanceSettings,
   parseEntityShortcut,
+  toggleWorkspaceTheme,
   useWorkspaceShortcuts,
   type CommandEntry,
   type EntityShortcut,
+  type QuickActionCommand,
+  type QuickActionId,
 } from './commandShortcuts'
 import './CommandPalette.css'
 
 interface CommandPaletteProps {
   navigation: NavItem[]
   currentPath: string
+  navTheme?: 'light' | 'realDark'
+  isShortcutsHome?: boolean
   onNavigate: (path: string) => void
+  onToggleTheme?: () => void
+  onOpenAppearance?: () => void
 }
 
 type RenderRow =
   | { kind: 'entity'; id: string; entity: EntityShortcut }
+  | { kind: 'action'; id: string; action: QuickActionCommand }
   | { kind: 'entry'; id: string; entry: CommandEntry; groupKey: string }
 
 interface RenderGroup {
@@ -39,17 +58,77 @@ interface RenderGroup {
   rows: RenderRow[]
 }
 
-function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteProps) {
+function getRowPreloadPath(row: RenderRow | undefined): string | undefined {
+  if (!row) return undefined
+  if (row.kind === 'entity') return row.entity.path
+  if (row.kind === 'action') return row.action.preloadPath
+  return row.entry.path
+}
+
+function getQuickActionIcon(id: QuickActionId, navTheme: 'light' | 'realDark', isShortcutsHome: boolean) {
+  switch (id) {
+    case 'toggle-theme':
+      return navTheme === 'realDark' ? <SunOutlined /> : <MoonOutlined />
+    case 'open-appearance':
+      return <BgColorsOutlined />
+    case 'jump-ai-diagnosis':
+      return <AlertOutlined />
+    case 'switch-home-view':
+      return isShortcutsHome ? <DashboardOutlined /> : <AppstoreOutlined />
+  }
+}
+
+function readDomTheme(): 'light' | 'realDark' {
+  if (typeof document === 'undefined') return 'light'
+  return document.documentElement.dataset.workspaceTheme === 'realDark' ? 'realDark' : 'light'
+}
+
+function CommandPalette({
+  navigation,
+  currentPath,
+  navTheme,
+  isShortcutsHome,
+  onNavigate,
+  onToggleTheme,
+  onOpenAppearance,
+}: CommandPaletteProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const [domTheme, setDomTheme] = useState<'light' | 'realDark'>(() => readDomTheme())
+  const listboxId = useId()
   const inputRef = useRef<InputRef>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const pointerPosRef = useRef<{ x: number; y: number } | null>(null)
   const keyboardNavRef = useRef(false)
   const { pinnedPaths, recentPaths, togglePin, isPinned } = useWorkspaceShortcuts()
 
+  const effectiveNavTheme = navTheme ?? domTheme
+  const effectiveShortcutsHome =
+    isShortcutsHome ??
+    (typeof window !== 'undefined' &&
+      window.location.pathname === '/' &&
+      new URLSearchParams(window.location.search).get('view') === 'shortcuts')
+
+  useEffect(() => {
+    if (navTheme !== undefined) return
+    setDomTheme(readDomTheme())
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
+    const observer = new MutationObserver(() => {
+      setDomTheme(readDomTheme())
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-workspace-theme'],
+    })
+    return () => observer.disconnect()
+  }, [navTheme, open])
+
   const allEntries = useMemo(() => flattenNavigationCommands(navigation), [navigation])
+  const quickActions = useMemo(
+    () => buildQuickActions({ navTheme: effectiveNavTheme, isShortcutsHome: effectiveShortcutsHome }),
+    [effectiveNavTheme, effectiveShortcutsHome],
+  )
   const entryByPath = useMemo(() => {
     const map = new Map<string, CommandEntry>()
     for (const entry of allEntries) {
@@ -124,6 +203,19 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
         })
       }
 
+      const matchedActions = filterQuickActions(quickActions, trimmed)
+      if (matchedActions.length > 0) {
+        result.push({
+          key: 'actions',
+          label: '快捷操作',
+          rows: matchedActions.map(action => ({
+            kind: 'action',
+            id: `action:${action.id}`,
+            action,
+          })),
+        })
+      }
+
       const matched = filterCommandItems(allEntries, trimmed)
       if (matched.length > 0) {
         result.push({
@@ -157,6 +249,18 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
           id: `pinned:${entry.path}`,
           entry,
           groupKey: 'pinned',
+        })),
+      })
+    }
+
+    if (quickActions.length > 0) {
+      result.push({
+        key: 'actions',
+        label: '快捷操作',
+        rows: quickActions.map(action => ({
+          kind: 'action',
+          id: `action:${action.id}`,
+          action,
         })),
       })
     }
@@ -214,7 +318,7 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
     }
 
     return result
-  }, [allEntries, entryByPath, pinnedPaths, query, recentPaths])
+  }, [allEntries, entryByPath, pinnedPaths, query, quickActions, recentPaths])
 
   const flatRows = useMemo(() => groups.flatMap(group => group.rows), [groups])
 
@@ -231,14 +335,45 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
     activeEl?.scrollIntoView({ block: 'nearest' })
   }, [activeIndex, open, query])
 
+  // Warm the highlighted route chunk on keyboard navigation and pointer highlight.
+  useEffect(() => {
+    if (!open) return
+    const targetPath = getRowPreloadPath(flatRows[activeIndex])
+    if (targetPath) {
+      preloadRoute(targetPath)
+    }
+  }, [activeIndex, flatRows, open])
+
   const selectRow = useCallback(
     (row: RenderRow) => {
-      const targetPath = row.kind === 'entity' ? row.entity.path : row.entry.path
       setOpen(false)
       setQuery('')
-      onNavigate(targetPath)
+      if (row.kind === 'entity') {
+        onNavigate(row.entity.path)
+        return
+      }
+      if (row.kind === 'action') {
+        if (row.action.id === 'toggle-theme') {
+          if (onToggleTheme) {
+            onToggleTheme()
+          } else {
+            toggleWorkspaceTheme()
+          }
+          return
+        }
+        if (row.action.id === 'open-appearance') {
+          const openAppearance = onOpenAppearance ?? openAppearanceSettings
+          openAppearance()
+          return
+        }
+        if (row.action.targetPath) {
+          onNavigate(row.action.targetPath)
+        }
+        return
+      }
+      onNavigate(row.entry.path)
     },
-    [onNavigate],
+    [onNavigate, onOpenAppearance, onToggleTheme],
   )
 
   const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -282,6 +417,8 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
     setActiveIndex(rowIndex)
   }
 
+  const activeOptionId = flatRows[activeIndex] ? `${listboxId}-opt-${activeIndex}` : undefined
+
   let runningIndex = -1
 
   return (
@@ -292,6 +429,8 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
       closable={false}
       width={620}
       centered={false}
+      transitionName=""
+      maskTransitionName=""
       rootClassName="command-palette-modal"
       styles={{ body: { padding: 0 } }}
       afterOpenChange={visible => {
@@ -310,9 +449,14 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
               setActiveIndex(0)
             }}
             onKeyDown={handleInputKeyDown}
-            placeholder="搜索页面、英文简称，或输入 #PR号 / run ID 直达…"
+            placeholder="搜索页面、快捷操作（暗色/外观/诊断），或输入 #PR号 / run ID…"
             allowClear
-            aria-label="搜索工作台页面或实体 ID"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
+            aria-label="搜索工作台页面、快捷操作或实体 ID"
             className="command-palette-input"
           />
           <button
@@ -325,12 +469,12 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
           </button>
         </div>
 
-        <div className="command-palette-list" ref={listRef} role="listbox">
+        <div id={listboxId} className="command-palette-list" ref={listRef} role="listbox">
           {flatRows.length === 0 ? (
             <div className="command-palette-empty">
-              <p className="command-palette-empty-title">未找到匹配「{query.trim()}」的页面</p>
+              <p className="command-palette-empty-title">未找到匹配「{query.trim()}」的页面或操作</p>
               <p className="command-palette-empty-hint">
-                试试搜索 <code>runner</code>、<code>模型</code>、<code>失败</code>，或直接输入{' '}
+                试试搜索 <code>暗色</code>、<code>外观</code>、<code>runner</code>、<code>模型</code>，或直接输入{' '}
                 <code>#584</code> / <code>run 1234567890</code>
               </p>
             </div>
@@ -339,6 +483,7 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
               <div key={group.key} className="command-palette-group">
                 <div className="command-palette-group-label">
                   {group.key === 'pinned' && <PushpinOutlined aria-hidden />}
+                  {group.key === 'actions' && <ThunderboltOutlined aria-hidden />}
                   {group.key === 'recent' && <HistoryOutlined aria-hidden />}
                   {group.key === 'entity' && <LinkOutlined aria-hidden />}
                   <span>{group.label}</span>
@@ -347,15 +492,18 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
                   runningIndex += 1
                   const rowIndex = runningIndex
                   const isActive = rowIndex === activeIndex
+                  const optionId = `${listboxId}-opt-${rowIndex}`
 
                   if (row.kind === 'entity') {
                     return (
                       <div
                         key={row.id}
+                        id={optionId}
                         role="option"
                         aria-selected={isActive}
                         data-command-active={isActive ? 'true' : undefined}
                         className={isActive ? 'command-palette-item is-active' : 'command-palette-item'}
+                        onMouseEnter={() => preloadRoute(row.entity.path)}
                         onMouseMove={event => handleItemMouseMove(rowIndex, event)}
                         onClick={() => selectRow(row)}
                       >
@@ -376,6 +524,38 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
                     )
                   }
 
+                  if (row.kind === 'action') {
+                    return (
+                      <div
+                        key={row.id}
+                        id={optionId}
+                        role="option"
+                        aria-selected={isActive}
+                        data-command-active={isActive ? 'true' : undefined}
+                        className={isActive ? 'command-palette-item is-active' : 'command-palette-item'}
+                        onMouseEnter={() => {
+                          if (row.action.preloadPath) preloadRoute(row.action.preloadPath)
+                        }}
+                        onMouseMove={event => handleItemMouseMove(rowIndex, event)}
+                        onClick={() => selectRow(row)}
+                      >
+                        <span className="command-palette-item-icon is-action" aria-hidden>
+                          {getQuickActionIcon(row.action.id, effectiveNavTheme, effectiveShortcutsHome)}
+                        </span>
+                        <div className="command-palette-item-body">
+                          <div className="command-palette-item-title-row">
+                            <span className="command-palette-item-title">{row.action.title}</span>
+                            <span className="command-palette-action-badge">{row.action.badge}</span>
+                          </div>
+                          <span className="command-palette-item-trail">{row.action.subtitle}</span>
+                        </div>
+                        <span className="command-palette-enter-hint" aria-hidden>
+                          <EnterOutlined />
+                        </span>
+                      </div>
+                    )
+                  }
+
                   const { entry } = row
                   const pinned = isPinned(entry.path)
                   const isCurrent = entry.path === normalizedCurrent
@@ -386,10 +566,12 @@ function CommandPalette({ navigation, currentPath, onNavigate }: CommandPaletteP
                   return (
                     <div
                       key={row.id}
+                      id={optionId}
                       role="option"
                       aria-selected={isActive}
                       data-command-active={isActive ? 'true' : undefined}
                       className={isActive ? 'command-palette-item is-active' : 'command-palette-item'}
+                      onMouseEnter={() => preloadRoute(entry.path)}
                       onMouseMove={event => handleItemMouseMove(rowIndex, event)}
                       onClick={() => selectRow(row)}
                     >

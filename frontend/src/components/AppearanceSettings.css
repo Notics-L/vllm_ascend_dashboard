@@ -3,6 +3,21 @@
   padding: 0;
   font-size: 18px;
 }
+
+.appearance-control .appearance-button.ant-btn:hover {
+  color: var(--brand-700);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .appearance-control .appearance-button .anticon {
+    transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .appearance-control .appearance-button:hover .anticon,
+  .appearance-control .appearance-button[aria-expanded="true"] .anticon {
+    transform: rotate(30deg);
+  }
+}
 .appearance-drawer .ant-drawer-content { background: var(--surface-raised); }
 .appearance-drawer .ant-drawer-header { border-bottom-color: var(--border-subtle); }
 .appearance-drawer .ant-drawer-title { color: var(--text-primary); font-weight: 600; }
@@ -36,6 +51,10 @@
 }
 .appearance-theme-card:hover {
   border-color: var(--brand-200);
+}
+.appearance-theme-card:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: 2px;
 }
 .appearance-theme-card.is-selected {
   border-color: var(--brand-600);
@@ -152,10 +171,23 @@
   justify-content: center;
   cursor: pointer;
   box-shadow: inset 0 2px 3px #fff6, 0 1px 2px #13274824;
-  transition: transform 140ms ease, box-shadow 140ms ease;
+  transition: box-shadow 140ms ease;
 }
-.appearance-color-swatch:hover {
-  transform: scale(1.08);
+.appearance-color-swatch:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .appearance-color-swatch {
+    transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 140ms ease;
+  }
+  .appearance-color-swatch:hover {
+    transform: scale(1.08);
+  }
+  .appearance-color-swatch:active {
+    transform: scale(0.95);
+    transition-duration: 60ms;
+  }
 }
 .appearance-color-swatch.is-selected {
   box-shadow: inset 0 2px 3px #fff6, 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--accent-base);
@@ -242,6 +274,20 @@
 }
 [data-workspace-theme="realDark"] .appearance-theme-card:hover {
   border-color: var(--border-strong);
+}
+[data-workspace-theme="realDark"] .appearance-theme-card:focus-visible,
+[data-workspace-theme="realDark"] .appearance-color-swatch:focus-visible {
+  outline-color: color-mix(in srgb, var(--brand-500, #7cb3ff) 85%, #ffffff);
+}
+[data-workspace-theme="realDark"] .appearance-control .appearance-button.ant-btn:hover {
+  color: var(--text-primary);
+}
+@media (forced-colors: active) {
+  .appearance-theme-card.is-selected,
+  .appearance-color-swatch.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 [data-workspace-theme="realDark"] .appearance-theme-card.is-selected {
   border-color: var(--brand-500);

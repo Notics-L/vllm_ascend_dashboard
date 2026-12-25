@@ -2,10 +2,10 @@ import { responseErrorText } from '../utils/requestError'
 import { useMemo, useState } from 'react'
 import {
   Table,
-  Card,
   Button,
   Tag,
   Space,
+  Statistic,
   Modal,
   Form,
   Input,
@@ -42,6 +42,8 @@ function UserManagement() {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isImportModalOpen, setIsImportModalOpen] = useState(false)
   const [searchText, setSearchText] = useState('')
+  const [roleFilter, setRoleFilter] = useState<string>('all')
+  const [statusFilter, setStatusFilter] = useState<string>('all')
   const [resetPasswordModalOpen, setResetPasswordModalOpen] = useState(false)
   const [resetPasswordUserId, setResetPasswordUserId] = useState<number | null>(null)
   const [resetPasswordUsername, setResetPasswordUsername] = useState<string>('')
@@ -56,15 +58,38 @@ function UserManagement() {
 
   const isSuperAdmin = currentUser?.role === 'super_admin'
 
+  const userStats = useMemo(() => {
+    const list = users || []
+    const active = list.filter((u) => u.is_active).length
+    const admins = list.filter((u) => u.role === 'admin' || u.role === 'super_admin').length
+    return {
+      total: list.length,
+      active,
+      admins,
+      disabled: list.length - active,
+    }
+  }, [users])
+
+  const hasActiveFilters = Boolean(searchText.trim()) || roleFilter !== 'all' || statusFilter !== 'all'
+
   const filteredUsers = useMemo(() => {
     const keyword = searchText.trim().toLowerCase()
-    if (!keyword) return users
-    return (users || []).filter(
-      (user) =>
-        user.username.toLowerCase().includes(keyword) ||
-        (user.email || '').toLowerCase().includes(keyword)
-    )
-  }, [users, searchText])
+    return (users || []).filter((user) => {
+      if (keyword && !user.username.toLowerCase().includes(keyword) && !(user.email || '').toLowerCase().includes(keyword)) {
+        return false
+      }
+      if (roleFilter !== 'all' && user.role !== roleFilter) {
+        return false
+      }
+      if (statusFilter === 'active' && !user.is_active) {
+        return false
+      }
+      if (statusFilter === 'disabled' && user.is_active) {
+        return false
+      }
+      return true
+    })
+  }, [users, searchText, roleFilter, statusFilter])
 
   // 打开新建用户弹窗
   const handleCreate = () => {
@@ -293,7 +318,7 @@ function UserManagement() {
   ]
 
   return (
-    <div className="stripe-page-container">
+    <div className="stripe-page-container ws-container-scope ws-stack">
       {/* 页面标题 */}
       <div
         className="stripe-page-header"
@@ -303,6 +328,7 @@ function UserManagement() {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: 16,
+          marginBottom: 0,
         }}
       >
         <h1 className="stripe-page-title" style={{ margin: 0, fontSize: 24, fontWeight: 400 }}>用户管理</h1>
@@ -325,38 +351,114 @@ function UserManagement() {
         </Space>
       </div>
 
-      {/* 用户列表 */}
-      <Card>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 12,
-            marginBottom: 16,
+      {/* 4 列 KPI 概览 */}
+      <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="用户概览统计">
+        <Statistic
+          title="用户总数"
+          value={userStats.total}
+          valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="正常启用"
+          value={userStats.active}
+          valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="管理员"
+          value={userStats.admins}
+          valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="已禁用"
+          value={userStats.disabled}
+          valueStyle={{
+            color: userStats.disabled > 0 ? 'var(--status-warning)' : 'var(--text-tertiary)',
+            fontVariantNumeric: 'tabular-nums',
           }}
-        >
+        />
+      </section>
+
+      {/* 筛选命令栏 */}
+      <div
+        className="ws-command-bar ws-command-bar--subtle"
+        role="toolbar"
+        aria-label="用户筛选工具栏"
+      >
+        <div className="ws-command-bar__start">
           <Input.Search
             allowClear
+            aria-label="搜索用户名或邮箱"
             placeholder="搜索用户名或邮箱"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            style={{ width: 320, maxWidth: '100%' }}
+            style={{ width: 280, maxWidth: '100%' }}
+          />
+          <Select
+            aria-label="按角色筛选"
+            value={roleFilter}
+            onChange={setRoleFilter}
+            style={{ width: 130 }}
+            options={[
+              { label: '全部角色', value: 'all' },
+              { label: '超级管理员', value: 'super_admin' },
+              { label: '管理员', value: 'admin' },
+              { label: '普通用户', value: 'user' },
+            ]}
+          />
+          <Select
+            aria-label="按状态筛选"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            style={{ width: 110 }}
+            options={[
+              { label: '全部状态', value: 'all' },
+              { label: '正常', value: 'active' },
+              { label: '禁用', value: 'disabled' },
+            ]}
           />
         </div>
-        <Table
-          columns={columns}
-          dataSource={filteredUsers}
-          loading={isLoading}
-          rowKey="id"
-          scroll={{ x: 960 }}
-          pagination={{
-            pageSize: 20,
-            showSizeChanger: false,
-          }}
-        />
-      </Card>
+        <div className="ws-command-bar__end">
+          {hasActiveFilters && (
+            <Button
+              onClick={() => {
+                setSearchText('')
+                setRoleFilter('all')
+                setStatusFilter('all')
+              }}
+            >
+              重置筛选
+            </Button>
+          )}
+          <Tag bordered={false} style={{ marginInlineEnd: 0, fontVariantNumeric: 'tabular-nums' }}>
+            共 {filteredUsers.length} 位用户
+          </Tag>
+        </div>
+      </div>
+
+      {/* 用户列表 */}
+      <section className="ws-section-card ws-section-card--flush">
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <div className="ws-section-title">用户列表</div>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="用户列表表格">
+            <Table
+              columns={columns}
+              dataSource={filteredUsers}
+              loading={isLoading}
+              rowKey="id"
+              scroll={filteredUsers.length > 0 ? { x: 960 } : undefined}
+              pagination={{
+                pageSize: 20,
+                showSizeChanger: false,
+                showTotal: (total) => `共 ${total} 位用户`,
+              }}
+            />
+          </div>
+        </div>
+      </section>
 
       {/* 新建/编辑用户弹窗 */}
       <Modal

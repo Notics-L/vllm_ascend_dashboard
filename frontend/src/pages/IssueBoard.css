@@ -45,51 +45,17 @@
   gap: 6px;
 }
 
-/* Equal-height KPI & distribution cards */
-.issue-board-kpi-row > .ant-col,
-.issue-board-dist-row > .ant-col {
-  display: flex;
-}
-
-.issue-board-kpi-row > .ant-col > .ant-card,
-.issue-board-dist-row > .ant-col > .ant-card {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-}
-
-.issue-board-kpi-row .ant-statistic-content,
-.issue-board-tabular {
+.issue-board-tabular,
+.issue-board-page .ant-statistic-content {
   font-variant-numeric: tabular-nums;
 }
 
-/* Filter toolbar: filters left, actions right, vertically centered */
-.issue-board-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-comfortable, 10px);
-  background: var(--surface-subtle);
-}
-
-.issue-board-toolbar-filters {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.issue-board-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
+/* Balance right-hand label distribution panel height against weekly bar chart */
+.issue-board-dist-scroll {
+  max-block-size: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 4px;
 }
 
 /* Distribution row spacing */

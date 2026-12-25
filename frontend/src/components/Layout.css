@@ -202,6 +202,16 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px color-mix(in srgb, var(--brand-600) 26%, transparent), 0 4px 12px rgba(28, 55, 102, 0.09);
 }
 
+.app-header .header-action-button:focus-visible,
+.app-header .header-search-button:focus-visible,
+.app-header .user-menu-trigger:focus-visible,
+.app-top-nav-item:focus-visible,
+.app-header-brand:focus-visible,
+.app-shell .app-sider-footer .sider-collapse-button.ant-btn:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: 2px;
+}
+
 .app-header .header-search-button {
   height: 36px;
   padding-inline: 12px 10px;
@@ -220,6 +230,13 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px color-mix(in srgb, var(--brand-600) 22%, transparent), 0 4px 12px rgba(28, 55, 102, 0.07);
 }
 
+.app-header .header-search-button:hover .header-search-kbd,
+.app-header .header-search-button:focus-visible .header-search-kbd {
+  border-color: var(--brand-200);
+  background: var(--brand-50);
+  color: var(--brand-700);
+}
+
 .header-search-kbd {
   display: inline-flex;
   align-items: center;
@@ -232,6 +249,7 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.4;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
 .app-shell .app-header .appearance-control .appearance-button.ant-btn {
@@ -447,6 +465,26 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   transition-duration: 50ms;
 }
 
+.app-nav .ant-menu-root :is(.ant-menu-item, .ant-menu-submenu-title):focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-top-nav-item {
+    transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), color 100ms, background-color 140ms, border-color 140ms, box-shadow 140ms;
+  }
+
+  .app-nav .ant-menu-root :is(.ant-menu-item, .ant-menu-submenu-title) {
+    transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 120ms ease-out, color 100ms ease-out, box-shadow 140ms ease-out;
+  }
+
+  .app-shell :is(.app-top-nav-item, .app-nav .ant-menu-item:not(.ant-menu-item-disabled), .app-nav .ant-menu-submenu-title):active {
+    transform: scale(0.988);
+    transition-duration: 60ms;
+  }
+}
+
 /* Keep the same icon centers and row pitch on both sides of a collapse. */
 .app-shell .ant-pro-sider.ant-layout-sider-collapsed .app-nav {
   padding: 10px 0;
@@ -536,12 +574,32 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
 
 .page-context .ant-breadcrumb a {
   color: var(--text-secondary);
-  transition: color 140ms ease;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.page-context .ant-breadcrumb a.page-context-link {
+  display: inline-block;
+  padding: 1px 6px;
+  margin: -1px -6px;
+  border-radius: 6px;
+  text-decoration: none;
 }
 
 .page-context .ant-breadcrumb a:hover {
   color: var(--brand-600);
   background: transparent;
+}
+
+.page-context .ant-breadcrumb a.page-context-link:hover {
+  color: var(--brand-700);
+  background: var(--brand-50);
+}
+
+.page-context .ant-breadcrumb a.page-context-link:focus-visible {
+  color: var(--brand-700);
+  background: var(--brand-50);
+  outline: 2px solid var(--brand-600);
+  outline-offset: 2px;
 }
 
 .page-context .ant-breadcrumb ol {
@@ -550,6 +608,10 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
 
 .page-context .ant-breadcrumb li:not(:last-child) {
   flex-shrink: 0;
+}
+
+.page-context .ant-breadcrumb li:not(:last-child) .ant-breadcrumb-link {
+  overflow: visible;
 }
 
 .page-context .ant-breadcrumb li:last-child {
@@ -695,15 +757,40 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
 
 [data-workspace-theme="realDark"] .app-header .header-search-button:hover,
 [data-workspace-theme="realDark"] .app-header .header-action-button:hover {
-  background: var(--surface-subtle);
-  border-color: var(--border-strong);
+  background: var(--surface-elevated);
+  border-color: color-mix(in srgb, var(--brand-500) 42%, var(--border-strong));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 14px rgba(2, 6, 16, 0.38);
   color: var(--text-primary);
+}
+
+[data-workspace-theme="realDark"] .app-header .header-action-button:focus-visible,
+[data-workspace-theme="realDark"] .app-header .header-search-button:focus-visible,
+[data-workspace-theme="realDark"] .app-header .user-menu-trigger:focus-visible,
+[data-workspace-theme="realDark"] .app-top-nav-item:focus-visible,
+[data-workspace-theme="realDark"] .app-header-brand:focus-visible,
+[data-workspace-theme="realDark"] .app-nav .ant-menu-root :is(.ant-menu-item, .ant-menu-submenu-title):focus-visible,
+[data-workspace-theme="realDark"] .app-shell .app-sider-footer .sider-collapse-button.ant-btn:focus-visible,
+[data-workspace-theme="realDark"] .page-context .ant-breadcrumb a.page-context-link:focus-visible {
+  outline-color: color-mix(in srgb, var(--brand-500, #7cb3ff) 85%, #ffffff);
 }
 
 [data-workspace-theme="realDark"] .header-search-kbd {
   background: var(--surface-sunken);
   border-color: var(--border-subtle);
   color: var(--text-tertiary);
+}
+
+[data-workspace-theme="realDark"] .app-header .header-search-button:hover .header-search-kbd,
+[data-workspace-theme="realDark"] .app-header .header-search-button:focus-visible .header-search-kbd {
+  border-color: color-mix(in srgb, var(--brand-500) 40%, var(--border-subtle));
+  background: var(--brand-100);
+  color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .page-context .ant-breadcrumb a.page-context-link:hover,
+[data-workspace-theme="realDark"] .page-context .ant-breadcrumb a.page-context-link:focus-visible {
+  color: var(--brand-700);
+  background: var(--brand-100);
 }
 
 /* Responsive breakpoints */
@@ -822,5 +909,11 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
     border: 1px solid Highlight;
     outline: 1px solid Highlight;
     outline-offset: -2px;
+  }
+
+  .page-context .ant-breadcrumb a.page-context-link:hover,
+  .page-context .ant-breadcrumb a.page-context-link:focus-visible {
+    text-decoration: underline;
+    outline: 1px solid Highlight;
   }
 }

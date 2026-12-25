@@ -13,16 +13,16 @@
 }
 
 .npu-demand-card {
-  background: var(--surface-raised);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-relaxed, 12px);
-  box-shadow: var(--shadow-card);
+  position: relative;
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--ws-radius, 16px);
+  box-shadow: var(--glass-shadow);
   padding: 20px 24px;
 }
 
-.npu-demand-focus-row > .ant-col {
-  display: flex;
-  flex-direction: column;
+.npu-demand-pressure {
+  container: npu-pressure / inline-size;
 }
 
 .npu-demand-pressure,
@@ -31,6 +31,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 184px;
+  overflow: clip;
 }
 
 .npu-demand-focus-heading,
@@ -69,24 +70,12 @@
 
 /* Unified section toolbar: filters left, actions right, vertically centered */
 .npu-demand-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 16px;
   margin-bottom: 16px;
 }
 
 .npu-demand-toolbar-filters,
 .npu-demand-toolbar-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 16px;
-}
-
-.npu-demand-toolbar-actions {
-  margin-left: auto;
+  gap: 10px 14px;
 }
 
 /* Soft-tinted semantic tags (Light + realDark) */
@@ -160,13 +149,20 @@
   color: var(--text-secondary);
 }
 
-/* Section 01: Resource pressure KPI tiles */
+/* Section 01: Resource pressure KPI band */
 .npu-demand-pressure-metrics {
   margin-top: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-radius: var(--ws-radius-md, 12px);
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+  box-shadow: none;
 }
 
-.npu-demand-pressure-metrics > .ant-col {
-  display: flex;
+@container npu-pressure (min-width: 600px) {
+  .npu-demand-pressure-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .npu-demand-kpi-tile {
@@ -177,14 +173,11 @@
   width: 100%;
   height: 100%;
   padding: 12px 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-standard, 8px);
-  background: var(--surface-subtle);
+  background: transparent;
 }
 
 .npu-demand-kpi-tile--alert {
   background: var(--danger-surface);
-  border-color: color-mix(in srgb, var(--status-danger) 24%, var(--border-subtle));
 }
 
 .npu-demand-pressure-metrics span {
@@ -997,6 +990,13 @@
 
 .npu-machine-heatmap-scroll {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-gutter: stable;
+}
+
+.npu-machine-heatmap-scroll:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: -2px;
 }
 
 .npu-machine-heatmap {
@@ -1159,7 +1159,7 @@
   color: var(--text-primary);
 }
 
-@media (max-width: 767px) {
+@container ws-scope (max-width: 767px) {
   .npu-demand-card {
     padding: 16px;
   }
@@ -1211,6 +1211,7 @@
   }
   .npu-demand-timeline {
     overflow-x: auto;
+    overscroll-behavior-x: contain;
   }
   .npu-demand-timeline-axis,
   .npu-demand-timeline-row {
@@ -1225,6 +1226,13 @@
   }
   .npu-demand-queue-filter .ant-select {
     flex: 1 1 160px;
+  }
+}
+
+@media (forced-colors: active) {
+  .npu-demand-card,
+  .npu-demand-pressure-metrics {
+    border-color: CanvasText;
   }
 }
 
@@ -1277,9 +1285,13 @@
   border-color: var(--border-subtle);
 }
 
+[data-workspace-theme="realDark"] .npu-demand-pressure-metrics {
+  background: color-mix(in srgb, var(--surface-canvas) 45%, var(--surface-raised));
+  border-color: var(--border-subtle);
+}
+
 [data-workspace-theme="realDark"] .npu-demand-kpi-tile--alert {
-  background: color-mix(in srgb, var(--status-danger) 10%, var(--surface-subtle));
-  border-color: color-mix(in srgb, var(--status-danger) 28%, var(--border-subtle));
+  background: color-mix(in srgb, var(--status-danger) 12%, var(--surface-subtle));
 }
 
 [data-workspace-theme="realDark"] .npu-demand-capacity-bar {

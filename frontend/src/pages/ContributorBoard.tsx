@@ -1,7 +1,7 @@
 import { isAxiosError } from 'axios'
 import { responseErrorText } from '../utils/requestError'
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import { LoadingState } from '../components/LoadingFeedback'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import * as echarts from 'echarts'
 import {useNavigate, useParams} from 'react-router-dom'
 
@@ -28,6 +28,7 @@ import {
   InputNumber,
   message,
   Modal,
+  Popover,
   Progress,
   Radio,
   Result,
@@ -59,6 +60,7 @@ import {
   DownloadOutlined,
   FlagOutlined,
   GithubOutlined,
+  InfoCircleOutlined,
   ReloadOutlined,
   RocketOutlined,
   SearchOutlined,
@@ -517,7 +519,7 @@ function QuadSubChart({
         </span>
       }
       style={{ width: '100%' }}
-      bodyStyle={{ padding: '4px 8px 8px' }}
+      styles={{ body: { padding: '4px 8px 8px' } }}
     >
       <div ref={containerRef} style={{ height, width: '100%' }} />
     </Card>
@@ -677,6 +679,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
   const [searchLogin, setSearchLogin] = useState('')
   const [quadrantData, setQuadrantData] = useState<QuadrantData | null>(null)
   const [quadrantLoading, setQuadrantLoading] = useState(true)
+  const [quadrantHasLoaded, setQuadrantHasLoaded] = useState(false)
   const [quadrantError, setQuadrantError] = useState<string | null>(null)
   const [yAxisType, setYAxisType] = useState('review_count')
   const [viewMode, setViewMode] = useState<ViewMode>('single')
@@ -716,6 +719,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
       setQuadrantError('贡献分布加载失败，请稍后重试')
     } finally {
       setQuadrantLoading(false)
+      setQuadrantHasLoaded(true)
     }
   }, [])
 
@@ -773,77 +777,87 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
   const quadCounts = quadrantData?.quadrant_counts ?? {}
 
   return (
-    <Spin spinning={quadrantLoading}>
+    <div className="ws-stack">
       {quadrantError && (
-        <Alert type="error" showIcon message={quadrantError} style={{ marginBottom: 12 }} />
+        <Alert type="error" showIcon message={quadrantError} />
       )}
-      <Row gutter={[16, 16]}>
+      <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="贡献分布四象限人数统计">
         {quadOrder.map(q => (
-          <Col span={6} key={q}>
-            <Card size="small" style={{ height: '100%' }}>
-              <Statistic title={distributionLabels[q]} value={quadCounts[q] ?? 0} valueStyle={{ color: quadrantCssColors[q], fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
+          <Statistic
+            key={q}
+            title={distributionLabels[q]}
+            value={quadCounts[q] ?? 0}
+            valueStyle={{ color: quadrantCssColors[q], fontVariantNumeric: 'tabular-nums' }}
+          />
         ))}
+      </section>
 
-        <Col span={24}>
-          <Card
-            title="贡献分布图（相对位置）"
-            extra={
-              <Space size="small" wrap>
-                <Tag color="blue">
-                  数据截至 {quadrantData?.last_synced_at ? fromTimezoneNow(quadrantData.last_synced_at) : '未知'}
-                </Tag>
-                <Radio.Group size="small" value={viewMode} onChange={e => setViewMode(e.target.value)}>
-                  <Radio.Button value="single">单图</Radio.Button>
-                  <Radio.Button value="quad">四分图</Radio.Button>
-                </Radio.Group>
-                <Select
-                  size="small"
-                  value={yAxisType}
-                  onChange={v => setYAxisType(v)}
-                  options={axisOptions}
-                  style={{ width: 110 }}
-                />
-                <Input
-                  placeholder="输入用户名模糊搜索"
-                  value={searchLogin}
-                  onChange={e => setSearchLogin(e.target.value)}
-                  allowClear
-                  size="small"
-                  style={{ width: 200 }}
-                  prefix={<SearchOutlined />}
-                  onPressEnter={handleLocate}
-                />
-              </Space>
-            }
-            bodyStyle={{ padding: '4px 8px 8px' }}
-          >
-            {scatterData.length > 0 ? (
-              viewMode === 'single' ? (
-                <SingleChart key="single" data={scatterData} yLabel={yLabel} quadX={quadX} quadY={quadY} highlightedLogins={highlightedLogins} height={700} />
-              ) : (
-                <Row gutter={[16, 16]}>
-                  {quadOrder.map((q, i) => (
-                    <Col span={12} key={q}>
-                      <QuadSubChart
-                        key={`${q}-${i}`}
-                        option={quadOptions[i]}
-                        title={distributionLabels[q]}
-                        color={quadrantCssColors[q]}
-                        count={quadCounts[q] ?? 0}
-                      />
-                    </Col>
-                  ))}
-                </Row>
-              )
+      <section
+        className="ws-section-card"
+        style={{ position: 'relative' }}
+        aria-busy={quadrantLoading}
+      >
+        {quadrantLoading && quadrantHasLoaded && <RefreshProgress label="正在刷新贡献分布" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <div className="ws-section-title">贡献分布图（相对位置）</div>
+          </div>
+          <div className="ws-section-actions">
+            <Tag color="blue" style={{ margin: 0 }}>
+              数据截至 {quadrantData?.last_synced_at ? fromTimezoneNow(quadrantData.last_synced_at) : '未知'}
+            </Tag>
+            <Radio.Group size="small" value={viewMode} onChange={e => setViewMode(e.target.value)}>
+              <Radio.Button value="single">单图</Radio.Button>
+              <Radio.Button value="quad">四分图</Radio.Button>
+            </Radio.Group>
+            <Select
+              size="small"
+              aria-label="Y轴指标"
+              value={yAxisType}
+              onChange={v => setYAxisType(v)}
+              options={axisOptions}
+              style={{ width: 110 }}
+            />
+            <Input
+              placeholder="输入用户名模糊搜索"
+              aria-label="搜索贡献者用户名"
+              value={searchLogin}
+              onChange={e => setSearchLogin(e.target.value)}
+              allowClear
+              size="small"
+              style={{ width: 200 }}
+              prefix={<SearchOutlined />}
+              onPressEnter={handleLocate}
+            />
+          </div>
+        </div>
+        <div className="ws-section-body" style={{ padding: '12px 16px 16px' }}>
+          {quadrantLoading && !quadrantHasLoaded ? (
+            <LoadingState label="正在加载贡献分布..." />
+          ) : scatterData.length > 0 ? (
+            viewMode === 'single' ? (
+              <SingleChart key="single" data={scatterData} yLabel={yLabel} quadX={quadX} quadY={quadY} highlightedLogins={highlightedLogins} height={700} />
             ) : (
-              <Empty description="暂无数据 — 先执行同步采集" style={{ padding: '48px 0' }} />
-            )}
-          </Card>
-        </Col>
-      </Row>
-    </Spin>
+              <div className="ws-bento-2col">
+                {quadOrder.map((q, i) => (
+                  <QuadSubChart
+                    key={`${q}-${i}`}
+                    option={quadOptions[i]}
+                    title={distributionLabels[q]}
+                    color={quadrantCssColors[q]}
+                    count={quadCounts[q] ?? 0}
+                  />
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="ws-empty-state">
+              <Empty description="暂无数据 — 先执行同步采集" />
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
   )
 }
 
@@ -879,12 +893,13 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
   const [rankingDays, setRankingDays] = useState(30)
   const [rankingError, setRankingError] = useState<string | null>(null)
   const [rankingSyncedAt, setRankingSyncedAt] = useState<string | null>(null)
-  const [, setHasLoadedOnce] = useState(false)
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false)
   // 排行榜展示累计贡献分层；四象限看板保留独立维度选择
 
   const [searchText, setSearchText] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [exportingCsv, setExportingCsv] = useState(false)
+  const [methodologyOpen, setMethodologyOpen] = useState(false)
   const [sortModalOpen, setSortModalOpen] = useState(false)
   const [sortRules, setSortRules] = useState<SortRule[]>([{ field: 'contribution_score', order: 'desc' }])
   const fetchSeqRef = useRef(0)
@@ -930,6 +945,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
     } finally {
       if (seq === fetchSeqRef.current) {
         setRankingLoading(false)
+        setHasLoadedOnce(true)
       }
     }
   }, [roleType, selectedRepo, sortRules, quadrantFilter, rankingDays, debouncedSearch])
@@ -1200,101 +1216,167 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
   ).join(' → ')
 
   return (
-    <Spin spinning={rankingLoading}>
+    <div className="ws-stack">
       <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 12,
-          marginBottom: 16,
-        }}
+        className="ws-command-bar ws-command-bar--subtle"
+        role="toolbar"
+        aria-label="排行榜筛选与操作"
       >
-        <Space wrap align="center">
-          <Button type={roleType === 'author' ? 'primary' : 'default'} onClick={() => { setRoleType('author'); setPagination(p => ({ ...p, current: 1 })) }}>贡献者排行</Button>
-          <Button type={roleType === 'reviewer' ? 'primary' : 'default'} onClick={() => { setRoleType('reviewer'); setPagination(p => ({ ...p, current: 1 })) }}>评审人排行</Button>
-          <Divider type="vertical" />
-          <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>活跃窗口:</span>
-          <Select
-            value={rankingDays}
-            onChange={(v) => { setRankingDays(v); setPagination(p => ({ ...p, current: 1 })) }}
-            style={{ width: 120 }}
-            options={[
-              { label: '近 7 天', value: 7 },
-              { label: '近 30 天', value: 30 },
-              { label: '近 60 天', value: 60 },
-              { label: '近 90 天', value: 90 },
-              { label: '近 180 天', value: 180 },
-              { label: '近 365 天', value: 365 },
-              { label: '全部时间', value: 3650 },
-            ]}
-          />
-          <Divider type="vertical" />
-          <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>象限筛选:</span>
-          <Button type={!quadrantFilter ? 'primary' : 'default'} onClick={() => { setQuadrantFilter(''); setPagination(p => ({ ...p, current: 1 })) }}>全部</Button>
-          {['INCENTIVE', 'IMPROVE', 'ENCOURAGE', 'REPLACE'].map(q => (
+        <div className="ws-command-bar__start">
+          <div role="group" aria-label="榜单角色" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Button
-              key={q}
-              type="default"
-              onClick={() => { setQuadrantFilter(q); setPagination(p => ({ ...p, current: 1 })) }}
-              style={
-                quadrantFilter === q
-                  ? {
-                      borderColor: quadrantCssColors[q],
-                      background: `color-mix(in srgb, ${quadrantCssColors[q]} 14%, transparent)`,
-                      color: quadrantCssColors[q],
-                    }
-                  : {
-                      borderColor: `color-mix(in srgb, ${quadrantCssColors[q]} 38%, transparent)`,
-                      color: quadrantCssColors[q],
-                    }
-              }
+              type={roleType === 'author' ? 'primary' : 'default'}
+              aria-pressed={roleType === 'author'}
+              onClick={() => { setRoleType('author'); setPagination(p => ({ ...p, current: 1 })) }}
             >
-              {quadrantLabels[q]}
+              贡献者排行
             </Button>
-          ))}
-          <Divider type="vertical" />
-          <Tag color="default" style={{ margin: 0 }}>
-            分数与分层按累计贡献计算；代码行只统计 merged PR；Review 为提交次数；Approval 为历史 APPROVED 次数；开放 PR 为当前仍 Open 的 PR；活跃窗口只筛选期间有活动的贡献者
-          </Tag>
+            <Button
+              type={roleType === 'reviewer' ? 'primary' : 'default'}
+              aria-pressed={roleType === 'reviewer'}
+              onClick={() => { setRoleType('reviewer'); setPagination(p => ({ ...p, current: 1 })) }}
+            >
+              评审人排行
+            </Button>
+          </div>
+          <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
+          <div role="group" aria-label="活跃窗口" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>活跃窗口:</span>
+            <Select
+              aria-label="活跃窗口"
+              value={rankingDays}
+              onChange={(v) => { setRankingDays(v); setPagination(p => ({ ...p, current: 1 })) }}
+              style={{ width: 120 }}
+              options={[
+                { label: '近 7 天', value: 7 },
+                { label: '近 30 天', value: 30 },
+                { label: '近 60 天', value: 60 },
+                { label: '近 90 天', value: 90 },
+                { label: '近 180 天', value: 180 },
+                { label: '近 365 天', value: 365 },
+                { label: '全部时间', value: 3650 },
+              ]}
+            />
+          </div>
+          <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
+          <div role="group" aria-label="象限筛选" style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>象限筛选:</span>
+            <Button
+              type={!quadrantFilter ? 'primary' : 'default'}
+              aria-pressed={!quadrantFilter}
+              onClick={() => { setQuadrantFilter(''); setPagination(p => ({ ...p, current: 1 })) }}
+            >
+              全部
+            </Button>
+            {['INCENTIVE', 'IMPROVE', 'ENCOURAGE', 'REPLACE'].map(q => (
+              <Button
+                key={q}
+                type="default"
+                aria-pressed={quadrantFilter === q}
+                onClick={() => { setQuadrantFilter(q); setPagination(p => ({ ...p, current: 1 })) }}
+                style={
+                  quadrantFilter === q
+                    ? {
+                        borderColor: quadrantCssColors[q],
+                        background: `color-mix(in srgb, ${quadrantCssColors[q]} 14%, transparent)`,
+                        color: quadrantCssColors[q],
+                      }
+                    : {
+                        borderColor: `color-mix(in srgb, ${quadrantCssColors[q]} 38%, transparent)`,
+                        color: quadrantCssColors[q],
+                      }
+                }
+              >
+                {quadrantLabels[q]}
+              </Button>
+            ))}
+          </div>
+        </div>
+        <div className="ws-command-bar__end">
           <Tag color="blue" style={{ margin: 0 }}>
             数据截至 {rankingSyncedAt ? fromTimezoneNow(rankingSyncedAt) : '未知'}
           </Tag>
-        </Space>
-        <Space wrap align="center">
-          <Button icon={<ReloadOutlined />} onClick={() => { fetchRanking(pagination.current, pagination.pageSize) }}>刷新数据</Button>
-          <Button icon={<DownloadOutlined />} loading={exportingCsv} onClick={handleExportCSV}>导出CSV</Button>
-        </Space>
+          <Button
+            icon={<ReloadOutlined spin={rankingLoading && hasLoadedOnce} />}
+            onClick={() => { fetchRanking(pagination.current, pagination.pageSize) }}
+          >
+            刷新数据
+          </Button>
+          <Button icon={<DownloadOutlined />} loading={exportingCsv} onClick={handleExportCSV}>
+            导出CSV
+          </Button>
+        </div>
       </div>
 
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col span={6}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic title="贡献者（作者）人数" value={roleStats?.developer_count ?? 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic title="评审人人数" value={roleStats?.reviewer_count ?? 0} valueStyle={{ color: 'var(--brand-500)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic title="总 PR 数" value={roleStats?.total_pr ?? 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic title="代码增删总行数" value={roleStats?.total_code_lines ?? 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-      </Row>
+      <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="排行榜核心统计">
+        <Statistic
+          title="贡献者（作者）人数"
+          value={roleStats?.developer_count ?? 0}
+          valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="评审人人数"
+          value={roleStats?.reviewer_count ?? 0}
+          valueStyle={{ color: 'var(--brand-500)', fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="总 PR 数"
+          value={roleStats?.total_pr ?? 0}
+          valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="代码增删总行数"
+          value={roleStats?.total_code_lines ?? 0}
+          valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }}
+        />
+      </section>
 
-      <Card
-        title={`排行榜 - ${roleTypeLabel}${selectedRepo ? ` (${selectedRepo})` : ''}`}
-        extra={
-          <Space>
+      <section
+        className="ws-section-card ws-section-card--flush"
+        style={{ position: 'relative' }}
+        aria-busy={rankingLoading}
+      >
+        {rankingLoading && hasLoadedOnce && <RefreshProgress label="正在刷新排行榜" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <div className="ws-section-title">
+              <span>{`排行榜 - ${roleTypeLabel}${selectedRepo ? ` (${selectedRepo})` : ''}`}</span>
+              <Popover
+                open={methodologyOpen}
+                onOpenChange={setMethodologyOpen}
+                trigger="click"
+                placement="bottomLeft"
+                title="统计口径说明"
+                content={
+                  <div style={{ maxWidth: 360 }}>
+                    分数与分层按累计贡献计算；代码行只统计 merged PR；Review 为提交次数；Approval 为历史 APPROVED 次数；开放 PR 为当前仍 Open 的 PR；活跃窗口只筛选期间有活动的贡献者
+                  </div>
+                }
+              >
+                <button
+                  type="button"
+                  aria-label="查看排行榜统计口径说明"
+                  aria-expanded={methodologyOpen}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    minInlineSize: 24,
+                    minBlockSize: 24,
+                    padding: 0,
+                    border: 0,
+                    background: 'transparent',
+                    color: 'var(--text-tertiary)',
+                    cursor: 'pointer',
+                    borderRadius: 4,
+                  }}
+                >
+                  <InfoCircleOutlined aria-hidden="true" />
+                </button>
+              </Popover>
+            </div>
+          </div>
+          <div className="ws-section-actions">
             <Input.Search
               placeholder="搜索用户名/工号/公司"
               value={searchText}
@@ -1321,32 +1403,48 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
             {sortRules.length > 0 && (
               <Button danger size="small" onClick={() => { setSortRules([]); setPagination(p => ({ ...p, current: 1 })) }}>清除排序</Button>
             )}
-          </Space>
-        }
-      >
-        {rankingError && (
-          <Alert type="error" showIcon message={rankingError} style={{ marginBottom: 12 }} />
-        )}
-        <Table
-          columns={rankingColumns}
-          dataSource={displayData}
-          rowKey="login"
-          loading={rankingLoading}
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            current: pagination.current,
-            pageSize: pagination.pageSize,
-            total: rankingTotal,
-            pageSizeOptions: [10, 20, 50],
-            showSizeChanger: true,
-            showTotal: (total) => `共 ${total} 条`,
-            showQuickJumper: true,
-            onChange: (page, size) => {
-              setPagination({ current: page, pageSize: size })
-            },
-          }}
-        />
-      </Card>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          {rankingError && (
+            <div style={{ padding: '12px 16px 0' }}>
+              <Alert type="error" showIcon message={rankingError} />
+            </div>
+          )}
+          {rankingLoading && !hasLoadedOnce ? (
+            <LoadingState label="正在加载排行榜..." />
+          ) : displayData.length === 0 ? (
+            <div className="ws-empty-state">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={searchText.trim() || quadrantFilter ? '当前筛选条件下暂无匹配贡献者' : '暂无排行榜数据'}
+              />
+            </div>
+          ) : (
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="贡献者排行榜表格">
+              <Table
+                columns={rankingColumns}
+                dataSource={displayData}
+                rowKey="login"
+                loading={false}
+                scroll={{ x: 'max-content' }}
+                pagination={{
+                  current: pagination.current,
+                  pageSize: pagination.pageSize,
+                  total: rankingTotal,
+                  pageSizeOptions: [10, 20, 50],
+                  showSizeChanger: true,
+                  showTotal: (total) => `共 ${total} 条`,
+                  showQuickJumper: true,
+                  onChange: (page, size) => {
+                    setPagination({ current: page, pageSize: size })
+                  },
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </section>
 
       <Modal
         title="配置排序规则"
@@ -1386,7 +1484,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
           </div>
         )}
       </Modal>
-    </Spin>
+    </div>
   )
 }
 
@@ -1510,7 +1608,7 @@ function CronModal({ open, cron, onChange, onClose }: {
       title="设置全量同步时间"
       open={open}
       onCancel={onClose}
-      destroyOnClose={false}
+      destroyOnHidden={false}
       maskClosable
       width={480}
       footer={[
@@ -3046,7 +3144,7 @@ function ContributorDetailPage() {
       </Row>
 
       {(detail.ci_failure_count || detail.first_review_hours_avg != null || detail.merge_hours_avg != null || detail.ci_duration_hours_avg != null) && (
-        <Card size="small" title={<><ClockCircleOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />PR 效率（来自 PR 流水线）</>} style={{ marginTop: 16, borderRadius: 12 }} bodyStyle={{ padding: '16px 20px' }}>
+        <Card size="small" title={<><ClockCircleOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />PR 效率（来自 PR 流水线）</>} style={{ marginTop: 16, borderRadius: 12 }} styles={{ body: { padding: '16px 20px' } }}>
           <Row gutter={[16, 16]}>
             {detail.ci_failure_count != null && (
               <Col span={6}>
@@ -3741,7 +3839,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
       <Row gutter={[16, 16]}>
         {itemCards.map((card, i) => (
           <Col xs={24} md={8} key={i}>
-            <Card size="small" title={card.title} extra={card.extra} style={cardStyle} bodyStyle={{ padding: '16px 20px' }}>
+            <Card size="small" title={card.title} extra={card.extra} style={cardStyle} styles={{ body: { padding: '16px 20px' } }}>
               {card.children}
             </Card>
           </Col>
@@ -3749,7 +3847,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
       </Row>
 
       {(currentRecord && (currentRecord.status === 'running' || currentRecord.status === 'pending')) && (
-        <Card size="small" style={{ ...cardStyle, height: undefined, marginTop: 16 }} bodyStyle={{ padding: '16px 20px' }}
+        <Card size="small" style={{ ...cardStyle, height: undefined, marginTop: 16 }} styles={{ body: { padding: '16px 20px' } }}
           extra={
             <Button danger size="small" icon={<StopOutlined />} loading={cancelling} onClick={handleCancel}>
               终止同步
@@ -4347,7 +4445,7 @@ function ScheduleSettingsPanel() {
         >
           <Input />
         </Form.Item>
-        <Card size="small" style={cardStyle} bodyStyle={{ padding: '24px 32px' }}
+        <Card size="small" style={cardStyle} styles={{ body: { padding: '24px 32px' } }}
           title={
             <Space>
               <ClockCircleOutlined style={{ color: 'var(--brand-600)', fontSize: 18 }} />
@@ -4420,7 +4518,7 @@ function ScheduleSettingsPanel() {
 
 function SyncTab({ selectedRepo }: { selectedRepo?: string }) {
   return (
-    <Card size="small" bordered={false} style={{ borderRadius: 12 }} bodyStyle={{ padding: '0 0 0 0' }}>
+    <Card size="small" variant="borderless" style={{ borderRadius: 12 }} styles={{ body: { padding: 0 } }}>
       <Tabs
         tabPosition="left"
         items={[
@@ -4519,15 +4617,39 @@ function ContributorBoard() {
    ]
 
     return (
-     <div className="stripe-project-page">
-        <div className="stripe-page-header">
-          <Title level={3} className="stripe-page-title">
-            <GithubOutlined className="stripe-page-icon" />
-            贡献者与提交分析
-          </Title>
-          <Text className="stripe-page-description">
-            贡献者与提交分析
-          </Text>
+     <div className="stripe-project-page ws-container-scope ws-stack">
+        <div
+          className="stripe-page-header"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px 16px',
+            marginBottom: 0,
+          }}
+        >
+          <div>
+            <Title level={3} className="stripe-page-title">
+              <GithubOutlined className="stripe-page-icon" />
+              贡献者与提交分析
+            </Title>
+            <Text className="stripe-page-description">
+              贡献者与提交分析
+            </Text>
+          </div>
+          {repos.length > 0 && (
+            <Select
+              allowClear
+              aria-label="选择仓库"
+              placeholder="选择仓库（影响所有 Tab）"
+              value={selectedRepo}
+              onChange={setSelectedRepo}
+              style={{ width: 260 }}
+              options={repos.map(r => ({ label: r, value: r }))}
+              suffixIcon={<SearchOutlined />}
+            />
+          )}
         </div>
 
         {repos.length === 0 && (
@@ -4538,21 +4660,7 @@ function ContributorBoard() {
             extra={<Button type="primary" onClick={() => { setActiveTab('sync'); setSelectedRepo(undefined) }}>前往数据同步</Button>}
             style={{ padding: '40px 0' }}
           />
-      )}
-
-        {repos.length > 0 && (
-         <div style={{ marginBottom: 12, display: 'flex', gap: 12, alignItems: 'center' }}>
-           <Select
-             allowClear
-             placeholder="选择仓库（影响所有 Tab）"
-             value={selectedRepo}
-             onChange={setSelectedRepo}
-             style={{ width: 260 }}
-             options={repos.map(r => ({ label: r, value: r }))}
-             suffixIcon={<SearchOutlined />}
-           />
-         </div>
-       )}
+        )}
 
        <Tabs
         activeKey={activeTab}

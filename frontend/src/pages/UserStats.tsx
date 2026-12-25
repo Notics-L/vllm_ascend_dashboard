@@ -1,33 +1,12 @@
-import { useState, useEffect } from 'react'
-import { Card, Row, Col, Statistic, Typography, Select, Spin, Table, Tag, Empty } from 'antd'
-import { UserOutlined, LoginOutlined, BarChartOutlined, RiseOutlined } from '@ant-design/icons'
+import { useState, useEffect, useCallback } from 'react'
+import { Button, Statistic, Typography, Select, Table, Tag, Empty } from 'antd'
+import { UserOutlined, LoginOutlined, BarChartOutlined, RiseOutlined, ReloadOutlined } from '@ant-design/icons'
 import { getLoginStats, getFeatureUsageStats, LoginStatsResponse, FeatureUsageStatsResponse } from '../services/auth'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 
-const { Title } = Typography
+const { Title, Text } = Typography
 
 const TREND_BAR_MAX_HEIGHT = 120
-
-const kpiTileStyle: React.CSSProperties = {
-  height: '100%',
-  padding: '14px 16px',
-  borderRadius: 'var(--radius-comfortable, 10px)',
-  border: '1px solid var(--border-subtle)',
-  background: 'var(--surface-subtle)',
-}
-
-const sectionDividerStyle: React.CSSProperties = {
-  marginTop: 20,
-  paddingTop: 20,
-  borderTop: '1px solid var(--border-subtle)',
-}
-
-const centeredStateStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  minHeight: 180,
-  padding: '24px 0',
-}
 
 function TrendChart({ data, max }: { data: Array<{ date: string; count: number }>; max: number }) {
   if (!data.length) {
@@ -88,124 +67,335 @@ function UserStats() {
   const [loadingUsage, setLoadingUsage] = useState(false)
 
   const dayOptions = [{ label: '最近7天', value: 7 }, { label: '最近30天', value: 30 }, { label: '最近90天', value: 90 }]
-  const loadLogin = async (d: number) => { setLoadingLogin(true); try { setLoginStats(await getLoginStats(d)) } catch (e) { console.error('Login stats failed:', e) } finally { setLoadingLogin(false) } }
-  const loadUsage = async (d: number) => { setLoadingUsage(true); try { setUsageStats(await getFeatureUsageStats(d)) } catch (e) { console.error('Feature usage stats failed:', e) } finally { setLoadingUsage(false) } }
 
-  useEffect(() => { loadLogin(loginDays); loadUsage(usageDays) }, [loginDays, usageDays])
+  const loadLogin = useCallback(async (d: number) => {
+    setLoadingLogin(true)
+    try {
+      setLoginStats(await getLoginStats(d))
+    } catch (e) {
+      console.error('Login stats failed:', e)
+    } finally {
+      setLoadingLogin(false)
+    }
+  }, [])
+
+  const loadUsage = useCallback(async (d: number) => {
+    setLoadingUsage(true)
+    try {
+      setUsageStats(await getFeatureUsageStats(d))
+    } catch (e) {
+      console.error('Feature usage stats failed:', e)
+    } finally {
+      setLoadingUsage(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadLogin(loginDays)
+  }, [loginDays, loadLogin])
+
+  useEffect(() => {
+    void loadUsage(usageDays)
+  }, [usageDays, loadUsage])
+
+  const topLoginUsers = loginStats?.top_users_by_login_count ?? []
+  const featureRanking = usageStats?.feature_ranking ?? []
+  const userActivityRanking = usageStats?.user_activity_ranking ?? []
 
   return (
-    <div className="stripe-ci-page">
-      <div className="stripe-page-header">
+    <div className="stripe-ci-page ws-container-scope ws-stack">
+      <div className="stripe-page-header" style={{ marginBottom: 0 }}>
         <Title level={3} className="stripe-page-title">
           <BarChartOutlined style={{ marginRight: 8, color: 'var(--brand-600)' }} />用户统计
         </Title>
       </div>
-      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-        <Col span={24}>
-          <Card title="活跃统计" extra={<Select value={loginDays} onChange={setLoginDays} options={dayOptions} style={{ width: 120 }} />}>
-            {loadingLogin ? (
-              <div style={centeredStateStyle}><Spin /></div>
+
+      {/* 周期筛选命令栏 */}
+      <div
+        className="ws-command-bar ws-command-bar--subtle"
+        role="toolbar"
+        aria-label="统计周期筛选"
+      >
+        <div className="ws-command-bar__start">
+          <div role="group" aria-label="活跃统计周期" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <Text type="secondary">活跃周期:</Text>
+            <Select
+              aria-label="活跃统计周期"
+              value={loginDays}
+              onChange={setLoginDays}
+              options={dayOptions}
+              style={{ width: 120 }}
+            />
+          </div>
+          <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
+          <div role="group" aria-label="功能使用周期" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <Text type="secondary">功能使用周期:</Text>
+            <Select
+              aria-label="功能使用周期"
+              value={usageDays}
+              onChange={setUsageDays}
+              options={dayOptions}
+              style={{ width: 120 }}
+            />
+          </div>
+        </div>
+        <div className="ws-command-bar__end">
+          {usageStats && (
+            <Tag bordered={false} color="blue" style={{ marginInlineEnd: 0, fontVariantNumeric: 'tabular-nums' }}>
+              总请求次数 {usageStats.total_requests}
+            </Tag>
+          )}
+          <Button
+            icon={<ReloadOutlined spin={loadingLogin || loadingUsage} />}
+            onClick={() => {
+              void loadLogin(loginDays)
+              void loadUsage(usageDays)
+            }}
+          >
+            刷新
+          </Button>
+        </div>
+      </div>
+
+      {/* 4 列活跃指标带 */}
+      <section
+        className="ws-kpi-band ws-kpi-band--cols-4"
+        style={{ position: 'relative' }}
+        aria-label="用户活跃核心指标"
+        aria-busy={loadingLogin}
+      >
+        {loadingLogin && loginStats && <RefreshProgress label="正在刷新活跃指标" />}
+        <Statistic
+          title="总用户数"
+          value={loginStats?.total_users ?? '-'}
+          prefix={<UserOutlined style={{ color: 'var(--brand-600)' }} />}
+          valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="今日活跃"
+          value={loginStats?.active_users_today ?? '-'}
+          prefix={<LoginOutlined style={{ color: 'var(--status-success)' }} />}
+          valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="7日活跃"
+          value={loginStats?.active_users_7days ?? '-'}
+          prefix={<RiseOutlined style={{ color: 'var(--brand-600)' }} />}
+          valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+        />
+        <Statistic
+          title="30日活跃"
+          value={loginStats?.active_users_30days ?? '-'}
+          prefix={<RiseOutlined style={{ color: 'var(--brand-600)' }} />}
+          valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+        />
+      </section>
+
+      {/* 活跃趋势 + 活跃用户排行 */}
+      <div className="ws-bento-7-5">
+        <section
+          className="ws-section-card"
+          style={{ position: 'relative' }}
+          aria-busy={loadingLogin}
+        >
+          {loadingLogin && loginStats && <RefreshProgress label="正在刷新活跃趋势" />}
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">活跃趋势</div>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" style={{ fontSize: 12 }}>近 {loginDays} 天</Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            {loadingLogin && !loginStats ? (
+              <LoadingState label="正在加载活跃趋势..." />
             ) : loginStats ? (
-              <>
-                <Row gutter={[16, 16]}>
-                  <Col xs={12} sm={12} md={6}>
-                    <div style={kpiTileStyle}>
-                      <Statistic title="总用户数" value={loginStats.total_users} prefix={<UserOutlined style={{ color: 'var(--brand-600)' }} />} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-                    </div>
-                  </Col>
-                  <Col xs={12} sm={12} md={6}>
-                    <div style={kpiTileStyle}>
-                      <Statistic title="今日活跃" value={loginStats.active_users_today} prefix={<LoginOutlined style={{ color: 'var(--status-success)' }} />} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-                    </div>
-                  </Col>
-                  <Col xs={12} sm={12} md={6}>
-                    <div style={kpiTileStyle}>
-                      <Statistic title="7日活跃" value={loginStats.active_users_7days} prefix={<RiseOutlined style={{ color: 'var(--brand-600)' }} />} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-                    </div>
-                  </Col>
-                  <Col xs={12} sm={12} md={6}>
-                    <div style={kpiTileStyle}>
-                      <Statistic title="30日活跃" value={loginStats.active_users_30days} prefix={<RiseOutlined style={{ color: 'var(--brand-600)' }} />} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-                    </div>
-                  </Col>
-                </Row>
-                <div style={sectionDividerStyle}>
-                  <Title level={5} style={{ marginTop: 0 }}>活跃趋势</Title>
-                  <TrendChart data={loginStats.login_trend} max={Math.max(...loginStats.login_trend.map(t => t.count), 1)} />
-                </div>
-                <div style={sectionDividerStyle}>
-                  <Title level={5} style={{ marginTop: 0 }}>活跃用户排行</Title>
-                  <Table dataSource={loginStats.top_users_by_login_count} rowKey="user_id" size="small" pagination={false}
-                    columns={[
-                      { title: '用户名', dataIndex: 'username' },
-                      {
-                        title: '活跃次数',
-                        dataIndex: 'login_count',
-                        sorter: (a, b) => a.login_count - b.login_count,
-                        render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
-                      },
-                    ]} />
-                </div>
-              </>
+              <TrendChart
+                data={loginStats.login_trend}
+                max={Math.max(...loginStats.login_trend.map((t) => t.count), 1)}
+              />
             ) : (
-              <div style={centeredStateStyle}><Empty description="暂无活跃统计数据" /></div>
+              <div className="ws-empty-state">
+                <Empty description="暂无活跃统计数据" />
+              </div>
             )}
-          </Card>
-        </Col>
-        <Col span={24}>
-          <Card title="功能使用统计" extra={<Select value={usageDays} onChange={setUsageDays} options={dayOptions} style={{ width: 120 }} />}>
-            {loadingUsage ? (
-              <div style={centeredStateStyle}><Spin /></div>
+          </div>
+        </section>
+
+        <section
+          className="ws-section-card ws-section-card--flush"
+          style={{ position: 'relative' }}
+          aria-busy={loadingLogin}
+        >
+          {loadingLogin && loginStats && <RefreshProgress label="正在刷新活跃用户排行" />}
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">活跃用户排行</div>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" style={{ fontSize: 12 }}>近 {loginDays} 天</Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            {loadingLogin && !loginStats ? (
+              <LoadingState label="正在加载活跃用户排行..." />
+            ) : loginStats ? (
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="活跃用户排行表">
+                <Table
+                  dataSource={topLoginUsers}
+                  rowKey="user_id"
+                  size="small"
+                  pagination={false}
+                  scroll={topLoginUsers.length > 0 ? { x: 320 } : undefined}
+                  columns={[
+                    { title: '用户名', dataIndex: 'username' },
+                    {
+                      title: '活跃次数',
+                      dataIndex: 'login_count',
+                      align: 'right',
+                      sorter: (a, b) => a.login_count - b.login_count,
+                      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
+                    },
+                  ]}
+                />
+              </div>
+            ) : (
+              <div className="ws-empty-state">
+                <Empty description="暂无活跃统计数据" />
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* 功能使用排行 + 用户活跃排行：2 列 Bento */}
+      <div className="ws-bento-2col">
+        <section
+          className="ws-section-card ws-section-card--flush"
+          style={{ position: 'relative' }}
+          aria-busy={loadingUsage}
+        >
+          {loadingUsage && usageStats && <RefreshProgress label="正在刷新功能使用排行" />}
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">功能使用排行</div>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" style={{ fontSize: 12 }}>近 {usageDays} 天</Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            {loadingUsage && !usageStats ? (
+              <LoadingState label="正在加载功能使用排行..." />
             ) : usageStats ? (
-              <>
-                <Row gutter={[16, 16]}>
-                  <Col xs={24} sm={12} md={6}>
-                    <div style={kpiTileStyle}>
-                      <Statistic title="总请求次数" value={usageStats.total_requests} prefix={<BarChartOutlined style={{ color: 'var(--brand-600)' }} />} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-                    </div>
-                  </Col>
-                </Row>
-                <div style={sectionDividerStyle}>
-                  <Row gutter={[16, 16]}>
-                    <Col xs={24} lg={12}>
-                      <Title level={5} style={{ marginTop: 0 }}>功能使用排行</Title>
-                      <Table dataSource={usageStats.feature_ranking} rowKey="feature_name" size="small" pagination={false}
-                        columns={[
-                          { title: '功能', dataIndex: 'feature_name', render: (n: string) => <Tag bordered={false} color="blue">{n}</Tag> },
-                          {
-                            title: '次数',
-                            dataIndex: 'count',
-                            sorter: (a, b) => a.count - b.count,
-                            render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
-                          },
-                        ]} />
-                    </Col>
-                    <Col xs={24} lg={12}>
-                      <Title level={5} style={{ marginTop: 0 }}>用户活跃排行</Title>
-                      <Table dataSource={usageStats.user_activity_ranking} rowKey="user_id" size="small" pagination={false}
-                        columns={[
-                          { title: '用户名', dataIndex: 'username' },
-                          {
-                            title: '操作次数',
-                            dataIndex: 'count',
-                            sorter: (a, b) => a.count - b.count,
-                            render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
-                          },
-                        ]} />
-                    </Col>
-                  </Row>
-                </div>
-                <div style={sectionDividerStyle}>
-                  <Title level={5} style={{ marginTop: 0 }}>请求趋势</Title>
-                  <TrendChart data={usageStats.daily_trend} max={Math.max(...usageStats.daily_trend.map(t => t.count), 1)} />
-                </div>
-              </>
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="功能使用排行表">
+                <Table
+                  dataSource={featureRanking}
+                  rowKey="feature_name"
+                  size="small"
+                  pagination={false}
+                  scroll={featureRanking.length > 0 ? { x: 320 } : undefined}
+                  columns={[
+                    { title: '功能', dataIndex: 'feature_name', render: (n: string) => <Tag bordered={false} color="blue">{n}</Tag> },
+                    {
+                      title: '次数',
+                      dataIndex: 'count',
+                      align: 'right',
+                      sorter: (a, b) => a.count - b.count,
+                      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
+                    },
+                  ]}
+                />
+              </div>
             ) : (
-              <div style={centeredStateStyle}><Empty description="暂无功能使用数据" /></div>
+              <div className="ws-empty-state">
+                <Empty description="暂无功能使用数据" />
+              </div>
             )}
-          </Card>
-        </Col>
-      </Row>
+          </div>
+        </section>
+
+        <section
+          className="ws-section-card ws-section-card--flush"
+          style={{ position: 'relative' }}
+          aria-busy={loadingUsage}
+        >
+          {loadingUsage && usageStats && <RefreshProgress label="正在刷新用户活跃排行" />}
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">用户活跃排行</div>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" style={{ fontSize: 12 }}>近 {usageDays} 天</Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            {loadingUsage && !usageStats ? (
+              <LoadingState label="正在加载用户活跃排行..." />
+            ) : usageStats ? (
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="用户操作活跃排行表">
+                <Table
+                  dataSource={userActivityRanking}
+                  rowKey="user_id"
+                  size="small"
+                  pagination={false}
+                  scroll={userActivityRanking.length > 0 ? { x: 320 } : undefined}
+                  columns={[
+                    { title: '用户名', dataIndex: 'username' },
+                    {
+                      title: '操作次数',
+                      dataIndex: 'count',
+                      align: 'right',
+                      sorter: (a, b) => a.count - b.count,
+                      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
+                    },
+                  ]}
+                />
+              </div>
+            ) : (
+              <div className="ws-empty-state">
+                <Empty description="暂无功能使用数据" />
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* 请求趋势 */}
+      <section
+        className="ws-section-card"
+        style={{ position: 'relative' }}
+        aria-busy={loadingUsage}
+      >
+        {loadingUsage && usageStats && <RefreshProgress label="正在刷新请求趋势" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <div className="ws-section-title">请求趋势</div>
+          </div>
+          <div className="ws-section-actions">
+            {usageStats && (
+              <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                总请求次数：{usageStats.total_requests}
+              </Text>
+            )}
+          </div>
+        </div>
+        <div className="ws-section-body">
+          {loadingUsage && !usageStats ? (
+            <LoadingState label="正在加载请求趋势..." />
+          ) : usageStats ? (
+            <TrendChart
+              data={usageStats.daily_trend}
+              max={Math.max(...usageStats.daily_trend.map((t) => t.count), 1)}
+            />
+          ) : (
+            <div className="ws-empty-state">
+              <Empty description="暂无功能使用数据" />
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   )
 }

@@ -922,6 +922,23 @@ button.ws-kpi-item {
   border-radius: var(--ws-radius, 16px);
   box-shadow: var(--glass-shadow);
   overflow: clip;
+  contain: style;
+}
+
+.ws-card-interactive {
+  transition: border-color 160ms ease-out, box-shadow 180ms ease-out, background-color 140ms ease-out;
+}
+
+@media (hover: hover) {
+  .ws-card-interactive:hover {
+    border-color: var(--brand-200);
+    box-shadow: var(--shadow-md);
+  }
+}
+
+.ws-card-interactive:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: 2px;
 }
 
 .ws-section-card--subtle,
@@ -1066,11 +1083,96 @@ button.ws-kpi-item {
   color: var(--text-tertiary);
 }
 
+/* Compact info tooltip trigger for section headers and command toolbars */
+.ws-toolbar-info-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 26px;
+  min-block-size: 26px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .ws-toolbar-info-trigger:hover {
+    color: var(--brand-600);
+    background: var(--brand-50);
+    border-color: color-mix(in srgb, var(--brand-500) 24%, transparent);
+  }
+}
+
+.ws-toolbar-info-trigger:focus-visible {
+  color: var(--brand-600);
+  background: var(--brand-50);
+  outline: 2px solid var(--brand-600);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ws-card-interactive {
+    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 160ms ease-out, box-shadow 180ms ease-out, background-color 140ms ease-out;
+  }
+
+  @media (hover: hover) {
+    .ws-card-interactive:hover {
+      transform: translateY(-1px);
+    }
+  }
+
+  .ws-card-interactive:active {
+    transform: translateY(0) scale(0.992);
+    transition-duration: 70ms;
+  }
+
+  .ws-kpi-item--interactive,
+  button.ws-kpi-item {
+    transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  }
+
+  :is(.ws-kpi-item--interactive, button.ws-kpi-item):active {
+    transform: scale(0.985);
+    transition-duration: 60ms;
+  }
+
+  .ws-toolbar-info-trigger {
+    transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .ws-toolbar-info-trigger:active {
+    transform: scale(0.94);
+    transition-duration: 60ms;
+  }
+}
+
 /* ---------- Theme, Contrast & Pointer Safeguards ---------- */
 
 [data-workspace-theme="realDark"] .ws-command-bar--sticky {
   background: var(--surface-elevated);
   border-color: var(--border-subtle);
+}
+
+[data-workspace-theme="realDark"] .ws-card-interactive:hover {
+  border-color: color-mix(in srgb, var(--brand-500) 42%, transparent);
+  box-shadow: var(--shadow-md);
+}
+
+[data-workspace-theme="realDark"] .ws-card-interactive:focus-visible,
+[data-workspace-theme="realDark"] .ws-toolbar-info-trigger:focus-visible {
+  outline-color: color-mix(in srgb, var(--brand-500, #7cb3ff) 85%, #ffffff);
+}
+
+[data-workspace-theme="realDark"] .ws-toolbar-info-trigger:hover,
+[data-workspace-theme="realDark"] .ws-toolbar-info-trigger:focus-visible {
+  color: var(--brand-700);
+  background: var(--brand-100);
+  border-color: color-mix(in srgb, var(--brand-500) 34%, transparent);
 }
 
 [data-workspace-theme="realDark"] :is(.ws-kpi-item--interactive, button.ws-kpi-item):focus-visible {
@@ -1096,6 +1198,11 @@ button.ws-kpi-item {
   button.ws-kpi-item {
     min-block-size: 48px;
   }
+
+  .ws-toolbar-info-trigger {
+    min-inline-size: 36px;
+    min-block-size: 36px;
+  }
 }
 
 @media (forced-colors: active) {
@@ -1103,6 +1210,13 @@ button.ws-kpi-item {
   .ws-kpi-item[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -3px;
+  }
+
+  .ws-card-interactive:hover,
+  .ws-card-interactive:focus-visible,
+  .ws-toolbar-info-trigger:hover,
+  .ws-toolbar-info-trigger:focus-visible {
+    border-color: Highlight;
   }
 
   .ws-command-bar,

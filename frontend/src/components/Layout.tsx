@@ -48,6 +48,7 @@ import {
   flattenNavigationCommands,
   isApplePlatform,
   normalizeCommandPath,
+  openAppearanceSettings,
   openCommandPalette,
   recordRecentPath,
 } from './commandShortcuts'
@@ -116,24 +117,33 @@ const PageContent = memo(function PageContent({
     const normalizedCurrent = pathname.replace(/\/+$/, '') || '/'
     return page.titles.map((title, index) => {
       const isLast = index === page.titles.length - 1
-      if (isLast) return { title }
+      if (isLast) {
+        return { title: <span aria-current="page">{title}</span> }
+      }
       const ancestorKey = ancestorKeys[index]
       const node = ancestorKey ? findNavItemByKey(navigation, ancestorKey) : undefined
-      const targetPath = node?.path ?? (node ? getFirstLeafPath(node) : undefined)
+      const targetPath = node ? getFirstLeafPath(node) : undefined
       if (!targetPath) return { title }
       const normalizedTarget = targetPath.replace(/\/+$/, '') || '/'
+      if (normalizedTarget === normalizedCurrent) return { title }
       return {
-        title,
-        href: appUrl(targetPath),
-        onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLSpanElement>) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-            return
-          }
-          event.preventDefault()
-          if (normalizedTarget !== normalizedCurrent) {
-            onNavigate(targetPath)
-          }
-        },
+        title: (
+          <a
+            href={appUrl(targetPath)}
+            className="page-context-link"
+            onMouseEnter={() => preloadRoute(targetPath)}
+            onFocus={() => preloadRoute(targetPath)}
+            onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+                return
+              }
+              event.preventDefault()
+              onNavigate(targetPath)
+            }}
+          >
+            {title}
+          </a>
+        ),
       }
     })
   }, [navigation, onNavigate, page.parents, page.sectionKey, page.titles, pathname])
@@ -204,16 +214,26 @@ const dailyMenuQueries: Record<string, readonly string[]> = {
 function Layout() {
   const [settings, setSettings] = useAppearance()
   const theme = useMemo(() => workspaceTheme(settings), [settings])
+  const handleToggleTheme = useCallback(() => {
+    setSettings(prev => ({
+      ...prev,
+      navTheme: prev.navTheme === 'realDark' ? 'light' : 'realDark',
+    }))
+  }, [setSettings])
   return (
     <ConfigProvider theme={theme}>
       <AntdApp component={false}>
-        <Workspace settings={settings} onChange={setSettings} />
+        <Workspace settings={settings} onChange={setSettings} onToggleTheme={handleToggleTheme} />
       </AntdApp>
     </ConfigProvider>
   )
 }
 
-function Workspace({ settings, onChange }: React.ComponentProps<typeof AppearanceSettings>) {
+function Workspace({
+  settings,
+  onChange,
+  onToggleTheme,
+}: React.ComponentProps<typeof AppearanceSettings> & { onToggleTheme: () => void }) {
   const { message: appMessage } = AntdApp.useApp()
   const [changePasswordModalOpen, setChangePasswordModalOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -296,6 +316,11 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
   }, [navigableCommandPaths, page.key])
 
   const shortcutHint = useMemo(() => (isApplePlatform() ? '⌘K' : 'Ctrl K'), [])
+
+  const isShortcutsHome = useMemo(
+    () => location.pathname === '/' && new URLSearchParams(location.search).get('view') === 'shortcuts',
+    [location.pathname, location.search],
+  )
 
   const navigateSmooth = useCallback((target: string) => {
     const normalizedTargetPath = target.split(/[?#]/)[0] || '/'
@@ -454,6 +479,7 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
               type="button"
               className="app-header-brand"
               onMouseEnter={() => preloadRoute('/')}
+              onFocus={() => preloadRoute('/')}
               onClick={() => navigateSmooth('/')}
               aria-label="返回运营总览"
             >
@@ -509,6 +535,7 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
               <Button
                 icon={<AlertOutlined />}
                 onMouseEnter={() => preloadRoute('/issue-diagnosis')}
+                onFocus={() => preloadRoute('/issue-diagnosis')}
                 onClick={() => navigateSmooth('/issue-diagnosis')}
                 className="header-action-button"
                 aria-label="进入 AI 问题定位"
@@ -567,7 +594,11 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
       <CommandPalette
         navigation={navigation}
         currentPath={navPage.key}
+        navTheme={settings.navTheme}
+        isShortcutsHome={isShortcutsHome}
         onNavigate={navigateSmooth}
+        onToggleTheme={onToggleTheme}
+        onOpenAppearance={openAppearanceSettings}
       />
 
       <ChangePasswordModal

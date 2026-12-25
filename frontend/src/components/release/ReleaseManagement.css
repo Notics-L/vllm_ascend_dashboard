@@ -1,17 +1,37 @@
+.release-management-page {
+  width: 100%;
+  color: var(--text-primary);
+}
+
+.release-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.release-sync-shell {
+  min-inline-size: 0;
+}
+
 .release-sync-manual {
-  padding: 16px 24px;
+  padding: 16px 20px;
 }
 
 .release-sync-schedule {
-  padding-inline: 24px;
+  padding-inline: 20px;
 }
 
 .release-sync-tabs.ant-tabs-left > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane {
   padding-inline-start: 0;
 }
 
-.release-sync-manual .ant-col > .ant-card {
-  height: 100%;
+.release-sync-wf-select {
+  inline-size: min(260px, 100%);
+  min-inline-size: 180px;
+}
+
+.release-sync-date-picker {
+  inline-size: min(240px, 100%);
 }
 
 .release-sync-schedule .ant-descriptions-item-content .ant-space {
@@ -24,18 +44,6 @@
   overflow-wrap: anywhere;
 }
 
-.release-sync-manual .ant-card-head-wrapper {
-  min-height: 54px;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-block: 8px;
-}
-
-.release-sync-manual .ant-card-head-title {
-  flex: 1 0 max-content;
-}
-
-.release-sync-manual .ant-card-extra,
 .release-analysis-filters,
 .release-analysis-filters > .ant-space-item,
 .release-analysis-filters :is(.ant-picker, .ant-select) {
@@ -43,12 +51,87 @@
   max-width: 100%;
 }
 
-@media (max-width: 991px) {
+/* Hairline KPI Band items — preserve exact existing typography */
+.release-kpi-item {
+  align-items: center;
+  text-align: center;
+  padding: 16px 18px;
+}
+
+.release-kpi-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.release-kpi-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+.release-kpi-sub {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Run Detail Modal KPI Band — preserve exact existing typography */
+.release-modal-kpi-item {
+  align-items: center;
+  text-align: center;
+  padding: 14px 12px;
+}
+
+.release-modal-kpi-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--brand-600);
+  font-variant-numeric: tabular-nums;
+}
+
+.release-modal-kpi-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+/* Framed tables inside .ws-section-card--flush (avoid double border/radius) */
+.release-table-card {
+  position: relative;
+}
+
+.release-table-card .ant-table-wrapper,
+.release-table-card .ant-table-container {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.release-table-card .ant-table-pagination.ant-pagination {
+  margin: 12px 16px !important;
+}
+
+.release-phase-table {
+  margin-top: 8px;
+}
+
+.release-modal-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+@container ws-scope (max-width: 900px) {
   .release-sync-tabs.ant-tabs-top > .ant-tabs-nav {
     margin: 10px 12px 0;
   }
 
-  .release-sync-manual, .release-sync-schedule {
+  .release-sync-manual,
+  .release-sync-schedule {
     padding: 12px;
   }
 
@@ -62,17 +145,13 @@
     padding-inline: 6px;
   }
 
-  .release-sync-schedule .ant-card-body,
-  .release-sync-manual .ant-card-body {
-    padding: 12px !important;
+  .release-sync-wf-select,
+  .release-sync-date-picker {
+    inline-size: 100%;
   }
 }
 
-@media (max-width: 575px) {
-  .release-sync-manual .ant-card-head-wrapper {
-    min-height: 0;
-  }
-
+@container ws-scope (max-width: 560px) {
   .release-sync-schedule .ant-descriptions .ant-descriptions-row > :is(th, td) {
     padding: 8px;
   }
@@ -85,8 +164,14 @@
     margin: 0;
     padding-inline: 10px;
   }
+}
 
-  .release-sync-manual .ant-card-extra {
-    margin-inline-start: 0;
-  }
+/* Dark theme token parity */
+[data-workspace-theme="realDark"] .release-table-card .ant-table-thead > tr > th {
+  background: var(--surface-subtle);
+  border-bottom-color: var(--border-divider);
+}
+
+[data-workspace-theme="realDark"] .release-sync-shell .ant-tabs-nav::before {
+  border-bottom-color: var(--border-divider);
 }

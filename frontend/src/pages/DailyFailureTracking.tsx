@@ -1,9 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  Card,
   Table,
-  Space,
   Button,
   Modal,
   Tooltip,
@@ -48,6 +46,7 @@ import './daily-pipeline/cases/DailyCases.css'
 import { buildJobColumns } from './DailyFailureColumns'
 import { DailyFailureFilterBar } from './DailyFailureFilterBar'
 import { QueryFailure } from '../components/QueryFailure'
+import { RefreshProgress } from '../components/LoadingFeedback'
 import {
   DailyFailureAnalysisView,
   DailyFailureBatchEditModal,
@@ -1075,7 +1074,7 @@ function DailyFailureTracking() {
   }
 
   return (
-    <div className={displayMode === 'list' ? 'ci-board-section daily-cases-pro-table ci-viewport-section' : 'ci-board-section daily-cases-pro-table'}>
+    <div className={displayMode === 'list' ? 'ci-board-section daily-cases-pro-table ci-viewport-section ws-container-scope ws-stack' : 'ci-board-section daily-cases-pro-table ws-container-scope ws-stack'}>
       <DailyFailureFilterBar
         dateRange={dateRange}
         handleDateChange={handleDateChange}
@@ -1090,29 +1089,61 @@ function DailyFailureTracking() {
         applyFilters={applyFilters}
       />
 
-      <DailyFailureAnalysisView
-        loading={isFullFetching && !data}
-        failure={isFullError && (
-          <QueryFailure subject="失败趋势" retrying={isFullFetching} onRetry={refetchFull} />
-        )}
-        displayMode={displayMode}
-        setDisplayMode={setDisplayMode}
-        openExportModal={openExportModal}
-        chartData={chartData}
-        breakdownDimension={breakdownDimension}
-        setBreakdownDimension={setBreakdownDimension}
-        breakdownField={breakdownField}
-        openChartDetail={openChartDetail}
-        openCategoryDetail={openCategoryDetail}
-        detailFilter={detailFilter}
-        setDetailFilter={setDetailFilter}
-        detailJobs={detailJobs}
-      />
+      {displayMode === 'analysis' ? (
+        <div style={{ position: 'relative' }} aria-busy={isFullFetching}>
+          {isFullFetching && Boolean(data) && (
+            <RefreshProgress label="正在刷新失败趋势视图" />
+          )}
+          <DailyFailureAnalysisView
+            loading={isFullFetching && !data}
+            failure={isFullError && (
+              <QueryFailure subject="失败趋势" retrying={isFullFetching} onRetry={refetchFull} />
+            )}
+            displayMode={displayMode}
+            setDisplayMode={setDisplayMode}
+            openExportModal={openExportModal}
+            chartData={chartData}
+            breakdownDimension={breakdownDimension}
+            setBreakdownDimension={setBreakdownDimension}
+            breakdownField={breakdownField}
+            openChartDetail={openChartDetail}
+            openCategoryDetail={openCategoryDetail}
+            detailFilter={detailFilter}
+            setDetailFilter={setDetailFilter}
+            detailJobs={detailJobs}
+          />
+        </div>
+      ) : (
+        <DailyFailureAnalysisView
+          loading={isFullFetching && !data}
+          failure={isFullError && (
+            <QueryFailure subject="失败趋势" retrying={isFullFetching} onRetry={refetchFull} />
+          )}
+          displayMode={displayMode}
+          setDisplayMode={setDisplayMode}
+          openExportModal={openExportModal}
+          chartData={chartData}
+          breakdownDimension={breakdownDimension}
+          setBreakdownDimension={setBreakdownDimension}
+          breakdownField={breakdownField}
+          openChartDetail={openChartDetail}
+          openCategoryDetail={openCategoryDetail}
+          detailFilter={detailFilter}
+          setDetailFilter={setDetailFilter}
+          detailJobs={detailJobs}
+        />
+      )}
 
       {displayMode === 'list' && (
-        <Card bordered={false} className="ci-viewport-table-card">
-          <div style={{ marginBottom: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-            <Space wrap size={8}>
+        <section
+          className="ws-section-card ws-section-card--flush ci-workflow-shell ci-viewport-table-card"
+          aria-label="每日失败追踪工作区"
+        >
+          <div
+            className="ws-command-bar ci-wf-command-bar"
+            style={{ borderBlockEnd: '1px solid var(--border-divider)' }}
+          >
+            <div className="ws-command-bar__start">
               <Button
                 type="primary"
                 size="small"
@@ -1175,71 +1206,85 @@ function DailyFailureTracking() {
                   清空已选（{selectedRowKeys.length}）
                 </Button>
               )}
-            </Space>
-            <Space size={8}>
+            </div>
+            <div className="ws-command-bar__end">
               <Button size="small" icon={<DownloadOutlined />} onClick={openExportModal}>
                 导出 Excel
               </Button>
+              <span className="ws-command-bar__divider" aria-hidden="true" />
               <Segmented
                 size="small"
                 value={displayMode}
                 onChange={(value) => setDisplayMode(value as 'list' | 'analysis')}
                 options={[{ label: '列表', value: 'list' }, { label: '视图', value: 'analysis' }]}
               />
-            </Space>
+            </div>
           </div>
-          <div ref={tableWrapperRef} className="ci-viewport-table-host">
+
+          <div className="ws-section-body ci-wf-table-body">
             {isPageError && (
-              <QueryFailure subject="失败追踪列表" error={pageError} hasData={!!pageData} retrying={isPageFetching} onRetry={refetchPage} />
+              <div className="ci-wf-error-pad">
+                <QueryFailure subject="失败追踪列表" error={pageError} hasData={!!pageData} retrying={isPageFetching} onRetry={refetchPage} />
+              </div>
             )}
-            {(!isPageError || pageData) && <RefreshLayout
-              refresh={() => Promise.all([refetchPage(), refetchAnalyses()])}
-              refreshing={isPageFetching}
-              initialLoading={isPageLoading}
-              stale={isPagePlaceholder}
-              table={(
-                <Table
-                  className="ci-failure-sheet-table"
-                  bordered
-                  columns={tableColumns}
-                  dataSource={pageJobs}
-                  loading={isPageLoading}
-                  rowKey="id"
-                  rowSelection={{
-                    selectedRowKeys,
-                    preserveSelectedRowKeys: true,
-                    onChange: setSelectedRowKeys,
-                  }}
-                  pagination={{
-                    current: currentPage,
-                    pageSize,
-                    total: totalPageItems,
-                    hideOnSinglePage: false,
-                    showSizeChanger: true,
-                    showQuickJumper: true,
-                    pageSizeOptions: ['10', '20', '30', '50', '100'],
-                    onChange: (page, nextPageSize) => {
-                      setCurrentPage(nextPageSize !== pageSize ? 1 : page)
-                      if (nextPageSize !== pageSize) {
-                        setPageSize(nextPageSize)
-                      }
-                    },
-                    showTotal: (total, range) => (
-                      <span className="daily-table-pagination-total">
-                        <RefreshButton disabled={isPageFetching} />
-                        <span>
-                          {total > 0 ? `第 ${range[0]}-${range[1]} 条 / 共 ${total} 条` : '共 0 条'}
-                        </span>
-                      </span>
-                    ),
-                  }}
-                  scroll={{ x: 'max-content' }}
-                  size="middle"
+            {(!isPageError || pageData) && (
+              <div
+                ref={tableWrapperRef}
+                className="ws-table-scroll ci-wf-table-scroll ci-viewport-table-host"
+                tabIndex={0}
+                role="region"
+                aria-label="每日失败追踪数据表"
+              >
+                <RefreshLayout
+                  refresh={() => Promise.all([refetchPage(), refetchAnalyses()])}
+                  refreshing={isPageFetching}
+                  initialLoading={isPageLoading}
+                  stale={isPagePlaceholder}
+                  table={(
+                    <Table
+                      className="ci-failure-sheet-table"
+                      bordered
+                      columns={tableColumns}
+                      dataSource={pageJobs}
+                      loading={isPageLoading}
+                      rowKey="id"
+                      rowSelection={{
+                        selectedRowKeys,
+                        preserveSelectedRowKeys: true,
+                        onChange: setSelectedRowKeys,
+                      }}
+                      pagination={{
+                        current: currentPage,
+                        pageSize,
+                        total: totalPageItems,
+                        hideOnSinglePage: false,
+                        showSizeChanger: true,
+                        showQuickJumper: true,
+                        pageSizeOptions: ['10', '20', '30', '50', '100'],
+                        onChange: (page, nextPageSize) => {
+                          setCurrentPage(nextPageSize !== pageSize ? 1 : page)
+                          if (nextPageSize !== pageSize) {
+                            setPageSize(nextPageSize)
+                          }
+                        },
+                        showTotal: (total, range) => (
+                          <span className="daily-table-pagination-total">
+                            <RefreshButton disabled={isPageFetching} />
+                            <span>
+                              {total > 0 ? `第 ${range[0]}-${range[1]} 条 / 共 ${total} 条` : '共 0 条'}
+                            </span>
+                          </span>
+                        ),
+                      }}
+                      scroll={pageJobs.length > 0 ? { x: 'max-content' } : undefined}
+                      size="middle"
+                    />
+                  )}
                 />
-              )}
-            />}
+              </div>
+            )}
           </div>
-        </Card>
+        </section>
       )}
 
       <DailyFailureExportModal

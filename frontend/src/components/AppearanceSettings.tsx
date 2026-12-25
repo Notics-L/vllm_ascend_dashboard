@@ -1,7 +1,8 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { CheckOutlined, ReloadOutlined, SettingOutlined } from '@ant-design/icons'
 import { Button, Drawer, Segmented, Tooltip } from 'antd'
 import { defaults, palette, widths, type Appearance } from './appearance'
+import { OPEN_APPEARANCE_SETTINGS_EVENT, TOGGLE_THEME_EVENT } from './commandShortcuts'
 import './AppearanceSettings.css'
 
 interface Props {
@@ -28,6 +29,25 @@ export default function AppearanceSettings({ settings, onChange }: Props) {
   const widthHeadingId = useId()
   const themeRefs = useRef<Array<HTMLButtonElement | null>>([])
   const colorRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const latestRef = useRef({ settings, onChange })
+  latestRef.current = { settings, onChange }
+
+  useEffect(() => {
+    const handleOpen = () => setOpen(true)
+    const handleToggleTheme = () => {
+      const { settings: current, onChange: update } = latestRef.current
+      update({
+        ...current,
+        navTheme: current.navTheme === 'realDark' ? 'light' : 'realDark',
+      })
+    }
+    window.addEventListener(OPEN_APPEARANCE_SETTINGS_EVENT, handleOpen)
+    window.addEventListener(TOGGLE_THEME_EVENT, handleToggleTheme)
+    return () => {
+      window.removeEventListener(OPEN_APPEARANCE_SETTINGS_EVENT, handleOpen)
+      window.removeEventListener(TOGGLE_THEME_EVENT, handleToggleTheme)
+    }
+  }, [])
 
   const handleThemeKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIndex: number | null = null

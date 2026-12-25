@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { Alert, Button, Card, Col, Descriptions, Drawer, Empty, Input, Progress, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Card, Descriptions, Drawer, Empty, Input, Progress, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts'
 import { useChartPalette, chartTooltipStyle } from '../utils/chartPalette'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -132,15 +133,18 @@ const RunnerDetailDrawer = ({
               ) : '-'}
             </Descriptions.Item>
           </Descriptions>
-          <Card size="small" title="最近任务">
-            <Table<RunnerJob>
-              rowKey="job_id"
-              size="small"
-              loading={isLoading}
-              dataSource={jobs}
-              columns={columns}
-              pagination={false}
-            />
+          <Card size="small" variant="outlined" title="最近任务">
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Runner 最近任务">
+              <Table<RunnerJob>
+                rowKey="job_id"
+                size="small"
+                loading={isLoading}
+                dataSource={jobs}
+                columns={columns}
+                scroll={jobs.length > 0 ? { x: 640 } : undefined}
+                pagination={false}
+              />
+            </div>
           </Card>
         </Space>
       )}
@@ -254,17 +258,18 @@ function RunnerInstances({
   ]
 
   const totals = data?.totals || {}
+  const instances = data?.instances || []
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Row gutter={[16, 16]}>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="Runner 总数" value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="空闲" value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="忙碌" value={totals.busy || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="离线" value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="未知" value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="采集时间" value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-      </Row>
+    <div className="ws-stack">
+      <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="Runner 实例统计">
+        <Statistic title="Runner 总数" loading={isLoading} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="空闲" loading={isLoading} value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="忙碌" loading={isLoading} value={totals.busy || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="离线" loading={isLoading} value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="未知" loading={isLoading} value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="采集时间" loading={isLoading} value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} />
+      </section>
 
       {data?.errors && data.errors.length > 0 && (
         <Alert
@@ -275,115 +280,129 @@ function RunnerInstances({
         />
       )}
 
-      <Card title="Runner 实例">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 12,
-            marginBottom: 16,
-          }}
-        >
-          <Space wrap align="center">
-            <Select
-              allowClear
-              placeholder="状态"
-              style={{ width: 120 }}
-              value={filters.status}
-              onChange={value => setFilters(prev => ({ ...prev, status: value }))}
-              options={[
-                { value: 'idle', label: '空闲' },
-                { value: 'busy', label: '忙碌' },
-                { value: 'offline', label: '离线' },
-                { value: 'unknown', label: '未知' },
-              ]}
-            />
-            <Input.Search
-              allowClear
-              placeholder="集群"
-              style={{ width: 160 }}
-              value={clusterInput}
-              onChange={e => {
-                const value = e.target.value
-                setClusterInput(value)
-                if (!value.trim()) setFilters(prev => ({ ...prev, cluster: undefined }))
-              }}
-              onSearch={value => {
-                const trimmed = value.trim()
-                setClusterInput(trimmed)
-                setFilters(prev => ({ ...prev, cluster: trimmed || undefined }))
-              }}
-            />
-            <Input.Search
-              allowClear
-              placeholder="仓库"
-              style={{ width: 220 }}
-              value={repoInput}
-              onChange={e => {
-                const value = e.target.value
-                setRepoInput(value)
-                if (!value.trim()) setFilters(prev => ({ ...prev, repository: undefined }))
-              }}
-              onSearch={value => {
-                const trimmed = value.trim()
-                setRepoInput(trimmed)
-                setFilters(prev => ({ ...prev, repository: trimmed || undefined }))
-              }}
-            />
-            <Input.Search
-              allowClear
-              placeholder="标签"
-              style={{ width: 180 }}
-              value={labelInput}
-              onChange={e => {
-                const value = e.target.value
-                setLabelInput(value)
-                if (!value.trim()) setFilters(prev => ({ ...prev, label: undefined }))
-              }}
-              onSearch={value => {
-                const trimmed = value.trim()
-                setLabelInput(trimmed)
-                setFilters(prev => ({ ...prev, label: trimmed || undefined }))
-              }}
-            />
-            {(filters.status || filters.cluster || filters.repository || filters.label || clusterInput.trim() || repoInput.trim() || labelInput.trim()) && (
-              <Button
-                onClick={() => {
-                  setClusterInput('')
-                  setRepoInput('')
-                  setLabelInput('')
-                  setFilters({})
-                }}
-              >
-                重置筛选
-              </Button>
-            )}
-          </Space>
-          <Space wrap align="center">
-            <Button icon={<DownloadOutlined />} loading={downloading} onClick={downloadSample}>导出诊断样例</Button>
-            <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
-          </Space>
-        </div>
-        {error ? (
-          <Alert type="error" showIcon message="Runner 数据加载失败" description={(error as Error).message} />
-        ) : (
-          <Table<RunnerInstance>
-            rowKey="runner_id"
-            size="small"
-            loading={isLoading}
-            dataSource={data?.instances || []}
-            columns={columns}
-            scroll={{ x: 1100 }}
-            pagination={{ pageSize: 20, showSizeChanger: true }}
-            onRow={record => ({ onClick: () => setSelected(record), style: { cursor: 'pointer' } })}
+      <section className="ws-command-bar ws-command-bar--subtle" aria-label="Runner 实例筛选工具栏">
+        <div className="ws-command-bar__start">
+          <Select
+            allowClear
+            placeholder="状态"
+            style={{ width: 120 }}
+            value={filters.status}
+            onChange={value => setFilters(prev => ({ ...prev, status: value }))}
+            options={[
+              { value: 'idle', label: '空闲' },
+              { value: 'busy', label: '忙碌' },
+              { value: 'offline', label: '离线' },
+              { value: 'unknown', label: '未知' },
+            ]}
           />
-        )}
-      </Card>
+          <Input.Search
+            allowClear
+            placeholder="集群"
+            style={{ width: 160 }}
+            value={clusterInput}
+            onChange={e => {
+              const value = e.target.value
+              setClusterInput(value)
+              if (!value.trim()) setFilters(prev => ({ ...prev, cluster: undefined }))
+            }}
+            onSearch={value => {
+              const trimmed = value.trim()
+              setClusterInput(trimmed)
+              setFilters(prev => ({ ...prev, cluster: trimmed || undefined }))
+            }}
+          />
+          <Input.Search
+            allowClear
+            placeholder="仓库"
+            style={{ width: 220 }}
+            value={repoInput}
+            onChange={e => {
+              const value = e.target.value
+              setRepoInput(value)
+              if (!value.trim()) setFilters(prev => ({ ...prev, repository: undefined }))
+            }}
+            onSearch={value => {
+              const trimmed = value.trim()
+              setRepoInput(trimmed)
+              setFilters(prev => ({ ...prev, repository: trimmed || undefined }))
+            }}
+          />
+          <Input.Search
+            allowClear
+            placeholder="标签"
+            style={{ width: 180 }}
+            value={labelInput}
+            onChange={e => {
+              const value = e.target.value
+              setLabelInput(value)
+              if (!value.trim()) setFilters(prev => ({ ...prev, label: undefined }))
+            }}
+            onSearch={value => {
+              const trimmed = value.trim()
+              setLabelInput(trimmed)
+              setFilters(prev => ({ ...prev, label: trimmed || undefined }))
+            }}
+          />
+          {(filters.status || filters.cluster || filters.repository || filters.label || clusterInput.trim() || repoInput.trim() || labelInput.trim()) && (
+            <Button
+              onClick={() => {
+                setClusterInput('')
+                setRepoInput('')
+                setLabelInput('')
+                setFilters({})
+              }}
+            >
+              重置筛选
+            </Button>
+          )}
+        </div>
+        <div className="ws-command-bar__end">
+          <Button icon={<DownloadOutlined />} loading={downloading} onClick={downloadSample}>导出诊断样例</Button>
+          <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
+        </div>
+      </section>
+
+      <section
+        className="ws-section-card ws-section-card--flush"
+        style={{ position: 'relative' }}
+        aria-label="Runner 实例列表卡片"
+        aria-busy={isFetching}
+      >
+        {isFetching && !isLoading && <RefreshProgress label="正在刷新 Runner 实例" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h2 className="ws-section-title">Runner 实例</h2>
+          </div>
+          <div className="ws-section-actions">
+            <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              共 {instances.length} 个
+            </Text>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          {error ? (
+            <div style={{ padding: 16 }}>
+              <Alert type="error" showIcon message="Runner 数据加载失败" description={(error as Error).message} />
+            </div>
+          ) : (
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Runner 实例列表">
+              <Table<RunnerInstance>
+                rowKey="runner_id"
+                size="small"
+                loading={isLoading}
+                dataSource={instances}
+                columns={columns}
+                scroll={instances.length > 0 ? { x: 1100 } : undefined}
+                pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
+                onRow={record => ({ onClick: () => setSelected(record), style: { cursor: 'pointer' } })}
+              />
+            </div>
+          )}
+        </div>
+      </section>
 
       <RunnerDetailDrawer runner={selected} onClose={() => setSelected(null)} />
-    </Space>
+    </div>
   )
 }
 
@@ -408,23 +427,35 @@ const GroupSummaryTable = ({ title, data }: { title: string; data: RunnerGroupSu
     },
   ]
   return (
-    <Card size="small" title={title} style={{ height: '100%' }}>
-      <Table<RunnerGroupSummary>
-        rowKey="name"
-        size="small"
-        dataSource={data}
-        columns={columns}
-        pagination={false}
-        scroll={{ x: 640 }}
-      />
-    </Card>
+    <section className="ws-section-card ws-section-card--flush ws-section-card--compact" style={{ height: '100%' }}>
+      <div className="ws-section-header">
+        <div className="ws-section-header__copy">
+          <h3 className="ws-section-title">{title}</h3>
+        </div>
+        <div className="ws-section-actions">
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{data.length} 项</Text>
+        </div>
+      </div>
+      <div className="ws-section-body">
+        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label={title}>
+          <Table<RunnerGroupSummary>
+            rowKey="name"
+            size="small"
+            dataSource={data}
+            columns={columns}
+            pagination={false}
+            scroll={data.length > 0 ? { x: 640 } : undefined}
+          />
+        </div>
+      </div>
+    </section>
   )
 }
 
 const RunnerDataQuality = ({ active }: { active: boolean }) => {
   const p = useChartPalette()
   const qualityColor = (value: number) => (value >= 95 ? p.success : value >= 80 ? p.warning : p.danger)
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isFetching } = useQuery({
     queryKey: ['runner-data-quality'],
     queryFn: getRunnerDataQuality,
     refetchInterval: active ? 60_000 : false,
@@ -441,33 +472,50 @@ const RunnerDataQuality = ({ active }: { active: boolean }) => {
   ]
 
   return (
-    <Card
-      size="small"
-      title="数据质量"
-      loading={isLoading}
-      extra={
-        <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
-          集群采集 {data?.clusters_ok || 0}/{data?.clusters_total || 0}，Runner {data?.runners_total || 0}
-        </Text>
-      }
+    <section
+      className="ws-section-card ws-section-card--compact"
+      style={{ position: 'relative', height: '100%' }}
+      aria-label="数据质量"
+      aria-busy={isFetching}
     >
-      <Row gutter={[16, 16]}>
-        {metrics.map(metric => (
-          <Col xs={24} md={12} xl={6} key={metric.label}>
-            <Space direction="vertical" size={2} style={{ width: '100%' }}>
-              <Text type="secondary">{metric.label}</Text>
-              <Progress percent={metric.value} strokeColor={qualityColor(metric.value)} size="small" />
-            </Space>
-          </Col>
-        ))}
-      </Row>
-    </Card>
+      {isFetching && !isLoading && <RefreshProgress label="正在刷新数据质量" />}
+      <div className="ws-section-header">
+        <div className="ws-section-header__copy">
+          <h2 className="ws-section-title">数据质量</h2>
+        </div>
+        <div className="ws-section-actions">
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            集群采集 {data?.clusters_ok || 0}/{data?.clusters_total || 0}，Runner {data?.runners_total || 0}
+          </Text>
+        </div>
+      </div>
+      <div className="ws-section-body">
+        {isLoading ? (
+          <LoadingState label="正在加载数据质量…" layout="section" />
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(165px, 100%), 1fr))',
+              gap: '12px 16px',
+            }}
+          >
+            {metrics.map(metric => (
+              <div key={metric.label} style={{ display: 'flex', flexDirection: 'column', gap: 2, minInlineSize: 0 }}>
+                <Text type="secondary">{metric.label}</Text>
+                <Progress percent={metric.value} strokeColor={qualityColor(metric.value)} size="small" />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 
 const RunnerTrendChart = ({ active }: { active: boolean }) => {
   const p = useChartPalette()
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isFetching } = useQuery({
     queryKey: ['runner-trend', 24],
     queryFn: () => getRunnerTrend(24),
     refetchInterval: active ? 60_000 : false,
@@ -475,54 +523,80 @@ const RunnerTrendChart = ({ active }: { active: boolean }) => {
   const points = data?.points || []
 
   return (
-    <Card size="small" title="24 小时 Runner 趋势" loading={isLoading}>
-      {points.length === 0 ? (
-        <Empty description="暂无快照数据，系统每 5 分钟采集一次" style={{ padding: '48px 0' }} />
-      ) : (
-        <ResponsiveContainer width="100%" height={300}>
-          <LineChart data={points}>
-            <CartesianGrid stroke={p.grid} strokeDasharray="3 3" vertical={false} />
-            <XAxis
-              dataKey="captured_at"
-              tickFormatter={(value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
-              tick={{ fill: p.textTertiary }}
-              axisLine={{ stroke: p.axis }}
-              tickLine={false}
-            />
-            <YAxis
-              yAxisId="left"
-              allowDecimals={false}
-              tick={{ fill: p.textTertiary }}
-              axisLine={{ stroke: p.axis }}
-              tickLine={false}
-            />
-            <YAxis
-              yAxisId="right"
-              orientation="right"
-              domain={[0, 100]}
-              unit="%"
-              tick={{ fill: p.textTertiary }}
-              axisLine={{ stroke: p.axis }}
-              tickLine={false}
-            />
-            <RechartsTooltip
-              contentStyle={chartTooltipStyle(p)}
-              labelFormatter={(value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })}
-            />
-            <Legend wrapperStyle={{ color: p.textSecondary }} />
-            <Line yAxisId="left" type="monotone" dataKey="busy" name="忙碌" stroke={p.brand} dot={false} />
-            <Line yAxisId="left" type="monotone" dataKey="idle" name="空闲" stroke={p.success} dot={false} />
-            <Line yAxisId="left" type="monotone" dataKey="queued_jobs" name="排队 Job" stroke={p.warning} dot={false} />
-            <Line yAxisId="right" type="monotone" dataKey="utilization" name="忙碌率" stroke={p.series[2]} dot={false} />
-          </LineChart>
-        </ResponsiveContainer>
-      )}
-    </Card>
+    <section
+      className="ws-section-card ws-section-card--compact"
+      style={{ position: 'relative', height: '100%' }}
+      aria-label="24 小时 Runner 趋势"
+      aria-busy={isFetching}
+    >
+      {isFetching && !isLoading && <RefreshProgress label="正在刷新 Runner 趋势" />}
+      <div className="ws-section-header">
+        <div className="ws-section-header__copy">
+          <h2 className="ws-section-title">24 小时 Runner 趋势</h2>
+        </div>
+        {points.length > 0 && (
+          <div className="ws-section-actions">
+            <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {points.length} 个采样点
+            </Text>
+          </div>
+        )}
+      </div>
+      <div className="ws-section-body">
+        {isLoading ? (
+          <LoadingState label="正在加载 Runner 趋势…" layout="section" />
+        ) : points.length === 0 ? (
+          <div className="ws-empty-state">
+            <Empty description="暂无快照数据，系统每 5 分钟采集一次" />
+          </div>
+        ) : (
+          <div className="ws-chart-stage">
+            <ResponsiveContainer width="100%" height={300}>
+              <LineChart data={points}>
+                <CartesianGrid stroke={p.grid} strokeDasharray="3 3" vertical={false} />
+                <XAxis
+                  dataKey="captured_at"
+                  tickFormatter={(value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+                  tick={{ fill: p.textTertiary }}
+                  axisLine={{ stroke: p.axis }}
+                  tickLine={false}
+                />
+                <YAxis
+                  yAxisId="left"
+                  allowDecimals={false}
+                  tick={{ fill: p.textTertiary }}
+                  axisLine={{ stroke: p.axis }}
+                  tickLine={false}
+                />
+                <YAxis
+                  yAxisId="right"
+                  orientation="right"
+                  domain={[0, 100]}
+                  unit="%"
+                  tick={{ fill: p.textTertiary }}
+                  axisLine={{ stroke: p.axis }}
+                  tickLine={false}
+                />
+                <RechartsTooltip
+                  contentStyle={chartTooltipStyle(p)}
+                  labelFormatter={(value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })}
+                />
+                <Legend wrapperStyle={{ color: p.textSecondary }} />
+                <Line yAxisId="left" type="monotone" dataKey="busy" name="忙碌" stroke={p.brand} dot={false} />
+                <Line yAxisId="left" type="monotone" dataKey="idle" name="空闲" stroke={p.success} dot={false} />
+                <Line yAxisId="left" type="monotone" dataKey="queued_jobs" name="排队 Job" stroke={p.warning} dot={false} />
+                <Line yAxisId="right" type="monotone" dataKey="utilization" name="忙碌率" stroke={p.series[2]} dot={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 
 function RunnerOverview({ active }: { active: boolean }) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: ['runner-overview'],
     queryFn: getRunnerOverview,
     refetchInterval: active ? 30_000 : false,
@@ -534,15 +608,17 @@ function RunnerOverview({ active }: { active: boolean }) {
   }
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Row gutter={[16, 16]}>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="Runner 总数" value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="空闲" value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="忙碌" value={totals.busy || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="离线" value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="未知" value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="采集时间" value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-      </Row>
+    <div className="ws-stack" style={{ position: 'relative' }} aria-busy={isFetching}>
+      {isFetching && !isLoading && <RefreshProgress label="正在刷新 Runner 总览" />}
+
+      <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="Runner 运行总览指标">
+        <Statistic title="Runner 总数" loading={isLoading} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="空闲" loading={isLoading} value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="忙碌" loading={isLoading} value={totals.busy || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="离线" loading={isLoading} value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="未知" loading={isLoading} value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="采集时间" loading={isLoading} value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} />
+      </section>
 
       {data?.errors && data.errors.length > 0 && (
         <Alert
@@ -553,15 +629,18 @@ function RunnerOverview({ active }: { active: boolean }) {
         />
       )}
 
-      <RunnerDataQuality active={active} />
+      <section className="ws-bento-7-5" aria-label="Runner 趋势与数据质量">
+        <RunnerTrendChart active={active} />
+        <RunnerDataQuality active={active} />
+      </section>
 
-      <Row gutter={[16, 16]}>
-        <Col xs={24} xl={12}><GroupSummaryTable title="按集群分布" data={data?.by_cluster || []} /></Col>
-        <Col xs={24} xl={12}><GroupSummaryTable title="按资源池分布" data={data?.by_pool || []} /></Col>
-      </Row>
+      <section className="ws-bento-2col" aria-label="集群与资源池分布">
+        <GroupSummaryTable title="按集群分布" data={data?.by_cluster || []} />
+        <GroupSummaryTable title="按资源池分布" data={data?.by_pool || []} />
+      </section>
+
       <GroupSummaryTable title="最忙资源池 Top 5" data={data?.top_busy_pools || []} />
-      <RunnerTrendChart active={active} />
-    </Space>
+    </div>
   )
 }
 
@@ -631,18 +710,9 @@ function RunnerJobs({ active }: { active: boolean }) {
   ]
 
   return (
-    <Card title="队列与任务">
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
-        <Space wrap align="center">
+    <div className="ws-stack">
+      <section className="ws-command-bar ws-command-bar--subtle" aria-label="队列与任务筛选">
+        <div className="ws-command-bar__start">
           <Select
             style={{ width: 130 }}
             value={filters.status}
@@ -696,29 +766,54 @@ function RunnerJobs({ active }: { active: boolean }) {
               重置筛选
             </Button>
           )}
-        </Space>
-        <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
-      </div>
-      {error ? (
-        <Alert type="error" showIcon message="任务数据加载失败" description={(error as Error).message} />
-      ) : (
-        <Table<RunnerJob>
-          rowKey="job_id"
-          size="small"
-          loading={isLoading}
-          dataSource={data}
-          columns={columns}
-          scroll={{ x: 1050 }}
-          pagination={{ pageSize: 20, showSizeChanger: true }}
-        />
-      )}
-    </Card>
+        </div>
+        <div className="ws-command-bar__end">
+          <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
+        </div>
+      </section>
+
+      <section
+        className="ws-section-card ws-section-card--flush"
+        style={{ position: 'relative' }}
+        aria-label="队列与任务列表"
+        aria-busy={isFetching}
+      >
+        {isFetching && !isLoading && <RefreshProgress label="正在刷新任务队列" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h2 className="ws-section-title">队列与任务</h2>
+          </div>
+          <div className="ws-section-actions">
+            <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>共 {data.length} 条</Text>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          {error ? (
+            <div style={{ padding: 16 }}>
+              <Alert type="error" showIcon message="任务数据加载失败" description={(error as Error).message} />
+            </div>
+          ) : (
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="队列与任务数据表">
+              <Table<RunnerJob>
+                rowKey="job_id"
+                size="small"
+                loading={isLoading}
+                dataSource={data}
+                columns={columns}
+                scroll={data.length > 0 ? { x: 1050 } : undefined}
+                pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
+              />
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
   )
 }
 
 function RunnerPools({ active, onOpenInstances }: { active: boolean; onOpenInstances: (repository: string) => void }) {
   const [keyword, setKeyword] = useState('')
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['runner-pools'],
     queryFn: getRunnerPools,
     refetchInterval: active ? 30_000 : false,
@@ -763,7 +858,7 @@ function RunnerPools({ active, onOpenInstances }: { active: boolean; onOpenInsta
   ]
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <div className="ws-stack">
       {data?.errors && data.errors.length > 0 && (
         <Alert
           type="warning"
@@ -772,60 +867,76 @@ function RunnerPools({ active, onOpenInstances }: { active: boolean; onOpenInsta
           description={data.errors.map(item => `${item.cluster_name}: ${item.error}`).join('；')}
         />
       )}
-      <Card title="仓库资源池">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 12,
-            marginBottom: 16,
-          }}
-        >
-          <Space wrap align="center">
-            <Input.Search
-              allowClear
-              placeholder="按仓库过滤"
-              style={{ width: 260 }}
-              value={keyword}
-              onChange={e => setKeyword(e.target.value)}
-              onSearch={value => setKeyword(value.trim())}
-            />
-            {keyword.trim() && (
-              <Button onClick={() => setKeyword('')}>重置筛选</Button>
-            )}
-          </Space>
-        </div>
-        {error ? (
-          <Alert type="error" showIcon message="资源池加载失败" description={(error as Error).message} />
-        ) : (
-          <Table<RunnerRepositoryPool>
-            rowKey="repository"
-            size="small"
-            loading={isLoading}
-            dataSource={pools}
-            columns={columns}
-            scroll={{ x: 1250 }}
-            pagination={{ pageSize: 20, showSizeChanger: true }}
-            onRow={record => ({
-              onClick: () => onOpenInstances(record.repository),
-              style: { cursor: 'pointer' },
-            })}
+
+      <section className="ws-command-bar ws-command-bar--subtle" aria-label="仓库资源池筛选">
+        <div className="ws-command-bar__start">
+          <Input.Search
+            allowClear
+            placeholder="按仓库过滤"
+            style={{ width: 260 }}
+            value={keyword}
+            onChange={e => setKeyword(e.target.value)}
+            onSearch={value => setKeyword(value.trim())}
           />
-        )}
-      </Card>
-    </Space>
+          {keyword.trim() && (
+            <Button onClick={() => setKeyword('')}>重置筛选</Button>
+          )}
+        </div>
+        <div className="ws-command-bar__end">
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>共 {pools.length} 个资源池</Text>
+          <span className="ws-command-bar__divider" aria-hidden="true" />
+          <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
+        </div>
+      </section>
+
+      <section
+        className="ws-section-card ws-section-card--flush"
+        style={{ position: 'relative' }}
+        aria-label="仓库资源池列表"
+        aria-busy={isFetching}
+      >
+        {isFetching && !isLoading && <RefreshProgress label="正在刷新仓库资源池" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h2 className="ws-section-title">仓库资源池</h2>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          {error ? (
+            <div style={{ padding: 16 }}>
+              <Alert type="error" showIcon message="资源池加载失败" description={(error as Error).message} />
+            </div>
+          ) : (
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="仓库资源池数据表">
+              <Table<RunnerRepositoryPool>
+                rowKey="repository"
+                size="small"
+                loading={isLoading}
+                dataSource={pools}
+                columns={columns}
+                scroll={pools.length > 0 ? { x: 1250 } : undefined}
+                pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
+                onRow={record => ({
+                  onClick: () => onOpenInstances(record.repository),
+                  style: { cursor: 'pointer' },
+                })}
+              />
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
   )
 }
 
 function RunnerCapacity({ active }: { active: boolean }) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: ['runner-capacity'],
     queryFn: getRunnerCapacity,
     refetchInterval: active ? 60_000 : false,
   })
   const totals = data?.totals || {}
+  const items = data?.items || []
 
   const columns: ColumnsType<RunnerCapacityItem> = [
     { title: '仓库', dataIndex: 'repository', width: 240, ellipsis: true },
@@ -857,40 +968,59 @@ function RunnerCapacity({ active }: { active: boolean }) {
   ]
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Row gutter={[16, 16]}>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="仓库总数" value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="严重" value={totals.critical || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="警告" value={totals.warning || 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="提示" value={totals.info || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="正常" value={totals.ok || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-      </Row>
+    <div className="ws-stack">
+      <section className="ws-kpi-band ws-kpi-band--cols-5" aria-label="容量分析统计">
+        <Statistic title="仓库总数" loading={isLoading} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="严重" loading={isLoading} value={totals.critical || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="警告" loading={isLoading} value={totals.warning || 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="提示" loading={isLoading} value={totals.info || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="正常" loading={isLoading} value={totals.ok || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+      </section>
       {error ? (
         <Alert type="error" showIcon message="容量分析加载失败" description={(error as Error).message} />
       ) : (
-        <Card title="容量建议">
-          <Table<RunnerCapacityItem>
-            rowKey="repository"
-            size="small"
-            loading={isLoading}
-            dataSource={data?.items || []}
-            columns={columns}
-            scroll={{ x: 1200 }}
-            pagination={{ pageSize: 20, showSizeChanger: true }}
-          />
-        </Card>
+        <section
+          className="ws-section-card ws-section-card--flush"
+          style={{ position: 'relative' }}
+          aria-label="容量建议列表"
+          aria-busy={isFetching}
+        >
+          {isFetching && !isLoading && <RefreshProgress label="正在刷新容量分析" />}
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <h2 className="ws-section-title">容量建议</h2>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>共 {items.length} 条</Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="容量建议数据表">
+              <Table<RunnerCapacityItem>
+                rowKey="repository"
+                size="small"
+                loading={isLoading}
+                dataSource={items}
+                columns={columns}
+                scroll={items.length > 0 ? { x: 1200 } : undefined}
+                pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
+              />
+            </div>
+          </div>
+        </section>
       )}
-    </Space>
+    </div>
   )
 }
 
 function RunnerAlerts({ active }: { active: boolean }) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: ['runner-alerts'],
     queryFn: getRunnerAlerts,
     refetchInterval: active ? 30_000 : false,
   })
   const totals = data?.totals || {}
+  const alerts = data?.alerts || []
 
   const columns: ColumnsType<RunnerAlert> = [
     {
@@ -920,28 +1050,46 @@ function RunnerAlerts({ active }: { active: boolean }) {
   ]
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Row gutter={[16, 16]}>
-        <Col xs={12} md={8}><Card style={{ height: '100%' }}><Statistic title="异常总数" value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8}><Card style={{ height: '100%' }}><Statistic title="严重" value={totals.critical || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={8}><Card style={{ height: '100%' }}><Statistic title="警告" value={totals.warning || 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-      </Row>
+    <div className="ws-stack">
+      <section className="ws-kpi-band ws-kpi-band--cols-3" aria-label="异常告警统计">
+        <Statistic title="异常总数" loading={isLoading} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="严重" loading={isLoading} value={totals.critical || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="警告" loading={isLoading} value={totals.warning || 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
+      </section>
       {error ? (
         <Alert type="error" showIcon message="告警加载失败" description={(error as Error).message} />
       ) : (
-        <Card title="实时异常">
-          <Table<RunnerAlert>
-            rowKey="id"
-            size="small"
-            loading={isLoading}
-            dataSource={data?.alerts || []}
-            columns={columns}
-            scroll={{ x: 1000 }}
-            pagination={{ pageSize: 20, showSizeChanger: true }}
-          />
-        </Card>
+        <section
+          className="ws-section-card ws-section-card--flush"
+          style={{ position: 'relative' }}
+          aria-label="实时异常列表"
+          aria-busy={isFetching}
+        >
+          {isFetching && !isLoading && <RefreshProgress label="正在刷新实时异常" />}
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <h2 className="ws-section-title">实时异常</h2>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>共 {alerts.length} 条</Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="实时异常数据表">
+              <Table<RunnerAlert>
+                rowKey="id"
+                size="small"
+                loading={isLoading}
+                dataSource={alerts}
+                columns={columns}
+                scroll={alerts.length > 0 ? { x: 1000 } : undefined}
+                pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
+              />
+            </div>
+          </div>
+        </section>
       )}
-    </Space>
+    </div>
   )
 }
 
@@ -963,40 +1111,42 @@ export default function RunnerMonitoring() {
     }
   }, [searchParams])
   return (
-    <Tabs
-      activeKey={activeTab}
-      onChange={setActiveTab}
-      items={[
-        { key: 'overview', label: '总览', children: <RunnerOverview active={activeTab === 'overview'} /> },
-        {
-          key: 'instances',
-          label: 'Runner 实例',
-          children: (
-            <RunnerInstances
-              active={activeTab === 'instances'}
-              filters={instanceFilters}
-              onFiltersChange={setInstanceFilters}
-            />
-          ),
-        },
-        {
-          key: 'pools',
-          label: '资源池',
-          children: (
-            <RunnerPools
-              active={activeTab === 'pools'}
-              onOpenInstances={repository => {
-                setInstanceFilters({ repository })
-                setActiveTab('instances')
-              }}
-            />
-          ),
-        },
-        { key: 'jobs', label: '队列与任务', children: <RunnerJobs active={activeTab === 'jobs'} /> },
-        { key: 'capacity', label: '容量分析', children: <RunnerCapacity active={activeTab === 'capacity'} /> },
-        { key: 'alerts', label: '告警', children: <RunnerAlerts active={activeTab === 'alerts'} /> },
-        { key: 'inventory', label: '资源拓扑', children: <ResourceInventoryTab /> },
-      ]}
-    />
+    <div className="ws-container-scope ws-stack">
+      <Tabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { key: 'overview', label: '总览', children: <RunnerOverview active={activeTab === 'overview'} /> },
+          {
+            key: 'instances',
+            label: 'Runner 实例',
+            children: (
+              <RunnerInstances
+                active={activeTab === 'instances'}
+                filters={instanceFilters}
+                onFiltersChange={setInstanceFilters}
+              />
+            ),
+          },
+          {
+            key: 'pools',
+            label: '资源池',
+            children: (
+              <RunnerPools
+                active={activeTab === 'pools'}
+                onOpenInstances={repository => {
+                  setInstanceFilters({ repository })
+                  setActiveTab('instances')
+                }}
+              />
+            ),
+          },
+          { key: 'jobs', label: '队列与任务', children: <RunnerJobs active={activeTab === 'jobs'} /> },
+          { key: 'capacity', label: '容量分析', children: <RunnerCapacity active={activeTab === 'capacity'} /> },
+          { key: 'alerts', label: '告警', children: <RunnerAlerts active={activeTab === 'alerts'} /> },
+          { key: 'inventory', label: '资源拓扑', children: <ResourceInventoryTab /> },
+        ]}
+      />
+    </div>
   )
 }

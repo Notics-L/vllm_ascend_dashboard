@@ -65,6 +65,7 @@
 .command-palette-list {
   max-height: min(420px, 56vh);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px;
   scrollbar-width: thin;
 }
@@ -125,6 +126,16 @@
   color: var(--brand-700);
 }
 
+.command-palette-item-icon.is-action {
+  background: color-mix(in srgb, var(--brand-500) 11%, var(--surface-subtle));
+  color: var(--brand-600);
+}
+
+.command-palette-item.is-active .command-palette-item-icon.is-action {
+  background: var(--brand-100);
+  color: var(--brand-700);
+}
+
 .command-palette-item-body {
   min-width: 0;
   flex: 1;
@@ -162,6 +173,7 @@
 }
 
 .command-palette-badge,
+.command-palette-action-badge,
 .command-palette-current {
   flex: none;
   padding: 1px 6px;
@@ -174,6 +186,18 @@
 .command-palette-badge {
   color: var(--brand-700);
   background: var(--brand-100);
+}
+
+.command-palette-action-badge {
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.command-palette-item.is-active .command-palette-action-badge {
+  color: var(--brand-700);
+  background: var(--brand-100);
+  border-color: color-mix(in srgb, var(--brand-500) 26%, transparent);
 }
 
 .command-palette-current {
@@ -309,6 +333,75 @@
 
 [data-workspace-theme="realDark"] .command-palette-pin.is-pinned {
   color: #f6c445;
+}
+
+[data-workspace-theme="realDark"] .command-palette-item-icon.is-action {
+  background: color-mix(in srgb, var(--brand-500) 16%, var(--surface-subtle));
+  border-color: color-mix(in srgb, var(--brand-500) 28%, transparent);
+  color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .command-palette-action-badge {
+  color: var(--text-secondary);
+  background: var(--surface-sunken);
+  border-color: var(--border-subtle);
+}
+
+[data-workspace-theme="realDark"] .command-palette-item.is-active .command-palette-action-badge {
+  color: var(--brand-700);
+  background: var(--brand-100);
+  border-color: color-mix(in srgb, var(--brand-500) 36%, transparent);
+}
+
+/* Progressive @starting-style entrance & smooth list scroll for CommandPalette */
+@media (prefers-reduced-motion: no-preference) {
+  .command-palette-list {
+    scroll-behavior: smooth;
+  }
+
+  .command-palette-modal .ant-modal-content {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transition: opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  @starting-style {
+    .command-palette-modal .ant-modal-content {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.985);
+    }
+  }
+
+  .command-palette-modal .ant-modal-mask {
+    opacity: 1;
+    transition: opacity 140ms ease-out;
+  }
+
+  @starting-style {
+    .command-palette-modal .ant-modal-mask {
+      opacity: 0;
+    }
+  }
+
+  .command-palette-item {
+    transition: transform 110ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .command-palette-item:active {
+    transform: scale(0.992);
+    transition-duration: 60ms;
+  }
+}
+
+@media (forced-colors: active) {
+  .command-palette-modal .ant-modal-content {
+    border-color: CanvasText;
+  }
+
+  .command-palette-item.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 @media (max-width: 540px) {

@@ -9,13 +9,12 @@ import {
   DatePicker,
   Divider,
   Pagination,
-  Space,
-  Spin,
 } from 'antd'
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { useLogSources, useLogQuery } from '../hooks/useLogs'
 import type { LogQueryRequest } from '../services/logs'
 import LogEntryRow from '../components/LogEntry'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import { errorText, responseErrorText } from '../utils/requestError'
 import dayjs from 'dayjs'
 import './LogCenter.css'
@@ -164,186 +163,192 @@ function LogCenter() {
   }, [])
 
   return (
-    <div className="log-center">
-      {/* Left sidebar */}
-      <div className="log-center-sidebar">
-        {/* Source filter */}
-        <div>
-          <h3>日志源</h3>
-          <Checkbox.Group
-            options={SOURCE_OPTIONS}
-            value={selectedSources}
-            onChange={(vals) => {
-              setSelectedSources(vals as string[])
-              setPage(1)
-            }}
-          />
-        </div>
-
-        <Divider />
-
-        {/* Level filter */}
-        <div>
-          <h3>级别</h3>
-          <Checkbox.Group
-            options={LEVEL_OPTIONS}
-            value={selectedLevels}
-            onChange={(vals) => {
-              setSelectedLevels(vals as string[])
-              setPage(1)
-            }}
-          />
-        </div>
-
-        <Divider />
-
-        {/* Time range */}
-        <div>
-          <h3>时间范围</h3>
-          <Radio.Group
-            value={timePreset}
-            onChange={(e) => {
-              setTimePreset(e.target.value)
-              setPage(1)
-            }}
-          >
-            {TIME_PRESETS.map((p) => (
-              <Radio key={p.value} value={p.value}>
-                {p.label}
-              </Radio>
-            ))}
-          </Radio.Group>
-          {timePreset === 'custom' && (
-            <div style={{ marginTop: 8 }}>
-              <RangePicker
-                showTime
-                value={customRange}
-                style={{ width: '100%' }}
-                onChange={(dates) => {
-                  setCustomRange(
-                    dates && dates[0] && dates[1]
-                      ? [dates[0], dates[1]]
-                      : null
-                  )
+    <div className="log-center-page ws-container-scope ws-stack">
+      <div className="ws-master-detail ws-master-detail--compact log-center-layout">
+        {/* Sticky source & filter rail */}
+        <aside className="ws-master-detail__rail ws-master-detail__rail--sticky" aria-label="日志筛选条件">
+          <div className="ws-section-card ws-section-card--compact log-center-sidebar">
+            {/* Source filter */}
+            <div>
+              <h3>日志源</h3>
+              <Checkbox.Group
+                options={SOURCE_OPTIONS}
+                value={selectedSources}
+                onChange={(vals) => {
+                  setSelectedSources(vals as string[])
                   setPage(1)
                 }}
               />
             </div>
-          )}
-        </div>
 
-        <Divider />
+            <Divider />
 
-        {/* Source stats */}
-        <div>
-          <h3>统计</h3>
-          {sourcesLoading ? (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '12px 0' }}>
-              <Spin size="small" />
+            {/* Level filter */}
+            <div>
+              <h3>级别</h3>
+              <Checkbox.Group
+                options={LEVEL_OPTIONS}
+                value={selectedLevels}
+                onChange={(vals) => {
+                  setSelectedLevels(vals as string[])
+                  setPage(1)
+                }}
+              />
             </div>
-          ) : (
-            sourcesData?.sources.map((s) => (
-              <div key={s.key} className="source-stat">
-                <span>{s.label}</span>
-                <span className="count">
-                  {s.count.toLocaleString()}
-                </span>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
 
-      {/* Main area */}
-      <div className="log-center-main">
-        {/* Toolbar */}
-        <div className="log-toolbar">
-          <Input
-            placeholder="搜索日志内容..."
-            prefix={<SearchOutlined />}
-            value={searchText}
-            onChange={handleSearchChange}
-            allowClear
-            style={{ flex: '1 1 280px', maxWidth: 420, minWidth: 200 }}
-          />
-          <Space size={8} align="center" wrap>
-            {queryData && (
-              <span
-                style={{
-                  color: 'var(--text-tertiary)',
-                  fontSize: 12,
-                  fontVariantNumeric: 'tabular-nums',
-                  marginRight: 4,
+            <Divider />
+
+            {/* Time range */}
+            <div>
+              <h3>时间范围</h3>
+              <Radio.Group
+                value={timePreset}
+                onChange={(e) => {
+                  setTimePreset(e.target.value)
+                  setPage(1)
                 }}
               >
-                {queryData.total.toLocaleString()} 条结果
-              </span>
-            )}
-            <Button
-              icon={<ReloadOutlined />}
-              loading={queryFetching}
-              onClick={handleRefresh}
-            >
-              刷新
-            </Button>
-            <Button onClick={handleResetFilters}>
-              重置筛选
-            </Button>
-          </Space>
-        </div>
+                {TIME_PRESETS.map((p) => (
+                  <Radio key={p.value} value={p.value}>
+                    {p.label}
+                  </Radio>
+                ))}
+              </Radio.Group>
+              {timePreset === 'custom' && (
+                <div style={{ marginTop: 8 }}>
+                  <RangePicker
+                    showTime
+                    value={customRange}
+                    style={{ width: '100%' }}
+                    onChange={(dates) => {
+                      setCustomRange(
+                        dates && dates[0] && dates[1]
+                          ? [dates[0], dates[1]]
+                          : null
+                      )
+                      setPage(1)
+                    }}
+                  />
+                </div>
+              )}
+            </div>
 
-        {/* Log list */}
-        <div className="log-list-container">
-          {queryLoading && !queryData ? (
-            <div className="log-list-empty">
-              <Spin size="large" />
-            </div>
-          ) : queryIsError ? (
-            <div style={{ padding: 24 }}>
-              <Alert
-                type="error"
-                showIcon
-                message="日志查询失败"
-                description={responseErrorText(queryError) || errorText(queryError) || '无法加载日志数据，请稍后重试'}
-                action={
-                  <Button size="small" onClick={handleRefresh}>
-                    重试
-                  </Button>
-                }
-              />
-            </div>
-          ) : queryData && queryData.entries.length > 0 ? (
-            queryData.entries.map((entry) => (
-              <LogEntryRow key={entry.id} entry={entry} />
-            ))
-          ) : (
-            <div className="log-list-empty">
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={queryLoading ? '加载中...' : '暂无匹配的日志'}
-              />
-            </div>
-          )}
-        </div>
+            <Divider />
 
-        {/* Pagination */}
-        {queryData && queryData.total > 0 && (
-          <div className="log-pagination">
-            <Pagination
-              current={page}
-              pageSize={pageSize}
-              total={queryData.total}
-              showSizeChanger
-              showQuickJumper
-              pageSizeOptions={['20', '50', '100', '200']}
-              showTotal={(total) => `共 ${total} 条`}
-              onChange={(p, ps) => {
-                setPage(p)
-                setPageSize(ps)
-              }}
-            />
+            {/* Source stats */}
+            <div>
+              <h3>统计</h3>
+              {sourcesLoading ? (
+                <div style={{ padding: '10px 0' }}>
+                  <LoadingState layout="inline" label="加载统计…" />
+                </div>
+              ) : (
+                sourcesData?.sources.map((s) => (
+                  <div key={s.key} className="source-stat">
+                    <span>{s.label}</span>
+                    <span className="count">
+                      {s.count.toLocaleString()}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
-        )}
+        </aside>
+
+        {/* Main log viewer region */}
+        <div className="ws-master-detail__main ws-stack ws-stack--sm log-center-main">
+          {/* Unified command bar */}
+          <section className="ws-command-bar ws-command-bar--subtle log-toolbar" aria-label="日志搜索与操作">
+            <div className="ws-command-bar__start">
+              <Input
+                placeholder="搜索日志内容..."
+                prefix={<SearchOutlined />}
+                value={searchText}
+                onChange={handleSearchChange}
+                allowClear
+                style={{ flex: '1 1 260px', maxWidth: 420, minWidth: 180 }}
+              />
+            </div>
+            <div className="ws-command-bar__end">
+              {queryData && (
+                <span className="log-result-count">
+                  {queryData.total.toLocaleString()} 条结果
+                </span>
+              )}
+              {queryData && <span className="ws-command-bar__divider" aria-hidden="true" />}
+              <Button
+                icon={<ReloadOutlined />}
+                loading={queryFetching}
+                onClick={handleRefresh}
+              >
+                刷新
+              </Button>
+              <Button onClick={handleResetFilters}>
+                重置筛选
+              </Button>
+            </div>
+          </section>
+
+          {/* Log list */}
+          <section
+            className="ws-section-card ws-section-card--flush log-viewer-card"
+            aria-busy={queryFetching || undefined}
+          >
+            {queryFetching && Boolean(queryData) && <RefreshProgress label="正在刷新日志" />}
+            <div className="log-list-container" tabIndex={0} role="region" aria-label="日志列表">
+              {queryLoading && !queryData ? (
+                <div className="log-list-empty">
+                  <LoadingState layout="section" label="正在加载日志…" />
+                </div>
+              ) : queryIsError ? (
+                <div style={{ padding: 24 }}>
+                  <Alert
+                    type="error"
+                    showIcon
+                    message="日志查询失败"
+                    description={responseErrorText(queryError) || errorText(queryError) || '无法加载日志数据，请稍后重试'}
+                    action={
+                      <Button size="small" onClick={handleRefresh}>
+                        重试
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : queryData && queryData.entries.length > 0 ? (
+                queryData.entries.map((entry) => (
+                  <LogEntryRow key={entry.id} entry={entry} />
+                ))
+              ) : (
+                <div className="log-list-empty">
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={queryLoading ? '加载中...' : '暂无匹配的日志'}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Pagination */}
+            {queryData && queryData.total > 0 && (
+              <div className="ws-section-footer log-pagination">
+                <Pagination
+                  current={page}
+                  pageSize={pageSize}
+                  total={queryData.total}
+                  showSizeChanger
+                  showQuickJumper
+                  pageSizeOptions={['20', '50', '100', '200']}
+                  showTotal={(total) => `共 ${total} 条`}
+                  onChange={(p, ps) => {
+                    setPage(p)
+                    setPageSize(ps)
+                  }}
+                />
+              </div>
+            )}
+          </section>
+        </div>
       </div>
     </div>
   )
