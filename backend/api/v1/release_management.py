@@ -1202,7 +1202,7 @@ async def resolve_dependency_tree(
     max_depth: int = Query(3, ge=1, le=6),
     max_nodes: int = Query(250, ge=10, le=1000),
 ):
-    """基于 PyPI metadata 解析并持久化三方件依赖树"""
+    """解析并持久化三方件依赖树：优先 lockfile 快照，缺失时回退 PyPI metadata"""
     run = await db.get(ReleaseBuildRun, run_id)
     if not run:
         raise HTTPException(404, f"构建记录 {run_id} 不存在")

@@ -2346,6 +2346,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               <FolderOpenOutlined />
               依赖树（传递依赖穿透）
               {depTreeIsMock && <Tag color="gold">示例数据</Tag>}
+              {depTree?.source === 'lockfile' && <Tag color="blue">lockfile 真值</Tag>}
+              {depTree?.source === 'pypi' && <Tag color="orange">PyPI 解析回退</Tag>}
               {depTree && (
                 <Text type="secondary" style={{ fontSize: 13 }}>
                   节点 {depTree.node_count} · 深度 {depTree.max_depth}

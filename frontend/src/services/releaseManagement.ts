@@ -740,6 +740,7 @@ export interface ThirdPartyDependencyTree {
   resolved_at: string | null
   node_count: number
   max_depth: number
+  source?: 'lockfile' | 'pypi' | string
   roots: ThirdPartyDependencyNode[]
   nodes: ThirdPartyDependencyNode[]
 }
