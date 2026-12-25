@@ -465,7 +465,11 @@ class ThirdPartyService:
         }
 
     async def get_version_history(
-        self, component_name: str, limit: int = 50, branch: str | None = None
+        self,
+        component_name: str,
+        limit: int = 50,
+        branch: str | None = None,
+        workflow_id: int | None = None,
     ) -> list[dict[str, Any]]:
         """获取指定组件的版本变迁历史（可按分支过滤）"""
         stmt = (
@@ -491,6 +495,8 @@ class ThirdPartyService:
         )
         if branch:
             stmt = stmt.where(ReleaseBuildRun.branch == branch)
+        if workflow_id is not None:
+            stmt = stmt.where(ReleaseBuildRun.workflow_id == workflow_id)
         result = await self.db.execute(stmt)
         rows = result.all()
 
@@ -529,7 +535,8 @@ class ThirdPartyService:
                     self.db, workflow_id=workflow_id, branch=branch_name
                 ))
             for entry in deduped:
-                metrics = anomaly_by_run.get(entry.pop("_run_pk"), [])
+                entry["internal_run_id"] = entry.pop("_run_pk")
+                metrics = anomaly_by_run.get(entry["internal_run_id"], [])
                 entry.pop("_workflow_id", None)
                 entry["anomaly"] = bool(metrics)
                 entry["anomaly_metrics"] = metrics

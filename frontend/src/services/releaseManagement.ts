@@ -276,6 +276,7 @@ export interface ThirdPartyVersionHistory {
   exec_duration?: number | null
   anomaly?: boolean
   anomaly_metrics?: string[]
+  internal_run_id?: number
 }
 
 export interface ComplianceCheckResult {
@@ -1028,9 +1029,15 @@ export const getThirdPartyOverview = async (
   return response.data
 }
 
-export const getVersionHistory = async (componentName: string, limit = 50, branch?: string) => {
+export const getVersionHistory = async (
+  componentName: string,
+  limit = 50,
+  branch?: string,
+  workflowId?: number,
+) => {
   const params: Record<string, unknown> = { component_name: componentName, limit }
   if (branch) params.branch = branch
+  if (workflowId) params.workflow_id = workflowId
   const response = await api.get<ThirdPartyVersionHistory[]>('/release-management/third-party/version-history', {
     params,
   })

@@ -59,6 +59,32 @@ export function FindingComponentCell({ finding }: { finding: FindingLike }) {
   )
 }
 
+const SEVERITY_RANK: Record<string, number> = { block: 0, warn: 1, info: 2 }
+const KIND_RANK: Record<string, number> = {
+  declared_vs_resolved: 0,
+  declared_unsatisfiable: 0,
+  multi_version: 0,
+  edge_vs_resolved: 0,
+  edge_unsatisfiable: 0,
+  metric_anomaly: 1,
+  stage_conflict: 2,
+}
+
+export function sortPreflightFindings<
+  T extends { severity?: string; status?: string; evidence?: Record<string, unknown> },
+>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const aPass = a.status === 'pass' || a.status === 'not_applicable'
+    const bPass = b.status === 'pass' || b.status === 'not_applicable'
+    if (aPass !== bPass) return aPass ? 1 : -1
+    const severityDiff = (SEVERITY_RANK[a.severity || ''] ?? 9) - (SEVERITY_RANK[b.severity || ''] ?? 9)
+    if (severityDiff !== 0) return severityDiff
+    const aKind = KIND_RANK[String(a.evidence?.kind || '')] ?? 9
+    const bKind = KIND_RANK[String(b.evidence?.kind || '')] ?? 9
+    return aKind - bKind
+  })
+}
+
 function MetricEvidence({ evidence }: { evidence: Record<string, unknown> }) {
   const metric = String(evidence.metric || '')
   return (

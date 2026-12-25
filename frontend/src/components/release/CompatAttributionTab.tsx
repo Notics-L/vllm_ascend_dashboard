@@ -490,6 +490,67 @@ function FailureLogsView({ logs }: { logs: Array<Record<string, unknown>> }) {
 const FILE_EVIDENCE_KEYS = new Set(['changed_files', 'component_files', 'log_mentioned_files'])
 const LOG_LINE_KEYS = new Set(['error_lines'])
 
+const SCORE_EVIDENCE_META: Record<string, { label: string; delta: string }> = {
+  preflight_finding: { label: '命中配套预检规则', delta: '+0.40' },
+  log_signal: { label: '日志命中组件错误信号', delta: '+0.25' },
+  failed_job_log: { label: '失败 Job 日志命中', delta: '+0.15' },
+  log_mentions_changed_file: { label: '日志提到变更文件', delta: '+0.15' },
+  component_in_changed_files: { label: '组件出现在变更文件', delta: '+0.20' },
+  combo_absent_in_last_success: { label: '上次成功构建未出现该组合', delta: '+0.10' },
+  pr_located: { label: '定位到候选 PR', delta: '+0.05' },
+}
+
+const COUNTER_EVIDENCE_META: Record<string, { label: string; delta: string }> = {
+  component_not_in_changed_files: { label: '组件不在变更文件', delta: '-0.15' },
+  combo_present_in_last_success: { label: '上次成功构建已出现该组合', delta: '-0.15' },
+  environment_unknown: { label: '环境信息未知', delta: '-0.15' },
+  confirmed_requires_strong_signal: { label: '确认结论缺少强信号', delta: '降级' },
+  confirmed_downgraded_by_counter_evidence: { label: '存在反证，确认降级为很可能', delta: '降级' },
+}
+
+function ScoreEvidenceView({
+  items,
+  counter = false,
+}: {
+  items: unknown[]
+  counter?: boolean
+}) {
+  if (items.length === 0) return <Text type="secondary">—</Text>
+  const meta = counter ? COUNTER_EVIDENCE_META : SCORE_EVIDENCE_META
+  return (
+    <Space direction="vertical" size={6} style={{ width: '100%' }}>
+      {items.map((item, index) => {
+        const key = String(item)
+        const info = meta[key]
+        return (
+          <div
+            key={index}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '6px 10px',
+              border: '1px solid #f0f0f0',
+              borderRadius: 6,
+              background: '#fff',
+            }}
+          >
+            <Tag color={counter ? 'red' : 'green'} style={{ marginInlineEnd: 0 }}>
+              {info?.delta || (counter ? '反证' : '证据')}
+            </Tag>
+            <Text style={{ fontSize: 13 }}>{info?.label || key}</Text>
+            {info && (
+              <Text type="secondary" style={{ fontSize: 11, fontFamily: 'var(--font-mono)' }}>
+                {key}
+              </Text>
+            )}
+          </div>
+        )
+      })}
+    </Space>
+  )
+}
+
 function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
   const entries = Object.entries(evidence || {})
   if (entries.length === 0) return <Text type="secondary">暂无证据</Text>
@@ -501,6 +562,8 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
         const isFailureLogs = key === 'failure_logs' && Array.isArray(value)
         const isErrorLines = LOG_LINE_KEYS.has(key) && Array.isArray(value)
         const isFailedJobs = key === 'failed_jobs' && Array.isArray(value)
+        const isScoreEvidence = key === 'score_evidence' && Array.isArray(value)
+        const isCounterEvidence = key === 'counter_evidence' && Array.isArray(value)
         return (
           <div key={key} style={{ border: '1px solid #f0f0f0', borderRadius: 8, background: '#fff' }}>
             <div
@@ -529,6 +592,10 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
                 <ErrorLinesView lines={(value as unknown[]).map((item) => String(item))} />
               ) : isFailedJobs ? (
                 <FailedJobsView jobs={value as Array<Record<string, unknown>>} />
+              ) : isScoreEvidence ? (
+                <ScoreEvidenceView items={value as unknown[]} />
+              ) : isCounterEvidence ? (
+                <ScoreEvidenceView items={value as unknown[]} counter />
               ) : Array.isArray(value) ? (
                 <Space size={[4, 4]} wrap>
                   {value.length === 0 ? (

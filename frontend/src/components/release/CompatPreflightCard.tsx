@@ -29,6 +29,7 @@ import type {
 import {
   FindingComponentCell,
   FindingEvidenceView,
+  sortPreflightFindings,
 } from './PreflightFindingDetail'
 
 const { Text, Paragraph } = Typography
@@ -123,7 +124,7 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
   const findings = allFindings.filter(
     (f) => f.status !== 'pass' && f.status !== 'not_applicable',
   )
-  const displayedFindings = showAll ? allFindings : findings
+  const displayedFindings = sortPreflightFindings(showAll ? allFindings : findings)
   const totalCount = result
     ? result.block_count + result.warn_count + result.info_count + result.pass_count
     : 0

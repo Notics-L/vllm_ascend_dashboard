@@ -31,6 +31,7 @@ import MarkdownRenderer from '@/components/MarkdownRenderer'
 import {
   FindingComponentCell,
   FindingEvidenceView,
+  sortPreflightFindings,
 } from './PreflightFindingDetail'
 
 const { Text } = Typography
@@ -100,7 +101,9 @@ export default function BranchPreflightTab({
   }
 
   const preflight = result?.preflight
-  const findings = (preflight?.findings || []).filter((f) => f.status !== 'pass')
+  const findings = sortPreflightFindings(
+    (preflight?.findings || []).filter((f) => f.status !== 'pass' && f.status !== 'not_applicable'),
+  )
   const status = preflight?.summary?.status || preflight?.status
   const branchNames = new Set(branches.map((item) => item.name))
 
