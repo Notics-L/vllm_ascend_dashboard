@@ -1201,6 +1201,45 @@ export interface ThirdPartyBranchList {
   error: string | null
 }
 
+export interface ThirdPartyPrPreflightBrief {
+  id: number
+  status: string
+  summary: { status?: string; block?: number; warn?: number; info?: number; pass?: number }
+  findings: Array<{
+    left_component?: string | null
+    right_component?: string | null
+    severity?: string
+    status?: string
+    message?: string | null
+    rule_name?: string | null
+    confidence?: number | null
+    phases?: string[]
+    evidence?: Record<string, unknown>
+  }>
+  created_at: string | null
+}
+
+export interface ThirdPartyPrCandidate {
+  number: number
+  title: string
+  state: string
+  url?: string | null
+  author?: string | null
+  base_branch?: string | null
+  head_branch?: string | null
+  target_sha?: string | null
+  target_short_sha?: string | null
+  commit_url?: string | null
+  updated_at?: string | null
+  merged_at?: string | null
+  snapshots: number
+  preflight?: ThirdPartyPrPreflightBrief | null
+  collected?: number
+  notified?: boolean
+  check_run_id?: number | null
+  error?: string | null
+}
+
 export interface ThirdPartyBranchPreflightResult {
   workflow_id: number
   workflow_name?: string
@@ -1246,6 +1285,7 @@ export interface ThirdPartyBranchPreflightResult {
     created_at: string | null
   } | null
   notice?: string | null
+  pr_candidates?: ThirdPartyPrCandidate[]
   error: string | null
 }
 
@@ -1264,6 +1304,32 @@ export const getThirdPartyBranchOverview = async (workflowId: number, branch: st
   return response.data
 }
 
+export const scanThirdPartyBranchPrs = async (
+  workflowId: number,
+  branch: string,
+  includeMerged = false,
+  mergedDays = 1,
+  notify = false,
+  createCheck = false,
+) => {
+  const response = await api.post<{
+    workflow_id: number
+    branch: string
+    candidates: ThirdPartyPrCandidate[]
+    error: string | null
+  }>('/release-management/third-party/branch-pr-scan', null, {
+    params: {
+      workflow_id: workflowId,
+      branch,
+      include_merged: includeMerged,
+      merged_days: mergedDays,
+      notify,
+      create_check: createCheck,
+    },
+  })
+  return response.data
+}
+
 export const runThirdPartyBranchPreflight = async (workflowId: number, branch: string, refresh = false) => {
   const response = await api.post<ThirdPartyBranchPreflightResult>('/release-management/third-party/branch-preflight', null, {
     params: { workflow_id: workflowId, branch, refresh },
@@ -1279,6 +1345,8 @@ export interface MetricTrendPoint {
   anomaly: boolean
   baseline?: number | null
   threshold?: number | null
+  wait?: number | null
+  exec?: number | null
 }
 
 export interface MetricsTrendResult {
@@ -1290,6 +1358,58 @@ export interface MetricsTrendResult {
   dependency_size: MetricTrendPoint[]
   top_dependencies?: Array<{ name: string; version: string | null; size_bytes: number | null }>
   top_downloads?: Array<{ name: string; version: string | null; download_count: number | null }>
+  build_status?: Array<{
+    date: string
+    success: number
+    failure: number
+    other: number
+    total: number
+    run_ids?: number[]
+  }>
+  preflight_trend?: Array<{
+    date: string
+    preflights: number
+    pass: number
+    warn: number
+    block: number
+    block_findings: number
+    warn_findings: number
+    info_findings: number
+  }>
+  summary?: {
+    total_runs: number
+    success_runs: number
+    failure_runs: number
+    success_rate: number | null
+    avg_duration_seconds: number | null
+    latest_image_size: number | null
+    latest_duration_seconds: number | null
+    preflights: number
+    preflight_block: number
+    preflight_warn: number
+    latest_preflight_status: string | null
+    duration_inconsistent_runs?: number
+  }
+  risk_top_rules?: Array<{ name: string; block: number; warn: number; total: number }>
+  risk_top_components?: Array<{ name: string; block: number; warn: number; total: number }>
+  risk_trend_rules?: Array<{
+    name: string
+    points: Array<{ date: string; block: number; warn: number }>
+  }>
+  risk_trend_components?: Array<{
+    name: string
+    points: Array<{ date: string; block: number; warn: number }>
+  }>
+  attribution_summary?: {
+    total: number
+    by_verdict: Array<{ verdict: string; count: number; sample_run_id?: number }>
+    top_components: Array<{
+      component: string
+      count: number
+      max_confidence: number
+      sample_run_id?: number
+    }>
+  }
   anomalies: Array<{
     run_id: number
     github_run_id: number
@@ -1303,10 +1423,34 @@ export interface MetricsTrendResult {
   }>
 }
 
-export const getThirdPartyMetricsTrend = async (workflowId: number, branch?: string, days = 30) => {
+export const getThirdPartyMetricsTrend = async (
+  workflowId: number,
+  branch?: string,
+  days = 30,
+  status?: string,
+  event?: string,
+) => {
   const params: Record<string, unknown> = { workflow_id: workflowId, days }
   if (branch) params.branch = branch
+  if (status) params.status = status
+  if (event) params.event = event
   const response = await api.get<MetricsTrendResult>('/release-management/third-party/metrics-trend', { params })
+  return response.data
+}
+
+export const repairReleaseDurations = async (params: {
+  workflow_id?: number
+  days?: number
+  limit?: number
+  only_inconsistent?: boolean
+} = {}) => {
+  const response = await api.post<{
+    repaired: number
+    failed: number
+    skipped: number
+    candidates: number
+    error?: string | null
+  }>('/release-management/repair-durations', null, { params })
   return response.data
 }
 

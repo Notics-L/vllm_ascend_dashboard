@@ -785,6 +785,51 @@ class GitHubClient:
             result.append({"name": item.get("name"), "sha": commit.get("sha")})
         return result
 
+    async def list_pull_requests_by_base(
+        self,
+        base: str,
+        *,
+        state: str = "open",
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """列出以指定分支为 base 的 PR；closed 只返回已合并的 PR。"""
+        try:
+            data = await self._request(
+                "GET",
+                f"/repos/{self.owner}/{self.repo}/pulls",
+                params={
+                    "state": state,
+                    "base": base,
+                    "sort": "updated",
+                    "direction": "desc",
+                    "per_page": min(max(limit, 1), 100),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "List pull requests failed for base %s: %s", base, exc
+            )
+            return []
+        result: list[dict[str, Any]] = []
+        for pr in data or []:
+            if state == "closed" and not pr.get("merged_at"):
+                continue
+            head = pr.get("head") or {}
+            result.append({
+                "number": pr.get("number"),
+                "title": pr.get("title"),
+                "state": "merged" if pr.get("merged_at") else (pr.get("state") or state),
+                "html_url": pr.get("html_url"),
+                "base_branch": (pr.get("base") or {}).get("ref"),
+                "head_branch": head.get("ref"),
+                "head_sha": head.get("sha"),
+                "merge_commit_sha": pr.get("merge_commit_sha"),
+                "updated_at": pr.get("updated_at"),
+                "merged_at": pr.get("merged_at"),
+                "author": (pr.get("user") or {}).get("login"),
+            })
+        return result[:limit]
+
     async def create_check_run(
         self,
         *,

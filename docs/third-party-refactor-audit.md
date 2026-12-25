@@ -130,18 +130,28 @@
 | 2026-12-25 | 指标口径配置化与体积解析收紧 | 完成 | 基线窗口、冷启动样本数与镜像/时长/依赖体积比例改为配置项；镜像体积兜底正则只识别明确的 image size，不再匹配普通日志裸 size 字段；补充 workflow 输出约定 |
 | 2026-12-25 | 预检 finding 详情展示 | 完成 | 预检结果组件列改为主组件加关联/类型说明，不再直接展示 lockfile、resolved 等内部标记；支持展开查看依赖冲突与指标异常的 evidence 详情 |
 | 2026-12-25 | 时间轴体检跳转与详情增强 | 完成 | 版本历史返回内部 run id 并按工作流过滤，修复“查看该次体检”使用 GitHub run id 导致的跳转失败；预检 finding 按严重级别排序；溯源评分证据改为带权重的结构化项展示 |
+| 2026-12-25 | 组件时间轴筛选 | 完成 | 时间轴新增状态筛选、指标异常筛选与版本关键词搜索，筛选后与“仅看变更”联动并重置分批加载 |
+| 2026-12-25 | 分支关联 PR 风险筛查 | 完成 | 分支概览默认返回以当前分支为 base 的待合入 PR；已合入 PR 改为可选，窗口默认近 1 天并支持 1-7 天参数；新增 PR 筛查接口并对 PR 提交采集快照执行预检；页面按 block/warn/info 风险排序展示 |
+| 2026-12-25 | 健康趋势扩展 | 完成 | 新增 7/30/90 天统计周期切换、构建成功率与预检风险摘要、按日构建结果趋势与预检 finding 风险趋势 |
+| 2026-12-25 | PR 筛查闭环与巡检 | 完成 | PR 筛查可选生成门禁决策、Check Run 与通知事件；新增按活跃分支的定时 PR 风险巡检；PR 列表支持展开查看 finding 与证据详情 |
+| 2026-12-25 | 健康趋势下钻与风险归因 | 完成 | 趋势点与异常列表支持下钻到对应构建；新增预检风险 Top（按规则/组件）与失败归因摘要 |
+| 2026-12-25 | 构建耗时口径修复 | 完成 | 采集改用 GitHub 的 `completed_at` 计算构建时长，历史数据可通过 `/release-management/repair-durations` 重算；趋势时间标签与按日聚合改用北京时间 |
+| 2026-12-25 | 健康趋势联动完善 | 完成 | 风险 Top 组件可打开组件历史；预检风险趋势支持按规则/组件筛选；失败归因摘要点击 verdict/组件可跳转到对应构建证据链 |
+| 2026-12-25 | 构建分析耗时一致性修复 | 完成 | 构建分析统一按 `created/started/completed` 时间戳重算排队、执行、总耗时；缺失时间戳时保证总时长等于排队加执行；健康趋势同样使用归一化后的耗时 |
+| 2026-12-25 | 耗时修复收敛与趋势筛选 | 完成 | 新增每日耗时不一致收敛任务；健康趋势支持按构建状态与事件类型过滤；修复接口支持只处理不一致记录 |
+| 2026-12-25 | 耗时校验视图与趋势图表扩展 | 完成 | 健康趋势显示历史耗时不一致记录数并提供修复入口；新增排队与执行耗时趋势、预检结论分布图 |
 
 ### 变更清单
 
 - 后端：`dependency_audit.py`、`dependency_parser.py`、`dependency_resolver.py`（未改）、`snapshot_builder.py`、`release_metric_service.py`、`metric_parse.py`、`preflight_service.py`、`branch_preflight_service.py`、`collector.py`、`webhook_service.py`、`third_party_service.py`、`models/release_management.py`、`api/v1/release_management.py`
 - 迁移：`database/migrations/release_dependency_edges.py`、`database/migrations/release_dependency_fallbacks.py`、`database/migrations/release_gate_block_types.py`、`database/migrations/release_package_download_history.py`、`database/migrations/migrate.py`
 - 前端：`ThirdPartyTab.tsx`、`BranchPreflightTab.tsx`、`services/releaseManagement.ts`
-- 测试：`tests/unit/test_dependency_audit.py`、`tests/unit/test_dependency_tree_lock.py`、`tests/unit/test_run_preflight_ready.py`、`tests/unit/test_package_trend.py`
+- 测试：`tests/unit/test_dependency_audit.py`、`tests/unit/test_dependency_tree_lock.py`、`tests/unit/test_run_preflight_ready.py`、`tests/unit/test_package_trend.py`、`tests/unit/test_health_trend_series.py`
 
 ### 验证结果
 
 - `tests/unit/test_dependency_audit.py` 20 passed，`tests/unit/test_dependency_tree_lock.py` 4 passed，`tests/unit/test_run_preflight_ready.py` 2 passed；
-- 发布件相关单测合计 161 passed；
+- 发布件相关单测合计 163 passed；
 - 前端 `tsc --noEmit` 通过，变更文件 eslint 通过；
 - 未在真实 MySQL 与 GitHub 环境执行迁移和端到端采集，上线前需按部署规范备份后执行 `operations/production/migrate.sh` 并验证。
 

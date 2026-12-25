@@ -63,8 +63,11 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
@@ -95,6 +98,7 @@ import {
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
   getThirdPartyMetricsTrend,
+  repairReleaseDurations,
   getThirdPartyPackageTrend,
   enrichThirdPartyDependencyMetrics,
   type MetricsTrendResult,
@@ -206,6 +210,9 @@ function VersionHistoryDrawer({
   const [view, setView] = useState<'table' | 'timeline' | 'trend'>('timeline')
   const [onlyChanges, setOnlyChanges] = useState(true)
   const [visibleCount, setVisibleCount] = useState(20)
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [anomalyFilter, setAnomalyFilter] = useState('all')
+  const [versionKeyword, setVersionKeyword] = useState('')
   const [trend, setTrend] = useState<PackageTrendResult | null>(null)
   const [trendGranularity, setTrendGranularity] = useState<'month' | 'year'>('month')
   const [trendLoading, setTrendLoading] = useState(false)
@@ -221,7 +228,14 @@ function VersionHistoryDrawer({
 
   useEffect(() => {
     setVisibleCount(20)
-  }, [onlyChanges, componentName, branch, open])
+  }, [onlyChanges, statusFilter, anomalyFilter, versionKeyword, componentName, branch, open])
+
+  useEffect(() => {
+    setStatusFilter('all')
+    setAnomalyFilter('all')
+    setVersionKeyword('')
+    setOnlyChanges(true)
+  }, [componentName, branch, open])
 
   useEffect(() => {
     if (!open || !componentName || view !== 'trend') return
@@ -302,10 +316,24 @@ function VersionHistoryDrawer({
   }, [history])
 
   const changeCount = runGroups.filter((group) => group.changed).length
-  const filteredGroups = useMemo(
-    () => onlyChanges ? runGroups.filter((group, index) => group.changed || index === 0) : runGroups,
-    [runGroups, onlyChanges],
-  )
+  const filteredGroups = useMemo(() => {
+    const keyword = versionKeyword.trim().toLowerCase()
+    return runGroups.filter((group, index) => {
+      if (onlyChanges && !(group.changed || index === 0)) return false
+      const status = String(group.status || '').toLowerCase()
+      if (statusFilter === 'other') {
+        if (['success', 'failure', 'cancelled', 'in_progress'].includes(status)) return false
+      } else if (statusFilter !== 'all' && status !== statusFilter) {
+        return false
+      }
+      if (anomalyFilter === 'anomaly' && !group.anomaly) return false
+      if (anomalyFilter === 'normal' && group.anomaly) return false
+      if (keyword && !group.versions.some((version) => version.toLowerCase().includes(keyword))) {
+        return false
+      }
+      return true
+    })
+  }, [runGroups, onlyChanges, statusFilter, anomalyFilter, versionKeyword])
   const visibleGroups = filteredGroups.slice(0, visibleCount)
 
   const timelineItems = visibleGroups.map((group) => {
@@ -392,12 +420,46 @@ function VersionHistoryDrawer({
                     checkedChildren="仅看变更"
                     unCheckedChildren="全部"
                   />
+                  <Select
+                    size="small"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    style={{ width: 110 }}
+                    options={[
+                      { value: 'all', label: '全部状态' },
+                      { value: 'success', label: '成功' },
+                      { value: 'failure', label: '失败' },
+                      { value: 'cancelled', label: '已取消' },
+                      { value: 'in_progress', label: '进行中' },
+                      { value: 'other', label: '其他' },
+                    ]}
+                  />
+                  <Select
+                    size="small"
+                    value={anomalyFilter}
+                    onChange={setAnomalyFilter}
+                    style={{ width: 110 }}
+                    options={[
+                      { value: 'all', label: '全部指标' },
+                      { value: 'anomaly', label: '仅异常' },
+                      { value: 'normal', label: '仅正常' },
+                    ]}
+                  />
+                  <Input
+                    size="small"
+                    allowClear
+                    value={versionKeyword}
+                    onChange={(event) => setVersionKeyword(event.target.value)}
+                    placeholder="搜索版本"
+                    style={{ width: 180 }}
+                  />
                   <Text type="secondary" style={{ fontSize: 12 }}>
                     共 {runGroups.length} 次构建，{changeCount} 次版本变更；同一次构建的多个版本合并展示
+                    {filteredGroups.length !== runGroups.length ? `；筛选后 ${filteredGroups.length} 次` : ''}
                   </Text>
                 </Space>
                 {visibleGroups.length === 0 ? (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无版本变更记录" />
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无符合筛选条件的记录" />
                 ) : (
                   <Timeline items={timelineItems} style={{ marginTop: 8 }} />
                 )}
@@ -1167,6 +1229,7 @@ function BaselineImportModal({
 export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflows }: ThirdPartyTabProps) {
   /* ─── 工作流 & 执行选择 ─── */
   const [wfId, setWfId] = useState<number | undefined>()
+  const [activeTab, setActiveTab] = useState('branch')
   const [branch, setBranch] = useState<string | undefined>()
   const [sharedBranches, setSharedBranches] = useState<ThirdPartyBranchInfo[]>([])
   const [sharedBranchSource, setSharedBranchSource] = useState('')
@@ -1200,6 +1263,13 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [depExpandedKeys, setDepExpandedKeys] = useState<string[]>([])
   const [metricsEnriching, setMetricsEnriching] = useState(false)
   const [metricsTrend, setMetricsTrend] = useState<MetricsTrendResult | null>(null)
+  const [trendDays, setTrendDays] = useState(30)
+  const [trendStatus, setTrendStatus] = useState<string | undefined>()
+  const [trendEvent, setTrendEvent] = useState<string | undefined>()
+  const [repairingDurations, setRepairingDurations] = useState(false)
+  const [riskDimensionType, setRiskDimensionType] = useState<'all' | 'rule' | 'component'>('all')
+  const [riskDimensionName, setRiskDimensionName] = useState('')
+  const [inspectionPanels, setInspectionPanels] = useState<string[]>([])
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
@@ -1308,10 +1378,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       setMetricsTrend(null)
       return
     }
-    getThirdPartyMetricsTrend(wfId, branch, 30)
+    getThirdPartyMetricsTrend(wfId, branch, trendDays, trendStatus, trendEvent)
       .then(setMetricsTrend)
       .catch(() => setMetricsTrend(null))
-  }, [wfId, branch])
+  }, [wfId, branch, trendDays, trendStatus, trendEvent])
 
   useEffect(() => {
     getReleaseRuntimeConfig()
@@ -2686,6 +2756,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {snapshotTab}
       <Collapse
         style={{ marginTop: 16 }}
+        activeKey={inspectionPanels}
+        onChange={(keys) => setInspectionPanels(
+          Array.isArray(keys) ? keys.map(String) : [String(keys)]
+        )}
         items={[
           {
             key: 'overview',
@@ -3157,16 +3231,183 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }, [trendRuns, metricsTrend])
 
+  const handleTrendDrill = (runId: number) => {
+    setSelectedRunId(runId)
+    setActiveTab('inspection')
+  }
+
+  const handleAttributionDrill = (runId?: number) => {
+    if (runId) setSelectedRunId(runId)
+    setInspectionPanels(['attribution'])
+    setActiveTab('inspection')
+  }
+
+  const handleRepairDurations = async () => {
+    setRepairingDurations(true)
+    try {
+      const result = await repairReleaseDurations({
+        workflow_id: wfId,
+        days: 90,
+        limit: 200,
+      })
+      if (result.error) {
+        message.warning(result.error)
+      } else {
+        message.success(
+          `耗时修复完成：修复 ${result.repaired} 条，跳过 ${result.skipped} 条，失败 ${result.failed} 条`,
+        )
+      }
+      if (wfId) {
+        getThirdPartyMetricsTrend(
+          wfId,
+          branch,
+          trendDays,
+          trendStatus,
+          trendEvent,
+        ).then(setMetricsTrend).catch(() => {})
+      }
+    } catch {
+      message.error('耗时修复失败')
+    } finally {
+      setRepairingDurations(false)
+    }
+  }
+
+  const preflightStatusData = useMemo(() => {
+    const totals = { pass: 0, warn: 0, block: 0 }
+    for (const point of metricsTrend?.preflight_trend || []) {
+      totals.pass += point.pass || 0
+      totals.warn += point.warn || 0
+      totals.block += point.block || 0
+    }
+    return [
+      { name: '通过', value: totals.pass, color: '#52C41A' },
+      { name: '告警', value: totals.warn, color: '#FA8C16' },
+      { name: '阻断', value: totals.block, color: '#FF4D4F' },
+    ].filter((item) => item.value > 0)
+  }, [metricsTrend])
+
+  const riskDimensionOptions = riskDimensionType === 'rule'
+    ? (metricsTrend?.risk_trend_rules || [])
+    : riskDimensionType === 'component'
+      ? (metricsTrend?.risk_trend_components || [])
+      : []
+  const selectedRiskSeries = riskDimensionOptions.find(
+    (item) => item.name === riskDimensionName
+  )
+  const riskChartData = riskDimensionType !== 'all' && selectedRiskSeries
+    ? selectedRiskSeries.points.map((point) => ({
+      date: point.date,
+      block_findings: point.block,
+      warn_findings: point.warn,
+      info_findings: 0,
+    }))
+    : (metricsTrend?.preflight_trend || [])
+
   const healthTrendTab = (
     <div>
       <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
         <Space wrap>
+          <Text strong>统计周期</Text>
+          <Select
+            size="small"
+            value={trendDays}
+            onChange={setTrendDays}
+            style={{ width: 100 }}
+            options={[
+              { value: 7, label: '近 7 天' },
+              { value: 30, label: '近 30 天' },
+              { value: 90, label: '近 90 天' },
+            ]}
+          />
+          <Select
+            size="small"
+            allowClear
+            value={trendStatus}
+            onChange={setTrendStatus}
+            placeholder="全部状态"
+            style={{ width: 110 }}
+            options={[
+              { value: 'success', label: '仅成功' },
+              { value: 'failure', label: '仅失败' },
+            ]}
+          />
+          <Select
+            size="small"
+            allowClear
+            value={trendEvent}
+            onChange={setTrendEvent}
+            placeholder="全部事件"
+            style={{ width: 150 }}
+            options={[
+              { value: 'schedule', label: 'schedule（定时）' },
+              { value: 'workflow_dispatch', label: 'workflow_dispatch' },
+              { value: 'pull_request', label: 'pull_request' },
+              { value: 'push', label: 'push' },
+              { value: 'release', label: 'release' },
+            ]}
+          />
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={repairingDurations}
+            disabled={!wfId}
+            onClick={handleRepairDurations}
+          >
+            修复历史耗时
+          </Button>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            趋势基于顶部所选工作流与分支近 30 天构建；异常标记来自后端中位数与 MAD 基线
+            历史耗时不一致 {metricsTrend?.summary?.duration_inconsistent_runs ?? 0} 条
+          </Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            趋势基于顶部所选工作流与分支近 {trendDays} 天构建；异常标记来自后端中位数与 MAD 基线
             {branch ? `（当前分支：${branch}）` : ''}
           </Text>
         </Space>
       </Card>
+      {metricsTrend?.summary && (
+        <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
+          <Row gutter={16}>
+            <Col xs={12} md={6}>
+              <Statistic
+                title="构建成功率"
+                value={
+                  metricsTrend.summary.success_rate == null
+                    ? '—'
+                    : Number((metricsTrend.summary.success_rate * 100).toFixed(1))
+                }
+                suffix={metricsTrend.summary.success_rate == null ? undefined : '%'}
+                valueStyle={{ color: '#389e0d' }}
+              />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic
+                title="平均构建时长"
+                value={formatSeconds(metricsTrend.summary.avg_duration_seconds)}
+              />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic
+                title="最近镜像体积"
+                value={formatBytes(metricsTrend.summary.latest_image_size)}
+              />
+            </Col>
+            <Col xs={12} md={6}>
+              <Statistic
+                title="预检风险（阻断/告警）"
+                value={`${metricsTrend.summary.preflight_block} / ${metricsTrend.summary.preflight_warn}`}
+                valueStyle={{
+                  color: metricsTrend.summary.preflight_block > 0
+                    ? '#cf1322'
+                    : metricsTrend.summary.preflight_warn > 0
+                      ? '#d46b08'
+                      : '#389e0d',
+                }}
+              />
+            </Col>
+          </Row>
+        </Card>
+      )}
       {metricsTrend && (metricsTrend.image_size.length > 0 || metricsTrend.dependency_size.length > 0) && (
         <div>
           {metricsTrend.image_size.some((p) => p.value != null) && (
@@ -3180,6 +3421,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={metricsTrend.image_size.map((p) => ({
                     label: p.date,
+                    runId: p.run_id,
                     gb: p.value == null ? null : Math.round((p.value / 1024 / 1024 / 1024) * 100) / 100,
                     anomaly: p.anomaly,
                   }))}>
@@ -3187,7 +3429,23 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                     <XAxis dataKey="label" fontSize={12} />
                     <YAxis unit="GB" fontSize={12} />
                     <RechartsTooltip />
-                    <Line type="monotone" dataKey="gb" name="镜像体积(GB)" stroke="#722ED1" />
+                    <Line
+                      type="monotone"
+                      dataKey="gb"
+                      name="镜像体积(GB)"
+                      stroke="#722ED1"
+                      dot={(props: { cx?: number; cy?: number; payload?: { runId?: number; anomaly?: boolean } }) => (
+                        <circle
+                          cx={props.cx}
+                          cy={props.cy}
+                          r={props.payload?.anomaly ? 4 : 2}
+                          fill={props.payload?.anomaly ? '#FF4D4F' : '#722ED1'}
+                          stroke="#fff"
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => { if (props.payload?.runId) handleTrendDrill(props.payload.runId) }}
+                        />
+                      )}
+                    />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -3204,6 +3462,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={metricsTrend.dependency_size.map((p) => ({
                     label: p.date,
+                    runId: p.run_id,
                     mb: p.value == null ? null : Math.round((p.value / 1024 / 1024) * 10) / 10,
                     anomaly: p.anomaly,
                   }))}>
@@ -3211,7 +3470,23 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                     <XAxis dataKey="label" fontSize={12} />
                     <YAxis unit="MB" fontSize={12} />
                     <RechartsTooltip />
-                    <Line type="monotone" dataKey="mb" name="依赖总体积(MB)" stroke="#FA8C16" />
+                    <Line
+                      type="monotone"
+                      dataKey="mb"
+                      name="依赖总体积(MB)"
+                      stroke="#FA8C16"
+                      dot={(props: { cx?: number; cy?: number; payload?: { runId?: number; anomaly?: boolean } }) => (
+                        <circle
+                          cx={props.cx}
+                          cy={props.cy}
+                          r={props.payload?.anomaly ? 4 : 2}
+                          fill={props.payload?.anomaly ? '#FF4D4F' : '#FA8C16'}
+                          stroke="#fff"
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => { if (props.payload?.runId) handleTrendDrill(props.payload.runId) }}
+                        />
+                      )}
+                    />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -3247,11 +3522,26 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                   dataKey="minutes"
                   name="构建时长(分钟)"
                   stroke="#5B50F5"
-                  dot={(props: { cx?: number; cy?: number; payload?: { anomaly?: boolean } }) =>
+                  dot={(props: { cx?: number; cy?: number; payload?: { anomaly?: boolean; runId?: number } }) =>
                     props.payload?.anomaly ? (
-                      <circle cx={props.cx} cy={props.cy} r={4} fill="#FF4D4F" stroke="#fff" />
+                      <circle
+                        cx={props.cx}
+                        cy={props.cy}
+                        r={4}
+                        fill="#FF4D4F"
+                        stroke="#fff"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => { if (props.payload?.runId) handleTrendDrill(props.payload.runId) }}
+                      />
                     ) : (
-                      <circle cx={props.cx} cy={props.cy} r={2} fill="#5B50F5" />
+                      <circle
+                        cx={props.cx}
+                        cy={props.cy}
+                        r={2}
+                        fill="#5B50F5"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => { if (props.payload?.runId) handleTrendDrill(props.payload.runId) }}
+                      />
                     )
                   }
                 />
@@ -3260,6 +3550,294 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </div>
         )}
       </Card>
+      {metricsTrend?.duration?.some((point) => point.wait != null || point.exec != null) && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SwapOutlined /> 排队与执行耗时趋势{branch ? `（${branch}）` : ''}</span>}
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={metricsTrend.duration.map((point) => ({
+                  label: point.date,
+                  wait: point.wait == null ? 0 : Math.round((point.wait / 60) * 10) / 10,
+                  exec: point.exec == null ? 0 : Math.round((point.exec / 60) * 10) / 10,
+                }))}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="label" fontSize={12} />
+                <YAxis unit="min" fontSize={12} />
+                <RechartsTooltip />
+                <Bar dataKey="wait" stackId="duration" name="排队等待(分钟)" fill="#FAAD14" />
+                <Bar dataKey="exec" stackId="duration" name="实际执行(分钟)" fill="#1890FF" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend?.build_status && metricsTrend.build_status.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SwapOutlined /> 构建结果趋势{branch ? `（${branch}）` : ''}</span>}
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={metricsTrend.build_status}
+                onClick={(state) => {
+                  const active = (state as {
+                    activePayload?: Array<{ payload?: { run_ids?: number[] } }>
+                  }).activePayload
+                  const runId = active?.[0]?.payload?.run_ids?.[0]
+                  if (runId) handleTrendDrill(runId)
+                }}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="date" fontSize={12} />
+                <YAxis fontSize={12} allowDecimals={false} />
+                <RechartsTooltip />
+                <Bar dataKey="success" stackId="status" name="成功" fill="#52C41A" />
+                <Bar dataKey="failure" stackId="status" name="失败" fill="#FF4D4F" />
+                <Bar dataKey="other" stackId="status" name="其他" fill="#BFBFBF" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend && (metricsTrend.preflight_trend?.length || 0) > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SafetyOutlined /> 预检风险趋势{branch ? `（${branch}）` : ''}</span>}
+          extra={
+            <Space>
+              <Select
+                size="small"
+                value={riskDimensionType}
+                onChange={(value) => {
+                  setRiskDimensionType(value)
+                  setRiskDimensionName('')
+                }}
+                style={{ width: 110 }}
+                options={[
+                  { value: 'all', label: '全部风险' },
+                  { value: 'rule', label: '按规则' },
+                  { value: 'component', label: '按组件' },
+                ]}
+              />
+              {riskDimensionType !== 'all' && (
+                <Select
+                  size="small"
+                  showSearch
+                  value={riskDimensionName || undefined}
+                  onChange={setRiskDimensionName}
+                  placeholder={riskDimensionType === 'rule' ? '选择规则' : '选择组件'}
+                  style={{ width: 180 }}
+                  options={riskDimensionOptions.map((item) => ({
+                    value: item.name,
+                    label: item.name,
+                  }))}
+                />
+              )}
+            </Space>
+          }
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={riskChartData}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="date" fontSize={12} />
+                <YAxis fontSize={12} allowDecimals={false} />
+                <RechartsTooltip />
+                <Bar dataKey="block_findings" stackId="risk" name="阻断 finding" fill="#FF4D4F" />
+                <Bar dataKey="warn_findings" stackId="risk" name="告警 finding" fill="#FA8C16" />
+                <Bar dataKey="info_findings" stackId="risk" name="提示 finding" fill="#1677FF" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {preflightStatusData.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SafetyOutlined /> 预检结论分布</span>}
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={preflightStatusData}
+                  dataKey="value"
+                  nameKey="name"
+                  outerRadius={90}
+                  label={({ name, percent }) => `${name} ${Math.round((percent ?? 0) * 100)}%`}
+                >
+                  {preflightStatusData.map((item) => (
+                    <Cell key={item.name} fill={item.color} />
+                  ))}
+                </Pie>
+                <RechartsTooltip />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend
+        && ((metricsTrend.risk_top_rules?.length || 0) > 0
+          || (metricsTrend.risk_top_components?.length || 0) > 0) && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SafetyOutlined /> 预检风险 Top</span>}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Text strong style={{ fontSize: 13 }}>按规则类型</Text>
+              <Table
+                size="small"
+                pagination={false}
+                rowKey="name"
+                style={{ marginTop: 8 }}
+                dataSource={metricsTrend.risk_top_rules || []}
+                columns={[
+                  { title: '规则', dataIndex: 'name', ellipsis: true },
+                  {
+                    title: '阻断',
+                    dataIndex: 'block',
+                    width: 64,
+                    render: (value: number) => value ? <Tag color="red">{value}</Tag> : '—',
+                  },
+                  {
+                    title: '告警',
+                    dataIndex: 'warn',
+                    width: 64,
+                    render: (value: number) => value ? <Tag color="orange">{value}</Tag> : '—',
+                  },
+                  { title: '合计', dataIndex: 'total', width: 64 },
+                ]}
+              />
+            </Col>
+            <Col xs={24} md={12}>
+              <Text strong style={{ fontSize: 13 }}>按组件</Text>
+              <Table
+                size="small"
+                pagination={false}
+                rowKey="name"
+                style={{ marginTop: 8 }}
+                dataSource={metricsTrend.risk_top_components || []}
+                columns={[
+                  {
+                    title: '组件',
+                    dataIndex: 'name',
+                    ellipsis: true,
+                    render: (name: string) => (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ paddingInline: 0 }}
+                        onClick={() => {
+                          setHistoryComponent(name)
+                          setHistoryDrawerOpen(true)
+                        }}
+                      >
+                        {name}
+                      </Button>
+                    ),
+                  },
+                  {
+                    title: '阻断',
+                    dataIndex: 'block',
+                    width: 64,
+                    render: (value: number) => value ? <Tag color="red">{value}</Tag> : '—',
+                  },
+                  {
+                    title: '告警',
+                    dataIndex: 'warn',
+                    width: 64,
+                    render: (value: number) => value ? <Tag color="orange">{value}</Tag> : '—',
+                  },
+                  { title: '合计', dataIndex: 'total', width: 64 },
+                ]}
+              />
+            </Col>
+          </Row>
+        </Card>
+      )}
+      {metricsTrend?.attribution_summary && metricsTrend.attribution_summary.total > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SearchOutlined /> 失败归因摘要</span>}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={10}>
+              <Space wrap size={[16, 16]}>
+                {metricsTrend.attribution_summary.by_verdict.map((item) => (
+                  <div
+                    key={item.verdict}
+                    style={{
+                      cursor: item.sample_run_id ? 'pointer' : 'default',
+                      padding: 4,
+                    }}
+                    onClick={() => handleAttributionDrill(item.sample_run_id)}
+                  >
+                    <Statistic
+                      title={{
+                        confirmed: '已确认',
+                        likely: '很可能',
+                        candidate: '候选',
+                        insufficient: '证据不足',
+                      }[item.verdict] || item.verdict}
+                      value={item.count}
+                    />
+                  </div>
+                ))}
+              </Space>
+            </Col>
+            <Col xs={24} md={14}>
+              <Table
+                size="small"
+                pagination={false}
+                rowKey="component"
+                dataSource={metricsTrend.attribution_summary.top_components}
+                columns={[
+                  {
+                    title: '组件',
+                    dataIndex: 'component',
+                    ellipsis: true,
+                    render: (component: string, record: { sample_run_id?: number }) => (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ paddingInline: 0 }}
+                        onClick={() => handleAttributionDrill(record.sample_run_id)}
+                      >
+                        {component}
+                      </Button>
+                    ),
+                  },
+                  { title: '归因次数', dataIndex: 'count', width: 90 },
+                  {
+                    title: '最高置信度',
+                    dataIndex: 'max_confidence',
+                    width: 110,
+                    render: (value: number) => `${Math.round((value ?? 0) * 100)}%`,
+                  },
+                ]}
+              />
+            </Col>
+          </Row>
+        </Card>
+      )}
       <Card
         bordered={false}
         size="small"
@@ -3385,6 +3963,19 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 width: 100,
                 render: (value?: number | null) => value ?? '—',
               },
+              {
+                title: '操作',
+                width: 120,
+                render: (_: unknown, record) => (
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => handleTrendDrill(record.run_id)}
+                  >
+                    查看该次体检
+                  </Button>
+                ),
+              },
             ]}
           />
         </Card>
@@ -3478,7 +4069,12 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </Col>
         </Row>
       </Card>
-      <Tabs items={tabItems} size="large" />
+      <Tabs
+        items={tabItems}
+        size="large"
+        activeKey={activeTab}
+        onChange={setActiveTab}
+      />
 
       {/* 构建执行选择 Modal */}
       <RunPickerModal

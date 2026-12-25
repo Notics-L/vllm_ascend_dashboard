@@ -10,6 +10,7 @@ import {
   Row,
   Space,
   Statistic,
+  Switch,
   Table,
   Tag,
   Typography,
@@ -23,7 +24,9 @@ import {
 import {
   getThirdPartyBranchOverview,
   runThirdPartyBranchPreflight,
+  scanThirdPartyBranchPrs,
   type ThirdPartyBranchInfo,
+  type ThirdPartyPrCandidate,
   type ThirdPartyBranchPreflightResult,
 } from '@/services/releaseManagement'
 import { formatTimezone } from '@/utils/timezone'
@@ -43,6 +46,29 @@ const statusColor: Record<string, string> = {
   unknown: 'default',
 }
 
+const PR_PREFLIGHT_RANK: Record<string, number> = {
+  block: 0,
+  warn: 1,
+  info: 2,
+  pass: 3,
+}
+
+function sortPrCandidates(items: ThirdPartyPrCandidate[]): ThirdPartyPrCandidate[] {
+  return [...items].sort((a, b) => {
+    if (a.error && !b.error) return 1
+    if (b.error && !a.error) return -1
+    if (a.error && b.error) return 0
+    const aRank = a.preflight
+      ? (PR_PREFLIGHT_RANK[a.preflight.status] ?? 4)
+      : 5
+    const bRank = b.preflight
+      ? (PR_PREFLIGHT_RANK[b.preflight.status] ?? 4)
+      : 5
+    if (aRank !== bRank) return aRank - bRank
+    return String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+  })
+}
+
 interface BranchPreflightTabProps {
   workflowId?: number
   branch?: string
@@ -58,10 +84,14 @@ export default function BranchPreflightTab({
 }: BranchPreflightTabProps) {
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [running, setRunning] = useState(false)
+  const [prScanning, setPrScanning] = useState(false)
+  const [includeMerged, setIncludeMerged] = useState(false)
+  const [notifyOnScan, setNotifyOnScan] = useState(false)
   const [result, setResult] = useState<ThirdPartyBranchPreflightResult | null>(null)
 
   const loadOverview = useCallback(async (wfId: number, targetBranch: string) => {
     setLoadingOverview(true)
+    setIncludeMerged(false)
     try {
       const data = await getThirdPartyBranchOverview(wfId, targetBranch)
       setResult(data)
@@ -97,6 +127,34 @@ export default function BranchPreflightTab({
       message.error(detail || '提前预检失败')
     } finally {
       setRunning(false)
+    }
+  }
+
+  const handleScanPrs = async () => {
+    if (!workflowId || !branch) return
+    setPrScanning(true)
+    try {
+      const data = await scanThirdPartyBranchPrs(
+        workflowId,
+        branch,
+        includeMerged,
+        1,
+        notifyOnScan,
+        notifyOnScan,
+      )
+      setResult((prev) => (
+        prev ? { ...prev, pr_candidates: data.candidates } : prev
+      ))
+      if (data.error) {
+        message.warning(data.error)
+      } else {
+        message.success(`已完成 ${data.candidates.length} 个关联 PR 筛查`)
+      }
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '关联 PR 筛查失败')
+    } finally {
+      setPrScanning(false)
     }
   }
 
@@ -238,6 +296,188 @@ export default function BranchPreflightTab({
                 </Text>
               </div>
             )}
+          </Card>
+
+          <Card
+            bordered={false}
+            size="small"
+            style={{ marginBottom: 16 }}
+            title="分支关联 PR 风险筛查"
+            extra={
+              <Space>
+                <Text type="secondary" style={{ fontSize: 12 }}>包含近 1 天已合入</Text>
+                <Switch
+                  size="small"
+                  checked={includeMerged}
+                  onChange={setIncludeMerged}
+                />
+                <Text type="secondary" style={{ fontSize: 12 }}>生成通知与 Check</Text>
+                <Switch
+                  size="small"
+                  checked={notifyOnScan}
+                  onChange={setNotifyOnScan}
+                />
+                <Button
+                  size="small"
+                  icon={<ReloadOutlined />}
+                  loading={prScanning}
+                  disabled={!workflowId || !branch}
+                  onClick={handleScanPrs}
+                >
+                  筛查 PR
+                </Button>
+              </Space>
+            }
+          >
+            <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+              默认只筛查以当前分支为 base 的待合入 PR；开启“包含近 1 天已合入”后追加近 24 小时已合入 PR。筛查会读取对应提交的依赖快照并执行预检。
+            </Text>
+            <Table
+              size="small"
+              rowKey={(record) => `${record.number}-${record.target_sha}`}
+              dataSource={sortPrCandidates(result.pr_candidates || [])}
+              pagination={false}
+              locale={{ emptyText: '暂无关联 PR' }}
+              scroll={{ x: 1000 }}
+              expandable={{
+                rowExpandable: (record) => (record.preflight?.findings?.length || 0) > 0,
+                expandedRowRender: (record) => (
+                  <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                    {(record.preflight?.findings || []).map((finding, index) => (
+                      <div
+                        key={index}
+                        style={{
+                          border: '1px solid #f0f0f0',
+                          borderRadius: 8,
+                          padding: '8px 10px',
+                          background: '#fff',
+                        }}
+                      >
+                        <Space wrap size={6}>
+                          <Tag
+                            color={
+                              finding.severity === 'block'
+                                ? 'red'
+                                : finding.severity === 'warn'
+                                  ? 'orange'
+                                  : 'blue'
+                            }
+                          >
+                            {finding.severity || finding.status || 'info'}
+                          </Tag>
+                          <FindingComponentCell finding={finding} />
+                          <Text style={{ fontSize: 13 }}>{finding.message || '—'}</Text>
+                        </Space>
+                        <div style={{ marginTop: 6 }}>
+                          <FindingEvidenceView evidence={finding.evidence} />
+                        </div>
+                      </div>
+                    ))}
+                  </Space>
+                ),
+              }}
+              columns={[
+                {
+                  title: 'PR',
+                  width: 300,
+                  render: (_: unknown, record: ThirdPartyPrCandidate) => (
+                    <Space direction="vertical" size={2}>
+                      <a
+                        href={record.url || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        #{record.number} {record.title}
+                      </a>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {record.author || '—'}
+                      </Text>
+                    </Space>
+                  ),
+                },
+                {
+                  title: '状态',
+                  width: 80,
+                  render: (_: unknown, record: ThirdPartyPrCandidate) => (
+                    record.state === 'merged'
+                      ? <Tag color="green">已合入</Tag>
+                      : <Tag color="orange">待合入</Tag>
+                  ),
+                },
+                {
+                  title: '分支',
+                  width: 180,
+                  render: (_: unknown, record: ThirdPartyPrCandidate) => (
+                    <Text style={{ fontSize: 12 }}>
+                      {record.head_branch || '—'} → {record.base_branch || result.branch}
+                    </Text>
+                  ),
+                },
+                {
+                  title: '提交',
+                  width: 100,
+                  render: (_: unknown, record: ThirdPartyPrCandidate) => (
+                    record.commit_url
+                      ? (
+                        <a href={record.commit_url} target="_blank" rel="noopener noreferrer">
+                          <code>{record.target_short_sha || '—'}</code>
+                        </a>
+                      )
+                      : <code>{record.target_short_sha || '—'}</code>
+                  ),
+                },
+                {
+                  title: '快照',
+                  width: 70,
+                  render: (_: unknown, record: ThirdPartyPrCandidate) => record.snapshots,
+                },
+                {
+                  title: '预检',
+                  width: 150,
+                  render: (_: unknown, record: ThirdPartyPrCandidate) => {
+                    if (record.error) {
+                      return <Text type="warning" style={{ fontSize: 12 }}>{record.error}</Text>
+                    }
+                    if (!record.preflight) {
+                      return <Text type="secondary">未检测</Text>
+                    }
+                    const prStatus = record.preflight.status || 'unknown'
+                    return (
+                      <Space size={4} wrap>
+                        <Tag color={statusColor[prStatus] || 'default'}>{prStatus}</Tag>
+                        {(record.preflight.summary.warn ?? 0) > 0 && (
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            warn {record.preflight.summary.warn}
+                          </Text>
+                        )}
+                        {(record.preflight.summary.block ?? 0) > 0 && (
+                          <Text type="danger" style={{ fontSize: 12 }}>
+                            block {record.preflight.summary.block}
+                          </Text>
+                        )}
+                      </Space>
+                    )
+                  },
+                },
+                {
+                  title: '风险项',
+                  render: (_: unknown, record: ThirdPartyPrCandidate) => {
+                    const findings = record.preflight?.findings || []
+                    if (findings.length === 0) {
+                      return <Text type="secondary">—</Text>
+                    }
+                    const first = findings[0]
+                    const text = first.message || first.rule_name || '存在预检风险'
+                    return (
+                      <span title={text} style={{ fontSize: 12 }}>
+                        {text}
+                        {findings.length > 1 ? ` 等 ${findings.length} 项` : ''}
+                      </span>
+                    )
+                  },
+                },
+              ]}
+            />
           </Card>
 
           {preflight ? (

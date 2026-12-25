@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from statistics import median
 from typing import Any
 
@@ -13,10 +13,13 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
+    ReleaseAttributionFinding,
     ReleaseBuildRun,
     ReleasePackageDownloadHistory,
+    ReleasePreflightResult,
     ReleaseThirdPartyDependency,
 )
+from release_management.analyzer import normalized_run_durations
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +33,7 @@ BASELINE_MIN_SAMPLES = 5
 IMAGE_RATIO = 0.2
 DURATION_RATIO = 0.5
 DEPENDENCY_RATIO = 0.3
+_LOCAL_TZ = timezone(timedelta(hours=8))
 
 METRIC_LABELS = {
     "image_size": "镜像体积",
@@ -58,6 +62,13 @@ def _metric_config() -> dict[str, float | int]:
             settings, "RELEASE_METRIC_DEPENDENCY_RATIO", DEPENDENCY_RATIO
         ))),
     }
+
+
+def _local_dt(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    aware = value.replace(tzinfo=UTC) if value.tzinfo is None else value
+    return aware.astimezone(_LOCAL_TZ)
 
 
 def _max_size(files: list[dict[str, Any]] | None) -> int | None:
@@ -253,7 +264,7 @@ def build_anomaly_index(
         ),
         "duration": (
             [
-                float(r.wall_duration or r.exec_duration or 0) or None
+                normalized_run_durations(r)[2] or None
                 for r in runs
             ],
             duration_ratio,
@@ -681,13 +692,13 @@ async def build_metric_findings(
                 ratio=float(cfg["image_ratio"]),
             ))
 
-    duration = float(run.wall_duration or run.exec_duration or 0)
+    duration = normalized_run_durations(run)[2]
     if duration > 0:
         baseline = robust_baseline(
             [
-                float(r.wall_duration or r.exec_duration or 0)
+                normalized_run_durations(r)[2]
                 for r in prior_runs
-                if (r.wall_duration or r.exec_duration)
+                if normalized_run_durations(r)[2]
             ],
             float(cfg["duration_ratio"]),
             min_samples=int(cfg["min_samples"]),
@@ -721,12 +732,68 @@ async def build_metric_findings(
     return findings
 
 
+def build_status_series(runs: list[ReleaseBuildRun]) -> list[dict[str, Any]]:
+    """按日期聚合成败/失败/其他构建数量。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        created = _local_dt(run.created_at_remote)
+        label = created.strftime("%m-%d") if created else f"#{run.github_run_id}"
+        bucket = buckets.setdefault(label, {
+            "date": label,
+            "success": 0,
+            "failure": 0,
+            "other": 0,
+            "total": 0,
+            "run_ids": [],
+        })
+        status = str(run.status or "").lower()
+        if status == "success":
+            bucket["success"] += 1
+        elif status in {"failure", "timed_out", "startup_failure"}:
+            bucket["failure"] += 1
+        else:
+            bucket["other"] += 1
+        bucket["total"] += 1
+        bucket["run_ids"].append(run.id)
+    return list(buckets.values())
+
+
+def build_preflight_risk_series(
+    preflights: list[ReleasePreflightResult],
+) -> list[dict[str, Any]]:
+    """按日期聚合预检次数与 finding 风险数量。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for row in preflights:
+        created = _local_dt(row.created_at)
+        label = created.strftime("%m-%d") if created else "unknown"
+        bucket = buckets.setdefault(label, {
+            "date": label,
+            "preflights": 0,
+            "pass": 0,
+            "warn": 0,
+            "block": 0,
+            "block_findings": 0,
+            "warn_findings": 0,
+            "info_findings": 0,
+        })
+        status = str(row.status or "")
+        if status in {"pass", "warn", "block"}:
+            bucket[status] += 1
+        bucket["preflights"] += 1
+        bucket["block_findings"] += int(row.block_count or 0)
+        bucket["warn_findings"] += int(row.warn_count or 0)
+        bucket["info_findings"] += int(row.info_count or 0)
+    return list(buckets.values())
+
+
 async def metrics_trend(
     db: AsyncSession,
     *,
     workflow_id: int,
     branch: str | None = None,
     days: int = 30,
+    run_status: str | None = None,
+    event: str | None = None,
 ) -> dict[str, Any]:
     """返回镜像体积 / 构建时长 / 依赖体积趋势及异常点。"""
     since = datetime.now(UTC) - timedelta(days=days)
@@ -741,8 +808,143 @@ async def metrics_trend(
     )
     if branch:
         stmt = stmt.where(ReleaseBuildRun.branch == branch)
+    if run_status:
+        stmt = stmt.where(ReleaseBuildRun.status == run_status)
+    if event:
+        stmt = stmt.where(ReleaseBuildRun.event == event)
     runs = (await db.execute(stmt)).scalars().all()
+    preflight_stmt = (
+        select(ReleasePreflightResult)
+        .where(
+            ReleasePreflightResult.workflow_id == workflow_id,
+            ReleasePreflightResult.created_at >= since,
+        )
+        .order_by(ReleasePreflightResult.created_at.asc())
+    )
+    if branch:
+        preflight_stmt = preflight_stmt.where(
+            ReleasePreflightResult.branch == branch
+        )
+    preflights = (await db.execute(preflight_stmt)).scalars().all()
+    risk_rules: dict[str, dict[str, Any]] = {}
+    risk_components: dict[str, dict[str, Any]] = {}
+    risk_rule_daily: dict[str, dict[str, dict[str, int]]] = {}
+    risk_component_daily: dict[str, dict[str, dict[str, int]]] = {}
+    for row in preflights[-300:]:
+        report = row.report or {}
+        local_created = _local_dt(row.created_at)
+        day_label = local_created.strftime("%m-%d") if local_created else "unknown"
+        for finding in report.get("findings") or []:
+            if not isinstance(finding, dict):
+                continue
+            severity = str(finding.get("severity") or "")
+            if severity not in {"block", "warn"} or finding.get("status") == "pass":
+                continue
+            rule_name = str(
+                finding.get("rule_name")
+                or (
+                    f"规则#{finding.get('rule_id')}"
+                    if finding.get("rule_id") else "未知规则"
+                )
+            )
+            component = str(
+                finding.get("left_component")
+                or finding.get("right_component")
+                or "未知组件"
+            )
+            for store, name in (
+                (risk_rules, rule_name),
+                (risk_components, component),
+            ):
+                entry = store.setdefault(name, {
+                    "name": name, "block": 0, "warn": 0, "total": 0,
+                })
+                entry[severity] += 1
+                entry["total"] += 1
+                daily_store = (
+                    risk_rule_daily if store is risk_rules else risk_component_daily
+                )
+                day_entry = daily_store.setdefault(name, {}).setdefault(
+                    day_label, {"block": 0, "warn": 0}
+                )
+                day_entry[severity] += 1
+    risk_top_rules = sorted(
+        risk_rules.values(), key=lambda item: (-item["total"], item["name"])
+    )[:10]
+    risk_top_components = sorted(
+        risk_components.values(), key=lambda item: (-item["total"], item["name"])
+    )[:10]
+
+    def _dimension_series(
+        daily: dict[str, dict[str, dict[str, int]]],
+        top_items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        result = []
+        for item in top_items:
+            points = daily.get(item["name"], {})
+            result.append({
+                "name": item["name"],
+                "points": [
+                    {
+                        "date": day,
+                        "block": counts["block"],
+                        "warn": counts["warn"],
+                    }
+                    for day, counts in sorted(points.items())
+                ],
+            })
+        return result
+
+    risk_trend_rules = _dimension_series(risk_rule_daily, risk_top_rules)
+    risk_trend_components = _dimension_series(
+        risk_component_daily, risk_top_components
+    )
     run_ids = [r.id for r in runs]
+    attribution_rows = []
+    if run_ids:
+        attribution_rows = list((await db.execute(
+            select(ReleaseAttributionFinding).where(
+                ReleaseAttributionFinding.run_id.in_(run_ids)
+            )
+        )).scalars().all())
+    verdict_counts: dict[str, int] = defaultdict(int)
+    attribution_components: dict[str, dict[str, Any]] = {}
+    verdict_sample: dict[str, tuple[float, int]] = {}
+    for row in attribution_rows:
+        verdict = str(row.verdict or "unknown")
+        verdict_counts[verdict] += 1
+        component = str(row.component_name or "unknown")
+        confidence = float(row.confidence or 0)
+        current = verdict_sample.get(verdict)
+        if current is None or confidence > current[0]:
+            verdict_sample[verdict] = (confidence, int(row.run_id or 0))
+        entry = attribution_components.setdefault(component, {
+            "component": component,
+            "count": 0,
+            "max_confidence": 0.0,
+            "sample_run_id": int(row.run_id or 0),
+        })
+        entry["count"] += 1
+        if confidence > entry["max_confidence"]:
+            entry["max_confidence"] = confidence
+            entry["sample_run_id"] = int(row.run_id or 0)
+    attribution_summary = {
+        "total": len(attribution_rows),
+        "by_verdict": [
+            {
+                "verdict": verdict,
+                "count": count,
+                "sample_run_id": verdict_sample.get(verdict, (0, 0))[1],
+            }
+            for verdict, count in sorted(
+                verdict_counts.items(), key=lambda item: (-item[1], item[0])
+            )
+        ],
+        "top_components": sorted(
+            attribution_components.values(),
+            key=lambda item: (-item["count"], -item["max_confidence"], item["component"]),
+        )[:10],
+    }
     dep_totals = await _dependency_totals(db, run_ids)
     top_dependencies: list[dict[str, Any]] = []
     top_downloads: list[dict[str, Any]] = []
@@ -809,10 +1011,11 @@ async def metrics_trend(
         ]
 
     def _label(run: ReleaseBuildRun) -> str:
-        return run.created_at_remote.strftime("%m-%d %H:%M") if run.created_at_remote else f"#{run.github_run_id}"
+        local = _local_dt(run.created_at_remote)
+        return local.strftime("%m-%d %H:%M") if local else f"#{run.github_run_id}"
 
     duration_values = [
-        float(r.wall_duration or r.exec_duration or 0) or None for r in runs
+        normalized_run_durations(r)[2] or None for r in runs
     ]
     image_values = [r.image_size_bytes for r in runs]
     dep_values = [dep_totals.get(r.id) for r in runs]
@@ -853,6 +1056,74 @@ async def metrics_trend(
                 })
         return out
 
+    duration_series = series(
+        duration_values, float(cfg["duration_ratio"]), "duration"
+    )
+    for point, run in zip(duration_series, runs, strict=False):
+        wait, exec_duration, _ = normalized_run_durations(run)
+        point["wait"] = wait or None
+        point["exec"] = exec_duration or None
+
+    success_runs = sum(
+        1 for run in runs if str(run.status or "").lower() == "success"
+    )
+    failure_runs = sum(
+        1 for run in runs
+        if str(run.status or "").lower()
+        in {"failure", "timed_out", "startup_failure"}
+    )
+    successful_durations = [
+        normalized_run_durations(run)[2]
+        for run in runs
+        if str(run.status or "").lower() == "success"
+        and normalized_run_durations(run)[2]
+    ]
+    latest_image = next(
+        (run.image_size_bytes for run in reversed(runs) if run.image_size_bytes),
+        None,
+    )
+    latest_duration = next(
+        (
+            normalized_run_durations(run)[2]
+            for run in reversed(runs)
+            if normalized_run_durations(run)[2]
+        ),
+        None,
+    )
+    latest_preflight_status = next(
+        (str(row.status) for row in reversed(preflights) if row.status),
+        None,
+    )
+    summary = {
+        "total_runs": len(runs),
+        "success_runs": success_runs,
+        "failure_runs": failure_runs,
+        "success_rate": (
+            round(success_runs / len(runs), 4) if runs else None
+        ),
+        "avg_duration_seconds": (
+            round(sum(successful_durations) / len(successful_durations), 1)
+            if successful_durations else None
+        ),
+        "latest_image_size": latest_image,
+        "latest_duration_seconds": latest_duration,
+        "preflights": len(preflights),
+        "preflight_block": sum(int(row.block_count or 0) for row in preflights),
+        "preflight_warn": sum(int(row.warn_count or 0) for row in preflights),
+        "latest_preflight_status": latest_preflight_status,
+        "duration_inconsistent_runs": sum(
+            1 for run in runs
+            if float(run.wall_duration or 0) > 0
+            and abs(
+                float(run.wall_duration or 0)
+                - (
+                    float(run.wait_duration or 0)
+                    + float(run.exec_duration or 0)
+                )
+            ) > 2
+        ),
+    }
+
     return {
         "workflow_id": workflow_id,
         "branch": branch,
@@ -860,13 +1131,19 @@ async def metrics_trend(
         "image_size": series(
             image_values, float(cfg["image_ratio"]), "image_size"
         ),
-        "duration": series(
-            duration_values, float(cfg["duration_ratio"]), "duration"
-        ),
+        "duration": duration_series,
         "dependency_size": series(
             dep_values, float(cfg["dependency_ratio"]), "dependency_size"
         ),
         "top_dependencies": top_dependencies,
         "top_downloads": top_downloads,
+        "build_status": build_status_series(runs),
+        "preflight_trend": build_preflight_risk_series(preflights),
+        "summary": summary,
+        "risk_top_rules": risk_top_rules,
+        "risk_top_components": risk_top_components,
+        "risk_trend_rules": risk_trend_rules,
+        "risk_trend_components": risk_trend_components,
+        "attribution_summary": attribution_summary,
         "anomalies": anomalies,
     }

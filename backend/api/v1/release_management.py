@@ -1060,6 +1060,32 @@ async def get_third_party_branch_overview(
     return await branch_overview(db, workflow_id=workflow_id, branch=branch)
 
 
+@router.post("/release-management/third-party/branch-pr-scan")
+async def scan_third_party_branch_prs(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str = Query(...),
+    include_merged: bool = Query(False),
+    merged_days: int = Query(1, ge=1, le=7),
+    notify: bool = Query(False),
+    create_check: bool = Query(False),
+):
+    """筛查以当前分支为 base 的待合入与近期已合入 PR 的预检风险。"""
+    from release_management.branch_preflight_service import scan_branch_prs
+
+    return await scan_branch_prs(
+        db,
+        workflow_id=workflow_id,
+        branch=branch,
+        include_merged=include_merged,
+        merged_days=merged_days,
+        notify=notify,
+        create_check=create_check,
+        created_by=f"branch-pr-scan:{current_user.username}",
+    )
+
+
 @router.post("/release-management/third-party/dependency-tree/{run_id}/enrich-metrics")
 async def enrich_third_party_dependency_metrics(
     db: DbSession,
@@ -1079,12 +1105,19 @@ async def get_third_party_metrics_trend(
     workflow_id: int = Query(...),
     branch: str = Query(None),
     days: int = Query(30, ge=1, le=180),
+    status: str | None = Query(None),
+    event: str | None = Query(None),
 ):
     """镜像体积 / 构建时长 / 依赖体积趋势与异常点。"""
     from release_management.release_metric_service import metrics_trend
 
     return await metrics_trend(
-        db, workflow_id=workflow_id, branch=branch, days=days
+        db,
+        workflow_id=workflow_id,
+        branch=branch,
+        days=days,
+        run_status=status,
+        event=event,
     )
 
 
@@ -1694,6 +1727,27 @@ async def update_compat_rule(
     if not result:
         raise HTTPException(404, f"规则 {rule_id} 不存在")
     return result
+
+
+@router.post("/release-management/repair-durations")
+async def repair_release_run_durations(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int | None = Query(None),
+    days: int = Query(90, ge=1, le=365),
+    limit: int = Query(200, ge=1, le=1000),
+    only_inconsistent: bool = Query(False),
+):
+    """按 GitHub 的 completed_at 修正历史构建耗时。"""
+    from release_management.collector import repair_run_durations
+
+    return await repair_run_durations(
+        db,
+        workflow_id=workflow_id,
+        days=days,
+        limit=limit,
+        only_inconsistent=only_inconsistent,
+    )
 
 
 @router.delete("/release-management/compat/rules/{rule_id}")
