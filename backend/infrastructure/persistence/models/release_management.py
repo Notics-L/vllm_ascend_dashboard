@@ -193,6 +193,29 @@ class ReleaseDependencyEdge(Base):
     )
 
 
+class ReleaseDependencyFallback(Base):
+    """无 lockfile 时按 PyPI metadata 推断的依赖图缓存。"""
+    __tablename__ = "release_dependency_fallbacks"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    snapshot_id = Column(
+        BigInteger,
+        ForeignKey("release_snapshots.id"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    snapshot_hash = Column(String(64))
+    resolved_versions = Column(JSON)
+    edges = Column(JSON)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
 class ReleaseAIEvaluation(Base):
     """AI 评估报告表"""
     __tablename__ = "release_ai_evaluations"

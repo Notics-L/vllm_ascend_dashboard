@@ -116,11 +116,12 @@
 | 2026-12-25 | 无 lock 回退审计 | 完成 | 无 lockfile 时用 PyPI metadata 推断依赖边，结论统一降级为 info 并标注 fallback；与现有约束 finding 去重合并 |
 | 2026-12-25 | 时间轴异常标注 | 完成 | 版本历史接口计算每个 run 的指标异常，时间轴节点与表格展示异常指标标签 |
 | 2026-12-25 | 下载量定时聚合 | 完成 | 新增 `refresh_download_counts`，按包级最近刷新时间选取过期包，调度任务默认每 6 小时执行；下载量仍只作信息展示 |
+| 2026-12-25 | 回退结果持久化 | 完成 | 新增 `ReleaseDependencyFallback` 表与迁移，按声明快照 id 和快照哈希缓存 PyPI metadata 推断结果，声明内容变化后自动重算 |
 
 ### 变更清单
 
 - 后端：`dependency_audit.py`、`dependency_parser.py`、`dependency_resolver.py`（未改）、`snapshot_builder.py`、`release_metric_service.py`、`metric_parse.py`、`preflight_service.py`、`branch_preflight_service.py`、`collector.py`、`webhook_service.py`、`third_party_service.py`、`models/release_management.py`、`api/v1/release_management.py`
-- 迁移：`database/migrations/release_dependency_edges.py`、`database/migrations/migrate.py`
+- 迁移：`database/migrations/release_dependency_edges.py`、`database/migrations/release_dependency_fallbacks.py`、`database/migrations/migrate.py`
 - 前端：`ThirdPartyTab.tsx`、`BranchPreflightTab.tsx`、`services/releaseManagement.ts`
 - 测试：`tests/unit/test_dependency_audit.py`
 
