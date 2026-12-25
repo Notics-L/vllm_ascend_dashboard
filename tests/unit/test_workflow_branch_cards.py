@@ -750,3 +750,367 @@ async def test_workflow_branch_archive_crud_and_permissions() -> None:
     finally:
         await db.close()
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_workflow_branch_archive_syncs_live_run_completion_and_persists_snapshot() -> None:
+    from sqlalchemy import delete
+
+    from api.v1.ci import (
+        create_workflow_branch_archive,
+        list_workflow_branch_archives,
+    )
+    from contracts.schemas import (
+        WorkflowBranchArchiveCreateRequest,
+        WorkflowBranchArchiveItem,
+        WorkflowCaseStats,
+    )
+    from infrastructure.persistence.models.ci_workflow_watch import CIBranchCardArchive
+
+    engine, db = _create_sqlite_session()
+    try:
+        with engine.begin() as conn:
+            CIBranchCardArchive.__table__.create(conn, checkfirst=True)
+
+        now = datetime(2026, 12, 22, 8, 0, 0)
+        # Run 90101 is still in_progress when archived; Run 90102 was already succeeded
+        # Run 90103 was archived from an old snapshot that no longer exists in ci_results
+        run_live = CIResult(
+            run_id=90101,
+            workflow_name="Nightly-A3",
+            branch="releases/v0.34.0",
+            event="workflow_dispatch",
+            status="in_progress",
+            conclusion=None,
+            started_at=now,
+            data=json.dumps({"name": "Nightly-A3 (scheduled)", "run_attempt": 1}),
+        )
+        job_live_1 = CIJob(
+            job_id=901011,
+            run_id=90101,
+            workflow_name="Nightly-A3",
+            job_name="single-node (releases-v0.34.0, ModelA.yaml) / ModelA",
+            status="completed",
+            conclusion="success",
+            data=json.dumps({"run_attempt": 1}),
+        )
+        job_live_2 = CIJob(
+            job_id=901012,
+            run_id=90101,
+            workflow_name="Nightly-A3",
+            job_name="single-node (releases-v0.34.0, ModelB.yaml) / ModelB",
+            status="in_progress",
+            conclusion=None,
+            data=json.dumps({"run_attempt": 1}),
+        )
+        db.add(run_live)
+        db.add(job_live_1)
+        db.add(job_live_2)
+        await db.commit()
+
+        alice = SimpleNamespace(username="alice", role="user")
+        created = await create_workflow_branch_archive(
+            payload=WorkflowBranchArchiveCreateRequest(
+                branch="releases/v0.34.0",
+                is_custom_branch=False,
+                title="v0.34.0 发版验证",
+                items=[
+                    WorkflowBranchArchiveItem(
+                        workflow_key="Nightly-A3",
+                        workflow_name="Nightly-A3",
+                        display_name="Nightly-A3",
+                        run_id=90101,
+                        status="in_progress",
+                        conclusion=None,
+                        cases=WorkflowCaseStats(total=2, success=1, failure=0, in_progress=1, skipped=0),
+                    ),
+                    WorkflowBranchArchiveItem(
+                        workflow_key="Nightly-310P",
+                        workflow_name="Nightly-310P",
+                        display_name="Nightly-310P",
+                        run_id=90103,
+                        status="completed",
+                        conclusion="success",
+                        cases=WorkflowCaseStats(total=6, success=6, failure=0, in_progress=0, skipped=0),
+                        is_replaced=True,
+                    ),
+                ],
+            ),
+            db=db,  # type: ignore[arg-type]
+            current_user=alice,  # type: ignore[arg-type]
+        )
+        assert created.success_workflows == 1
+        assert created.running_workflows == 1
+        assert created.failure_workflows == 0
+
+        # Later, Run 90101 finishes (attempt 2 rerun succeeds!)
+        run_live.status = "completed"
+        run_live.conclusion = "success"
+        run_live.data = json.dumps({"name": "Nightly-A3 (scheduled)", "run_attempt": 2})
+        db.add(
+            CIJob(
+                job_id=901013,
+                run_id=90101,
+                workflow_name="Nightly-A3",
+                job_name="single-node (releases-v0.34.0, ModelA.yaml) / ModelA",
+                status="completed",
+                conclusion="success",
+                data=json.dumps({"run_attempt": 2}),
+            )
+        )
+        db.add(
+            CIJob(
+                job_id=901014,
+                run_id=90101,
+                workflow_name="Nightly-A3",
+                job_name="single-node (releases-v0.34.0, ModelB.yaml) / ModelB",
+                status="completed",
+                conclusion="success",
+                data=json.dumps({"run_attempt": 2}),
+            )
+        )
+        await db.commit()
+
+        # Listing archives automatically hydrates latest status/cases and persists refreshed snapshot
+        listed = await list_workflow_branch_archives(
+            db=db,  # type: ignore[arg-type]
+            _=alice,  # type: ignore[arg-type]
+            branch="releases/v0.34.0",
+            page=1,
+            page_size=20,
+        )
+        assert listed.total == 1
+        arch = listed.items[0]
+        assert arch.success_workflows == 2
+        assert arch.running_workflows == 0
+        assert arch.failure_workflows == 0
+        assert arch.items[0].run_id == 90101
+        assert arch.items[0].status == "completed"
+        assert arch.items[0].conclusion == "success"
+        assert arch.items[0].cases is not None
+        assert (arch.items[0].cases.total, arch.items[0].cases.success, arch.items[0].cases.in_progress) == (2, 2, 0)
+        # Missing run 90103 keeps its snapshot intact (including is_replaced=True)
+        assert arch.items[1].run_id == 90103
+        assert arch.items[1].conclusion == "success"
+        assert arch.items[1].is_replaced is True
+
+        # Even if CIResult/CIJob are purged later by retention cleanup, persisted terminal snapshot remains!
+        await db.execute(delete(CIJob).where(CIJob.run_id == 90101))
+        await db.execute(delete(CIResult).where(CIResult.run_id == 90101))
+        await db.commit()
+
+        listed_after_purge = await list_workflow_branch_archives(
+            db=db,  # type: ignore[arg-type]
+            _=alice,  # type: ignore[arg-type]
+            branch="releases/v0.34.0",
+            page=1,
+            page_size=20,
+        )
+        arch_after = listed_after_purge.items[0]
+        assert arch_after.success_workflows == 2
+        assert arch_after.running_workflows == 0
+        assert arch_after.items[0].status == "completed"
+        assert arch_after.items[0].conclusion == "success"
+        assert arch_after.items[0].cases is not None
+        assert arch_after.items[0].cases.success == 2
+    finally:
+        await db.close()
+        engine.dispose()
+
+
+def test_hardcoded_hyphen_release_branch_normalization() -> None:
+    from services.ci_run_sync import extract_renamed_branch, stamp_renamed_branch
+    from services.ci_workflow_watch import (
+        normalize_hyphen_release_branch,
+        resolve_tracking_branch_name,
+    )
+
+    assert normalize_hyphen_release_branch("releases-v0.34.0") == "releases/v0.34.0"
+    assert normalize_hyphen_release_branch("releases-v0.35.0rc") == "releases/v0.35.0rc"
+    assert normalize_hyphen_release_branch("releases-v0.34.0-rc1") == "releases/v0.34.0-rc1"
+    assert normalize_hyphen_release_branch("presmoke-releases-v0.34.0") == "presmoke-releases/v0.34.0"
+    assert normalize_hyphen_release_branch("presmoke-releases/v0.34.0") == "presmoke-releases/v0.34.0"
+    assert normalize_hyphen_release_branch("presmoke-main") == "presmoke-main"
+    assert normalize_hyphen_release_branch("main") == "main"
+    assert normalize_hyphen_release_branch(None) is None
+
+    assert (
+        resolve_tracking_branch_name(
+            "presmoke-{inputs.vllm_ascend_branch}",
+            "releases/v0.34.0",
+            inputs={"vllm_ascend_branch": "releases-v0.34.0"},
+        )
+        == "presmoke-releases/v0.34.0"
+    )
+    assert (
+        resolve_tracking_branch_name(
+            "presmoke-{inputs.vllm_ascend_branch}",
+            "main",
+            inputs={"vllm_ascend_branch": "releases/v0.34.0"},
+        )
+        == "presmoke-releases/v0.34.0"
+    )
+    assert (
+        resolve_tracking_branch_name(
+            "{inputs.vllm_ascend_branch}-presmoke",
+            "main",
+            inputs={"vllm_ascend_branch": "releases-v0.35.0rc"},
+        )
+        == "releases/v0.35.0rc-presmoke"
+    )
+
+    # Legacy stamped renamed_branch in CIResult.data is normalized on read and write
+    legacy_payload = {"dashboard_evidence": {"renamed_branch": "presmoke-releases-v0.34.0"}}
+    assert extract_renamed_branch(legacy_payload) == "presmoke-releases/v0.34.0"
+    stamped = stamp_renamed_branch({}, "presmoke-releases-v0.34.0")
+    assert stamped["dashboard_evidence"]["renamed_branch"] == "presmoke-releases/v0.34.0"
+
+
+@pytest.mark.asyncio
+async def test_branch_cards_merge_presmoke_image_build_and_nightly_release_runs() -> None:
+    """Presmoke image build (releases/v0.34.0) and nightly tests (releases-v0.34.0) share one card."""
+    from api.v1.ci import list_workflow_status_branch_cards
+    from services.ci_workflow_watch import save_watch_config
+
+    engine, db = _create_sqlite_session()
+    try:
+        cfg = WorkflowWatchConfigSchema(
+            defaultRepository="vllm-project/vllm-ascend",
+            filterEnabled=True,
+            rules=[
+                WorkflowWatchRuleSchema(
+                    id="r-presmoke-nightly",
+                    repository="vllm-project/vllm-ascend",
+                    workflowFile="schedule_nightly_test_*.yaml",
+                    workflowBranch=r"^(main|releases/v0\.3.*)$",
+                    displayName="presmoke_nightly",
+                    ruleGroups=[
+                        WorkflowRuleGroupSchema(
+                            id="g-nightly",
+                            logic="AND",
+                            conditions=[
+                                WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                                WorkflowRuleItemSchema(
+                                    field="input",
+                                    inputKey="image_repo_suffix",
+                                    operator="equals",
+                                    value="-presmoke",
+                                ),
+                            ],
+                        )
+                    ],
+                    branchAlias="presmoke-{inputs.vllm_ascend_branch}",
+                    trackFailures=True,
+                    participateAggregation=True,
+                    enabled=True,
+                ),
+                WorkflowWatchRuleSchema(
+                    id="r-presmoke-image",
+                    repository="vllm-project/vllm-ascend",
+                    workflowFile="schedule_nightly_image_build_with_base.yaml",
+                    workflowBranch=r"^(main|releases/v0\.3.*)$",
+                    displayName="nightly_image_build_presmoke",
+                    ruleGroups=[
+                        WorkflowRuleGroupSchema(
+                            id="g-image",
+                            logic="AND",
+                            conditions=[
+                                WorkflowRuleItemSchema(field="event", operator="equals", value="workflow_dispatch"),
+                                WorkflowRuleItemSchema(
+                                    field="input",
+                                    inputKey="isolated_build",
+                                    operator="equals",
+                                    value="true",
+                                ),
+                            ],
+                        )
+                    ],
+                    branchAlias="presmoke-{inputs.vllm_ascend_branch}",
+                    trackFailures=False,
+                    participateAggregation=True,
+                    enabled=True,
+                ),
+            ],
+        )
+        await save_watch_config(db, cfg, updated_by="tester")  # type: ignore[arg-type]
+
+        ts1 = datetime(2026, 12, 24, 17, 6, 45)
+        ts2 = datetime(2026, 12, 24, 23, 56, 37)
+        db.add(
+            CIResult(
+                workflow_name="nightly_image_build",
+                run_id=51631072726,
+                run_number=51631072726,
+                status="completed",
+                conclusion="failure",
+                event="workflow_dispatch",
+                branch="main",
+                started_at=ts1,
+                created_at=ts1,
+                data=json.dumps(
+                    {
+                        "name": "Nightly Image Build (with base)",
+                        "path": ".github/workflows/schedule_nightly_image_build_with_base.yaml",
+                        "head_branch": "main",
+                        "event": "workflow_dispatch",
+                        "run_attempt": 1,
+                    }
+                ),
+            )
+        )
+        db.add(
+            CIRunInputsCache(
+                run_id=51631072726,
+                repository="vllm-project/vllm-ascend",
+                workflow_path=".github/workflows/schedule_nightly_image_build_with_base.yaml",
+                head_branch="main",
+                event="workflow_dispatch",
+                inputs_json={"isolated_build": "true", "vllm_ascend_branch": "releases/v0.34.0"},
+            )
+        )
+        db.add(
+            CIResult(
+                workflow_name="Nightly-A2",
+                run_id=51689979085,
+                run_number=51689979085,
+                status="completed",
+                conclusion="success",
+                event="workflow_dispatch",
+                branch="releases/v0.34.0",
+                started_at=ts2,
+                created_at=ts2,
+                data=json.dumps(
+                    {
+                        "name": "Nightly-A2 (scheduled)",
+                        "path": ".github/workflows/schedule_nightly_test_a2.yaml",
+                        "head_branch": "releases/v0.34.0",
+                        "event": "workflow_dispatch",
+                        "run_attempt": 1,
+                    }
+                ),
+            )
+        )
+        db.add(
+            CIRunInputsCache(
+                run_id=51689979085,
+                repository="vllm-project/vllm-ascend",
+                workflow_path=".github/workflows/schedule_nightly_test_a2.yaml",
+                head_branch="releases/v0.34.0",
+                event="workflow_dispatch",
+                inputs_json={"image_repo_suffix": "-presmoke", "vllm_ascend_branch": "releases-v0.34.0"},
+            )
+        )
+        await db.commit()
+
+        resp = await list_workflow_status_branch_cards(
+            db=db,  # type: ignore[arg-type]
+            _=SimpleNamespace(username="tester"),  # type: ignore[arg-type]
+            max_runs_per_workflow=20,
+        )
+        assert [c.branch for c in resp.cards] == ["presmoke-releases/v0.34.0"]
+        card = resp.cards[0]
+        assert card.total_workflows == 2
+        assert {w.workflow_name for w in card.workflows} == {"Nightly-A2", "nightly_image_build"}
+    finally:
+        await db.close()
+        engine.dispose()

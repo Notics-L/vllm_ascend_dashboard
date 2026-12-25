@@ -36,12 +36,8 @@ export function CIRouteLayout() {
     <ConfigProvider
       theme={{
         token: {
-          colorPrimary: '#1677ff',
-          borderRadius: 6,
           controlHeight: 32,
           fontSize: 13,
-          colorText: '#1f2937',
-          colorTextSecondary: '#667085',
         },
       }}
     >

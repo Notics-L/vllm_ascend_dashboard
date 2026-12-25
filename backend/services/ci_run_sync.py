@@ -34,8 +34,10 @@ from services.ci_workflow_watch import (
     effective_rule_groups,
     get_watch_config,
     load_or_fetch_run_inputs,
+    normalize_hyphen_release_branch,
     pick_sample_job_id,
     resolve_branch_alias_for_matched_rules,
+    resolve_stats_for_matched_rules,
     resolve_tracking_for_matched_rules,
     rule_matches_branch,
     rule_matches_workflow,
@@ -52,6 +54,8 @@ logger = logging.getLogger(__name__)
 BEIJING_TZ = timezone(timedelta(hours=8))
 FAILED_JOB_CONCLUSIONS = ("failure", "timed_out", "startup_failure", "cancelled")
 RERUN_SUCCESS_NOTE = "重跑成功"
+CANCELLED_JOB_NOTE = "用例被cancel"
+CANCELLED_JOB_CATEGORY = "workflow执行问题"
 _INFRA_JOB_RE = re.compile(
     r"^(build image|remove node taints|setup|prepare|cleanup|notify|summary|report)",
     re.IGNORECASE,
@@ -145,7 +149,7 @@ def stamp_renamed_branch(
     merged = dict(run_payload)
     cur_evidence = merged.get("dashboard_evidence")
     evidence: dict[str, Any] = dict(cur_evidence) if isinstance(cur_evidence, dict) else {}
-    cleaned = (renamed_branch or "").strip()[:100]
+    cleaned = (normalize_hyphen_release_branch(renamed_branch) or "")[:100]
     if cleaned:
         evidence["renamed_branch"] = cleaned
     else:
@@ -164,7 +168,7 @@ def extract_renamed_branch(run_data: Any) -> str | None:
     if isinstance(evidence, dict):
         raw = evidence.get("renamed_branch")
         if isinstance(raw, str) and raw.strip():
-            return raw.strip()
+            return normalize_hyphen_release_branch(raw)
     return None
 
 
@@ -251,6 +255,7 @@ def rule_could_match_without_inputs(
                         head_branch=head_branch,
                         event=event,
                         inputs_map={},
+                        run_name=display_name,
                     )
                 )
         return any(results) if group.logic == "OR" else all(results)
@@ -289,7 +294,13 @@ def match_watch_rules_for_run(
             matched_rules.append(rule)
             continue
         group_results = [
-            _eval_rule_group(group, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            _eval_rule_group(
+                group,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+                run_name=display_name,
+            )
             for group in groups
         ]
         matched = all(group_results) if rule.groupLogic == "AND" else any(group_results)
@@ -343,21 +354,9 @@ def _extract_yaml_from_job(job_name: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-_HYPHEN_RELEASE_BRANCH_RE = re.compile(
-    r"^releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
-    re.IGNORECASE,
-)
-
-
 def _source_branch_for_job(job: CIJob, run_branch: str | None) -> str:
     del job
-    cleaned = (run_branch or "").strip()
-    if not cleaned:
-        return "main"
-    m = _HYPHEN_RELEASE_BRANCH_RE.match(cleaned)
-    if m:
-        return f"releases/{m.group(1)}"
-    return cleaned
+    return normalize_hyphen_release_branch(run_branch) or "main"
 
 
 def _is_test_job_candidate(job_name: str, has_snapshot: bool) -> bool:
@@ -370,13 +369,54 @@ def _is_test_job_candidate(job_name: str, has_snapshot: bool) -> bool:
 
 
 def mark_rerun_succeeded_note(existing_notes: str | None) -> str:
-    """Fill or append '重跑成功' into progress notes idempotently without losing manual notes."""
+    """Fill or append '重跑成功' into progress notes idempotently without losing manual notes.
+
+    If progress only holds the auto-filled cancelled note ('用例被cancel'), replace it
+    cleanly with '重跑成功'.
+    """
     cleaned = (existing_notes or "").strip()
-    if not cleaned:
+    if not cleaned or cleaned == CANCELLED_JOB_NOTE:
         return RERUN_SUCCESS_NOTE
     if RERUN_SUCCESS_NOTE in cleaned:
         return cleaned
     return f"{cleaned}；{RERUN_SUCCESS_NOTE}"
+
+
+def apply_cancelled_failure_defaults(
+    record: Any,
+    *,
+    conclusion: str | None,
+    prev_conclusion: str | None = None,
+) -> bool:
+    """Apply or clear auto-filled defaults for cancelled jobs without overwriting manual edits."""
+    is_cancelled = (conclusion or "").strip().lower() == "cancelled"
+    was_cancelled = (prev_conclusion or "").strip().lower() == "cancelled"
+    has_manual_edit = bool((getattr(record, "updated_by", None) or "").strip())
+    if has_manual_edit:
+        return False
+
+    changed = False
+    if is_cancelled:
+        if getattr(record, "is_ci_issue", None) is None:
+            record.is_ci_issue = True
+            changed = True
+        if not (getattr(record, "problem_category", None) or "").strip():
+            record.problem_category = CANCELLED_JOB_CATEGORY
+            changed = True
+        if not (getattr(record, "notes", None) or "").strip():
+            record.notes = CANCELLED_JOB_NOTE
+            changed = True
+    elif was_cancelled:
+        if getattr(record, "is_ci_issue", None) is True:
+            record.is_ci_issue = None
+            changed = True
+        if (getattr(record, "problem_category", None) or "").strip() == CANCELLED_JOB_CATEGORY:
+            record.problem_category = None
+            changed = True
+        if (getattr(record, "notes", None) or "").strip() == CANCELLED_JOB_NOTE:
+            record.notes = None
+            changed = True
+    return changed
 
 
 def _latest_job_by_name(jobs: list[CIJob]) -> dict[str, CIJob]:
@@ -404,6 +444,7 @@ async def sync_run_failure_records(
     track_failures: bool,
     repository: str,
     track_branch: str | None = None,
+    materialized_job_ids: set[int] | None = None,
 ) -> dict[str, int]:
     """Option B realtime failure sync: insert/update failed jobs immediately; keep rows and mark '重跑成功' in notes when rerun succeeds."""
     if not track_failures:
@@ -570,6 +611,8 @@ async def sync_run_failure_records(
                 if conflict is None:
                     existing.report_date = target_report_date
                     existing.source_branch = branch
+            prev_conclusion = existing.conclusion
+            previous_job_id = existing.job_id
             existing.run_id = run.run_id
             existing.job_id = job.job_id
             existing.conclusion = job.conclusion
@@ -578,6 +621,11 @@ async def sync_run_failure_records(
             existing.duration_seconds = job.duration_seconds
             existing.hardware = job.hardware or run.hardware
             existing.github_job_url = github_url
+            apply_cancelled_failure_defaults(
+                existing,
+                conclusion=job.conclusion,
+                prev_conclusion=prev_conclusion,
+            )
             if (not existing.display_name or existing.display_name == existing.job_name) and display_name:
                 existing.display_name = display_name
             if (not existing.test_model or existing.test_model == existing.job_name) and test_model:
@@ -588,8 +636,21 @@ async def sync_run_failure_records(
                 existing.owner_group_pl = owner_group_pl
             if not existing.deployment_type and deployment_type:
                 existing.deployment_type = deployment_type
+            is_cancelled = (job.conclusion or "").strip().lower() == "cancelled"
+            if (
+                materialized_job_ids is not None
+                and job.job_id is not None
+                and not is_cancelled
+                and RERUN_SUCCESS_NOTE not in (existing.notes or "")
+                and (
+                    previous_job_id != job.job_id
+                    or (prev_conclusion or "").strip().lower() == "cancelled"
+                )
+            ):
+                materialized_job_ids.add(int(job.job_id))
             updated += 1
         else:
+            is_cancelled = (job.conclusion or "").strip().lower() == "cancelled"
             record = DailyFailureRecord(
                 report_date=report_date,
                 source_branch=branch,
@@ -607,11 +668,16 @@ async def sync_run_failure_records(
                 model_fo=model_fo,
                 owner_group_pl=owner_group_pl,
                 deployment_type=deployment_type,
+                is_ci_issue=True if is_cancelled else None,
+                problem_category=CANCELLED_JOB_CATEGORY if is_cancelled else None,
+                notes=CANCELLED_JOB_NOTE if is_cancelled else None,
                 github_job_url=github_url,
             )
             db.add(record)
             existing_by_job_id[job.job_id] = record
             existing_by_run_job[(run.run_id, job.job_name)] = record
+            if materialized_job_ids is not None and job.job_id is not None and not is_cancelled:
+                materialized_job_ids.add(int(job.job_id))
             inserted += 1
 
     # 首次运行（非重跑）时统一同一个 run_id 下所有未删除记录的归档日期为完成日期（北京时间）；
@@ -785,6 +851,7 @@ def _resolve_tracking_for_run(
         head_branch=head_branch,
         event=event,
         inputs=inputs,
+        run_name=display_name,
     )
 
 
@@ -808,11 +875,14 @@ async def resolve_tracked_branch_map_for_watch_config(
     db: AsyncSession,
     watch_config: WorkflowWatchConfigSchema,
     run_entries: list[dict[str, Any]],
+    *,
+    stats_only: bool = False,
 ) -> dict[int, str | None]:
     """Return ``{run_id: custom_branch_or_none}`` for every tracked run under ``watch_config``.
 
     Single source of truth shared by NightlyDataCollector failure materialization
-    and CIDailyReportBuilder tracked case pass-rate / branch statistics.
+    (``stats_only=False``) and CIDailyReportBuilder comprehensive statistics
+    (``stats_only=True``, requiring both ``trackFailures=True`` and ``participateStats=True``).
     """
     active_rules = [rule for rule in watch_config.rules if rule.enabled]
     if not active_rules or not run_entries:
@@ -828,6 +898,7 @@ async def resolve_tracked_branch_map_for_watch_config(
             fetch_missing=False,
         )
 
+    resolver = resolve_stats_for_matched_rules if stats_only else resolve_tracking_for_matched_rules
     tracked: dict[int, str | None] = {}
     for entry in run_entries:
         raw_rid = entry.get("run_id")
@@ -842,10 +913,11 @@ async def resolve_tracked_branch_map_for_watch_config(
         )
         head_branch = entry.get("branch") or (cached.head_branch if cached else None)
         event = entry.get("event") or (cached.event if cached else None)
+        entry_display_name = str(entry.get("display_name") or entry.get("workflow_name") or "")
         matched = match_watch_rules_for_run(
             watch_config,
             workflow_name=str(entry.get("workflow_name") or ""),
-            display_name=str(entry.get("display_name") or entry.get("workflow_name") or ""),
+            display_name=entry_display_name,
             workflow_path=entry.get("workflow_path") or (cached.workflow_path if cached else None),
             head_branch=head_branch,
             event=event,
@@ -853,13 +925,14 @@ async def resolve_tracked_branch_map_for_watch_config(
         )
         if not matched:
             continue
-        is_tracked, custom_branch = resolve_tracking_for_matched_rules(
+        is_selected, custom_branch = resolver(
             matched,
             head_branch=head_branch,
             event=event,
             inputs=run_inputs,
+            run_name=entry_display_name,
         )
-        if is_tracked:
+        if is_selected:
             tracked[rid] = custom_branch
     return tracked
 
@@ -868,9 +941,13 @@ async def resolve_tracked_run_ids_for_watch_config(
     db: AsyncSession,
     watch_config: WorkflowWatchConfigSchema,
     run_entries: list[dict[str, Any]],
+    *,
+    stats_only: bool = False,
 ) -> set[int]:
-    """Return run_ids matching at least one enabled tracked watch rule."""
-    tracked_map = await resolve_tracked_branch_map_for_watch_config(db, watch_config, run_entries)
+    """Return run_ids matching at least one enabled tracked (or stats-enabled) watch rule."""
+    tracked_map = await resolve_tracked_branch_map_for_watch_config(
+        db, watch_config, run_entries, stats_only=stats_only
+    )
     return set(tracked_map.keys())
 
 
@@ -977,12 +1054,14 @@ async def refresh_single_run_from_github(
             head_branch=head_branch,
             event=event,
             inputs=run_inputs,
+            run_name=display_name,
         )
         renamed_branch = track_branch or resolve_branch_alias_for_matched_rules(
             matched_rules,
             head_branch=head_branch,
             event=event,
             inputs=run_inputs,
+            run_name=display_name,
         )
     else:
         track_failures, track_branch, renamed_branch = False, None, None

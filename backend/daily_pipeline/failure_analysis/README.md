@@ -44,6 +44,8 @@ Each candidate links the observed failure in the Job log to a specific change in
 | --- | --- |
 | `get_daily_job_context` | Selects an exact failed Job or a unique failed Job matching the case name. Reads the requested attempt when specified. Returns the selected Job, runner labels, steps, and workflow SHA, or the candidates and reason when selection is ambiguous. |
 | `search_daily_job_log` | Reads or searches the selected Job's log with numbered lines and paging. Each analysis caches logs up to 8 MiB per Job. Responses indicate truncation. |
+| `list_daily_run_artifacts` | Lists GitHub Actions artifacts for the failed or baseline Run, prioritizing artifacts matching the case name. |
+| `read_daily_artifact` | Lists files or reads/searches text logs inside an allowed Run artifact zip, automatically expanding nested `.tar.gz`/`.tgz`/`.tar`/`.zip` archives and `.gz` log files (such as `ascend-logs.tar.gz` -> `node_0_external_dp_logs.tar.gz` -> `rank-0.log`). |
 | Repository and document tools | Available through the Harness `sdk` profile and the read-only GitHub MCP Server when configured. Repository comparisons and PR diffs support localization. |
 
 The Daily tools take the failure and baseline links from the validated request. `target: success` selects the optional baseline.

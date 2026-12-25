@@ -16,9 +16,7 @@ function DailyCasePage({ title, saving = false, onBack, actions, children }: Dai
   return (
     <ConfigProvider theme={{
       token: {
-        colorPrimary: '#1677ff', borderRadius: 6, controlHeight: 32, fontSize: 13,
-        colorText: '#10213a', colorTextSecondary: '#334155', colorTextTertiary: '#475569',
-        colorTextQuaternary: '#64748b', colorTextDisabled: '#64748b', colorTextPlaceholder: '#64748b',
+        controlHeight: 32, fontSize: 13,
       },
       components: {
         Button: { fontWeight: 400, primaryShadow: 'none' },

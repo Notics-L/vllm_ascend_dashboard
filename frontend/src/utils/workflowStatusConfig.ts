@@ -1,6 +1,6 @@
 import api from '../services/api'
 
-export type RuleFieldType = 'workflow_branch' | 'event' | 'input'
+export type RuleFieldType = 'workflow_branch' | 'event' | 'input' | 'run_name'
 export type RuleOperator = 'equals' | 'not_equals' | 'contains' | 'not_contains' | 'prefix' | 'regex'
 export type RuleLogic = 'AND' | 'OR'
 
@@ -35,6 +35,7 @@ export interface WorkflowWatchRule {
   rules: WorkflowRuleItem[]
   branchAlias?: string | null
   trackFailures: boolean
+  participateStats?: boolean
   trackingRules?: WorkflowTrackingRule[]
   participateAggregation?: boolean
   enabled: boolean
@@ -74,7 +75,7 @@ export interface WorkflowYamlInputsResponse {
 export const RULE_FIELD_OPTIONS: Array<{ label: string; value: RuleFieldType }> = [
   { label: '触发事件', value: 'event' },
   { label: 'Workflow Input', value: 'input' },
-  { label: 'Workflow 分支', value: 'workflow_branch' },
+  { label: '流水线名称', value: 'run_name' },
 ]
 
 export const RULE_OPERATOR_OPTIONS: Array<{ label: string; symbol: string; value: RuleOperator }> = [
@@ -87,8 +88,8 @@ export const RULE_OPERATOR_OPTIONS: Array<{ label: string; symbol: string; value
 ]
 
 export const RULE_VALUE_PRESETS: Partial<Record<RuleFieldType, string[]>> = {
-  workflow_branch: ['main', 'releases/*', 'v*-dev', '*'],
   event: ['schedule', 'workflow_dispatch', 'pull_request', 'push', 'repository_dispatch'],
+  run_name: ['Nightly-*(scheduled)', '(scheduled)', '(Daily)', '(PR)', '^Nightly-.*\\(scheduled\\)$'],
 }
 
 export const COMMON_INPUT_KEYS = [
@@ -111,7 +112,12 @@ export function formatRuleItem(item: WorkflowRuleItem): string {
     const key = item.inputKey?.trim() || '?'
     return `input.${key} ${opSymbol} ${item.value}`
   }
-  const fieldLabel = RULE_FIELD_OPTIONS.find(f => f.value === item.field)?.label ?? item.field
+  const legacyLabels: Partial<Record<RuleFieldType, string>> = {
+    workflow_branch: 'Workflow 分支',
+  }
+  const fieldLabel = RULE_FIELD_OPTIONS.find(f => f.value === item.field)?.label
+    ?? legacyLabels[item.field]
+    ?? item.field
   return `${fieldLabel} ${opSymbol} ${item.value}`
 }
 

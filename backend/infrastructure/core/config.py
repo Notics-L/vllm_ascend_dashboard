@@ -48,8 +48,8 @@ class Settings(BaseSettings):
 
     # 数据库配置
     DATABASE_URL: str = "mysql+aiomysql://dashboard:dashboard123@localhost:3306/vllm_dashboard"
-    DB_POOL_SIZE: int = 5
-    DB_MAX_OVERFLOW: int = 5
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 15
     DB_POOL_TIMEOUT: int = 60
 
     # Phase B 拆分逻辑数据库后的独立 URL（第一阶段指向同一实例）
@@ -114,10 +114,14 @@ class Settings(BaseSettings):
         "http://123.57.0.174",
         "http://localhost:3000",
         "http://localhost:3001",
+        "http://localhost:5000",
         "http://localhost:5173",
+        "http://localhost:5174",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:3001",
+        "http://127.0.0.1:5000",
         "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
     ]
 
     # 数据目录
@@ -138,11 +142,11 @@ class Settings(BaseSettings):
     CI_SYNC_DAYS_BACK: int = 7  # 自动同步时采集最近 N 天的数据
     CI_SYNC_MAX_RUNS_PER_WORKFLOW: int = 100  # 每个 workflow 最多采集多少条记录
     CI_SYNC_FORCE_FULL_REFRESH: bool = False  # 是否强制全量覆盖刷新
-    # Failure analysis invokes log retrieval and an LLM. Keep automatic
-    # Queueing is unbounded; this caps concurrently leased analysis tasks
-    # across all Collector processes.
+    # Failure analysis spawns a DSH Node.js + MCP Python subprocess (~450-520 MiB).
+    # Cap concurrency at 2 by default so a 2 GiB Collector container stays well
+    # under its memory limit (~1.3 GiB peak) without risking OOM kills.
     CI_AUTO_FAILURE_ANALYSIS_ENABLED: bool = True
-    CI_AUTO_FAILURE_ANALYSIS_MAX_CONCURRENT: int = 3
+    CI_AUTO_FAILURE_ANALYSIS_MAX_CONCURRENT: int = 2
     NIGHTLY_DATA_SYNC_INTERVAL_MINUTES: int = 120
     DATA_RETENTION_DAYS: int = 365
 

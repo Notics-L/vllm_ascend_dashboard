@@ -266,7 +266,7 @@ const PRDetail = () => {
   ]
 
   return (
-    <div style={{ padding: 24 }}>
+    <div className="stripe-page-container">
       <Space style={{ marginBottom: 16 }} size="middle">
         <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
           返回

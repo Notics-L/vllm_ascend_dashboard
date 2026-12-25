@@ -7,31 +7,19 @@ import {
   Checkbox,
   Col,
   DatePicker,
-  Dropdown,
   Row,
   Select,
   Skeleton,
   Space,
-  message,
-  type MenuProps,
 } from 'antd'
 import {
   CheckCircleFilled,
-  CloudDownloadOutlined,
-  DownOutlined,
-  FileExcelOutlined,
-  FilePdfOutlined,
   ReloadOutlined,
-  RobotOutlined,
-  SyncOutlined,
 } from '@ant-design/icons'
 
-import { useComprehensiveReport, useSyncProgress, useWorkflowStatusRuns } from '../hooks/useCI'
+import { useComprehensiveReport, useWorkflowStatusRuns } from '../hooks/useCI'
 import {
-  autoAnalyzeComprehensiveReport,
-  collectComprehensiveRawLogs,
-  downloadComprehensiveReport,
-  triggerSync,
+  getWorkflowStatusCategoryLabel,
   type CIResult,
   type ComprehensiveReport,
   type WorkflowStatusCategory,
@@ -44,7 +32,9 @@ import {
 import {
   CATEGORY_COLORS,
   buildPresetRange,
+  buildWorkflowBranchOptions,
   detectPresetFromRange,
+  filterRunsByBranch,
   truncateText,
   type DimTab,
   type DistTab,
@@ -57,6 +47,7 @@ const { RangePicker } = DatePicker
 
 const REPORT_WF_CATEGORY_OPTIONS: WorkflowStatusCategory[] = ['PR', 'Daily', 'scheduled', 'Weekly', 'Image']
 const REPORT_WF_CATEGORIES_STORAGE_KEY = 'ci-report-workflow-categories'
+const REPORT_WF_BRANCH_STORAGE_KEY = 'ci-report-workflow-branch'
 const REPORT_TREND_MODE_STORAGE_KEY = 'ci-report-trend-mode'
 
 const readStoredReportTrendMode = (): TrendMode => {
@@ -64,6 +55,13 @@ const readStoredReportTrendMode = (): TrendMode => {
   const stored = window.localStorage.getItem(REPORT_TREND_MODE_STORAGE_KEY)
   if (stored === 'duration' || stored === 'failures' || stored === 'pass_rate') return stored
   return 'failures'
+}
+
+const readStoredReportWfBranch = (): string => {
+  if (typeof window === 'undefined') return 'all'
+  const stored = window.localStorage.getItem(REPORT_WF_BRANCH_STORAGE_KEY)
+  const cleaned = (stored || '').trim()
+  return cleaned || 'all'
 }
 
 const readStoredReportWfCategories = (): WorkflowStatusCategory[] => {
@@ -97,16 +95,11 @@ function CIDailyComprehensiveReport() {
   )
   const [trendMode, setTrendMode] = useState<TrendMode>(() => readStoredReportTrendMode())
   const [wfCategories, setWfCategories] = useState<WorkflowStatusCategory[]>(() => readStoredReportWfCategories())
+  const [wfBranch, setWfBranch] = useState<string>(() => readStoredReportWfBranch())
   const [nonCiDrill, setNonCiDrill] = useState(false)
   const [focusedNonCiCat, setFocusedNonCiCat] = useState<string | null>(null)
   const [distTab, setDistTab] = useState<DistTab>('category')
   const [dimTab, setDimTab] = useState<DimTab>('hardware')
-  const [rawLogsReport, setRawLogsReport] = useState<ComprehensiveReport | null>(null)
-  const [exporting, setExporting] = useState<'pdf' | 'excel' | null>(null)
-  const [collectingLogs, setCollectingLogs] = useState(false)
-  const [analyzing, setAnalyzing] = useState(false)
-  const [syncing, setSyncing] = useState(false)
-  const [syncStartedAt, setSyncStartedAt] = useState(0)
 
   const { data: liveReport, isLoading, isFetching, isError, error, refetch } = useComprehensiveReport(
     queryParams,
@@ -143,7 +136,6 @@ function CIDailyComprehensiveReport() {
       github_html_url: item.html_url ?? undefined,
     }))
   ), [workflowStatusData?.items])
-  const { data: syncProgress } = useSyncProgress(syncing)
 
   useEffect(() => {
     try {
@@ -161,27 +153,32 @@ function CIDailyComprehensiveReport() {
     }
   }, [wfCategories])
 
-  const activeReport: ComprehensiveReport | undefined = rawLogsReport ?? liveReport
-
   useEffect(() => {
-    if (!syncing || !syncProgress) return
-    const status = (syncProgress.status || '').toLowerCase()
-    if (status === 'completed' || status === 'success') {
-      if (Date.now() - syncStartedAt < 6000) return
-      setSyncing(false)
-      setRawLogsReport(null)
-      setTimeout(() => {
-        void refetch()
-      }, 600)
-      message.success('最新采集已完成，综合报告已更新')
-    } else if (status === 'failed' || status === 'dead') {
-      setSyncing(false)
-      message.error(`采集失败：${syncProgress.error_message || '请稍后重试'}`)
+    try {
+      window.localStorage.setItem(REPORT_WF_BRANCH_STORAGE_KEY, wfBranch)
+    } catch {
+      // Ignore storage quota / private-mode errors
     }
-  }, [syncing, syncProgress, refetch, syncStartedAt])
+  }, [wfBranch])
+
+  const activeReport: ComprehensiveReport | undefined = liveReport
+
+  const wfBranchSelectOptions = useMemo(
+    () =>
+      buildWorkflowBranchOptions(
+        durationRuns.map((run) => run.branch),
+        queryParams.branch ? [] : (activeReport?.filter_options?.branches ?? []),
+        wfBranch,
+      ),
+    [durationRuns, queryParams.branch, activeReport?.filter_options?.branches, wfBranch],
+  )
+
+  const filteredDurationRuns = useMemo(
+    () => filterRunsByBranch(durationRuns, wfBranch),
+    [durationRuns, wfBranch],
+  )
 
   const applyPreset = (nextPreset: Exclude<TimePreset, 'custom'>) => {
-    setRawLogsReport(null)
     if (nextPreset === 'all') {
       const unchanged = queryParams.allTime && !queryParams.start && !queryParams.end
       setPickerValue(null)
@@ -207,7 +204,6 @@ function CIDailyComprehensiveReport() {
   }
 
   const handleRangeChange = (values: [dayjs.Dayjs | null, dayjs.Dayjs | null] | null) => {
-    setRawLogsReport(null)
     if (values && values[0] && values[1]) {
       const start = values[0].startOf('day')
       const end = values[1].endOf('day')
@@ -224,82 +220,6 @@ function CIDailyComprehensiveReport() {
       if (unchanged) void refetch()
     } else {
       applyPreset('all')
-    }
-  }
-
-  const handleAutoAnalyze = async () => {
-    const failures = activeReport?.failures ?? []
-    const retryable = new Set(['failed', 'cancelled', 'degraded', 'pending'])
-    const targets = failures.filter(
-      (f) => (f.conclusion || '').toLowerCase() === 'failure' && f.job_id
-        && (!f.analysis_id || retryable.has(f.analysis_status || '')),
-    )
-    if (targets.length === 0) {
-      message.info('当前窗口内失败用例均已完成或正在进行 AI 分析')
-      return
-    }
-    setAnalyzing(true)
-    try {
-      const res = await autoAnalyzeComprehensiveReport(queryParams)
-      if (res.triggered > 0) {
-        message.success(`已提交 ${res.triggered} 条 AI 失败分析任务`)
-        setTimeout(() => {
-          setRawLogsReport(null)
-          void refetch()
-        }, 1200)
-      } else {
-        message.info('无可触发的待分析失败项')
-      }
-    } catch (e) {
-      message.error(`触发 AI 分析失败：${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      setAnalyzing(false)
-    }
-  }
-
-  const handleCollectRawLogs = async () => {
-    setCollectingLogs(true)
-    try {
-      const enhanced = await collectComprehensiveRawLogs(queryParams)
-      setRawLogsReport(enhanced)
-      message.success(`已抓取 ${enhanced._raw_log_stats?.collected ?? 0} 条失败项原始日志`)
-    } catch (e) {
-      message.error(`抓取原始日志失败：${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      setCollectingLogs(false)
-    }
-  }
-
-  const handleRefreshCollection = async () => {
-    setSyncing(true)
-    setSyncStartedAt(Date.now())
-    try {
-      const res = await triggerSync()
-      if (!res.success) {
-        setSyncing(false)
-        message.warning(res.message || '采集任务未入队')
-        return
-      }
-      message.success('已触发最新 CI 数据采集，完成后将自动刷新')
-    } catch (e) {
-      setSyncing(false)
-      message.error(`触发采集失败：${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
-
-  const handleExport = async (format: 'pdf' | 'excel') => {
-    if (!activeReport) return
-    setExporting(format)
-    try {
-      await downloadComprehensiveReport(format, {
-        ...queryParams,
-        collectRawLogs: Boolean(rawLogsReport),
-      })
-      message.success(`${format === 'pdf' ? 'PDF' : 'Excel'} 报告导出成功`)
-    } catch (e) {
-      message.error(`导出失败：${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      setExporting(null)
     }
   }
 
@@ -418,40 +338,6 @@ function CIDailyComprehensiveReport() {
     [activeReport?.trends, activeNonCiCategories],
   )
 
-  const actionMenuItems: MenuProps['items'] = [
-    {
-      key: 'sync',
-      icon: <SyncOutlined spin={syncing} />,
-      label: syncing ? '采集中...' : '更新采集',
-      onClick: () => void handleRefreshCollection(),
-    },
-    {
-      key: 'raw-logs',
-      icon: <CloudDownloadOutlined />,
-      label: collectingLogs ? '抓取日志中...' : '抓取原始日志',
-      onClick: () => void handleCollectRawLogs(),
-    },
-    {
-      key: 'ai-analyze',
-      icon: <RobotOutlined />,
-      label: analyzing ? '触发 AI 分析中...' : '自动 AI 分析',
-      onClick: () => void handleAutoAnalyze(),
-    },
-    { type: 'divider' },
-    {
-      key: 'export-pdf',
-      icon: <FilePdfOutlined />,
-      label: exporting === 'pdf' ? '导出 PDF 中...' : '导出 PDF',
-      onClick: () => void handleExport('pdf'),
-    },
-    {
-      key: 'export-excel',
-      icon: <FileExcelOutlined />,
-      label: exporting === 'excel' ? '导出 Excel 中...' : '导出 Excel',
-      onClick: () => void handleExport('excel'),
-    },
-  ]
-
   if (isLoading && !activeReport) {
     return (
       <div className="ci-report-page">
@@ -515,7 +401,6 @@ function CIDailyComprehensiveReport() {
               value={queryParams.hardware ?? 'all'}
               style={{ width: 118 }}
               onChange={(v) => {
-                setRawLogsReport(null)
                 setQueryParams((prev) => ({ ...prev, hardware: v === 'all' ? null : v }))
               }}
             />
@@ -524,7 +409,7 @@ function CIDailyComprehensiveReport() {
               value={queryParams.branch ?? 'all'}
               style={{ width: 146 }}
               onChange={(v) => {
-                setRawLogsReport(null)
+                setWfBranch('all')
                 setQueryParams((prev) => ({ ...prev, branch: v === 'all' ? null : v }))
               }}
             />
@@ -534,7 +419,6 @@ function CIDailyComprehensiveReport() {
             <Button
               icon={<ReloadOutlined spin={isFetching || (trendMode === 'duration' && durationLoading)} />}
               onClick={() => {
-                setRawLogsReport(null)
                 void refetch()
                 if (trendMode === 'duration') {
                   void refetchDurationRuns()
@@ -543,11 +427,6 @@ function CIDailyComprehensiveReport() {
             >
               刷新
             </Button>
-            <Dropdown menu={{ items: actionMenuItems }} placement="bottomRight">
-              <Button type="primary">
-                操作 / 导出 <DownOutlined />
-              </Button>
-            </Dropdown>
           </div>
         </div>
       </Card>
@@ -573,8 +452,21 @@ function CIDailyComprehensiveReport() {
         setFocusedNonCiCat={setFocusedNonCiCat}
         activeNonCiCategories={activeNonCiCategories}
         trendData={trendData}
-        durationRuns={durationRuns}
+        durationRuns={filteredDurationRuns}
         durationLoading={durationLoading}
+        durationToolbarRightExtra={(
+          <Select
+            size="small"
+            value={wfBranch}
+            options={wfBranchSelectOptions}
+            onChange={(value) => setWfBranch(value || 'all')}
+            showSearch
+            optionFilterProp="label"
+            popupMatchSelectWidth={false}
+            style={{ width: 152 }}
+            aria-label="按分支筛选 Workflow 运行情况"
+          />
+        )}
         durationToolbarExtra={(
           <Space size={8} wrap>
             <span className="ci-filter-label">分类筛选</span>
@@ -590,7 +482,7 @@ function CIDailyComprehensiveReport() {
                   ))
                 }}
               >
-                {category}
+                {getWorkflowStatusCategoryLabel(category)}
               </Checkbox>
             ))}
             <Button

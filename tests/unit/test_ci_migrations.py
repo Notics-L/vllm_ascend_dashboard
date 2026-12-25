@@ -223,3 +223,65 @@ def test_add_nightly_case_pl_migration_is_idempotent() -> None:
 
         second = migrate_nightly_case_pl_sync(conn)
         assert second == {"columns_added": 0}
+
+
+def test_resource_dashboard_inventory_alias_handles_view_backed_table() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from database.migrations.resource_dashboard_inventory_alias import _ensure_column
+
+    executed_sql: list[str] = []
+    responses = [
+        SimpleNamespace(scalar_one_or_none=lambda: "VIEW"),
+        SimpleNamespace(all=lambda: [("collection_db", "kubernetes_cluster_configs")]),
+        SimpleNamespace(scalar_one_or_none=lambda: None),
+        SimpleNamespace(),
+        SimpleNamespace(scalar_one_or_none=lambda: None),
+        SimpleNamespace(),
+    ]
+
+    class _FakeDB:
+        async def execute(self, stmt, _params=None):
+            executed_sql.append(str(stmt))
+            return responses.pop(0)
+
+    asyncio.run(_ensure_column(_FakeDB()))
+
+    assert any(
+        "ALTER TABLE `collection_db`.`kubernetes_cluster_configs` "
+        "ADD COLUMN `inventory_cluster_names` VARCHAR(500) NULL" in sql
+        for sql in executed_sql
+    )
+    assert any(
+        "CREATE OR REPLACE VIEW `kubernetes_cluster_configs` AS "
+        "SELECT * FROM `collection_db`.`kubernetes_cluster_configs`" in sql
+        for sql in executed_sql
+    )
+
+
+def test_resource_dashboard_inventory_alias_handles_base_table() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from database.migrations.resource_dashboard_inventory_alias import _ensure_column
+
+    executed_sql: list[str] = []
+    responses = [
+        SimpleNamespace(scalar_one_or_none=lambda: "BASE TABLE"),
+        SimpleNamespace(scalar_one_or_none=lambda: None),
+        SimpleNamespace(),
+    ]
+
+    class _FakeDB:
+        async def execute(self, stmt, _params=None):
+            executed_sql.append(str(stmt))
+            return responses.pop(0)
+
+    asyncio.run(_ensure_column(_FakeDB()))
+
+    assert any(
+        "ALTER TABLE `kubernetes_cluster_configs` "
+        "ADD COLUMN `inventory_cluster_names` VARCHAR(500) NULL" in sql
+        for sql in executed_sql
+    )

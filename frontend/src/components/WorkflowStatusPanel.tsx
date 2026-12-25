@@ -35,6 +35,7 @@ import {
   useWorkflowStatusRuns,
 } from '../hooks/useCI'
 import {
+  getWorkflowStatusCategoryLabel,
   refreshActiveWorkflowRuns,
   triggerWorkflowStatusSync,
   type WorkflowStatusCategory,
@@ -473,7 +474,9 @@ export default function WorkflowStatusPanel() {
       key: 'category',
       width: 110,
       render: (category: WorkflowStatusCategory) => (
-        <Tag color={CATEGORY_COLORS[category] || 'default'}>{category}</Tag>
+        <Tag color={CATEGORY_COLORS[category] || 'default'}>
+          {getWorkflowStatusCategoryLabel(category)}
+        </Tag>
       ),
     },
     {
@@ -639,7 +642,7 @@ export default function WorkflowStatusPanel() {
                       ))
                     }}
                   >
-                    {category}
+                    {getWorkflowStatusCategoryLabel(category)}
                   </Checkbox>
                 ))}
                 <Button

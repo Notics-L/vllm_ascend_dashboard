@@ -104,3 +104,38 @@ async def test_batch_update_can_explicitly_clear_owner():
     )
 
     assert record.owner is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_run_created_at_prefers_immutable_github_created_at_over_rerun_started_at():
+    from datetime import datetime
+
+    from api.v1.ci import _resolve_run_created_at_map, _serialize_daily_failure_job
+
+    rerun_rec = _record(1, None)
+    rerun_rec.run_id = 50892209650
+    fallback_rec = _record(2, None)
+    fallback_rec.run_id = 50892209651
+
+    db = AsyncMock()
+    db.execute.return_value = SimpleNamespace(
+        all=lambda: [
+            (
+                50892209650,
+                '{"created_at": "2026-12-21T20:30:08Z", "run_started_at": "2026-12-22T06:34:50Z", "run_attempt": 4}',
+                datetime(2026, 12, 22, 6, 34, 50),
+            ),
+            (
+                50892209651,
+                "{}",
+                datetime(2026, 12, 22, 1, 15, 0),
+            ),
+        ]
+    )
+
+    created_map = await _resolve_run_created_at_map(db, [rerun_rec, fallback_rec])  # type: ignore[arg-type]
+    assert created_map[50892209650] == datetime(2026, 12, 21, 20, 30, 8)
+    assert created_map[50892209651] == datetime(2026, 12, 22, 1, 15, 0)
+
+    serialized = _serialize_daily_failure_job(rerun_rec, {}, {}, created_map)  # type: ignore[arg-type]
+    assert serialized.run_created_at == datetime(2026, 12, 21, 20, 30, 8)

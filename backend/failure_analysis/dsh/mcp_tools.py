@@ -7,8 +7,8 @@ or touching any ``daily_pipeline`` modules or settings.
 from __future__ import annotations
 
 import asyncio
-import io
 import json
+import logging
 import os
 import re
 import zipfile
@@ -24,17 +24,26 @@ from sqlalchemy import select
 
 from infrastructure.clients.github_http import GitHubAsyncClient
 from infrastructure.core.config import settings
+from infrastructure.core.github_audit import github_audit_writer
+from infrastructure.core.github_config import load_github_runtime_config
 from infrastructure.core.github_credentials import global_github_credential
 from infrastructure.db.base import SessionLocal, engine
 from infrastructure.persistence.models import NightlyTestCase
+from infrastructure.storage.artifact_reader import (
+    MAX_ARTIFACT_BYTES,
+    MAX_ARTIFACT_ENTRIES,
+    MAX_ARTIFACT_LIST_RETURNED,
+    ArtifactIndex,
+    build_artifact_index,
+    filter_and_sort_artifacts,
+    read_artifact_text_file,
+)
+
+logger = logging.getLogger(__name__)
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 MAX_EXCERPT_LINES = 80
 MAX_LINE_LENGTH = 500
-MAX_ARTIFACT_BYTES = 30 * 1024 * 1024
-MAX_ARTIFACT_TEXT_BYTES = 8 * 1024 * 1024
-MAX_ARTIFACT_ENTRIES = 150
-MAX_ARTIFACT_LIST_RETURNED = 50
 MAX_RUN_JOBS_PAGES = 3
 MAX_FAILED_JOBS_RETURNED = 50
 
@@ -115,7 +124,7 @@ async def _gh_download_artifact_zip(
     resp = await client.get(endpoint, headers=headers, follow_redirects=False)
     if resp.status_code in (404, 410):
         return None, "GitHub Artifact 不存在或已过期"
-    if resp.status_code == 401:
+    if resp.status_code in (401, 403):
         return None, "GitHub Token 无权访问该 Artifact"
 
     download_url: str | None = None
@@ -147,10 +156,6 @@ async def _gh_download_artifact_zip(
                 if len(buf) > MAX_ARTIFACT_BYTES:
                     return None, f"Artifact 体积超过 {MAX_ARTIFACT_BYTES // (1024 * 1024)} MB 上限，已中止下载"
     return bytes(buf), None
-
-
-def _normalize_match_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (value or "").casefold())
 
 
 def _slice_text_lines(
@@ -194,6 +199,20 @@ def _slice_text_lines(
 async def serve() -> None:
     raw_ctx = os.environ.get("CI_DSH_CONTEXT_JSON", "{}")
     ctx = CIMcpContext.model_validate_json(raw_ctx)
+    try:
+        await _serve_with_context(ctx)
+    finally:
+        await engine.dispose()
+
+
+async def _serve_with_context(ctx: CIMcpContext) -> None:
+    try:
+        await load_github_runtime_config()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to load shared GitHub runtime config for ci_dsh_mcp: %s",
+            type(exc).__name__,
+        )
     repository = (ctx.repository or f"{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}").strip()
     allowed_repos = {repository, "vllm-project/vllm"}
     cred = global_github_credential(prefer_environment=True)
@@ -203,15 +222,18 @@ async def serve() -> None:
     run_jobs_cache: dict[str, dict[str, Any]] = {}
     run_artifacts_cache: dict[str, list[dict[str, Any]]] = {}
     allowed_artifacts: dict[int, dict[str, Any]] = {}
-    artifact_zip_cache: dict[int, bytes] = {}
+    artifact_zip_cache: dict[int, tuple[bytes, ArtifactIndex]] = {}
     server = FastMCP("CI Nightly failure evidence")
     readonly = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
 
-    async with GitHubAsyncClient(
-        audit_source="ci_dsh_mcp",
-        credential=cred,
-        timeout=45.0,
-    ) as client:
+    async with (
+        github_audit_writer("ci_dsh_mcp"),
+        GitHubAsyncClient(
+            audit_source="ci_dsh_mcp",
+            credential=cred,
+            timeout=45.0,
+        ) as client,
+    ):
 
         async def _load_run_artifacts(target: Literal["failure", "success"]) -> tuple[int | None, list[dict[str, Any]]]:
             run_id = ctx.failure_run_id if target == "failure" else ctx.success_run_id
@@ -384,50 +406,16 @@ async def serve() -> None:
             if not run_id:
                 return {"missing": f"No {target} Run ID available"}
 
-            case_key = _normalize_match_key(ctx.case_name)
-            filter_needle = name_filter.strip().casefold()
-            filter_key = _normalize_match_key(name_filter)
-
-            def _matches_case(name: str) -> bool:
-                if not case_key:
-                    return False
-                return case_key in _normalize_match_key(name)
-
-            filtered = []
-            for item in artifacts:
-                name = item["name"]
-                if filter_needle:
-                    if filter_needle not in name.casefold() and (
-                        not filter_key or filter_key not in _normalize_match_key(name)
-                    ):
-                        continue
-                filtered.append(item | {"matches_case": _matches_case(name)})
-
-            filtered.sort(
-                key=lambda item: (
-                    0 if item["matches_case"] else 1,
-                    1 if item["expired"] else 0,
-                    item["name"].casefold(),
-                )
-            )
             return {
                 "run_id": run_id,
                 "run_url": f"https://github.com/{repository}/actions/runs/{run_id}",
                 "target": target,
-                "total_artifacts": len(artifacts),
-                "matched_count": len(filtered),
-                "artifacts": [
-                    {
-                        "id": item["id"],
-                        "name": item["name"],
-                        "size_bytes": item["size_bytes"],
-                        "expired": item["expired"],
-                        "matches_case": item["matches_case"],
-                    }
-                    for item in filtered[:MAX_ARTIFACT_LIST_RETURNED]
-                ],
-                "truncated": len(filtered) > MAX_ARTIFACT_LIST_RETURNED,
-            }
+            } | filter_and_sort_artifacts(
+                artifacts,
+                case_name=ctx.case_name,
+                name_filter=name_filter,
+                max_returned=MAX_ARTIFACT_LIST_RETURNED,
+            )
 
         @server.tool(annotations=readonly)
         async def read_ci_artifact(
@@ -438,7 +426,7 @@ async def serve() -> None:
             limit: Annotated[int, Field(ge=1, le=MAX_EXCERPT_LINES)] = 60,
             from_end: bool = False,
         ) -> dict[str, Any]:
-            """Inspect entries (file_path='') or read/search a text file inside an allowed CI run artifact zip."""
+            """Inspect entries (file_path='') or read/search a text file inside an allowed CI run artifact zip (auto-expands nested .tar.gz/.tgz/.zip)."""
             if artifact_id not in allowed_artifacts:
                 await _load_run_artifacts("failure")
                 if ctx.success_run_id:
@@ -457,83 +445,39 @@ async def serve() -> None:
                     )
                 }
 
-            zip_bytes = artifact_zip_cache.get(artifact_id)
-            if zip_bytes is None:
+            cached = artifact_zip_cache.get(artifact_id)
+            if cached is None:
                 zip_bytes, err = await _gh_download_artifact_zip(client, repository, artifact_id, has_credential)
                 if err or zip_bytes is None:
                     return {"missing": err or "无法下载 Artifact"}
-                artifact_zip_cache[artifact_id] = zip_bytes
+                try:
+                    index = build_artifact_index(zip_bytes)
+                except zipfile.BadZipFile:
+                    return {"missing": f"Artifact {meta['name']} 不是有效的 ZIP 压缩包"}
+                cached = (zip_bytes, index)
+                artifact_zip_cache[artifact_id] = cached
 
+            zip_bytes, index = cached
             run_id = meta["run_id"]
             run_url = f"https://github.com/{repository}/actions/runs/{run_id}"
-            try:
-                zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
-            except zipfile.BadZipFile:
-                return {"missing": f"Artifact {meta['name']} 不是有效的 ZIP 压缩包"}
-
-            with zf:
-                file_infos = [info for info in zf.infolist() if not info.is_dir()]
-                normalized_path = file_path.strip().lstrip("/")
-                if not normalized_path:
-                    needle = query.strip().casefold()
-                    matched = [
-                        info for info in file_infos
-                        if not needle or needle in info.filename.casefold()
-                    ]
-                    matched.sort(key=lambda info: info.filename.casefold())
-                    return {
-                        "artifact_id": artifact_id,
-                        "artifact_name": meta["name"],
-                        "run_id": run_id,
-                        "run_url": run_url,
-                        "target": meta["target"],
-                        "total_files": len(file_infos),
-                        "matched_files": len(matched),
-                        "files": [
-                            {"path": info.filename, "size_bytes": info.file_size}
-                            for info in matched[:MAX_ARTIFACT_ENTRIES]
-                        ],
-                        "truncated": len(matched) > MAX_ARTIFACT_ENTRIES,
-                    }
-
-                if any(part in ("..", "") for part in normalized_path.split("/")):
-                    raise ValueError("Invalid artifact file path")
-                info_map = {info.filename: info for info in file_infos}
-                target_info = info_map.get(normalized_path)
-                if target_info is None:
-                    close = [
-                        info.filename
-                        for info in file_infos
-                        if normalized_path.casefold() in info.filename.casefold()
-                    ][:10]
-                    return {
-                        "missing": f"压缩包内未找到文件: {normalized_path}",
-                        "suggestions": close,
-                    }
-
-                file_truncated = target_info.file_size > MAX_ARTIFACT_TEXT_BYTES
-                with zf.open(target_info, "r") as handle:
-                    raw_bytes = handle.read(MAX_ARTIFACT_TEXT_BYTES)
-                if b"\x00" in raw_bytes[:4096]:
-                    return {"missing": f"文件 {normalized_path} 为二进制文件，无法按文本读取"}
-
-                text = ANSI_ESCAPE_RE.sub("", raw_bytes.decode("utf-8", errors="replace"))
-                lines = text.splitlines()
-                return {
-                    "artifact_id": artifact_id,
-                    "artifact_name": meta["name"],
-                    "run_id": run_id,
-                    "run_url": run_url,
-                    "target": meta["target"],
-                    "file_path": normalized_path,
-                    "file_truncated": file_truncated,
-                } | _slice_text_lines(
-                    lines,
-                    query=query,
-                    start_line=start_line,
-                    limit=limit,
-                    from_end=from_end,
-                )
+            base = {
+                "artifact_id": artifact_id,
+                "artifact_name": meta["name"],
+                "run_id": run_id,
+                "run_url": run_url,
+                "target": meta["target"],
+            }
+            return base | read_artifact_text_file(
+                zip_bytes,
+                index,
+                file_path,
+                query=query,
+                start_line=start_line,
+                limit=limit,
+                from_end=from_end,
+                max_line_length=MAX_LINE_LENGTH,
+                max_entries=MAX_ARTIFACT_ENTRIES,
+            )
 
         @server.tool(annotations=readonly)
         async def get_nightly_case_config() -> dict[str, Any]:
@@ -637,10 +581,7 @@ async def serve() -> None:
                 "next_offset": offset + 12000 if len(data) > offset + 12000 else None,
             }
 
-        try:
-            await server.run_stdio_async()
-        finally:
-            await engine.dispose()
+        await server.run_stdio_async()
 
 
 if __name__ == "__main__":

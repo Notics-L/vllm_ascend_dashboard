@@ -787,13 +787,19 @@ class TestDBLogHandler:
 @pytest_asyncio.fixture
 async def test_client(db_with_app_logs):
     """Create an async client using the same event loop as the DB session."""
-    from api.deps import get_db
+    from types import SimpleNamespace
+
+    from api.deps import get_current_active_admin_user, get_db
     from api.main import app
 
     async def override_get_db():
         yield db_with_app_logs
 
+    async def override_admin():
+        return SimpleNamespace(id=1, username="admin", role="admin", is_active=True)
+
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_active_admin_user] = override_admin
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client

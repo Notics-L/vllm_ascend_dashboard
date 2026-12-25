@@ -274,7 +274,7 @@ function DailyReportConfigPage() {
   ]
 
   return (
-    <div className="stripe-page-container">
+    <div className="stripe-page-container daily-report-page">
       <div className="stripe-page-header">
         <div className="report-page-heading">
           <span className="report-page-kicker">REPORTING OPERATIONS</span>

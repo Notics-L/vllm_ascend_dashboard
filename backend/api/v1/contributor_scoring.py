@@ -29,13 +29,18 @@ def _get_user(access: CurrentSuperAdminUser) -> str:
 
 
 @router.get("/versions/active", response_model=ScoringVersionResponse | None)
-async def get_active_version(db: DbSession, repo_name: str | None = Query(None)):
+async def get_active_version(
+    db: DbSession,
+    _access: CurrentSuperAdminUser,
+    repo_name: str | None = Query(None),
+):
     return await _get_service().get_active_version(db, repo_name)
 
 
 @router.get("/versions", response_model=Any)
 async def list_versions(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
     status: str | None = Query(None, description="draft/active/archived"),
     skip: int = Query(0, ge=0),
@@ -45,7 +50,7 @@ async def list_versions(
 
 
 @router.get("/versions/{version_id}", response_model=ScoringVersionResponse)
-async def get_version(db: DbSession, version_id: int):
+async def get_version(db: DbSession, version_id: int, _access: CurrentSuperAdminUser):
     v = await _get_service().get_version(db, version_id)
     if not v:
         from fastapi import HTTPException
@@ -54,7 +59,12 @@ async def get_version(db: DbSession, version_id: int):
 
 
 @router.get("/versions/{version_id}/compare/{other_id}", response_model=VersionCompareResponse)
-async def compare_versions(db: DbSession, version_id: int, other_id: int):
+async def compare_versions(
+    db: DbSession,
+    version_id: int,
+    other_id: int,
+    _access: CurrentSuperAdminUser,
+):
     return await _get_service().compare_versions(db, version_id, other_id)
 
 
@@ -227,6 +237,7 @@ async def export_pdf(
 @router.get("/snapshots", response_model=Any)
 async def list_snapshots(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
     skip: int = Query(0),
     limit: int = Query(50),
@@ -235,7 +246,7 @@ async def list_snapshots(
 
 
 @router.get("/snapshots/{snapshot_id}", response_model=ScoreSnapshotResponse)
-async def get_snapshot(db: DbSession, snapshot_id: int):
+async def get_snapshot(db: DbSession, snapshot_id: int, _access: CurrentSuperAdminUser):
     s = await _get_service().get_snapshot(db, snapshot_id)
     if not s:
         from fastapi import HTTPException
@@ -246,6 +257,7 @@ async def get_snapshot(db: DbSession, snapshot_id: int):
 @router.get("/audit", response_model=Any)
 async def list_audit_logs(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
     skip: int = Query(0),
     limit: int = Query(100),

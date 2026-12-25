@@ -17,9 +17,14 @@
   "dependencies": {
     "@ant-design/icons": "^6.1.0",
     "@ant-design/pro-components": "2.8.10",
+    "@ant-design/v5-patch-for-react-19": "1.0.3",
     "@codemirror/lang-python": "6",
     "@codemirror/theme-one-dark": "6",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/noto-sans-sc": "^5.3.2",
     "@tanstack/react-query": "^5.8.0",
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
     "@uiw/react-codemirror": "4",
     "@xyflow/react": "^12.12.1",
     "antd": "^5.11.0",
@@ -27,17 +32,19 @@
     "cronstrue": "^3.41.0",
     "dayjs": "^1.11.10",
     "echarts": "^5.6.0",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.5",
     "recharts": "^2.10.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "three": "^0.180.0"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
-    "@types/react": "^18.2.37",
-    "@types/react-dom": "^18.2.15",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.180.0",
     "@typescript-eslint/eslint-plugin": "^7.0.0",
     "@typescript-eslint/parser": "^7.0.0",
     "@vitejs/plugin-react": "^4.2.0",
@@ -55,6 +62,7 @@
   "pnpm": {
     "overrides": {
       "lodash": "4.18.1",
+      "recharts>react-is": "19.3.1",
       "@ant-design/pro-layout>path-to-regexp": "8.4.0"
     }
   }

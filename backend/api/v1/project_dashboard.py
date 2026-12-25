@@ -566,7 +566,8 @@ async def get_force_merge_records(
 
 @router.post("/compare-tags")
 async def compare_tags(
-    request: TagComparisonRequest
+    request: TagComparisonRequest,
+    _user=Depends(get_current_user),
 ):
     """
     比对两个 vllm-ascend tag

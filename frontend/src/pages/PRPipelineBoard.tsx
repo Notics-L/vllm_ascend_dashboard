@@ -2,10 +2,13 @@ import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Card, Tabs, Statistic, Row, Col, Table, Tag, Space, Button, message, Spin, Typography, Avatar, Tooltip, Badge, Select, Input } from 'antd'
-import { PullRequestOutlined, SyncOutlined, DashboardOutlined, AppstoreOutlined, UnorderedListOutlined, BarChartOutlined, TeamOutlined, ClockCircleOutlined, CheckCircleOutlined, ExclamationCircleOutlined, ThunderboltOutlined, InfoCircleOutlined } from '@ant-design/icons'
+import { PullRequestOutlined, SyncOutlined, DashboardOutlined, AppstoreOutlined, UnorderedListOutlined, BarChartOutlined, TeamOutlined, ClockCircleOutlined, BranchesOutlined, CloseCircleOutlined, EditOutlined, InfoCircleOutlined } from '@ant-design/icons'
 import * as hooks from '../hooks/usePRPipeline'
 import type { PullRequestResponse, PRPipelineContributor } from '../services/prPipeline'
 import dayjs from 'dayjs'
+import MetricTile from '../components/MetricTile'
+import GlassAction from '../components/GlassAction'
+import './PRPipelineBoard.css'
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer, ReferenceLine, Cell } from 'recharts'
 
 const { Text, Title } = Typography
@@ -109,8 +112,8 @@ const MetricTitle = ({ title, definitionKey }: { title: string; definitionKey?: 
   if (!definitionKey || !METRIC_DEFINITIONS[definitionKey]) return <>{title}</>
   return (
     <Tooltip title={METRIC_DEFINITIONS[definitionKey]}>
-      <span style={{ cursor: 'help', borderBottom: '1px dashed #bbb' }}>
-        {title} <InfoCircleOutlined style={{ fontSize: 12, color: '#999' }} />
+      <span className="pr-metric-title">
+        {title}<InfoCircleOutlined />
       </span>
     </Tooltip>
   )
@@ -182,11 +185,14 @@ const formatHours = (hours: number | null) => {
   return `${(hours / 24).toFixed(1)}d`
 }
 
-const getBacklogColor = (index: number) => {
-  if (index < 1.5) return '#52c41a'
-  if (index < 3) return '#faad14'
-  return '#ff4d4f'
+const backlogTone = (index: number) => index < 1.5 ? 'success' : index < 3 ? 'warning' : 'danger'
+
+const stagePalette: Record<string, string> = {
+  submitted: '#98abc5', reviewing: '#4389ee', approved: '#399e9d',
+  ci_running: '#eeaa3d', ci_passed: '#268563', ci_failed: '#df5262',
+  merging: '#9899dc', merged: '#595dc7', closed: '#62728e',
 }
+const stageColor = (stage: string) => stagePalette[stage] ?? '#98abc5'
 
 const OverviewTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: DrillDownFilters) => void }) => {
   const { data, isLoading } = hooks.usePRPipelineOverview(period)
@@ -194,96 +200,78 @@ const OverviewTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f:
   if (isLoading) return <Spin style={{ display: 'block', margin: '40px auto' }} />
   if (!data) return <Text type="secondary">暂无数据</Text>
 
-  const backlogColor = getBacklogColor(data.backlog_index)
+  const stages = Object.entries(data.pipeline_stage_distribution ?? {})
 
   return (
-    <div>
-      <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-        <Col span={6}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'open' })} style={{ cursor: 'pointer' }}>
-            <Statistic title={<MetricTitle title="开启" definitionKey="open_count" />} value={data.open_count} prefix={<PullRequestOutlined />} valueStyle={{ color: '#1677ff' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'merged' })} style={{ cursor: 'pointer' }}>
-            <Statistic title={<MetricTitle title="已合并" definitionKey="merged_count" />} value={data.merged_count} prefix={<CheckCircleOutlined />} valueStyle={{ color: '#52c41a' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'closed' })} style={{ cursor: 'pointer' }}>
-            <Statistic title={<MetricTitle title="已关闭" definitionKey="closed_count" />} value={data.closed_count} prefix={<ExclamationCircleOutlined />} valueStyle={{ color: '#ff4d4f' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'open', is_draft: true })} style={{ cursor: 'pointer' }}>
-            <Statistic title={<MetricTitle title="草稿" definitionKey="draft_count" />} value={data.draft_count} prefix={<ClockCircleOutlined />} valueStyle={{ color: '#faad14' }} />
-          </Card>
-        </Col>
-      </Row>
+    <div className="pr-overview">
+      <div className="pr-metrics">
+        <MetricTile
+          label={<MetricTitle title="开启" definitionKey="open_count" />}
+          value={data.open_count} icon={<PullRequestOutlined />}
+          action={{ label: '查看开启的 PR', onClick: () => onDrillDown({ state: 'open' }) }}
+        />
+        <MetricTile
+          label={<MetricTitle title="已合并" definitionKey="merged_count" />}
+          value={data.merged_count} icon={<BranchesOutlined />} tone="indigo"
+          action={{ label: '查看已合并的 PR', onClick: () => onDrillDown({ state: 'merged' }) }}
+        />
+        <MetricTile
+          label={<MetricTitle title="已关闭" definitionKey="closed_count" />}
+          value={data.closed_count} icon={<CloseCircleOutlined />} tone="slate"
+          action={{ label: '查看已关闭的 PR', onClick: () => onDrillDown({ state: 'closed' }) }}
+        />
+        <MetricTile
+          label={<MetricTitle title="草稿" definitionKey="draft_count" />}
+          value={data.draft_count} icon={<EditOutlined />} tone="warning"
+          action={{ label: '查看草稿 PR', onClick: () => onDrillDown({ state: 'open', is_draft: true }) }}
+        />
+      </div>
 
-      <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-        <Col span={6}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'open' })} style={{ cursor: 'pointer' }}>
-            <Statistic
-              title={<MetricTitle title="积压指数" definitionKey="backlog_index" />}
-              value={data.backlog_index}
-              suffix="天"
-              precision={1}
-              valueStyle={{ color: backlogColor }}
-            />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'merged' })} style={{ cursor: 'pointer' }}>
-            <Statistic
-              title={<MetricTitle title="合并率" definitionKey="merge_rate" />}
-              value={data.merge_rate * 100}
-              suffix="%"
-              precision={1}
-              valueStyle={{ color: data.merge_rate >= 0.6 ? '#52c41a' : '#faad14' }}
-            />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card>
-            <Statistic
-              title={<MetricTitle title="平均首次 Review" definitionKey="avg_first_review" />}
-              value={formatHours(data.avg_time_to_first_review_hours)}
-              prefix={<ClockCircleOutlined />}
-            />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card>
-            <Statistic
-              title={<MetricTitle title="平均合并时间" definitionKey="avg_merge" />}
-              value={formatHours(data.avg_time_to_merge_hours)}
-              prefix={<ThunderboltOutlined />}
-            />
-          </Card>
-        </Col>
-      </Row>
+      <div className="pr-metrics pr-efficiency">
+        <MetricTile
+          label={<MetricTitle title="积压指数" definitionKey="backlog_index" />}
+          value={data.backlog_index} suffix="天" precision={1} tone={backlogTone(data.backlog_index)}
+          action={{ label: '查看积压的 PR', onClick: () => onDrillDown({ state: 'open' }) }}
+        />
+        <MetricTile
+          label={<MetricTitle title="合并率" definitionKey="merge_rate" />}
+          value={data.merge_rate * 100} suffix="%" precision={1} tone={data.merge_rate >= 0.6 ? 'success' : 'warning'}
+          action={{ label: '查看已合并的 PR 列表', onClick: () => onDrillDown({ state: 'merged' }) }}
+        />
+        <MetricTile
+          label={<MetricTitle title="平均首次 Review" definitionKey="avg_first_review" />}
+          value={formatHours(data.avg_time_to_first_review_hours)}
+        />
+        <MetricTile
+          label={<MetricTitle title="平均合并时间" definitionKey="avg_merge" />}
+          value={formatHours(data.avg_time_to_merge_hours)}
+        />
+      </div>
 
-      <Card title={<MetricTitle title="流水线阶段分布" />} style={{ marginBottom: 24 }}>
-        <Space size={[8, 12]} wrap>
-          {Object.entries(data.pipeline_stage_distribution || {}).map(([stage, count]: [string, number]) => (
-            <Tag
-              key={stage}
-              color={PIPELINE_STAGE_COLORS[stage] || 'default'}
-              style={{ fontSize: 14, padding: '4px 12px', cursor: 'pointer' }}
-              onClick={() => onDrillDown({ pipeline_stage: stage, state: 'open' })}
-            >
-              {STAGE_LABELS[stage] || stage}: {count}
-            </Tag>
+      <Card
+        className="pr-stages"
+        title="流水线阶段分布"
+        extra={data.last_sync_at && (
+          <span className="pr-sync-time">
+            <ClockCircleOutlined /> 最后同步 {dayjs(data.last_sync_at).format('YYYY-MM-DD HH:mm:ss')}
+          </span>
+        )}
+      >
+        <div className="pr-stage-bar" aria-hidden="true">
+          {stages.map(([stage, count]) => count > 0 && (
+            <span key={stage} style={{ flex: count, background: stageColor(stage) }} />
           ))}
-        </Space>
+        </div>
+        <div className="pr-stage-list">
+          {stages.map(([stage, count]) => (
+            <button key={stage} type="button" onClick={() => onDrillDown({ pipeline_stage: stage, state: 'open' })}>
+              <span className="pr-stage-dot" style={{ background: stageColor(stage) }} />
+              {STAGE_LABELS[stage] || stage}
+              <strong>{count.toLocaleString()}</strong>
+            </button>
+          ))}
+        </div>
       </Card>
-
-      {data.last_sync_at && (
-        <Text type="secondary" style={{ marginTop: 16, display: 'block' }}>
-          最后同步: {dayjs(data.last_sync_at).format('YYYY-MM-DD HH:mm:ss')}
-        </Text>
-      )}
     </div>
   )
 }
@@ -676,7 +664,7 @@ const MetricsTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: 
   if (isLoading) return <Spin style={{ display: 'block', margin: '40px auto' }} />
   if (!data) return <Text type="secondary">暂无数据</Text>
 
-  const backlogColor = getBacklogColor(data.backlog_index)
+  const backlogColor = `var(--status-${backlogTone(data.backlog_index)})`
 
   const metricRows = [
     { label: <MetricTitle title="首次响应" definitionKey="first_response" />, key: 'first_response_hours', metric: data.first_response_hours },
@@ -1012,14 +1000,14 @@ const SyncButton = ({ daysBack }: { daysBack: number }) => {
   }
 
   return (
-    <Button
-      icon={<SyncOutlined />}
-      loading={isSyncing}
+    <GlassAction
+      icon={<SyncOutlined spin={isSyncing} />}
+      aria-busy={isSyncing}
       disabled={isSyncing}
       onClick={handleSync}
     >
-      {isSyncing ? '同步中...' : '同步数据'}
-    </Button>
+      {isSyncing ? '同步中…' : '同步数据'}
+    </GlassAction>
   )
 }
 
@@ -1047,19 +1035,7 @@ const PRPipelineBoard = () => {
             <span>概览</span>
           </Space>
       ),
-      children: (
-        <div>
-          <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
-            <Select
-              value={overviewPeriod}
-              onChange={setOverviewPeriod}
-              options={PERIOD_OPTIONS}
-              style={{ width: 120 }}
-            />
-          </div>
-          <OverviewTab period={overviewPeriod} onDrillDown={handleDrillDown} />
-        </div>
-      ),
+      children: <OverviewTab period={overviewPeriod} onDrillDown={handleDrillDown} />,
     },
     {
       key: 'kanban',
@@ -1097,19 +1073,7 @@ const PRPipelineBoard = () => {
             <span>指标</span>
           </Space>
       ),
-      children: (
-        <div>
-          <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
-            <Select
-              value={metricsPeriod}
-              onChange={setMetricsPeriod}
-              options={PERIOD_OPTIONS}
-              style={{ width: 120 }}
-            />
-          </div>
-          <MetricsTab period={metricsPeriod} onDrillDown={handleDrillDown} />
-        </div>
-      ),
+      children: <MetricsTab period={metricsPeriod} onDrillDown={handleDrillDown} />,
     },
     {
       key: 'contributors',
@@ -1119,33 +1083,31 @@ const PRPipelineBoard = () => {
             <span>贡献者</span>
           </Space>
       ),
-      children: (
-        <div>
-          <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
-            <Select
-              value={contributorsPeriod}
-              onChange={setContributorsPeriod}
-              options={PERIOD_OPTIONS}
-              style={{ width: 120 }}
-            />
-          </div>
-          <ContributorsTab period={contributorsPeriod} onDrillDown={handleDrillDown} />
-        </div>
-      ),
+      children: <ContributorsTab period={contributorsPeriod} onDrillDown={handleDrillDown} />,
     },
   ]
 
+  const periods = {
+    overview: [overviewPeriod, setOverviewPeriod],
+    metrics: [metricsPeriod, setMetricsPeriod],
+    contributors: [contributorsPeriod, setContributorsPeriod],
+  } as const
+  const period = periods[activeTab as keyof typeof periods]
+
   return (
-    <div>
-      <div style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div className="pr-board">
+      <div className="pr-heading">
         <div>
-          <Title level={3} style={{ margin: 0 }}>PR 流水线看板</Title>
+          <Title level={3}>PR 流水线看板</Title>
           <Text type="secondary">跟踪 Pull Requests 的 Review 和 CI 流水线</Text>
         </div>
-        <SyncButton daysBack={Math.max(overviewPeriod, metricsPeriod, contributorsPeriod)} />
+        <div className="pr-tools">
+          {period && <Select<number> aria-label="统计周期" value={period[0]} onChange={period[1]} options={PERIOD_OPTIONS} />}
+          <SyncButton daysBack={Math.max(overviewPeriod, metricsPeriod, contributorsPeriod)} />
+        </div>
       </div>
 
-      <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
+      <Tabs className="workspace-tabs" activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
     </div>
   )
 }

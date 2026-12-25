@@ -315,6 +315,12 @@ def _run_dsh_session_sync(
             except (OSError, HarnessError) as exc:
                 if cancel_event is not None and cancel_event.is_set():
                     raise CIHarnessError("分析已被用户取消") from exc
+                logger.warning(
+                    "CI DSH failed to start read-only session (job_id=%s): %s: %s",
+                    context.failure_job_id,
+                    type(exc).__name__,
+                    str(exc)[:400],
+                )
                 raise CIHarnessError("CI DSH 无法启动只读分析会话") from exc
             if permission.finish_reason != "completed":
                 raise CIHarnessError("CI DSH 无法切换至只读权限模式")
@@ -324,6 +330,12 @@ def _run_dsh_session_sync(
             except (OSError, HarnessError) as exc:
                 if cancel_event is not None and cancel_event.is_set():
                     raise CIHarnessError("分析已被用户取消") from exc
+                logger.warning(
+                    "CI DSH analysis session interrupted (job_id=%s): %s: %s",
+                    context.failure_job_id,
+                    type(exc).__name__,
+                    str(exc)[:400],
+                )
                 raise CIHarnessError("CI DSH 执行失败分析中断") from exc
             if cancel_event is not None and cancel_event.is_set():
                 raise CIHarnessError("分析已被用户取消")

@@ -310,6 +310,7 @@ export function CIReportTrendCard({
   durationRuns = [],
   durationLoading = false,
   durationToolbarExtra,
+  durationToolbarRightExtra,
 }: {
   trendMode: TrendMode
   setTrendMode: (mode: TrendMode) => void
@@ -322,6 +323,7 @@ export function CIReportTrendCard({
   durationRuns?: CIResult[]
   durationLoading?: boolean
   durationToolbarExtra?: ReactNode
+  durationToolbarRightExtra?: ReactNode
 }) {
   return (
     <Card
@@ -354,6 +356,7 @@ export function CIReportTrendCard({
           loading={durationLoading}
           embedded
           toolbarExtra={durationToolbarExtra}
+          toolbarRightExtra={durationToolbarRightExtra}
           modeStorageKey="ci-report-duration-view-mode"
         />
       ) : trendData.length === 0 ? (

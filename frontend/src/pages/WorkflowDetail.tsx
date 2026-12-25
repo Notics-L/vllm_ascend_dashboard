@@ -385,7 +385,7 @@ function WorkflowDetail() {
     : (jobs || []).filter(job => job.conclusion !== 'skipped')
 
   return (
-    <div style={{ padding: 24 }}>
+    <div className="stripe-page-container">
       <Space style={{ marginBottom: 16 }}>
         <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/ci')}>
           返回 CI 看板

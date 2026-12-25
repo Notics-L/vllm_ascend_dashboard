@@ -39,6 +39,9 @@ from services.ci_nightly_config import (
     sync_nightly_cases_from_yaml_content,
 )
 from services.ci_run_sync import (
+    CANCELLED_JOB_CATEGORY,
+    CANCELLED_JOB_NOTE,
+    apply_cancelled_failure_defaults,
     parse_repo_owner_name,
     resolve_run_archive_timestamp,
     resolve_tracked_branch_map_for_watch_config,
@@ -488,8 +491,10 @@ class NightlyDataCollector:
                 # Keep one daily row per configured test, but a completed test
                 # failure is more actionable than an earlier cancellation of
                 # the same test on the same reporting day.
-                if job.conclusion == "failure" and getattr(existing, "conclusion", None) != "failure":
-                    previous_job_id = existing.job_id
+                prev_conclusion = getattr(existing, "conclusion", None)
+                previous_job_id = existing.job_id
+                upgraded_to_failure = False
+                if job.conclusion == "failure" and prev_conclusion != "failure":
                     existing.run_id = job.run_id
                     existing.job_id = job.job_id
                     existing.conclusion = job.conclusion
@@ -502,6 +507,21 @@ class NightlyDataCollector:
                         existing_by_job_id.pop(previous_job_id, None)
                     if job.job_id is not None:
                         existing_by_job_id[job.job_id] = existing
+                    if apply_cancelled_failure_defaults(
+                        existing,
+                        conclusion=job.conclusion,
+                        prev_conclusion=prev_conclusion,
+                    ):
+                        corrected_count += 1
+                    if job.job_id is not None and previous_job_id != job.job_id:
+                        upgraded_to_failure = True
+                elif (job.conclusion or "").strip().lower() == "cancelled":
+                    if apply_cancelled_failure_defaults(
+                        existing,
+                        conclusion=job.conclusion,
+                        prev_conclusion=prev_conclusion,
+                    ):
+                        corrected_count += 1
                 is_rerun = (workflow_attempt.get(job.run_id) or 1) > 1
                 target_report_date = (
                     report_date
@@ -528,17 +548,25 @@ class NightlyDataCollector:
                         existing.source_branch = branch
                         existing_by_key[target_key] = existing
                         corrected_count += 1
-                if problem_category and not existing.updated_by and existing.problem_category != problem_category:
+                if (
+                    (getattr(existing, "conclusion", None) or "").strip().lower() != "cancelled"
+                    and problem_category
+                    and not getattr(existing, "updated_by", None)
+                    and existing.problem_category != problem_category
+                ):
                     existing.problem_category = problem_category
                     category_sync_count += 1
                 existing_keys.add(key)
-                # A forced refresh must be eligible for automatic analysis as
-                # well, but only when this job is the record currently bound
-                # to the daily test case.
-                if job.job_id is not None and existing.job_id == job.job_id:
+                # Only newly created rows or existing rows newly upgraded from
+                # a non-failure conclusion (e.g. cancelled -> rerun failure)
+                # should trigger automatic analysis. Re-adding untouched
+                # historical rows would replay up to 14 days of old failures on
+                # every sync.
+                if upgraded_to_failure and job.job_id is not None and existing.job_id == job.job_id:
                     self.last_materialized_job_ids.add(job.job_id)
                 continue
 
+            is_cancelled = (job.conclusion or "").strip().lower() == "cancelled"
             record = DailyFailureRecord(
                 report_date=report_date,
                 source_branch=branch,
@@ -558,7 +586,9 @@ class NightlyDataCollector:
                 owner=snapshot.owner,
                 deployment_type=snapshot.deployment_type,
                 processing_status="未处理",
-                problem_category=problem_category,
+                is_ci_issue=True if is_cancelled else None,
+                problem_category=CANCELLED_JOB_CATEGORY if is_cancelled else problem_category,
+                notes=CANCELLED_JOB_NOTE if is_cancelled else None,
                 github_job_url=github_url,
             )
             self.db.add(record)

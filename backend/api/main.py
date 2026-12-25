@@ -500,23 +500,40 @@ def create_app() -> FastAPI:
         dependencies=[Depends(identify_github_feature)],
     )
 
-    # 配置 CORS
+    # 配置 CORS（从 settings.CORS_ORIGINS 读取）
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:3000",
-            "http://localhost:5173",
-            "http://localhost:5000",
-            "http://127.0.0.1:3000",
-            "http://127.0.0.1:5173",
-            "http://127.0.0.1:5000",
-        ],
+        allow_origins=settings.CORS_ORIGINS,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
     app.add_middleware(UsageTrackingMiddleware)
+
+    class _AuthNoStoreMiddleware:
+        """Pure ASGI middleware ensuring /api/v1/auth/* responses are never cached."""
+
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            path = str(scope.get("path", ""))
+            if scope.get("type") != "http" or not (path == "/api/v1/auth" or path.startswith("/api/v1/auth/")):
+                await self.app(scope, receive, send)
+                return
+
+            async def send_wrapper(message):
+                if message.get("type") == "http.response.start":
+                    headers = list(message.get("headers") or [])
+                    if not any(k.lower() == b"cache-control" for k, _ in headers):
+                        headers.append((b"cache-control", b"no-store"))
+                        message = {**message, "headers": headers}
+                await send(message)
+
+            await self.app(scope, receive, send_wrapper)
+
+    app.add_middleware(_AuthNoStoreMiddleware)
 
     # 注册路由
     app.include_router(auth.router, prefix="/api/v1/auth", tags=["认证"])
@@ -569,6 +586,32 @@ def create_app() -> FastAPI:
             "version": "0.1.0",
             "environment": settings.ENVIRONMENT,
         }
+
+    @app.get("/healthz")
+    async def liveness_check():
+        """进程存活探针（不依赖外部数据库）"""
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def readiness_check():
+        """就绪探针（验证数据库连接可用性）"""
+        from fastapi.responses import JSONResponse
+        from sqlalchemy import text
+
+        from infrastructure.db.base import SessionLocal
+
+        try:
+            async with SessionLocal() as session:
+                result = await session.execute(text("SELECT 1"))
+                ready = result.scalar() == 1
+        except Exception:
+            ready = False
+        if not ready:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "unavailable", "database": False},
+            )
+        return {"status": "ready", "database": True}
 
     # ── 全局异常处理器 ──────────────────────────────────────────
 

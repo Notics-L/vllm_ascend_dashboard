@@ -46,6 +46,7 @@ interface RuleFormValues {
   ruleGroups: WorkflowRuleGroup[]
   branchAlias?: string
   trackFailures: boolean
+  participateStats: boolean
   participateAggregation: boolean
   enabled: boolean
 }
@@ -109,6 +110,7 @@ export default function WorkflowRuleEditorPage() {
           : [{ id: 'group-1', logic: 'AND', conditions: [] }],
         branchAlias: getEffectiveBranchAlias(editingRule),
         trackFailures: editingRule.trackFailures,
+        participateStats: editingRule.trackFailures ? (editingRule.participateStats ?? true) : false,
         participateAggregation: Boolean(editingRule.participateAggregation),
         enabled: editingRule.enabled,
       })
@@ -121,6 +123,7 @@ export default function WorkflowRuleEditorPage() {
         ruleGroups: [createEmptyGroup(1, 'AND')],
         branchAlias: '',
         trackFailures: true,
+        participateStats: true,
         participateAggregation: false,
         enabled: true,
       })
@@ -130,9 +133,12 @@ export default function WorkflowRuleEditorPage() {
   const saveMutation = useMutation({
     mutationFn: updateWorkflowWatchConfig,
     onSuccess: (saved) => {
+      queryClient.setQueryData([...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'general'], saved)
+      queryClient.setQueryData([...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'rules'], saved)
       queryClient.setQueryData(WORKFLOW_WATCH_CONFIG_QUERY_KEY, saved)
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status-branch-cards'] })
+      void queryClient.invalidateQueries({ queryKey: ['ci-comprehensive-report'] })
       void message.success(isEdit ? '规则已更新' : '已新增 Workflow 规则')
       navigate('/ci/config?tab=rules')
     },
@@ -143,6 +149,7 @@ export default function WorkflowRuleEditorPage() {
 
   const watchedGroups = Form.useWatch('ruleGroups', form)
   const watchedGroupLogic = Form.useWatch('groupLogic', form) ?? 'OR'
+  const watchedTrackFailures = Form.useWatch('trackFailures', form) ?? false
 
   const expressionPreview = useMemo(
     () => formatRuleGroupsExpression(watchedGroups || [], watchedGroupLogic),
@@ -181,6 +188,7 @@ export default function WorkflowRuleEditorPage() {
       rules: flattenedRules,
       branchAlias: values.branchAlias?.trim() || null,
       trackFailures: Boolean(values.trackFailures),
+      participateStats: Boolean(values.trackFailures && (values.participateStats ?? true)),
       trackingRules: [],
       participateAggregation: Boolean(values.participateAggregation),
       enabled: Boolean(values.enabled),
@@ -212,6 +220,7 @@ export default function WorkflowRuleEditorPage() {
           : [{ id: 'group-1', logic: 'AND', conditions: [] }],
         branchAlias: getEffectiveBranchAlias(freshRule),
         trackFailures: freshRule.trackFailures,
+        participateStats: freshRule.trackFailures ? (freshRule.participateStats ?? true) : false,
         participateAggregation: Boolean(freshRule.participateAggregation),
         enabled: freshRule.enabled,
       })
@@ -224,6 +233,7 @@ export default function WorkflowRuleEditorPage() {
         ruleGroups: [createEmptyGroup(1, 'AND')],
         branchAlias: '',
         trackFailures: true,
+        participateStats: true,
         participateAggregation: false,
         enabled: true,
       })
@@ -439,7 +449,11 @@ export default function WorkflowRuleEditorPage() {
                                             {valueOptions.length > 0 ? (
                                               <AutoComplete
                                                 options={valueOptions.map(v => ({ value: v }))}
-                                                placeholder="值"
+                                                placeholder={
+                                                  fieldType === 'run_name'
+                                                    ? '如 Nightly-*(scheduled) 或正则'
+                                                    : '值'
+                                                }
                                                 filterOption={(input, option) =>
                                                   String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())
                                                 }
@@ -461,6 +475,14 @@ export default function WorkflowRuleEditorPage() {
                                   </Form.Item>
                                 ))}
                                 <div style={{ display: 'flex', gap: 8, paddingLeft: condFields.length > 1 ? 46 : 0 }}>
+                                  <Button
+                                    size="small"
+                                    type="dashed"
+                                    icon={<PlusOutlined />}
+                                    onClick={() => addCond({ field: 'run_name', operator: 'contains', value: '(scheduled)' })}
+                                  >
+                                    流水线名称
+                                  </Button>
                                   <Button
                                     size="small"
                                     type="dashed"
@@ -520,8 +542,24 @@ export default function WorkflowRuleEditorPage() {
             </Form.Item>
 
             <Form.Item name="trackFailures" label="纳入失败追踪" valuePropName="checked">
-              <Switch size="small" />
+              <Switch
+                size="small"
+                onChange={(checked) => {
+                  form.setFieldValue('participateStats', checked)
+                }}
+              />
             </Form.Item>
+
+            {watchedTrackFailures && (
+              <Form.Item
+                name="participateStats"
+                label="参与统计"
+                valuePropName="checked"
+                extra="关闭后仍会纳入「每日失败追踪」并支持 AI 分析，但不计入「综合报告」的用例通过率与失败统计"
+              >
+                <Switch size="small" />
+              </Form.Item>
+            )}
 
             <Form.Item name="enabled" label="启用规则" valuePropName="checked">
               <Switch size="small" />

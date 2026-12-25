@@ -282,9 +282,8 @@ function DailyPipelineCases() {
       style={{ width: '100%' }}
     >
       <div className="daily-cases-toolbar">
-        <Typography.Text strong>Daily 用例</Typography.Text>
         <ConfigProvider theme={{
-          token: { colorPrimary: '#1677ff', borderRadius: 4, controlHeight: 28, fontSize: 13 },
+          token: { controlHeight: 28, fontSize: 13 },
           components: { Button: { fontWeight: 400, primaryShadow: 'none' } },
         }}>
           <Space className="daily-cases-actions" size={8} wrap>
@@ -299,7 +298,7 @@ function DailyPipelineCases() {
       {contextHolder}
       <ConfigProvider theme={{
         token: {
-          colorPrimary: '#1677ff', borderRadius: 6, controlHeight: 32, fontSize: 13,
+          controlHeight: 32, fontSize: 13,
         },
         components: {
           Button: { fontWeight: 400, primaryShadow: 'none' },

@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 import httpx
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 _REGEX_META_RE = re.compile(r"[\^$()\[\]{}|+\\]|\.\*|\.\+")
 
@@ -53,7 +53,7 @@ from infrastructure.persistence.models.ci_workflow_watch import (
 
 logger = logging.getLogger(__name__)
 
-RuleFieldType = Literal["workflow_branch", "event", "input"]
+RuleFieldType = Literal["workflow_branch", "event", "input", "run_name"]
 RuleOperator = Literal["equals", "not_equals", "contains", "not_contains", "prefix", "regex"]
 RuleLogic = Literal["AND", "OR"]
 
@@ -74,6 +74,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-A2",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -84,6 +85,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-A3",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -94,6 +96,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-A3-560T",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -104,6 +107,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-A5",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -114,6 +118,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-310P",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -127,6 +132,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
             {"field": "input", "inputKey": "isolated_build", "operator": "equals", "value": "false"},
         ],
         "trackFailures": False,
+        "participateStats": False,
         "enabled": True,
     },
 ]
@@ -165,9 +171,26 @@ class WorkflowWatchRuleSchema(BaseModel):
     rules: list[WorkflowRuleItemSchema] = Field(default_factory=list)
     branchAlias: str | None = Field(default=None, max_length=100)
     trackFailures: bool = True
+    participateStats: bool | None = None
     trackingRules: list[WorkflowTrackingRuleSchema] = Field(default_factory=list)
     participateAggregation: bool = False
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def normalize_participate_stats(self) -> WorkflowWatchRuleSchema:
+        """Enforce `participateStats` as a sub-switch under `trackFailures`.
+
+        - When `trackFailures` is False, `participateStats` is always False.
+        - When `trackFailures` is True and `participateStats` was omitted (legacy rules),
+          default to True to preserve existing statistics behavior.
+        """
+        if not self.trackFailures:
+            self.participateStats = False
+        elif self.participateStats is None:
+            self.participateStats = True
+        else:
+            self.participateStats = bool(self.participateStats)
+        return self
 
     @field_validator("workflowFile")
     @classmethod
@@ -241,6 +264,28 @@ def watch_config_has_custom_tracking_branches(config: WorkflowWatchConfigSchema)
     return False
 
 
+# TEMPORARY HARDCODED CONVERSION RULE (remove once upstream nightly test
+# workflows stop converting `releases/<ver>` -> `releases-<ver>` via `tr '/' '-'`):
+# `schedule_nightly_test_*.yaml` rewrites `inputs.vllm_ascend_branch` from
+# `releases/v0.34.0` to `releases-v0.34.0` before passing it into reusable test
+# jobs, whereas `schedule_nightly_image_build_with_base.yaml` keeps `releases/v0.34.0`.
+# Restoring `releases-<ver>` -> `releases/<ver>` (standalone or prefixed, e.g.
+# `presmoke-releases-v0.34.0` -> `presmoke-releases/v0.34.0`) keeps branch cards,
+# workflow lists, and failure tracking unified.
+_HARDCODED_HYPHEN_RELEASE_BRANCH_RE = re.compile(
+    r"(^|[-_/])releases-(v\d+(?:\.\d+)+(?:[-._A-Za-z0-9]*)?)$",
+    re.IGNORECASE,
+)
+
+
+def normalize_hyphen_release_branch(raw: str | None) -> str | None:
+    """Hardcoded conversion: normalize `releases-<ver>` hyphen back to `releases/<ver>`."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    return _HARDCODED_HYPHEN_RELEASE_BRANCH_RE.sub(r"\1releases/\2", cleaned)
+
+
 def resolve_tracking_branch_name(
     branch_name_template: str | None,
     head_branch: str | None,
@@ -258,7 +303,7 @@ def resolve_tracking_branch_name(
         def _replace_input(match: re.Match[str]) -> str:
             nonlocal missing_var
             key = match.group(1)
-            val = str(inputs.get(key, "")).strip()
+            val = normalize_hyphen_release_branch(str(inputs.get(key, ""))) or ""
             if not val:
                 missing_var = True
                 return ""
@@ -268,8 +313,9 @@ def resolve_tracking_branch_name(
         if missing_var:
             return None
     if "{branch}" in raw:
-        raw = raw.replace("{branch}", (head_branch or "main").strip() or "main")
-    cleaned = raw.strip()
+        branch_val = normalize_hyphen_release_branch(head_branch) or "main"
+        raw = raw.replace("{branch}", branch_val)
+    cleaned = normalize_hyphen_release_branch(raw)
     return cleaned[:100] if cleaned else None
 
 
@@ -443,6 +489,7 @@ async def save_watch_config(
             "rules": flattened_rules,
             "branchAlias": cleaned_branch_alias,
             "trackFailures": bool(rule.trackFailures),
+            "participateStats": bool(rule.trackFailures and rule.participateStats),
             "trackingRules": cleaned_tracking_rules,
             "participateAggregation": bool(rule.participateAggregation),
             "enabled": bool(rule.enabled),
@@ -895,11 +942,14 @@ def _eval_rule_item(
     head_branch: str | None,
     event: str | None,
     inputs_map: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> bool:
     if item.field == "workflow_branch":
         actual = head_branch or ""
     elif item.field == "event":
         actual = event or ""
+    elif item.field == "run_name":
+        actual = run_name or ""
     elif item.field == "input":
         if inputs_map is None:
             return False
@@ -916,16 +966,29 @@ def _eval_rule_group(
     head_branch: str | None,
     event: str | None,
     inputs_map: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> bool:
     if not group.conditions:
         return True
     if group.logic == "OR":
         return any(
-            _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            _eval_rule_item(
+                item,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+                run_name=run_name,
+            )
             for item in group.conditions
         )
     return all(
-        _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+        _eval_rule_item(
+            item,
+            head_branch=head_branch,
+            event=event,
+            inputs_map=inputs_map,
+            run_name=run_name,
+        )
         for item in group.conditions
     )
 
@@ -936,16 +999,29 @@ def _eval_tracking_rule(
     head_branch: str | None,
     event: str | None,
     inputs_map: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> bool:
     if not tracking_rule.conditions:
         return True
     if tracking_rule.logic == "OR":
         return any(
-            _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            _eval_rule_item(
+                item,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+                run_name=run_name,
+            )
             for item in tracking_rule.conditions
         )
     return all(
-        _eval_rule_item(item, head_branch=head_branch, event=event, inputs_map=inputs_map)
+        _eval_rule_item(
+            item,
+            head_branch=head_branch,
+            event=event,
+            inputs_map=inputs_map,
+            run_name=run_name,
+        )
         for item in tracking_rule.conditions
     )
 
@@ -956,6 +1032,7 @@ def resolve_branch_alias_for_matched_rules(
     head_branch: str | None,
     event: str | None,
     inputs: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> str | None:
     """Resolve optional branch rename alias across matched watch rules.
 
@@ -982,6 +1059,7 @@ def resolve_branch_alias_for_matched_rules(
                 head_branch=head_branch,
                 event=event,
                 inputs_map=inputs_map,
+                run_name=run_name,
             ):
                 continue
             resolved = resolve_tracking_branch_name(
@@ -1000,6 +1078,7 @@ def resolve_tracking_for_matched_rules(
     head_branch: str | None,
     event: str | None,
     inputs: dict[str, str] | None,
+    run_name: str | None = None,
 ) -> tuple[bool, str | None]:
     """Evaluate failure-tracking switch & branch-rename alias across matched watch rules.
 
@@ -1016,6 +1095,7 @@ def resolve_tracking_for_matched_rules(
         head_branch=head_branch,
         event=event,
         inputs=inputs,
+        run_name=run_name,
     )
     if not chosen_branch:
         chosen_branch = resolve_branch_alias_for_matched_rules(
@@ -1023,6 +1103,46 @@ def resolve_tracking_for_matched_rules(
             head_branch=head_branch,
             event=event,
             inputs=inputs,
+            run_name=run_name,
+        )
+    return True, chosen_branch
+
+
+def resolve_stats_for_matched_rules(
+    matched_rules: list[WorkflowWatchRuleSchema],
+    *,
+    head_branch: str | None,
+    event: str | None,
+    inputs: dict[str, str] | None,
+    run_name: str | None = None,
+) -> tuple[bool, str | None]:
+    """Evaluate whether matched watch rules participate in CI comprehensive statistics.
+
+    Returns ``(participates_in_stats, renamed_branch_or_none)``:
+    - ``participates_in_stats`` is True whenever at least one matched rule has both
+      ``trackFailures=True`` and ``participateStats=True``.
+    """
+    stats_rules = [
+        rule
+        for rule in matched_rules
+        if rule.trackFailures and bool(rule.participateStats)
+    ]
+    if not stats_rules:
+        return False, None
+    chosen_branch = resolve_branch_alias_for_matched_rules(
+        stats_rules,
+        head_branch=head_branch,
+        event=event,
+        inputs=inputs,
+        run_name=run_name,
+    )
+    if not chosen_branch:
+        chosen_branch = resolve_branch_alias_for_matched_rules(
+            matched_rules,
+            head_branch=head_branch,
+            event=event,
+            inputs=inputs,
+            run_name=run_name,
         )
     return True, chosen_branch
 
@@ -1061,7 +1181,13 @@ def evaluate_watch_rules(
             return True
 
         group_results = [
-            _eval_rule_group(group, head_branch=head_branch, event=event, inputs_map=inputs_map)
+            _eval_rule_group(
+                group,
+                head_branch=head_branch,
+                event=event,
+                inputs_map=inputs_map,
+                run_name=display_name,
+            )
             for group in groups
         ]
         matched = all(group_results) if rule.groupLogic == "AND" else any(group_results)

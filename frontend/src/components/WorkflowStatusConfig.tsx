@@ -146,6 +146,7 @@ export default function WorkflowStatusConfig() {
       queryClient.setQueryData(WORKFLOW_WATCH_CONFIG_QUERY_KEY, saved)
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status-branch-cards'] })
+      void queryClient.invalidateQueries({ queryKey: ['ci-comprehensive-report'] })
       void queryClient.invalidateQueries({ queryKey: ['ci-nightly-config-cases'] })
     },
     onError: (error) => {
@@ -324,7 +325,22 @@ export default function WorkflowStatusConfig() {
   const toggleRuleTrackFailures = (id: string, trackFailures: boolean) => {
     void persist({
       ...rulesConfig,
-      rules: rulesConfig.rules.map(item => (item.id === id ? { ...item, trackFailures } : item)),
+      rules: rulesConfig.rules.map(item => (
+        item.id === id
+          ? { ...item, trackFailures, participateStats: trackFailures }
+          : item
+      )),
+    })
+  }
+
+  const toggleRuleParticipateStats = (id: string, participateStats: boolean) => {
+    void persist({
+      ...rulesConfig,
+      rules: rulesConfig.rules.map(item => (
+        item.id === id
+          ? { ...item, participateStats: item.trackFailures ? participateStats : false }
+          : item
+      )),
     })
   }
 
@@ -499,6 +515,27 @@ export default function WorkflowStatusConfig() {
           loading={saveMutation.isPending}
           onChange={(checked) => toggleRuleTrackFailures(row.id, checked)}
         />
+      ),
+    },
+    {
+      title: '参与统计',
+      dataIndex: 'participateStats',
+      width: 92,
+      render: (_, row) => (
+        row.trackFailures ? (
+          <Switch
+            size="small"
+            checked={row.participateStats ?? true}
+            loading={saveMutation.isPending}
+            onChange={(checked) => toggleRuleParticipateStats(row.id, checked)}
+          />
+        ) : (
+          <Tooltip title="需先开启「失败追踪」">
+            <span>
+              <Switch size="small" checked={false} disabled />
+            </span>
+          </Tooltip>
+        )
       ),
     },
     {
@@ -783,7 +820,7 @@ export default function WorkflowStatusConfig() {
                   pageSizeOptions: ['10', '20', '50'],
                   showTotal: (total) => `共 ${total} 条`,
                 }}
-                scroll={{ x: 1280 }}
+                scroll={{ x: 1360 }}
               />
             ),
           },

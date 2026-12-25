@@ -484,7 +484,8 @@ function ProjectBoard() {
       </div>
 
       <Tabs
-          defaultActiveKey="releases"
+        className="workspace-tabs"
+        defaultActiveKey="releases"
         items={[
           {
             key: 'releases',

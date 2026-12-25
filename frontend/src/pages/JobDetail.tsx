@@ -133,7 +133,7 @@ function JobDetail() {
   }
 
   return (
-    <div style={{ padding: 24 }}>
+    <div className="stripe-page-container">
       <Space style={{ marginBottom: 16 }}>
         <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(`/ci/runs/${job.run_id}`)}>
           返回 Workflow 详情

@@ -1334,3 +1334,126 @@ async def test_collector_skips_unchanged_completed_failure_runs_and_reruns_when_
     finally:
         await db.close()
         engine.dispose()
+
+
+def test_run_name_rule_matches_without_inputs_and_supports_glob_and_regex() -> None:
+    from services.ci_run_sync import (
+        match_watch_rules_for_run,
+        rule_could_match_without_inputs,
+    )
+    from services.ci_workflow_watch import evaluate_watch_rules, rules_need_inputs
+
+    glob_rule = WorkflowWatchRuleSchema(
+        id="r-scheduled-glob",
+        workflowFile="schedule_nightly_test_*.yaml",
+        workflowBranch=r"^(main|releases/v0\.3.*)$",
+        ruleGroups=[
+            WorkflowRuleGroupSchema(
+                id="g1",
+                logic="AND",
+                conditions=[
+                    WorkflowRuleItemSchema(
+                        field="run_name",
+                        operator="equals",
+                        value="Nightly-*(scheduled)",
+                    ),
+                ],
+            )
+        ],
+        participateAggregation=True,
+        trackFailures=True,
+        enabled=True,
+    )
+    regex_rule = WorkflowWatchRuleSchema(
+        id="r-scheduled-regex",
+        workflowFile="schedule_nightly_test_*.yaml",
+        workflowBranch="main",
+        ruleGroups=[
+            WorkflowRuleGroupSchema(
+                id="g1",
+                logic="AND",
+                conditions=[
+                    WorkflowRuleItemSchema(
+                        field="run_name",
+                        operator="regex",
+                        value=r"^Nightly-[A-Za-z0-9-]+\s+\(scheduled\)$",
+                    ),
+                    WorkflowRuleItemSchema(
+                        field="run_name",
+                        operator="not_contains",
+                        value="(PR)",
+                    ),
+                ],
+            )
+        ],
+        participateAggregation=True,
+        trackFailures=True,
+        enabled=True,
+    )
+
+    # Matching by run_name must NOT require downloading GitHub job logs for inputs
+    assert rules_need_inputs([glob_rule, regex_rule]) is False
+
+    # Queued scheduled run with inputs=None matches immediately
+    assert rule_could_match_without_inputs(
+        glob_rule,
+        workflow_name="Nightly-A3",
+        display_name="Nightly-A3 (scheduled)",
+        workflow_path=".github/workflows/schedule_nightly_test_a3.yaml",
+        head_branch="releases/v0.34.0",
+        event="workflow_dispatch",
+    ) is True
+    assert rule_could_match_without_inputs(
+        glob_rule,
+        workflow_name="Nightly-A3",
+        display_name="Nightly-A3 (PR) 27642",
+        workflow_path=".github/workflows/schedule_nightly_test_a3.yaml",
+        head_branch="releases/v0.34.0",
+        event="workflow_dispatch",
+    ) is False
+
+    cfg = WorkflowWatchConfigSchema(
+        defaultRepository="vllm-project/vllm-ascend",
+        filterEnabled=True,
+        rules=[glob_rule, regex_rule],
+    )
+    matched_sched = match_watch_rules_for_run(
+        cfg,
+        workflow_name="Nightly-A3-560T",
+        display_name="Nightly-A3-560T (scheduled)",
+        workflow_path=".github/workflows/schedule_nightly_test_a3_560t.yaml",
+        head_branch="main",
+        event="workflow_dispatch",
+        inputs=None,
+    )
+    assert [r.id for r in matched_sched] == ["r-scheduled-glob", "r-scheduled-regex"]
+
+    matched_pr = match_watch_rules_for_run(
+        cfg,
+        workflow_name="Nightly-A3-560T",
+        display_name="Nightly-A3-560T (PR) 27439",
+        workflow_path=".github/workflows/schedule_nightly_test_a3_560t.yaml",
+        head_branch="main",
+        event="workflow_dispatch",
+        inputs=None,
+    )
+    assert matched_pr == []
+
+    assert evaluate_watch_rules(
+        cfg,
+        workflow_name="Nightly-A5",
+        display_name="Nightly-A5 (scheduled)",
+        workflow_path=".github/workflows/schedule_nightly_test_a5.yaml",
+        head_branch="releases/v0.34.0",
+        event="workflow_dispatch",
+        inputs=None,
+    ) is True
+    assert evaluate_watch_rules(
+        cfg,
+        workflow_name="Nightly-A5",
+        display_name="Nightly-A5 (Daily)",
+        workflow_path=".github/workflows/schedule_nightly_test_a5.yaml",
+        head_branch="releases/v0.34.0",
+        event="workflow_dispatch",
+        inputs=None,
+    ) is False

@@ -1,29 +1,3 @@
-.stripe-page-container {
-  padding: 24px;
-  max-width: 100%;
-}
-
-.stripe-page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 24px;
-}
-
-.stripe-page-title {
-  margin: 0 !important;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--stripe-text-heading);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.stripe-page-icon {
-  color: var(--stripe-accent);
-}
-
 .report-config-section {
   margin-bottom: 24px;
 }
@@ -121,12 +95,16 @@
 }
 
 /* Report command center */
-.stripe-page-container { width:100%; max-width:1560px; margin:0 auto; padding:0; }
-.stripe-page-header { margin-bottom:30px; padding:10px 2px 0; }
+.daily-report-page .stripe-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
 .report-page-heading { display:flex; flex-direction:column; align-items:flex-start; }
 .report-page-heading > .ant-typography { margin:7px 0 0; color:var(--text-secondary); font-size:13px; }
 .report-page-kicker { color:var(--brand-600); font-size:9px; font-weight:800; letter-spacing:.16em; }
-.stripe-page-title { color:var(--text-primary) !important; font-size:clamp(25px,2.2vw,34px) !important; font-weight:750 !important; letter-spacing:-.035em; }
 .report-overview { display:grid; grid-template-columns:repeat(3,1fr); overflow:hidden; margin-bottom:20px; background:linear-gradient(135deg,#111831,#17133e); border:1px solid rgba(255,255,255,.08); border-radius:16px; box-shadow:0 20px 46px rgba(20,25,55,.12); }
 .report-overview-item { display:flex; align-items:center; gap:15px; min-height:112px; padding:24px 26px; border-right:1px solid rgba(255,255,255,.09); }
 .report-overview-item:last-child { border-right:0; }
@@ -144,8 +122,8 @@
 .report-status-dot.draft { background:#d97706; box-shadow:0 0 0 4px rgba(217,119,6,.1); }
 
 @media (max-width:760px) {
-  .stripe-page-header { align-items:flex-start; flex-direction:column; gap:20px; }
-  .stripe-page-header > .ant-space,.stripe-page-header .ant-btn { width:100%; }
+  .daily-report-page .stripe-page-header { align-items:flex-start; flex-direction:column; gap:20px; }
+  .daily-report-page .stripe-page-header > .ant-space, .daily-report-page .stripe-page-header .ant-btn { width:100%; }
   .report-overview { grid-template-columns:1fr; }
   .report-overview-item { min-height:94px; border-right:0; border-bottom:1px solid rgba(255,255,255,.09); }
   .report-overview-item:last-child { border-bottom:0; }

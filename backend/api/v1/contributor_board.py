@@ -58,6 +58,7 @@ router = APIRouter()
 @router.get("/commits/classifications")
 async def get_classification_stats(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
 ):
     """获取提交分类统计"""
@@ -69,6 +70,7 @@ async def get_classification_stats(
 @router.get("/builds/plans", response_model=BuildPlanListResponse)
 async def get_build_plans(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
     build_type: str | None = Query(None),
     commit_type: str | None = Query(None),
@@ -94,6 +96,7 @@ async def get_build_plans(
 @router.get("/builds/filter_options")
 async def get_build_filter_options(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
 ):
     """获取构建计划筛选选项（去重后的 commit_type 和 build_type 列表）"""
@@ -104,6 +107,7 @@ async def get_build_filter_options(
 @router.get("/builds/stats", response_model=BuildOptimizationStats)
 async def get_build_optimization_stats(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
 ):
     """获取构建优化统计"""
@@ -114,6 +118,7 @@ async def get_build_optimization_stats(
 @router.post("/builds/evaluate", response_model=BuildPlanResponse)
 async def evaluate_build(
     request: BuildPlanEvaluateRequest,
+    _access: CurrentSuperAdminUser,
 ):
     """对新 PR 评估构建策略"""
     service = get_contributor_board_service()
@@ -150,6 +155,7 @@ async def evaluate_build(
 @router.get("/stats/overview", response_model=ContributorOverviewStats)
 async def get_overview_stats(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None, description="仓库名过滤"),
     days: int = Query(30, ge=1, le=3650, description="活跃窗口（天），默认 30；3650 表示全部时间"),
 ):
@@ -163,6 +169,7 @@ async def get_overview_stats(
 @router.get("/contributors", response_model=ContributorListResponse)
 async def list_contributors(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     role_type: str | None = Query(None, description="角色过滤"),
     period_start: date | None = Query(None),
     period_end: date | None = Query(None),
@@ -265,6 +272,7 @@ async def get_ranking(
 async def get_contributor_trend(
     login: str,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     period_start: date | None = Query(None),
     period_end: date | None = Query(None),
 ):
@@ -531,6 +539,7 @@ async def get_role_ranking(
 async def get_contributor_policy(
     login: str,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
 ):
     """获取贡献者的策略建议"""
     service = get_contributor_board_service()
@@ -546,6 +555,7 @@ async def get_contributor_policy(
 @router.get("/repos/list")
 async def get_repo_list(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
 ):
     """获取可选仓库列表"""
     service = get_contributor_board_service()
@@ -559,6 +569,7 @@ async def get_repo_list(
 async def get_extended_trend(
     login: str,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     period_start: date | None = Query(None),
     period_end: date | None = Query(None),
 ):
@@ -572,28 +583,40 @@ async def get_extended_trend(
 # ---- 设置管理（管理员可见）----
 
 @router.get("/settings", response_model=ContributorBoardSettingsResponse)
-async def get_settings(db: DbSession):
+async def get_settings(db: DbSession, _access: CurrentSuperAdminUser):
     """获取贡献者分析设置"""
     service = get_contributor_board_service()
     return await service.get_settings(db)
 
 
 @router.put("/settings/quadrant", response_model=ContributorBoardSetting)
-async def update_quadrant_config(db: DbSession, request: UpdateQuadrantConfigRequest):
+async def update_quadrant_config(
+    db: DbSession,
+    request: UpdateQuadrantConfigRequest,
+    _access: CurrentSuperAdminUser,
+):
     """更新四象限Y轴配置"""
     service = get_contributor_board_service()
     return await service.update_quadrant_config(db, request)
 
 
 @router.put("/settings/scoring_weights", response_model=ContributorBoardSetting)
-async def update_scoring_weights(db: DbSession, request: UpdateScoringWeightsRequest):
+async def update_scoring_weights(
+    db: DbSession,
+    request: UpdateScoringWeightsRequest,
+    _access: CurrentSuperAdminUser,
+):
     """更新分数计算权重"""
     service = get_contributor_board_service()
     return await service.update_scoring_weights(db, request)
 
 
 @router.put("/settings/role_thresholds", response_model=ContributorBoardSetting)
-async def update_role_thresholds(db: DbSession, request: UpdateRoleThresholdsRequest):
+async def update_role_thresholds(
+    db: DbSession,
+    request: UpdateRoleThresholdsRequest,
+    _access: CurrentSuperAdminUser,
+):
     """更新角色阈值"""
     service = get_contributor_board_service()
     return await service.update_role_thresholds(db, request)
@@ -613,14 +636,18 @@ async def recalculate_scores(
 # ---- 定时同步设置 ----
 
 @router.get("/settings/sync-schedule", response_model=ContributorSyncScheduleConfig)
-async def get_sync_schedule(db: DbSession):
+async def get_sync_schedule(db: DbSession, _access: CurrentSuperAdminUser):
     """获取定时同步设置"""
     service = get_contributor_board_service()
     return await service.get_sync_schedule(db)
 
 
 @router.put("/settings/sync-schedule", response_model=ContributorSyncScheduleConfig)
-async def update_sync_schedule(db: DbSession, request: ContributorSyncScheduleUpdateRequest):
+async def update_sync_schedule(
+    db: DbSession,
+    request: ContributorSyncScheduleUpdateRequest,
+    _access: CurrentSuperAdminUser,
+):
     """更新定时同步设置
 
     保存后会通知 Scheduler 进程重载定时任务配置。
@@ -677,6 +704,7 @@ async def update_sync_schedule(db: DbSession, request: ContributorSyncScheduleUp
 async def get_contributor_heatmap(
     login: str,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
     years: int = Query(1, ge=1, le=5, description="回溯年数"),
 ):
@@ -691,6 +719,7 @@ async def get_contributor_heatmap(
 async def get_contributor_distribution(
     login: str,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
 ):
     """获取贡献者模块+类型分布数据"""
@@ -704,6 +733,7 @@ async def get_contributor_distribution(
 async def get_contributor_timeline(
     login: str,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     limit: int = Query(20, ge=1, le=100),
 ):
     """获取贡献者提交时间线"""
@@ -746,6 +776,7 @@ async def get_scoring_versions(
 @router.get("/settings/scoring/versions/active", response_model=ScoringVersionResponse | None)
 async def get_active_scoring_version(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
 ):
     """获取当前生效的权重版本"""
@@ -757,6 +788,7 @@ async def get_active_scoring_version(
 async def get_scoring_version(
     version_id: int,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
 ):
     """获取权重版本详情"""
     svc = ScoringVersionService()
@@ -799,6 +831,7 @@ async def rollback_scoring_version(
 @router.post("/settings/scoring/versions/compare", response_model=VersionCompareResponse)
 async def compare_scoring_versions(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     version_id_a: int = Query(..., description="版本A ID"),
     version_id_b: int = Query(..., description="版本B ID"),
 ):
@@ -812,6 +845,7 @@ async def compare_scoring_versions(
 @router.post("/settings/scoring/auto-evaluate", response_model=CalculateAutoWeightsResponse)
 async def auto_evaluate_weights(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
 ):
     """执行自动权重评估（熵权法），返回结果但不自动创建版本"""
@@ -829,6 +863,7 @@ async def auto_evaluate_weights(
 @router.post("/settings/scoring/ai-evaluate", response_model=CalculateAutoWeightsResponse)
 async def ai_evaluate_weights(
     db: DbSession,
+    _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
     model: str | None = Query(None, description="指定 LLM 模型"),
     provider: str | None = Query(None, description="指定 LLM 提供商"),
@@ -866,6 +901,7 @@ async def get_score_snapshots(
 async def get_score_snapshot(
     snapshot_id: int,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
 ):
     """获取分数快照详情"""
     svc = ScoringVersionService()
@@ -959,6 +995,7 @@ async def get_ai_reports(
 async def get_ai_report_detail(
     report_id: int,
     db: DbSession,
+    _access: CurrentSuperAdminUser,
 ):
     """获取 AI 综合报告详情"""
     svc = _get_ai_report_service()

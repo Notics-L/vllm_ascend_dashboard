@@ -14,7 +14,7 @@ import type { CIRunJobStats } from '../services/ci'
  * Render status tag for CI workflow/job status - Stripe Design System
  */
 export const renderStatusTag = (status: string) => {
-  const statusMap: Record<string, { color: string; icon: JSX.Element; text: string }> = {
+  const statusMap: Record<string, { color: string; icon: React.ReactElement; text: string }> = {
     completed: { color: '#1890ff', icon: <CheckCircleOutlined />, text: '已完成' },
     in_progress: { color: '#1890ff', icon: <SyncOutlined spin />, text: '进行中' },
     queued: { color: '#64748d', icon: <ClockCircleOutlined />, text: '等待中' },
@@ -38,7 +38,7 @@ export const renderStatusTag = (status: string) => {
 export const renderConclusionTag = (conclusion: string | null) => {
   if (!conclusion) return <span className="stripe-ci-empty">-</span>
 
-  const conclusionMap: Record<string, { color: string; icon: JSX.Element; text: string }> = {
+  const conclusionMap: Record<string, { color: string; icon: React.ReactElement; text: string }> = {
     success: { color: '#15be53', icon: <CheckCircleOutlined />, text: '成功' },
     failure: { color: '#ff4d4f', icon: <CloseCircleOutlined />, text: '失败' },
     cancelled: { color: '#faad14', icon: <ClockCircleOutlined />, text: '已取消' },

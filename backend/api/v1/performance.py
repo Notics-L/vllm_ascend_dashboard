@@ -6,7 +6,7 @@ Phase 1: 基础版本，提供数据查询接口
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 
-from api.deps import DbSession
+from api.deps import CurrentAdminUser, DbSession
 from contracts.schemas import Message, PerformanceComparison, PerformanceDataResponse
 from infrastructure.persistence.models import PerformanceData
 
@@ -106,7 +106,7 @@ async def compare_performance(
 
 
 @router.post("/upload", response_model=Message)
-async def upload_performance_data():
+async def upload_performance_data(_admin: CurrentAdminUser):
     """手动上传性能数据
 
     Phase 3 实现
@@ -115,7 +115,7 @@ async def upload_performance_data():
 
 
 @router.post("/sync", response_model=Message)
-async def trigger_sync():
+async def trigger_sync(_admin: CurrentAdminUser):
     """触发数据同步
 
     Phase 3 实现

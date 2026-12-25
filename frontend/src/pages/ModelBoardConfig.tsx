@@ -1538,7 +1538,7 @@ function ModelBoardConfig() {
   ]
 
   return (
-    <div style={{ padding: 24 }}>
+    <div className="stripe-page-container">
       {/* 页面标题 */}
       <div style={{ marginBottom: 24 }}>
         <Title level={3} style={{ margin: 0 }}>
