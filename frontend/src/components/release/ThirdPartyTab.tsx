@@ -1260,6 +1260,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [metricsEnriching, setMetricsEnriching] = useState(false)
   const [metricsTrend, setMetricsTrend] = useState<MetricsTrendResult | null>(null)
   const [trendDays, setTrendDays] = useState(30)
+  const [trendStatus, setTrendStatus] = useState<string | undefined>()
+  const [trendEvent, setTrendEvent] = useState<string | undefined>()
   const [riskDimensionType, setRiskDimensionType] = useState<'all' | 'rule' | 'component'>('all')
   const [riskDimensionName, setRiskDimensionName] = useState('')
   const [inspectionPanels, setInspectionPanels] = useState<string[]>([])
@@ -1371,10 +1373,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       setMetricsTrend(null)
       return
     }
-    getThirdPartyMetricsTrend(wfId, branch, trendDays)
+    getThirdPartyMetricsTrend(wfId, branch, trendDays, trendStatus, trendEvent)
       .then(setMetricsTrend)
       .catch(() => setMetricsTrend(null))
-  }, [wfId, branch, trendDays])
+  }, [wfId, branch, trendDays, trendStatus, trendEvent])
 
   useEffect(() => {
     getReleaseRuntimeConfig()
@@ -3266,6 +3268,33 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               { value: 7, label: '近 7 天' },
               { value: 30, label: '近 30 天' },
               { value: 90, label: '近 90 天' },
+            ]}
+          />
+          <Select
+            size="small"
+            allowClear
+            value={trendStatus}
+            onChange={setTrendStatus}
+            placeholder="全部状态"
+            style={{ width: 110 }}
+            options={[
+              { value: 'success', label: '仅成功' },
+              { value: 'failure', label: '仅失败' },
+            ]}
+          />
+          <Select
+            size="small"
+            allowClear
+            value={trendEvent}
+            onChange={setTrendEvent}
+            placeholder="全部事件"
+            style={{ width: 150 }}
+            options={[
+              { value: 'schedule', label: 'schedule（定时）' },
+              { value: 'workflow_dispatch', label: 'workflow_dispatch' },
+              { value: 'pull_request', label: 'pull_request' },
+              { value: 'push', label: 'push' },
+              { value: 'release', label: 'release' },
             ]}
           />
           <Text type="secondary" style={{ fontSize: 12 }}>

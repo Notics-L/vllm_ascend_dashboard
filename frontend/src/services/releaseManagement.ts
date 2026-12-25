@@ -1420,9 +1420,17 @@ export interface MetricsTrendResult {
   }>
 }
 
-export const getThirdPartyMetricsTrend = async (workflowId: number, branch?: string, days = 30) => {
+export const getThirdPartyMetricsTrend = async (
+  workflowId: number,
+  branch?: string,
+  days = 30,
+  status?: string,
+  event?: string,
+) => {
   const params: Record<string, unknown> = { workflow_id: workflowId, days }
   if (branch) params.branch = branch
+  if (status) params.status = status
+  if (event) params.event = event
   const response = await api.get<MetricsTrendResult>('/release-management/third-party/metrics-trend', { params })
   return response.data
 }

@@ -792,6 +792,8 @@ async def metrics_trend(
     workflow_id: int,
     branch: str | None = None,
     days: int = 30,
+    run_status: str | None = None,
+    event: str | None = None,
 ) -> dict[str, Any]:
     """返回镜像体积 / 构建时长 / 依赖体积趋势及异常点。"""
     since = datetime.now(UTC) - timedelta(days=days)
@@ -806,6 +808,10 @@ async def metrics_trend(
     )
     if branch:
         stmt = stmt.where(ReleaseBuildRun.branch == branch)
+    if run_status:
+        stmt = stmt.where(ReleaseBuildRun.status == run_status)
+    if event:
+        stmt = stmt.where(ReleaseBuildRun.event == event)
     runs = (await db.execute(stmt)).scalars().all()
     preflight_stmt = (
         select(ReleasePreflightResult)

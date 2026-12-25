@@ -681,6 +681,28 @@ class DataSyncScheduler:
                 f"Failed to add release PR risk patrol job: {e}", exc_info=True
             )
 
+        # 历史构建耗时不一致收敛修复
+        try:
+            if getattr(settings, "RELEASE_DURATION_REPAIR_ENABLED", True):
+                repair_interval = getattr(
+                    settings, "RELEASE_DURATION_REPAIR_INTERVAL_MINUTES", 1440
+                )
+                self.scheduler.add_job(
+                    self._repair_release_durations_job,
+                    trigger=IntervalTrigger(minutes=repair_interval),
+                    id="release_duration_repair",
+                    name="Release Duration Repair",
+                    replace_existing=True,
+                )
+                logger.info(
+                    "Release duration repair scheduled every %s minutes",
+                    repair_interval,
+                )
+        except Exception as e:
+            logger.error(
+                f"Failed to add release duration repair job: {e}", exc_info=True
+            )
+
         # 镜像构建监控 - 定时检测失败/未触发/卡住并邮件通知
         try:
             monitor_enabled = getattr(settings, 'IMAGE_BUILD_MONITOR_ENABLED', True)
@@ -2122,6 +2144,31 @@ class DataSyncScheduler:
             except Exception as e:
                 logger.error(
                     "Release PR risk patrol failed: %s", e, exc_info=True
+                )
+            finally:
+                await db.close()
+
+    async def _repair_release_durations_job(self):
+        """Periodically converge inconsistent historical build durations."""
+        async with SessionLocal() as db:
+            try:
+                from release_management.collector import repair_run_durations
+
+                result = await repair_run_durations(
+                    db,
+                    limit=getattr(settings, "RELEASE_DURATION_REPAIR_LIMIT", 100),
+                    only_inconsistent=True,
+                )
+                logger.info(
+                    "Release duration repair: candidates=%s repaired=%s skipped=%s failed=%s",
+                    result.get("candidates"),
+                    result.get("repaired"),
+                    result.get("skipped"),
+                    result.get("failed"),
+                )
+            except Exception as e:
+                logger.error(
+                    "Release duration repair failed: %s", e, exc_info=True
                 )
             finally:
                 await db.close()

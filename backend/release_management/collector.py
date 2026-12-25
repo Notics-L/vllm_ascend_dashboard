@@ -67,6 +67,7 @@ async def repair_run_durations(
     workflow_id: int | None = None,
     days: int = 90,
     limit: int = 200,
+    only_inconsistent: bool = False,
 ) -> dict[str, int | str | None]:
     """按 GitHub 的 completed_at 重新计算历史构建耗时，修正 updated_at 口径问题。"""
     from infrastructure.core.github_credentials import global_github_configured
@@ -95,6 +96,16 @@ async def repair_run_durations(
     skipped = 0
     try:
         for run in runs:
+            raw_wait = float(run.wait_duration or 0)
+            raw_exec = float(run.exec_duration or 0)
+            raw_wall = float(run.wall_duration or 0)
+            if (
+                only_inconsistent
+                and raw_wall > 0
+                and abs(raw_wall - (raw_wait + raw_exec)) <= 2
+            ):
+                skipped += 1
+                continue
             workflow = await db.get(ReleaseWorkflow, run.workflow_id)
             if not workflow or not workflow.repo_owner or not workflow.repo_name:
                 skipped += 1
