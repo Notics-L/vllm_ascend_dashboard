@@ -18,6 +18,30 @@ from infrastructure.persistence.models import (
 logger = logging.getLogger(__name__)
 
 
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def normalized_run_durations(run: Any) -> tuple[float, float, float]:
+    """尽量按时间戳重算排队/执行/总耗时，并保证总时长等于排队加执行。"""
+    created = _aware(getattr(run, "created_at_remote", None))
+    started = _aware(getattr(run, "started_at_remote", None))
+    completed = _aware(getattr(run, "completed_at_remote", None))
+    if created and started and completed and completed >= started >= created:
+        wait = max(0.0, (started - created).total_seconds())
+        exec_duration = max(0.0, (completed - started).total_seconds())
+        wall = max(0.0, (completed - created).total_seconds())
+        return wait, exec_duration, wall
+    wait = float(getattr(run, "wait_duration", 0) or 0)
+    exec_duration = float(getattr(run, "exec_duration", 0) or 0)
+    wall = float(getattr(run, "wall_duration", 0) or 0)
+    if wall <= 0 or abs(wall - (wait + exec_duration)) > 1:
+        wall = wait + exec_duration
+    return wait, exec_duration, wall
+
+
 class ReleaseAnalyzer:
     """发布件构建分析器"""
 
@@ -126,7 +150,8 @@ class ReleaseAnalyzer:
         failed = sum(1 for r in runs if r.status == "failure")
         cancelled = sum(1 for r in runs if r.status == "cancelled")
 
-        exec_durs = [r.exec_duration for r in runs if r.exec_duration > 0]
+        durations = [normalized_run_durations(run) for run in runs]
+        exec_durs = [exec_duration for _, exec_duration, _ in durations if exec_duration > 0]
         avg_exec = sum(exec_durs) / len(exec_durs) if exec_durs else 0
         min_exec = min(exec_durs) if exec_durs else 0
         max_exec = max(exec_durs) if exec_durs else 0
@@ -135,21 +160,21 @@ class ReleaseAnalyzer:
             if len(exec_durs) > 2 else 0
         )
 
-        wait_durs = [r.wait_duration for r in runs]
+        wait_durs = [wait for wait, _, _ in durations]
         avg_wait = sum(wait_durs) / len(wait_durs) if wait_durs else 0
         max_wait = max(wait_durs) if wait_durs else 0
 
-        wall_durs = [r.wall_duration for r in runs if r.wall_duration > 0]
+        wall_durs = [wall for _, _, wall in durations if wall > 0]
         avg_wall = sum(wall_durs) / len(wall_durs) if wall_durs else 0
         max_wall = max(wall_durs) if wall_durs else 0
 
         success_rate = successful / max(total, 1) * 100
 
         abnormal_count = sum(
-            1 for r in runs
-            if r.exec_duration > avg_exec * 1.5 and r.status != "cancelled"
+            1 for run, (_, exec_duration, _) in zip(runs, durations, strict=False)
+            if exec_duration > avg_exec * 1.5 and run.status != "cancelled"
         )
-        long_wait_count = sum(1 for r in runs if r.wait_duration > 30 * 60)
+        long_wait_count = sum(1 for wait, _, _ in durations if wait > 30 * 60)
 
         return {
             "total": total,
@@ -171,20 +196,21 @@ class ReleaseAnalyzer:
 
     def _build_timeline(self, runs: list) -> list[dict]:
         sorted_runs = sorted(runs, key=lambda x: x.created_at_remote or datetime.min.replace(tzinfo=UTC))
-        return [
-            {
-                "date": r.created_at_remote.strftime("%Y-%m-%d") if r.created_at_remote else "",
-                "date_full": r.created_at_remote.strftime("%Y-%m-%d %H:%M:%S") if r.created_at_remote else "",
-                "created": (r.created_at_remote or datetime.min).isoformat(),
-                "run_id": str(r.github_run_id) if r.github_run_id else "",
-                "status": r.status,
-                "wait": float(r.wait_duration or 0),
-                "exec": float(r.exec_duration or 0),
-                "wall": float(r.wall_duration or 0),
-                "jobs": int(r.num_jobs or 0),
-            }
-            for r in sorted_runs
-        ]
+        timeline = []
+        for run in sorted_runs:
+            wait, exec_duration, wall = normalized_run_durations(run)
+            timeline.append({
+                "date": run.created_at_remote.strftime("%Y-%m-%d") if run.created_at_remote else "",
+                "date_full": run.created_at_remote.strftime("%Y-%m-%d %H:%M:%S") if run.created_at_remote else "",
+                "created": (run.created_at_remote or datetime.min).isoformat(),
+                "run_id": str(run.github_run_id) if run.github_run_id else "",
+                "status": run.status,
+                "wait": wait,
+                "exec": exec_duration,
+                "wall": wall,
+                "jobs": int(run.num_jobs or 0),
+            })
+        return timeline
 
     def _build_phase_data(self, groups: list) -> list[dict]:
         phase_map: dict[str, dict] = {}
@@ -263,19 +289,20 @@ class ReleaseAnalyzer:
         ]
 
     def _build_run_breakdown(self, runs: list) -> list[dict]:
-        sorted_runs = sorted(runs, key=lambda x: x.wall_duration, reverse=True)[:15]
-        return [
-            {
-                "run_id": r.github_run_id,
-                "date": r.created_at_remote.strftime("%Y-%m-%d") if r.created_at_remote else "",
-                "status": r.status,
-                "wait": r.wait_duration,
-                "exec": r.exec_duration,
-                "wall": r.wall_duration,
-                "jobs": r.num_jobs,
-            }
-            for r in sorted_runs
-        ]
+        items = []
+        for run in runs:
+            wait, exec_duration, wall = normalized_run_durations(run)
+            items.append({
+                "run_id": run.github_run_id,
+                "date": run.created_at_remote.strftime("%Y-%m-%d") if run.created_at_remote else "",
+                "status": run.status,
+                "wait": wait,
+                "exec": exec_duration,
+                "wall": wall,
+                "jobs": run.num_jobs,
+            })
+        items.sort(key=lambda item: item["wall"], reverse=True)
+        return items[:15]
 
     def _empty_overview(self) -> dict[str, Any]:
         return {
@@ -291,6 +318,7 @@ class ReleaseAnalyzer:
 
     @staticmethod
     def _run_to_dict(r) -> dict[str, Any]:
+        wait, exec_duration, wall = normalized_run_durations(r)
         return {
             "id": r.id,
             "workflow_id": r.workflow_id,
@@ -302,9 +330,9 @@ class ReleaseAnalyzer:
             "created_at": r.created_at_remote.isoformat() if r.created_at_remote else "",
             "started_at": r.started_at_remote.isoformat() if r.started_at_remote else "",
             "completed_at": r.completed_at_remote.isoformat() if r.completed_at_remote else "",
-            "wait_duration": r.wait_duration,
-            "exec_duration": r.exec_duration,
-            "wall_duration": r.wall_duration,
+            "wait_duration": wait,
+            "exec_duration": exec_duration,
+            "wall_duration": wall,
             "num_jobs": r.num_jobs,
             "conclusion_summary": json.loads(r.conclusion_summary) if r.conclusion_summary else {},
         }

@@ -6,6 +6,7 @@ from release_management.release_metric_service import (
     build_preflight_risk_series,
     build_status_series,
 )
+from release_management.analyzer import normalized_run_durations
 
 
 class TestBuildStatusSeries:
@@ -66,3 +67,28 @@ class TestPreflightRiskSeries:
             "warn_findings": 2,
             "info_findings": 1,
         }]
+
+
+class TestNormalizedRunDurations:
+    def test_recomputes_from_timestamps(self):
+        run = SimpleNamespace(
+            created_at_remote=datetime(2026, 12, 24, 17, 6, 45, tzinfo=UTC),
+            started_at_remote=datetime(2026, 12, 24, 19, 6, 45, tzinfo=UTC),
+            completed_at_remote=datetime(2026, 12, 24, 19, 15, 12, tzinfo=UTC),
+            wait_duration=0,
+            exec_duration=0,
+            wall_duration=14 * 3600 + 20 * 60,
+        )
+        wait, exec_duration, wall = normalized_run_durations(run)
+        assert wait == 7200
+        assert exec_duration == 507
+        assert wall == wait + exec_duration
+
+    def test_fallback_wall_matches_wait_plus_exec(self):
+        run = SimpleNamespace(
+            wait_duration=7200,
+            exec_duration=507,
+            wall_duration=51600,
+        )
+        wait, exec_duration, wall = normalized_run_durations(run)
+        assert (wait, exec_duration, wall) == (7200, 507, 7707)

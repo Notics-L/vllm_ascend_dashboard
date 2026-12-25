@@ -19,6 +19,7 @@ from infrastructure.persistence.models import (
     ReleasePreflightResult,
     ReleaseThirdPartyDependency,
 )
+from release_management.analyzer import normalized_run_durations
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +264,7 @@ def build_anomaly_index(
         ),
         "duration": (
             [
-                float(r.wall_duration or r.exec_duration or 0) or None
+                normalized_run_durations(r)[2] or None
                 for r in runs
             ],
             duration_ratio,
@@ -691,13 +692,13 @@ async def build_metric_findings(
                 ratio=float(cfg["image_ratio"]),
             ))
 
-    duration = float(run.wall_duration or run.exec_duration or 0)
+    duration = normalized_run_durations(run)[2]
     if duration > 0:
         baseline = robust_baseline(
             [
-                float(r.wall_duration or r.exec_duration or 0)
+                normalized_run_durations(r)[2]
                 for r in prior_runs
-                if (r.wall_duration or r.exec_duration)
+                if normalized_run_durations(r)[2]
             ],
             float(cfg["duration_ratio"]),
             min_samples=int(cfg["min_samples"]),
@@ -1008,7 +1009,7 @@ async def metrics_trend(
         return local.strftime("%m-%d %H:%M") if local else f"#{run.github_run_id}"
 
     duration_values = [
-        float(r.wall_duration or r.exec_duration or 0) or None for r in runs
+        normalized_run_durations(r)[2] or None for r in runs
     ]
     image_values = [r.image_size_bytes for r in runs]
     dep_values = [dep_totals.get(r.id) for r in runs]
@@ -1058,10 +1059,10 @@ async def metrics_trend(
         in {"failure", "timed_out", "startup_failure"}
     )
     successful_durations = [
-        float(run.wall_duration or run.exec_duration or 0)
+        normalized_run_durations(run)[2]
         for run in runs
         if str(run.status or "").lower() == "success"
-        and (run.wall_duration or run.exec_duration)
+        and normalized_run_durations(run)[2]
     ]
     latest_image = next(
         (run.image_size_bytes for run in reversed(runs) if run.image_size_bytes),
@@ -1069,9 +1070,9 @@ async def metrics_trend(
     )
     latest_duration = next(
         (
-            float(run.wall_duration or run.exec_duration or 0)
+            normalized_run_durations(run)[2]
             for run in reversed(runs)
-            if (run.wall_duration or run.exec_duration)
+            if normalized_run_durations(run)[2]
         ),
         None,
     )
