@@ -192,12 +192,13 @@ function ChangeTypeTag({ type }: { type: ThirdPartyDiffItem['change_type'] }) {
 /* ===================== 版本历史 Drawer ===================== */
 
 function VersionHistoryDrawer({
-  open, onClose, componentName, branch, onSelectRun,
+  open, onClose, componentName, branch, workflowId, onSelectRun,
 }: {
   open: boolean
   onClose: () => void
   componentName: string | null
   branch?: string | null
+  workflowId?: number
   onSelectRun?: (runId: number) => void
 }) {
   const [loading, setLoading] = useState(false)
@@ -212,11 +213,11 @@ function VersionHistoryDrawer({
   useEffect(() => {
     if (!open || !componentName) return
     setLoading(true)
-    getVersionHistory(componentName, 100, branch || undefined)
+    getVersionHistory(componentName, 100, branch || undefined, workflowId)
       .then((data) => setHistory(data))
       .catch(() => message.error('加载版本历史失败'))
       .finally(() => setLoading(false))
-  }, [open, componentName, branch])
+  }, [open, componentName, branch, workflowId])
 
   useEffect(() => {
     setVisibleCount(20)
@@ -244,6 +245,7 @@ function VersionHistoryDrawer({
   const runGroups = useMemo(() => {
     type Group = {
       runId: number
+      internalRunId: number
       versions: string[]
       branch: string | null
       commitSha?: string
@@ -261,6 +263,7 @@ function VersionHistoryDrawer({
       if (!existing) {
         map.set(item.run_id, {
           runId: item.run_id,
+          internalRunId: item.internal_run_id ?? item.run_id,
           versions: [item.version],
           branch: item.branch,
           commitSha: item.commit_sha,
@@ -341,7 +344,7 @@ function VersionHistoryDrawer({
                 type="link"
                 size="small"
                 style={{ paddingInline: 8 }}
-                onClick={() => { onSelectRun(group.runId); onClose() }}
+                onClick={() => { onSelectRun(group.internalRunId); onClose() }}
               >
                 查看该次体检
               </Button>
@@ -3495,6 +3498,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         onClose={() => setHistoryDrawerOpen(false)}
         componentName={historyComponent}
         branch={snapshot?.branch}
+        workflowId={wfId}
         onSelectRun={(runId) => setSelectedRunId(runId)}
       />
 

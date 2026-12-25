@@ -44,6 +44,15 @@ def _run_summary(run: ReleaseBuildRun | None) -> dict[str, Any] | None:
     }
 
 
+def _commit_url(workflow: ReleaseWorkflow, sha: str | None) -> str | None:
+    if not sha or not workflow.repo_owner or not workflow.repo_name:
+        return None
+    return (
+        f"https://github.com/{workflow.repo_owner}/"
+        f"{workflow.repo_name}/commit/{sha}"
+    )
+
+
 async def list_workflow_branches(
     db: AsyncSession, workflow_id: int
 ) -> dict[str, Any]:
@@ -169,6 +178,7 @@ async def branch_overview(
         "short_sha": sha[:8],
         "message": head.get("message"),
         "date": head.get("date"),
+        "url": _commit_url(workflow, sha),
     }
 
     observed_for_head = (await db.execute(
@@ -294,6 +304,7 @@ async def branch_preflight(
                 "short_sha": sha[:8],
                 "message": head.get("message"),
                 "date": head.get("date"),
+                "url": _commit_url(workflow, sha),
             }
         else:
             result["source"] = "observed"
@@ -325,6 +336,7 @@ async def branch_preflight(
                     observed_branch.created_at_remote.isoformat()
                     if observed_branch.created_at_remote else None
                 ),
+                "url": _commit_url(workflow, sha),
             }
             if refresh:
                 result["notice"] = (

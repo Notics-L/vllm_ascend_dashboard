@@ -884,9 +884,12 @@ async def get_version_history(
     component_name: str = Query(...),
     limit: int = Query(50, ge=1, le=200),
     branch: str | None = Query(None),
+    workflow_id: int | None = Query(None),
 ):
     tp = ThirdPartyService(db)
-    return await tp.get_version_history(component_name, limit=limit, branch=branch)
+    return await tp.get_version_history(
+        component_name, limit=limit, branch=branch, workflow_id=workflow_id
+    )
 
 
 @router.get("/release-management/third-party/baselines")

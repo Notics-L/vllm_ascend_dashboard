@@ -15,7 +15,7 @@ _UNIT = {
 }
 
 _SIZE_RE = re.compile(
-    r"(?:image[\s_-]*size|\bsize\b)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)\s*(b|kb|mb|gb|kib|mib|gib)\b",
+    r"image[\s_-]*size\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)\s*(b|kb|mb|gb|kib|mib|gib)\b",
     re.IGNORECASE,
 )
 _JSON_SIZE_RE = re.compile(r'"Size"\s*:\s*(\d{4,})')

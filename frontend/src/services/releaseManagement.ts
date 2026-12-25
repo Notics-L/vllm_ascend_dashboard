@@ -276,6 +276,7 @@ export interface ThirdPartyVersionHistory {
   exec_duration?: number | null
   anomaly?: boolean
   anomaly_metrics?: string[]
+  internal_run_id?: number
 }
 
 export interface ComplianceCheckResult {
@@ -1028,9 +1029,15 @@ export const getThirdPartyOverview = async (
   return response.data
 }
 
-export const getVersionHistory = async (componentName: string, limit = 50, branch?: string) => {
+export const getVersionHistory = async (
+  componentName: string,
+  limit = 50,
+  branch?: string,
+  workflowId?: number,
+) => {
   const params: Record<string, unknown> = { component_name: componentName, limit }
   if (branch) params.branch = branch
+  if (workflowId) params.workflow_id = workflowId
   const response = await api.get<ThirdPartyVersionHistory[]>('/release-management/third-party/version-history', {
     params,
   })
@@ -1199,7 +1206,13 @@ export interface ThirdPartyBranchPreflightResult {
   workflow_name?: string
   branch: string
   source?: 'github' | 'observed' | string | null
-  head: { sha: string; short_sha: string; message?: string | null; date?: string | null } | null
+  head: {
+    sha: string
+    short_sha: string
+    message?: string | null
+    date?: string | null
+    url?: string | null
+  } | null
   head_is_observed: boolean
   observed_run: {
     id: number
@@ -1219,7 +1232,17 @@ export interface ThirdPartyBranchPreflightResult {
     commit_sha: string
     status: string
     summary: { status?: string; block?: number; warn?: number; info?: number; pass?: number }
-    findings: Array<{ left_component?: string; right_component?: string; status?: string; severity?: string; message?: string }>
+    findings: Array<{
+      left_component?: string | null
+      right_component?: string | null
+      status?: string
+      severity?: string
+      message?: string | null
+      rule_name?: string | null
+      confidence?: number | null
+      phases?: string[]
+      evidence?: Record<string, unknown>
+    }>
     created_at: string | null
   } | null
   notice?: string | null
