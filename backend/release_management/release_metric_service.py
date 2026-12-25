@@ -18,6 +18,7 @@ from infrastructure.persistence.models import (
     ReleasePackageDownloadHistory,
     ReleasePreflightResult,
     ReleaseThirdPartyDependency,
+    ReleaseThirdPartyVersion,
 )
 from release_management.analyzer import normalized_run_durations
 
@@ -786,6 +787,177 @@ def build_preflight_risk_series(
     return list(buckets.values())
 
 
+def build_attribution_trend(
+    rows: list[ReleaseAttributionFinding],
+) -> list[dict[str, Any]]:
+    """按日期聚合失败归因 verdict 数量。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        created = _local_dt(row.generated_at or row.created_at)
+        label = created.strftime("%m-%d") if created else "unknown"
+        bucket = buckets.setdefault(label, {
+            "date": label,
+            "confirmed": 0,
+            "likely": 0,
+            "candidate": 0,
+            "insufficient": 0,
+            "other": 0,
+            "total": 0,
+            "sample_run_id": None,
+            "_best_confidence": -1.0,
+        })
+        verdict = str(row.verdict or "unknown")
+        if verdict in {"confirmed", "likely", "candidate", "insufficient"}:
+            bucket[verdict] += 1
+        else:
+            bucket["other"] += 1
+        bucket["total"] += 1
+        confidence = float(getattr(row, "confidence", 0) or 0)
+        if confidence > bucket["_best_confidence"]:
+            bucket["_best_confidence"] = confidence
+            bucket["sample_run_id"] = getattr(row, "run_id", None)
+    for bucket in buckets.values():
+        bucket.pop("_best_confidence", None)
+    return list(buckets.values())
+
+
+def build_event_breakdown(runs: list[ReleaseBuildRun]) -> list[dict[str, Any]]:
+    """按触发事件聚合构建数量、成功率、平均耗时与镜像体积。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        event = str(run.event or "unknown")
+        entry = buckets.setdefault(event, {
+            "event": event,
+            "total": 0,
+            "success": 0,
+            "failure": 0,
+            "durations": [],
+            "images": [],
+        })
+        entry["total"] += 1
+        status = str(run.status or "").lower()
+        if status == "success":
+            entry["success"] += 1
+        elif status in {"failure", "timed_out", "startup_failure"}:
+            entry["failure"] += 1
+        duration = normalized_run_durations(run)[2]
+        if duration > 0:
+            entry["durations"].append(duration)
+        if getattr(run, "image_size_bytes", None):
+            entry["images"].append(float(run.image_size_bytes))
+    result = []
+    for entry in sorted(buckets.values(), key=lambda item: (-item["total"], item["event"])):
+        durations = entry.pop("durations")
+        images = entry.pop("images")
+        entry["success_rate"] = (
+            round(entry["success"] / entry["total"], 4) if entry["total"] else None
+        )
+        entry["avg_duration_seconds"] = (
+            round(sum(durations) / len(durations), 1) if durations else None
+        )
+        entry["avg_image_size"] = (
+            round(sum(images) / len(images), 1) if images else None
+        )
+        result.append(entry)
+    return result
+
+
+def build_component_size_change_top(
+    dependency_rows: list[tuple[int, str | None, str | None, int | None]],
+    ordered_run_ids: list[int],
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """统计组件依赖体积在连续构建中发生明显变化次数。"""
+    by_run: dict[int, dict[str, tuple[str | None, int]]] = {}
+    for run_id, name, version, size in dependency_rows:
+        if not name or size is None:
+            continue
+        existing = by_run.setdefault(run_id, {}).get(name)
+        if existing is None or size > existing[1]:
+            by_run[run_id][name] = (version, int(size))
+    state: dict[str, dict[str, Any]] = {}
+    for run_id in ordered_run_ids:
+        current = by_run.get(run_id)
+        if not current:
+            continue
+        for name, (version, size) in current.items():
+            entry = state.setdefault(name, {
+                "component": name,
+                "changes": 0,
+                "latest_size_bytes": None,
+                "latest_version": None,
+                "_prev": None,
+            })
+            if entry["_prev"] is not None and entry["_prev"] > 0:
+                ratio = abs(size - entry["_prev"]) / entry["_prev"]
+                if ratio > 0.05:
+                    entry["changes"] += 1
+            entry["_prev"] = size
+            entry["latest_size_bytes"] = size
+            entry["latest_version"] = version
+    result = []
+    for entry in state.values():
+        entry.pop("_prev", None)
+        result.append(entry)
+    result.sort(
+        key=lambda item: (
+            -item["changes"],
+            -(item["latest_size_bytes"] or 0),
+            item["component"],
+        )
+    )
+    return result[:limit]
+
+
+def build_component_change_top(
+    version_rows: list[tuple[int, str | None, str | None]],
+    ordered_run_ids: list[int],
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """统计每个组件在连续构建中出现版本变化的次数。"""
+    by_run: dict[int, dict[str, set[str]]] = {}
+    for run_id, component, version in version_rows:
+        if not component:
+            continue
+        by_run.setdefault(run_id, {}).setdefault(component, set()).add(version or "")
+    state: dict[str, dict[str, Any]] = {}
+    for run_id in ordered_run_ids:
+        current = by_run.get(run_id)
+        if not current:
+            continue
+        for component, versions in current.items():
+            entry = state.setdefault(component, {
+                "component": component,
+                "changes": 0,
+                "distinct_versions": set(),
+                "latest_version": "",
+                "_prev": None,
+            })
+            if entry["_prev"] is not None and entry["_prev"] != versions:
+                entry["changes"] += 1
+            entry["_prev"] = set(versions)
+            entry["distinct_versions"].update(versions)
+            if versions:
+                entry["latest_version"] = sorted(versions)[-1]
+    result = [
+        {
+            "component": entry["component"],
+            "changes": entry["changes"],
+            "distinct_versions": len(entry["distinct_versions"]),
+            "latest_version": entry["latest_version"],
+        }
+        for entry in state.values()
+    ]
+    result.sort(
+        key=lambda item: (
+            -item["changes"],
+            -item["distinct_versions"],
+            item["component"],
+        )
+    )
+    return result[:limit]
+
+
 async def metrics_trend(
     db: AsyncSession,
     *,
@@ -813,6 +985,17 @@ async def metrics_trend(
     if event:
         stmt = stmt.where(ReleaseBuildRun.event == event)
     runs = (await db.execute(stmt)).scalars().all()
+    event_runs = runs
+    if event:
+        event_stmt = select(ReleaseBuildRun).where(
+            ReleaseBuildRun.workflow_id == workflow_id,
+            ReleaseBuildRun.created_at_remote >= since,
+        )
+        if branch:
+            event_stmt = event_stmt.where(ReleaseBuildRun.branch == branch)
+        if run_status:
+            event_stmt = event_stmt.where(ReleaseBuildRun.status == run_status)
+        event_runs = (await db.execute(event_stmt)).scalars().all()
     preflight_stmt = (
         select(ReleasePreflightResult)
         .where(
@@ -945,6 +1128,36 @@ async def metrics_trend(
             key=lambda item: (-item["count"], -item["max_confidence"], item["component"]),
         )[:10],
     }
+    attribution_trend = build_attribution_trend(attribution_rows)
+    component_change_top: list[dict[str, Any]] = []
+    component_size_change_top: list[dict[str, Any]] = []
+    if run_ids:
+        version_rows = (await db.execute(
+            select(
+                ReleaseThirdPartyVersion.run_id,
+                ReleaseThirdPartyVersion.component_name,
+                ReleaseThirdPartyVersion.component_version,
+            ).where(ReleaseThirdPartyVersion.run_id.in_(run_ids))
+        )).all()
+        component_change_top = build_component_change_top(
+            [(row[0], row[1], row[2]) for row in version_rows],
+            run_ids,
+        )
+        dep_size_rows = (await db.execute(
+            select(
+                ReleaseThirdPartyDependency.run_id,
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+                ReleaseThirdPartyDependency.size_bytes,
+            ).where(
+                ReleaseThirdPartyDependency.run_id.in_(run_ids),
+                ReleaseThirdPartyDependency.size_bytes.is_not(None),
+            )
+        )).all()
+        component_size_change_top = build_component_size_change_top(
+            [(row[0], row[1], row[2], row[3]) for row in dep_size_rows],
+            run_ids,
+        )
     dep_totals = await _dependency_totals(db, run_ids)
     top_dependencies: list[dict[str, Any]] = []
     top_downloads: list[dict[str, Any]] = []
@@ -1145,5 +1358,9 @@ async def metrics_trend(
         "risk_trend_rules": risk_trend_rules,
         "risk_trend_components": risk_trend_components,
         "attribution_summary": attribution_summary,
+        "attribution_trend": attribution_trend,
+        "component_change_top": component_change_top,
+        "component_size_change_top": component_size_change_top,
+        "event_breakdown": build_event_breakdown(event_runs),
         "anomalies": anomalies,
     }

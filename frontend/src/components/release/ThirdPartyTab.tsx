@@ -41,6 +41,7 @@ import RunPickerModal from './RunPickerModal'
 import RunStatusTag from './RunStatusTag'
 import {
   CheckCircleOutlined,
+  CopyOutlined,
   DeleteOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
@@ -3273,6 +3274,114 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }
 
+  const handleCopyTrendSummary = async () => {
+    if (!metricsTrend) return
+    const summary = metricsTrend.summary
+    const lines = [
+      '# 健康趋势摘要',
+      `- 分支：${branch || '全部'}`,
+      `- 统计周期：近 ${trendDays} 天`,
+      summary
+        ? `- 构建成功率：${summary.success_rate == null ? '—' : `${(summary.success_rate * 100).toFixed(1)}%`}`
+        : '- 构建成功率：—',
+      summary
+        ? `- 平均构建时长：${formatSeconds(summary.avg_duration_seconds)}`
+        : '- 平均构建时长：—',
+      summary
+        ? `- 最近镜像体积：${formatBytes(summary.latest_image_size)}`
+        : '- 最近镜像体积：—',
+      summary
+        ? `- 预检风险：阻断 ${summary.preflight_block} / 告警 ${summary.preflight_warn}`
+        : '- 预检风险：—',
+      summary
+        ? `- 历史耗时不一致：${summary.duration_inconsistent_runs ?? 0} 条`
+        : '- 历史耗时不一致：—',
+    ]
+    if (metricsTrend.risk_top_rules?.length) {
+      lines.push('', '## 风险 Top 规则')
+      for (const item of metricsTrend.risk_top_rules.slice(0, 5)) {
+        lines.push(`- ${item.name}：阻断 ${item.block}，告警 ${item.warn}`)
+      }
+    }
+    if (metricsTrend.risk_top_components?.length) {
+      lines.push('', '## 风险 Top 组件')
+      for (const item of metricsTrend.risk_top_components.slice(0, 5)) {
+        lines.push(`- ${item.name}：阻断 ${item.block}，告警 ${item.warn}`)
+      }
+    }
+    if (metricsTrend.anomalies.length) {
+      lines.push('', '## 最近异常')
+      for (const item of metricsTrend.anomalies.slice(0, 5)) {
+        lines.push(
+          `- ${item.date} ${item.metric}：实际 ${item.actual ?? '—'}，阈值 ${item.threshold ?? '—'}`,
+        )
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'))
+      message.success('已复制趋势摘要')
+    } catch {
+      message.error('复制失败，请检查浏览器剪贴板权限')
+    }
+  }
+
+  const handleExportTrendCsv = () => {
+    if (!metricsTrend) return
+    const imageByRun = new Map(
+      metricsTrend.image_size.map((point) => [point.run_id, point]),
+    )
+    const dependencyByRun = new Map(
+      metricsTrend.dependency_size.map((point) => [point.run_id, point]),
+    )
+    const anomaliesByRun = new Map<number, string[]>()
+    for (const item of metricsTrend.anomalies) {
+      const list = anomaliesByRun.get(item.run_id) || []
+      list.push({
+        image_size: '镜像体积',
+        duration: '构建时长',
+        dependency_size: '依赖总体积',
+      }[item.metric] || item.metric)
+      anomaliesByRun.set(item.run_id, list)
+    }
+    const header = [
+      '日期',
+      'Run ID',
+      'GitHub Run ID',
+      '镜像体积(字节)',
+      '构建时长(秒)',
+      '排队等待(秒)',
+      '实际执行(秒)',
+      '依赖总体积(字节)',
+      '指标异常',
+    ]
+    const rows = metricsTrend.duration.map((point) => {
+      const image = imageByRun.get(point.run_id)
+      const dependency = dependencyByRun.get(point.run_id)
+      return [
+        point.date,
+        point.run_id,
+        point.github_run_id,
+        image?.value ?? '',
+        point.value ?? '',
+        point.wait ?? '',
+        point.exec ?? '',
+        dependency?.value ?? '',
+        (anomaliesByRun.get(point.run_id) || []).join('；'),
+      ]
+    })
+    const escape = (value: unknown) => `"${String(value).replace(/"/g, '""')}"`
+    const csv = [header, ...rows]
+      .map((row) => row.map(escape).join(','))
+      .join('\n')
+    const blob = new Blob([`\ufeff${csv}`], {
+      type: 'text/csv;charset=utf-8;',
+    })
+    downloadBlob(
+      blob,
+      `third_party_health_trend_${branch || 'all'}_${new Date().toISOString().slice(0, 10)}.csv`,
+    )
+  }
+
   const preflightStatusData = useMemo(() => {
     const totals = { pass: 0, warn: 0, block: 0 }
     for (const point of metricsTrend?.preflight_trend || []) {
@@ -3355,6 +3464,22 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             onClick={handleRepairDurations}
           >
             修复历史耗时
+          </Button>
+          <Button
+            size="small"
+            icon={<CopyOutlined />}
+            disabled={!metricsTrend}
+            onClick={handleCopyTrendSummary}
+          >
+            复制趋势摘要
+          </Button>
+          <Button
+            size="small"
+            icon={<DownloadOutlined />}
+            disabled={!metricsTrend}
+            onClick={handleExportTrendCsv}
+          >
+            导出趋势 CSV
           </Button>
           <Text type="secondary" style={{ fontSize: 12 }}>
             历史耗时不一致 {metricsTrend?.summary?.duration_inconsistent_runs ?? 0} 条
@@ -3836,6 +3961,190 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               />
             </Col>
           </Row>
+        </Card>
+      )}
+      {metricsTrend?.attribution_trend && metricsTrend.attribution_trend.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SearchOutlined /> 失败归因趋势</span>}
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={metricsTrend.attribution_trend}
+                onClick={(state) => {
+                  const active = (state as {
+                    activePayload?: Array<{ payload?: { sample_run_id?: number } }>
+                  }).activePayload
+                  const runId = active?.[0]?.payload?.sample_run_id
+                  if (runId) handleAttributionDrill(runId)
+                }}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="date" fontSize={12} />
+                <YAxis fontSize={12} allowDecimals={false} />
+                <RechartsTooltip />
+                <Bar dataKey="confirmed" stackId="attr" name="已确认" fill="#52C41A" />
+                <Bar dataKey="likely" stackId="attr" name="很可能" fill="#FA8C16" />
+                <Bar dataKey="candidate" stackId="attr" name="候选" fill="#1677FF" />
+                <Bar dataKey="insufficient" stackId="attr" name="证据不足" fill="#BFBFBF" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend?.component_change_top && metricsTrend.component_change_top.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SwapOutlined /> 组件版本变更 Top</span>}
+        >
+          <div style={{ height: Math.max(220, metricsTrend.component_change_top.length * 32) }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                layout="vertical"
+                data={metricsTrend.component_change_top.map((item) => ({
+                  component: item.component,
+                  label: `${item.component}${item.latest_version ? ` ${item.latest_version}` : ''}`,
+                  changes: item.changes,
+                }))}
+                onClick={(state) => {
+                  const active = (state as {
+                    activePayload?: Array<{ payload?: { component?: string } }>
+                  }).activePayload
+                  const component = active?.[0]?.payload?.component
+                  if (component) {
+                    setHistoryComponent(component)
+                    setHistoryDrawerOpen(true)
+                  }
+                }}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" fontSize={12} allowDecimals={false} />
+                <YAxis type="category" dataKey="label" width={220} fontSize={12} />
+                <RechartsTooltip />
+                <Bar dataKey="changes" name="版本变更次数" fill="#722ED1" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend?.event_breakdown && metricsTrend.event_breakdown.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SwapOutlined /> 事件类型对比</span>}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={metricsTrend.event_breakdown.map((item) => ({
+                      event: item.event,
+                      minutes: item.avg_duration_seconds == null
+                        ? 0
+                        : Math.round((item.avg_duration_seconds / 60) * 10) / 10,
+                    }))}
+                    onClick={(state) => {
+                      const active = (state as {
+                        activePayload?: Array<{ payload?: { event?: string } }>
+                      }).activePayload
+                      const event = active?.[0]?.payload?.event
+                      if (event) setTrendEvent(event)
+                    }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="event" fontSize={12} />
+                    <YAxis unit="min" fontSize={12} />
+                    <RechartsTooltip />
+                    <Bar dataKey="minutes" name="平均构建时长(分钟)" fill="#5B50F5" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Col>
+            <Col xs={24} md={12}>
+              <Table
+                size="small"
+                pagination={false}
+                rowKey="event"
+                dataSource={metricsTrend.event_breakdown}
+                columns={[
+                  {
+                    title: '事件',
+                    dataIndex: 'event',
+                    render: (event: string) => (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ paddingInline: 0 }}
+                        onClick={() => setTrendEvent(event)}
+                      >
+                        {event}
+                      </Button>
+                    ),
+                  },
+                  { title: '构建数', dataIndex: 'total', width: 70 },
+                  {
+                    title: '成功率',
+                    dataIndex: 'success_rate',
+                    width: 80,
+                    render: (value: number | null) => (
+                      value == null ? '—' : `${(value * 100).toFixed(1)}%`
+                    ),
+                  },
+                  {
+                    title: '平均镜像',
+                    dataIndex: 'avg_image_size',
+                    width: 100,
+                    render: (value: number | null) => formatBytes(value),
+                  },
+                ]}
+              />
+            </Col>
+          </Row>
+        </Card>
+      )}
+      {metricsTrend?.component_size_change_top
+        && metricsTrend.component_size_change_top.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><FolderOpenOutlined /> 依赖体积变化 Top</span>}
+        >
+          <div style={{ height: Math.max(220, metricsTrend.component_size_change_top.length * 32) }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                layout="vertical"
+                data={metricsTrend.component_size_change_top.map((item) => ({
+                  component: item.component,
+                  label: `${item.component}${item.latest_version ? ` ${item.latest_version}` : ''}`,
+                  changes: item.changes,
+                }))}
+                onClick={(state) => {
+                  const active = (state as {
+                    activePayload?: Array<{ payload?: { component?: string } }>
+                  }).activePayload
+                  const component = active?.[0]?.payload?.component
+                  if (component) {
+                    setHistoryComponent(component)
+                    setHistoryDrawerOpen(true)
+                  }
+                }}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" fontSize={12} allowDecimals={false} />
+                <YAxis type="category" dataKey="label" width={220} fontSize={12} />
+                <RechartsTooltip />
+                <Bar dataKey="changes" name="体积变化次数" fill="#13C2C2" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </Card>
       )}
       <Card
