@@ -1,20 +1,22 @@
 import './LoadingFeedback.css'
 
-/** Ant Spin supplies its size and positioning via className. Keep the stroke
- * on the inner SVG so rotating it cannot change the parent layout. */
+/** Ant Spin positions the outer span. Only the indeterminate arc rotates. */
 export function LoadingRing({ className, percent }: { className?: string; percent?: number }) {
-  const progress = percent == null ? null : Math.max(0, Math.min(100, percent))
+  const progress = percent == null || !Number.isFinite(percent) ? null : Math.max(0, Math.min(100, percent))
   return (
     <span
       aria-hidden="true"
       className={`loading-ring${className ? ` ${className}` : ''}`}
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
-        focusable="false" className={progress == null ? 'loading-ring-turn' : undefined}>
-        <circle cx="12" cy="12" r="9.5" opacity=".17" />
-        <circle cx="12" cy="12" r="9.5" pathLength="100" strokeLinecap="round"
-          transform="rotate(-90 12 12)" strokeDasharray={`${progress ?? 67} 100`} />
-      </svg>
+      {progress == null ? <span className="loading-ring-turn" /> : (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" focusable="false">
+          <circle cx="12" cy="12" r="10" opacity=".16" />
+          {progress > 0 && (
+            <circle cx="12" cy="12" r="10" pathLength="100" strokeLinecap="round"
+              transform="rotate(-90 12 12)" strokeDasharray={`${progress} 100`} />
+          )}
+        </svg>
+      )}
     </span>
   )
 }

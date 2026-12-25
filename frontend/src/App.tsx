@@ -5,6 +5,7 @@ import { Button, ConfigProvider, Result } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 
 import { useCurrentUser } from './hooks/useCurrentUser'
+import { loadingTheme } from './components/appearance'
 import { LoadingRing, LoadingState } from './components/LoadingFeedback'
 import { credentialsRejected, serviceUnavailable } from './services/api'
 import { appBasePath } from './utils/basePath'
@@ -279,8 +280,9 @@ function App() {
               '0 0 0 1px rgba(36, 69, 114, 0.08), 0 8px 24px -4px rgba(18, 35, 63, 0.10), 0 2px 6px rgba(18, 35, 63, 0.05)',
           },
           components: {
-            Spin: { dotSizeSM: 16, dotSize: 22, dotSizeLG: 28 },
+            Spin: loadingTheme.Spin,
             Button: {
+              ...loadingTheme.Button,
               fontWeight: 600,
               primaryShadow: 'var(--action-shadow)',
               defaultShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(18, 35, 63, 0.05)',

@@ -863,7 +863,7 @@ const ListResults = memo(function ListResults({ filters, page, pageSize, onPageC
   }, [columns, data, navigate, onPageChange, page, pageSize])
 
   return (
-    <Spin spinning={isLoading || updating} delay={120}>
+    <Spin spinning={isLoading || updating}>
       <div className="ws-table-scroll" tabIndex={0} aria-busy={isLoading || updating} inert={updating}>{table}</div>
     </Spin>
   )
@@ -1333,7 +1333,7 @@ const ContributorsTab = memo(function ContributorsTab({ period, onDrillDown }: P
           <Table
             columns={authorColumns}
             dataSource={authors}
-            loading={{ spinning: authorFetching || authorData !== authorResponse, delay: 120 }}
+            loading={authorFetching || authorData !== authorResponse}
             tableLayout="fixed"
             scroll={authors.length > 0 ? { x: 780 } : undefined}
             rowKey="username"
@@ -1370,7 +1370,7 @@ const ContributorsTab = memo(function ContributorsTab({ period, onDrillDown }: P
           <Table
             columns={reviewerColumns}
             dataSource={reviewers}
-            loading={{ spinning: reviewerFetching || reviewerData !== reviewerResponse, delay: 120 }}
+            loading={reviewerFetching || reviewerData !== reviewerResponse}
             tableLayout="fixed"
             scroll={reviewers.length > 0 ? { x: 530 } : undefined}
             rowKey="username"

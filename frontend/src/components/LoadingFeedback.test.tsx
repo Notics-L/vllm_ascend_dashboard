@@ -25,9 +25,24 @@ describe('loading feedback', () => {
     expect(html).not.toContain('ant-spin-dot-item')
   })
 
-  it('does not rotate a determinate indicator', () => {
-    const html = renderToStaticMarkup(<LoadingRing percent={42} />)
-    expect(html).toContain('stroke-dasharray="42 100"')
+  it.each([0, -5])('does not draw a round cap at zero progress (%s)', percent => {
+    const html = renderToStaticMarkup(<LoadingRing percent={percent} />)
+    expect(html).toContain('<circle')
+    expect(html).not.toContain('stroke-dasharray')
     expect(html).not.toContain('loading-ring-turn')
+  })
+
+  it.each([[42, 42], [120, 100]])('shows bounded progress without rotating (%s)', (percent, expected) => {
+    const html = renderToStaticMarkup(
+      <Spin percent={percent} indicator={<LoadingRing />} />,
+    )
+    expect(html).toContain(`stroke-dasharray="${expected} 100"`)
+    expect(html).not.toContain('loading-ring-turn')
+  })
+
+  it('falls back to the waiting arc for non-numeric progress', () => {
+    const html = renderToStaticMarkup(<LoadingRing percent={NaN} />)
+    expect(html).toContain('loading-ring-turn')
+    expect(html).not.toContain('NaN')
   })
 })

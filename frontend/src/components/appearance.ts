@@ -2,6 +2,12 @@ import { theme, type ThemeConfig } from 'antd'
 import { useLayoutEffect, useState } from 'react'
 
 const storageKey = 'dashboard.appearance.v1'
+// The dark workspace does not inherit the root ConfigProvider's sizing.
+export const loadingTheme = {
+  Spin: { dotSizeSM: 16, dotSize: 22, dotSizeLG: 28 },
+  Button: { opacityLoading: 0.92 },
+}
+
 export const palette = [
   { key: 'blue', title: '海蓝', color: '#1163d8' },
   { key: 'indigo', title: '靛蓝', color: '#4c51cf' },
@@ -119,7 +125,9 @@ export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeCon
       borderRadiusXS: 6,
     },
     components: {
+      Spin: loadingTheme.Spin,
       Button: {
+        ...loadingTheme.Button,
         fontWeight: 600,
         primaryShadow: 'var(--action-shadow)',
         borderRadius: 10,
