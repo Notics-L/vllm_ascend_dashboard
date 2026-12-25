@@ -1,9 +1,10 @@
 import { useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Tooltip } from 'antd'
 import {
   AlertOutlined,
+  ArrowLeftOutlined,
   ArrowRightOutlined,
   DatabaseOutlined,
   DeleteOutlined,
@@ -28,6 +29,7 @@ import {
   useWorkspaceShortcuts,
   type CommandEntry,
 } from '../components/commandShortcuts'
+import OperationsOverview from './OperationsOverview'
 import './Dashboard.css'
 
 const ROLE_LABELS: Record<string, string> = {
@@ -53,6 +55,11 @@ function countDomainLeaves(items: NavItem[] | undefined): number {
 }
 
 function Dashboard() {
+  const [params] = useSearchParams()
+  return params.get('view') === 'shortcuts' ? <WorkspaceShortcuts /> : <OperationsOverview />
+}
+
+function WorkspaceShortcuts() {
   const navigate = useNavigate()
   const { data: currentUser } = useCurrentUser()
   const { pinnedPaths, recentPaths, togglePin, clearRecent, isPinned } = useWorkspaceShortcuts()
@@ -75,7 +82,7 @@ function Dashboard() {
 
   // Reuse existing shared status endpoint quietly (never blocks or shows error noise).
   const { data: systemStatus, isLoading: isStatusLoading } = useQuery({
-    queryKey: ['workspace-home-system-status'],
+    queryKey: ['system-status'],
     queryFn: getSystemStatus,
     enabled: Boolean(currentUser),
     staleTime: 60_000,
@@ -146,6 +153,7 @@ function Dashboard() {
                   )}
                 </div>
               </div>
+              <Link to="/" className="workspace-hint-chip"><ArrowLeftOutlined /> 返回运营总览</Link>
             </div>
 
             <div className="workspace-home-search-block">

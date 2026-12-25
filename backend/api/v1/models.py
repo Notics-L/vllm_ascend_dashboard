@@ -4,6 +4,7 @@
 """
 import json
 import logging
+import math
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
@@ -17,11 +18,13 @@ from contracts.schemas import (
     ModelConfigCreate,
     ModelConfigResponse,
     ModelConfigUpdate,
+    ModelLatestResult,
     ModelReportResponse,
     ModelReportUpdate,
     ModelTrendData,
 )
 from infrastructure.clients.github_client import GitHubClient
+from infrastructure.core.config import settings
 from infrastructure.persistence.models import ModelConfig, ModelReport
 from model_sync.model_sync_service import ModelSyncService
 from model_sync.model_trend_service import ModelTrendService
@@ -81,6 +84,85 @@ async def list_models(
 
     # 解析 JSON 字段
     return [parse_model_json_fields(model) for model in models]
+
+
+def _metrics_object(value: object) -> dict:
+    """旧版报告可能在 JSON 列中存放了序列化字符串。"""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _metric_number(metrics: dict, *names: str) -> float | None:
+    # 新版解析器把任务指标存成「任务名.指标名」。有多项时只认显式的汇总值，
+    # 不用第一个任务或未加权平均值代替整份报告的结果。
+    candidates = [metrics.get(name) for name in names]
+    task_metrics = [
+        value for key, value in metrics.items()
+        if "." in key and key.rsplit(".", 1)[1] in names
+    ]
+    if len(task_metrics) == 1:
+        candidates.extend(task_metrics)
+    for value in candidates:
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number):
+            return number
+    return None
+
+
+@router.get("/latest-results", response_model=list[ModelLatestResult])
+async def get_models_latest_results(db: DbSession, _: CurrentUser):
+    """运营总览：一次查询获取各模型的最新验证结果，不返回报告原文。"""
+    latest_id = (
+        select(ModelReport.id)
+        .where(ModelReport.model_config_id == ModelConfig.id)
+        .order_by(ModelReport.created_at.desc(), ModelReport.id.desc())
+        .limit(1)
+        .correlate(ModelConfig)
+        .scalar_subquery()
+    )
+    stmt = (
+        select(
+            ModelConfig.id.label("model_id"), ModelConfig.model_name, ModelConfig.series,
+            ModelReport.id.label("report_id"), ModelReport.workflow_run_id,
+            ModelReport.created_at, ModelReport.pass_fail, ModelReport.metrics_json, ModelReport.report_json,
+        )
+        .select_from(ModelConfig)
+        .outerjoin(ModelReport, ModelReport.id == latest_id)
+        .order_by(ModelConfig.model_name, ModelConfig.id)
+    )
+    results = []
+    for row in (await db.execute(stmt)).all():
+        metrics = _metrics_object(row.metrics_json)
+        if not metrics:
+            metrics = _metrics_object(_metrics_object(row.report_json).get("metrics"))
+        github_url = None
+        if row.workflow_run_id and settings.GITHUB_OWNER and settings.GITHUB_REPO:
+            github_url = (
+                f"https://github.com/{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}"
+                f"/actions/runs/{row.workflow_run_id}"
+            )
+        results.append(ModelLatestResult(
+            model_id=row.model_id,
+            model_name=row.model_name,
+            series=row.series,
+            report_id=row.report_id,
+            status={"pass": "success", "fail": "failure", "running": "running"}.get(row.pass_fail),
+            accuracy=_metric_number(metrics, "accuracy", "avg_accuracy", "overall_accuracy"),
+            throughput=_metric_number(metrics, "throughput", "avg_throughput", "overall_throughput"),
+            first_token_latency=_metric_number(metrics, "first_token_latency", "avg_first_token_latency", "ttft"),
+            created_at=row.created_at,
+            github_html_url=github_url,
+        ))
+    return results
 
 
 # ============ 支持矩阵（必须在 /{model_id} 之前定义） ============

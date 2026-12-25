@@ -60,6 +60,8 @@ from contracts.schemas import (
     WorkflowBranchCard,
     WorkflowBranchWorkflowSummary,
     WorkflowCaseStats,
+    WorkflowLatestResult,
+    WorkflowLatestRun,
     WorkflowStatusBranchCardsResponse,
     WorkflowStatusDeleteRequest,
     WorkflowStatusPageResponse,
@@ -1056,6 +1058,56 @@ async def list_workflows(
     result = await db.execute(stmt)
     workflows = result.all()
     return [w[0] for w in workflows]
+
+
+@router.get("/workflows/latest", response_model=list[WorkflowLatestResult])
+async def get_workflows_latest_results(
+    db: DbSession,
+    _: CurrentUser,
+    workflow_name: str | None = None,
+    hardware: str | None = None,
+):
+    """运营总览：按配置顺序取每个启用工作流的最新运行，保留未采集的配置。"""
+    # 按运行时间而非完成时间排序，避免上一轮已完成的运行盖过正在执行的运行。
+    latest_id = (
+        select(CIResult.id)
+        .where(CIResult.workflow_name == WorkflowConfig.workflow_name)
+        .order_by(func.coalesce(CIResult.started_at, CIResult.created_at).desc(), CIResult.run_id.desc())
+        .limit(1)
+        .correlate(WorkflowConfig)
+        .scalar_subquery()
+    )
+    stmt = (
+        select(
+            WorkflowConfig.workflow_name, WorkflowConfig.hardware,
+            CIResult.run_id, CIResult.status, CIResult.conclusion,
+            CIResult.started_at, CIResult.duration_seconds,
+        )
+        .select_from(WorkflowConfig)
+        .outerjoin(CIResult, CIResult.id == latest_id)
+        .where(WorkflowConfig.enabled)
+        .order_by(WorkflowConfig.display_order, WorkflowConfig.id)
+    )
+    if workflow_name:
+        stmt = stmt.where(WorkflowConfig.workflow_name == workflow_name)
+    if hardware:
+        stmt = stmt.where(WorkflowConfig.hardware == hardware)
+
+    return [
+        WorkflowLatestResult(
+            workflow_name=row.workflow_name,
+            hardware=row.hardware,
+            latest_run=WorkflowLatestRun(
+                run_id=row.run_id,
+                status=row.status,
+                conclusion=row.conclusion,
+                started_at=row.started_at,
+                duration_seconds=row.duration_seconds,
+                github_html_url=_github_run_url(row.run_id),
+            ) if row.run_id is not None else None,
+        )
+        for row in (await db.execute(stmt)).all()
+    ]
 
 
 @router.get("/runs", response_model=list[CIResultResponse])

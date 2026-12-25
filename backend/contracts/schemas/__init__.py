@@ -19,10 +19,10 @@ __all__ = [
     "Token", "LoginRequest", "RegisterRequest",
     # CI
     "CIResultBase", "CIResultResponse", "CIJobResponse", "CIJobDetailResponse", "CIStats",
-    "WorkflowCaseStats", "WorkflowStatusRun",
+    "WorkflowCaseStats", "WorkflowStatusRun", "WorkflowLatestResult", "WorkflowLatestRun",
     # Model
     "ModelConfigBase", "ModelConfigCreate", "ModelConfigUpdate", "ModelConfigResponse",
-    "ModelReportResponse", "ModelReportCreate", "ModelReportUpdate",
+    "ModelReportResponse", "ModelReportCreate", "ModelReportUpdate", "ModelLatestResult",
     "ModelTrendData", "ModelComparisonRequest", "ModelComparisonResponse",
     "StartupCommandRequest", "StartupCommandResponse",
     # Model Sync Config
@@ -323,6 +323,21 @@ class CIResultResponse(CIResultBase):
         if not self.run_id or not settings.GITHUB_OWNER or not settings.GITHUB_REPO:
             return None
         return f"https://github.com/{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}/actions/runs/{self.run_id}"
+
+
+class WorkflowLatestRun(BaseModel):
+    run_id: int
+    status: str | None
+    conclusion: str | None
+    started_at: datetime | None
+    duration_seconds: int | None
+    github_html_url: str | None
+
+
+class WorkflowLatestResult(BaseModel):
+    workflow_name: str
+    hardware: str | None
+    latest_run: WorkflowLatestRun | None
 
 
 class WorkflowCaseStats(BaseModel):
@@ -855,6 +870,19 @@ class ModelReportResponse(BaseModel):
     serve_cmd: dict[str, Any] | None = None
     environment: dict[str, Any] | None = None
     tasks: list[dict[str, Any]] | None = None
+
+
+class ModelLatestResult(BaseModel):
+    model_id: int
+    model_name: str
+    series: str | None
+    report_id: int | None
+    status: str | None
+    accuracy: float | None
+    throughput: float | None
+    first_token_latency: float | None
+    created_at: datetime | None
+    github_html_url: str | None
 
 
 class ModelTrendData(BaseModel):
