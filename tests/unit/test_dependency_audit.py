@@ -1,8 +1,10 @@
 """Tests for dependency constraint audit, lockfile edges and metric baselines."""
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from release_management.dependency_audit import (
     audit_dependency_constraints,
+    build_declared_roots,
     intersection_unsatisfiable,
     normalize_package_name,
 )
@@ -13,7 +15,9 @@ from release_management.dependency_parser import (
 from release_management.metric_parse import parse_image_size_bytes
 from release_management.release_metric_service import (
     _trailing_flags,
+    build_anomaly_index,
     robust_baseline,
+    select_stale_package_names,
 )
 
 
@@ -197,3 +201,68 @@ class TestImageSizeMarker:
             "IMAGE_SIZE_BYTES=2147483648",
         ]
         assert parse_image_size_bytes(logs) == 2147483648
+
+
+class TestDeclaredRoots:
+    def test_roots_skip_non_pypi_and_unconstrained(self):
+        roots = build_declared_roots([
+            {
+                "component_name": "numpy",
+                "version_constraint": ">=1.26,<2",
+                "component_category": "library",
+                "is_pinned": False,
+            },
+            {
+                "component_name": "vLLM",
+                "version_constraint": "==0.8.0",
+                "component_category": "vllm",
+                "is_pinned": True,
+            },
+            {
+                "component_name": "CANN",
+                "version_constraint": "==8.0",
+                "component_category": "core",
+            },
+            {
+                "component_name": "pandas",
+                "version_constraint": "",
+                "component_category": "library",
+            },
+        ])
+        assert [root["name"] for root in roots] == ["numpy", "vllm"]
+        assert roots[1]["constraint"] == "==0.8.0"
+
+
+class TestAnomalyIndex:
+    def test_anomaly_index_flags_oversized_run(self):
+        runs = [
+            SimpleNamespace(
+                id=index,
+                status="success",
+                image_size_bytes=100,
+                wall_duration=60.0,
+                exec_duration=60.0,
+            )
+            for index in range(1, 6)
+        ]
+        runs.append(SimpleNamespace(
+            id=6,
+            status="success",
+            image_size_bytes=1000,
+            wall_duration=60.0,
+            exec_duration=60.0,
+        ))
+        index = build_anomaly_index(runs, {run.id: 10 for run in runs})
+        assert index.get(6) == ["image_size"]
+
+
+class TestStalePackageSelection:
+    def test_fresh_packages_are_skipped(self):
+        now = datetime.now(UTC)
+        rows = [
+            ("fresh", now - timedelta(days=1)),
+            ("never", None),
+            ("old", now - timedelta(days=10)),
+        ]
+        names = select_stale_package_names(rows, now - timedelta(days=7))
+        assert names == ["never", "old"]

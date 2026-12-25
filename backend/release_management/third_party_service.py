@@ -469,6 +469,8 @@ class ThirdPartyService:
         stmt = (
             select(
                 ReleaseThirdPartyVersion.component_version,
+                ReleaseBuildRun.id.label("run_pk"),
+                ReleaseBuildRun.workflow_id,
                 ReleaseBuildRun.created_at_remote,
                 ReleaseBuildRun.github_run_id,
                 ReleaseBuildRun.branch,
@@ -500,6 +502,8 @@ class ThirdPartyService:
                 continue
             seen.add(key)
             deduped.append({
+                "_run_pk": r.run_pk,
+                "_workflow_id": r.workflow_id,
                 "version": normalized or r.component_version,
                 "raw_version": r.component_version,
                 "run_id": r.github_run_id,
@@ -511,6 +515,22 @@ class ThirdPartyService:
                 "wall_duration": r.wall_duration,
                 "exec_duration": r.exec_duration,
             })
+        if deduped:
+            from release_management.release_metric_service import metric_anomaly_map
+
+            anomaly_by_run: dict[int, list[str]] = {}
+            combos = {
+                (entry["_workflow_id"], entry["branch"]) for entry in deduped
+            }
+            for workflow_id, branch_name in combos:
+                anomaly_by_run.update(await metric_anomaly_map(
+                    self.db, workflow_id=workflow_id, branch=branch_name
+                ))
+            for entry in deduped:
+                metrics = anomaly_by_run.get(entry.pop("_run_pk"), [])
+                entry.pop("_workflow_id", None)
+                entry["anomaly"] = bool(metrics)
+                entry["anomaly_metrics"] = metrics
         return deduped
 
     async def get_components_overview(

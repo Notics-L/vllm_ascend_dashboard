@@ -9,7 +9,7 @@ from statistics import median
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
@@ -197,6 +197,148 @@ async def _dependency_totals(
         if size:
             totals[run_id] += int(size)
     return dict(totals)
+
+
+def build_anomaly_index(
+    runs: list[ReleaseBuildRun], dep_totals: dict[int, int]
+) -> dict[int, list[str]]:
+    """返回 run_id -> 异常指标列表，用于版本时间轴等只读展示。"""
+    metric_values = {
+        "image_size": (
+            [r.image_size_bytes for r in runs],
+            IMAGE_RATIO,
+        ),
+        "duration": (
+            [
+                float(r.wall_duration or r.exec_duration or 0) or None
+                for r in runs
+            ],
+            DURATION_RATIO,
+        ),
+        "dependency_size": (
+            [dep_totals.get(r.id) for r in runs],
+            DEPENDENCY_RATIO,
+        ),
+    }
+    result: dict[int, list[str]] = {}
+    for metric, (values, ratio) in metric_values.items():
+        points = _trailing_flags(runs, values, ratio)
+        for run, point in zip(runs, points, strict=False):
+            if point["anomaly"]:
+                result.setdefault(run.id, []).append(metric)
+    return result
+
+
+async def metric_anomaly_map(
+    db: AsyncSession,
+    *,
+    workflow_id: int,
+    branch: str | None = None,
+    limit: int = 200,
+) -> dict[int, list[str]]:
+    """按工作流分支取最近成功构建，计算每个 run 的异常指标。"""
+    stmt = select(ReleaseBuildRun).where(
+        ReleaseBuildRun.workflow_id == workflow_id,
+        ReleaseBuildRun.status == "success",
+    )
+    if branch:
+        stmt = stmt.where(ReleaseBuildRun.branch == branch)
+    runs = list((await db.execute(
+        stmt.order_by(ReleaseBuildRun.created_at_remote.desc()).limit(limit)
+    )).scalars().all())
+    if not runs:
+        return {}
+    runs.reverse()
+    dep_totals = await _dependency_totals(db, [r.id for r in runs])
+    return build_anomaly_index(runs, dep_totals)
+
+
+def select_stale_package_names(
+    rows: list[tuple[str, Any]],
+    cutoff: datetime,
+    limit: int = 200,
+) -> list[str]:
+    """从 (包名, 最近刷新时间) 中选出需要刷新的包，从未刷新的优先。"""
+    stale: list[tuple[bool, datetime, str]] = []
+    for name, last in rows:
+        if not name:
+            continue
+        if last is not None and getattr(last, "tzinfo", None) is None:
+            last = last.replace(tzinfo=UTC)
+        if last is None:
+            stale.append((False, cutoff, name))
+        elif last < cutoff:
+            stale.append((True, last, name))
+    stale.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [name for _, _, name in stale[:limit]]
+
+
+async def _fetch_download_count(
+    client: httpx.AsyncClient, name: str
+) -> int | None:
+    try:
+        resp = await client.get(PYPISTATS_RECENT.format(name=name))
+        if resp.status_code == 200:
+            data = (resp.json() or {}).get("data") or {}
+            value = data.get("last_month")
+            return int(value) if value is not None else None
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("pypistats refresh failed for %s: %s", name, exc)
+    return None
+
+
+async def refresh_download_counts(
+    db: AsyncSession,
+    *,
+    stale_days: int = 7,
+    limit: int = 200,
+    concurrency: int = 4,
+) -> dict[str, int]:
+    """定时刷新包级下载量，写入所有引用该包名的依赖行。"""
+    cutoff = datetime.now(UTC) - timedelta(days=stale_days)
+    rows = (await db.execute(
+        select(
+            ReleaseThirdPartyDependency.name,
+            func.max(ReleaseThirdPartyDependency.download_count_at),
+        ).group_by(ReleaseThirdPartyDependency.name)
+    )).all()
+    names = select_stale_package_names(
+        [(row[0], row[1]) for row in rows], cutoff, limit
+    )
+    if not names:
+        return {"packages": 0, "updated_rows": 0, "failed": 0}
+
+    sem = asyncio.Semaphore(concurrency)
+    results: dict[str, int | None] = {}
+    async with httpx.AsyncClient(
+        timeout=_TIMEOUT,
+        follow_redirects=True,
+        headers={"User-Agent": "vllm-ascend-dashboard/metrics"},
+    ) as client:
+        async def worker(name: str) -> None:
+            async with sem:
+                results[name] = await _fetch_download_count(client, name)
+
+        await asyncio.gather(*(worker(name) for name in names))
+
+    now = datetime.now(UTC)
+    updated_rows = 0
+    for name, count in results.items():
+        if count is None:
+            continue
+        result = await db.execute(
+            update(ReleaseThirdPartyDependency)
+            .where(ReleaseThirdPartyDependency.name == name)
+            .values(download_count=count, download_count_at=now)
+        )
+        if result.rowcount and result.rowcount > 0:
+            updated_rows += result.rowcount
+    await db.commit()
+    return {
+        "packages": len(names),
+        "updated_rows": updated_rows,
+        "failed": sum(1 for count in results.values() if count is None),
+    }
 
 
 def _metric_finding(

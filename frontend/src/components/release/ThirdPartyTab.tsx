@@ -228,6 +228,8 @@ function VersionHistoryDrawer({
       imageSize?: number | null
       wallDuration?: number | null
       execDuration?: number | null
+      anomaly: boolean
+      anomalyMetrics: string[]
     }
     const map = new Map<number, Group>()
     for (const item of history) {
@@ -243,9 +245,19 @@ function VersionHistoryDrawer({
           imageSize: item.image_size_bytes,
           wallDuration: item.wall_duration,
           execDuration: item.exec_duration,
+          anomaly: !!item.anomaly,
+          anomalyMetrics: [...(item.anomaly_metrics || [])],
         })
       } else if (!existing.versions.includes(item.version)) {
         existing.versions.push(item.version)
+      }
+      if (existing && item.anomaly) {
+        existing.anomaly = true
+        for (const metric of item.anomaly_metrics || []) {
+          if (!existing.anomalyMetrics.includes(metric)) {
+            existing.anomalyMetrics.push(metric)
+          }
+        }
       }
     }
     const list = Array.from(map.values())
@@ -272,8 +284,8 @@ function VersionHistoryDrawer({
   const timelineItems = visibleGroups.map((group) => {
     const multiple = group.versions.length > 1
     return {
-      color: group.changed ? 'orange' : 'gray',
-      dot: group.changed ? <ClockCircleOutlined /> : undefined,
+      color: group.anomaly ? 'red' : group.changed ? 'orange' : 'gray',
+      dot: group.anomaly || group.changed ? <ClockCircleOutlined /> : undefined,
       children: (
         <div>
           <Space size={6} wrap>
@@ -284,6 +296,15 @@ function VersionHistoryDrawer({
             {group.changed
               ? <Tag color="orange">变更</Tag>
               : group.isLatest ? <Tag color="blue">当前</Tag> : <Tag>相同</Tag>}
+            {group.anomaly && (
+              <Tag color="red">
+                指标异常：{group.anomalyMetrics.map((metric) => ({
+                  image_size: '镜像体积',
+                  duration: '构建时长',
+                  dependency_size: '依赖总体积',
+                }[metric] || metric)).join('、')}
+              </Tag>
+            )}
             <RunStatusTag status={group.status} />
             <Text type="secondary" style={{ fontSize: 12 }}>{formatTimezone(group.usedAt)}</Text>
           </Space>
@@ -416,6 +437,19 @@ function VersionHistoryDrawer({
             dataIndex: 'status',
             width: 96,
             render: (v?: string) => <RunStatusTag status={v} />,
+          },
+          {
+            title: '指标异常',
+            width: 120,
+            render: (_: unknown, r: ThirdPartyVersionHistory) => {
+              if (!r.anomaly) return <Text type="secondary">—</Text>
+              const labels = (r.anomaly_metrics || []).map((metric) => ({
+                image_size: '镜像',
+                duration: '时长',
+                dependency_size: '依赖',
+              }[metric] || metric))
+              return <Tag color="red">{labels.join('、') || '异常'}</Tag>
+            },
           },
           {
             title: '镜像体积',

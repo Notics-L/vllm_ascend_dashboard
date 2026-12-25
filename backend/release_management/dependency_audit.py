@@ -199,6 +199,34 @@ def collect_resolved_versions(items: list[Any]) -> dict[str, list[ResolvedVersio
     return dict(result)
 
 
+def build_declared_roots(items: list[Any]) -> list[dict[str, Any]]:
+    """从声明快照条目构造 PyPI 解析根节点；无约束或非 PyPI 组件会被跳过。"""
+    roots: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items:
+        category = str(_get(item, "component_category") or "")
+        if category in {"core", "image"}:
+            continue
+        name = normalize_package_name(
+            _get(item, "component_name") or _get(item, "component")
+        )
+        if not name or name in seen:
+            continue
+        spec = str(_get(item, "version_constraint") or "").strip()
+        version = _get(item, "public_version") or _get(item, "raw_version") or ""
+        if not spec and _get(item, "is_pinned") and version:
+            spec = f"=={version}"
+        if not spec:
+            continue
+        seen.add(name)
+        roots.append({
+            "name": name,
+            "version": str(version),
+            "constraint": spec,
+        })
+    return roots
+
+
 def audit_dependency_constraints(
     *,
     declared_items: list[Any],

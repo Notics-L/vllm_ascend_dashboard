@@ -274,6 +274,8 @@ export interface ThirdPartyVersionHistory {
   image_size_bytes?: number | null
   wall_duration?: number | null
   exec_duration?: number | null
+  anomaly?: boolean
+  anomaly_metrics?: string[]
 }
 
 export interface ComplianceCheckResult {

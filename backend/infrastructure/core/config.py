@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     RELEASE_BLOCK_BRANCHES: str = "main,release/*"
     # webhook 是否后台处理（大仓库采集避免请求超时）
     RELEASE_WEBHOOK_ASYNC: bool = False
+    # 三方件下载量定时刷新开关与间隔（分钟）
+    RELEASE_METRICS_REFRESH_ENABLED: bool = True
+    RELEASE_METRICS_REFRESH_INTERVAL_MINUTES: int = 360
 
     # Daily 模块独立调度服务的内部控制地址。
     DAILY_PIPELINE_SCHEDULER_URL: str = "http://daily-catalog:9001"
