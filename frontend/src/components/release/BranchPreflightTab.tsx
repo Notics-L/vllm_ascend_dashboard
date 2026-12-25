@@ -8,7 +8,6 @@ import {
   Empty,
   message,
   Row,
-  Select,
   Space,
   Statistic,
   Table,
@@ -22,12 +21,11 @@ import {
 } from '@ant-design/icons'
 
 import {
-  getThirdPartyBranches,
+  getThirdPartyBranchOverview,
   runThirdPartyBranchPreflight,
   type ThirdPartyBranchInfo,
   type ThirdPartyBranchPreflightResult,
 } from '@/services/releaseManagement'
-import type { Workflow } from '@/services/releaseManagement'
 import { formatTimezone } from '@/utils/timezone'
 
 const { Text } = Typography
@@ -39,49 +37,49 @@ const statusColor: Record<string, string> = {
   unknown: 'default',
 }
 
-export default function BranchPreflightTab({ workflows }: { workflows: Workflow[] }) {
-  const [wfId, setWfId] = useState<number | undefined>()
-  const [branches, setBranches] = useState<ThirdPartyBranchInfo[]>([])
-  const [branchSource, setBranchSource] = useState<string>('')
-  const [branch, setBranch] = useState<string | undefined>()
-  const [branchLoading, setBranchLoading] = useState(false)
+interface BranchPreflightTabProps {
+  workflowId?: number
+  branch?: string
+  branches: ThirdPartyBranchInfo[]
+  branchSource: string
+}
+
+export default function BranchPreflightTab({
+  workflowId,
+  branch,
+  branches,
+  branchSource,
+}: BranchPreflightTabProps) {
+  const [loadingOverview, setLoadingOverview] = useState(false)
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<ThirdPartyBranchPreflightResult | null>(null)
 
-  const loadBranches = useCallback(async (workflowId: number) => {
-    setBranchLoading(true)
+  const loadOverview = useCallback(async (wfId: number, targetBranch: string) => {
+    setLoadingOverview(true)
     try {
-      const data = await getThirdPartyBranches(workflowId)
-      setBranches(data.branches || [])
-      setBranchSource(data.source)
-      if (data.error && (data.branches || []).length === 0) {
-        message.warning(data.error)
-      }
-      const preferred = (data.branches || []).find((b) => b.name === 'main')
-      setBranch(preferred?.name || data.branches?.[0]?.name)
+      const data = await getThirdPartyBranchOverview(wfId, targetBranch)
+      setResult(data)
     } catch {
-      setBranches([])
-      message.error('加载分支失败')
+      setResult(null)
+      message.error('加载分支概览失败')
     } finally {
-      setBranchLoading(false)
+      setLoadingOverview(false)
     }
   }, [])
 
   useEffect(() => {
-    if (wfId) {
-      setResult(null)
-      loadBranches(wfId)
+    if (workflowId && branch) {
+      loadOverview(workflowId, branch)
     } else {
-      setBranches([])
-      setBranch(undefined)
+      setResult(null)
     }
-  }, [wfId, loadBranches])
+  }, [workflowId, branch, loadOverview])
 
   const handleRun = async (refresh = false) => {
-    if (!wfId || !branch) return
+    if (!workflowId || !branch) return
     setRunning(true)
     try {
-      const data = await runThirdPartyBranchPreflight(wfId, branch, refresh)
+      const data = await runThirdPartyBranchPreflight(workflowId, branch, refresh)
       setResult(data)
       if (data.error) {
         message.warning(data.error)
@@ -99,52 +97,17 @@ export default function BranchPreflightTab({ workflows }: { workflows: Workflow[
   const preflight = result?.preflight
   const findings = (preflight?.findings || []).filter((f) => f.status !== 'pass')
   const status = preflight?.summary?.status || preflight?.status
+  const branchNames = new Set(branches.map((item) => item.name))
 
   return (
     <div>
       <Card bordered={false} style={{ marginBottom: 16 }}>
         <Space wrap size={12}>
-          <Select
-            value={wfId}
-            onChange={setWfId}
-            style={{ width: 320 }}
-            placeholder="选择工作流"
-            showSearch
-            popupMatchSelectWidth={false}
-            filterOption={(input, option) =>
-              String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-            }
-            options={workflows.map((w) => ({
-              label: `${w.workflow_name} · ${w.workflow_path}`,
-              value: w.id,
-              name: w.workflow_name,
-              path: w.workflow_path,
-            }))}
-            optionRender={(option) => {
-              const data = option.data as { name?: string; path?: string }
-              return (
-                <div>
-                  <div>{data.name || option.label}</div>
-                  <div style={{ fontSize: 12, color: '#8c8c8c' }}>{data.path}</div>
-                </div>
-              )
-            }}
-          />
-          <Select
-            value={branch}
-            onChange={setBranch}
-            style={{ width: 220 }}
-            placeholder="选择分支"
-            showSearch
-            loading={branchLoading}
-            disabled={!wfId}
-            options={branches.map((b) => ({ label: b.name, value: b.name }))}
-          />
           <Button
             type="primary"
             icon={<ThunderboltOutlined />}
             loading={running}
-            disabled={!wfId || !branch}
+            disabled={!workflowId || !branch}
             onClick={() => handleRun(false)}
           >
             开始提前预检
@@ -152,25 +115,34 @@ export default function BranchPreflightTab({ workflows }: { workflows: Workflow[
           <Button
             icon={<ReloadOutlined />}
             loading={running}
-            disabled={!wfId || !branch}
+            disabled={!workflowId || !branch}
             onClick={() => handleRun(true)}
           >
             强制重新采集并预检
           </Button>
+          <Text type="secondary">
+            当前上下文：{workflowId ? `工作流 #${workflowId}` : '未选择工作流'}
+            {branch ? ` / ${branch}` : ' / 未选择分支'}
+          </Text>
         </Space>
         <div style={{ marginTop: 12 }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            不依赖已完成的构建执行：系统直接读取该分支最新提交，采集依赖声明/lock 快照后执行预检。
+            切换上方的工作流与分支后会自动加载概览；点击按钮才会读取 GitHub 并采集最新提交。
             {branchSource === 'observed' && ' 当前分支列表来自已同步执行（GitHub 不可用）。'}
+            {branch && branches.length > 0 && !branchNames.has(branch) && ' 当前分支不在 GitHub 分支列表中。'}
           </Text>
         </div>
       </Card>
 
       {!result ? (
-        <Card bordered={false}>
+        <Card bordered={false} loading={loadingOverview}>
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="选择工作流与分支后点击「开始提前预检」"
+            description={
+              workflowId && branch
+                ? '暂无该分支的概览数据'
+                : '请先在上方选择工作流与分支'
+            }
           />
         </Card>
       ) : (
@@ -209,14 +181,18 @@ export default function BranchPreflightTab({ workflows }: { workflows: Workflow[
               </Descriptions.Item>
               <Descriptions.Item label="快照">
                 {result.snapshots} 个阶段
-                {result.collected > 0 && <Tag color="green" style={{ marginLeft: 8 }}>本次采集 {result.collected}</Tag>}
+                {(result.collected ?? 0) > 0 && (
+                  <Tag color="green" style={{ marginLeft: 8 }}>本次采集 {result.collected}</Tag>
+                )}
               </Descriptions.Item>
             </Descriptions>
             {result.observed_run && (
               <div style={{ marginTop: 8 }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  该提交已有构建执行 #{result.observed_run.github_run_id}（{result.observed_run.status}，
-                  {result.observed_run.created_at ? formatTimezone(result.observed_run.created_at) : '—'}），可到「发布件体检」查看实测结果。
+                  该分支最近一次构建执行 #{result.observed_run.github_run_id}
+                  （{result.observed_run.status}，
+                  {result.observed_run.created_at ? formatTimezone(result.observed_run.created_at) : '—'}），
+                  可到「发布件体检」查看实测结果。
                 </Text>
               </div>
             )}
@@ -253,7 +229,13 @@ export default function BranchPreflightTab({ workflows }: { workflows: Workflow[
                 pagination={false}
                 locale={{ emptyText: '未发现阻断/告警项' }}
                 columns={[
-                  { title: '组件', width: 180, render: (_: unknown, r) => r.left_component || r.right_component || '—' },
+                  {
+                    title: '组件',
+                    width: 180,
+                    render: (_: unknown, r) => r.right_component
+                      ? `${r.left_component || '—'} ← ${r.right_component}`
+                      : (r.left_component || '—'),
+                  },
                   {
                     title: '级别',
                     width: 90,
@@ -270,7 +252,10 @@ export default function BranchPreflightTab({ workflows }: { workflows: Workflow[
           ) : (
             !result.error && (
               <Card bordered={false}>
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无预检结论" />
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="该提交尚无预检结论，点击「开始提前预检」生成"
+                />
               </Card>
             )
           )}

@@ -1044,6 +1044,19 @@ async def run_third_party_branch_preflight(
     )
 
 
+@router.get("/release-management/third-party/branch-overview")
+async def get_third_party_branch_overview(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str = Query(...),
+):
+    """返回分支当前健康概览（最近观测执行、head 预检结论），不触发采集。"""
+    from release_management.branch_preflight_service import branch_overview
+
+    return await branch_overview(db, workflow_id=workflow_id, branch=branch)
+
+
 @router.post("/release-management/third-party/dependency-tree/{run_id}/enrich-metrics")
 async def enrich_third_party_dependency_metrics(
     db: DbSession,
@@ -2117,4 +2130,3 @@ async def github_webhook(db: DbSession, request: Request):
     return await handle_webhook(
         db, event, payload, background=bool(runtime.get("webhook_async"))
     )
-

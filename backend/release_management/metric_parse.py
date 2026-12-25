@@ -19,6 +19,9 @@ _SIZE_RE = re.compile(
     re.IGNORECASE,
 )
 _JSON_SIZE_RE = re.compile(r'"Size"\s*:\s*(\d{4,})')
+_EXPLICIT_SIZE_RE = re.compile(
+    r"image[_-]?size[_-]?bytes\s*=\s*(\d{5,})", re.IGNORECASE
+)
 
 
 def parse_image_size_bytes(logs: str | Iterable[str] | None) -> int | None:
@@ -29,6 +32,13 @@ def parse_image_size_bytes(logs: str | Iterable[str] | None) -> int | None:
         text = logs
     else:
         text = "\n".join(logs)
+
+    explicit = [
+        int(match.group(1)) for match in _EXPLICIT_SIZE_RE.finditer(text)
+    ]
+    explicit = [value for value in explicit if value >= 1024 * 1024]
+    if explicit:
+        return max(explicit)
 
     candidates: list[int] = []
     for match in _JSON_SIZE_RE.finditer(text):

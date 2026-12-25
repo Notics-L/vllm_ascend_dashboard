@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
@@ -21,6 +22,18 @@ logger = logging.getLogger(__name__)
 PYPI_JSON = "https://pypi.org/pypi"
 PYPISTATS_RECENT = "https://pypistats.org/api/packages/{name}/recent"
 _TIMEOUT = httpx.Timeout(20.0, connect=8.0)
+
+BASELINE_WINDOW = 20
+BASELINE_MIN_SAMPLES = 5
+IMAGE_RATIO = 0.2
+DURATION_RATIO = 0.5
+DEPENDENCY_RATIO = 0.3
+
+METRIC_LABELS = {
+    "image_size": "镜像体积",
+    "duration": "构建时长",
+    "dependency_size": "依赖总体积",
+}
 
 
 def _max_size(files: list[dict[str, Any]] | None) -> int | None:
@@ -114,16 +127,186 @@ async def enrich_run_metrics(
     return {"updated": updated, "total": len(rows)}
 
 
-def _anomaly_flags(values: list[float | None], ratio: float) -> tuple[list[bool], float | None]:
-    present = sorted(v for v in values if v is not None)
-    if len(present) < 5:
-        return [False] * len(values), None
+def robust_baseline(values: list[float | None], ratio: float) -> dict[str, float] | None:
+    """计算中位数与 MAD 基线；样本不足返回 None。"""
+    present = [float(value) for value in values if value is not None]
+    if len(present) < BASELINE_MIN_SAMPLES:
+        return None
     base = median(present)
-    threshold = base * (1 + ratio)
-    return [
-        v is not None and v > threshold and base > 0
-        for v in values
-    ], base
+    mad = median([abs(value - base) for value in present])
+    return {
+        "median": base,
+        "mad": mad,
+        "threshold": base * (1 + ratio),
+        "samples": len(present),
+    }
+
+
+def _trailing_flags(
+    runs: list[ReleaseBuildRun],
+    values: list[float | None],
+    ratio: float,
+) -> list[dict[str, Any]]:
+    """按时间顺序对每个点用此前若干成功构建计算滚动基线。"""
+    history: list[float] = []
+    points: list[dict[str, Any]] = []
+    for run, value in zip(runs, values, strict=False):
+        baseline = robust_baseline(history[-BASELINE_WINDOW:], ratio)
+        anomaly = bool(
+            baseline
+            and str(run.status or "").lower() == "success"
+            and value is not None
+            and baseline["median"] > 0
+            and value > baseline["threshold"]
+        )
+        points.append({
+            "value": value,
+            "anomaly": anomaly,
+            "baseline": baseline,
+        })
+        if str(run.status or "").lower() == "success" and value is not None:
+            history.append(float(value))
+    return points
+
+
+async def _dependency_totals(
+    db: AsyncSession, run_ids: list[int]
+) -> dict[int, int]:
+    """按 (包名, 版本) 去重后的依赖体积合计，避免按 path 重复计数。"""
+    if not run_ids:
+        return {}
+    rows = (await db.execute(
+        select(
+            ReleaseThirdPartyDependency.run_id,
+            ReleaseThirdPartyDependency.name,
+            ReleaseThirdPartyDependency.version,
+            func.max(ReleaseThirdPartyDependency.size_bytes),
+        )
+        .where(
+            ReleaseThirdPartyDependency.run_id.in_(run_ids),
+            ReleaseThirdPartyDependency.size_bytes.is_not(None),
+        )
+        .group_by(
+            ReleaseThirdPartyDependency.run_id,
+            ReleaseThirdPartyDependency.name,
+            ReleaseThirdPartyDependency.version,
+        )
+    )).all()
+    totals: dict[int, int] = defaultdict(int)
+    for run_id, _name, _version, size in rows:
+        if size:
+            totals[run_id] += int(size)
+    return dict(totals)
+
+
+def _metric_finding(
+    metric: str,
+    *,
+    run_id: int,
+    actual: float,
+    baseline: dict[str, float],
+    ratio: float,
+) -> dict[str, Any]:
+    label = METRIC_LABELS.get(metric, metric)
+    return {
+        "rule_id": None,
+        "rule_name": "metric-anomaly",
+        "left_component": label,
+        "right_component": None,
+        "status": "warning",
+        "severity": "warn",
+        "confidence": 0.75,
+        "message": (
+            f"{label}异常：本次 {actual:.0f}，基线中位数 {baseline['median']:.0f}，"
+            f"阈值 {baseline['threshold']:.0f}（样本 {int(baseline['samples'])}）"
+        ),
+        "evidence": {
+            "kind": "metric_anomaly",
+            "metric": metric,
+            "run_id": run_id,
+            "actual": actual,
+            "baseline": baseline["median"],
+            "mad": baseline["mad"],
+            "threshold": baseline["threshold"],
+            "samples": baseline["samples"],
+            "ratio": ratio,
+        },
+    }
+
+
+async def build_metric_findings(
+    db: AsyncSession, run: ReleaseBuildRun | None
+) -> list[dict[str, Any]]:
+    """为单次成功构建生成体积 / 时长异常 finding，基线取同分支最近 20 次成功构建。"""
+    if run is None or str(run.status or "").lower() != "success":
+        return []
+
+    stmt = select(ReleaseBuildRun).where(
+        ReleaseBuildRun.workflow_id == run.workflow_id,
+        ReleaseBuildRun.id != run.id,
+        ReleaseBuildRun.status == "success",
+    )
+    if run.created_at_remote is not None:
+        stmt = stmt.where(
+            ReleaseBuildRun.created_at_remote < run.created_at_remote
+        )
+    else:
+        stmt = stmt.where(ReleaseBuildRun.id < run.id)
+    if run.branch:
+        stmt = stmt.where(ReleaseBuildRun.branch == run.branch)
+    prior_runs = (await db.execute(
+        stmt.order_by(ReleaseBuildRun.created_at_remote.desc()).limit(BASELINE_WINDOW)
+    )).scalars().all()
+
+    findings: list[dict[str, Any]] = []
+    if run.image_size_bytes:
+        baseline = robust_baseline(
+            [r.image_size_bytes for r in prior_runs], IMAGE_RATIO
+        )
+        if baseline and run.image_size_bytes > baseline["threshold"]:
+            findings.append(_metric_finding(
+                "image_size",
+                run_id=run.id,
+                actual=float(run.image_size_bytes),
+                baseline=baseline,
+                ratio=IMAGE_RATIO,
+            ))
+
+    duration = float(run.wall_duration or run.exec_duration or 0)
+    if duration > 0:
+        baseline = robust_baseline(
+            [
+                float(r.wall_duration or r.exec_duration or 0)
+                for r in prior_runs
+                if (r.wall_duration or r.exec_duration)
+            ],
+            DURATION_RATIO,
+        )
+        if baseline and duration > baseline["threshold"]:
+            findings.append(_metric_finding(
+                "duration",
+                run_id=run.id,
+                actual=duration,
+                baseline=baseline,
+                ratio=DURATION_RATIO,
+            ))
+
+    prior_ids = [r.id for r in prior_runs]
+    totals = await _dependency_totals(db, prior_ids)
+    current_total = (await _dependency_totals(db, [run.id])).get(run.id)
+    if current_total:
+        baseline = robust_baseline(
+            [totals.get(r.id) for r in prior_runs], DEPENDENCY_RATIO
+        )
+        if baseline and current_total > baseline["threshold"]:
+            findings.append(_metric_finding(
+                "dependency_size",
+                run_id=run.id,
+                actual=float(current_total),
+                baseline=baseline,
+                ratio=DEPENDENCY_RATIO,
+            ))
+    return findings
 
 
 async def metrics_trend(
@@ -147,55 +330,72 @@ async def metrics_trend(
         stmt = stmt.where(ReleaseBuildRun.branch == branch)
     runs = (await db.execute(stmt)).scalars().all()
     run_ids = [r.id for r in runs]
-
-    dep_totals: dict[int, int] = {}
-    if run_ids:
+    dep_totals = await _dependency_totals(db, run_ids)
+    top_dependencies: list[dict[str, Any]] = []
+    if runs:
+        latest_run = runs[-1]
         rows = (await db.execute(
             select(
-                ReleaseThirdPartyDependency.run_id,
-                func.sum(ReleaseThirdPartyDependency.size_bytes),
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+                func.max(ReleaseThirdPartyDependency.size_bytes).label("size_bytes"),
             )
             .where(
-                ReleaseThirdPartyDependency.run_id.in_(run_ids),
+                ReleaseThirdPartyDependency.run_id == latest_run.id,
                 ReleaseThirdPartyDependency.size_bytes.is_not(None),
             )
-            .group_by(ReleaseThirdPartyDependency.run_id)
+            .group_by(
+                ReleaseThirdPartyDependency.name,
+                ReleaseThirdPartyDependency.version,
+            )
+            .order_by(func.max(ReleaseThirdPartyDependency.size_bytes).desc())
+            .limit(10)
         )).all()
-        dep_totals = {row[0]: int(row[1]) for row in rows if row[1]}
+        top_dependencies = [
+            {
+                "name": row[0],
+                "version": row[1],
+                "size_bytes": int(row[2]) if row[2] else None,
+            }
+            for row in rows
+        ]
 
     def _label(run: ReleaseBuildRun) -> str:
         return run.created_at_remote.strftime("%m-%d %H:%M") if run.created_at_remote else f"#{run.github_run_id}"
 
     duration_values = [
-        (r.wall_duration or r.exec_duration) for r in runs
+        float(r.wall_duration or r.exec_duration or 0) or None for r in runs
     ]
     image_values = [r.image_size_bytes for r in runs]
     dep_values = [dep_totals.get(r.id) for r in runs]
 
-    duration_flags, duration_base = _anomaly_flags(duration_values, 1.5)
-    image_flags, image_base = _anomaly_flags(image_values, 0.2)
-    dep_flags, dep_base = _anomaly_flags(dep_values, 0.3)
-
     anomalies: list[dict[str, Any]] = []
 
-    def series(values, flags, base, unit) -> list[dict[str, Any]]:
+    def series(values, ratio, metric) -> list[dict[str, Any]]:
+        points = _trailing_flags(runs, values, ratio)
         out = []
-        for run, value, flag in zip(runs, values, flags, strict=False):
+        for run, value, point in zip(runs, values, points, strict=False):
+            base = point["baseline"]
             out.append({
                 "date": _label(run),
                 "run_id": run.id,
                 "github_run_id": run.github_run_id,
                 "value": value,
-                "anomaly": flag,
+                "anomaly": point["anomaly"],
+                "baseline": base["median"] if base else None,
+                "threshold": base["threshold"] if base else None,
             })
-            if flag:
+            if point["anomaly"] and base:
                 anomalies.append({
                     "run_id": run.id,
                     "github_run_id": run.github_run_id,
                     "date": _label(run),
-                    "metric": unit,
+                    "metric": metric,
                     "actual": value,
-                    "baseline": base,
+                    "baseline": base["median"],
+                    "mad": base["mad"],
+                    "threshold": base["threshold"],
+                    "samples": base["samples"],
                 })
         return out
 
@@ -203,8 +403,9 @@ async def metrics_trend(
         "workflow_id": workflow_id,
         "branch": branch,
         "days": days,
-        "image_size": series(image_values, image_flags, image_base, "image_size"),
-        "duration": series(duration_values, duration_flags, duration_base, "duration"),
-        "dependency_size": series(dep_values, dep_flags, dep_base, "dependency_size"),
+        "image_size": series(image_values, IMAGE_RATIO, "image_size"),
+        "duration": series(duration_values, DURATION_RATIO, "duration"),
+        "dependency_size": series(dep_values, DEPENDENCY_RATIO, "dependency_size"),
+        "top_dependencies": top_dependencies,
         "anomalies": anomalies,
     }

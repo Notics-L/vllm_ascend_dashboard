@@ -20,6 +20,7 @@ from infrastructure.persistence.models import (
     ReleaseBuildRun,
     ReleaseWorkflow,
 )
+from release_management.dependency_parser import parse_repository_dependency_edges
 from release_management.metric_parse import parse_image_size_bytes
 from release_management.parser import JobNameParser
 from release_management.runtime_signal_service import RuntimeSignalService
@@ -494,7 +495,9 @@ class ReleaseWorkflowCollector:
                     f"Failed to detect third-party repository files for run {run_record_id}: {e}"
                 )
 
-        await self._store_phase_snapshots(run_record_id, repo_items, detected)
+        await self._store_phase_snapshots(
+            run_record_id, repo_items, detected, repo_files
+        )
 
         total = len(detected) + len(repo_items)
         if total:
@@ -509,6 +512,7 @@ class ReleaseWorkflowCollector:
         run_record_id: int,
         repo_items: list[dict],
         log_items: list[dict],
+        repo_files: dict[str, str] | None = None,
     ) -> None:
         """将多来源条目写入 declared / resolved / observed 三阶段快照。"""
         run = await self.db.get(ReleaseBuildRun, run_record_id)
@@ -534,6 +538,7 @@ class ReleaseWorkflowCollector:
 
         builder = SnapshotBuilder(self.db)
         stored = 0
+        dependency_edges = parse_repository_dependency_edges(repo_files or {})
         try:
             for phase, items in phases:
                 if not items:
@@ -546,6 +551,7 @@ class ReleaseWorkflowCollector:
                     commit_sha=run.commit_sha,
                     branch=run.branch,
                     result=result,
+                    edges=dependency_edges if phase == PHASE_RESOLVED else None,
                 )
                 stored += 1
             if stored:

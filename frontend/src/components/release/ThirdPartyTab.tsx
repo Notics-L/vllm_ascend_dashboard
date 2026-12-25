@@ -91,6 +91,7 @@ import {
   previewBaselineImport,
   commitBaselineImport,
   getThirdPartyRuns,
+  getThirdPartyBranches,
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
   getThirdPartyMetricsTrend,
@@ -111,6 +112,7 @@ import {
   type ThirdPartyBaselineImportPreview,
   type ThirdPartyVersionHistory,
   type ThirdPartyRunItem,
+  type ThirdPartyBranchInfo,
   type ThirdPartySnapshot,
   type ThirdPartySnapshotComponent,
   type ThirdPartyRunDiff,
@@ -142,6 +144,15 @@ function formatCount(value?: number | null): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`
   return String(value)
+}
+
+function formatSeconds(value?: number | null): string {
+  if (value == null || value <= 0) return '—'
+  if (value < 60) return `${Math.round(value)}s`
+  const minutes = Math.floor(value / 60)
+  if (minutes < 60) return `${minutes}m ${Math.round(value % 60)}s`
+  const hours = Math.floor(minutes / 60)
+  return `${hours}h ${minutes % 60}m`
 }
 
 /* ===================== 基线状态标签 ===================== */
@@ -190,38 +201,102 @@ function VersionHistoryDrawer({
   const [loading, setLoading] = useState(false)
   const [history, setHistory] = useState<ThirdPartyVersionHistory[]>([])
   const [view, setView] = useState<'table' | 'timeline'>('timeline')
+  const [onlyChanges, setOnlyChanges] = useState(true)
+  const [visibleCount, setVisibleCount] = useState(20)
 
   useEffect(() => {
     if (!open || !componentName) return
     setLoading(true)
-    getVersionHistory(componentName, 50, branch || undefined)
+    getVersionHistory(componentName, 100, branch || undefined)
       .then((data) => setHistory(data))
       .catch(() => message.error('加载版本历史失败'))
       .finally(() => setLoading(false))
   }, [open, componentName, branch])
 
-  const timelineItems = history.map((r, index) => {
-    const older = history[index + 1]
-    const changed = !!older && older.version !== r.version
+  useEffect(() => {
+    setVisibleCount(20)
+  }, [onlyChanges, componentName, branch, open])
+
+  const runGroups = useMemo(() => {
+    type Group = {
+      runId: number
+      versions: string[]
+      branch: string | null
+      commitSha?: string
+      status?: string
+      usedAt: string
+      imageSize?: number | null
+      wallDuration?: number | null
+      execDuration?: number | null
+    }
+    const map = new Map<number, Group>()
+    for (const item of history) {
+      const existing = map.get(item.run_id)
+      if (!existing) {
+        map.set(item.run_id, {
+          runId: item.run_id,
+          versions: [item.version],
+          branch: item.branch,
+          commitSha: item.commit_sha,
+          status: item.status,
+          usedAt: item.used_at,
+          imageSize: item.image_size_bytes,
+          wallDuration: item.wall_duration,
+          execDuration: item.exec_duration,
+        })
+      } else if (!existing.versions.includes(item.version)) {
+        existing.versions.push(item.version)
+      }
+    }
+    const list = Array.from(map.values())
+    return list.map((group, index) => {
+      const older = list[index + 1]
+      const sameAsOlder = older
+        ? [...group.versions].sort().join('|') === [...older.versions].sort().join('|')
+        : false
+      return {
+        ...group,
+        changed: !!older && !sameAsOlder,
+        isLatest: index === 0,
+      }
+    })
+  }, [history])
+
+  const changeCount = runGroups.filter((group) => group.changed).length
+  const filteredGroups = useMemo(
+    () => onlyChanges ? runGroups.filter((group, index) => group.changed || index === 0) : runGroups,
+    [runGroups, onlyChanges],
+  )
+  const visibleGroups = filteredGroups.slice(0, visibleCount)
+
+  const timelineItems = visibleGroups.map((group) => {
+    const multiple = group.versions.length > 1
     return {
-      color: changed ? 'orange' : 'gray',
-      dot: changed ? <ClockCircleOutlined /> : undefined,
+      color: group.changed ? 'orange' : 'gray',
+      dot: group.changed ? <ClockCircleOutlined /> : undefined,
       children: (
         <div>
           <Space size={6} wrap>
-            <Tag style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>{r.version}</Tag>
-            {changed ? <Tag color="orange">变更</Tag> : <Tag>相同</Tag>}
-            <RunStatusTag status={r.status} />
-            <Text type="secondary" style={{ fontSize: 12 }}>{formatTimezone(r.used_at)}</Text>
+            {group.versions.map((version) => (
+              <Tag key={version} style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>{version}</Tag>
+            ))}
+            {multiple && <Tag color="red">同一次构建多版本</Tag>}
+            {group.changed
+              ? <Tag color="orange">变更</Tag>
+              : group.isLatest ? <Tag color="blue">当前</Tag> : <Tag>相同</Tag>}
+            <RunStatusTag status={group.status} />
+            <Text type="secondary" style={{ fontSize: 12 }}>{formatTimezone(group.usedAt)}</Text>
           </Space>
           <div style={{ marginTop: 4, fontSize: 12, color: '#8c8c8c' }}>
-            分支 {r.branch || '—'} · commit {r.commit_sha || '—'}
+            #{group.runId} · 分支 {group.branch || '—'} · commit {group.commitSha || '—'}
+            {' '}· 镜像 {formatBytes(group.imageSize)}
+            {' '}· 耗时 {formatSeconds(group.wallDuration ?? group.execDuration)}
             {onSelectRun && (
               <Button
                 type="link"
                 size="small"
                 style={{ paddingInline: 8 }}
-                onClick={() => { onSelectRun(r.run_id); onClose() }}
+                onClick={() => { onSelectRun(group.runId); onClose() }}
               >
                 查看该次体检
               </Button>
@@ -260,7 +335,33 @@ function VersionHistoryDrawer({
             ) : history.length === 0 ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无版本历史" />
             ) : (
-              <Timeline items={timelineItems} style={{ marginTop: 8 }} />
+              <div>
+                <Space wrap style={{ marginBottom: 12 }}>
+                  <Switch
+                    size="small"
+                    checked={onlyChanges}
+                    onChange={setOnlyChanges}
+                    checkedChildren="仅看变更"
+                    unCheckedChildren="全部"
+                  />
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    共 {runGroups.length} 次构建，{changeCount} 次版本变更；同一次构建的多个版本合并展示
+                  </Text>
+                </Space>
+                {visibleGroups.length === 0 ? (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无版本变更记录" />
+                ) : (
+                  <Timeline items={timelineItems} style={{ marginTop: 8 }} />
+                )}
+                {filteredGroups.length > visibleCount && (
+                  <Button
+                    onClick={() => setVisibleCount((count) => count + 20)}
+                    style={{ marginTop: 4 }}
+                  >
+                    加载更多（还有 {filteredGroups.length - visibleCount} 次构建）
+                  </Button>
+                )}
+              </div>
             ),
           },
           {
@@ -315,6 +416,18 @@ function VersionHistoryDrawer({
             dataIndex: 'status',
             width: 96,
             render: (v?: string) => <RunStatusTag status={v} />,
+          },
+          {
+            title: '镜像体积',
+            dataIndex: 'image_size_bytes',
+            width: 110,
+            render: (v?: number | null) => formatBytes(v),
+          },
+          {
+            title: '构建耗时',
+            dataIndex: 'wall_duration',
+            width: 110,
+            render: (_: unknown, r: ThirdPartyVersionHistory) => formatSeconds(r.wall_duration ?? r.exec_duration),
           },
           { title: '时间', dataIndex: 'used_at', width: 168, render: (v: string) => <span style={{ whiteSpace: 'nowrap' }}>{formatTimezone(v)}</span> },
         ]}
@@ -914,6 +1027,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   /* ─── 工作流 & 执行选择 ─── */
   const [wfId, setWfId] = useState<number | undefined>()
   const [branch, setBranch] = useState<string | undefined>()
+  const [sharedBranches, setSharedBranches] = useState<ThirdPartyBranchInfo[]>([])
+  const [sharedBranchSource, setSharedBranchSource] = useState('')
   const [runs, setRuns] = useState<ThirdPartyRunItem[]>([])
   const [runsLoading, setRunsLoading] = useState(false)
   const [selectedRunId, setSelectedRunId] = useState<number | undefined>()
@@ -979,21 +1094,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   }, [externalWorkflows, selectedIds])
 
   /* ─── 加载执行列表 ─── */
-  const loadRuns = useCallback(async (wf: number | undefined) => {
+  const loadRuns = useCallback(async (wf: number | undefined, targetBranch?: string) => {
     setRunsLoading(true)
     setRuns([])
     setSelectedRunId(undefined)
-    setBranch(undefined)
     setSnapshot(null)
     setDiff(null)
     try {
-      const data = await getThirdPartyRuns(wf, 100)
+      const data = await getThirdPartyRuns(wf, 100, targetBranch)
       setRuns(data)
-      const targetBranch = data[0]?.branch || undefined
-      setBranch(targetBranch)
-      const candidates = targetBranch ? data.filter((r) => r.branch === targetBranch) : data
-      if (candidates.length > 0) {
-        setSelectedRunId(candidates[0].id)
+      if (data.length > 0) {
+        setSelectedRunId(data[0].id)
       }
     } catch {
       message.error('加载执行列表失败')
@@ -1001,17 +1112,6 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       setRunsLoading(false)
     }
   }, [])
-
-  const branchOptions = useMemo(() => {
-    const seen = new Set<string>()
-    const opts: { label: string; value: string }[] = []
-    for (const r of runs) {
-      if (!r.branch || seen.has(r.branch)) continue
-      seen.add(r.branch)
-      opts.push({ label: r.branch, value: r.branch })
-    }
-    return opts
-  }, [runs])
 
   const loadSnapshot = useCallback(async (runId: number) => {
     setSnapshotLoading(true)
@@ -1209,8 +1309,38 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 工作流切换 ─── */
   useEffect(() => {
-    if (wfId) loadRuns(wfId)
-  }, [wfId, loadRuns])
+    if (wfId && branch) loadRuns(wfId, branch)
+  }, [wfId, branch, loadRuns])
+
+  /* ─── 共享分支列表 ─── */
+  useEffect(() => {
+    if (!wfId) {
+      setSharedBranches([])
+      setSharedBranchSource('')
+      return
+    }
+    let cancelled = false
+    getThirdPartyBranches(wfId)
+      .then((data) => {
+        if (cancelled) return
+        const list = data.branches || []
+        setSharedBranches(list)
+        setSharedBranchSource(data.source || '')
+        setBranch((prev) => {
+          if (prev && list.some((item) => item.name === prev)) return prev
+          const preferred = list.find((item) => item.name === 'main')
+          return preferred?.name || list[0]?.name || prev
+        })
+      })
+      .catch(() => {
+        if (cancelled) return
+        setSharedBranches([])
+        setSharedBranchSource('')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [wfId])
 
   const loadDepTree = useCallback(async (runId: number) => {
     setDepTreeLoading(true)
@@ -1764,7 +1894,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       const result = await redetectThirdParty(selectedRunId)
       message.success(`补采完成，检测到 ${result.detected} 个组件`)
       await loadSnapshot(selectedRunId)
-      if (wfId) loadRuns(wfId)
+      if (wfId) loadRuns(wfId, branch)
     } catch {
       message.error('补采失败')
     } finally {
@@ -1816,36 +1946,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {/* 选择器 */}
       <Row gutter={[16, 12]} style={{ marginBottom: 16 }} align="middle">
         <Col>
-          <Select
-            value={wfId}
-            onChange={(v) => { setWfId(v); setSelectedRunId(undefined) }}
-            style={{ width: 320 }}
-            placeholder="选择工作流"
-            showSearch
-            popupMatchSelectWidth={false}
-            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-            options={wfOptions.map(w => ({
-              label: `${w.workflow_name} · ${w.workflow_path}`,
-              value: w.id,
-              name: w.workflow_name,
-              path: w.workflow_path,
-            }))}
-            optionRender={(option) => {
-              const data = option.data as { name?: string; path?: string }
-              return (
-                <div>
-                  <div>{data.name || option.label}</div>
-                  <div style={{ fontSize: 12, color: '#8c8c8c' }}>{data.path}</div>
-                </div>
-              )
-            }}
-          />
-        </Col>
-        <Col>
           <Button
             icon={<DownOutlined />}
             loading={runsLoading}
-            disabled={!wfId}
+            disabled={!wfId || !branch}
             onClick={() => setRunPickerOpen(true)}
             style={{ width: 460, maxWidth: '100%', textAlign: 'left' }}
           >
@@ -1866,7 +1970,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </Button>
         </Col>
         <Col>
-          <Button icon={<ReloadOutlined />} onClick={() => { if (selectedRunId) loadSnapshot(selectedRunId); if (wfId) loadRuns(wfId) }}>
+          <Button icon={<ReloadOutlined />} onClick={() => { if (selectedRunId) loadSnapshot(selectedRunId); if (wfId) loadRuns(wfId, branch) }}>
             刷新
           </Button>
         </Col>
@@ -2681,7 +2785,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {!wfId ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="请先在“发布件体检”中选择工作流"
+          description="请先在顶部的共享选择器中选择工作流"
         />
       ) : !metrics || metrics.evaluated === 0 ? (
         <Text type="secondary">
@@ -2802,7 +2906,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {!wfId ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="请先在“发布件体检”中选择工作流"
+          description="请先在顶部的共享选择器中选择工作流"
         />
       ) : (
         <Table
@@ -2850,48 +2954,48 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     [runs, branch],
   )
   const durationTrend = useMemo(() => {
-    const points = trendRuns.map((r) => {
-      const seconds = r.wall_duration ?? r.exec_duration ?? null
-      return {
-        label: r.created_at ? formatTimezone(r.created_at).slice(5, 16) : `#${r.github_run_id}`,
-        runId: r.id,
-        minutes: seconds == null ? null : Math.round((seconds / 60) * 10) / 10,
-        components: r.component_count,
-      }
-    })
-    const values = points.map((p) => p.minutes).filter((v): v is number => v != null).sort((a, b) => a - b)
-    const median = values.length
-      ? values.length % 2
-        ? values[(values.length - 1) / 2]
-        : (values[values.length / 2 - 1] + values[values.length / 2]) / 2
-      : null
-    const threshold = median == null ? null : Math.round(median * 1.5 * 10) / 10
+    const backendPoints = metricsTrend?.duration || []
+    const runById = new Map(trendRuns.map((r) => [r.id, r]))
+    const points = backendPoints.length > 0
+      ? backendPoints.map((p) => ({
+        label: p.date,
+        runId: p.run_id,
+        minutes: p.value == null ? null : Math.round((p.value / 60) * 10) / 10,
+        components: runById.get(p.run_id)?.component_count ?? null,
+        anomaly: p.anomaly,
+      }))
+      : trendRuns.map((r) => {
+        const seconds = r.wall_duration ?? r.exec_duration ?? null
+        return {
+          label: r.created_at ? formatTimezone(r.created_at).slice(5, 16) : `#${r.github_run_id}`,
+          runId: r.id,
+          minutes: seconds == null ? null : Math.round((seconds / 60) * 10) / 10,
+          components: r.component_count,
+          anomaly: false,
+        }
+      })
+    const lastBaseline = [...backendPoints].reverse().find((p) => p.baseline != null)
+    const lastThreshold = [...backendPoints].reverse().find((p) => p.threshold != null)
+    const median = lastBaseline?.baseline == null
+      ? null
+      : Math.round((lastBaseline.baseline / 60) * 10) / 10
+    const threshold = lastThreshold?.threshold == null
+      ? null
+      : Math.round((lastThreshold.threshold / 60) * 10) / 10
     return {
-      points: points.map((p) => ({
-        ...p,
-        anomaly: threshold != null && p.minutes != null && p.minutes > threshold,
-      })),
+      points,
       median,
       threshold,
     }
-  }, [trendRuns])
+  }, [trendRuns, metricsTrend])
 
   const healthTrendTab = (
     <div>
       <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
         <Space wrap>
-          <Text strong>分支</Text>
-          <Select
-            value={branch}
-            onChange={setBranch}
-            style={{ width: 220 }}
-            placeholder="选择分支"
-            showSearch
-            options={branchOptions}
-            disabled={!wfId}
-          />
           <Text type="secondary" style={{ fontSize: 12 }}>
-            趋势基于该工作流分支近 30 天构建；异常按中位数阈值标注
+            趋势基于顶部所选工作流与分支近 30 天构建；异常标记来自后端中位数与 MAD 基线
+            {branch ? `（当前分支：${branch}）` : ''}
           </Text>
         </Space>
       </Card>
@@ -3009,6 +3113,84 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </div>
         )}
       </Card>
+      {metricsTrend && (metricsTrend.top_dependencies?.length || 0) > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><FolderOpenOutlined /> 最近一次构建的 Top 依赖体积</span>}
+        >
+          <div style={{ height: Math.max(220, (metricsTrend.top_dependencies?.length || 0) * 32) }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                layout="vertical"
+                data={(metricsTrend.top_dependencies || []).map((item) => ({
+                  label: `${item.name}${item.version ? ` ${item.version}` : ''}`,
+                  mb: item.size_bytes == null ? 0 : Math.round((item.size_bytes / 1024 / 1024) * 10) / 10,
+                }))}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" unit="MB" fontSize={12} />
+                <YAxis type="category" dataKey="label" width={220} fontSize={12} />
+                <RechartsTooltip />
+                <Bar dataKey="mb" name="依赖体积(MB)" fill="#FA8C16" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend && metricsTrend.anomalies.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><ExclamationCircleOutlined /> 最近异常</span>}
+        >
+          <Table
+            size="small"
+            pagination={false}
+            rowKey={(record) => `${record.run_id}-${record.metric}`}
+            dataSource={metricsTrend.anomalies}
+            columns={[
+              { title: '时间', dataIndex: 'date', width: 130 },
+              {
+                title: '指标',
+                dataIndex: 'metric',
+                width: 130,
+                render: (value: string) => ({
+                  image_size: '镜像体积',
+                  duration: '构建时长',
+                  dependency_size: '依赖总体积',
+                }[value] || value),
+              },
+              {
+                title: '实际值',
+                dataIndex: 'actual',
+                render: (value: number | null, record) => {
+                  if (value == null) return '—'
+                  if (record.metric === 'duration') return formatSeconds(value)
+                  return formatBytes(value)
+                },
+              },
+              {
+                title: '阈值',
+                dataIndex: 'threshold',
+                render: (value: number | null | undefined, record) => {
+                  if (value == null) return '—'
+                  if (record.metric === 'duration') return formatSeconds(value)
+                  return formatBytes(value)
+                },
+              },
+              {
+                title: '基线样本',
+                dataIndex: 'samples',
+                width: 100,
+                render: (value?: number | null) => value ?? '—',
+              },
+            ]}
+          />
+        </Card>
+      )}
     </div>
   )
 
@@ -3016,7 +3198,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     {
       key: 'branch',
       label: <span><BranchesOutlined /> 分支提前预检</span>,
-      children: <BranchPreflightTab workflows={wfOptions} />,
+      children: (
+        <BranchPreflightTab
+          workflowId={wfId}
+          branch={branch}
+          branches={sharedBranches}
+          branchSource={sharedBranchSource}
+        />
+      ),
     },
     {
       key: 'inspection',
@@ -3042,6 +3231,55 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   return (
     <div className="third-party-tab">
+      <Card bordered={false} size="small" style={{ marginBottom: 12 }}>
+        <Row gutter={[16, 12]} align="middle">
+          <Col>
+            <Text strong>工作流</Text>
+            <Select
+              value={wfId}
+              onChange={(v) => { setWfId(v); setSelectedRunId(undefined) }}
+              style={{ width: 320, marginLeft: 8 }}
+              placeholder="选择工作流"
+              showSearch
+              popupMatchSelectWidth={false}
+              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+              options={wfOptions.map((w) => ({
+                label: `${w.workflow_name} · ${w.workflow_path}`,
+                value: w.id,
+                name: w.workflow_name,
+                path: w.workflow_path,
+              }))}
+              optionRender={(option) => {
+                const data = option.data as { name?: string; path?: string }
+                return (
+                  <div>
+                    <div>{data.name || option.label}</div>
+                    <div style={{ fontSize: 12, color: '#8c8c8c' }}>{data.path}</div>
+                  </div>
+                )
+              }}
+            />
+          </Col>
+          <Col>
+            <Text strong>分支</Text>
+            <Select
+              value={branch}
+              onChange={(v) => { setBranch(v); setSelectedRunId(undefined) }}
+              style={{ width: 220, marginLeft: 8 }}
+              placeholder="选择分支"
+              showSearch
+              loading={runsLoading}
+              disabled={!wfId}
+              options={sharedBranches.map((item) => ({ label: item.name, value: item.name }))}
+            />
+          </Col>
+          <Col>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              四个 Tab 共用该上下文；分支列表来源：{sharedBranchSource || '—'}
+            </Text>
+          </Col>
+        </Row>
+      </Card>
       <Tabs items={tabItems} size="large" />
 
       {/* 构建执行选择 Modal */}
@@ -3050,10 +3288,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         runs={runs}
         loading={runsLoading}
         selectedRunId={selectedRunId}
-        emptyText={wfId ? '该工作流暂无可选构建执行' : '请先选择工作流'}
+        emptyText={wfId && branch ? '该分支暂无可选构建执行' : '请先选择工作流与分支'}
         onClose={() => setRunPickerOpen(false)}
         onSelect={(record) => { setSelectedRunId(record.id); setBranch(record.branch || undefined); setRunPickerOpen(false) }}
-        onRefresh={() => { if (wfId) loadRuns(wfId) }}
+        onRefresh={() => { if (wfId) loadRuns(wfId, branch) }}
       />
 
       {/* 版本历史 Modal */}

@@ -9,7 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import ReleaseSnapshot, ReleaseWorkflow
-from release_management.dependency_parser import parse_repository_files
+from release_management.dependency_parser import (
+    parse_repository_dependency_edges,
+    parse_repository_files,
+)
 from release_management.gate_apply import CONCLUSION_MAP, build_summary, evaluate_gate
 from release_management.preflight_service import PreflightService
 from release_management.release_notification_service import (
@@ -104,17 +107,18 @@ async def collect_commit_snapshots(
     workflow_id: int,
     commit_sha: str,
     branch: str | None,
+    refresh: bool = False,
 ) -> int:
     """为尚无快照的 commit 采集 declared / resolved 快照，返回写入阶段数。"""
     from release_management.collector import select_dependency_files
 
     existing = (await db.execute(
-        select(ReleaseSnapshot.id).where(
+        select(ReleaseSnapshot.phase).where(
             ReleaseSnapshot.workflow_id == workflow_id,
             ReleaseSnapshot.commit_sha == commit_sha,
         )
     )).scalars().all()
-    if existing:
+    if existing and not refresh:
         return len(existing)
 
     try:
@@ -141,6 +145,7 @@ async def collect_commit_snapshots(
 
     builder = SnapshotBuilder(db)
     stored = 0
+    dependency_edges = parse_repository_dependency_edges(files)
     for phase, phase_items in (
         (PHASE_DECLARED, declared_items),
         (PHASE_RESOLVED, lock_items),
@@ -155,6 +160,7 @@ async def collect_commit_snapshots(
             commit_sha=commit_sha,
             branch=branch,
             result=result,
+            edges=dependency_edges if phase == PHASE_RESOLVED else None,
         )
         stored += 1
     if stored:

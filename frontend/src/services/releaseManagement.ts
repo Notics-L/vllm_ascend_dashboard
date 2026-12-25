@@ -271,6 +271,9 @@ export interface ThirdPartyVersionHistory {
   commit_sha?: string
   status?: string
   used_at: string
+  image_size_bytes?: number | null
+  wall_duration?: number | null
+  exec_duration?: number | null
 }
 
 export interface ComplianceCheckResult {
@@ -1197,9 +1200,12 @@ export interface ThirdPartyBranchPreflightResult {
     branch: string | null
     commit_sha: string
     created_at: string | null
+    image_size_bytes?: number | null
+    wall_duration?: number | null
+    exec_duration?: number | null
   } | null
   snapshots: number
-  collected: number
+  collected?: number
   preflight: {
     id: number
     commit_sha: string
@@ -1218,6 +1224,14 @@ export const getThirdPartyBranches = async (workflowId: number) => {
   return response.data
 }
 
+export const getThirdPartyBranchOverview = async (workflowId: number, branch: string) => {
+  const response = await api.get<ThirdPartyBranchPreflightResult>(
+    '/release-management/third-party/branch-overview',
+    { params: { workflow_id: workflowId, branch } },
+  )
+  return response.data
+}
+
 export const runThirdPartyBranchPreflight = async (workflowId: number, branch: string, refresh = false) => {
   const response = await api.post<ThirdPartyBranchPreflightResult>('/release-management/third-party/branch-preflight', null, {
     params: { workflow_id: workflowId, branch, refresh },
@@ -1231,6 +1245,8 @@ export interface MetricTrendPoint {
   github_run_id: number
   value: number | null
   anomaly: boolean
+  baseline?: number | null
+  threshold?: number | null
 }
 
 export interface MetricsTrendResult {
@@ -1240,6 +1256,7 @@ export interface MetricsTrendResult {
   image_size: MetricTrendPoint[]
   duration: MetricTrendPoint[]
   dependency_size: MetricTrendPoint[]
+  top_dependencies?: Array<{ name: string; version: string | null; size_bytes: number | null }>
   anomalies: Array<{
     run_id: number
     github_run_id: number
@@ -1247,6 +1264,9 @@ export interface MetricsTrendResult {
     metric: string
     actual: number | null
     baseline: number | null
+    mad?: number | null
+    threshold?: number | null
+    samples?: number | null
   }>
 }
 
@@ -1666,4 +1686,3 @@ export const recomputeRuntimeSignals = async (
   )
   return response.data
 }
-

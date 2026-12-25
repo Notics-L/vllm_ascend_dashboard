@@ -10,6 +10,7 @@ from infrastructure.persistence.models import (
     ReleaseBuildRun,
     ReleaseCompatFinding,
     ReleaseCompatRule,
+    ReleaseDependencyEdge,
     ReleasePreflightResult,
     ReleaseSnapshot,
     ReleaseSnapshotItem,
@@ -21,7 +22,9 @@ from release_management.compat_engine import (
     evaluate_snapshot,
     summarize,
 )
+from release_management.dependency_audit import audit_dependency_constraints
 from release_management.preflight_store import replace_findings, save_preflight_result
+from release_management.release_metric_service import build_metric_findings
 from release_management.release_upstream_matrix import (
     evaluate_matrix,
 )
@@ -116,6 +119,25 @@ class PreflightService:
         for snapshot in snapshots:
             items_by_phase[snapshot.phase] = await self._items(snapshot.id)
         stage_findings = detect_stage_conflicts(items_by_phase)
+
+        resolved_snapshot_ids = [
+            snapshot.id for snapshot in snapshots if snapshot.phase == "resolved"
+        ]
+        edges: list[ReleaseDependencyEdge] = []
+        if resolved_snapshot_ids:
+            edges = list((await self.db.execute(
+                select(ReleaseDependencyEdge).where(
+                    ReleaseDependencyEdge.snapshot_id.in_(resolved_snapshot_ids)
+                )
+            )).scalars().all())
+        dependency_findings = audit_dependency_constraints(
+            declared_items=items_by_phase.get("declared", []),
+            resolved_items=items_by_phase.get("resolved", []),
+            edges=edges,
+        )
+        run = await self.db.get(ReleaseBuildRun, run_id) if run_id else None
+        metric_findings = await build_metric_findings(self.db, run)
+
         versions: dict[str, str] = {}
         for phase in ("resolved", "declared", "observed"):
             for item in items_by_phase.get(phase, []):
@@ -136,11 +158,21 @@ class PreflightService:
         for snapshot in snapshots:
             items = items_by_phase.get(snapshot.phase, [])
             result = evaluate_snapshot(snapshot, items, rules, env_override)
-            extra_findings = (
-                [*stage_findings, *matrix_findings]
-                if snapshot.phase == "declared"
-                else []
+            extra_findings: list[dict[str, Any]] = []
+            if snapshot.phase == "declared":
+                extra_findings.extend(stage_findings)
+                extra_findings.extend(matrix_findings)
+                if "resolved" not in items_by_phase:
+                    extra_findings.extend(dependency_findings)
+            if snapshot.phase == "resolved":
+                extra_findings.extend(dependency_findings)
+            metric_phase = (
+                "observed" if "observed" in items_by_phase
+                else "resolved" if "resolved" in items_by_phase
+                else "declared"
             )
+            if snapshot.phase == metric_phase and metric_findings:
+                extra_findings.extend(metric_findings)
             if extra_findings:
                 result["findings"] = [
                     *result["findings"],

@@ -122,6 +122,9 @@ from database.migrations.release_third_party_source_metadata import (
 from database.migrations.release_third_party_dependency_tree import (
     run as migrate_release_third_party_dependency_tree,
 )
+from database.migrations.release_dependency_edges import (
+    run as migrate_release_dependency_edges,
+)
 from database.migrations.release_snapshot_phase_model import (
     run as migrate_release_snapshot_phase_model,
 )
@@ -228,6 +231,7 @@ async def migrate() -> None:
     release_tp_unique_result = await migrate_release_third_party_unique_version()
     await migrate_release_third_party_source_metadata()
     await migrate_release_third_party_dependency_tree()
+    await migrate_release_dependency_edges()
     await migrate_release_snapshot_phase_model()
     await migrate_release_multi_repo_scope()
     await migrate_release_compat_rules()

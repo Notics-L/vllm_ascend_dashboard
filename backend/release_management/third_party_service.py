@@ -474,6 +474,9 @@ class ThirdPartyService:
                 ReleaseBuildRun.branch,
                 ReleaseBuildRun.commit_sha,
                 ReleaseBuildRun.status,
+                ReleaseBuildRun.image_size_bytes,
+                ReleaseBuildRun.wall_duration,
+                ReleaseBuildRun.exec_duration,
             )
             .join(ReleaseBuildRun, ReleaseBuildRun.id == ReleaseThirdPartyVersion.run_id)
             .where(
@@ -504,6 +507,9 @@ class ThirdPartyService:
                 "commit_sha": (r.commit_sha or "")[:8],
                 "status": r.status,
                 "used_at": r.created_at_remote.isoformat() if r.created_at_remote else "",
+                "image_size_bytes": r.image_size_bytes,
+                "wall_duration": r.wall_duration,
+                "exec_duration": r.exec_duration,
             })
         return deduped
 
