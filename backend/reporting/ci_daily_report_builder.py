@@ -584,9 +584,14 @@ class CIDailyReportBuilder:
         start, end = request.start_utc, request.end_utc
 
         runs = await self._query_runs(request)
-        failure_records = await self._query_failure_records(request)
-        tracked_branch_map = await self._resolve_tracked_branch_map(runs)
+        raw_failure_records = await self._query_failure_records(request)
+        tracked_branch_map = await self._resolve_tracked_branch_map(runs, stats_only=True)
         tracked_run_ids = set(tracked_branch_map.keys())
+        failure_records = await self._filter_failure_records_for_stats(
+            raw_failure_records,
+            runs,
+            tracked_branch_map,
+        )
         run_by_id = {r.run_id: r for r in runs}
         attempt_by_run = {rid: extract_run_attempt(run.data) for rid, run in run_by_id.items()}
 
@@ -2166,11 +2171,16 @@ class CIDailyReportBuilder:
 
     # ---- stats ------------------------------------------------------------
 
-    async def _resolve_tracked_branch_map(self, runs: list[CIResult]) -> dict[int, str | None]:
-        """Return ``{run_id: custom_branch_or_none}`` for tracked pipelines.
+    async def _resolve_tracked_branch_map(
+        self,
+        runs: list[CIResult],
+        *,
+        stats_only: bool = False,
+    ) -> dict[int, str | None]:
+        """Return ``{run_id: custom_branch_or_none}`` for tracked (or stats-enabled) pipelines.
 
         仅收集不跟踪的流水线（如镜像构建、trackFailures=False 或未命中追踪规则的流水线）
-        不参与用例执行通过率统计。
+        以及关闭「参与统计」（participateStats=False）的流水线不参与综合报告用例通过率与失败统计。
         """
         if not runs:
             return {}
@@ -2200,12 +2210,102 @@ class CIDailyReportBuilder:
                     "event": run.event,
                 }
             )
-        return await resolve_tracked_branch_map_for_watch_config(self.db, watch_config, run_entries)
+        return await resolve_tracked_branch_map_for_watch_config(
+            self.db, watch_config, run_entries, stats_only=stats_only
+        )
 
-    async def _resolve_tracked_run_ids(self, runs: list[CIResult]) -> set[int]:
-        """Return run_ids belonging to tracked pipelines."""
-        tracked_map = await self._resolve_tracked_branch_map(runs)
+    async def _resolve_tracked_run_ids(
+        self,
+        runs: list[CIResult],
+        *,
+        stats_only: bool = False,
+    ) -> set[int]:
+        """Return run_ids belonging to tracked (or stats-enabled) pipelines."""
+        tracked_map = await self._resolve_tracked_branch_map(runs, stats_only=stats_only)
         return set(tracked_map.keys())
+
+    async def _filter_failure_records_for_stats(
+        self,
+        failure_records: list[DailyFailureRecord],
+        runs: list[CIResult],
+        stats_branch_map: dict[int, str | None],
+    ) -> list[DailyFailureRecord]:
+        """Exclude failure records from rules with ``participateStats=False`` in comprehensive stats.
+
+        Records still stay in「每日失败追踪」when ``trackFailures=True``; this filter only
+        applies to「综合报告」failure distributions, top-failing cases, and trend charts.
+        """
+        if not failure_records:
+            return []
+        from services.ci_run_sync import resolve_tracked_branch_map_for_watch_config
+        from services.ci_workflow_watch import get_watch_config, load_or_fetch_run_inputs
+
+        watch_config = await get_watch_config(self.db)
+        active_rules = [r for r in watch_config.rules if r.enabled]
+        if not active_rules:
+            return failure_records
+
+        has_non_stats_tracked_rule = any(
+            r.trackFailures and not bool(r.participateStats) for r in active_rules
+        )
+        if not has_non_stats_tracked_rule:
+            return failure_records
+
+        known_run_ids = {r.run_id for r in runs if r.run_id}
+        stats_run_ids = set(stats_branch_map.keys())
+        rec_run_ids = {rec.run_id for rec in failure_records if rec.run_id}
+        missing_run_ids = sorted(rec_run_ids - known_run_ids)
+
+        if missing_run_ids:
+            extra_runs = list(
+                (
+                    await self.db.execute(
+                        select(CIResult).where(CIResult.run_id.in_(missing_run_ids))
+                    )
+                ).scalars().all()
+            )
+            if extra_runs:
+                extra_known = {r.run_id for r in extra_runs if r.run_id}
+                known_run_ids |= extra_known
+                extra_stats_map = await self._resolve_tracked_branch_map(extra_runs, stats_only=True)
+                stats_run_ids |= set(extra_stats_map.keys())
+
+        still_missing_ids = sorted(rec_run_ids - known_run_ids)
+        if still_missing_ids:
+            # Fallback when CIResult was purged by retention but CIRunInputsCache still exists.
+            cached_inputs = await load_or_fetch_run_inputs(
+                self.db,
+                watch_config.defaultRepository or "",
+                {rid: {} for rid in still_missing_ids},
+                fetch_missing=False,
+            )
+            cached_entries: list[dict[str, Any]] = []
+            rec_by_run_id = {rec.run_id: rec for rec in failure_records if rec.run_id}
+            for rid, cached in cached_inputs.items():
+                rec = rec_by_run_id.get(rid)
+                wf_name = rec.workflow_name if rec else ""
+                cached_entries.append(
+                    {
+                        "run_id": rid,
+                        "workflow_name": wf_name,
+                        "display_name": wf_name,
+                        "workflow_path": cached.workflow_path,
+                        "branch": cached.head_branch or (rec.source_branch if rec else None),
+                        "event": cached.event,
+                    }
+                )
+            if cached_entries:
+                known_run_ids |= set(cached_inputs.keys())
+                cached_stats_map = await resolve_tracked_branch_map_for_watch_config(
+                    self.db, watch_config, cached_entries, stats_only=True
+                )
+                stats_run_ids |= set(cached_stats_map.keys())
+
+        return [
+            rec
+            for rec in failure_records
+            if not rec.run_id or rec.run_id not in known_run_ids or rec.run_id in stats_run_ids
+        ]
 
     def _compute_case_stats(
         self,
@@ -2544,6 +2644,7 @@ class CIDailyReportBuilder:
         today_bj = now_bj.date()
         now_utc = _to_utc(now_bj)
         reused_window = False
+        trend_stats_branch_map: dict[int, str | None] | None = None
         if request.all_time:
             dates = [
                 r.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
@@ -2599,7 +2700,15 @@ class CIDailyReportBuilder:
                     all_time=False,
                 )
                 trend_runs = await self._query_runs(trend_req)
-                trend_failures = await self._query_failure_records(trend_req)
+                raw_trend_failures = await self._query_failure_records(trend_req)
+                trend_stats_branch_map = await self._resolve_tracked_branch_map(
+                    trend_runs, stats_only=True
+                )
+                trend_failures = await self._filter_failure_records_for_stats(
+                    raw_trend_failures,
+                    trend_runs,
+                    trend_stats_branch_map,
+                )
 
         by_date: dict[str, dict[str, int]] = {}
         cat_by_date: dict[str, dict[str, int]] = {}
@@ -2659,12 +2768,14 @@ class CIDailyReportBuilder:
                 for cat in cats:
                     non_ci_bucket[cat] = non_ci_bucket.get(cat, 0) + 1
 
-        # 仅统计开启失败跟踪流水线中的成功与失败用例（跳过与非跟踪流水线不参与统计）
+        # 仅统计开启失败跟踪且开启「参与统计」流水线中的成功与失败用例（跳过与非统计流水线不参与统计）
         if reused_window and window_tracked_run_ids is not None:
             trend_run_id_set = {r.run_id for r in trend_runs if r.run_id}
             trend_tracked_ids = window_tracked_run_ids & trend_run_id_set
+        elif trend_stats_branch_map is not None:
+            trend_tracked_ids = set(trend_stats_branch_map.keys())
         else:
-            trend_tracked_ids = await self._resolve_tracked_run_ids(trend_runs)
+            trend_tracked_ids = await self._resolve_tracked_run_ids(trend_runs, stats_only=True)
         trend_tracked_run_by_id = {r.run_id: r for r in trend_runs if r.run_id in trend_tracked_ids}
         trend_attempt_by_run = {
             rid: extract_run_attempt(run.data) for rid, run in trend_tracked_run_by_id.items()

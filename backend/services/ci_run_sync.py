@@ -37,6 +37,7 @@ from services.ci_workflow_watch import (
     normalize_hyphen_release_branch,
     pick_sample_job_id,
     resolve_branch_alias_for_matched_rules,
+    resolve_stats_for_matched_rules,
     resolve_tracking_for_matched_rules,
     rule_matches_branch,
     rule_matches_workflow,
@@ -874,11 +875,14 @@ async def resolve_tracked_branch_map_for_watch_config(
     db: AsyncSession,
     watch_config: WorkflowWatchConfigSchema,
     run_entries: list[dict[str, Any]],
+    *,
+    stats_only: bool = False,
 ) -> dict[int, str | None]:
     """Return ``{run_id: custom_branch_or_none}`` for every tracked run under ``watch_config``.
 
     Single source of truth shared by NightlyDataCollector failure materialization
-    and CIDailyReportBuilder tracked case pass-rate / branch statistics.
+    (``stats_only=False``) and CIDailyReportBuilder comprehensive statistics
+    (``stats_only=True``, requiring both ``trackFailures=True`` and ``participateStats=True``).
     """
     active_rules = [rule for rule in watch_config.rules if rule.enabled]
     if not active_rules or not run_entries:
@@ -894,6 +898,7 @@ async def resolve_tracked_branch_map_for_watch_config(
             fetch_missing=False,
         )
 
+    resolver = resolve_stats_for_matched_rules if stats_only else resolve_tracking_for_matched_rules
     tracked: dict[int, str | None] = {}
     for entry in run_entries:
         raw_rid = entry.get("run_id")
@@ -920,14 +925,14 @@ async def resolve_tracked_branch_map_for_watch_config(
         )
         if not matched:
             continue
-        is_tracked, custom_branch = resolve_tracking_for_matched_rules(
+        is_selected, custom_branch = resolver(
             matched,
             head_branch=head_branch,
             event=event,
             inputs=run_inputs,
             run_name=entry_display_name,
         )
-        if is_tracked:
+        if is_selected:
             tracked[rid] = custom_branch
     return tracked
 
@@ -936,9 +941,13 @@ async def resolve_tracked_run_ids_for_watch_config(
     db: AsyncSession,
     watch_config: WorkflowWatchConfigSchema,
     run_entries: list[dict[str, Any]],
+    *,
+    stats_only: bool = False,
 ) -> set[int]:
-    """Return run_ids matching at least one enabled tracked watch rule."""
-    tracked_map = await resolve_tracked_branch_map_for_watch_config(db, watch_config, run_entries)
+    """Return run_ids matching at least one enabled tracked (or stats-enabled) watch rule."""
+    tracked_map = await resolve_tracked_branch_map_for_watch_config(
+        db, watch_config, run_entries, stats_only=stats_only
+    )
     return set(tracked_map.keys())
 
 

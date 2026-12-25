@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 import httpx
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 _REGEX_META_RE = re.compile(r"[\^$()\[\]{}|+\\]|\.\*|\.\+")
 
@@ -74,6 +74,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-A2",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -84,6 +85,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-A3",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -94,6 +96,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-A3-560T",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -104,6 +107,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-A5",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -114,6 +118,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
         "displayName": "Nightly-310P",
         "rules": [{"field": "event", "operator": "equals", "value": "schedule"}],
         "trackFailures": True,
+        "participateStats": True,
         "enabled": True,
     },
     {
@@ -127,6 +132,7 @@ DEFAULT_WATCH_RULES: list[dict[str, Any]] = [
             {"field": "input", "inputKey": "isolated_build", "operator": "equals", "value": "false"},
         ],
         "trackFailures": False,
+        "participateStats": False,
         "enabled": True,
     },
 ]
@@ -165,9 +171,26 @@ class WorkflowWatchRuleSchema(BaseModel):
     rules: list[WorkflowRuleItemSchema] = Field(default_factory=list)
     branchAlias: str | None = Field(default=None, max_length=100)
     trackFailures: bool = True
+    participateStats: bool | None = None
     trackingRules: list[WorkflowTrackingRuleSchema] = Field(default_factory=list)
     participateAggregation: bool = False
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def normalize_participate_stats(self) -> WorkflowWatchRuleSchema:
+        """Enforce `participateStats` as a sub-switch under `trackFailures`.
+
+        - When `trackFailures` is False, `participateStats` is always False.
+        - When `trackFailures` is True and `participateStats` was omitted (legacy rules),
+          default to True to preserve existing statistics behavior.
+        """
+        if not self.trackFailures:
+            self.participateStats = False
+        elif self.participateStats is None:
+            self.participateStats = True
+        else:
+            self.participateStats = bool(self.participateStats)
+        return self
 
     @field_validator("workflowFile")
     @classmethod
@@ -466,6 +489,7 @@ async def save_watch_config(
             "rules": flattened_rules,
             "branchAlias": cleaned_branch_alias,
             "trackFailures": bool(rule.trackFailures),
+            "participateStats": bool(rule.trackFailures and rule.participateStats),
             "trackingRules": cleaned_tracking_rules,
             "participateAggregation": bool(rule.participateAggregation),
             "enabled": bool(rule.enabled),
@@ -1068,6 +1092,45 @@ def resolve_tracking_for_matched_rules(
         return False, None
     chosen_branch = resolve_branch_alias_for_matched_rules(
         tracked_rules,
+        head_branch=head_branch,
+        event=event,
+        inputs=inputs,
+        run_name=run_name,
+    )
+    if not chosen_branch:
+        chosen_branch = resolve_branch_alias_for_matched_rules(
+            matched_rules,
+            head_branch=head_branch,
+            event=event,
+            inputs=inputs,
+            run_name=run_name,
+        )
+    return True, chosen_branch
+
+
+def resolve_stats_for_matched_rules(
+    matched_rules: list[WorkflowWatchRuleSchema],
+    *,
+    head_branch: str | None,
+    event: str | None,
+    inputs: dict[str, str] | None,
+    run_name: str | None = None,
+) -> tuple[bool, str | None]:
+    """Evaluate whether matched watch rules participate in CI comprehensive statistics.
+
+    Returns ``(participates_in_stats, renamed_branch_or_none)``:
+    - ``participates_in_stats`` is True whenever at least one matched rule has both
+      ``trackFailures=True`` and ``participateStats=True``.
+    """
+    stats_rules = [
+        rule
+        for rule in matched_rules
+        if rule.trackFailures and bool(rule.participateStats)
+    ]
+    if not stats_rules:
+        return False, None
+    chosen_branch = resolve_branch_alias_for_matched_rules(
+        stats_rules,
         head_branch=head_branch,
         event=event,
         inputs=inputs,

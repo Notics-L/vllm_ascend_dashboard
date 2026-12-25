@@ -35,6 +35,7 @@ export interface WorkflowWatchRule {
   rules: WorkflowRuleItem[]
   branchAlias?: string | null
   trackFailures: boolean
+  participateStats?: boolean
   trackingRules?: WorkflowTrackingRule[]
   participateAggregation?: boolean
   enabled: boolean
