@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     # 历史构建依赖树补解析
     RELEASE_TREE_BACKFILL_ENABLED: bool = True
     RELEASE_TREE_BACKFILL_INTERVAL_MINUTES: int = 1440
+    # 待合入 PR 风险巡检
+    RELEASE_PR_PATROL_ENABLED: bool = True
+    RELEASE_PR_PATROL_INTERVAL_MINUTES: int = 360
     # 三方件健康指标基线口径
     RELEASE_METRIC_BASELINE_WINDOW: int = 20
     RELEASE_METRIC_BASELINE_MIN_SAMPLES: int = 5

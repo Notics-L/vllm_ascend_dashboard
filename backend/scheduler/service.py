@@ -659,6 +659,28 @@ class DataSyncScheduler:
                 exc_info=True,
             )
 
+        # 待合入 PR 风险巡检
+        try:
+            if getattr(settings, "RELEASE_PR_PATROL_ENABLED", True):
+                patrol_interval = getattr(
+                    settings, "RELEASE_PR_PATROL_INTERVAL_MINUTES", 360
+                )
+                self.scheduler.add_job(
+                    self._patrol_release_pr_risks_job,
+                    trigger=IntervalTrigger(minutes=patrol_interval),
+                    id="release_pr_risk_patrol",
+                    name="Release PR Risk Patrol",
+                    replace_existing=True,
+                )
+                logger.info(
+                    "Release PR risk patrol scheduled every %s minutes",
+                    patrol_interval,
+                )
+        except Exception as e:
+            logger.error(
+                f"Failed to add release PR risk patrol job: {e}", exc_info=True
+            )
+
         # 镜像构建监控 - 定时检测失败/未触发/卡住并邮件通知
         try:
             monitor_enabled = getattr(settings, 'IMAGE_BUILD_MONITOR_ENABLED', True)
@@ -2076,6 +2098,30 @@ class DataSyncScheduler:
             except Exception as e:
                 logger.error(
                     "Release dependency tree backfill failed: %s", e, exc_info=True
+                )
+            finally:
+                await db.close()
+
+    async def _patrol_release_pr_risks_job(self):
+        """Periodically scan open PRs of recently active branches for risks."""
+        async with SessionLocal() as db:
+            try:
+                from release_management.branch_preflight_service import (
+                    patrol_open_pr_risks,
+                )
+
+                result = await patrol_open_pr_risks(db)
+                logger.info(
+                    "Release PR risk patrol: workflows=%s branches=%s candidates=%s high_risk=%s error=%s",
+                    result.get("workflows"),
+                    result.get("branches"),
+                    result.get("candidates"),
+                    result.get("high_risk"),
+                    result.get("error"),
+                )
+            except Exception as e:
+                logger.error(
+                    "Release PR risk patrol failed: %s", e, exc_info=True
                 )
             finally:
                 await db.close()

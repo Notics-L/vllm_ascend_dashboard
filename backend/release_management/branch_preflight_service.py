@@ -85,6 +85,9 @@ def _preflight_brief(preflight: dict[str, Any] | None) -> dict[str, Any] | None:
             "status": finding.get("status"),
             "message": finding.get("message"),
             "rule_name": finding.get("rule_name"),
+            "confidence": finding.get("confidence"),
+            "phases": finding.get("phases") or [],
+            "evidence": finding.get("evidence") or {},
         }
         for finding in (preflight.get("findings") or [])
         if finding.get("status") != "pass"
@@ -521,6 +524,136 @@ async def branch_preflight(
     return result
 
 
+async def _notify_pr_preflight(
+    db: AsyncSession,
+    github: Any,
+    workflow: ReleaseWorkflow,
+    candidate: dict[str, Any],
+    preflight: dict[str, Any],
+    *,
+    create_check: bool,
+) -> None:
+    """为 PR 预检的 warn/block 结果生成门禁决策、Check Run 与通知事件。"""
+    from release_management.gate_apply import (
+        CONCLUSION_MAP,
+        build_summary,
+        evaluate_gate,
+    )
+    from release_management.gate_store import GateStore
+    from release_management.release_exemption_store import active_exemptions
+    from release_management.release_notification_service import (
+        event_severity,
+        publish_event,
+    )
+    from release_management.webhook_service import (
+        apply_active_exemptions,
+        apply_branch_block_policy,
+    )
+
+    decision: dict[str, Any] = {
+        "mode": "warn",
+        "decision": preflight.get("status") or "warn",
+        "reason": "关联 PR 预检存在风险",
+        "blocked_findings": [],
+        "downgraded_findings": [],
+    }
+    try:
+        evaluated = await evaluate_gate(db, int(preflight["id"]), labels=[])
+        if evaluated:
+            decision = apply_branch_block_policy(
+                evaluated["decision"], candidate.get("base_branch") or ""
+            )
+            exemptions = await active_exemptions(
+                db,
+                workflow_id=workflow.id,
+                commit_sha=candidate.get("target_sha"),
+                pr_number=candidate.get("number"),
+            )
+            decision = apply_active_exemptions(decision, exemptions)
+            await GateStore(db).save_decision(
+                preflight=preflight,
+                decision=decision,
+                details={
+                    "config": evaluated.get("config"),
+                    "labels": [],
+                    "source": "pr-scan",
+                    "blocked_findings": decision.get("blocked_findings"),
+                    "downgraded_findings": decision.get("downgraded_findings"),
+                },
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "PR preflight gate evaluation failed for #%s: %s",
+            candidate.get("number"),
+            exc,
+        )
+
+    if create_check and candidate.get("target_sha"):
+        try:
+            check = await github.create_check_run(
+                name="release-pr-preflight",
+                head_sha=candidate["target_sha"],
+                conclusion=CONCLUSION_MAP.get(decision.get("decision"), "neutral"),
+                title=(
+                    f"PR #{candidate.get('number')} 预检："
+                    f"{decision.get('decision') or preflight.get('status')}"
+                ),
+                summary=build_summary(decision, preflight),
+                details_url=candidate.get("commit_url"),
+            )
+            candidate["check_run_id"] = (check or {}).get("id")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "PR preflight check writeback failed for #%s: %s",
+                candidate.get("number"),
+                exc,
+            )
+
+    severity = event_severity(preflight.get("status"), decision.get("decision"))
+    if severity is None:
+        return
+    try:
+        published = await publish_event(
+            db,
+            event_type="release_pr_preflight",
+            severity=severity,
+            title=(
+                f"PR #{candidate.get('number')} 预检 "
+                f"{preflight.get('status', 'unknown')} · {workflow.workflow_name}"
+            ),
+            summary=(
+                f"PR #{candidate.get('number')} {candidate.get('title') or ''} "
+                f"门禁决策 {decision.get('decision')}："
+                f"阻断 {preflight.get('block_count', 0)}，"
+                f"告警 {preflight.get('warn_count', 0)}"
+            ),
+            payload={
+                "workflow_id": workflow.id,
+                "workflow_name": workflow.workflow_name,
+                "pr_number": candidate.get("number"),
+                "pr_title": candidate.get("title"),
+                "pr_url": candidate.get("url"),
+                "branch": candidate.get("base_branch"),
+                "commit_sha": candidate.get("target_sha"),
+                "status": preflight.get("status"),
+                "gate_decision": decision.get("decision"),
+                "findings": _preflight_brief(preflight).get("findings", []),
+            },
+            dedupe_key=(
+                f"release-pr-scan:{workflow.id}:{candidate.get('number')}:"
+                f"{candidate.get('target_sha')}"
+            ),
+            deliver=True,
+        )
+        candidate["notified"] = bool(published.get("created"))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "PR preflight notification failed for #%s: %s",
+            candidate.get("number"),
+            exc,
+        )
+
+
 async def scan_branch_prs(
     db: AsyncSession,
     *,
@@ -528,6 +661,8 @@ async def scan_branch_prs(
     branch: str,
     include_merged: bool = False,
     merged_days: int = DEFAULT_MERGED_WINDOW_DAYS,
+    notify: bool = False,
+    create_check: bool = False,
     created_by: str | None = None,
 ) -> dict[str, Any]:
     """对以当前分支为 base 的待合入 PR 做预检筛查，可选加入近期已合入 PR。"""
@@ -594,6 +729,15 @@ async def scan_branch_prs(
             )
             if preflight:
                 candidate["preflight"] = _preflight_brief(preflight)
+                if notify and preflight.get("status") in {"warn", "block"}:
+                    await _notify_pr_preflight(
+                        db,
+                        github,
+                        workflow,
+                        candidate,
+                        preflight,
+                        create_check=create_check,
+                    )
             else:
                 candidate["error"] = "预检未生成结果"
             results.append(candidate)
@@ -603,5 +747,77 @@ async def scan_branch_prs(
             "candidates": results,
             "error": None,
         }
+
+
     finally:
         await github.close()
+
+
+async def patrol_open_pr_risks(
+    db: AsyncSession,
+    *,
+    lookback_days: int = 7,
+) -> dict[str, Any]:
+    """定时巡检近期活跃分支的待合入 PR，发现风险时投递通知。"""
+    from infrastructure.core.github_credentials import global_github_configured
+
+    if not global_github_configured():
+        return {
+            "workflows": 0,
+            "branches": 0,
+            "candidates": 0,
+            "high_risk": 0,
+            "error": "未配置 GitHub 凭证",
+        }
+    workflows = (await db.execute(
+        select(ReleaseWorkflow).where(ReleaseWorkflow.enabled.is_(True))
+    )).scalars().all()
+    since = datetime.now(UTC) - timedelta(days=max(1, lookback_days))
+    branches_scanned = 0
+    candidates_total = 0
+    high_risk = 0
+    for workflow in workflows:
+        branches = (await db.execute(
+            select(ReleaseBuildRun.branch)
+            .where(
+                ReleaseBuildRun.workflow_id == workflow.id,
+                ReleaseBuildRun.created_at_remote >= since,
+                ReleaseBuildRun.branch.is_not(None),
+            )
+            .distinct()
+        )).scalars().all()
+        for branch in branches:
+            if not branch:
+                continue
+            try:
+                result = await scan_branch_prs(
+                    db,
+                    workflow_id=workflow.id,
+                    branch=branch,
+                    include_merged=False,
+                    notify=True,
+                    create_check=False,
+                    created_by="patrol:pr-risk",
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "PR risk patrol failed for workflow %s branch %s: %s",
+                    workflow.id,
+                    branch,
+                    exc,
+                )
+                continue
+            branches_scanned += 1
+            candidates = result.get("candidates") or []
+            candidates_total += len(candidates)
+            high_risk += sum(
+                1 for candidate in candidates
+                if (candidate.get("preflight") or {}).get("status") in {"warn", "block"}
+            )
+    return {
+        "workflows": len(workflows),
+        "branches": branches_scanned,
+        "candidates": candidates_total,
+        "high_risk": high_risk,
+        "error": None,
+    }

@@ -86,6 +86,7 @@ export default function BranchPreflightTab({
   const [running, setRunning] = useState(false)
   const [prScanning, setPrScanning] = useState(false)
   const [includeMerged, setIncludeMerged] = useState(false)
+  const [notifyOnScan, setNotifyOnScan] = useState(false)
   const [result, setResult] = useState<ThirdPartyBranchPreflightResult | null>(null)
 
   const loadOverview = useCallback(async (wfId: number, targetBranch: string) => {
@@ -133,7 +134,14 @@ export default function BranchPreflightTab({
     if (!workflowId || !branch) return
     setPrScanning(true)
     try {
-      const data = await scanThirdPartyBranchPrs(workflowId, branch, includeMerged)
+      const data = await scanThirdPartyBranchPrs(
+        workflowId,
+        branch,
+        includeMerged,
+        1,
+        notifyOnScan,
+        notifyOnScan,
+      )
       setResult((prev) => (
         prev ? { ...prev, pr_candidates: data.candidates } : prev
       ))
@@ -303,6 +311,12 @@ export default function BranchPreflightTab({
                   checked={includeMerged}
                   onChange={setIncludeMerged}
                 />
+                <Text type="secondary" style={{ fontSize: 12 }}>生成通知与 Check</Text>
+                <Switch
+                  size="small"
+                  checked={notifyOnScan}
+                  onChange={setNotifyOnScan}
+                />
                 <Button
                   size="small"
                   icon={<ReloadOutlined />}
@@ -325,6 +339,43 @@ export default function BranchPreflightTab({
               pagination={false}
               locale={{ emptyText: '暂无关联 PR' }}
               scroll={{ x: 1000 }}
+              expandable={{
+                rowExpandable: (record) => (record.preflight?.findings?.length || 0) > 0,
+                expandedRowRender: (record) => (
+                  <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                    {(record.preflight?.findings || []).map((finding, index) => (
+                      <div
+                        key={index}
+                        style={{
+                          border: '1px solid #f0f0f0',
+                          borderRadius: 8,
+                          padding: '8px 10px',
+                          background: '#fff',
+                        }}
+                      >
+                        <Space wrap size={6}>
+                          <Tag
+                            color={
+                              finding.severity === 'block'
+                                ? 'red'
+                                : finding.severity === 'warn'
+                                  ? 'orange'
+                                  : 'blue'
+                            }
+                          >
+                            {finding.severity || finding.status || 'info'}
+                          </Tag>
+                          <FindingComponentCell finding={finding} />
+                          <Text style={{ fontSize: 13 }}>{finding.message || '—'}</Text>
+                        </Space>
+                        <div style={{ marginTop: 6 }}>
+                          <FindingEvidenceView evidence={finding.evidence} />
+                        </div>
+                      </div>
+                    ))}
+                  </Space>
+                ),
+              }}
               columns={[
                 {
                   title: 'PR',

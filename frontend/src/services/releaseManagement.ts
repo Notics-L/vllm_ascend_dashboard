@@ -1212,6 +1212,9 @@ export interface ThirdPartyPrPreflightBrief {
     status?: string
     message?: string | null
     rule_name?: string | null
+    confidence?: number | null
+    phases?: string[]
+    evidence?: Record<string, unknown>
   }>
   created_at: string | null
 }
@@ -1232,6 +1235,8 @@ export interface ThirdPartyPrCandidate {
   snapshots: number
   preflight?: ThirdPartyPrPreflightBrief | null
   collected?: number
+  notified?: boolean
+  check_run_id?: number | null
   error?: string | null
 }
 
@@ -1304,6 +1309,8 @@ export const scanThirdPartyBranchPrs = async (
   branch: string,
   includeMerged = false,
   mergedDays = 1,
+  notify = false,
+  createCheck = false,
 ) => {
   const response = await api.post<{
     workflow_id: number
@@ -1316,6 +1323,8 @@ export const scanThirdPartyBranchPrs = async (
       branch,
       include_merged: includeMerged,
       merged_days: mergedDays,
+      notify,
+      create_check: createCheck,
     },
   })
   return response.data
@@ -1376,6 +1385,13 @@ export interface MetricsTrendResult {
     preflight_block: number
     preflight_warn: number
     latest_preflight_status: string | null
+  }
+  risk_top_rules?: Array<{ name: string; block: number; warn: number; total: number }>
+  risk_top_components?: Array<{ name: string; block: number; warn: number; total: number }>
+  attribution_summary?: {
+    total: number
+    by_verdict: Array<{ verdict: string; count: number }>
+    top_components: Array<{ component: string; count: number; max_confidence: number }>
   }
   anomalies: Array<{
     run_id: number

@@ -13,6 +13,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
+    ReleaseAttributionFinding,
     ReleaseBuildRun,
     ReleasePackageDownloadHistory,
     ReleasePreflightResult,
@@ -808,7 +809,79 @@ async def metrics_trend(
             ReleasePreflightResult.branch == branch
         )
     preflights = (await db.execute(preflight_stmt)).scalars().all()
+    risk_rules: dict[str, dict[str, Any]] = {}
+    risk_components: dict[str, dict[str, Any]] = {}
+    for row in preflights[-300:]:
+        report = row.report or {}
+        for finding in report.get("findings") or []:
+            if not isinstance(finding, dict):
+                continue
+            severity = str(finding.get("severity") or "")
+            if severity not in {"block", "warn"} or finding.get("status") == "pass":
+                continue
+            rule_name = str(
+                finding.get("rule_name")
+                or (
+                    f"规则#{finding.get('rule_id')}"
+                    if finding.get("rule_id") else "未知规则"
+                )
+            )
+            component = str(
+                finding.get("left_component")
+                or finding.get("right_component")
+                or "未知组件"
+            )
+            for store, name in (
+                (risk_rules, rule_name),
+                (risk_components, component),
+            ):
+                entry = store.setdefault(name, {
+                    "name": name, "block": 0, "warn": 0, "total": 0,
+                })
+                entry[severity] += 1
+                entry["total"] += 1
+    risk_top_rules = sorted(
+        risk_rules.values(), key=lambda item: (-item["total"], item["name"])
+    )[:10]
+    risk_top_components = sorted(
+        risk_components.values(), key=lambda item: (-item["total"], item["name"])
+    )[:10]
     run_ids = [r.id for r in runs]
+    attribution_rows = []
+    if run_ids:
+        attribution_rows = list((await db.execute(
+            select(ReleaseAttributionFinding).where(
+                ReleaseAttributionFinding.run_id.in_(run_ids)
+            )
+        )).scalars().all())
+    verdict_counts: dict[str, int] = defaultdict(int)
+    attribution_components: dict[str, dict[str, Any]] = {}
+    for row in attribution_rows:
+        verdict = str(row.verdict or "unknown")
+        verdict_counts[verdict] += 1
+        component = str(row.component_name or "unknown")
+        entry = attribution_components.setdefault(component, {
+            "component": component,
+            "count": 0,
+            "max_confidence": 0.0,
+        })
+        entry["count"] += 1
+        entry["max_confidence"] = max(
+            entry["max_confidence"], float(row.confidence or 0)
+        )
+    attribution_summary = {
+        "total": len(attribution_rows),
+        "by_verdict": [
+            {"verdict": verdict, "count": count}
+            for verdict, count in sorted(
+                verdict_counts.items(), key=lambda item: (-item[1], item[0])
+            )
+        ],
+        "top_components": sorted(
+            attribution_components.values(),
+            key=lambda item: (-item["count"], -item["max_confidence"], item["component"]),
+        )[:10],
+    }
     dep_totals = await _dependency_totals(db, run_ids)
     top_dependencies: list[dict[str, Any]] = []
     top_downloads: list[dict[str, Any]] = []
@@ -986,5 +1059,8 @@ async def metrics_trend(
         "build_status": build_status_series(runs),
         "preflight_trend": build_preflight_risk_series(preflights),
         "summary": summary,
+        "risk_top_rules": risk_top_rules,
+        "risk_top_components": risk_top_components,
+        "attribution_summary": attribution_summary,
         "anomalies": anomalies,
     }
