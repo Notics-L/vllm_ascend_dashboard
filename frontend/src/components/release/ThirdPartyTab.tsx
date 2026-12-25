@@ -206,6 +206,9 @@ function VersionHistoryDrawer({
   const [view, setView] = useState<'table' | 'timeline' | 'trend'>('timeline')
   const [onlyChanges, setOnlyChanges] = useState(true)
   const [visibleCount, setVisibleCount] = useState(20)
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [anomalyFilter, setAnomalyFilter] = useState('all')
+  const [versionKeyword, setVersionKeyword] = useState('')
   const [trend, setTrend] = useState<PackageTrendResult | null>(null)
   const [trendGranularity, setTrendGranularity] = useState<'month' | 'year'>('month')
   const [trendLoading, setTrendLoading] = useState(false)
@@ -221,7 +224,14 @@ function VersionHistoryDrawer({
 
   useEffect(() => {
     setVisibleCount(20)
-  }, [onlyChanges, componentName, branch, open])
+  }, [onlyChanges, statusFilter, anomalyFilter, versionKeyword, componentName, branch, open])
+
+  useEffect(() => {
+    setStatusFilter('all')
+    setAnomalyFilter('all')
+    setVersionKeyword('')
+    setOnlyChanges(true)
+  }, [componentName, branch, open])
 
   useEffect(() => {
     if (!open || !componentName || view !== 'trend') return
@@ -302,10 +312,24 @@ function VersionHistoryDrawer({
   }, [history])
 
   const changeCount = runGroups.filter((group) => group.changed).length
-  const filteredGroups = useMemo(
-    () => onlyChanges ? runGroups.filter((group, index) => group.changed || index === 0) : runGroups,
-    [runGroups, onlyChanges],
-  )
+  const filteredGroups = useMemo(() => {
+    const keyword = versionKeyword.trim().toLowerCase()
+    return runGroups.filter((group, index) => {
+      if (onlyChanges && !(group.changed || index === 0)) return false
+      const status = String(group.status || '').toLowerCase()
+      if (statusFilter === 'other') {
+        if (['success', 'failure', 'cancelled', 'in_progress'].includes(status)) return false
+      } else if (statusFilter !== 'all' && status !== statusFilter) {
+        return false
+      }
+      if (anomalyFilter === 'anomaly' && !group.anomaly) return false
+      if (anomalyFilter === 'normal' && group.anomaly) return false
+      if (keyword && !group.versions.some((version) => version.toLowerCase().includes(keyword))) {
+        return false
+      }
+      return true
+    })
+  }, [runGroups, onlyChanges, statusFilter, anomalyFilter, versionKeyword])
   const visibleGroups = filteredGroups.slice(0, visibleCount)
 
   const timelineItems = visibleGroups.map((group) => {
@@ -392,12 +416,46 @@ function VersionHistoryDrawer({
                     checkedChildren="仅看变更"
                     unCheckedChildren="全部"
                   />
+                  <Select
+                    size="small"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    style={{ width: 110 }}
+                    options={[
+                      { value: 'all', label: '全部状态' },
+                      { value: 'success', label: '成功' },
+                      { value: 'failure', label: '失败' },
+                      { value: 'cancelled', label: '已取消' },
+                      { value: 'in_progress', label: '进行中' },
+                      { value: 'other', label: '其他' },
+                    ]}
+                  />
+                  <Select
+                    size="small"
+                    value={anomalyFilter}
+                    onChange={setAnomalyFilter}
+                    style={{ width: 110 }}
+                    options={[
+                      { value: 'all', label: '全部指标' },
+                      { value: 'anomaly', label: '仅异常' },
+                      { value: 'normal', label: '仅正常' },
+                    ]}
+                  />
+                  <Input
+                    size="small"
+                    allowClear
+                    value={versionKeyword}
+                    onChange={(event) => setVersionKeyword(event.target.value)}
+                    placeholder="搜索版本"
+                    style={{ width: 180 }}
+                  />
                   <Text type="secondary" style={{ fontSize: 12 }}>
                     共 {runGroups.length} 次构建，{changeCount} 次版本变更；同一次构建的多个版本合并展示
+                    {filteredGroups.length !== runGroups.length ? `；筛选后 ${filteredGroups.length} 次` : ''}
                   </Text>
                 </Space>
                 {visibleGroups.length === 0 ? (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无版本变更记录" />
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无符合筛选条件的记录" />
                 ) : (
                   <Timeline items={timelineItems} style={{ marginTop: 8 }} />
                 )}
