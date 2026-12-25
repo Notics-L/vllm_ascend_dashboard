@@ -1173,11 +1173,20 @@ async def redetect_third_party(
         jobs = await github.get_job_list(run.github_run_id)
         collector = ReleaseWorkflowCollector(db, github)
         detected = await collector._detect_third_party(run.id, jobs)
+        preflight = None
+        try:
+            preflight = await collector._auto_preflight_if_ready(run.id, force=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Auto preflight after redetect failed for run {run_id}: {exc}")
     except Exception as e:
         logger.error(f"Failed to redetect third-party for run {run_id}: {e}")
         raise HTTPException(500, f"补采失败: {e}")
 
-    return {"run_id": run_id, "detected": detected}
+    return {
+        "run_id": run_id,
+        "detected": detected,
+        "preflight_status": (preflight or {}).get("status") if preflight else None,
+    }
 
 
 @router.get("/release-management/third-party/dependency-tree/{run_id}")

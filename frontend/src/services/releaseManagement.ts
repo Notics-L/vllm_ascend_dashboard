@@ -1298,7 +1298,11 @@ export const getThirdPartyRunDiff = async (runId: number) => {
 }
 
 export const redetectThirdParty = async (runId: number) => {
-  const response = await api.post<{ run_id: number; detected: number }>(
+  const response = await api.post<{
+    run_id: number
+    detected: number
+    preflight_status?: string | null
+  }>(
     `/release-management/third-party/redetect/${runId}`,
   )
   return response.data

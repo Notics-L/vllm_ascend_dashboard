@@ -1926,7 +1926,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     setRedetecting(true)
     try {
       const result = await redetectThirdParty(selectedRunId)
-      message.success(`补采完成，检测到 ${result.detected} 个组件`)
+      message.success(
+        `补采完成，检测到 ${result.detected} 个组件`
+        + (result.preflight_status ? `，预检结论 ${result.preflight_status}` : ''),
+      )
       await loadSnapshot(selectedRunId)
       if (wfId) loadRuns(wfId, branch)
     } catch {
