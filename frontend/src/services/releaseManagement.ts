@@ -1345,6 +1345,8 @@ export interface MetricTrendPoint {
   anomaly: boolean
   baseline?: number | null
   threshold?: number | null
+  wait?: number | null
+  exec?: number | null
 }
 
 export interface MetricsTrendResult {
@@ -1386,6 +1388,7 @@ export interface MetricsTrendResult {
     preflight_block: number
     preflight_warn: number
     latest_preflight_status: string | null
+    duration_inconsistent_runs?: number
   }
   risk_top_rules?: Array<{ name: string; block: number; warn: number; total: number }>
   risk_top_components?: Array<{ name: string; block: number; warn: number; total: number }>
@@ -1432,6 +1435,22 @@ export const getThirdPartyMetricsTrend = async (
   if (status) params.status = status
   if (event) params.event = event
   const response = await api.get<MetricsTrendResult>('/release-management/third-party/metrics-trend', { params })
+  return response.data
+}
+
+export const repairReleaseDurations = async (params: {
+  workflow_id?: number
+  days?: number
+  limit?: number
+  only_inconsistent?: boolean
+} = {}) => {
+  const response = await api.post<{
+    repaired: number
+    failed: number
+    skipped: number
+    candidates: number
+    error?: string | null
+  }>('/release-management/repair-durations', null, { params })
   return response.data
 }
 

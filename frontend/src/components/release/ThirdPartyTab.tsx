@@ -63,8 +63,11 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
@@ -95,6 +98,7 @@ import {
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
   getThirdPartyMetricsTrend,
+  repairReleaseDurations,
   getThirdPartyPackageTrend,
   enrichThirdPartyDependencyMetrics,
   type MetricsTrendResult,
@@ -1262,6 +1266,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [trendDays, setTrendDays] = useState(30)
   const [trendStatus, setTrendStatus] = useState<string | undefined>()
   const [trendEvent, setTrendEvent] = useState<string | undefined>()
+  const [repairingDurations, setRepairingDurations] = useState(false)
   const [riskDimensionType, setRiskDimensionType] = useState<'all' | 'rule' | 'component'>('all')
   const [riskDimensionName, setRiskDimensionName] = useState('')
   const [inspectionPanels, setInspectionPanels] = useState<string[]>([])
@@ -3237,6 +3242,51 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     setActiveTab('inspection')
   }
 
+  const handleRepairDurations = async () => {
+    setRepairingDurations(true)
+    try {
+      const result = await repairReleaseDurations({
+        workflow_id: wfId,
+        days: 90,
+        limit: 200,
+      })
+      if (result.error) {
+        message.warning(result.error)
+      } else {
+        message.success(
+          `耗时修复完成：修复 ${result.repaired} 条，跳过 ${result.skipped} 条，失败 ${result.failed} 条`,
+        )
+      }
+      if (wfId) {
+        getThirdPartyMetricsTrend(
+          wfId,
+          branch,
+          trendDays,
+          trendStatus,
+          trendEvent,
+        ).then(setMetricsTrend).catch(() => {})
+      }
+    } catch {
+      message.error('耗时修复失败')
+    } finally {
+      setRepairingDurations(false)
+    }
+  }
+
+  const preflightStatusData = useMemo(() => {
+    const totals = { pass: 0, warn: 0, block: 0 }
+    for (const point of metricsTrend?.preflight_trend || []) {
+      totals.pass += point.pass || 0
+      totals.warn += point.warn || 0
+      totals.block += point.block || 0
+    }
+    return [
+      { name: '通过', value: totals.pass, color: '#52C41A' },
+      { name: '告警', value: totals.warn, color: '#FA8C16' },
+      { name: '阻断', value: totals.block, color: '#FF4D4F' },
+    ].filter((item) => item.value > 0)
+  }, [metricsTrend])
+
   const riskDimensionOptions = riskDimensionType === 'rule'
     ? (metricsTrend?.risk_trend_rules || [])
     : riskDimensionType === 'component'
@@ -3297,6 +3347,18 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               { value: 'release', label: 'release' },
             ]}
           />
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={repairingDurations}
+            disabled={!wfId}
+            onClick={handleRepairDurations}
+          >
+            修复历史耗时
+          </Button>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            历史耗时不一致 {metricsTrend?.summary?.duration_inconsistent_runs ?? 0} 条
+          </Text>
           <Text type="secondary" style={{ fontSize: 12 }}>
             趋势基于顶部所选工作流与分支近 {trendDays} 天构建；异常标记来自后端中位数与 MAD 基线
             {branch ? `（当前分支：${branch}）` : ''}
@@ -3488,6 +3550,33 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </div>
         )}
       </Card>
+      {metricsTrend?.duration?.some((point) => point.wait != null || point.exec != null) && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SwapOutlined /> 排队与执行耗时趋势{branch ? `（${branch}）` : ''}</span>}
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={metricsTrend.duration.map((point) => ({
+                  label: point.date,
+                  wait: point.wait == null ? 0 : Math.round((point.wait / 60) * 10) / 10,
+                  exec: point.exec == null ? 0 : Math.round((point.exec / 60) * 10) / 10,
+                }))}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="label" fontSize={12} />
+                <YAxis unit="min" fontSize={12} />
+                <RechartsTooltip />
+                <Bar dataKey="wait" stackId="duration" name="排队等待(分钟)" fill="#FAAD14" />
+                <Bar dataKey="exec" stackId="duration" name="实际执行(分钟)" fill="#1890FF" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
       {metricsTrend?.build_status && metricsTrend.build_status.length > 0 && (
         <Card
           bordered={false}
@@ -3569,6 +3658,33 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 <Bar dataKey="warn_findings" stackId="risk" name="告警 finding" fill="#FA8C16" />
                 <Bar dataKey="info_findings" stackId="risk" name="提示 finding" fill="#1677FF" />
               </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {preflightStatusData.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SafetyOutlined /> 预检结论分布</span>}
+        >
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={preflightStatusData}
+                  dataKey="value"
+                  nameKey="name"
+                  outerRadius={90}
+                  label={({ name, percent }) => `${name} ${Math.round((percent ?? 0) * 100)}%`}
+                >
+                  {preflightStatusData.map((item) => (
+                    <Cell key={item.name} fill={item.color} />
+                  ))}
+                </Pie>
+                <RechartsTooltip />
+              </PieChart>
             </ResponsiveContainer>
           </div>
         </Card>

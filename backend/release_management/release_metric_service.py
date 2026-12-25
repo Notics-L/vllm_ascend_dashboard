@@ -1056,6 +1056,14 @@ async def metrics_trend(
                 })
         return out
 
+    duration_series = series(
+        duration_values, float(cfg["duration_ratio"]), "duration"
+    )
+    for point, run in zip(duration_series, runs, strict=False):
+        wait, exec_duration, _ = normalized_run_durations(run)
+        point["wait"] = wait or None
+        point["exec"] = exec_duration or None
+
     success_runs = sum(
         1 for run in runs if str(run.status or "").lower() == "success"
     )
@@ -1103,6 +1111,17 @@ async def metrics_trend(
         "preflight_block": sum(int(row.block_count or 0) for row in preflights),
         "preflight_warn": sum(int(row.warn_count or 0) for row in preflights),
         "latest_preflight_status": latest_preflight_status,
+        "duration_inconsistent_runs": sum(
+            1 for run in runs
+            if float(run.wall_duration or 0) > 0
+            and abs(
+                float(run.wall_duration or 0)
+                - (
+                    float(run.wait_duration or 0)
+                    + float(run.exec_duration or 0)
+                )
+            ) > 2
+        ),
     }
 
     return {
@@ -1112,9 +1131,7 @@ async def metrics_trend(
         "image_size": series(
             image_values, float(cfg["image_ratio"]), "image_size"
         ),
-        "duration": series(
-            duration_values, float(cfg["duration_ratio"]), "duration"
-        ),
+        "duration": duration_series,
         "dependency_size": series(
             dep_values, float(cfg["dependency_ratio"]), "dependency_size"
         ),
