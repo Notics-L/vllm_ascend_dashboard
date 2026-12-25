@@ -9,7 +9,7 @@ from statistics import median
 from typing import Any
 
 import httpx
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
@@ -515,6 +515,15 @@ async def refresh_download_history(
 
     cutoff = date.today() - timedelta(days=max_days)
     now = datetime.now(UTC)
+    history_rows = (await db.execute(
+        select(ReleasePackageDownloadHistory).where(
+            ReleasePackageDownloadHistory.package_name.in_(list(results.keys()))
+        )
+    )).scalars().all()
+    existing = {
+        (row.package_name, row.stat_date): row
+        for row in history_rows
+    }
     total_rows = 0
     success = 0
     failed = 0
@@ -522,22 +531,19 @@ async def refresh_download_history(
         if series is None:
             failed += 1
             continue
-        await db.execute(
-            delete(ReleasePackageDownloadHistory).where(
-                ReleasePackageDownloadHistory.package_name == name
-            )
-        )
         kept = [(stat_date, downloads) for stat_date, downloads in series if stat_date >= cutoff]
-        if kept:
-            db.add_all([
-                ReleasePackageDownloadHistory(
+        for stat_date, downloads in kept:
+            row = existing.get((name, stat_date))
+            if row is None:
+                db.add(ReleasePackageDownloadHistory(
                     package_name=name,
                     stat_date=stat_date,
                     downloads=downloads,
                     collected_at=now,
-                )
-                for stat_date, downloads in kept
-            ])
+                ))
+            else:
+                row.downloads = downloads
+                row.collected_at = now
         total_rows += len(kept)
         success += 1
     await db.commit()

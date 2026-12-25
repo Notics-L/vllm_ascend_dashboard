@@ -719,12 +719,25 @@ class ReleaseWorkflowCollector:
             return None
         if not force:
             existing = (await self.db.execute(
-                sa_select(ReleasePreflightResult.id)
+                sa_select(ReleasePreflightResult.created_at)
                 .where(ReleasePreflightResult.run_id == run.id)
+                .order_by(ReleasePreflightResult.created_at.desc())
                 .limit(1)
             )).scalars().first()
             if existing is not None:
-                return None
+                completed = run.completed_at_remote
+                if completed is None:
+                    return None
+                existing_aware = (
+                    existing.replace(tzinfo=UTC)
+                    if existing.tzinfo is None else existing
+                )
+                completed_aware = (
+                    completed.replace(tzinfo=UTC)
+                    if completed.tzinfo is None else completed
+                )
+                if existing_aware >= completed_aware:
+                    return None
 
         try:
             result = await PreflightService(self.db).preflight_by_run(

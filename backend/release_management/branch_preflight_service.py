@@ -276,14 +276,19 @@ async def branch_preflight(
                 )
             )).scalars().all()
             if github is not None and (refresh or not existing):
-                result["collected"] = await collect_commit_snapshots(
-                    db,
-                    github,
-                    workflow_id=workflow_id,
-                    commit_sha=sha,
-                    branch=branch,
-                    refresh=refresh,
-                )
+                try:
+                    result["collected"] = await collect_commit_snapshots(
+                        db,
+                        github,
+                        workflow_id=workflow_id,
+                        commit_sha=sha,
+                        branch=branch,
+                        refresh=refresh,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    result["notice"] = (
+                        f"采集分支快照失败：{exc}，将使用已有快照继续预检"
+                    )
             result["head"] = {
                 "sha": sha,
                 "short_sha": sha[:8],
