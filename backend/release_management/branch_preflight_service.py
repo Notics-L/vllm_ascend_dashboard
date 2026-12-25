@@ -1,6 +1,8 @@
 """工作流 + 分支维度的提前预检（不依赖已完成的执行）。"""
 from __future__ import annotations
 
+import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -13,6 +15,8 @@ from infrastructure.persistence.models import (
     ReleaseWorkflow,
 )
 from release_management.preflight_service import PreflightService
+
+logger = logging.getLogger(__name__)
 
 
 async def _observed_run(
@@ -51,6 +55,127 @@ def _commit_url(workflow: ReleaseWorkflow, sha: str | None) -> str | None:
         f"https://github.com/{workflow.repo_owner}/"
         f"{workflow.repo_name}/commit/{sha}"
     )
+
+
+MAX_OPEN_PR_CANDIDATES = 10
+MAX_MERGED_PR_CANDIDATES = 5
+PR_MERGED_WINDOW_DAYS = 30
+
+
+def _parse_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _preflight_brief(preflight: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not preflight:
+        return None
+    findings = [
+        {
+            "left_component": finding.get("left_component"),
+            "right_component": finding.get("right_component"),
+            "severity": finding.get("severity"),
+            "status": finding.get("status"),
+            "message": finding.get("message"),
+            "rule_name": finding.get("rule_name"),
+        }
+        for finding in (preflight.get("findings") or [])
+        if finding.get("status") != "pass"
+    ]
+    return {
+        "id": preflight.get("id"),
+        "status": preflight.get("status"),
+        "summary": {
+            "status": preflight.get("status"),
+            "block": preflight.get("block_count"),
+            "warn": preflight.get("warn_count"),
+            "info": preflight.get("info_count"),
+            "pass": preflight.get("pass_count"),
+        },
+        "findings": findings[:10],
+        "created_at": preflight.get("created_at"),
+    }
+
+
+async def _latest_preflight_for_commit(
+    db: AsyncSession, workflow_id: int, commit_sha: str | None
+) -> dict[str, Any] | None:
+    if not commit_sha:
+        return None
+    row = (await db.execute(
+        select(ReleasePreflightResult)
+        .where(
+            ReleasePreflightResult.workflow_id == workflow_id,
+            ReleasePreflightResult.commit_sha == commit_sha,
+        )
+        .order_by(ReleasePreflightResult.created_at.desc())
+        .limit(1)
+    )).scalars().first()
+    if row is None:
+        return None
+    return _preflight_brief(PreflightService.to_dict(row))
+
+
+async def _pr_candidates(
+    db: AsyncSession,
+    github: Any,
+    workflow: ReleaseWorkflow,
+    branch: str,
+) -> list[dict[str, Any]]:
+    """列出以当前分支为 base 的待合入 PR 与近期已合入 PR。"""
+    open_prs = await github.list_pull_requests_by_base(
+        branch, state="open", limit=MAX_OPEN_PR_CANDIDATES
+    )
+    merged_prs = await github.list_pull_requests_by_base(
+        branch, state="closed", limit=MAX_MERGED_PR_CANDIDATES
+    )
+    cutoff = datetime.now(UTC) - timedelta(days=PR_MERGED_WINDOW_DAYS)
+    candidates: list[dict[str, Any]] = []
+    seen: set[tuple[int | None, str | None]] = set()
+    for pr in open_prs + merged_prs:
+        if pr.get("state") == "merged":
+            merged_at = _parse_dt(pr.get("merged_at") or pr.get("updated_at"))
+            if merged_at is None or merged_at < cutoff:
+                continue
+        sha = pr.get("head_sha") or pr.get("merge_commit_sha")
+        key = (pr.get("number"), sha)
+        if key in seen:
+            continue
+        seen.add(key)
+        snapshots = 0
+        if sha:
+            snapshots = len((await db.execute(
+                select(ReleaseSnapshot.id).where(
+                    ReleaseSnapshot.workflow_id == workflow.id,
+                    ReleaseSnapshot.commit_sha == sha,
+                )
+            )).scalars().all())
+        preflight = await _latest_preflight_for_commit(db, workflow.id, sha)
+        candidates.append({
+            "number": pr.get("number"),
+            "title": pr.get("title"),
+            "state": pr.get("state"),
+            "url": pr.get("html_url"),
+            "author": pr.get("author"),
+            "base_branch": pr.get("base_branch") or branch,
+            "head_branch": pr.get("head_branch"),
+            "target_sha": sha,
+            "target_short_sha": sha[:8] if sha else None,
+            "commit_url": _commit_url(workflow, sha),
+            "updated_at": pr.get("updated_at"),
+            "merged_at": pr.get("merged_at"),
+            "snapshots": snapshots,
+            "preflight": preflight,
+            "error": None,
+        })
+    return candidates
 
 
 async def list_workflow_branches(
@@ -144,6 +269,7 @@ async def branch_overview(
         "observed_run": _observed_summary(observed),
         "snapshots": 0,
         "preflight": None,
+        "pr_candidates": [],
         "error": None,
     }
 
@@ -152,6 +278,12 @@ async def branch_overview(
         github = GitHubClient(owner=workflow.repo_owner, repo=workflow.repo_name)
         try:
             head = await github.get_branch_head(branch)
+            try:
+                result["pr_candidates"] = await _pr_candidates(
+                    db, github, workflow, branch
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Load PR candidates failed for %s: %s", branch, exc)
         except Exception as exc:  # noqa: BLE001
             result["error"] = f"读取分支最新提交失败：{exc}"
         finally:
@@ -382,3 +514,83 @@ async def branch_preflight(
         "created_at": preflight.get("created_at"),
     }
     return result
+
+
+async def scan_branch_prs(
+    db: AsyncSession,
+    *,
+    workflow_id: int,
+    branch: str,
+    include_merged: bool = True,
+    created_by: str | None = None,
+) -> dict[str, Any]:
+    """对以当前分支为 base 的待合入/近期已合入 PR 做预检筛查。"""
+    from infrastructure.clients.github_client import GitHubClient
+    from infrastructure.core.github_credentials import global_github_configured
+    from release_management.webhook_service import collect_commit_snapshots
+
+    workflow = await db.get(ReleaseWorkflow, workflow_id)
+    if not workflow:
+        return {"workflow_id": workflow_id, "branch": branch, "candidates": [], "error": "工作流不存在"}
+    if not global_github_configured():
+        return {
+            "workflow_id": workflow_id,
+            "branch": branch,
+            "candidates": [],
+            "error": "未配置 GitHub 凭证，无法筛查关联 PR",
+        }
+
+    github = GitHubClient(owner=workflow.repo_owner, repo=workflow.repo_name)
+    try:
+        candidates = await _pr_candidates(db, github, workflow, branch)
+        results: list[dict[str, Any]] = []
+        for candidate in candidates:
+            if candidate["state"] == "merged" and not include_merged:
+                continue
+            sha = candidate.get("target_sha")
+            if not sha:
+                candidate["error"] = "PR 缺少可用 commit"
+                results.append(candidate)
+                continue
+            if candidate.get("snapshots", 0) == 0:
+                try:
+                    candidate["collected"] = await collect_commit_snapshots(
+                        db,
+                        github,
+                        workflow_id=workflow_id,
+                        commit_sha=sha,
+                        branch=candidate.get("head_branch") or branch,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "Collect PR snapshot failed for %s: %s", candidate.get("number"), exc
+                    )
+            candidate["snapshots"] = len((await db.execute(
+                select(ReleaseSnapshot.id).where(
+                    ReleaseSnapshot.workflow_id == workflow_id,
+                    ReleaseSnapshot.commit_sha == sha,
+                )
+            )).scalars().all())
+            if candidate["snapshots"] == 0:
+                candidate["error"] = "在该 PR 提交中未发现可识别的依赖声明或 lock 文件"
+                results.append(candidate)
+                continue
+            preflight = await PreflightService(db).preflight_by_commit(
+                workflow_id=workflow_id,
+                commit_sha=sha,
+                pr_number=candidate.get("number"),
+                created_by=created_by or f"branch-pr-scan:{branch}",
+            )
+            if preflight:
+                candidate["preflight"] = _preflight_brief(preflight)
+            else:
+                candidate["error"] = "预检未生成结果"
+            results.append(candidate)
+        return {
+            "workflow_id": workflow_id,
+            "branch": branch,
+            "candidates": results,
+            "error": None,
+        }
+    finally:
+        await github.close()

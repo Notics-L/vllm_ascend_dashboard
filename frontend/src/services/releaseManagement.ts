@@ -1201,6 +1201,40 @@ export interface ThirdPartyBranchList {
   error: string | null
 }
 
+export interface ThirdPartyPrPreflightBrief {
+  id: number
+  status: string
+  summary: { status?: string; block?: number; warn?: number; info?: number; pass?: number }
+  findings: Array<{
+    left_component?: string | null
+    right_component?: string | null
+    severity?: string
+    status?: string
+    message?: string | null
+    rule_name?: string | null
+  }>
+  created_at: string | null
+}
+
+export interface ThirdPartyPrCandidate {
+  number: number
+  title: string
+  state: string
+  url?: string | null
+  author?: string | null
+  base_branch?: string | null
+  head_branch?: string | null
+  target_sha?: string | null
+  target_short_sha?: string | null
+  commit_url?: string | null
+  updated_at?: string | null
+  merged_at?: string | null
+  snapshots: number
+  preflight?: ThirdPartyPrPreflightBrief | null
+  collected?: number
+  error?: string | null
+}
+
 export interface ThirdPartyBranchPreflightResult {
   workflow_id: number
   workflow_name?: string
@@ -1246,6 +1280,7 @@ export interface ThirdPartyBranchPreflightResult {
     created_at: string | null
   } | null
   notice?: string | null
+  pr_candidates?: ThirdPartyPrCandidate[]
   error: string | null
 }
 
@@ -1261,6 +1296,22 @@ export const getThirdPartyBranchOverview = async (workflowId: number, branch: st
     '/release-management/third-party/branch-overview',
     { params: { workflow_id: workflowId, branch } },
   )
+  return response.data
+}
+
+export const scanThirdPartyBranchPrs = async (
+  workflowId: number,
+  branch: string,
+  includeMerged = true,
+) => {
+  const response = await api.post<{
+    workflow_id: number
+    branch: string
+    candidates: ThirdPartyPrCandidate[]
+    error: string | null
+  }>('/release-management/third-party/branch-pr-scan', null, {
+    params: { workflow_id: workflowId, branch, include_merged: includeMerged },
+  })
   return response.data
 }
 

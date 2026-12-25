@@ -1060,6 +1060,26 @@ async def get_third_party_branch_overview(
     return await branch_overview(db, workflow_id=workflow_id, branch=branch)
 
 
+@router.post("/release-management/third-party/branch-pr-scan")
+async def scan_third_party_branch_prs(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str = Query(...),
+    include_merged: bool = Query(True),
+):
+    """筛查以当前分支为 base 的待合入与近期已合入 PR 的预检风险。"""
+    from release_management.branch_preflight_service import scan_branch_prs
+
+    return await scan_branch_prs(
+        db,
+        workflow_id=workflow_id,
+        branch=branch,
+        include_merged=include_merged,
+        created_by=f"branch-pr-scan:{current_user.username}",
+    )
+
+
 @router.post("/release-management/third-party/dependency-tree/{run_id}/enrich-metrics")
 async def enrich_third_party_dependency_metrics(
     db: DbSession,
