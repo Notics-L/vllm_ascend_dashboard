@@ -188,6 +188,28 @@ export interface PreflightMetrics {
   }>
 }
 
+export interface ReleaseRuntimeConfig {
+  webhook_async: boolean
+}
+
+export interface UpstreamMatrixEntry {
+  component: string
+  version: string
+  requires: Record<string, string>
+}
+
+export interface ReleaseExemption {
+  id: string
+  scope_type: 'global' | 'workflow' | 'commit' | 'pr'
+  scope_value: string
+  reason: string
+  approved_by: string
+  rule?: string
+  created_at: string
+  expires_at: string
+  active: boolean
+}
+
 export interface AutoBaseline {
   component_name: string
   component_category?: string | null
@@ -249,6 +271,11 @@ export interface ThirdPartyVersionHistory {
   commit_sha?: string
   status?: string
   used_at: string
+  image_size_bytes?: number | null
+  wall_duration?: number | null
+  exec_duration?: number | null
+  anomaly?: boolean
+  anomaly_metrics?: string[]
 }
 
 export interface ComplianceCheckResult {
@@ -270,6 +297,8 @@ export interface ThirdPartyRunItem {
   commit_sha: string
   created_at: string | null
   component_count: number
+  exec_duration?: number | null
+  wall_duration?: number | null
 }
 
 export interface ThirdPartySnapshotSource {
@@ -700,6 +729,9 @@ export interface ThirdPartyDependencyNode {
   extras: string[]
   requires_python: string | null
   summary: string | null
+  size_bytes?: number | null
+  download_count?: number | null
+  download_count_at?: string | null
   children: ThirdPartyDependencyNode[]
 }
 
@@ -1013,6 +1045,74 @@ export const getPreflightMetrics = async (workflowId: number, days = 30) => {
   return response.data
 }
 
+export const getReleaseRuntimeConfig = async () => {
+  const response = await api.get<ReleaseRuntimeConfig>(
+    '/release-management/runtime-config',
+  )
+  return response.data
+}
+
+export const updateReleaseRuntimeConfig = async (
+  payload: Partial<ReleaseRuntimeConfig>,
+) => {
+  const response = await api.put<ReleaseRuntimeConfig>(
+    '/release-management/runtime-config',
+    payload,
+  )
+  return response.data
+}
+
+export const getUpstreamMatrix = async () => {
+  const response = await api.get<{ entries: UpstreamMatrixEntry[] }>(
+    '/release-management/upstream-matrix',
+  )
+  return response.data
+}
+
+export const updateUpstreamMatrix = async (entries: UpstreamMatrixEntry[]) => {
+  const response = await api.put<{ entries: UpstreamMatrixEntry[] }>(
+    '/release-management/upstream-matrix',
+    { entries },
+  )
+  return response.data
+}
+
+export const syncUpstreamMatrix = async (
+  payload: { owner?: string; repo?: string; path?: string; ref?: string } = {},
+) => {
+  const response = await api.post<{ entries: UpstreamMatrixEntry[] }>(
+    '/release-management/upstream-matrix/sync',
+    payload,
+  )
+  return response.data
+}
+
+export const getReleaseExemptions = async () => {
+  const response = await api.get<ReleaseExemption[]>('/release-management/exemptions')
+  return response.data
+}
+
+export const createReleaseExemption = async (payload: {
+  scope_type: string
+  scope_value?: string
+  reason?: string
+  rule?: string
+  days?: number
+}) => {
+  const response = await api.post<ReleaseExemption>(
+    '/release-management/exemptions',
+    payload,
+  )
+  return response.data
+}
+
+export const revokeReleaseExemption = async (id: string) => {
+  const response = await api.delete<{ revoked: boolean }>(
+    `/release-management/exemptions/${id}`,
+  )
+  return response.data
+}
+
 export const getAutoBaselines = async (workflowId: number) => {
   const response = await api.get<AutoBaseline[]>(
     '/release-management/third-party/baselines/auto',
@@ -1070,10 +1170,119 @@ export const getComplianceCheck = async (runId: number) => {
   return response.data
 }
 
-export const getThirdPartyRuns = async (workflowId?: number, limit = 50) => {
+export const getThirdPartyRuns = async (workflowId?: number, limit = 50, branch?: string) => {
   const params: Record<string, unknown> = { limit }
   if (workflowId) params.workflow_id = workflowId
+  if (branch) params.branch = branch
   const response = await api.get<ThirdPartyRunItem[]>('/release-management/third-party/runs', { params })
+  return response.data
+}
+
+export interface ThirdPartyBranchInfo {
+  name: string
+  sha: string | null
+}
+
+export interface ThirdPartyBranchList {
+  branches: ThirdPartyBranchInfo[]
+  source: string
+  error: string | null
+}
+
+export interface ThirdPartyBranchPreflightResult {
+  workflow_id: number
+  workflow_name?: string
+  branch: string
+  head: { sha: string; short_sha: string; message?: string | null; date?: string | null } | null
+  head_is_observed: boolean
+  observed_run: {
+    id: number
+    github_run_id: number
+    status: string
+    branch: string | null
+    commit_sha: string
+    created_at: string | null
+    image_size_bytes?: number | null
+    wall_duration?: number | null
+    exec_duration?: number | null
+  } | null
+  snapshots: number
+  collected?: number
+  preflight: {
+    id: number
+    commit_sha: string
+    status: string
+    summary: { status?: string; block?: number; warn?: number; info?: number; pass?: number }
+    findings: Array<{ left_component?: string; right_component?: string; status?: string; severity?: string; message?: string }>
+    created_at: string | null
+  } | null
+  error: string | null
+}
+
+export const getThirdPartyBranches = async (workflowId: number) => {
+  const response = await api.get<ThirdPartyBranchList>('/release-management/third-party/branches', {
+    params: { workflow_id: workflowId },
+  })
+  return response.data
+}
+
+export const getThirdPartyBranchOverview = async (workflowId: number, branch: string) => {
+  const response = await api.get<ThirdPartyBranchPreflightResult>(
+    '/release-management/third-party/branch-overview',
+    { params: { workflow_id: workflowId, branch } },
+  )
+  return response.data
+}
+
+export const runThirdPartyBranchPreflight = async (workflowId: number, branch: string, refresh = false) => {
+  const response = await api.post<ThirdPartyBranchPreflightResult>('/release-management/third-party/branch-preflight', null, {
+    params: { workflow_id: workflowId, branch, refresh },
+  })
+  return response.data
+}
+
+export interface MetricTrendPoint {
+  date: string
+  run_id: number
+  github_run_id: number
+  value: number | null
+  anomaly: boolean
+  baseline?: number | null
+  threshold?: number | null
+}
+
+export interface MetricsTrendResult {
+  workflow_id: number
+  branch: string | null
+  days: number
+  image_size: MetricTrendPoint[]
+  duration: MetricTrendPoint[]
+  dependency_size: MetricTrendPoint[]
+  top_dependencies?: Array<{ name: string; version: string | null; size_bytes: number | null }>
+  anomalies: Array<{
+    run_id: number
+    github_run_id: number
+    date: string
+    metric: string
+    actual: number | null
+    baseline: number | null
+    mad?: number | null
+    threshold?: number | null
+    samples?: number | null
+  }>
+}
+
+export const getThirdPartyMetricsTrend = async (workflowId: number, branch?: string, days = 30) => {
+  const params: Record<string, unknown> = { workflow_id: workflowId, days }
+  if (branch) params.branch = branch
+  const response = await api.get<MetricsTrendResult>('/release-management/third-party/metrics-trend', { params })
+  return response.data
+}
+
+export const enrichThirdPartyDependencyMetrics = async (runId: number) => {
+  const response = await api.post<{ updated: number; total: number }>(
+    `/release-management/third-party/dependency-tree/${runId}/enrich-metrics`,
+  )
   return response.data
 }
 
@@ -1479,4 +1688,3 @@ export const recomputeRuntimeSignals = async (
   )
   return response.data
 }
-

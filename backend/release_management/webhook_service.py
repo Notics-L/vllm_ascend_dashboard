@@ -1,4 +1,5 @@
 """GitHub Webhook 事件解析与预检触发。"""
+import asyncio
 import hmac
 import logging
 from hashlib import sha256
@@ -8,7 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import ReleaseSnapshot, ReleaseWorkflow
-from release_management.dependency_parser import parse_repository_files
+from release_management.dependency_parser import (
+    parse_repository_dependency_edges,
+    parse_repository_files,
+)
 from release_management.gate_apply import CONCLUSION_MAP, build_summary, evaluate_gate
 from release_management.preflight_service import PreflightService
 from release_management.release_notification_service import (
@@ -103,17 +107,18 @@ async def collect_commit_snapshots(
     workflow_id: int,
     commit_sha: str,
     branch: str | None,
+    refresh: bool = False,
 ) -> int:
     """为尚无快照的 commit 采集 declared / resolved 快照，返回写入阶段数。"""
     from release_management.collector import select_dependency_files
 
     existing = (await db.execute(
-        select(ReleaseSnapshot.id).where(
+        select(ReleaseSnapshot.phase).where(
             ReleaseSnapshot.workflow_id == workflow_id,
             ReleaseSnapshot.commit_sha == commit_sha,
         )
     )).scalars().all()
-    if existing:
+    if existing and not refresh:
         return len(existing)
 
     try:
@@ -140,6 +145,7 @@ async def collect_commit_snapshots(
 
     builder = SnapshotBuilder(db)
     stored = 0
+    dependency_edges = parse_repository_dependency_edges(files)
     for phase, phase_items in (
         (PHASE_DECLARED, declared_items),
         (PHASE_RESOLVED, lock_items),
@@ -154,6 +160,7 @@ async def collect_commit_snapshots(
             commit_sha=commit_sha,
             branch=branch,
             result=result,
+            edges=dependency_edges if phase == PHASE_RESOLVED else None,
         )
         stored += 1
     if stored:
@@ -192,6 +199,38 @@ def apply_branch_block_policy(
     downgraded["reason"] = (
         f"{gate.get('reason') or ''}"
         f"（分支 {branch or '-'} 不在阻断范围，降级为告警）"
+    ).strip()
+    return downgraded
+
+
+def apply_active_exemptions(
+    gate: dict[str, Any] | None,
+    exemptions: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """命中有效豁免时，把 block 降级为 warn。"""
+    if not gate or gate.get("decision") != "block" or not exemptions:
+        return gate
+    from release_management.release_exemption_store import covers_findings
+
+    blocked = gate.get("blocked_findings") or []
+    matched = next(
+        (
+            exemption
+            for exemption in exemptions
+            if covers_findings(exemption, blocked)
+        ),
+        None,
+    )
+    if matched is None:
+        return gate
+    downgraded = dict(gate)
+    downgraded["decision"] = "warn"
+    downgraded["exempted"] = True
+    downgraded["exemption_source"] = f"exemption:{matched.get('id')}"
+    downgraded["reason"] = (
+        f"{gate.get('reason') or ''}"
+        f"（命中豁免：{matched.get('reason') or matched.get('id')}"
+        f"，到期 {matched.get('expires_at') or '-'}）"
     ).strip()
     return downgraded
 
@@ -314,8 +353,12 @@ async def handle_webhook(
     db: AsyncSession,
     event: str | None,
     payload: dict[str, Any],
+    background: bool = False,
 ) -> dict[str, Any]:
-    """解析事件并对该仓库下所有启用的工作流执行 commit 预检。"""
+    """解析事件并对该仓库下所有启用的工作流执行 commit 预检。
+
+    background=True 时立即返回 accepted，由后台任务完成采集/预检/回写。
+    """
     parsed = extract_webhook_event(event, payload)
     if not parsed:
         return {"status": "ignored", "reason": "unsupported event or payload"}
@@ -334,6 +377,23 @@ async def handle_webhook(
             "event": parsed,
         }
 
+    if background:
+        workflow_ids = [workflow.id for workflow in workflows]
+        asyncio.create_task(_run_webhook_background(parsed, workflow_ids))
+        return {
+            "status": "accepted",
+            "event": parsed,
+            "workflow_ids": workflow_ids,
+        }
+
+    return await _process_webhook(db, parsed, workflows)
+
+
+async def _process_webhook(
+    db: AsyncSession,
+    parsed: dict[str, Any],
+    workflows: list[ReleaseWorkflow],
+) -> dict[str, Any]:
     from infrastructure.clients.github_client import GitHubClient
     from infrastructure.core.github_credentials import global_github_configured
 
@@ -388,6 +448,17 @@ async def handle_webhook(
                         (evaluated or {}).get("decision"),
                         parsed.get("branch"),
                     )
+                    from release_management.release_exemption_store import (
+                        active_exemptions,
+                    )
+
+                    exemptions = await active_exemptions(
+                        db,
+                        workflow_id=workflow.id,
+                        commit_sha=parsed.get("commit_sha"),
+                        pr_number=parsed.get("pr_number"),
+                    )
+                    gate = apply_active_exemptions(gate, exemptions)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Gate evaluation failed: %s", exc)
             findings = [
@@ -467,3 +538,22 @@ async def handle_webhook(
         "results": results,
         "published": published,
     }
+
+
+async def _run_webhook_background(
+    parsed: dict[str, Any], workflow_ids: list[int]
+) -> None:
+    """后台独立 session 处理 webhook，避免请求内长时采集。"""
+    from infrastructure.db.base import SessionLocal
+
+    try:
+        async with SessionLocal() as db:
+            workflows = list((await db.execute(
+                select(ReleaseWorkflow).where(
+                    ReleaseWorkflow.id.in_(workflow_ids)
+                )
+            )).scalars().all())
+            if workflows:
+                await _process_webhook(db, parsed, workflows)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Background webhook processing failed: %s", exc)

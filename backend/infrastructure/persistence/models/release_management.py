@@ -62,6 +62,7 @@ class ReleaseBuildRun(Base):
     wait_duration = Column(Float, default=0)
     exec_duration = Column(Float, default=0)
     wall_duration = Column(Float, default=0)
+    image_size_bytes = Column(BigInteger)
     num_jobs = Column(Integer, default=0)
     conclusion_summary = Column(Text)
     created_at = Column(DateTime, default=lambda: datetime.now(UTC))
@@ -155,11 +156,40 @@ class ReleaseThirdPartyDependency(Base):
     requires_python = Column(String(100))
     summary = Column(Text)
     source_type = Column(String(50), default="pypi")
+    size_bytes = Column(BigInteger)
+    download_count = Column(BigInteger)
+    download_count_at = Column(DateTime)
     resolved_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
     __table_args__ = (
         UniqueConstraint("run_id", "path", name="uq_release_tp_dependency_run_path"),
         Index("ix_release_tp_dependency_run_parent", "run_id", "parent_path"),
+    )
+
+
+class ReleaseDependencyEdge(Base):
+    """commit 快照级别的依赖约束边（来自 lockfile 的父子约束）。"""
+    __tablename__ = "release_dependency_edges"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    snapshot_id = Column(
+        BigInteger,
+        ForeignKey("release_snapshots.id"),
+        nullable=False,
+        index=True,
+    )
+    parent_name = Column(String(255), nullable=False)
+    parent_version = Column(String(100))
+    child_name = Column(String(255), nullable=False)
+    child_specifier = Column(String(255))
+    marker = Column(String(500))
+    source_type = Column(String(50), default="lockfile")
+    source_file = Column(String(500))
+    confidence = Column(Float, default=1.0)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        Index("ix_release_dep_edge_snapshot_child", "snapshot_id", "child_name"),
     )
 
 

@@ -1,6 +1,7 @@
 """配套预检服务（P0-3 step C）。"""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from sqlalchemy import select
@@ -10,6 +11,7 @@ from infrastructure.persistence.models import (
     ReleaseBuildRun,
     ReleaseCompatFinding,
     ReleaseCompatRule,
+    ReleaseDependencyEdge,
     ReleasePreflightResult,
     ReleaseSnapshot,
     ReleaseSnapshotItem,
@@ -21,8 +23,25 @@ from release_management.compat_engine import (
     evaluate_snapshot,
     summarize,
 )
+from release_management.dependency_audit import (
+    audit_dependency_constraints,
+    build_declared_roots,
+)
+from release_management.dependency_resolver import (
+    flatten_tree,
+    resolve_dependency_tree,
+)
 from release_management.preflight_store import replace_findings, save_preflight_result
+from release_management.release_metric_service import build_metric_findings
+from release_management.release_upstream_matrix import (
+    evaluate_matrix,
+)
+from release_management.release_upstream_matrix import (
+    load_entries as load_matrix_entries,
+)
 from release_management.repo_scope import filter_rules_by_scope
+
+logger = logging.getLogger(__name__)
 
 
 class PreflightService:
@@ -92,6 +111,66 @@ class PreflightService:
             )
         )).scalars().all())
 
+    async def _fallback_dependency_findings(
+        self, declared_items: list[ReleaseSnapshotItem]
+    ) -> list[dict[str, Any]]:
+        """无 lockfile 时用 PyPI metadata 推断依赖边，结论一律降级为 info。"""
+        roots = build_declared_roots(declared_items)
+        if not roots:
+            return []
+        try:
+            tree = await resolve_dependency_tree(
+                roots, max_depth=2, max_nodes=80
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Fallback dependency resolution failed: %s", exc)
+            return []
+
+        nodes = flatten_tree(tree)
+        resolved_items: list[dict[str, Any]] = []
+        edges: list[dict[str, Any]] = []
+        seen_edges: set[tuple[str, str, str]] = set()
+        for node in nodes:
+            if node.status != "resolved":
+                continue
+            resolved_items.append({
+                "component_name": node.name,
+                "public_version": node.version,
+            })
+            if not node.parent_name:
+                continue
+            key = (node.parent_name, node.name, node.constraint)
+            if key in seen_edges:
+                continue
+            seen_edges.add(key)
+            edges.append({
+                "parent_name": node.parent_name,
+                "child_name": node.name,
+                "child_specifier": node.constraint,
+                "source_type": "pypi-metadata",
+                "source_file": "PyPI metadata",
+                "confidence": 0.6,
+            })
+
+        findings = audit_dependency_constraints(
+            declared_items=declared_items,
+            resolved_items=resolved_items,
+            edges=edges,
+        )
+        for finding in findings:
+            finding["severity"] = "info"
+            finding["confidence"] = min(
+                float(finding.get("confidence") or 0.6), 0.6
+            )
+            finding["message"] = (
+                f"无 lockfile，基于 PyPI metadata 推断：{finding.get('message')}"
+            )
+            finding["evidence"] = {
+                **(finding.get("evidence") or {}),
+                "fallback": True,
+            }
+        return findings
+
     async def _run(
         self,
         *,
@@ -110,6 +189,53 @@ class PreflightService:
         for snapshot in snapshots:
             items_by_phase[snapshot.phase] = await self._items(snapshot.id)
         stage_findings = detect_stage_conflicts(items_by_phase)
+
+        resolved_snapshot_ids = [
+            snapshot.id for snapshot in snapshots if snapshot.phase == "resolved"
+        ]
+        edges: list[ReleaseDependencyEdge] = []
+        if resolved_snapshot_ids:
+            edges = list((await self.db.execute(
+                select(ReleaseDependencyEdge).where(
+                    ReleaseDependencyEdge.snapshot_id.in_(resolved_snapshot_ids)
+                )
+            )).scalars().all())
+        dependency_findings = audit_dependency_constraints(
+            declared_items=items_by_phase.get("declared", []),
+            resolved_items=items_by_phase.get("resolved", []),
+            edges=edges,
+        )
+        declared_items = items_by_phase.get("declared", [])
+        if not edges and declared_items:
+            fallback_findings = await self._fallback_dependency_findings(declared_items)
+            seen_keys = {
+                (
+                    finding.get("left_component"),
+                    finding.get("right_component"),
+                    (finding.get("evidence") or {}).get("kind"),
+                )
+                for finding in dependency_findings
+            }
+            dependency_findings.extend(
+                finding for finding in fallback_findings
+                if (
+                    finding.get("left_component"),
+                    finding.get("right_component"),
+                    (finding.get("evidence") or {}).get("kind"),
+                ) not in seen_keys
+            )
+        run = await self.db.get(ReleaseBuildRun, run_id) if run_id else None
+        metric_findings = await build_metric_findings(self.db, run)
+
+        versions: dict[str, str] = {}
+        for phase in ("resolved", "declared", "observed"):
+            for item in items_by_phase.get(phase, []):
+                version = item.public_version or item.raw_version
+                if item.component_name and version:
+                    versions.setdefault(item.component_name, version)
+        matrix_findings = evaluate_matrix(
+            await load_matrix_entries(self.db), versions
+        )
         repo_owner, repo_name = await self._workflow_repo(workflow_id)
         rules = await self._active_rules(repo_owner, repo_name)
 
@@ -121,7 +247,22 @@ class PreflightService:
         for snapshot in snapshots:
             items = items_by_phase.get(snapshot.phase, [])
             result = evaluate_snapshot(snapshot, items, rules, env_override)
-            if snapshot.phase == "declared" and stage_findings:
+            extra_findings: list[dict[str, Any]] = []
+            if snapshot.phase == "declared":
+                extra_findings.extend(stage_findings)
+                extra_findings.extend(matrix_findings)
+                if "resolved" not in items_by_phase:
+                    extra_findings.extend(dependency_findings)
+            if snapshot.phase == "resolved":
+                extra_findings.extend(dependency_findings)
+            metric_phase = (
+                "observed" if "observed" in items_by_phase
+                else "resolved" if "resolved" in items_by_phase
+                else "declared"
+            )
+            if snapshot.phase == metric_phase and metric_findings:
+                extra_findings.extend(metric_findings)
+            if extra_findings:
                 result["findings"] = [
                     *result["findings"],
                     *[
@@ -130,7 +271,7 @@ class PreflightService:
                             "phase": snapshot.phase,
                             "snapshot_id": snapshot.id,
                         }
-                        for finding in stage_findings
+                        for finding in extra_findings
                     ],
                 ]
                 result["summary"] = summarize(result["findings"])

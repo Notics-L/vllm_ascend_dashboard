@@ -573,6 +573,28 @@ class DataSyncScheduler:
         except Exception as e:
             logger.error(f"Failed to add release sync job: {e}", exc_info=True)
 
+        # 发布件三方件下载量定时刷新（信息展示字段，不参与门禁）
+        try:
+            if getattr(settings, "RELEASE_METRICS_REFRESH_ENABLED", True):
+                metrics_interval = getattr(
+                    settings, "RELEASE_METRICS_REFRESH_INTERVAL_MINUTES", 360
+                )
+                self.scheduler.add_job(
+                    self._refresh_release_download_counts_job,
+                    trigger=IntervalTrigger(minutes=metrics_interval),
+                    id="release_download_counts_refresh",
+                    name="Release Download Counts Refresh",
+                    replace_existing=True,
+                )
+                logger.info(
+                    "Release download counts refresh scheduled every %s minutes",
+                    metrics_interval,
+                )
+        except Exception as e:
+            logger.error(
+                f"Failed to add release download refresh job: {e}", exc_info=True
+            )
+
         # 镜像构建监控 - 定时检测失败/未触发/卡住并邮件通知
         try:
             monitor_enabled = getattr(settings, 'IMAGE_BUILD_MONITOR_ENABLED', True)
@@ -1984,6 +2006,28 @@ class DataSyncScheduler:
                         logger.error(f"Release sync failed for workflow {wf['id']}: {e}")
             except Exception as e:
                 logger.error(f"Release sync job failed: {e}", exc_info=True)
+            finally:
+                await db.close()
+
+    async def _refresh_release_download_counts_job(self):
+        """Periodically refresh PyPI download counts for third-party packages."""
+        async with SessionLocal() as db:
+            try:
+                from release_management.release_metric_service import (
+                    refresh_download_counts,
+                )
+
+                result = await refresh_download_counts(db)
+                logger.info(
+                    "Release download counts refreshed: packages=%s updated_rows=%s failed=%s",
+                    result.get("packages"),
+                    result.get("updated_rows"),
+                    result.get("failed"),
+                )
+            except Exception as e:
+                logger.error(
+                    "Release download counts refresh failed: %s", e, exc_info=True
+                )
             finally:
                 await db.close()
 

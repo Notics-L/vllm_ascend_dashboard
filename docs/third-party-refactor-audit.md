@@ -1,0 +1,143 @@
+# 三方件模块改造审计与执行记录
+
+> 审计时间：2026-12-25
+> 代码基线：分支 `feat/optimize-modules`，最近提交 `55b7b14`
+> 关联设计文档：[third-party-refactor-design.md](./third-party-refactor-design.md)
+> 用途：记录本次现状分析的代码依据、判断过程、调整方案与实施进度，保证结论可追溯。
+
+---
+
+## 1. 审计范围与方法
+
+逐项对照设计文档中的五个诉求，检查了以下实现链路：
+
+- 预检与门禁：`preflight_service.py`、`compat_engine.py`、`gate_service.py`、`gate_apply.py`、`webhook_service.py`、`preflight_store.py`
+- 依赖采集：`dependency_parser.py`、`dependency_resolver.py`、`dependency_tree_service.py`、`snapshot_builder.py`
+- 指标与趋势：`release_metric_service.py`、`metric_parse.py`、`collector.py`
+- 分支预检：`branch_preflight_service.py`
+- 数据模型与迁移：`models/release_management.py`、`database/migrations/release_metric_fields.py`
+- 前端：`ThirdPartyTab.tsx`、`BranchPreflightTab.tsx`、`services/releaseManagement.ts`
+
+---
+
+## 2. 代码证据与问题判断
+
+### 2.1 提交维度与构建维度没有连成一条链
+
+| 事实 | 位置 |
+| --- | --- |
+| 预检结论只来自三类 commit 快照与配套规则 | `preflight_service.py:112-193` |
+| 门禁只消费预检结果里的 finding，且 block 需满足 `env_match=matched` 与置信度门槛 | `gate_service.py:114-127`、`decide_gate` |
+| 镜像体积、构建时长挂在 `ReleaseBuildRun`，依赖树挂在 run_id | `models/release_management.py:47-67`、`140-167` |
+| `metrics_trend` 仅由趋势接口调用，未产出 finding | `release_metric_service.py:129-210`、`api/v1/release_management.py:1059-1072` |
+| 分支最新提交通常没有 run，预检依赖快照而非 run | `branch_preflight_service.py:89-191` |
+
+判断：诉求五要求“提前”，诉求一、二要求“指标和依赖冲突进入门禁”，当前模型里两类数据的主键不同，指标异常和依赖冲突无法在分支 head 预检中出现。这是“做了很多功能仍觉得差距大”的主要原因。
+
+### 2.2 锁文件里的约束在解析阶段丢失
+
+| 事实 | 位置 |
+| --- | --- |
+| `parse_lockfile` 只提取 `name` 与 `version`，未读取 `dependencies` / `requires-dist` | `dependency_parser.py:432-461` |
+| 依赖树由 `PypiMetadataResolver` 按约束取满足条件的最高版本重新生成，不读取 lock 的解析结果 | `dependency_resolver.py:146-161`、`276-366` |
+| 依赖树按 path 展开，同一包可对应多行；趋势按 run 求和会重复计体积 | `dependency_resolver.py:330-365`、`release_metric_service.py:151-164` |
+| 依赖树解析只在手动调用接口时触发，采集流程不调用 | `api/v1/release_management.py:1170-1205` |
+
+判断：设计文档中“以 `uv.lock` 为真值做入边约束审计”缺少数据基础。同时，只在 lock 上检查“最终版本是否满足每条入边”几乎恒通过，高信号检查应改为：声明约束与 lock 解析版本是否一致、同一 commit 是否存在多个解析版本、多个声明来源的约束交集是否为空。
+
+### 2.3 入口与展示计算各自为政
+
+| 事实 | 位置 |
+| --- | --- |
+| 工作流选择器在“发布件体检”Tab 内，基线治理、健康趋势提示“请先在发布件体检中选择工作流” | `ThirdPartyTab.tsx:1814-1873`、`2681-2685`、`2802-2806` |
+| 分支预检自己再选一次工作流和分支，需要点击按钮才执行 | `BranchPreflightTab.tsx:42-97` |
+| 设计文档的 `GET branch-overview` 未实现，只有 `POST branch-preflight` | `api/v1/release_management.py:1027-1044` |
+| `collect_commit_snapshots` 发现任意快照已存在就返回，`refresh=True` 实际失效 | `webhook_service.py:100-118`、`branch_preflight_service.py:140-143` |
+| 构建时长趋势在前端再次计算中位数，与后端 `metrics_trend` 口径并存 | `ThirdPartyTab.tsx:2852-2877` |
+| 版本历史未返回镜像体积与时长 | `third_party_service.py:465-508` |
+
+### 2.4 指标采集质量不足
+
+| 事实 | 位置 |
+| --- | --- |
+| 基线只做窗口内中位数乘系数，未按同分支最近 20 次成功构建，也未使用 MAD | `release_metric_service.py:117-126` |
+| 镜像体积从日志正则取最大值，任意 `size=` / `"Size"` 字段都可能命中 | `metric_parse.py:17-49` |
+| 依赖体积取 release 文件最大值，不是实际安装的 wheel | `release_metric_service.py:26-32` |
+| 下载量依赖 pypistats，仅手动补全时抓取 | `api/v1/release_management.py:1047-1056` |
+
+---
+
+## 3. 调整方案（确定执行）
+
+### 3.1 先补数据基础
+
+1. 新增 `release_dependency_edges` 表，以 `snapshot_id` 为键，记录 `parent_name`、`parent_version`、`child_name`、`child_specifier`、`marker`、`source_type`、`source_file`、`confidence`。表结构通过迁移模块创建，并在 `migrate.py` 注册。
+2. 扩展锁文件解析：`uv.lock` 读取 `[[package]].metadata.requires-dist`（缺失时退回 `dependencies`），`poetry.lock` 读取 `[package.dependencies]`。解析结果写入边表。
+3. 采集流程在写 resolved 快照时同步写入边；快照重建时先删旧边再插入。
+4. 修正 `collect_commit_snapshots` 的刷新语义，支持 `refresh=True` 覆盖重建。
+5. 依赖体积聚合改为按 `(name, version)` 去重后再求和。
+6. 基线统一为同工作流同分支最近 20 次成功构建的中位数与 MAD，样本少于 5 不判定；后端产出阈值与异常标记，前端只渲染。
+7. 镜像体积优先读取显式标记 `IMAGE_SIZE_BYTES=<字节>`；保留正则回退，保证旧日志兼容。
+
+### 3.2 把三类结论接进同一出口
+
+在 `PreflightService._run` 中合并：
+
+- 原有快照兼容规则 finding；
+- 基于边表与声明/解析快照产生的 `dependency-conflict` finding，挂在解析态，commit 级可用，分支预检也能拿到；
+- 某次 run 存在时的 `metric-anomaly` finding，挂在观测层快照，属于观测结论。
+
+门禁默认按 warn 处理这些新 finding，不参与阻断；如需阻断，后续单独扩展 `is_blockable`。
+
+### 3.3 收敛入口与展示
+
+1. 在工作流与分支维度实现 `GET /release-management/third-party/branch-overview`，返回分支 head、最近已观测 run、已有预检结论、快照数量，不触发采集。
+2. 把工作流、分支选择提到 `ThirdPartyTab` 顶层供四个 Tab 共用；分支预检 Tab 改为受控组件，选定后自动加载概览，按钮负责强制采集与预检。
+3. 健康趋势统一使用后端返回的 `anomaly` 标记；版本历史补充镜像体积与构建时长字段。
+
+### 3.4 范围裁剪
+
+下载量保留为信息展示，不进入基线与门禁判定，避免外网依赖影响核心结论。
+
+---
+
+## 4. 实施记录
+
+| 日期 | 项 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| 2026-12-25 | 审计分析 | 完成 | 本文档第 1-3 节 |
+| 2026-12-25 | 依赖边表与解析 | 完成 | 新增 `ReleaseDependencyEdge`、迁移 `release_dependency_edges`；`uv.lock` 读 `metadata.requires-dist`，`poetry.lock` 读 `[package.dependencies]`；快照重建时同步重写边 |
+| 2026-12-25 | 约束审计与 finding | 完成 | 新增 `dependency_audit.py`，覆盖多版本、声明与 lock 不一致、跨声明源交集、锁文件边约束；并入预检 finding |
+| 2026-12-25 | 基线、刷新、去重修复 | 完成 | 基线改为同分支最近 20 次成功构建的中位数与 MAD；依赖体积按 `(name, version)` 去重；`collect_commit_snapshots` 支持 `refresh=True`；镜像体积优先读 `IMAGE_SIZE_BYTES` 标记 |
+| 2026-12-25 | finding 合并与分支概览 | 完成 | 指标异常与依赖冲突并入 `PreflightService._run`；新增 `GET branch-overview`，不触发采集 |
+| 2026-12-25 | 前端入口与趋势统一 | 完成 | 工作流/分支选择提升到顶层共享；分支预检改为受控并自动加载概览；趋势异常改用后端标记；补充 Top 依赖、最近异常与版本历史体积/时长 |
+| 2026-12-25 | 顶部选择器与体检页收敛 | 完成 | 顶部工作流选项改为两行展示（名称 + yaml 路径）；发布件体检去掉重复的工作流选择；执行列表按当前分支查询与筛选 |
+| 2026-12-25 | 版本时间轴压缩展示 | 完成 | 同一次构建的多个版本合并为一个节点；默认仅显示版本变更（保留最新一次）；超过 20 次构建时分批加载 |
+| 2026-12-25 | 无 lock 回退审计 | 完成 | 无 lockfile 时用 PyPI metadata 推断依赖边，结论统一降级为 info 并标注 fallback；与现有约束 finding 去重合并 |
+| 2026-12-25 | 时间轴异常标注 | 完成 | 版本历史接口计算每个 run 的指标异常，时间轴节点与表格展示异常指标标签 |
+| 2026-12-25 | 下载量定时聚合 | 完成 | 新增 `refresh_download_counts`，按包级最近刷新时间选取过期包，调度任务默认每 6 小时执行；下载量仍只作信息展示 |
+
+### 变更清单
+
+- 后端：`dependency_audit.py`、`dependency_parser.py`、`dependency_resolver.py`（未改）、`snapshot_builder.py`、`release_metric_service.py`、`metric_parse.py`、`preflight_service.py`、`branch_preflight_service.py`、`collector.py`、`webhook_service.py`、`third_party_service.py`、`models/release_management.py`、`api/v1/release_management.py`
+- 迁移：`database/migrations/release_dependency_edges.py`、`database/migrations/migrate.py`
+- 前端：`ThirdPartyTab.tsx`、`BranchPreflightTab.tsx`、`services/releaseManagement.ts`
+- 测试：`tests/unit/test_dependency_audit.py`
+
+### 验证结果
+
+- `tests/unit/test_dependency_audit.py` 20 passed；
+- 发布件相关单测合计 146 passed；
+- 前端 `tsc --noEmit` 通过，变更文件 eslint 通过；
+- 未在真实 MySQL 与 GitHub 环境执行迁移和端到端采集，上线前需按部署规范备份后执行 `operations/production/migrate.sh` 并验证。
+
+---
+
+## 5. 验收口径
+
+- 分支 head 预检能找到约束冲突，不依赖已完成的 run；
+- 依赖冲突与指标异常出现在预检 finding、Check 与通知事件中；
+- 强制重新采集确实重建快照与边表；
+- 依赖总体积不再重复计数；
+- 工作流与分支切换后，四个 Tab 使用同一上下文，趋势异常标记只来自后端；
+- 新增与修改的后端逻辑有单测覆盖。

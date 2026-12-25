@@ -173,7 +173,12 @@ export default function RuntimeSignalsCard({ runId }: { runId?: number }) {
               size="small"
               columns={columns}
               dataSource={rows}
-              pagination={false}
+              pagination={{
+                pageSize: 10,
+                showSizeChanger: true,
+                pageSizeOptions: [10, 20, 50],
+                showTotal: (total) => `共 ${total} 条信号`,
+              }}
               scroll={{ x: 900 }}
             />
           </>

@@ -4,6 +4,7 @@ import hmac
 from hashlib import sha256
 
 from release_management.webhook_service import (
+    apply_active_exemptions,
     apply_branch_block_policy,
     extract_webhook_event,
     publish_results,
@@ -97,6 +98,25 @@ class TestVerifySignature:
 
     def test_empty_secret_is_rejected(self):
         assert verify_signature("", b"body", "sha256=deadbeef") is False
+
+
+class TestActiveExemptions:
+    def _gate(self):
+        return {"decision": "block", "mode": "block", "reason": "存在阻断项"}
+
+    def test_no_exemption_keeps_block(self):
+        assert apply_active_exemptions(self._gate(), [])["decision"] == "block"
+
+    def test_matching_exemption_downgrades(self):
+        exemptions = [{
+            "id": "e1",
+            "reason": "已知问题",
+            "expires_at": "2026-01-01T00:00:00+00:00",
+        }]
+        result = apply_active_exemptions(self._gate(), exemptions)
+        assert result["decision"] == "warn"
+        assert result["exempted"] is True
+        assert "已知问题" in result["reason"]
 
 
 class TestBranchBlockPolicy:

@@ -461,6 +461,169 @@ def parse_lockfile(text: str, source_file: str) -> list[dict[str, Any]]:
     return items
 
 
+def _edge(
+    parent_name: str,
+    parent_version: str | None,
+    child_name: str,
+    specifier: str | None,
+    marker: str | None,
+    source_file: str,
+) -> dict[str, Any] | None:
+    child = str(child_name or "").strip()
+    parent = str(parent_name or "").strip()
+    if not child or not parent:
+        return None
+    return {
+        "parent_name": parent[:255],
+        "parent_version": (str(parent_version or "") or None),
+        "child_name": child[:255],
+        "child_specifier": (str(specifier or "").strip() or None),
+        "marker": (str(marker or "").strip() or None),
+        "source_type": "lockfile",
+        "source_file": source_file,
+        "confidence": 0.95,
+    }
+
+
+def _requirement_edge(
+    parent_name: str,
+    parent_version: str | None,
+    raw: str | dict[str, Any],
+    source_file: str,
+) -> list[dict[str, Any]]:
+    if isinstance(raw, str):
+        try:
+            req = Requirement(raw)
+        except InvalidRequirement:
+            return []
+        edge = _edge(
+            parent_name,
+            parent_version,
+            req.name,
+            str(req.specifier) or None,
+            str(req.marker) if req.marker else None,
+            source_file,
+        )
+        return [edge] if edge else []
+    if not isinstance(raw, dict):
+        return []
+    child = raw.get("name")
+    if not child:
+        return []
+    edge = _edge(
+        parent_name,
+        parent_version,
+        str(child),
+        raw.get("specifier"),
+        raw.get("marker"),
+        source_file,
+    )
+    return [edge] if edge else []
+
+
+def _poetry_dependency_edges(
+    parent_name: str,
+    parent_version: str | None,
+    dependencies: dict[str, Any],
+    source_file: str,
+) -> list[dict[str, Any]]:
+    edges: list[dict[str, Any]] = []
+    for child, value in dependencies.items():
+        entries = value if isinstance(value, list) else [value]
+        for entry in entries:
+            if isinstance(entry, str):
+                specifier = "" if entry.strip() in ("*", "") else entry.strip()
+                marker = None
+            elif isinstance(entry, dict):
+                specifier = str(entry.get("version") or "")
+                if specifier.strip() == "*":
+                    specifier = ""
+                marker = entry.get("markers")
+            else:
+                continue
+            edge = _edge(
+                parent_name,
+                parent_version,
+                str(child),
+                specifier or None,
+                str(marker) if marker else None,
+                source_file,
+            )
+            if edge:
+                edges.append(edge)
+    return edges
+
+
+def parse_lockfile_edges(text: str, source_file: str) -> list[dict[str, Any]]:
+    """解析 uv.lock / poetry.lock 的父子依赖约束边。"""
+    try:
+        data = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, ValueError) as exc:
+        logger.warning("Failed to parse lock edges %s: %s", source_file, exc)
+        return []
+
+    packages = data.get("package") or []
+    if not isinstance(packages, list):
+        return []
+
+    edges: list[dict[str, Any]] = []
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        parent_name = pkg.get("name")
+        parent_version = pkg.get("version")
+        if not parent_name:
+            continue
+
+        metadata = pkg.get("metadata")
+        requires_dist = metadata.get("requires-dist") if isinstance(metadata, dict) else None
+        if requires_dist:
+            for raw in requires_dist:
+                edges.extend(_requirement_edge(
+                    str(parent_name), str(parent_version or "") or None,
+                    raw, source_file,
+                ))
+            continue
+
+        dependencies = pkg.get("dependencies")
+        if isinstance(dependencies, dict):
+            edges.extend(_poetry_dependency_edges(
+                str(parent_name), str(parent_version or "") or None,
+                dependencies, source_file,
+            ))
+        elif isinstance(dependencies, list):
+            for raw in dependencies:
+                edges.extend(_requirement_edge(
+                    str(parent_name), str(parent_version or "") or None,
+                    raw, source_file,
+                ))
+
+    deduped: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str | None, str | None]] = set()
+    for edge in edges:
+        key = (
+            edge["parent_name"],
+            edge["child_name"],
+            edge["child_specifier"],
+            edge["marker"],
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(edge)
+    return deduped
+
+
+def parse_repository_dependency_edges(files: dict[str, str]) -> list[dict[str, Any]]:
+    """从仓库文件集合中提取锁文件依赖边。"""
+    edges: list[dict[str, Any]] = []
+    for path, content in files.items():
+        if not content or detect_source_type(path) != "lockfile":
+            continue
+        edges.extend(parse_lockfile_edges(content, path))
+    return edges
+
+
 _SOURCE_PARSERS = {
     "requirements": parse_requirements,
     "constraint": parse_constraints,

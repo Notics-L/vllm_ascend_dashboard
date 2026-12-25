@@ -15,6 +15,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
+    ReleaseDependencyEdge,
     ReleaseSnapshot,
     ReleaseSnapshotItem,
     ReleaseSnapshotItemSource,
@@ -234,6 +235,7 @@ class SnapshotBuilder:
         commit_sha: str,
         branch: str | None,
         result: SnapshotBuildResult,
+        edges: list[dict[str, Any]] | None = None,
     ) -> ReleaseSnapshot:
         existing = (
             await self.db.execute(
@@ -295,6 +297,12 @@ class SnapshotBuilder:
             self.db.add(snapshot)
             await self.db.flush()
 
+        await self.db.execute(
+            delete(ReleaseDependencyEdge).where(
+                ReleaseDependencyEdge.snapshot_id == snapshot.id
+            )
+        )
+
         for group in result.groups:
             item = ReleaseSnapshotItem(
                 snapshot_id=snapshot.id,
@@ -330,5 +338,17 @@ class SnapshotBuilder:
                         collected_at=now,
                     )
                 )
+        for edge in edges or []:
+            self.db.add(ReleaseDependencyEdge(
+                snapshot_id=snapshot.id,
+                parent_name=edge.get("parent_name") or "",
+                parent_version=edge.get("parent_version"),
+                child_name=edge.get("child_name") or "",
+                child_specifier=edge.get("child_specifier"),
+                marker=(edge.get("marker") or "")[:500] or None,
+                source_type=edge.get("source_type") or "lockfile",
+                source_file=edge.get("source_file"),
+                confidence=float(edge.get("confidence") or 0.95),
+            ))
         await self.db.flush()
         return snapshot

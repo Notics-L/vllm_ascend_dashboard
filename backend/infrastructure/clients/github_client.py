@@ -730,6 +730,41 @@ class GitHubClient:
         """
         return await self._request("GET", f"/repos/{self.owner}/{self.repo}")
 
+    async def get_branch_head(self, branch: str) -> dict[str, Any] | None:
+        """获取指定分支的最新提交（commit sha / message / date）。"""
+        try:
+            data = await self._request(
+                "GET", f"/repos/{self.owner}/{self.repo}/branches/{branch}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Get branch head failed for %s: %s", branch, exc)
+            return None
+        commit = (data or {}).get("commit") or {}
+        inner = commit.get("commit") or {}
+        return {
+            "branch": (data or {}).get("name") or branch,
+            "sha": commit.get("sha"),
+            "message": inner.get("message"),
+            "date": (inner.get("committer") or {}).get("date"),
+        }
+
+    async def list_branches(self, per_page: int = 100) -> list[dict[str, Any]]:
+        """列出仓库分支（名称 + 最新 commit sha）。"""
+        try:
+            data = await self._request(
+                "GET",
+                f"/repos/{self.owner}/{self.repo}/branches",
+                params={"per_page": per_page},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("List branches failed: %s", exc)
+            return []
+        result: list[dict[str, Any]] = []
+        for item in data or []:
+            commit = item.get("commit") or {}
+            result.append({"name": item.get("name"), "sha": commit.get("sha")})
+        return result
+
     async def create_check_run(
         self,
         *,

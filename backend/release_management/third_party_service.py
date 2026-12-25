@@ -469,11 +469,16 @@ class ThirdPartyService:
         stmt = (
             select(
                 ReleaseThirdPartyVersion.component_version,
+                ReleaseBuildRun.id.label("run_pk"),
+                ReleaseBuildRun.workflow_id,
                 ReleaseBuildRun.created_at_remote,
                 ReleaseBuildRun.github_run_id,
                 ReleaseBuildRun.branch,
                 ReleaseBuildRun.commit_sha,
                 ReleaseBuildRun.status,
+                ReleaseBuildRun.image_size_bytes,
+                ReleaseBuildRun.wall_duration,
+                ReleaseBuildRun.exec_duration,
             )
             .join(ReleaseBuildRun, ReleaseBuildRun.id == ReleaseThirdPartyVersion.run_id)
             .where(
@@ -497,6 +502,8 @@ class ThirdPartyService:
                 continue
             seen.add(key)
             deduped.append({
+                "_run_pk": r.run_pk,
+                "_workflow_id": r.workflow_id,
                 "version": normalized or r.component_version,
                 "raw_version": r.component_version,
                 "run_id": r.github_run_id,
@@ -504,7 +511,26 @@ class ThirdPartyService:
                 "commit_sha": (r.commit_sha or "")[:8],
                 "status": r.status,
                 "used_at": r.created_at_remote.isoformat() if r.created_at_remote else "",
+                "image_size_bytes": r.image_size_bytes,
+                "wall_duration": r.wall_duration,
+                "exec_duration": r.exec_duration,
             })
+        if deduped:
+            from release_management.release_metric_service import metric_anomaly_map
+
+            anomaly_by_run: dict[int, list[str]] = {}
+            combos = {
+                (entry["_workflow_id"], entry["branch"]) for entry in deduped
+            }
+            for workflow_id, branch_name in combos:
+                anomaly_by_run.update(await metric_anomaly_map(
+                    self.db, workflow_id=workflow_id, branch=branch_name
+                ))
+            for entry in deduped:
+                metrics = anomaly_by_run.get(entry.pop("_run_pk"), [])
+                entry.pop("_workflow_id", None)
+                entry["anomaly"] = bool(metrics)
+                entry["anomaly_metrics"] = metrics
         return deduped
 
     async def get_components_overview(
@@ -1115,6 +1141,7 @@ class ThirdPartyService:
         self,
         workflow_id: int | None = None,
         limit: int = 50,
+        branch: str | None = None,
     ) -> list[dict[str, Any]]:
         """列出已同步三方件数据的构建执行列表"""
         from sqlalchemy import exists
@@ -1131,6 +1158,8 @@ class ThirdPartyService:
         )
         if workflow_id:
             stmt = stmt.where(ReleaseBuildRun.workflow_id == workflow_id)
+        if branch:
+            stmt = stmt.where(ReleaseBuildRun.branch == branch)
 
         result = await self.db.execute(stmt)
         runs = result.scalars().all()
@@ -1172,6 +1201,8 @@ class ThirdPartyService:
                 "commit_sha": (r.commit_sha or "")[:8],
                 "created_at": r.created_at_remote.isoformat() if r.created_at_remote else None,
                 "component_count": comp_counts.get(r.id, 0),
+                "exec_duration": r.exec_duration,
+                "wall_duration": r.wall_duration,
             }
             for r in runs
         ]

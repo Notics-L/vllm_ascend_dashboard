@@ -49,6 +49,21 @@ from release_management.llm_analysis_service import (
 )
 from release_management.preflight_metrics_service import PreflightMetricsService
 from release_management.preflight_service import PreflightService
+from release_management.release_config_store import get_runtime_config, save_runtime_config
+from release_management.release_exemption_store import (
+    create_exemption,
+    list_exemptions,
+    revoke_exemption,
+)
+from release_management.release_upstream_matrix import (
+    load_entries as load_matrix_entries,
+)
+from release_management.release_upstream_matrix import (
+    save_entries as save_matrix_entries,
+)
+from release_management.release_upstream_matrix import (
+    sync_from_repository,
+)
 from release_management.report_generator import ReportGenerator
 from release_management.rule_mining_service import RuleMiningService
 from release_management.runtime_signal_service import RuntimeSignalService
@@ -990,10 +1005,84 @@ async def list_third_party_runs(
     current_user: CurrentUser,
     workflow_id: int = Query(None),
     limit: int = Query(50, ge=1, le=200),
+    branch: str = Query(None),
 ):
     """列出已同步三方件数据的构建执行"""
     tp = ThirdPartyService(db)
-    return await tp.list_runs_with_third_party(workflow_id, limit)
+    return await tp.list_runs_with_third_party(workflow_id, limit, branch)
+
+
+@router.get("/release-management/third-party/branches")
+async def list_third_party_branches(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+):
+    """列出工作流对应的分支（GitHub 优先，降级为已同步执行的分支）"""
+    from release_management.branch_preflight_service import list_workflow_branches
+
+    return await list_workflow_branches(db, workflow_id)
+
+
+@router.post("/release-management/third-party/branch-preflight")
+async def run_third_party_branch_preflight(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str = Query(...),
+    refresh: bool = Query(False),
+):
+    """对「工作流 + 分支」最新提交执行提前预检（不依赖已完成的执行）"""
+    from release_management.branch_preflight_service import branch_preflight
+
+    return await branch_preflight(
+        db,
+        workflow_id=workflow_id,
+        branch=branch,
+        refresh=refresh,
+        created_by=f"branch-preflight:{branch}",
+    )
+
+
+@router.get("/release-management/third-party/branch-overview")
+async def get_third_party_branch_overview(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str = Query(...),
+):
+    """返回分支当前健康概览（最近观测执行、head 预检结论），不触发采集。"""
+    from release_management.branch_preflight_service import branch_overview
+
+    return await branch_overview(db, workflow_id=workflow_id, branch=branch)
+
+
+@router.post("/release-management/third-party/dependency-tree/{run_id}/enrich-metrics")
+async def enrich_third_party_dependency_metrics(
+    db: DbSession,
+    current_user: CurrentUser,
+    run_id: int,
+):
+    """补全依赖树节点的体积与下载量（PyPI / pypistats）。"""
+    from release_management.release_metric_service import enrich_run_metrics
+
+    return await enrich_run_metrics(db, run_id)
+
+
+@router.get("/release-management/third-party/metrics-trend")
+async def get_third_party_metrics_trend(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str = Query(None),
+    days: int = Query(30, ge=1, le=180),
+):
+    """镜像体积 / 构建时长 / 依赖体积趋势与异常点。"""
+    from release_management.release_metric_service import metrics_trend
+
+    return await metrics_trend(
+        db, workflow_id=workflow_id, branch=branch, days=days
+    )
 
 
 @router.get("/release-management/third-party/run-snapshot/{run_id}")
@@ -1925,6 +2014,99 @@ async def get_preflight_metrics(
     return await PreflightMetricsService(db).metrics(workflow_id, days)
 
 
+@router.get("/release-management/runtime-config")
+async def get_release_runtime_config(db: DbSession, current_user: CurrentUser):
+    """发布件运行时配置（页面可改，DB 优先于 env）。"""
+    return await get_runtime_config(db)
+
+
+@router.put("/release-management/runtime-config")
+async def update_release_runtime_config(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    return await save_runtime_config(db, body)
+
+
+@router.get("/release-management/exemptions")
+async def get_release_exemptions(db: DbSession, current_user: CurrentUser):
+    """列出发布件门禁豁免（含已过期项，active 字段标识是否生效）。"""
+    return await list_exemptions(db)
+
+
+@router.post("/release-management/exemptions")
+async def create_release_exemption(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    approved_by = (
+        getattr(current_user, "username", None)
+        or getattr(current_user, "email", None)
+        or "unknown"
+    )
+    try:
+        return await create_exemption(
+            db,
+            scope_type=str(body.get("scope_type") or "global"),
+            scope_value=str(body.get("scope_value") or ""),
+            reason=str(body.get("reason") or ""),
+            approved_by=str(approved_by),
+            rule=str(body.get("rule") or ""),
+            days=int(body.get("days") or 7),
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/release-management/exemptions/{exemption_id}")
+async def delete_release_exemption(
+    db: DbSession,
+    current_user: CurrentUser,
+    exemption_id: str,
+):
+    if not await revoke_exemption(db, exemption_id):
+        raise HTTPException(404, "豁免不存在")
+    return {"revoked": True}
+
+
+@router.get("/release-management/upstream-matrix")
+async def get_upstream_matrix(db: DbSession, current_user: CurrentUser):
+    """获取离线导入的上游支持矩阵。"""
+    return {"entries": await load_matrix_entries(db)}
+
+
+@router.put("/release-management/upstream-matrix")
+async def update_upstream_matrix(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    raw = body.get("entries") if isinstance(body, dict) else body
+    return {"entries": await save_matrix_entries(db, raw)}
+
+
+@router.post("/release-management/upstream-matrix/sync")
+async def sync_upstream_matrix(
+    db: DbSession,
+    current_user: CurrentUser,
+    body: dict = Body(default_factory=dict),
+):
+    """从仓库文件同步上游矩阵（JSON 数组或 {entries}）。"""
+    try:
+        entries = await sync_from_repository(
+            db,
+            owner=str(body.get("owner") or settings.GITHUB_OWNER),
+            repo=str(body.get("repo") or settings.GITHUB_REPO),
+            path=str(body.get("path") or ".github/compat-matrix.json"),
+            ref=body.get("ref") or None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"同步上游矩阵失败: {exc}") from exc
+    return {"entries": entries}
+
+
 @router.post("/release-management/webhooks/github")
 async def github_webhook(db: DbSession, request: Request):
     """GitHub Webhook：PR/push 触发 commit 预检。
@@ -1944,5 +2126,7 @@ async def github_webhook(db: DbSession, request: Request):
     except json.JSONDecodeError as exc:
         raise HTTPException(400, "Webhook 载荷不是合法 JSON") from exc
     event = request.headers.get("x-github-event")
-    return await handle_webhook(db, event, payload)
-
+    runtime = await get_runtime_config(db)
+    return await handle_webhook(
+        db, event, payload, background=bool(runtime.get("webhook_async"))
+    )

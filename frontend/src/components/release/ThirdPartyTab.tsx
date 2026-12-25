@@ -9,6 +9,7 @@ import {
   Empty,
   Form,
   Input,
+  InputNumber,
   message,
   Modal,
   Popconfirm,
@@ -22,6 +23,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Timeline,
   Tooltip,
   Tree,
   Typography,
@@ -33,6 +35,7 @@ import CompatRulesTab from './CompatRulesTab'
 import CompatPreflightCard from './CompatPreflightCard'
 import CompatGateTab from './CompatGateTab'
 import CompatAttributionTab from './CompatAttributionTab'
+import BranchPreflightTab from './BranchPreflightTab'
 import RuntimeSignalsCard from './RuntimeSignalsCard'
 import RunPickerModal from './RunPickerModal'
 import RunStatusTag from './RunStatusTag'
@@ -50,10 +53,15 @@ import {
   SafetyOutlined,
   SearchOutlined,
   SwapOutlined,
+  SettingOutlined,
   ThunderboltOutlined,
   UploadOutlined,
+  ClockCircleOutlined,
+  BranchesOutlined,
 } from '@ant-design/icons'
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
   Line,
   LineChart,
@@ -69,14 +77,26 @@ import {
   getBaselines,
   getAutoBaselines,
   getPreflightMetrics,
+  getUpstreamMatrix,
+  updateUpstreamMatrix,
+  syncUpstreamMatrix,
+  getReleaseExemptions,
+  createReleaseExemption,
+  revokeReleaseExemption,
+  getReleaseRuntimeConfig,
+  updateReleaseRuntimeConfig,
   createOrUpdateBaseline,
   deleteBaseline,
   exportBaselines,
   previewBaselineImport,
   commitBaselineImport,
   getThirdPartyRuns,
+  getThirdPartyBranches,
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
+  getThirdPartyMetricsTrend,
+  enrichThirdPartyDependencyMetrics,
+  type MetricsTrendResult,
   redetectThirdParty,
   getDependencyTree,
   resolveDependencyTree,
@@ -84,11 +104,15 @@ import {
   type ThirdPartyComponent,
   type AutoBaseline,
   type PreflightMetrics,
+  type ReleaseExemption,
+  type ReleaseRuntimeConfig,
+  type UpstreamMatrixEntry,
   type ThirdPartyBaseline,
   type ThirdPartyBaselineImportRow,
   type ThirdPartyBaselineImportPreview,
   type ThirdPartyVersionHistory,
   type ThirdPartyRunItem,
+  type ThirdPartyBranchInfo,
   type ThirdPartySnapshot,
   type ThirdPartySnapshotComponent,
   type ThirdPartyRunDiff,
@@ -102,6 +126,34 @@ import { formatTimezone } from '@/utils/timezone'
 import type { Workflow } from '@/services/releaseManagement'
 
 const { Text } = Typography
+
+function formatBytes(value?: number | null): string {
+  if (value == null || value <= 0) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let size = value
+  let idx = 0
+  while (size >= 1024 && idx < units.length - 1) {
+    size /= 1024
+    idx += 1
+  }
+  return `${size.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`
+}
+
+function formatCount(value?: number | null): string {
+  if (value == null) return '—'
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`
+  return String(value)
+}
+
+function formatSeconds(value?: number | null): string {
+  if (value == null || value <= 0) return '—'
+  if (value < 60) return `${Math.round(value)}s`
+  const minutes = Math.floor(value / 60)
+  if (minutes < 60) return `${minutes}m ${Math.round(value % 60)}s`
+  const hours = Math.floor(minutes / 60)
+  return `${hours}h ${minutes % 60}m`
+}
 
 /* ===================== 基线状态标签 ===================== */
 
@@ -138,24 +190,143 @@ function ChangeTypeTag({ type }: { type: ThirdPartyDiffItem['change_type'] }) {
 /* ===================== 版本历史 Drawer ===================== */
 
 function VersionHistoryDrawer({
-  open, onClose, componentName, branch,
+  open, onClose, componentName, branch, onSelectRun,
 }: {
   open: boolean
   onClose: () => void
   componentName: string | null
   branch?: string | null
+  onSelectRun?: (runId: number) => void
 }) {
   const [loading, setLoading] = useState(false)
   const [history, setHistory] = useState<ThirdPartyVersionHistory[]>([])
+  const [view, setView] = useState<'table' | 'timeline'>('timeline')
+  const [onlyChanges, setOnlyChanges] = useState(true)
+  const [visibleCount, setVisibleCount] = useState(20)
 
   useEffect(() => {
     if (!open || !componentName) return
     setLoading(true)
-    getVersionHistory(componentName, 50, branch || undefined)
+    getVersionHistory(componentName, 100, branch || undefined)
       .then((data) => setHistory(data))
       .catch(() => message.error('加载版本历史失败'))
       .finally(() => setLoading(false))
   }, [open, componentName, branch])
+
+  useEffect(() => {
+    setVisibleCount(20)
+  }, [onlyChanges, componentName, branch, open])
+
+  const runGroups = useMemo(() => {
+    type Group = {
+      runId: number
+      versions: string[]
+      branch: string | null
+      commitSha?: string
+      status?: string
+      usedAt: string
+      imageSize?: number | null
+      wallDuration?: number | null
+      execDuration?: number | null
+      anomaly: boolean
+      anomalyMetrics: string[]
+    }
+    const map = new Map<number, Group>()
+    for (const item of history) {
+      const existing = map.get(item.run_id)
+      if (!existing) {
+        map.set(item.run_id, {
+          runId: item.run_id,
+          versions: [item.version],
+          branch: item.branch,
+          commitSha: item.commit_sha,
+          status: item.status,
+          usedAt: item.used_at,
+          imageSize: item.image_size_bytes,
+          wallDuration: item.wall_duration,
+          execDuration: item.exec_duration,
+          anomaly: !!item.anomaly,
+          anomalyMetrics: [...(item.anomaly_metrics || [])],
+        })
+      } else if (!existing.versions.includes(item.version)) {
+        existing.versions.push(item.version)
+      }
+      if (existing && item.anomaly) {
+        existing.anomaly = true
+        for (const metric of item.anomaly_metrics || []) {
+          if (!existing.anomalyMetrics.includes(metric)) {
+            existing.anomalyMetrics.push(metric)
+          }
+        }
+      }
+    }
+    const list = Array.from(map.values())
+    return list.map((group, index) => {
+      const older = list[index + 1]
+      const sameAsOlder = older
+        ? [...group.versions].sort().join('|') === [...older.versions].sort().join('|')
+        : false
+      return {
+        ...group,
+        changed: !!older && !sameAsOlder,
+        isLatest: index === 0,
+      }
+    })
+  }, [history])
+
+  const changeCount = runGroups.filter((group) => group.changed).length
+  const filteredGroups = useMemo(
+    () => onlyChanges ? runGroups.filter((group, index) => group.changed || index === 0) : runGroups,
+    [runGroups, onlyChanges],
+  )
+  const visibleGroups = filteredGroups.slice(0, visibleCount)
+
+  const timelineItems = visibleGroups.map((group) => {
+    const multiple = group.versions.length > 1
+    return {
+      color: group.anomaly ? 'red' : group.changed ? 'orange' : 'gray',
+      dot: group.anomaly || group.changed ? <ClockCircleOutlined /> : undefined,
+      children: (
+        <div>
+          <Space size={6} wrap>
+            {group.versions.map((version) => (
+              <Tag key={version} style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>{version}</Tag>
+            ))}
+            {multiple && <Tag color="red">同一次构建多版本</Tag>}
+            {group.changed
+              ? <Tag color="orange">变更</Tag>
+              : group.isLatest ? <Tag color="blue">当前</Tag> : <Tag>相同</Tag>}
+            {group.anomaly && (
+              <Tag color="red">
+                指标异常：{group.anomalyMetrics.map((metric) => ({
+                  image_size: '镜像体积',
+                  duration: '构建时长',
+                  dependency_size: '依赖总体积',
+                }[metric] || metric)).join('、')}
+              </Tag>
+            )}
+            <RunStatusTag status={group.status} />
+            <Text type="secondary" style={{ fontSize: 12 }}>{formatTimezone(group.usedAt)}</Text>
+          </Space>
+          <div style={{ marginTop: 4, fontSize: 12, color: '#8c8c8c' }}>
+            #{group.runId} · 分支 {group.branch || '—'} · commit {group.commitSha || '—'}
+            {' '}· 镜像 {formatBytes(group.imageSize)}
+            {' '}· 耗时 {formatSeconds(group.wallDuration ?? group.execDuration)}
+            {onSelectRun && (
+              <Button
+                type="link"
+                size="small"
+                style={{ paddingInline: 8 }}
+                onClick={() => { onSelectRun(group.runId); onClose() }}
+              >
+                查看该次体检
+              </Button>
+            )}
+          </div>
+        </div>
+      ),
+    }
+  })
 
   return (
     <Modal
@@ -172,7 +343,53 @@ function VersionHistoryDrawer({
       width={1100}
       style={{ maxWidth: '95vw', top: 24 }}
     >
-      <Table
+      <Tabs
+        size="small"
+        activeKey={view}
+        onChange={(k) => setView(k as 'table' | 'timeline')}
+        items={[
+          {
+            key: 'timeline',
+            label: '时间轴',
+            children: loading ? (
+              <Spin />
+            ) : history.length === 0 ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无版本历史" />
+            ) : (
+              <div>
+                <Space wrap style={{ marginBottom: 12 }}>
+                  <Switch
+                    size="small"
+                    checked={onlyChanges}
+                    onChange={setOnlyChanges}
+                    checkedChildren="仅看变更"
+                    unCheckedChildren="全部"
+                  />
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    共 {runGroups.length} 次构建，{changeCount} 次版本变更；同一次构建的多个版本合并展示
+                  </Text>
+                </Space>
+                {visibleGroups.length === 0 ? (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无版本变更记录" />
+                ) : (
+                  <Timeline items={timelineItems} style={{ marginTop: 8 }} />
+                )}
+                {filteredGroups.length > visibleCount && (
+                  <Button
+                    onClick={() => setVisibleCount((count) => count + 20)}
+                    style={{ marginTop: 4 }}
+                  >
+                    加载更多（还有 {filteredGroups.length - visibleCount} 次构建）
+                  </Button>
+                )}
+              </div>
+            ),
+          },
+          {
+            key: 'table',
+            label: '表格',
+            children: (
+              <Table
         dataSource={history}
         rowKey={(r) => `${r.run_id}-${r.version}`}
         size="small"
@@ -221,7 +438,36 @@ function VersionHistoryDrawer({
             width: 96,
             render: (v?: string) => <RunStatusTag status={v} />,
           },
+          {
+            title: '指标异常',
+            width: 120,
+            render: (_: unknown, r: ThirdPartyVersionHistory) => {
+              if (!r.anomaly) return <Text type="secondary">—</Text>
+              const labels = (r.anomaly_metrics || []).map((metric) => ({
+                image_size: '镜像',
+                duration: '时长',
+                dependency_size: '依赖',
+              }[metric] || metric))
+              return <Tag color="red">{labels.join('、') || '异常'}</Tag>
+            },
+          },
+          {
+            title: '镜像体积',
+            dataIndex: 'image_size_bytes',
+            width: 110,
+            render: (v?: number | null) => formatBytes(v),
+          },
+          {
+            title: '构建耗时',
+            dataIndex: 'wall_duration',
+            width: 110,
+            render: (_: unknown, r: ThirdPartyVersionHistory) => formatSeconds(r.wall_duration ?? r.exec_duration),
+          },
           { title: '时间', dataIndex: 'used_at', width: 168, render: (v: string) => <span style={{ whiteSpace: 'nowrap' }}>{formatTimezone(v)}</span> },
+        ]}
+              />
+            ),
+          },
         ]}
       />
     </Modal>
@@ -814,6 +1060,9 @@ function BaselineImportModal({
 export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflows }: ThirdPartyTabProps) {
   /* ─── 工作流 & 执行选择 ─── */
   const [wfId, setWfId] = useState<number | undefined>()
+  const [branch, setBranch] = useState<string | undefined>()
+  const [sharedBranches, setSharedBranches] = useState<ThirdPartyBranchInfo[]>([])
+  const [sharedBranchSource, setSharedBranchSource] = useState('')
   const [runs, setRuns] = useState<ThirdPartyRunItem[]>([])
   const [runsLoading, setRunsLoading] = useState(false)
   const [selectedRunId, setSelectedRunId] = useState<number | undefined>()
@@ -841,12 +1090,26 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [depDiffOpen, setDepDiffOpen] = useState(false)
   const [depDiffLoading, setDepDiffLoading] = useState(false)
   const [depDiffOnlyChanged, setDepDiffOnlyChanged] = useState(true)
+  const [depExpandedKeys, setDepExpandedKeys] = useState<string[]>([])
+  const [metricsEnriching, setMetricsEnriching] = useState(false)
+  const [metricsTrend, setMetricsTrend] = useState<MetricsTrendResult | null>(null)
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
   const [autoBaselines, setAutoBaselines] = useState<AutoBaseline[]>([])
   const [autoLoading, setAutoLoading] = useState(false)
   const [metrics, setMetrics] = useState<PreflightMetrics | null>(null)
+  const [runtimeConfig, setRuntimeConfig] = useState<ReleaseRuntimeConfig | null>(null)
+  const [runtimeSaving, setRuntimeSaving] = useState(false)
+  const [exemptions, setExemptions] = useState<ReleaseExemption[]>([])
+  const [exemptionOpen, setExemptionOpen] = useState(false)
+  const [exemptionSaving, setExemptionSaving] = useState(false)
+  const [exemptionForm] = Form.useForm()
+  const [matrixEntries, setMatrixEntries] = useState<UpstreamMatrixEntry[]>([])
+  const [matrixOpen, setMatrixOpen] = useState(false)
+  const [matrixText, setMatrixText] = useState('')
+  const [matrixSaving, setMatrixSaving] = useState(false)
+  const [matrixSyncing, setMatrixSyncing] = useState(false)
   const [selectedBaselineKeys, setSelectedBaselineKeys] = useState<number[]>([])
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [baselineImportOpen, setBaselineImportOpen] = useState(false)
@@ -865,14 +1128,14 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   }, [externalWorkflows, selectedIds])
 
   /* ─── 加载执行列表 ─── */
-  const loadRuns = useCallback(async (wf: number | undefined) => {
+  const loadRuns = useCallback(async (wf: number | undefined, targetBranch?: string) => {
     setRunsLoading(true)
     setRuns([])
     setSelectedRunId(undefined)
     setSnapshot(null)
     setDiff(null)
     try {
-      const data = await getThirdPartyRuns(wf, 50)
+      const data = await getThirdPartyRuns(wf, 100, targetBranch)
       setRuns(data)
       if (data.length > 0) {
         setSelectedRunId(data[0].id)
@@ -884,11 +1147,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }, [])
 
-  /* ─── 加载快照 ─── */
   const loadSnapshot = useCallback(async (runId: number) => {
     setSnapshotLoading(true)
-    setSnapshot(null)
-    setDiff(null)
     try {
       const [snap, diffData] = await Promise.all([
         getThirdPartyRunSnapshot(runId),
@@ -897,6 +1157,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       setSnapshot(snap)
       setDiff(diffData)
     } catch {
+      setSnapshot(null)
+      setDiff(null)
       message.error('加载版本快照失败')
     } finally {
       setSnapshotLoading(false)
@@ -933,6 +1195,85 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       .then(setMetrics)
       .catch(() => setMetrics(null))
   }, [wfId])
+
+  useEffect(() => {
+    if (!wfId) {
+      setMetricsTrend(null)
+      return
+    }
+    getThirdPartyMetricsTrend(wfId, branch, 30)
+      .then(setMetricsTrend)
+      .catch(() => setMetricsTrend(null))
+  }, [wfId, branch])
+
+  useEffect(() => {
+    getReleaseRuntimeConfig()
+      .then(setRuntimeConfig)
+      .catch(() => setRuntimeConfig(null))
+  }, [])
+
+  useEffect(() => {
+    getReleaseExemptions().then(setExemptions).catch(() => setExemptions([]))
+  }, [])
+
+  useEffect(() => {
+    getUpstreamMatrix()
+      .then((result) => setMatrixEntries(result.entries || []))
+      .catch(() => setMatrixEntries([]))
+  }, [])
+
+  const reloadExemptions = () => {
+    getReleaseExemptions().then(setExemptions).catch(() => setExemptions([]))
+  }
+
+  const handleCreateExemption = async () => {
+    try {
+      const values = await exemptionForm.validateFields()
+      setExemptionSaving(true)
+      await createReleaseExemption({
+        scope_type: values.scope_type,
+        scope_value: values.scope_value || '',
+        reason: values.reason || '',
+        rule: values.rule || '',
+        days: Number(values.days || 7),
+      })
+      message.success('豁免已创建')
+      setExemptionOpen(false)
+      exemptionForm.resetFields()
+      reloadExemptions()
+    } catch (e) {
+      const err = e as { errorFields?: unknown }
+      if (err?.errorFields) return
+      message.error('创建豁免失败')
+    } finally {
+      setExemptionSaving(false)
+    }
+  }
+
+  const handleRevokeExemption = async (id: string) => {
+    try {
+      await revokeReleaseExemption(id)
+      message.success('已撤销豁免')
+      reloadExemptions()
+    } catch {
+      message.error('撤销豁免失败')
+    }
+  }
+
+  const handleToggleWebhookAsync = async (checked: boolean) => {
+    setRuntimeSaving(true)
+    try {
+      const next = await updateReleaseRuntimeConfig({ webhook_async: checked })
+      setRuntimeConfig(next)
+      message.success(
+        checked ? '已开启 webhook 后台处理' : '已关闭 webhook 后台处理',
+      )
+    } catch {
+      message.error('保存运行配置失败')
+    } finally {
+      setRuntimeSaving(false)
+    }
+  }
 
   const handlePromoteAutoBaseline = async (row: AutoBaseline) => {
     try {
@@ -975,12 +1316,15 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   }
 
   /* ─── 加载概览 ─── */
+  const selectedIdsKey = (selectedIds || []).join(',')
   const loadOverview = useCallback(() => {
-    const ids = selectedIds && selectedIds.length > 0 ? selectedIds : (wfId ? [wfId] : null)
+    const ids = selectedIdsKey
+      ? selectedIdsKey.split(',').map(Number)
+      : (wfId ? [wfId] : null)
     getThirdPartyOverview(ids, selectedRunId)
       .then(setOverviewComponents)
       .catch(() => setOverviewComponents([]))
-  }, [selectedIds, wfId, selectedRunId])
+  }, [selectedIdsKey, wfId, selectedRunId])
 
   useEffect(() => {
     loadOverview()
@@ -999,8 +1343,38 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   /* ─── 工作流切换 ─── */
   useEffect(() => {
-    if (wfId) loadRuns(wfId)
-  }, [wfId, loadRuns])
+    if (wfId && branch) loadRuns(wfId, branch)
+  }, [wfId, branch, loadRuns])
+
+  /* ─── 共享分支列表 ─── */
+  useEffect(() => {
+    if (!wfId) {
+      setSharedBranches([])
+      setSharedBranchSource('')
+      return
+    }
+    let cancelled = false
+    getThirdPartyBranches(wfId)
+      .then((data) => {
+        if (cancelled) return
+        const list = data.branches || []
+        setSharedBranches(list)
+        setSharedBranchSource(data.source || '')
+        setBranch((prev) => {
+          if (prev && list.some((item) => item.name === prev)) return prev
+          const preferred = list.find((item) => item.name === 'main')
+          return preferred?.name || list[0]?.name || prev
+        })
+      })
+      .catch(() => {
+        if (cancelled) return
+        setSharedBranches([])
+        setSharedBranchSource('')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [wfId])
 
   const loadDepTree = useCallback(async (runId: number) => {
     setDepTreeLoading(true)
@@ -1032,10 +1406,26 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       loadSnapshot(selectedRunId)
       loadDepTree(selectedRunId)
     } else {
+      setSnapshot(null)
       setDepTree(null)
       setDepDiff(null)
     }
-  }, [selectedRunId, loadSnapshot, loadDepTree, loadOverview])
+  }, [selectedRunId, loadSnapshot, loadDepTree])
+
+  const handleEnrichMetrics = async () => {
+    if (!selectedRunId) return
+    setMetricsEnriching(true)
+    try {
+      const result = await enrichThirdPartyDependencyMetrics(selectedRunId)
+      await loadDepTree(selectedRunId)
+      message.success(`已补全 ${result.updated} 个节点的体积/下载量`)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '补全失败，请稍后重试')
+    } finally {
+      setMetricsEnriching(false)
+    }
+  }
 
   const handleResolveDepTree = async () => {
     if (!selectedRunId) return
@@ -1053,8 +1443,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }
 
-  const handleDiffDepTree = async () => {
-    if (!selectedRunId) return
+  const handleDiffDepTree = async () => {    if (!selectedRunId) return
     setDepDiffLoading(true)
     try {
       const result = await getDependencyTreeDiff(selectedRunId, true)
@@ -1140,11 +1529,27 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             <Text type="secondary" style={{ fontSize: 12 }}>{n.version_constraint}</Text>
           )}
           {n.status === 'unresolved' && <Tag color="red" style={{ marginInlineEnd: 0 }}>未解析</Tag>}
+          {n.size_bytes != null && (
+            <Text type="secondary" style={{ fontSize: 12 }}>{formatBytes(n.size_bytes)}</Text>
+          )}
+          {n.download_count != null && (
+            <Text type="secondary" style={{ fontSize: 12 }}>下载 {formatCount(n.download_count)}</Text>
+          )}
         </div>
       ),
       children: n.children.map(toNode),
     })
     return (depTree?.roots || []).map(toNode)
+  }, [depTree])
+
+  const allDepKeys = useMemo(() => {
+    const walk = (nodes: ThirdPartyDependencyNode[]): string[] =>
+      nodes.flatMap((node) => [node.path, ...walk(node.children)])
+    return depTree ? walk(depTree.roots) : []
+  }, [depTree])
+
+  useEffect(() => {
+    setDepExpandedKeys((depTree?.roots || []).map((node) => node.path))
   }, [depTree])
 
 
@@ -1523,7 +1928,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       const result = await redetectThirdParty(selectedRunId)
       message.success(`补采完成，检测到 ${result.detected} 个组件`)
       await loadSnapshot(selectedRunId)
-      if (wfId) loadRuns(wfId)
+      if (wfId) loadRuns(wfId, branch)
     } catch {
       message.error('补采失败')
     } finally {
@@ -1575,36 +1980,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {/* 选择器 */}
       <Row gutter={[16, 12]} style={{ marginBottom: 16 }} align="middle">
         <Col>
-          <Select
-            value={wfId}
-            onChange={(v) => { setWfId(v); setSelectedRunId(undefined) }}
-            style={{ width: 320 }}
-            placeholder="选择工作流"
-            showSearch
-            popupMatchSelectWidth={false}
-            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-            options={wfOptions.map(w => ({
-              label: `${w.workflow_name} · ${w.workflow_path}`,
-              value: w.id,
-              name: w.workflow_name,
-              path: w.workflow_path,
-            }))}
-            optionRender={(option) => {
-              const data = option.data as { name?: string; path?: string }
-              return (
-                <div>
-                  <div>{data.name || option.label}</div>
-                  <div style={{ fontSize: 12, color: '#8c8c8c' }}>{data.path}</div>
-                </div>
-              )
-            }}
-          />
-        </Col>
-        <Col>
           <Button
             icon={<DownOutlined />}
             loading={runsLoading}
-            disabled={!wfId}
+            disabled={!wfId || !branch}
             onClick={() => setRunPickerOpen(true)}
             style={{ width: 460, maxWidth: '100%', textAlign: 'left' }}
           >
@@ -1625,7 +2004,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </Button>
         </Col>
         <Col>
-          <Button icon={<ReloadOutlined />} onClick={() => { if (selectedRunId) loadSnapshot(selectedRunId); if (wfId) loadRuns(wfId) }}>
+          <Button icon={<ReloadOutlined />} onClick={() => { if (selectedRunId) loadSnapshot(selectedRunId); if (wfId) loadRuns(wfId, branch) }}>
             刷新
           </Button>
         </Col>
@@ -1720,6 +2099,57 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           ]}
         />
       )}
+
+      {/* 体检结论聚合 */}
+      {snapshot && (() => {
+        const violations = snapshot.components.filter(c => c.baseline_status === 'violation')
+        const stageConflicts = snapshot.components.filter(c => c.stage_conflict)
+        const noBaseline = snapshot.components.filter(c => c.baseline_status === 'no_baseline')
+        const phaseConflicts = snapshot.conflicts?.length || 0
+        const riskCount = violations.length + stageConflicts.length + phaseConflicts
+        const changedCount = (diff?.diffs || []).filter(d => d.change_type !== 'unchanged').length
+        const status = riskCount > 0 ? 'error' : noBaseline.length > 0 ? 'warning' : 'success'
+        const title = riskCount > 0
+          ? `发现 ${riskCount} 项配套风险，建议确认后再放行`
+          : noBaseline.length > 0
+            ? `配套检查通过，但 ${noBaseline.length} 个组件暂无基线`
+            : '配套检查通过，可以放行'
+        const riskItems = [
+          ...violations.map(c => `${c.component_name}(基线违规)`),
+          ...stageConflicts.map(c => `${c.component_name}(声明/解析不一致)`),
+        ].slice(0, 6)
+        const background = status === 'error' ? '#fff1f0' : status === 'warning' ? '#fffbe6' : '#f6ffed'
+        const border = status === 'error' ? '#ffa39e' : status === 'warning' ? '#ffe58f' : '#b7eb8f'
+        return (
+          <Card
+            size="small"
+            style={{ marginBottom: 16, background, border: `1px solid ${border}` }}
+          >
+            <Space direction="vertical" size={4} style={{ width: '100%' }}>
+              <Space wrap>
+                {status === 'success' ? (
+                  <CheckCircleOutlined style={{ color: '#52c41a' }} />
+                ) : (
+                  <ExclamationCircleOutlined style={{ color: status === 'error' ? '#ff4d4f' : '#faad14' }} />
+                )}
+                <Text strong>{title}</Text>
+              </Space>
+              <Space size={8} wrap>
+                <Tag>变更 {changedCount}</Tag>
+                <Tag color={violations.length ? 'red' : 'default'}>基线违规 {violations.length}</Tag>
+                <Tag color={stageConflicts.length ? 'orange' : 'default'}>声明/解析不一致 {stageConflicts.length}</Tag>
+                <Tag color={phaseConflicts ? 'orange' : 'default'}>阶段冲突 {phaseConflicts}</Tag>
+                <Tag>无基线 {noBaseline.length}</Tag>
+              </Space>
+              {riskItems.length > 0 && (
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  重点关注：{riskItems.join('、')}
+                </Text>
+              )}
+            </Space>
+          </Card>
+        )
+      })()}
 
       {/* 配套预检 */}
       <CompatPreflightCard runId={selectedRunId} commitSha={snapshot?.commit_sha} />
@@ -1944,6 +2374,28 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               >
                 {depTree ? '重新解析' : '解析依赖树'}
               </Button>
+              <Button
+                size="small"
+                loading={metricsEnriching}
+                onClick={handleEnrichMetrics}
+                disabled={!selectedRunId || !depTree}
+              >
+                刷新体积/下载量
+              </Button>
+              <Button
+                size="small"
+                onClick={() => setDepExpandedKeys(allDepKeys)}
+                disabled={!depTree}
+              >
+                全部展开
+              </Button>
+              <Button
+                size="small"
+                onClick={() => setDepExpandedKeys([])}
+                disabled={!depTree}
+              >
+                折叠
+              </Button>
             </Space>
           }
           size="small"
@@ -1954,7 +2406,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           ) : depTree && depTree.roots.length > 0 ? (
             <Tree
               treeData={depTreeData}
-              defaultExpandAll={false}
+              expandedKeys={depExpandedKeys}
+              onExpand={(keys) => setDepExpandedKeys(keys.map(String))}
               height={520}
               itemHeight={32}
               virtual
@@ -2120,6 +2573,221 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </div>
   )
 
+  const exemptionColumns: TableColumnsType<ReleaseExemption> = [
+    {
+      title: '范围',
+      dataIndex: 'scope_type',
+      width: 100,
+      render: (v: string) =>
+        ({ global: '全局', workflow: '工作流', commit: 'Commit', pr: 'PR' } as Record<string, string>)[v] || v,
+    },
+    {
+      title: '作用域值',
+      dataIndex: 'scope_value',
+      width: 170,
+      render: (v: string) => v || '—',
+    },
+    { title: '限定规则', dataIndex: 'rule', width: 140, render: (v: string) => v || '整条' },
+    { title: '原因', dataIndex: 'reason', ellipsis: true },
+    { title: '审批人', dataIndex: 'approved_by', width: 120 },
+    {
+      title: '到期',
+      dataIndex: 'expires_at',
+      width: 170,
+      render: (v: string) => (v ? formatTimezone(v) : '—'),
+    },
+    {
+      title: '状态',
+      dataIndex: 'active',
+      width: 90,
+      render: (active: boolean) =>
+        active ? <Tag color="green">生效中</Tag> : <Tag>已过期</Tag>,
+    },
+    {
+      title: '操作',
+      width: 80,
+      render: (_: unknown, r: ReleaseExemption) => (
+        <Popconfirm title="撤销该豁免？" onConfirm={() => handleRevokeExemption(r.id)}>
+          <Button size="small" type="link" danger>撤销</Button>
+        </Popconfirm>
+      ),
+    },
+  ]
+
+  const exemptionCard = (
+    <>
+      <Card
+        bordered={false}
+        size="small"
+        style={{ marginBottom: 16 }}
+        title={<span><SafetyOutlined /> 门禁豁免</span>}
+        extra={
+          <Button size="small" type="primary" onClick={() => setExemptionOpen(true)}>
+            新增豁免
+          </Button>
+        }
+      >
+        <Table
+          rowKey="id"
+          size="small"
+          dataSource={exemptions}
+          columns={exemptionColumns}
+          pagination={{ pageSize: 5, showTotal: (t) => `共 ${t} 条` }}
+          locale={{ emptyText: '暂无豁免记录' }}
+        />
+      </Card>
+      <Modal
+        title="新增门禁豁免"
+        open={exemptionOpen}
+        confirmLoading={exemptionSaving}
+        onOk={handleCreateExemption}
+        onCancel={() => setExemptionOpen(false)}
+      >
+        <Form
+          form={exemptionForm}
+          layout="vertical"
+          initialValues={{ scope_type: 'global', days: 7 }}
+        >
+          <Form.Item name="scope_type" label="豁免范围" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'global', label: '全局' },
+                { value: 'workflow', label: '工作流' },
+                { value: 'commit', label: 'Commit' },
+                { value: 'pr', label: 'PR' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate>
+            {({ getFieldValue }) =>
+              getFieldValue('scope_type') !== 'global' && (
+                <Form.Item
+                  name="scope_value"
+                  label="作用域值"
+                  rules={[{ required: true, message: '请输入工作流 ID / Commit / PR 号' }]}
+                >
+                  <Input placeholder="工作流 ID、完整 commit sha 或 PR 号" />
+                </Form.Item>
+              )
+            }
+          </Form.Item>
+          <Form.Item name="rule" label="限定规则 / 组件（可选）">
+            <Input placeholder="留空表示整条豁免；填规则名或组件名则只豁免该阻断项" />
+          </Form.Item>
+          <Form.Item name="days" label="有效天数" rules={[{ required: true }]}>
+            <InputNumber min={1} max={365} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="reason" label="豁免原因">
+            <Input.TextArea rows={2} placeholder="说明为何允许绕过该阻断" />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </>
+  )
+
+  const handleOpenMatrix = () => {
+    setMatrixText(JSON.stringify(matrixEntries, null, 2))
+    setMatrixOpen(true)
+  }
+
+  const handleSaveMatrix = async () => {
+    try {
+      const parsed = JSON.parse(matrixText || '[]')
+      const entries = Array.isArray(parsed) ? parsed : parsed.entries
+      setMatrixSaving(true)
+      const result = await updateUpstreamMatrix(entries || [])
+      setMatrixEntries(result.entries || [])
+      setMatrixOpen(false)
+      message.success('上游矩阵已保存')
+    } catch {
+      message.error('JSON 解析或保存失败')
+    } finally {
+      setMatrixSaving(false)
+    }
+  }
+
+  const handleSyncMatrix = async () => {
+    setMatrixSyncing(true)
+    try {
+      const result = await syncUpstreamMatrix()
+      setMatrixEntries(result.entries || [])
+      message.success('已从仓库同步上游矩阵')
+    } catch {
+      message.error('同步失败，请检查仓库路径、分支与网络')
+    } finally {
+      setMatrixSyncing(false)
+    }
+  }
+
+  const matrixCard = (
+    <>
+      <Card
+        bordered={false}
+        size="small"
+        style={{ marginBottom: 16 }}
+        title={<span><SafetyOutlined /> 上游支持矩阵</span>}
+        extra={
+          <Space>
+            <Button size="small" loading={matrixSyncing} onClick={handleSyncMatrix}>
+              从仓库同步
+            </Button>
+            <Button size="small" onClick={handleOpenMatrix}>导入 / 编辑</Button>
+          </Space>
+        }
+      >
+        <Space size={8} wrap>
+          <Tag color="geekblue">{matrixEntries.length} 条规则</Tag>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            导入组件版本与配套依赖的对应关系，预检时自动校验实际版本是否匹配
+          </Text>
+        </Space>
+      </Card>
+      <Modal
+        title="导入上游支持矩阵"
+        open={matrixOpen}
+        width={720}
+        confirmLoading={matrixSaving}
+        onOk={handleSaveMatrix}
+        onCancel={() => setMatrixOpen(false)}
+      >
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          {'格式示例：[{"component":"vllm-ascend","version":"0.9.0","requires":{"torch":"2.6.0"}}]'}
+        </Text>
+        <Input.TextArea
+          rows={14}
+          value={matrixText}
+          onChange={(e) => setMatrixText(e.target.value)}
+          style={{ fontFamily: 'monospace', marginTop: 8 }}
+        />
+      </Modal>
+    </>
+  )
+
+  const runtimeCard = (
+    <Card
+      bordered={false}
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={<span><SettingOutlined /> 运行配置</span>}
+    >
+      <Space align="start">
+        <Switch
+          checked={Boolean(runtimeConfig?.webhook_async)}
+          loading={runtimeSaving}
+          onChange={handleToggleWebhookAsync}
+        />
+        <div>
+          <Text strong>Webhook 后台处理</Text>
+          <div>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              开启后 PR/push 立即返回 accepted，采集与预检在后台完成，避免大仓库超时
+            </Text>
+          </div>
+        </div>
+      </Space>
+    </Card>
+  )
+
   const trendData = (metrics?.daily ?? []).map((item) => ({
     date: item.date.slice(5),
     accuracy: item.accuracy == null ? null : Math.round(item.accuracy * 1000) / 10,
@@ -2151,7 +2819,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {!wfId ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="请先在“发布件体检”中选择工作流"
+          description="请先在顶部的共享选择器中选择工作流"
         />
       ) : !metrics || metrics.evaluated === 0 ? (
         <Text type="secondary">
@@ -2272,7 +2940,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {!wfId ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="请先在“发布件体检”中选择工作流"
+          description="请先在顶部的共享选择器中选择工作流"
         />
       ) : (
         <Table
@@ -2290,6 +2958,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   /* ─── 基线治理：低频运维（基线 + 规则 + 门禁） ─── */
   const governanceTab = (
     <div>
+      {runtimeCard}
+      {exemptionCard}
+      {matrixCard}
       {metricsCard}
       {autoBaselineCard}
       {baselineTab}
@@ -2311,11 +2982,274 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     </div>
   )
 
+  /* ─── 健康趋势：复用已有时长/组件数数据 ─── */
+  const trendRuns = useMemo(
+    () => (branch ? runs.filter((r) => r.branch === branch) : runs).slice().reverse(),
+    [runs, branch],
+  )
+  const durationTrend = useMemo(() => {
+    const backendPoints = metricsTrend?.duration || []
+    const runById = new Map(trendRuns.map((r) => [r.id, r]))
+    const points = backendPoints.length > 0
+      ? backendPoints.map((p) => ({
+        label: p.date,
+        runId: p.run_id,
+        minutes: p.value == null ? null : Math.round((p.value / 60) * 10) / 10,
+        components: runById.get(p.run_id)?.component_count ?? null,
+        anomaly: p.anomaly,
+      }))
+      : trendRuns.map((r) => {
+        const seconds = r.wall_duration ?? r.exec_duration ?? null
+        return {
+          label: r.created_at ? formatTimezone(r.created_at).slice(5, 16) : `#${r.github_run_id}`,
+          runId: r.id,
+          minutes: seconds == null ? null : Math.round((seconds / 60) * 10) / 10,
+          components: r.component_count,
+          anomaly: false,
+        }
+      })
+    const lastBaseline = [...backendPoints].reverse().find((p) => p.baseline != null)
+    const lastThreshold = [...backendPoints].reverse().find((p) => p.threshold != null)
+    const median = lastBaseline?.baseline == null
+      ? null
+      : Math.round((lastBaseline.baseline / 60) * 10) / 10
+    const threshold = lastThreshold?.threshold == null
+      ? null
+      : Math.round((lastThreshold.threshold / 60) * 10) / 10
+    return {
+      points,
+      median,
+      threshold,
+    }
+  }, [trendRuns, metricsTrend])
+
+  const healthTrendTab = (
+    <div>
+      <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
+        <Space wrap>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            趋势基于顶部所选工作流与分支近 30 天构建；异常标记来自后端中位数与 MAD 基线
+            {branch ? `（当前分支：${branch}）` : ''}
+          </Text>
+        </Space>
+      </Card>
+      {metricsTrend && (metricsTrend.image_size.length > 0 || metricsTrend.dependency_size.length > 0) && (
+        <div>
+          {metricsTrend.image_size.some((p) => p.value != null) && (
+            <Card
+              bordered={false}
+              size="small"
+              style={{ marginBottom: 16 }}
+              title={<span><ThunderboltOutlined /> 镜像体积趋势{branch ? `（${branch}）` : ''}</span>}
+            >
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={metricsTrend.image_size.map((p) => ({
+                    label: p.date,
+                    gb: p.value == null ? null : Math.round((p.value / 1024 / 1024 / 1024) * 100) / 100,
+                    anomaly: p.anomaly,
+                  }))}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="label" fontSize={12} />
+                    <YAxis unit="GB" fontSize={12} />
+                    <RechartsTooltip />
+                    <Line type="monotone" dataKey="gb" name="镜像体积(GB)" stroke="#722ED1" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          )}
+          {metricsTrend.dependency_size.some((p) => p.value != null) && (
+            <Card
+              bordered={false}
+              size="small"
+              style={{ marginBottom: 16 }}
+              title={<span><FolderOpenOutlined /> 依赖体积趋势{branch ? `（${branch}）` : ''}</span>}
+            >
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={metricsTrend.dependency_size.map((p) => ({
+                    label: p.date,
+                    mb: p.value == null ? null : Math.round((p.value / 1024 / 1024) * 10) / 10,
+                    anomaly: p.anomaly,
+                  }))}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="label" fontSize={12} />
+                    <YAxis unit="MB" fontSize={12} />
+                    <RechartsTooltip />
+                    <Line type="monotone" dataKey="mb" name="依赖总体积(MB)" stroke="#FA8C16" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+      <Card
+        bordered={false}
+        size="small"
+        style={{ marginBottom: 16 }}
+        title={<span><ThunderboltOutlined /> 构建时长趋势{branch ? `（${branch}）` : ''}</span>}
+        extra={
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {durationTrend.median == null
+              ? '暂无可计算时长的构建'
+              : `中位数 ${durationTrend.median} 分钟 · 异常阈值 ${durationTrend.threshold} 分钟（1.5×）`}
+          </Text>
+        }
+      >
+        {durationTrend.points.length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请先选择工作流" />
+        ) : (
+          <div style={{ height: 280 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={durationTrend.points}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="label" fontSize={12} />
+                <YAxis unit="min" fontSize={12} />
+                <RechartsTooltip />
+                <Line
+                  type="monotone"
+                  dataKey="minutes"
+                  name="构建时长(分钟)"
+                  stroke="#5B50F5"
+                  dot={(props: { cx?: number; cy?: number; payload?: { anomaly?: boolean } }) =>
+                    props.payload?.anomaly ? (
+                      <circle cx={props.cx} cy={props.cy} r={4} fill="#FF4D4F" stroke="#fff" />
+                    ) : (
+                      <circle cx={props.cx} cy={props.cy} r={2} fill="#5B50F5" />
+                    )
+                  }
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </Card>
+      <Card
+        bordered={false}
+        size="small"
+        title={<span><FolderOpenOutlined /> 三方件数量趋势{branch ? `（${branch}）` : ''}</span>}
+      >
+        {durationTrend.points.length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
+        ) : (
+          <div style={{ height: 240 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={durationTrend.points}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="label" fontSize={12} />
+                <YAxis fontSize={12} allowDecimals={false} />
+                <RechartsTooltip />
+                <Bar dataKey="components" name="组件数" fill="#52C41A" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </Card>
+      {metricsTrend && (metricsTrend.top_dependencies?.length || 0) > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><FolderOpenOutlined /> 最近一次构建的 Top 依赖体积</span>}
+        >
+          <div style={{ height: Math.max(220, (metricsTrend.top_dependencies?.length || 0) * 32) }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                layout="vertical"
+                data={(metricsTrend.top_dependencies || []).map((item) => ({
+                  label: `${item.name}${item.version ? ` ${item.version}` : ''}`,
+                  mb: item.size_bytes == null ? 0 : Math.round((item.size_bytes / 1024 / 1024) * 10) / 10,
+                }))}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" unit="MB" fontSize={12} />
+                <YAxis type="category" dataKey="label" width={220} fontSize={12} />
+                <RechartsTooltip />
+                <Bar dataKey="mb" name="依赖体积(MB)" fill="#FA8C16" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend && metricsTrend.anomalies.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><ExclamationCircleOutlined /> 最近异常</span>}
+        >
+          <Table
+            size="small"
+            pagination={false}
+            rowKey={(record) => `${record.run_id}-${record.metric}`}
+            dataSource={metricsTrend.anomalies}
+            columns={[
+              { title: '时间', dataIndex: 'date', width: 130 },
+              {
+                title: '指标',
+                dataIndex: 'metric',
+                width: 130,
+                render: (value: string) => ({
+                  image_size: '镜像体积',
+                  duration: '构建时长',
+                  dependency_size: '依赖总体积',
+                }[value] || value),
+              },
+              {
+                title: '实际值',
+                dataIndex: 'actual',
+                render: (value: number | null, record) => {
+                  if (value == null) return '—'
+                  if (record.metric === 'duration') return formatSeconds(value)
+                  return formatBytes(value)
+                },
+              },
+              {
+                title: '阈值',
+                dataIndex: 'threshold',
+                render: (value: number | null | undefined, record) => {
+                  if (value == null) return '—'
+                  if (record.metric === 'duration') return formatSeconds(value)
+                  return formatBytes(value)
+                },
+              },
+              {
+                title: '基线样本',
+                dataIndex: 'samples',
+                width: 100,
+                render: (value?: number | null) => value ?? '—',
+              },
+            ]}
+          />
+        </Card>
+      )}
+    </div>
+  )
+
   const tabItems: TabsProps['items'] = [
+    {
+      key: 'branch',
+      label: <span><BranchesOutlined /> 分支提前预检</span>,
+      children: (
+        <BranchPreflightTab
+          workflowId={wfId}
+          branch={branch}
+          branches={sharedBranches}
+          branchSource={sharedBranchSource}
+        />
+      ),
+    },
     {
       key: 'inspection',
       label: <span><SwapOutlined /> 发布件体检</span>,
       children: inspectionTab,
+    },
+    {
+      key: 'trend',
+      label: <span><ThunderboltOutlined /> 健康趋势</span>,
+      children: healthTrendTab,
     },
     {
       key: 'governance',
@@ -2331,6 +3265,55 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
   return (
     <div className="third-party-tab">
+      <Card bordered={false} size="small" style={{ marginBottom: 12 }}>
+        <Row gutter={[16, 12]} align="middle">
+          <Col>
+            <Text strong>工作流</Text>
+            <Select
+              value={wfId}
+              onChange={(v) => { setWfId(v); setSelectedRunId(undefined) }}
+              style={{ width: 320, marginLeft: 8 }}
+              placeholder="选择工作流"
+              showSearch
+              popupMatchSelectWidth={false}
+              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+              options={wfOptions.map((w) => ({
+                label: `${w.workflow_name} · ${w.workflow_path}`,
+                value: w.id,
+                name: w.workflow_name,
+                path: w.workflow_path,
+              }))}
+              optionRender={(option) => {
+                const data = option.data as { name?: string; path?: string }
+                return (
+                  <div>
+                    <div>{data.name || option.label}</div>
+                    <div style={{ fontSize: 12, color: '#8c8c8c' }}>{data.path}</div>
+                  </div>
+                )
+              }}
+            />
+          </Col>
+          <Col>
+            <Text strong>分支</Text>
+            <Select
+              value={branch}
+              onChange={(v) => { setBranch(v); setSelectedRunId(undefined) }}
+              style={{ width: 220, marginLeft: 8 }}
+              placeholder="选择分支"
+              showSearch
+              loading={runsLoading}
+              disabled={!wfId}
+              options={sharedBranches.map((item) => ({ label: item.name, value: item.name }))}
+            />
+          </Col>
+          <Col>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              四个 Tab 共用该上下文；分支列表来源：{sharedBranchSource || '—'}
+            </Text>
+          </Col>
+        </Row>
+      </Card>
       <Tabs items={tabItems} size="large" />
 
       {/* 构建执行选择 Modal */}
@@ -2339,10 +3322,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         runs={runs}
         loading={runsLoading}
         selectedRunId={selectedRunId}
-        emptyText={wfId ? '该工作流暂无可选构建执行' : '请先选择工作流'}
+        emptyText={wfId && branch ? '该分支暂无可选构建执行' : '请先选择工作流与分支'}
         onClose={() => setRunPickerOpen(false)}
-        onSelect={(record) => { setSelectedRunId(record.id); setRunPickerOpen(false) }}
-        onRefresh={() => { if (wfId) loadRuns(wfId) }}
+        onSelect={(record) => { setSelectedRunId(record.id); setBranch(record.branch || undefined); setRunPickerOpen(false) }}
+        onRefresh={() => { if (wfId) loadRuns(wfId, branch) }}
       />
 
       {/* 版本历史 Modal */}
@@ -2351,6 +3334,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         onClose={() => setHistoryDrawerOpen(false)}
         componentName={historyComponent}
         branch={snapshot?.branch}
+        onSelectRun={(runId) => setSelectedRunId(runId)}
       />
 
       {/* 基线 Modal */}
