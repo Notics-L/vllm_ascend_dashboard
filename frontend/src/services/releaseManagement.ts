@@ -1418,12 +1418,28 @@ export interface MetricsTrendResult {
     insufficient: number
     other: number
     total: number
+    sample_run_id?: number | null
   }>
   component_change_top?: Array<{
     component: string
     changes: number
     distinct_versions: number
     latest_version: string
+  }>
+  component_size_change_top?: Array<{
+    component: string
+    changes: number
+    latest_size_bytes: number | null
+    latest_version: string | null
+  }>
+  event_breakdown?: Array<{
+    event: string
+    total: number
+    success: number
+    failure: number
+    success_rate: number | null
+    avg_duration_seconds: number | null
+    avg_image_size: number | null
   }>
   anomalies: Array<{
     run_id: number

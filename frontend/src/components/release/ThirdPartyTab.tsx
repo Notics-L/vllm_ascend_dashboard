@@ -3907,7 +3907,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         >
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={metricsTrend.attribution_trend}>
+              <BarChart
+                data={metricsTrend.attribution_trend}
+                onClick={(state) => {
+                  const active = (state as {
+                    activePayload?: Array<{ payload?: { sample_run_id?: number } }>
+                  }).activePayload
+                  const runId = active?.[0]?.payload?.sample_run_id
+                  if (runId) handleAttributionDrill(runId)
+                }}
+              >
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="date" fontSize={12} />
                 <YAxis fontSize={12} allowDecimals={false} />
@@ -3942,6 +3951,90 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 <YAxis type="category" dataKey="label" width={220} fontSize={12} />
                 <RechartsTooltip />
                 <Bar dataKey="changes" name="版本变更次数" fill="#722ED1" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+      {metricsTrend?.event_breakdown && metricsTrend.event_breakdown.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><SwapOutlined /> 事件类型对比</span>}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={metricsTrend.event_breakdown.map((item) => ({
+                      event: item.event,
+                      minutes: item.avg_duration_seconds == null
+                        ? 0
+                        : Math.round((item.avg_duration_seconds / 60) * 10) / 10,
+                    }))}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="event" fontSize={12} />
+                    <YAxis unit="min" fontSize={12} />
+                    <RechartsTooltip />
+                    <Bar dataKey="minutes" name="平均构建时长(分钟)" fill="#5B50F5" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Col>
+            <Col xs={24} md={12}>
+              <Table
+                size="small"
+                pagination={false}
+                rowKey="event"
+                dataSource={metricsTrend.event_breakdown}
+                columns={[
+                  { title: '事件', dataIndex: 'event' },
+                  { title: '构建数', dataIndex: 'total', width: 70 },
+                  {
+                    title: '成功率',
+                    dataIndex: 'success_rate',
+                    width: 80,
+                    render: (value: number | null) => (
+                      value == null ? '—' : `${(value * 100).toFixed(1)}%`
+                    ),
+                  },
+                  {
+                    title: '平均镜像',
+                    dataIndex: 'avg_image_size',
+                    width: 100,
+                    render: (value: number | null) => formatBytes(value),
+                  },
+                ]}
+              />
+            </Col>
+          </Row>
+        </Card>
+      )}
+      {metricsTrend?.component_size_change_top
+        && metricsTrend.component_size_change_top.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><FolderOpenOutlined /> 依赖体积变化 Top</span>}
+        >
+          <div style={{ height: Math.max(220, metricsTrend.component_size_change_top.length * 32) }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                layout="vertical"
+                data={metricsTrend.component_size_change_top.map((item) => ({
+                  label: `${item.component}${item.latest_version ? ` ${item.latest_version}` : ''}`,
+                  changes: item.changes,
+                }))}
+              >
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" fontSize={12} allowDecimals={false} />
+                <YAxis type="category" dataKey="label" width={220} fontSize={12} />
+                <RechartsTooltip />
+                <Bar dataKey="changes" name="体积变化次数" fill="#13C2C2" />
               </BarChart>
             </ResponsiveContainer>
           </div>
