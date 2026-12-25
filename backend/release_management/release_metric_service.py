@@ -18,6 +18,7 @@ from infrastructure.persistence.models import (
     ReleasePackageDownloadHistory,
     ReleasePreflightResult,
     ReleaseThirdPartyDependency,
+    ReleaseThirdPartyVersion,
 )
 from release_management.analyzer import normalized_run_durations
 
@@ -786,6 +787,81 @@ def build_preflight_risk_series(
     return list(buckets.values())
 
 
+def build_attribution_trend(
+    rows: list[ReleaseAttributionFinding],
+) -> list[dict[str, Any]]:
+    """按日期聚合失败归因 verdict 数量。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        created = _local_dt(row.generated_at or row.created_at)
+        label = created.strftime("%m-%d") if created else "unknown"
+        bucket = buckets.setdefault(label, {
+            "date": label,
+            "confirmed": 0,
+            "likely": 0,
+            "candidate": 0,
+            "insufficient": 0,
+            "other": 0,
+            "total": 0,
+        })
+        verdict = str(row.verdict or "unknown")
+        if verdict in {"confirmed", "likely", "candidate", "insufficient"}:
+            bucket[verdict] += 1
+        else:
+            bucket["other"] += 1
+        bucket["total"] += 1
+    return list(buckets.values())
+
+
+def build_component_change_top(
+    version_rows: list[tuple[int, str | None, str | None]],
+    ordered_run_ids: list[int],
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """统计每个组件在连续构建中出现版本变化的次数。"""
+    by_run: dict[int, dict[str, set[str]]] = {}
+    for run_id, component, version in version_rows:
+        if not component:
+            continue
+        by_run.setdefault(run_id, {}).setdefault(component, set()).add(version or "")
+    state: dict[str, dict[str, Any]] = {}
+    for run_id in ordered_run_ids:
+        current = by_run.get(run_id)
+        if not current:
+            continue
+        for component, versions in current.items():
+            entry = state.setdefault(component, {
+                "component": component,
+                "changes": 0,
+                "distinct_versions": set(),
+                "latest_version": "",
+                "_prev": None,
+            })
+            if entry["_prev"] is not None and entry["_prev"] != versions:
+                entry["changes"] += 1
+            entry["_prev"] = set(versions)
+            entry["distinct_versions"].update(versions)
+            if versions:
+                entry["latest_version"] = sorted(versions)[-1]
+    result = [
+        {
+            "component": entry["component"],
+            "changes": entry["changes"],
+            "distinct_versions": len(entry["distinct_versions"]),
+            "latest_version": entry["latest_version"],
+        }
+        for entry in state.values()
+    ]
+    result.sort(
+        key=lambda item: (
+            -item["changes"],
+            -item["distinct_versions"],
+            item["component"],
+        )
+    )
+    return result[:limit]
+
+
 async def metrics_trend(
     db: AsyncSession,
     *,
@@ -945,6 +1021,20 @@ async def metrics_trend(
             key=lambda item: (-item["count"], -item["max_confidence"], item["component"]),
         )[:10],
     }
+    attribution_trend = build_attribution_trend(attribution_rows)
+    component_change_top: list[dict[str, Any]] = []
+    if run_ids:
+        version_rows = (await db.execute(
+            select(
+                ReleaseThirdPartyVersion.run_id,
+                ReleaseThirdPartyVersion.component_name,
+                ReleaseThirdPartyVersion.component_version,
+            ).where(ReleaseThirdPartyVersion.run_id.in_(run_ids))
+        )).all()
+        component_change_top = build_component_change_top(
+            [(row[0], row[1], row[2]) for row in version_rows],
+            run_ids,
+        )
     dep_totals = await _dependency_totals(db, run_ids)
     top_dependencies: list[dict[str, Any]] = []
     top_downloads: list[dict[str, Any]] = []
@@ -1145,5 +1235,7 @@ async def metrics_trend(
         "risk_trend_rules": risk_trend_rules,
         "risk_trend_components": risk_trend_components,
         "attribution_summary": attribution_summary,
+        "attribution_trend": attribution_trend,
+        "component_change_top": component_change_top,
         "anomalies": anomalies,
     }

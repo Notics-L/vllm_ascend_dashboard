@@ -1410,6 +1410,21 @@ export interface MetricsTrendResult {
       sample_run_id?: number
     }>
   }
+  attribution_trend?: Array<{
+    date: string
+    confirmed: number
+    likely: number
+    candidate: number
+    insufficient: number
+    other: number
+    total: number
+  }>
+  component_change_top?: Array<{
+    component: string
+    changes: number
+    distinct_versions: number
+    latest_version: string
+  }>
   anomalies: Array<{
     run_id: number
     github_run_id: number
