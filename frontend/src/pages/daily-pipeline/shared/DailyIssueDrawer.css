@@ -2,7 +2,7 @@
 .daily-issue-drawer .ant-drawer-body,
 .daily-issue-drawer .ant-typography,
 .daily-issue-drawer .ant-list {
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
 }
 
@@ -18,7 +18,7 @@
 .daily-issue-comments {
   margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .daily-issue-comment {
@@ -34,7 +34,7 @@
 }
 
 .daily-issue-comment-meta time {
-  color: #64748b;
+  color: var(--text-tertiary);
 }
 
 .daily-issue-drawer h4.daily-issue-title {
@@ -44,7 +44,7 @@
 }
 
 .daily-issue-drawer .daily-issue-external-link {
-  color: #1677ff;
+  color: var(--brand-600);
   white-space: nowrap;
 }
 
@@ -58,15 +58,15 @@
 }
 
 .daily-issue-comment {
-  border: 1px solid #e8ecf2;
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   overflow: hidden;
 }
 
 .daily-issue-comment-meta {
-  background: #f7f9fc;
+  background: var(--surface-subtle);
   padding: 10px 12px;
-  border-bottom: 1px solid #e8ecf2;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .daily-issue-comment-body {

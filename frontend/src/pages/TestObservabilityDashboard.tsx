@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { memo, useCallback, useMemo, useState, useTransition } from 'react'
 import {
-  Card, Table, Space, Statistic, Row, Col, Typography, Tabs, Tag, Button, message, Modal, Input, Select, Progress, Tooltip, Empty, InputNumber, Form, Checkbox, Switch,
+  Table, Space, Statistic, Typography, Tabs, Tag, Button, message, Modal, Input, Select, Progress, Tooltip, Empty, InputNumber, Form, Checkbox, Switch, Spin,
 } from 'antd'
+import type { TableProps } from 'antd'
+import { responseErrorText } from '../utils/requestError'
 import {
   BugOutlined, CheckCircleOutlined, WarningOutlined, ClockCircleOutlined,
   SyncOutlined, DashboardOutlined, EditOutlined,
@@ -12,6 +14,7 @@ import { useTestOverview, useTestCases, useFlakyCases, useFailureBreakdown, useO
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import type { TestCaseItem, FlakyCaseDetail, OwnerMatrixItem, ModuleHealthItem, TestSuiteItem } from '../services/testBoard'
 import TestCaseFeatureMatrixTab from '../components/TestCaseFeatureMatrixTab'
+import { useChartTheme } from '../components/charts/chartTheme'
 import UTCoverageTab from '../components/coverage/UTCoverageTab'
 import E2ECoverageTab from '../components/coverage/E2ECoverageTab'
 import NightlyGanttTab from '../components/NightlyGanttTab'
@@ -19,20 +22,36 @@ import './TestObservabilityDashboard.css'
 
 const { Text, Title } = Typography
 
+const MemoTestCaseFeatureMatrixTab = memo(TestCaseFeatureMatrixTab)
+const MemoUTCoverageTab = memo(UTCoverageTab)
+const MemoE2ECoverageTab = memo(E2ECoverageTab)
+const MemoNightlyGanttTab = memo(NightlyGanttTab)
+
+const TAB_ITEMS = [
+  { key: 'overview', label: <Space><DashboardOutlined /><span>概览</span></Space> },
+  { key: 'cases', label: <Space><CheckCircleOutlined /><span>用例</span></Space> },
+  { key: 'flaky', label: <Space><WarningOutlined /><span>Flaky 检测</span></Space> },
+  { key: 'failures', label: <Space><BugOutlined /><span>失败分类</span></Space> },
+  { key: 'case-matrix', label: <Space><TableOutlined /><span>测试用例</span></Space> },
+  { key: 'ut-coverage', label: <Space><PercentageOutlined /><span>UT 覆盖率</span></Space> },
+  { key: 'e2e-coverage', label: <Space><PercentageOutlined /><span>E2E 覆盖率</span></Space> },
+  { key: 'nightly_gantt', label: <Space><FieldTimeOutlined /><span>执行甘特图</span></Space> },
+]
+
 function getHealthColor(level: string | null): string {
-  if (level === 'A') return '#3f8600'
-  if (level === 'B') return '#1890ff'
-  if (level === 'C') return '#faad14'
-  if (level === 'D') return '#cf1322'
-  return '#d9d9d9'
+  if (level === 'A') return 'var(--status-success)'
+  if (level === 'B') return 'var(--brand-600)'
+  if (level === 'C') return 'var(--status-warning)'
+  if (level === 'D') return 'var(--status-danger)'
+  return 'var(--text-tertiary)'
 }
 
-function getResultTag(result: string | null) {
-  if (result === 'passed') return <Tag color="success">通过</Tag>
-  if (result === 'failed') return <Tag color="error">失败</Tag>
-  if (result === 'error') return <Tag color="error">错误</Tag>
-  if (result === 'skipped') return <Tag color="default">跳过</Tag>
-  return <Tag>{result || '未知'}</Tag>
+function getResultTag(result: string | null, key?: number) {
+  if (result === 'passed') return <Tag key={key} color="success">通过</Tag>
+  if (result === 'failed') return <Tag key={key} color="error">失败</Tag>
+  if (result === 'error') return <Tag key={key} color="error">错误</Tag>
+  if (result === 'skipped') return <Tag key={key} color="default">跳过</Tag>
+  return <Tag key={key}>{result || '未知'}</Tag>
 }
 
 function getGranularityTag(granularity: string) {
@@ -54,23 +73,429 @@ function formatLastRun(lastRunAt: string | null, staleDays: number = 7) {
   return (
     <Tooltip title={formatted}>
       <Space size={4}>
-        <span style={{ color: isStale ? '#999' : undefined }}>{relText}</span>
+        <span style={{ color: isStale ? 'var(--text-tertiary)' : undefined }}>{relText}</span>
         {isStale && <Tag color="default">已退出</Tag>}
       </Space>
     </Tooltip>
   )
 }
 
-function TestObservabilityDashboard() {
-  const [activeTab, setActiveTab] = useState('overview')
-  const isOverviewTab = activeTab === 'overview'
-  const isCasesTab = activeTab === 'cases'
-  const isFlakyTab = activeTab === 'flaky'
-  const isFailuresTab = activeTab === 'failures'
-  const { data: overview, isLoading: overviewLoading } = useTestOverview(7, isOverviewTab)
-  const { data: suites, isLoading: suitesLoading } = useTestSuites(isOverviewTab)
-  const syncMutation = useTriggerSync()
-  const coverageSyncMutation = useTriggerCoverageSync()
+const CASE_SORT_FIELD_MAP: Record<string, string> = {
+  health_score: 'health_score',
+  last_run_at: 'last_run',
+  lifetime_runs: 'lifetime_runs',
+  lifetime_failures: 'lifetime_failures',
+  effective_issues_found: 'effective_issues_found',
+  effective_suspected_test_issue_count: 'effective_suspected_test_issue_count',
+}
+
+const SUITE_COLUMNS = [
+  { title: '套件', dataIndex: 'suite_name', key: 'suite_name', width: 200 },
+  { title: '硬件', dataIndex: 'hardware', key: 'hardware', width: 80, render: (hw: string | null) => hw ? <Tag>{hw}</Tag> : '-' },
+  { title: '用例数', dataIndex: 'total_cases', key: 'total_cases', width: 80 },
+  { title: '通过率', dataIndex: 'pass_rate', key: 'pass_rate', width: 80, render: (r: number | null) => r != null ? `${Math.round(r * 100)}%` : '-' },
+  { title: '健康分', dataIndex: 'health_score', key: 'health_score', width: 80, render: (s: number | null, record: TestSuiteItem) => <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>{s != null ? Math.round(s) : '-'}</span> },
+  { title: 'Flaky', dataIndex: 'flaky_cases', key: 'flaky_cases', width: 80, render: (c: number) => c > 0 ? <Tag color="volcano">{c}</Tag> : '0' },
+]
+
+const FLAKY_COLUMNS = [
+  {
+    title: '用例名称',
+    dataIndex: 'test_name',
+    key: 'test_name',
+    width: 240,
+    ellipsis: true,
+  },
+  {
+    title: '套件',
+    dataIndex: 'test_suite',
+    key: 'test_suite',
+    width: 150,
+  },
+  {
+    title: '翻转率',
+    dataIndex: 'flip_rate',
+    key: 'flip_rate',
+    width: 100,
+    sorter: true,
+    render: (rate: number) => (
+      <Progress
+        percent={Math.round(rate * 100)}
+        size="small"
+        strokeColor={rate > 0.25 ? 'var(--status-danger)' : rate > 0.1 ? 'var(--status-warning)' : 'var(--brand-500)'}
+        format={() => `${Math.round(rate * 100)}%`}
+      />
+    ),
+  },
+  {
+    title: '翻转次数',
+    dataIndex: 'flip_count',
+    key: 'flip_count',
+    width: 80,
+  },
+  {
+    title: '总运行',
+    dataIndex: 'total_runs',
+    key: 'total_runs',
+    width: 80,
+  },
+  {
+    title: '最近结果',
+    dataIndex: 'recent_results',
+    key: 'recent_results',
+    width: 200,
+    render: (results: string[]) => (
+      <Space size={2}>
+        {results.slice(0, 10).map((r, idx) => getResultTag(r, idx))}
+      </Space>
+    ),
+  },
+  {
+    title: '建议',
+    dataIndex: 'suggested_action',
+    key: 'suggested_action',
+    width: 100,
+    render: (action: string) => {
+      if (action === '紧急修复') return <Tag color="red">{action}</Tag>
+      if (action === '需要治理') return <Tag color="orange">{action}</Tag>
+      return <Tag color="blue">{action}</Tag>
+    },
+  },
+  {
+    title: '负责人',
+    dataIndex: 'owner',
+    key: 'owner',
+    width: 100,
+  },
+]
+
+const OWNER_COLUMNS = [
+  {
+    title: '负责人',
+    dataIndex: 'owner',
+    key: 'owner',
+    width: 120,
+    render: (owner: string | null) => owner || '未分配',
+  },
+  {
+    title: '模块',
+    dataIndex: 'modules',
+    key: 'modules',
+    width: 200,
+    render: (mods: string[]) => <Space>{mods.map(m => <Tag key={m}>{m}</Tag>)}</Space>,
+  },
+  {
+    title: '用例数',
+    dataIndex: 'total_cases',
+    key: 'total_cases',
+    width: 80,
+  },
+  {
+    title: '7天通过率',
+    dataIndex: 'pass_rate_7d',
+    key: 'pass_rate_7d',
+    width: 100,
+    render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '-',
+  },
+  {
+    title: 'Flaky',
+    dataIndex: 'flaky_cases',
+    key: 'flaky_cases',
+    width: 80,
+    render: (count: number) => count > 0 ? <Tag color="volcano">{count}</Tag> : <Tag>0</Tag>,
+  },
+  {
+    title: '待修复',
+    dataIndex: 'pending_failures',
+    key: 'pending_failures',
+    width: 80,
+    render: (count: number) => count > 0 ? <Tag color="error">{count}</Tag> : <Tag>0</Tag>,
+  },
+]
+
+const MODULE_COLUMNS = [
+  {
+    title: '模块',
+    dataIndex: 'module_name',
+    key: 'module_name',
+    width: 150,
+  },
+  {
+    title: '负责人',
+    dataIndex: 'owner',
+    key: 'owner',
+    width: 120,
+    render: (owner: string | null) => owner || '未分配',
+  },
+  {
+    title: '用例数',
+    dataIndex: 'total_cases',
+    key: 'total_cases',
+    width: 80,
+  },
+  {
+    title: '7天通过率',
+    dataIndex: 'pass_rate_7d',
+    key: 'pass_rate_7d',
+    width: 100,
+    render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '-',
+  },
+  {
+    title: '健康分',
+    dataIndex: 'health_score',
+    key: 'health_score',
+    width: 80,
+    render: (score: number | null, record: ModuleHealthItem) => (
+      <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>
+        {score != null ? Math.round(score) : '-'}
+      </span>
+    ),
+  },
+  {
+    title: 'Flaky',
+    dataIndex: 'flaky_count',
+    key: 'flaky_count',
+    width: 80,
+    render: (count: number) => count > 0 ? <Tag color="volcano">{count}</Tag> : '0',
+  },
+  {
+    title: '待修复',
+    dataIndex: 'pending_failures',
+    key: 'pending_failures',
+    width: 80,
+    render: (count: number) => count > 0 ? <Tag color="error">{count}</Tag> : '0',
+  },
+]
+
+const RESULT_META: Record<string, { label: string; tagColor: string; toneClass: string }> = {
+  passed: { label: '通过', tagColor: 'success', toneClass: 'is-passed' },
+  failed: { label: '失败', tagColor: 'error', toneClass: 'is-failed' },
+  error: { label: '错误', tagColor: 'error', toneClass: 'is-error' },
+  skipped: { label: '跳过', tagColor: 'default', toneClass: 'is-skipped' },
+}
+
+const RESULT_ORDER = ['passed', 'failed', 'error', 'skipped']
+
+function getDimensionToneClass(value: number): string {
+  if (value >= 80) return 'is-good'
+  if (value >= 60) return 'is-warn'
+  return 'is-danger'
+}
+
+interface TabActiveProps {
+  active: boolean
+}
+
+const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
+  const { data: overview, isLoading: overviewLoading } = useTestOverview(7, active)
+  const { data: suites, isLoading: suitesLoading } = useTestSuites(active)
+  const chart = useChartTheme()
+
+  const radarData = useMemo(() => {
+    if (!overview?.health_score) return null
+    return [
+      { metric: '通过率', value: Math.round((overview.health_score.pass_rate ?? 0) * 100) },
+      { metric: '稳定性', value: Math.round((overview.health_score.stability ?? 0) * 100) },
+      { metric: '可靠性', value: Math.round((overview.health_score.reliability ?? 0) * 100) },
+      { metric: '时效性', value: Math.round((overview.health_score.timeliness ?? 0) * 100) },
+      { metric: '覆盖率', value: Math.round((overview.health_score.coverage ?? 0) * 100) },
+    ]
+  }, [overview?.health_score])
+
+  const resultDistribution = useMemo(() => {
+    const raw = overview?.result_distribution
+    if (!raw) return { entries: [] as Array<{ key: string; label: string; count: number; pct: number; tagColor: string; toneClass: string }>, total: 0 }
+    const keys = Object.keys(raw).sort((a, b) => {
+      const ia = RESULT_ORDER.indexOf(a)
+      const ib = RESULT_ORDER.indexOf(b)
+      if (ia !== -1 && ib !== -1) return ia - ib
+      if (ia !== -1) return -1
+      if (ib !== -1) return 1
+      return a.localeCompare(b)
+    })
+    const total = keys.reduce((acc, k) => acc + (raw[k] ?? 0), 0)
+    const entries = keys.map((key) => {
+      const count = raw[key] ?? 0
+      const meta = RESULT_META[key] ?? { label: key, tagColor: 'default', toneClass: 'is-other' }
+      const pct = total > 0 ? Math.round((count / total) * 100) : 0
+      return { key, label: meta.label, count, pct, tagColor: meta.tagColor, toneClass: meta.toneClass }
+    })
+    return { entries, total }
+  }, [overview?.result_distribution])
+
+  return (
+    <div className="ws-stack">
+      <Spin spinning={overviewLoading}>
+        <div className="ws-kpi-band ws-kpi-band--cols-7 test-overview-kpi-band">
+          <Statistic
+            title="健康评分"
+            value={overview?.health_score?.overall != null ? Math.round(overview.health_score.overall) : 0}
+            suffix={`/ ${overview?.health_score?.level || '-'}`}
+            valueStyle={{ color: getHealthColor(overview?.health_score?.level || null) }}
+          />
+          <Statistic
+            title="总用例"
+            value={overview?.total_cases ?? 0}
+            prefix={<CheckCircleOutlined />}
+          />
+          <Statistic
+            title="7天通过率"
+            value={overview?.pass_rate_7d != null ? Math.round(overview.pass_rate_7d * 100) : 0}
+            suffix="%"
+            valueStyle={{ color: (overview?.pass_rate_7d ?? 0) >= 0.9 ? 'var(--status-success)' : 'var(--status-danger)' }}
+          />
+          <Statistic
+            title="Flaky用例"
+            value={overview?.flaky_case_count ?? 0}
+            prefix={<WarningOutlined />}
+            valueStyle={{ color: (overview?.flaky_case_count ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+          />
+          <Statistic title="需关注" value={overview?.attention_case_count ?? 0} prefix={<BugOutlined />} />
+          <Statistic
+            title="P50时长"
+            value={overview?.avg_duration_p50 != null ? Math.round(overview.avg_duration_p50) : 0}
+            suffix="秒"
+            prefix={<ClockCircleOutlined />}
+          />
+          <Statistic
+            title={<Tooltip title={`超过 ${overview?.stale_days ?? 7} 天未运行、已标记为"已退出"并从监控中隐藏的用例数`}>已退出用例（隐藏）</Tooltip>}
+            value={overview?.stale_case_count ?? 0}
+            prefix={<ExclamationCircleOutlined />}
+            valueStyle={{ color: (overview?.stale_case_count ?? 0) > 0 ? 'var(--status-warning)' : 'var(--status-success)' }}
+          />
+        </div>
+      </Spin>
+
+      <div className="ws-bento-5-7">
+        <section className="ws-section-card test-health-card">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <h3 className="ws-section-title">
+                <Tooltip title="其中「覆盖率」为负责人覆盖率（已分配 owner 的用例占比），测试代码覆盖率见「UT 覆盖率 / E2E 覆盖率」Tab">
+                  <span>健康度雷达图</span>
+                </Tooltip>
+              </h3>
+              <p className="ws-section-subtitle">五维健康评估与近 7 天执行结果分布</p>
+            </div>
+            {overview?.health_score?.level && (
+              <div className="ws-section-actions">
+                <Tag
+                  bordered={false}
+                  style={{
+                    color: getHealthColor(overview.health_score.level),
+                    marginInlineEnd: 0,
+                  }}
+                >
+                  等级 {overview.health_score.level} · {Math.round(overview.health_score.overall)}
+                </Tag>
+              </div>
+            )}
+          </div>
+
+          <div className="ws-section-body test-health-body">
+            <div className="ws-chart-stage test-radar-stage">
+              {radarData ? (
+                <ResponsiveContainer width="100%" height={250}>
+                  <RadarChart data={radarData} outerRadius="72%">
+                    <PolarGrid stroke={chart.grid} />
+                    <PolarAngleAxis dataKey="metric" tick={{ fill: chart.textSecondary }} />
+                    <PolarRadiusAxis angle={54} domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fill: chart.textSecondary }} axisLine={false} />
+                    <Radar name="健康度" dataKey="value" stroke={chart.primary} strokeWidth={2} fill={chart.primary} fillOpacity={0.18} dot={{ r: 3, fill: chart.primary, strokeWidth: 0 }} isAnimationActive={false} />
+                  </RadarChart>
+                </ResponsiveContainer>
+              ) : (
+                <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无健康度数据" />
+              )}
+            </div>
+
+            {radarData && (
+              <div className="test-dimension-strip" aria-label="五维健康评分">
+                {radarData.map((dim) => (
+                  <div key={dim.metric} className={`test-dimension-pill ${getDimensionToneClass(dim.value)}`}>
+                    <span className="test-dimension-label">{dim.metric}</span>
+                    <span className="test-dimension-value">{dim.value}%</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="test-result-dist">
+              <div className="test-result-dist-head">
+                <span className="test-result-dist-title">结果分布</span>
+                {resultDistribution.total > 0 && (
+                  <span className="test-result-dist-total">共 {resultDistribution.total} 次</span>
+                )}
+              </div>
+              {resultDistribution.entries.length > 0 ? (
+                <>
+                  {resultDistribution.total > 0 && (
+                    <div className="test-result-bar" role="img" aria-label="测试执行结果比例条">
+                      {resultDistribution.entries
+                        .filter((item) => item.count > 0)
+                        .map((item) => (
+                          <Tooltip key={item.key} title={`${item.label} (${item.key}): ${item.count} (${item.pct}%)`}>
+                            <span
+                              className={`test-result-segment ${item.toneClass}`}
+                              style={{ flexGrow: item.count }}
+                            />
+                          </Tooltip>
+                        ))}
+                    </div>
+                  )}
+                  <Space size={[6, 6]} wrap className="test-result-legend">
+                    {resultDistribution.entries.map((item) => (
+                      <Tag key={item.key} color={item.tagColor} style={{ marginInlineEnd: 0 }}>
+                        {item.label}: {item.count}
+                        {resultDistribution.total > 0 ? ` (${item.pct}%)` : ''}
+                      </Tag>
+                    ))}
+                  </Space>
+                </>
+              ) : (
+                <Text type="secondary">暂无结果分布数据</Text>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <section className="ws-section-card ws-section-card--flush test-suites-card">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <h3 className="ws-section-title">套件分布</h3>
+              <p className="ws-section-subtitle">各测试套件用例规模、通过率、健康分与 Flaky 统计</p>
+            </div>
+            {suites?.length ? (
+              <div className="ws-section-actions">
+                <Tag bordered={false} style={{ marginInlineEnd: 0 }}>
+                  {suites.length} 个套件
+                </Tag>
+              </div>
+            ) : null}
+          </div>
+          <div className="ws-section-body">
+            {suites?.length || suitesLoading ? (
+              <div className="ws-table-scroll" tabIndex={0} aria-label="套件分布表格">
+                <Table
+                  dataSource={suites || []}
+                  loading={suitesLoading}
+                  rowKey={(r: TestSuiteItem) => `${r.suite_name}-${r.hardware}`}
+                  pagination={false}
+                  columns={SUITE_COLUMNS}
+                  scroll={{ x: 600 }}
+                />
+              </div>
+            ) : (
+              <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无套件数据" />
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+})
+
+const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
+  const { data: overview } = useTestOverview(7, false)
   const { data: currentUser } = useCurrentUser()
   const isSuperAdmin = currentUser?.role === 'super_admin'
   const updateCaseMutation = useUpdateCase()
@@ -78,41 +503,66 @@ function TestObservabilityDashboard() {
   const [casePage, setCasePage] = useState(1)
   const [caseFilters, setCaseFilters] = useState<Record<string, string | undefined>>({})
   const [includeStale, setIncludeStale] = useState(false)
+  const [caseSortKey, setCaseSortKey] = useState<string | undefined>(undefined)
+  const [caseSortOrder, setCaseSortOrder] = useState<'ascend' | 'descend' | undefined>(undefined)
   const { data: casesData, isLoading: casesLoading } = useTestCases({
     ...caseFilters,
+    sort: caseSortKey && caseSortOrder ? (CASE_SORT_FIELD_MAP[caseSortKey] ?? caseSortKey) : undefined,
+    order: caseSortOrder ? (caseSortOrder === 'ascend' ? 'asc' : 'desc') : undefined,
     include_stale: includeStale,
     page: casePage,
     per_page: 20,
-  }, isCasesTab)
-  const { data: filterOptions } = useFilterOptions(isCasesTab)
+  }, active)
+  const { data: filterOptions } = useFilterOptions(active)
 
-  const [flakyPage, setFlakyPage] = useState(1)
-  const { data: flakyData, isLoading: flakyLoading } = useFlakyCases({ page: flakyPage, per_page: 20 }, isFlakyTab)
+  const handleFilterChange = useCallback((key: string, value: string | undefined) => {
+    setCaseFilters(prev => ({ ...prev, [key]: value }))
+    setCasePage(1)
+  }, [])
 
-  const { data: breakdown, isLoading: breakdownLoading } = useFailureBreakdown({ days: 30 }, isFailuresTab)
-  const { data: owners, isLoading: ownersLoading } = useOwnerMatrix(isFailuresTab)
-  const { data: modules, isLoading: modulesLoading } = useModuleHealth(isFailuresTab)
+  const hasActiveFilters = useMemo(
+    () => Object.values(caseFilters).some(v => v !== undefined && v !== '') || includeStale,
+    [caseFilters, includeStale],
+  )
 
-  // 用例元数据编辑（超级管理员）
+  const handleResetFilters = useCallback(() => {
+    setCaseFilters({})
+    setIncludeStale(false)
+    setCasePage(1)
+  }, [])
+
+  const handleCasesTableChange = useCallback<NonNullable<TableProps<TestCaseItem>['onChange']>>((pag, _filters, sorter, extra) => {
+    if (extra.action === 'sort') {
+      const singleSorter = Array.isArray(sorter) ? sorter[0] : sorter
+      const nextKey = singleSorter?.order ? String(singleSorter.columnKey ?? singleSorter.field ?? '') : undefined
+      const nextOrder = singleSorter?.order ?? undefined
+      setCaseSortKey(nextKey)
+      setCaseSortOrder(nextOrder)
+      setCasePage(1)
+    } else if (extra.action === 'paginate' && pag.current) {
+      setCasePage(pag.current)
+    }
+  }, [])
+
   const [editingCase, setEditingCase] = useState<TestCaseItem | null>(null)
   const [editForm] = Form.useForm()
 
-  const handleSync = () => {
-    Modal.confirm({
-      title: '同步测试数据',
-      content: '确定要从 CI 结果解析最近 7 天的测试数据吗？',
-      okText: '确认',
-      cancelText: '取消',
-      onOk: () => {
-        syncMutation.mutate({ days_back: 7, force: false }, {
-          onSuccess: (data) => message.success(data.message || '同步完成'),
-          onError: () => message.error('同步失败'),
-        })
-      },
-    })
-  }
+  const staleDays = overview?.stale_days ?? 7
 
-  const caseColumns = [
+  const openEditModal = useCallback((record: TestCaseItem) => {
+    setEditingCase(record)
+    editForm.setFieldsValue({
+      issues_found: record.effective_issues_found ?? 0,
+      suspected_test_issue_count: record.effective_suspected_test_issue_count ?? 0,
+      is_flaky: record.is_flaky,
+      is_flaky_manual: record.is_flaky_manual,
+      owner: record.owner ?? '',
+      owner_email: record.owner_email ?? '',
+      use_auto_issues: false,
+    })
+  }, [editForm])
+
+  const caseColumns = useMemo(() => [
     {
       title: '用例名称',
       dataIndex: 'test_name',
@@ -122,7 +572,7 @@ function TestObservabilityDashboard() {
       render: (name: string, record: TestCaseItem) => (
         <Space size={4}>
           {record.github_url ? (
-            <a href={record.github_url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500, color: '#1890ff' }}>
+            <a href={record.github_url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500 }}>
               {name}
             </a>
           ) : (
@@ -169,10 +619,11 @@ function TestObservabilityDashboard() {
       key: 'health_score',
       width: 80,
       sorter: true,
+      sortOrder: caseSortKey === 'health_score' ? caseSortOrder ?? null : null,
       render: (score: number | null, record: TestCaseItem) => (
         <Tooltip title={`等级: ${record.health_level || '-'}`}>
           <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>
-            {score ? Math.round(score) : '-'}
+            {score != null ? Math.round(score) : '-'}
           </span>
         </Tooltip>
       ),
@@ -182,14 +633,14 @@ function TestObservabilityDashboard() {
       dataIndex: 'pass_rate_7d',
       key: 'pass_rate_7d',
       width: 80,
-      render: (rate: number | null) => rate ? `${Math.round(rate * 100)}%` : '-',
+      render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '-',
     },
     {
       title: 'Flaky率',
       dataIndex: 'flaky_rate',
       key: 'flaky_rate',
       width: 80,
-      render: (rate: number) => rate > 0 ? <span style={{ color: '#cf1322' }}>{Math.round(rate * 100)}%</span> : '0%',
+      render: (rate: number) => rate > 0 ? <span style={{ color: 'var(--status-danger)' }}>{Math.round(rate * 100)}%</span> : '0%',
     },
     {
       title: '粒度',
@@ -203,7 +654,7 @@ function TestObservabilityDashboard() {
       dataIndex: 'last_result',
       key: 'last_result',
       width: 100,
-      render: getResultTag,
+      render: (result: string | null) => getResultTag(result),
     },
     {
       title: '最近运行时间',
@@ -211,7 +662,8 @@ function TestObservabilityDashboard() {
       key: 'last_run_at',
       width: 130,
       sorter: true,
-      render: (lastRunAt: string | null) => formatLastRun(lastRunAt, overview?.stale_days ?? 7),
+      sortOrder: caseSortKey === 'last_run_at' ? caseSortOrder ?? null : null,
+      render: (lastRunAt: string | null) => formatLastRun(lastRunAt, staleDays),
     },
     {
       title: '最近成功耗时',
@@ -231,6 +683,7 @@ function TestObservabilityDashboard() {
       key: 'lifetime_runs',
       width: 90,
       sorter: true,
+      sortOrder: caseSortKey === 'lifetime_runs' ? caseSortOrder ?? null : null,
       render: (runs: number, record: TestCaseItem) => (
         <Tooltip title={record.first_seen_at ? `上线时间：${new Date(record.first_seen_at).toLocaleString()}` : '上线时间未知'}>
           <span>{runs ?? 0}</span>
@@ -243,12 +696,13 @@ function TestObservabilityDashboard() {
       key: 'lifetime_failures',
       width: 90,
       sorter: true,
+      sortOrder: caseSortKey === 'lifetime_failures' ? caseSortOrder ?? null : null,
       render: (failures: number, record: TestCaseItem) => {
         const total = record.lifetime_runs || 0
         const failRate = total > 0 ? (failures || 0) / total : 0
         return (
           <Tooltip title={total > 0 ? `失败率：${(failRate * 100).toFixed(1)}%` : '无数据'}>
-            <span style={{ color: (failures || 0) > 0 ? '#cf1322' : undefined }}>{failures ?? 0}</span>
+            <span style={{ color: (failures || 0) > 0 ? 'var(--status-danger)' : undefined }}>{failures ?? 0}</span>
           </Tooltip>
         )
       },
@@ -259,6 +713,7 @@ function TestObservabilityDashboard() {
       key: 'effective_issues_found',
       width: 110,
       sorter: true,
+      sortOrder: caseSortKey === 'effective_issues_found' ? caseSortOrder ?? null : null,
       render: (count: number, record: TestCaseItem) => {
         const n = count ?? 0
         const isAuto = !record.issues_found_override
@@ -276,6 +731,7 @@ function TestObservabilityDashboard() {
       key: 'effective_suspected_test_issue_count',
       width: 120,
       sorter: true,
+      sortOrder: caseSortKey === 'effective_suspected_test_issue_count' ? caseSortOrder ?? null : null,
       render: (count: number) => {
         const n = count ?? 0
         return n > 0 ? <Tag color="orange">{n}</Tag> : <Text type="secondary">0</Text>
@@ -310,467 +766,120 @@ function TestObservabilityDashboard() {
           type="link"
           size="small"
           icon={<EditOutlined />}
-          onClick={() => {
-            setEditingCase(record)
-            editForm.setFieldsValue({
-              issues_found: record.effective_issues_found ?? 0,
-              suspected_test_issue_count: record.effective_suspected_test_issue_count ?? 0,
-              is_flaky: record.is_flaky,
-              is_flaky_manual: record.is_flaky_manual,
-              owner: record.owner ?? '',
-              owner_email: record.owner_email ?? '',
-              use_auto_issues: false,
-            })
-          }}
+          onClick={() => openEditModal(record)}
         >
           维护
         </Button>
       ),
     }] : []),
-  ]
-
-  const flakyColumns = [
-    {
-      title: '用例名称',
-      dataIndex: 'test_name',
-      key: 'test_name',
-      width: 240,
-      ellipsis: true,
-    },
-    {
-      title: '套件',
-      dataIndex: 'test_suite',
-      key: 'test_suite',
-      width: 150,
-    },
-    {
-      title: '翻转率',
-      dataIndex: 'flip_rate',
-      key: 'flip_rate',
-      width: 100,
-      sorter: true,
-      render: (rate: number) => (
-        <Progress
-          percent={Math.round(rate * 100)}
-          size="small"
-          strokeColor={rate > 0.25 ? '#cf1322' : rate > 0.1 ? '#faad14' : '#1890ff'}
-          format={() => `${Math.round(rate * 100)}%`}
-        />
-      ),
-    },
-    {
-      title: '翻转次数',
-      dataIndex: 'flip_count',
-      key: 'flip_count',
-      width: 80,
-    },
-    {
-      title: '总运行',
-      dataIndex: 'total_runs',
-      key: 'total_runs',
-      width: 80,
-    },
-    {
-      title: '最近结果',
-      dataIndex: 'recent_results',
-      key: 'recent_results',
-      width: 200,
-      render: (results: string[]) => (
-        <Space size={2}>
-          {results.slice(0, 10).map((r) => getResultTag(r))}
-        </Space>
-      ),
-    },
-    {
-      title: '建议',
-      dataIndex: 'suggested_action',
-      key: 'suggested_action',
-      width: 100,
-      render: (action: string) => {
-        if (action === '紧急修复') return <Tag color="red">{action}</Tag>
-        if (action === '需要治理') return <Tag color="orange">{action}</Tag>
-        return <Tag color="blue">{action}</Tag>
-      },
-    },
-    {
-      title: '负责人',
-      dataIndex: 'owner',
-      key: 'owner',
-      width: 100,
-    },
-  ]
-
-  const ownerColumns = [
-    {
-      title: '负责人',
-      dataIndex: 'owner',
-      key: 'owner',
-      width: 120,
-      render: (owner: string | null) => owner || '未分配',
-    },
-    {
-      title: '模块',
-      dataIndex: 'modules',
-      key: 'modules',
-      width: 200,
-      render: (mods: string[]) => <Space>{mods.map(m => <Tag key={m}>{m}</Tag>)}</Space>,
-    },
-    {
-      title: '用例数',
-      dataIndex: 'total_cases',
-      key: 'total_cases',
-      width: 80,
-    },
-    {
-      title: '7天通过率',
-      dataIndex: 'pass_rate_7d',
-      key: 'pass_rate_7d',
-      width: 100,
-      render: (rate: number | null) => rate ? `${Math.round(rate * 100)}%` : '-',
-    },
-    {
-      title: 'Flaky',
-      dataIndex: 'flaky_cases',
-      key: 'flaky_cases',
-      width: 80,
-      render: (count: number) => count > 0 ? <Tag color="volcano">{count}</Tag> : <Tag>0</Tag>,
-    },
-    {
-      title: '待修复',
-      dataIndex: 'pending_failures',
-      key: 'pending_failures',
-      width: 80,
-      render: (count: number) => count > 0 ? <Tag color="error">{count}</Tag> : <Tag>0</Tag>,
-    },
-  ]
-
-  const moduleColumns = [
-    {
-      title: '模块',
-      dataIndex: 'module_name',
-      key: 'module_name',
-      width: 150,
-    },
-    {
-      title: '负责人',
-      dataIndex: 'owner',
-      key: 'owner',
-      width: 120,
-      render: (owner: string | null) => owner || '未分配',
-    },
-    {
-      title: '用例数',
-      dataIndex: 'total_cases',
-      key: 'total_cases',
-      width: 80,
-    },
-    {
-      title: '7天通过率',
-      dataIndex: 'pass_rate_7d',
-      key: 'pass_rate_7d',
-      width: 100,
-      render: (rate: number | null) => rate ? `${Math.round(rate * 100)}%` : '-',
-    },
-    {
-      title: '健康分',
-      dataIndex: 'health_score',
-      key: 'health_score',
-      width: 80,
-      render: (score: number | null, record: ModuleHealthItem) => (
-        <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>
-          {score ? Math.round(score) : '-'}
-        </span>
-      ),
-    },
-    {
-      title: 'Flaky',
-      dataIndex: 'flaky_count',
-      key: 'flaky_count',
-      width: 80,
-      render: (count: number) => count > 0 ? <Tag color="volcano">{count}</Tag> : '0',
-    },
-    {
-      title: '待修复',
-      dataIndex: 'pending_failures',
-      key: 'pending_failures',
-      width: 80,
-      render: (count: number) => count > 0 ? <Tag color="error">{count}</Tag> : '0',
-    },
-  ]
+  ], [caseSortKey, caseSortOrder, isSuperAdmin, openEditModal, staleDays])
 
   return (
-    <div className="stripe-test-board-page">
-      <div className="stripe-page-header">
-        <Title level={3} className="stripe-page-title">
-          <DashboardOutlined className="stripe-page-icon" />
-          测试看板
-        </Title>
-        <Text className="stripe-page-description">
-          测试健康评分、Flaky 检测、失败分类与责任矩阵
-        </Text>
-        <div className="test-board-actions">
-          <Space wrap>
-            <Button
-              icon={<SyncOutlined />}
-              loading={syncMutation.isPending}
-              onClick={handleSync}
-            >
-              同步测试数据
-            </Button>
-            <Button
-              icon={<PercentageOutlined />}
-              loading={coverageSyncMutation.isPending}
-              onClick={() => {
-                coverageSyncMutation.mutate('all', {
-                  onSuccess: (result) => message.success(result.message || '覆盖率同步已提交'),
-                  onError: () => message.error('覆盖率同步提交失败'),
-                })
-              }}
-            >
-              同步 UT 覆盖率
-            </Button>
-          </Space>
+    <div className="ws-stack">
+      <div className="ws-command-bar ws-command-bar--subtle">
+        <div className="ws-command-bar__start">
+          <Select
+            placeholder="类型"
+            allowClear
+            style={{ width: 120 }}
+            value={caseFilters.test_type}
+            onChange={(v) => handleFilterChange('test_type', v)}
+            options={(filterOptions?.test_types || []).map((v: string) => ({ label: v, value: v }))}
+          />
+          <Select
+            placeholder="套件"
+            allowClear
+            style={{ width: 150 }}
+            value={caseFilters.suite_name}
+            onChange={(v) => handleFilterChange('suite_name', v)}
+            options={(filterOptions?.suites || []).map((v: string) => ({ label: v, value: v }))}
+          />
+          <Select
+            placeholder="硬件"
+            allowClear
+            style={{ width: 100 }}
+            value={caseFilters.hardware}
+            onChange={(v) => handleFilterChange('hardware', v)}
+            options={(filterOptions?.hardwares || []).map((v: string) => ({ label: v, value: v }))}
+          />
+          <Select
+            placeholder="结果"
+            allowClear
+            style={{ width: 100 }}
+            value={caseFilters.result}
+            onChange={(v) => handleFilterChange('result', v)}
+            options={[
+              { label: '通过', value: 'passed' },
+              { label: '失败', value: 'failed' },
+              { label: '跳过', value: 'skipped' },
+            ]}
+          />
+          <Select
+            placeholder="健康等级"
+            allowClear
+            style={{ width: 100 }}
+            value={caseFilters.health_level}
+            onChange={(v) => handleFilterChange('health_level', v)}
+            options={[
+              { label: 'A (≥90)', value: 'A' },
+              { label: 'B (≥75)', value: 'B' },
+              { label: 'C (≥60)', value: 'C' },
+              { label: 'D (<60)', value: 'D' },
+            ]}
+          />
+        </div>
+        <div className="ws-command-bar__end">
+          <Tooltip title={`超过 ${staleDays} 天未运行的用例标记为"已退出"，默认隐藏、不统计、不暴露失败数；开启后可查看全部用例`}>
+            <Space size={6}>
+              <Switch size="small" checked={includeStale} onChange={(v) => { setIncludeStale(v); setCasePage(1) }} />
+              <Text type="secondary" style={{ fontSize: 13 }}>
+                显示已退出用例{!includeStale && overview?.stale_case_count ? ` (${overview.stale_case_count})` : ''}
+              </Text>
+            </Space>
+          </Tooltip>
+          {hasActiveFilters && (
+            <>
+              <span className="ws-command-bar__divider" aria-hidden="true" />
+              <Button size="small" onClick={handleResetFilters}>
+                重置筛选
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
-      <Tabs
-        className="workspace-tabs"
-        activeKey={activeTab}
-        onChange={setActiveTab}
-        destroyInactiveTabPane
-        items={[
-          {
-            key: 'overview',
-            label: <Space><DashboardOutlined /><span>概览</span></Space>,
-            children: (
-              <div>
-                <Card className="test-summary" loading={overviewLoading}>
-                  <div className="test-summary-grid">
-                    <Statistic
-                      title="健康评分"
-                      value={overview?.health_score?.overall ? Math.round(overview.health_score.overall) : 0}
-                      suffix={`/ ${overview?.health_score?.level || '-'}`}
-                      valueStyle={{ color: getHealthColor(overview?.health_score?.level || null) }}
-                    />
-                    <Statistic
-                      title="总用例"
-                      value={overview?.total_cases || 0}
-                      prefix={<CheckCircleOutlined />}
-                    />
-                    <Statistic
-                      title="7天通过率"
-                      value={overview?.pass_rate_7d ? Math.round(overview.pass_rate_7d * 100) : 0}
-                      suffix="%"
-                      valueStyle={{ color: (overview?.pass_rate_7d || 0) >= 0.9 ? '#3f8600' : '#cf1322' }}
-                    />
-                    <Statistic
-                      title="Flaky用例"
-                      value={overview?.flaky_case_count || 0}
-                      prefix={<WarningOutlined />}
-                      valueStyle={{ color: (overview?.flaky_case_count || 0) > 0 ? '#cf1322' : '#3f8600' }}
-                    />
-                    <Statistic title="需关注" value={overview?.attention_case_count || 0} prefix={<BugOutlined />} />
-                    <Statistic
-                      title="P50时长"
-                      value={overview?.avg_duration_p50 ? Math.round(overview.avg_duration_p50) : 0}
-                      suffix="秒"
-                      prefix={<ClockCircleOutlined />}
-                    />
-                    <Statistic
-                      title={<Tooltip title={`超过 ${overview?.stale_days ?? 7} 天未运行、已标记为"已退出"并从监控中隐藏的用例数`}>已退出用例（隐藏）</Tooltip>}
-                      value={overview?.stale_case_count || 0}
-                      prefix={<ExclamationCircleOutlined />}
-                      valueStyle={{ color: (overview?.stale_case_count || 0) > 0 ? '#faad14' : '#3f8600' }}
-                    />
-                  </div>
-                </Card>
-
-                <Card title={<Tooltip title="其中「覆盖率」为负责人覆盖率（已分配 owner 的用例占比），测试代码覆盖率见「E2E 特性覆盖/PR 流水线覆盖」Tab">健康度雷达图</Tooltip>} style={{ marginBottom: 24 }}>
-                  {overview?.health_score ? (
-                    <ResponsiveContainer width="100%" height={320}>
-                      <RadarChart data={[
-                        { metric: '通过率', value: Math.round((overview.health_score.pass_rate ?? 0) * 100) },
-                        { metric: '稳定性', value: Math.round((overview.health_score.stability ?? 0) * 100) },
-                        { metric: '可靠性', value: Math.round((overview.health_score.reliability ?? 0) * 100) },
-                        { metric: '时效性', value: Math.round((overview.health_score.timeliness ?? 0) * 100) },
-                        { metric: '覆盖率', value: Math.round((overview.health_score.coverage ?? 0) * 100) },
-                      ]}>
-                        <PolarGrid />
-                        <PolarAngleAxis dataKey="metric" />
-                        <PolarRadiusAxis angle={90} domain={[0, 100]} tickFormatter={(v) => `${v}%`} />
-                        <Radar name="健康度" dataKey="value" stroke="#1890ff" fill="#1890ff" fillOpacity={0.4} />
-                      </RadarChart>
-                    </ResponsiveContainer>
-                  ) : <Empty description="暂无健康度数据" />}
-                </Card>
-
-                <Card title="套件分布" style={{ marginBottom: 24 }}>
-                  {suites?.length ? (
-                    <Table
-                      dataSource={suites}
-                      loading={suitesLoading}
-                      rowKey={(r: TestSuiteItem) => `${r.suite_name}-${r.hardware}`}
-                      pagination={false}
-                      columns={[
-                        { title: '套件', dataIndex: 'suite_name', key: 'suite_name', width: 200 },
-                        { title: '硬件', dataIndex: 'hardware', key: 'hardware', width: 80, render: (hw: string | null) => hw ? <Tag>{hw}</Tag> : '-' },
-                        { title: '用例数', dataIndex: 'total_cases', key: 'total_cases', width: 80 },
-                        { title: '通过率', dataIndex: 'pass_rate', key: 'pass_rate', width: 80, render: (r: number) => `${Math.round(r * 100)}%` },
-                        { title: '健康分', dataIndex: 'health_score', key: 'health_score', width: 80, render: (s: number | null, record: TestSuiteItem) => <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>{s ? Math.round(s) : '-'}</span> },
-                        { title: 'Flaky', dataIndex: 'flaky_cases', key: 'flaky_cases', width: 80, render: (c: number) => c > 0 ? <Tag color="volcano">{c}</Tag> : '0' },
-                      ]}
-                    />
-                  ) : <Empty description="暂无套件数据" />}
-                </Card>
-
-                <Card title="结果分布">
-                  {overview?.result_distribution ? (
-                    <Space size={8}>
-                      {Object.entries(overview.result_distribution).map(([key, count]) => (
-                        <Tag key={key} color={key === 'passed' ? 'success' : key === 'failed' ? 'error' : 'default'}>
-                          {key}: {count}
-                        </Tag>
-                      ))}
-                    </Space>
-                  ) : <Empty description="暂无数据" />}
-                </Card>
-              </div>
-            ),
-          },
-          {
-            key: 'cases',
-            label: <Space><CheckCircleOutlined /><span>用例</span></Space>,
-            children: (
-              <Card title="测试用例列表">
-                <div style={{ marginBottom: 16, display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <Select placeholder="类型" allowClear style={{ width: 120 }} onChange={(v) => setCaseFilters({ ...caseFilters, test_type: v })}
-                    options={(filterOptions?.test_types || []).map((v: string) => ({ label: v, value: v }))}
-                  />
-                  <Select placeholder="套件" allowClear style={{ width: 150 }} onChange={(v) => setCaseFilters({ ...caseFilters, suite_name: v })}
-                    options={(filterOptions?.suites || []).map((v: string) => ({ label: v, value: v }))}
-                  />
-                  <Select placeholder="硬件" allowClear style={{ width: 100 }} onChange={(v) => setCaseFilters({ ...caseFilters, hardware: v })}
-                    options={(filterOptions?.hardwares || []).map((v: string) => ({ label: v, value: v }))}
-                  />
-                  <Select placeholder="结果" allowClear style={{ width: 100 }} onChange={(v) => setCaseFilters({ ...caseFilters, result: v })}
-                    options={[
-                      { label: '通过', value: 'passed' },
-                      { label: '失败', value: 'failed' },
-                      { label: '跳过', value: 'skipped' },
-                    ]}
-                  />
-                  <Select placeholder="健康等级" allowClear style={{ width: 100 }} onChange={(v) => setCaseFilters({ ...caseFilters, health_level: v })}
-                    options={[
-                      { label: 'A (≥90)', value: 'A' },
-                      { label: 'B (≥75)', value: 'B' },
-                      { label: 'C (≥60)', value: 'C' },
-                      { label: 'D (<60)', value: 'D' },
-                    ]}
-                  />
-                  <Tooltip title={`超过 ${overview?.stale_days ?? 7} 天未运行的用例标记为"已退出"，默认隐藏、不统计、不暴露失败数；开启后可查看全部用例`}>
-                    <Space size={4}>
-                      <Switch size="small" checked={includeStale} onChange={(v) => { setIncludeStale(v); setCasePage(1) }} />
-                      <Text type="secondary" style={{ fontSize: 13 }}>
-                        显示已退出用例{!includeStale && overview?.stale_case_count ? ` (${overview.stale_case_count})` : ''}
-                      </Text>
-                    </Space>
-                  </Tooltip>
-                </div>
-                <Table
-                  dataSource={casesData?.items || []}
-                  loading={casesLoading}
-                  rowKey="id"
-                  columns={caseColumns}
-                  pagination={{
-                    current: casePage,
-                    total: casesData?.total || 0,
-                    pageSize: 20,
-                    onChange: setCasePage,
-                    showTotal: (total) => `共 ${total} 条`,
-                  }}
-                  scroll={{ x: 1830 }}
-                />
-              </Card>
-            ),
-          },
-          {
-            key: 'flaky',
-            label: <Space><WarningOutlined /><span>Flaky 检测</span></Space>,
-            children: (
-              <Card title="Flaky 用例">
-                <Table
-                  dataSource={flakyData?.items || []}
-                  loading={flakyLoading}
-                  rowKey={(r: FlakyCaseDetail) => r.test_name}
-                  columns={flakyColumns}
-                  pagination={{
-                    current: flakyPage,
-                    total: flakyData?.total || 0,
-                    pageSize: 20,
-                    onChange: setFlakyPage,
-                    showTotal: (total) => `共 ${total} 条`,
-                  }}
-                  scroll={{ x: 1200 }}
-                />
-              </Card>
-            ),
-          },
-          {
-            key: 'failures',
-            label: <Space><BugOutlined /><span>失败分类</span></Space>,
-            children: (
-              <div>
-                <Card title="失败分类概览" style={{ marginBottom: 24 }} loading={breakdownLoading}>
-                  {breakdown ? (
-                    <Row gutter={16}>
-                      <Col span={6}>
-                        <Statistic title="开发代码Bug" value={breakdown.product_bug} suffix={` (${Math.round(breakdown.product_bug_ratio * 100)}%)`} valueStyle={{ color: '#cf1322' }} />
-                      </Col>
-                      <Col span={6}>
-                        <Statistic title="基础设施" value={breakdown.infrastructure} suffix={` (${Math.round(breakdown.infrastructure_ratio * 100)}%)`} valueStyle={{ color: '#faad14' }} />
-                      </Col>
-                      <Col span={6}>
-                        <Statistic title="测试Bug" value={breakdown.test_bug} />
-                      </Col>
-                      <Col span={6}>
-                        <Statistic title="噪音率" value={Math.round(breakdown.noise_ratio * 100)} suffix="%" valueStyle={{ color: breakdown.noise_ratio > 0.5 ? '#cf1322' : '#3f8600' }} />
-                      </Col>
-                    </Row>
-                  ) : <Empty description="暂无数据" />}
-                </Card>
-
-                <Card title="责任矩阵" style={{ marginBottom: 24 }} loading={ownersLoading}>
-                  <Table dataSource={owners || []} rowKey={(r: OwnerMatrixItem) => r.owner || 'unassigned'} columns={ownerColumns} pagination={false} scroll={{ x: 800 }} />
-                </Card>
-
-                <Card title="模块健康度" loading={modulesLoading}>
-                  <Table dataSource={modules || []} rowKey={(r: ModuleHealthItem) => r.module_name} columns={moduleColumns} pagination={false} scroll={{ x: 800 }} />
-                </Card>
-              </div>
-            ),
-          },
-          {
-            key: 'case-matrix',
-            label: <Space><TableOutlined /><span>测试用例</span></Space>,
-            children: <TestCaseFeatureMatrixTab />,
-          },
-          {
-            key: 'ut-coverage',
-            label: <Space><PercentageOutlined /><span>UT 覆盖率</span></Space>,
-            children: <UTCoverageTab />,
-          },
-          {
-            key: 'e2e-coverage',
-            label: <Space><PercentageOutlined /><span>E2E 覆盖率</span></Space>,
-            children: <E2ECoverageTab />,
-          },
-          {
-            key: 'nightly_gantt',
-            label: <Space><FieldTimeOutlined /><span>执行甘特图</span></Space>,
-            children: <NightlyGanttTab />,
-          },
-        ]}
-      />
+      <section className="ws-section-card ws-section-card--flush">
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h3 className="ws-section-title">测试用例列表</h3>
+          </div>
+          {casesData?.total != null && (
+            <div className="ws-section-actions">
+              <Tag bordered={false} style={{ marginInlineEnd: 0 }}>
+                共 {casesData.total} 条
+              </Tag>
+            </div>
+          )}
+        </div>
+        <div className="ws-section-body">
+          <div className="ws-table-scroll" tabIndex={0} aria-label="测试用例列表">
+            <Table
+              dataSource={casesData?.items || []}
+              loading={casesLoading}
+              rowKey="id"
+              columns={caseColumns}
+              onChange={handleCasesTableChange}
+              pagination={{
+                current: casePage,
+                total: casesData?.total || 0,
+                pageSize: 20,
+                showTotal: (total) => `共 ${total} 条`,
+              }}
+              scroll={{ x: 1830 }}
+            />
+          </div>
+        </div>
+      </section>
 
       <Modal
         title={editingCase ? `维护用例元数据：${editingCase.test_name}` : '维护用例元数据'}
@@ -839,7 +948,6 @@ function TestObservabilityDashboard() {
                   { label: '标记为稳定', value: false },
                 ]}
                 onChange={(value: boolean) => {
-                  // 联动：标记为 Flaky 时自动锁定人工维护；标记为稳定不自动改锁定
                   if (value === true) {
                     editForm.setFieldValue('is_flaky_manual', true)
                   }
@@ -863,6 +971,362 @@ function TestObservabilityDashboard() {
           </Form>
         )}
       </Modal>
+    </div>
+  )
+})
+
+const FlakyTab = memo(function FlakyTab({ active }: TabActiveProps) {
+  const [flakyPage, setFlakyPage] = useState(1)
+  const [flakySortKey, setFlakySortKey] = useState<string | undefined>(undefined)
+  const [flakySortOrder, setFlakySortOrder] = useState<'ascend' | 'descend' | undefined>(undefined)
+  const { data: flakyData, isLoading: flakyLoading } = useFlakyCases({
+    sort: flakySortKey && flakySortOrder ? flakySortKey : undefined,
+    order: flakySortOrder ? (flakySortOrder === 'ascend' ? 'asc' : 'desc') : undefined,
+    page: flakyPage,
+    per_page: 20,
+  }, active)
+
+  const flakyColumns = useMemo(
+    () =>
+      FLAKY_COLUMNS.map(col =>
+        col.sorter
+          ? { ...col, sortOrder: flakySortKey === col.key ? flakySortOrder ?? null : null }
+          : col,
+      ),
+    [flakySortKey, flakySortOrder],
+  )
+
+  const handleFlakyTableChange = useCallback<NonNullable<TableProps<FlakyCaseDetail>['onChange']>>((pag, _filters, sorter, extra) => {
+    if (extra.action === 'sort') {
+      const singleSorter = Array.isArray(sorter) ? sorter[0] : sorter
+      const nextKey = singleSorter?.order ? String(singleSorter.columnKey ?? singleSorter.field ?? '') : undefined
+      const nextOrder = singleSorter?.order ?? undefined
+      setFlakySortKey(nextKey)
+      setFlakySortOrder(nextOrder)
+      setFlakyPage(1)
+    } else if (extra.action === 'paginate' && pag.current) {
+      setFlakyPage(pag.current)
+    }
+  }, [])
+
+  return (
+    <section className="ws-section-card ws-section-card--flush">
+      <div className="ws-section-header">
+        <div className="ws-section-header__copy">
+          <h3 className="ws-section-title">Flaky 用例</h3>
+        </div>
+        {flakyData?.total != null && (
+          <div className="ws-section-actions">
+            <Tag bordered={false} style={{ marginInlineEnd: 0 }}>
+              共 {flakyData.total} 条
+            </Tag>
+          </div>
+        )}
+      </div>
+      <div className="ws-section-body">
+        <div className="ws-table-scroll" tabIndex={0} aria-label="Flaky 用例列表">
+          <Table
+            dataSource={flakyData?.items || []}
+            loading={flakyLoading}
+            rowKey={(r: FlakyCaseDetail) => r.test_name}
+            columns={flakyColumns}
+            onChange={handleFlakyTableChange}
+            pagination={{
+              current: flakyPage,
+              total: flakyData?.total || 0,
+              pageSize: 20,
+              showTotal: (total) => `共 ${total} 条`,
+            }}
+            scroll={{ x: 1200 }}
+          />
+        </div>
+      </div>
+    </section>
+  )
+})
+
+const FailuresTab = memo(function FailuresTab({ active }: TabActiveProps) {
+  const { data: breakdown, isLoading: breakdownLoading } = useFailureBreakdown({ days: 30 }, active)
+  const { data: owners, isLoading: ownersLoading } = useOwnerMatrix(active)
+  const { data: modules, isLoading: modulesLoading } = useModuleHealth(active)
+
+  return (
+    <div className="ws-stack">
+      <div className="ws-stack ws-stack--sm">
+        <div className="ws-section-header ws-section-header--plain">
+          <div className="ws-section-header__copy">
+            <h3 className="ws-section-title">失败分类概览</h3>
+            <p className="ws-section-subtitle">近 30 天测试失败归因分布与噪音评估</p>
+          </div>
+        </div>
+        <Spin spinning={breakdownLoading}>
+          {breakdown ? (
+            <div className="ws-kpi-band ws-kpi-band--cols-4 test-failures-kpi-band">
+              <Statistic
+                title="开发代码Bug"
+                value={breakdown.product_bug}
+                suffix={` (${Math.round(breakdown.product_bug_ratio * 100)}%)`}
+                valueStyle={{ color: 'var(--status-danger)' }}
+              />
+              <Statistic
+                title="基础设施"
+                value={breakdown.infrastructure}
+                suffix={` (${Math.round(breakdown.infrastructure_ratio * 100)}%)`}
+                valueStyle={{ color: 'var(--status-warning)' }}
+              />
+              <Statistic title="测试Bug" value={breakdown.test_bug} />
+              <Statistic
+                title="噪音率"
+                value={Math.round(breakdown.noise_ratio * 100)}
+                suffix="%"
+                valueStyle={{ color: breakdown.noise_ratio > 0.5 ? 'var(--status-danger)' : 'var(--status-success)' }}
+              />
+            </div>
+          ) : (
+            <section className="ws-section-card">
+              <div className="ws-section-body">
+                <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
+              </div>
+            </section>
+          )}
+        </Spin>
+      </div>
+
+      <div className="ws-bento-2col">
+        <section className="ws-section-card ws-section-card--flush">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <h3 className="ws-section-title">责任矩阵</h3>
+              <p className="ws-section-subtitle">按负责人汇总负责模块、7 天通过率与待修复项</p>
+            </div>
+            {owners?.length ? (
+              <div className="ws-section-actions">
+                <Tag bordered={false} style={{ marginInlineEnd: 0 }}>
+                  {owners.length} 位负责人
+                </Tag>
+              </div>
+            ) : null}
+          </div>
+          <div className="ws-section-body">
+            <div className="ws-table-scroll" tabIndex={0} aria-label="责任矩阵表格">
+              <Table
+                dataSource={owners || []}
+                loading={ownersLoading}
+                rowKey={(r: OwnerMatrixItem) => r.owner || 'unassigned'}
+                columns={OWNER_COLUMNS}
+                pagination={false}
+                scroll={{ x: 660 }}
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="ws-section-card ws-section-card--flush">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <h3 className="ws-section-title">模块健康度</h3>
+              <p className="ws-section-subtitle">按业务模块评估通过率、健康分与 Flaky 积压</p>
+            </div>
+            {modules?.length ? (
+              <div className="ws-section-actions">
+                <Tag bordered={false} style={{ marginInlineEnd: 0 }}>
+                  {modules.length} 个模块
+                </Tag>
+              </div>
+            ) : null}
+          </div>
+          <div className="ws-section-body">
+            <div className="ws-table-scroll" tabIndex={0} aria-label="模块健康度表格">
+              <Table
+                dataSource={modules || []}
+                loading={modulesLoading}
+                rowKey={(r: ModuleHealthItem) => r.module_name}
+                columns={MODULE_COLUMNS}
+                pagination={false}
+                scroll={{ x: 690 }}
+              />
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+})
+
+function TestObservabilityDashboard() {
+  const { data: currentUser } = useCurrentUser()
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
+  const [activeTab, setActiveTab] = useState('overview')
+  const [renderedTab, setRenderedTab] = useState('overview')
+  const [visitedTabs, setVisitedTabs] = useState<string[]>(['overview'])
+  const [, startTransition] = useTransition()
+  const syncMutation = useTriggerSync()
+  const coverageSyncMutation = useTriggerCoverageSync()
+
+  const handleTabChange = useCallback((nextKey: string) => {
+    setActiveTab(nextKey)
+    startTransition(() => {
+      setVisitedTabs(prev => (prev.includes(nextKey) ? prev : [...prev, nextKey]))
+      setRenderedTab(nextKey)
+    })
+  }, [])
+
+  const handleSync = () => {
+    if (!isAdmin) return
+    Modal.confirm({
+      title: '同步测试数据',
+      content: '确定要从 CI 结果解析最近 7 天的测试数据吗？',
+      okText: '确认',
+      cancelText: '取消',
+      onOk: () => {
+        syncMutation.mutate({ days_back: 7, force: false }, {
+          onSuccess: (data) => {
+            if (data?.error) {
+              message.error(data.error)
+              return
+            }
+            message.success(data?.message || '同步完成')
+          },
+          onError: (err) => message.error(responseErrorText(err) || '同步失败'),
+        })
+      },
+    })
+  }
+
+  return (
+    <div className="stripe-test-board-page ws-container-scope ws-stack">
+      <div className="stripe-page-header">
+        <Title level={3} className="stripe-page-title">
+          <DashboardOutlined className="stripe-page-icon" />
+          测试看板
+        </Title>
+        <Text className="stripe-page-description">
+          测试健康评分、Flaky 检测、失败分类与责任矩阵
+        </Text>
+        <div className="test-board-actions">
+          <Space wrap>
+            <Tooltip title={!isAdmin ? '仅管理员可触发同步' : undefined}>
+              <span>
+                <Button
+                  icon={<SyncOutlined />}
+                  loading={syncMutation.isPending}
+                  disabled={!isAdmin}
+                  onClick={handleSync}
+                >
+                  同步测试数据
+                </Button>
+              </span>
+            </Tooltip>
+            <Tooltip title={!isAdmin ? '仅管理员可触发同步' : undefined}>
+              <span>
+                <Button
+                  icon={<PercentageOutlined />}
+                  loading={coverageSyncMutation.isPending}
+                  disabled={!isAdmin}
+                  onClick={() => {
+                    if (!isAdmin) return
+                    coverageSyncMutation.mutate('all', {
+                      onSuccess: (result) => {
+                        if (result?.error) {
+                          message.error(result.error)
+                          return
+                        }
+                        message.success(result?.message || '覆盖率同步已提交')
+                      },
+                      onError: (err) => message.error(responseErrorText(err) || '覆盖率同步提交失败'),
+                    })
+                  }}
+                >
+                  同步 UT 覆盖率
+                </Button>
+              </span>
+            </Tooltip>
+          </Space>
+        </div>
+      </div>
+
+      {/* Decouple tab indicator updates from heavy panel mounts so the glass ink-bar glides immediately. */}
+      <Tabs
+        className="workspace-tabs test-board-tabs"
+        activeKey={activeTab}
+        onChange={handleTabChange}
+        items={TAB_ITEMS}
+      />
+
+      <div className="test-board-panels">
+        {visitedTabs.includes('overview') && (
+          <div
+            role="tabpanel"
+            className={renderedTab === 'overview' ? 'test-board-pane is-active' : 'test-board-pane'}
+            hidden={renderedTab !== 'overview'}
+          >
+            <OverviewTab active={renderedTab === 'overview'} />
+          </div>
+        )}
+        {visitedTabs.includes('cases') && (
+          <div
+            role="tabpanel"
+            className={renderedTab === 'cases' ? 'test-board-pane is-active' : 'test-board-pane'}
+            hidden={renderedTab !== 'cases'}
+          >
+            <CasesTab active={renderedTab === 'cases'} />
+          </div>
+        )}
+        {visitedTabs.includes('flaky') && (
+          <div
+            role="tabpanel"
+            className={renderedTab === 'flaky' ? 'test-board-pane is-active' : 'test-board-pane'}
+            hidden={renderedTab !== 'flaky'}
+          >
+            <FlakyTab active={renderedTab === 'flaky'} />
+          </div>
+        )}
+        {visitedTabs.includes('failures') && (
+          <div
+            role="tabpanel"
+            className={renderedTab === 'failures' ? 'test-board-pane is-active' : 'test-board-pane'}
+            hidden={renderedTab !== 'failures'}
+          >
+            <FailuresTab active={renderedTab === 'failures'} />
+          </div>
+        )}
+        {visitedTabs.includes('case-matrix') && (
+          <div
+            role="tabpanel"
+            className={renderedTab === 'case-matrix' ? 'test-board-pane is-active' : 'test-board-pane'}
+            hidden={renderedTab !== 'case-matrix'}
+          >
+            <MemoTestCaseFeatureMatrixTab />
+          </div>
+        )}
+        {visitedTabs.includes('ut-coverage') && (
+          <div
+            role="tabpanel"
+            className={renderedTab === 'ut-coverage' ? 'test-board-pane is-active' : 'test-board-pane'}
+            hidden={renderedTab !== 'ut-coverage'}
+          >
+            <MemoUTCoverageTab active={renderedTab === 'ut-coverage'} />
+          </div>
+        )}
+        {visitedTabs.includes('e2e-coverage') && (
+          <div
+            role="tabpanel"
+            className={renderedTab === 'e2e-coverage' ? 'test-board-pane is-active' : 'test-board-pane'}
+            hidden={renderedTab !== 'e2e-coverage'}
+          >
+            <MemoE2ECoverageTab active={renderedTab === 'e2e-coverage'} />
+          </div>
+        )}
+        {visitedTabs.includes('nightly_gantt') && (
+          <div
+            role="tabpanel"
+            className={renderedTab === 'nightly_gantt' ? 'test-board-pane is-active' : 'test-board-pane'}
+            hidden={renderedTab !== 'nightly_gantt'}
+          >
+            <MemoNightlyGanttTab />
+          </div>
+        )}
+      </div>
     </div>
   )
 }

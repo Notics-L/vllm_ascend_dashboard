@@ -1,60 +1,66 @@
-/* LogCenter.css — Datadog-style log viewer */
+/* LogCenter.css — Unified token-based log viewer */
 
 .log-center {
   display: flex;
   height: calc(100vh - 64px - 48px);
+  min-height: 520px;
   gap: 0;
-  background: #f5f5f5;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-comfortable);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
 .log-center-sidebar {
   width: 280px;
   min-width: 280px;
-  background: #1a1a2e;
-  color: #e0e0e0;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border-right: 1px solid var(--border-subtle);
   padding: 20px 16px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .log-center-sidebar h3 {
-  color: #fff;
+  color: var(--text-tertiary);
   font-size: 13px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   margin: 0 0 8px 0;
-  opacity: 0.7;
 }
 
 .log-center-sidebar .ant-checkbox-wrapper {
-  color: #ccc;
+  color: var(--text-secondary);
   font-size: 13px;
   margin-bottom: 4px;
 }
 
 .log-center-sidebar .ant-checkbox-wrapper:hover {
-  color: #fff;
+  color: var(--text-primary);
 }
 
 .log-center-sidebar .ant-radio-wrapper {
-  color: #ccc;
+  color: var(--text-secondary);
   font-size: 13px;
   display: block;
   margin-bottom: 4px;
 }
 
 .log-center-sidebar .ant-radio-wrapper:hover {
-  color: #fff;
+  color: var(--text-primary);
 }
 
 .log-center-main {
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--surface-raised);
+  color: var(--text-primary);
   overflow: hidden;
   min-width: 0;
 }
@@ -62,10 +68,12 @@
 .log-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 12px 16px;
-  border-bottom: 1px solid #e8e8e8;
-  background: #fafafa;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
   flex-shrink: 0;
 }
 
@@ -76,10 +84,12 @@
 
 .log-list-empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: #999;
+  padding: 48px 24px;
+  color: var(--text-tertiary);
   font-size: 14px;
 }
 
@@ -87,8 +97,8 @@
   display: flex;
   justify-content: center;
   padding: 12px 16px;
-  border-top: 1px solid #e8e8e8;
-  background: #fafafa;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
   flex-shrink: 0;
 }
 
@@ -98,13 +108,15 @@
   align-items: center;
   padding: 4px 0;
   font-size: 12px;
-  color: #aaa;
+  color: var(--text-secondary);
 }
 
 .source-stat .count {
-  color: #fff;
+  color: var(--text-primary);
   font-weight: 500;
-  background: rgba(255, 255, 255, 0.1);
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
   padding: 1px 8px;
   border-radius: 10px;
 }
@@ -123,6 +135,30 @@
 }
 
 .log-center-sidebar .ant-divider {
-  border-color: rgba(255, 255, 255, 0.1);
-  margin: 8px 0;
+  border-color: var(--border-subtle);
+  margin: 4px 0;
+}
+
+/* Dark theme refinements */
+[data-workspace-theme="realDark"] .log-center-sidebar {
+  background: color-mix(in srgb, var(--surface-canvas) 55%, var(--surface-raised));
+}
+
+[data-workspace-theme="realDark"] .source-stat .count {
+  background: var(--surface-subtle);
+}
+
+@media (max-width: 900px) {
+  .log-center {
+    flex-direction: column;
+    height: auto;
+    min-height: 520px;
+  }
+
+  .log-center-sidebar {
+    width: 100%;
+    min-width: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
 }

@@ -1,17 +1,22 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import {
+  Alert,
+  Button,
   Checkbox,
+  Empty,
   Radio,
   Input,
   DatePicker,
   Divider,
   Pagination,
+  Space,
   Spin,
 } from 'antd'
-import { SearchOutlined } from '@ant-design/icons'
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { useLogSources, useLogQuery } from '../hooks/useLogs'
 import type { LogQueryRequest } from '../services/logs'
 import LogEntryRow from '../components/LogEntry'
+import { errorText, responseErrorText } from '../utils/requestError'
 import dayjs from 'dayjs'
 import './LogCenter.css'
 
@@ -38,18 +43,12 @@ const TIME_PRESETS = [
   { label: '自定义', value: 'custom' },
 ]
 
+const DEFAULT_SOURCES = ['claude_cli', 'failure_analysis', 'app', 'scheduler']
+const DEFAULT_LEVELS = ['error', 'warning', 'info']
+
 function LogCenter() {
-  const [selectedSources, setSelectedSources] = useState<string[]>([
-    'claude_cli',
-    'failure_analysis',
-    'app',
-    'scheduler',
-  ])
-  const [selectedLevels, setSelectedLevels] = useState<string[]>([
-    'error',
-    'warning',
-    'info',
-  ])
+  const [selectedSources, setSelectedSources] = useState<string[]>(DEFAULT_SOURCES)
+  const [selectedLevels, setSelectedLevels] = useState<string[]>(DEFAULT_LEVELS)
   const [timePreset, setTimePreset] = useState('24h')
   const [customRange, setCustomRange] = useState<
     [dayjs.Dayjs, dayjs.Dayjs] | null
@@ -58,6 +57,7 @@ function LogCenter() {
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
+  const [refreshTick, setRefreshTick] = useState(0)
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -80,7 +80,7 @@ function LogCenter() {
     }
   }, [])
 
-  // Build time range from preset
+  // Build time range from preset; refreshTick ensures dayjs() updates to current time on refresh.
   const timeRange = useMemo(() => {
     if (timePreset === 'custom' && customRange) {
       return {
@@ -88,6 +88,7 @@ function LogCenter() {
         end: customRange[1].toISOString(),
       }
     }
+    void refreshTick
     const now = dayjs()
     let start: dayjs.Dayjs
     switch (timePreset) {
@@ -101,7 +102,7 @@ function LogCenter() {
         start = now.subtract(24, 'hour')
     }
     return { start: start.toISOString(), end: now.toISOString() }
-  }, [timePreset, customRange])
+  }, [timePreset, customRange, refreshTick])
 
   // Build query filters
   const queryFilters: LogQueryRequest = useMemo(
@@ -125,10 +126,42 @@ function LogCenter() {
     ]
   )
 
-  const { data: sourcesData, isLoading: sourcesLoading } =
-    useLogSources()
-  const { data: queryData, isLoading: queryLoading } =
-    useLogQuery(queryFilters)
+  const {
+    data: sourcesData,
+    isLoading: sourcesLoading,
+    refetch: refetchSources,
+  } = useLogSources()
+  const {
+    data: queryData,
+    isLoading: queryLoading,
+    isFetching: queryFetching,
+    isError: queryIsError,
+    error: queryError,
+    refetch: refetchLogs,
+  } = useLogQuery(queryFilters)
+
+  const handleRefresh = useCallback(() => {
+    setRefreshTick((tick) => tick + 1)
+    void refetchSources()
+    if (timePreset === 'custom') {
+      void refetchLogs()
+    }
+  }, [refetchLogs, refetchSources, timePreset])
+
+  const handleResetFilters = useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current)
+      debounceRef.current = null
+    }
+    setSelectedSources(DEFAULT_SOURCES)
+    setSelectedLevels(DEFAULT_LEVELS)
+    setTimePreset('24h')
+    setCustomRange(null)
+    setSearchText('')
+    setDebouncedSearch('')
+    setPage(1)
+    setRefreshTick((tick) => tick + 1)
+  }, [])
 
   return (
     <div className="log-center">
@@ -184,10 +217,13 @@ function LogCenter() {
             <div style={{ marginTop: 8 }}>
               <RangePicker
                 showTime
+                value={customRange}
                 style={{ width: '100%' }}
                 onChange={(dates) => {
                   setCustomRange(
-                    dates as [dayjs.Dayjs, dayjs.Dayjs] | null
+                    dates && dates[0] && dates[1]
+                      ? [dates[0], dates[1]]
+                      : null
                   )
                   setPage(1)
                 }}
@@ -202,7 +238,9 @@ function LogCenter() {
         <div>
           <h3>统计</h3>
           {sourcesLoading ? (
-            <Spin size="small" />
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '12px 0' }}>
+              <Spin size="small" />
+            </div>
           ) : (
             sourcesData?.sources.map((s) => (
               <div key={s.key} className="source-stat">
@@ -226,26 +264,53 @@ function LogCenter() {
             value={searchText}
             onChange={handleSearchChange}
             allowClear
-            style={{ width: 400 }}
+            style={{ flex: '1 1 280px', maxWidth: 420, minWidth: 200 }}
           />
-          <span
-            style={{
-              color: '#999',
-              fontSize: 12,
-              marginLeft: 'auto',
-            }}
-          >
-            {queryData
-              ? `${queryData.total.toLocaleString()} 条结果`
-              : ''}
-          </span>
+          <Space size={8} align="center" wrap>
+            {queryData && (
+              <span
+                style={{
+                  color: 'var(--text-tertiary)',
+                  fontSize: 12,
+                  fontVariantNumeric: 'tabular-nums',
+                  marginRight: 4,
+                }}
+              >
+                {queryData.total.toLocaleString()} 条结果
+              </span>
+            )}
+            <Button
+              icon={<ReloadOutlined />}
+              loading={queryFetching}
+              onClick={handleRefresh}
+            >
+              刷新
+            </Button>
+            <Button onClick={handleResetFilters}>
+              重置筛选
+            </Button>
+          </Space>
         </div>
 
         {/* Log list */}
         <div className="log-list-container">
           {queryLoading && !queryData ? (
-            <div style={{ textAlign: 'center', padding: 48 }}>
+            <div className="log-list-empty">
               <Spin size="large" />
+            </div>
+          ) : queryIsError ? (
+            <div style={{ padding: 24 }}>
+              <Alert
+                type="error"
+                showIcon
+                message="日志查询失败"
+                description={responseErrorText(queryError) || errorText(queryError) || '无法加载日志数据，请稍后重试'}
+                action={
+                  <Button size="small" onClick={handleRefresh}>
+                    重试
+                  </Button>
+                }
+              />
             </div>
           ) : queryData && queryData.entries.length > 0 ? (
             queryData.entries.map((entry) => (
@@ -253,7 +318,10 @@ function LogCenter() {
             ))
           ) : (
             <div className="log-list-empty">
-              {queryLoading ? '加载中...' : '暂无匹配的日志'}
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={queryLoading ? '加载中...' : '暂无匹配的日志'}
+              />
             </div>
           )}
         </div>

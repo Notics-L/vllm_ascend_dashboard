@@ -4,7 +4,6 @@ import { Button, ConfigProvider, Modal, Space, Switch, Tag, Tooltip, Typography,
 import { CheckCircleOutlined, DeleteOutlined, EditOutlined, SettingOutlined, StopOutlined } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
-import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
 import type { SelectProps } from 'antd'
@@ -181,7 +180,6 @@ function DailyPipelineCases() {
   }), [currentPage, filters, pageSize])
 
   const casesQuery = useDailyCasesPage(queryParams, { staleTime: 0 })
-  const opening = useDailyTabOpening(true)
   useDailyQueryError(casesQuery, 'Daily 用例加载失败')
   const { data: pageData, isFetching, refetch } = casesQuery
   const cases = pageData?.items ?? []
@@ -289,9 +287,9 @@ function DailyPipelineCases() {
           <Space className="daily-cases-actions" size={8} wrap>
             <Button color="primary" variant="outlined" icon={<SettingOutlined />} onClick={handleConfigure} disabled={busy}>配置</Button>
             <Button color="cyan" variant="outlined" icon={<EditOutlined />} onClick={handleEdit} disabled={selectedRowKeys.length !== 1 || busy}>编辑</Button>
-            <Button color="danger" variant="outlined" icon={<DeleteOutlined />} onClick={handleDelete} disabled={!selectedRowKeys.length || busy} loading={deleteCases.isPending}>删除</Button>
-            <Button color="green" variant="outlined" icon={<CheckCircleOutlined />} onClick={() => void handleBatchStatusChange('启用')} disabled={!selectedRowKeys.length || busy} loading={updateStatuses.isPending && updateStatuses.variables?.status === '启用'}>启用</Button>
-            <Button color="orange" variant="outlined" icon={<StopOutlined />} onClick={() => void handleBatchStatusChange('禁用')} disabled={!selectedRowKeys.length || busy} loading={updateStatuses.isPending && updateStatuses.variables?.status === '禁用'}>禁用</Button>
+            <Button color="danger" variant="outlined" icon={<DeleteOutlined />} onClick={handleDelete} disabled={!selectedRowKeys.length || casesQuery.isPlaceholderData || busy} loading={deleteCases.isPending}>删除</Button>
+            <Button color="green" variant="outlined" icon={<CheckCircleOutlined />} onClick={() => void handleBatchStatusChange('启用')} disabled={!selectedRowKeys.length || casesQuery.isPlaceholderData || busy} loading={updateStatuses.isPending && updateStatuses.variables?.status === '启用'}>启用</Button>
+            <Button color="orange" variant="outlined" icon={<StopOutlined />} onClick={() => void handleBatchStatusChange('禁用')} disabled={!selectedRowKeys.length || casesQuery.isPlaceholderData || busy} loading={updateStatuses.isPending && updateStatuses.variables?.status === '禁用'}>禁用</Button>
           </Space>
         </ConfigProvider>
       </div>
@@ -310,7 +308,7 @@ function DailyPipelineCases() {
           tableClassName="daily-cases-table"
           headerTitle={false}
           toolBarRender={false}
-          {...dailyTableRefresh(refetch, opening || isFetching || busy, {
+          {...dailyTableRefresh(refetch, isFetching || busy, {
             current: currentPage,
             pageSize,
             total: pageData?.total ?? 0,
@@ -323,7 +321,7 @@ function DailyPipelineCases() {
             showTotal: (total, range) => total > 0 ? `第 ${range[0]}–${range[1]} 条，共 ${total} 条` : '共 0 条',
             position: ['bottomRight'],
             responsive: true,
-          })}
+          }, casesQuery)}
           tableAlertRender={false}
           search={{
             labelWidth: 'auto',

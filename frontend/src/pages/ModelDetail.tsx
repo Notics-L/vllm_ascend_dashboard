@@ -4,6 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import {
   Card,
   Descriptions,
+  Empty,
   Space,
   Button,
   Table,
@@ -22,7 +23,7 @@ import {
   LinkOutlined,
 } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
-import dayjs from 'dayjs'
+import { formatTimezone } from '../utils/timezone'
 import {
   getModel,
   getModelReports,
@@ -142,7 +143,7 @@ function ModelDetail() {
       width: 180,
       sorter: (a: ModelReport, b: ModelReport) =>
         new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-      render: (date: string) => dayjs(date).add(8, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+      render: (date: string) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatTimezone(date)}</span>,
     },
     {
       title: '状态',
@@ -150,11 +151,11 @@ function ModelDetail() {
       width: 100,
       render: (_: unknown, record: ModelReport) => (
         <Space>
-          <Tag color={record.pass_fail === 'pass' ? 'green' : 'red'}>
+          <Tag color={record.pass_fail === 'pass' ? 'success' : 'error'}>
             {record.pass_fail === 'pass' ? '通过' : '未通过'}
           </Tag>
           {record.manual_override && (
-            <Tag color="orange">手动</Tag>
+            <Tag color="warning">手动</Tag>
           )}
         </Space>
       ),
@@ -185,17 +186,23 @@ function ModelDetail() {
 
   if (modelLoading) {
     return (
-      <div style={{ padding: 24 }}>
-        <Skeleton active />
+      <div className="stripe-page-container">
+        <Card>
+          <Skeleton active paragraph={{ rows: 6 }} />
+        </Card>
       </div>
     )
   }
 
   if (!model) {
     return (
-      <div style={{ padding: 24 }}>
+      <div className="stripe-page-container">
         <Card>
-          <Text type="danger">模型不存在</Text>
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="模型不存在或已被删除">
+            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/models')}>
+              返回模型看板
+            </Button>
+          </Empty>
         </Card>
       </div>
     )
@@ -205,23 +212,23 @@ function ModelDetail() {
     <div className="stripe-page-container">
       {/* 返回按钮和标题 */}
       <div className="stripe-page-header">
-        <Space>
+        <Space size={12} align="center" wrap>
           <Button type="default" icon={<ArrowLeftOutlined />} onClick={() => navigate('/models')} className="stripe-btn-ghost stripe-btn-sm">
             返回
           </Button>
           <Title level={3} className="stripe-page-title" style={{ margin: 0 }}>
             {model.model_name}
           </Title>
-          <Tag color="blue" className="stripe-badge-info">{model.series}</Tag>
+          {model.series && <Tag color="blue">{model.series}</Tag>}
         </Space>
       </div>
 
-      <Row gutter={16}>
+      <Row gutter={[16, 16]}>
         {/* 左侧：配置信息 */}
-        <Col xs={24} md={8}>
-          <Space direction="vertical" size="large" style={{ width: '100%' }}>
+        <Col xs={24} lg={8}>
+          <Space direction="vertical" size={16} style={{ width: '100%' }}>
             {/* 基础信息 */}
-            <Card title={<><SettingOutlined /> 配置信息</>}>
+            <Card title={<Space size={6}><SettingOutlined /><span>配置信息</span></Space>}>
               <Descriptions column={1} size="small">
                 <Descriptions.Item label="模型名称">
                   {model.model_name}
@@ -230,12 +237,12 @@ function ModelDetail() {
                   {model.series || '-'}
                 </Descriptions.Item>
                 <Descriptions.Item label="状态">
-                  <Tag color={model.status === 'active' ? 'green' : 'default'}>
+                  <Tag color={model.status === 'active' ? 'success' : 'default'}>
                     {model.status === 'active' ? '活跃' : '未激活'}
                   </Tag>
                 </Descriptions.Item>
                 <Descriptions.Item label="更新时间">
-                  {dayjs(model.updated_at).format('YYYY-MM-DD HH:mm:ss')}
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatTimezone(model.updated_at)}</span>
                 </Descriptions.Item>
                 {model.official_doc_url && (
                   <Descriptions.Item label="官方文档">
@@ -262,7 +269,7 @@ function ModelDetail() {
         </Col>
 
         {/* 右侧：历史报告和趋势 */}
-        <Col xs={24} md={16}>
+        <Col xs={24} lg={16}>
           <Card className="stripe-card">
             <Tabs
               defaultActiveKey="reports"
@@ -272,49 +279,62 @@ function ModelDetail() {
                 key: 'reports',
                 label: '历史报告',
                 children: (
-                  <Space direction="vertical" size="large" style={{ width: '100%' }}>
+                  <div>
                     {/* 操作栏 */}
-                    <Card>
-                      <Space>
-                        <Button
-                          icon={<BarChartOutlined />}
-                          onClick={handleCompare}
-                          disabled={compareReportIds.length !== 2}
-                        >
-                          对比所选 ({compareReportIds.length}/2)
-                        </Button>
-                      </Space>
-                    </Card>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 12,
+                        marginBottom: 16,
+                        padding: '10px 14px',
+                        borderRadius: 10,
+                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--surface-subtle)',
+                      }}
+                    >
+                      <Text type="secondary">
+                        勾选任意 2 条报告即可进行指标雷达图与差异对比
+                      </Text>
+                      <Button
+                        type={compareReportIds.length === 2 ? 'primary' : 'default'}
+                        icon={<BarChartOutlined />}
+                        onClick={handleCompare}
+                        disabled={compareReportIds.length !== 2}
+                      >
+                        对比所选 ({compareReportIds.length}/2)
+                      </Button>
+                    </div>
 
                     {/* 报告列表 */}
-                    <Card>
-                      <Table
-                        columns={columns}
-                        dataSource={reports}
-                        loading={reportsLoading}
-                        rowKey="id"
-                        pagination={{ pageSize: 20 }}
-                        scroll={{ x: 1000 }}
-                        onRow={(record) => ({
-                          onClick: () => handleViewReport(record.id),
-                          style: { cursor: 'pointer' },
-                        })}
-                      />
-                    </Card>
-                  </Space>
+                    <Table
+                      columns={columns}
+                      dataSource={reports}
+                      loading={reportsLoading}
+                      rowKey="id"
+                      pagination={{ pageSize: 20, showTotal: (total) => `共 ${total} 条` }}
+                      scroll={{ x: 760 }}
+                      locale={{
+                        emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无历史报告" />,
+                      }}
+                      onRow={(record) => ({
+                        onClick: () => handleViewReport(record.id),
+                        style: { cursor: 'pointer' },
+                      })}
+                    />
+                  </div>
                 ),
               },
               {
                 key: 'trends',
                 label: '趋势分析',
                 children: (
-                  <Space direction="vertical" size="large" style={{ width: '100%' }}>
-                    {/* 趋势图 - 每个图表支持独立的指标过滤 */}
-                    <ModelTrendChart
-                      data={trendData}
-                      height={300}
-                    />
-                  </Space>
+                  <ModelTrendChart
+                    data={trendData}
+                    height={300}
+                  />
                 ),
               },
             ]}

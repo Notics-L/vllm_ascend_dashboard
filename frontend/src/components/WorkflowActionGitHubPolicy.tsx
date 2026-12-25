@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Checkbox, Input, Space, Tag, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Input, Popconfirm, Space, Tag, message } from 'antd'
 import {
   getActionsGitHubPolicy,
   getWorkflowActionError,
@@ -60,8 +60,6 @@ function WorkflowActionGitHubPolicy() {
   }
 
   const handleResetDefault = () => {
-    setBlockedMethods(['DELETE'])
-    setBlockedPathsText('')
     saveMutation.mutate({
       blocked_methods: ['DELETE'],
       blocked_paths: [],
@@ -94,7 +92,7 @@ function WorkflowActionGitHubPolicy() {
             <Tag color="warning">未禁用任何 HTTP 方法</Tag>
           )}
           {policyQuery.data?.updated_at && (
-            <span style={{ color: '#52627a' }}>
+            <span style={{ color: 'var(--text-tertiary)' }}>
               更新时间：{formatTimezone(policyQuery.data.updated_at)}
               {policyQuery.data.updated_by
                 ? `（${policyQuery.data.updated_by}）`
@@ -134,14 +132,20 @@ function WorkflowActionGitHubPolicy() {
           >
             保存策略
           </Button>
-          <Button
-            loading={saveMutation.isPending}
-            onClick={handleResetDefault}
+          <Popconfirm
+            title="确定恢复默认策略（仅禁用 DELETE）？将立即覆盖线上配置"
+            okText="确认恢复"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={handleResetDefault}
+            disabled={saveMutation.isPending}
           >
-            恢复默认（仅禁用 DELETE）
-          </Button>
+            <Button loading={saveMutation.isPending}>
+              恢复默认（仅禁用 DELETE）
+            </Button>
+          </Popconfirm>
         </Space>
-        <span style={{ color: '#52627a' }}>
+        <span style={{ color: 'var(--text-tertiary)' }}>
           Action Python 函数仅允许通过本次运行的 GITHUB_TOKEN 调用 GitHub
           API；命中上方禁用方法或路径规则的请求会被自动拦截，保存后即时生效。
         </span>

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Card, Descriptions, Divider, Form, InputNumber, message, Modal, Radio, Select, Space, Spin, Switch, Tabs, Tag, Table, Typography } from 'antd'
+import { Alert, Button, Card, Descriptions, Divider, Empty, Form, Grid, Input, InputNumber, message, Modal, Popconfirm, Radio, Select, Space, Spin, Switch, Tabs, Tag, Table, Typography } from 'antd'
 import {
   ClockCircleOutlined, DeleteOutlined, RocketOutlined, SaveOutlined,
 } from '@ant-design/icons'
 
 import api from '../../services/api'
+import { responseErrorText } from '../../utils/requestError'
 import { formatTimezone } from '@/utils/timezone'
 
 const { Text } = Typography
@@ -42,15 +43,31 @@ const modeLabels: Record<string, string> = {
 }
 
 const cardStyle = {
-  background: '#fff',
+  background: 'var(--surface-raised)',
   borderRadius: 12,
-  boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
-  border: '1px solid #f0f0f0',
+  boxShadow: 'var(--shadow-card)',
+  border: '1px solid var(--border-subtle)',
 }
 
 /* ------------------------------------------------------------------ */
 /*                  CRON 编辑弹窗（参考贡献者分析）                      */
 /* ------------------------------------------------------------------ */
+
+const PRESET_GROUPS = [
+  { title: '每天', items: [
+    { label: '02:00', value: '0 2 * * *' }, { label: '03:00', value: '0 3 * * *' },
+    { label: '06:00', value: '0 6 * * *' }, { label: '12:00', value: '0 12 * * *' },
+  ]},
+  { title: '每周', items: [
+    { label: '周日', value: '0 2 * * 0' }, { label: '周一', value: '0 2 * * 1' },
+    { label: '周五', value: '0 2 * * 5' }, { label: '周六', value: '0 2 * * 6' },
+  ]},
+  { title: '每月', items: [
+    { label: '1号', value: '0 2 1 * *' }, { label: '15号', value: '0 2 15 * *' },
+  ]},
+]
+
+const PRESET_VALUES = new Set(PRESET_GROUPS.flatMap(g => g.items.map(i => i.value)))
 
 function CronModal({ open, cron, onChange, onClose, title }: {
   open: boolean; cron: string; onChange: (v: string) => void; onClose: () => void; title?: string
@@ -68,7 +85,7 @@ function CronModal({ open, cron, onChange, onClose, title }: {
       setCustomHour(parseInt(parts[1]) || 0)
       setSelectedPreset(cron)
     }
-    if (cron.startsWith('0 2 * * *')) {
+    if (PRESET_VALUES.has(cron)) {
       setMode('preset')
     } else if (parts.length === 5 && parts[4] !== '*') {
       setMode('weekly')
@@ -79,19 +96,7 @@ function CronModal({ open, cron, onChange, onClose, title }: {
     }
   }, [cron, open])
 
-  const presetGroups = [
-    { title: '每天', items: [
-      { label: '02:00', value: '0 2 * * *' }, { label: '03:00', value: '0 3 * * *' },
-      { label: '06:00', value: '0 6 * * *' }, { label: '12:00', value: '0 12 * * *' },
-    ]},
-    { title: '每周', items: [
-      { label: '周日', value: '0 2 * * 0' }, { label: '周一', value: '0 2 * * 1' },
-      { label: '周五', value: '0 2 * * 5' }, { label: '周六', value: '0 2 * * 6' },
-    ]},
-    { title: '每月', items: [
-      { label: '1号', value: '0 2 1 * *' }, { label: '15号', value: '0 2 15 * *' },
-    ]},
-  ]
+  const presetGroups = PRESET_GROUPS
 
   const weekDayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
@@ -114,12 +119,13 @@ function CronModal({ open, cron, onChange, onClose, title }: {
 
   const presetCardStyle = (val: string) => ({
     padding: '8px 14px', borderRadius: 8,
-    border: `1.5px solid ${val === selectedPreset ? '#5b46f5' : '#f0f0f0'}`,
-    background: val === selectedPreset ? '#f5f3ff' : '#fafafa',
-    color: val === selectedPreset ? '#5b46f5' : '#666',
+    border: `1.5px solid ${val === selectedPreset ? 'var(--brand-600)' : 'var(--border-subtle)'}`,
+    background: val === selectedPreset ? 'color-mix(in srgb, var(--brand-600) 12%, transparent)' : 'var(--surface-subtle)',
+    color: val === selectedPreset ? 'var(--brand-600)' : 'var(--text-secondary)',
     fontWeight: val === selectedPreset ? 600 : 400,
     cursor: 'pointer', textAlign: 'center' as const, fontSize: 13,
-    transition: 'all 0.15s', userSelect: 'none' as const,
+    transition: 'border-color 0.15s, background-color 0.15s, color 0.15s',
+    userSelect: 'none' as const,
   })
 
   return (
@@ -138,7 +144,7 @@ function CronModal({ open, cron, onChange, onClose, title }: {
         type="info" showIcon style={{ marginBottom: 16, fontSize: 13 }}
       />
 
-      <Tabs defaultActiveKey="preset" onChange={key => setMode(key as typeof mode)} items={[
+      <Tabs activeKey={mode} onChange={key => setMode(key as typeof mode)} items={[
         {
           key: 'preset', label: '快速选择',
           children: (
@@ -189,10 +195,15 @@ function CronModal({ open, cron, onChange, onClose, title }: {
                     width: 32, height: 32, borderRadius: '50%',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     fontSize: 12, cursor: 'pointer', userSelect: 'none',
-                    background: weekDays.includes(idx) ? '#5b46f5' : '#f5f5f5',
-                    color: weekDays.includes(idx) ? '#fff' : '#999',
+                    background: weekDays.includes(idx)
+                      ? 'color-mix(in srgb, var(--brand-600) 16%, transparent)'
+                      : 'var(--surface-subtle)',
+                    color: weekDays.includes(idx) ? 'var(--brand-600)' : 'var(--text-tertiary)',
+                    border: weekDays.includes(idx)
+                      ? '1.5px solid var(--brand-600)'
+                      : '1px solid var(--border-subtle)',
                     fontWeight: weekDays.includes(idx) ? 600 : 400,
-                    transition: 'all 0.15s',
+                    transition: 'border-color 0.15s, background-color 0.15s, color 0.15s',
                   }}>{label.slice(1)}</div>
                 ))}
               </div>
@@ -219,21 +230,35 @@ function CronModal({ open, cron, onChange, onClose, title }: {
 /* ------------------------------------------------------------------ */
 
 export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: number; workflow_name: string }[] }) {
+  const { md: wide } = Grid.useBreakpoint()
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [schedules, setSchedules] = useState<ScheduleItem[]>([])
   const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState<number | null>(null)
   const [form] = Form.useForm()
   const [selectedWfId, setSelectedWfId] = useState<number | null>(null)
   const [cronModalOpen, setCronModalOpen] = useState(false)
   const [cronField, setCronField] = useState<'cron' | 'incremental_cron'>('cron')
   const watchedMode = Form.useWatch('sync_mode', form)
+  const watchedCron = Form.useWatch('cron', form) as string | undefined
+  const watchedIncrementalCron = Form.useWatch('incremental_cron', form) as string | undefined
+  const watchedRecentDays = Form.useWatch('recent_days', form) as number | undefined
+  const watchedRangeDays = Form.useWatch('range_days', form) as number | undefined
 
   const load = useCallback(async () => {
     setLoading(true)
+    setLoadError(null)
     try {
       const { data } = await api.get('/release-management/sync/schedules')
       setSchedules(data)
-    } catch { /* ignore */ } finally { setLoading(false) }
+    } catch (err) {
+      const msg = responseErrorText(err) || '加载定时同步配置失败'
+      setLoadError(msg)
+      message.error(msg)
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
   useEffect(() => { load() }, [load])
@@ -243,6 +268,8 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
     [schedules, selectedWfId]
   )
   const currentMode = (watchedMode || 'incremental') as string
+  const fullCron = watchedCron || '0 2 * * *'
+  const incrementalCron = watchedIncrementalCron || '0 6 * * *'
 
   // 切换工作流时初始化表单
   useEffect(() => {
@@ -284,28 +311,53 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
       })
       message.success('定时设置已保存')
       load()
-    } catch { message.error('保存失败') }
-    finally { setSaving(false) }
+    } catch (err) {
+      message.error(responseErrorText(err) || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDeleteSchedule = async (id: number) => {
+    setDeletingId(id)
+    try {
+      await api.delete(`/release-management/sync/schedules/${id}`)
+      message.success('已删除')
+      await load()
+    } catch (err) {
+      message.error(responseErrorText(err) || '删除失败')
+    } finally {
+      setDeletingId(null)
+    }
   }
 
   const handleCronSave = (newCron: string) => {
     form.setFieldValue(cronField, newCron)
   }
 
-  const currentCron = currentMode === 'full'
-    ? (form.getFieldValue('cron') || '0 2 * * *')
-    : (form.getFieldValue('incremental_cron') || '0 6 * * *')
+  const currentCron = cronField === 'cron' ? fullCron : incrementalCron
 
   return (
     <Spin spinning={loading}>
       <Card size="small" style={cardStyle} bodyStyle={{ padding: '24px 32px' }}
         title={
           <Space>
-            <ClockCircleOutlined style={{ color: '#722ed1', fontSize: 18 }} />
+            <ClockCircleOutlined style={{ color: 'var(--brand-600)', fontSize: 18 }} />
             <span style={{ fontWeight: 600 }}>定时同步设置</span>
           </Space>
         }
       >
+        {loadError && (
+          <Alert
+            type="error"
+            showIcon
+            message="定时同步配置加载失败"
+            description={loadError}
+            action={<Button size="small" onClick={load}>重试</Button>}
+            style={{ marginBottom: 16 }}
+          />
+        )}
+
         {/* WorkFlow selector */}
         <div style={{ marginBottom: 20 }}>
           <Text type="secondary" style={{ fontSize: 12, marginBottom: 6, display: 'block' }}>
@@ -313,7 +365,8 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
           </Text>
           <Select
             value={selectedWfId} onChange={setSelectedWfId}
-            style={{ width: 300 }} placeholder="选择工作流"
+            style={{ width: 'min(300px, 100%)' }} placeholder="选择工作流"
+            aria-label="定时同步工作流"
             showSearch allowClear
             filterOption={(input, option) =>
               String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
@@ -323,35 +376,41 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
         </div>
 
         {selectedWfId != null ? (
-          <>
+          <Form form={form} style={{ marginBottom: 0 }}>
+            <Form.Item name="cron" hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name="incremental_cron" hidden>
+              <Input />
+            </Form.Item>
+
             {/* 同步模式 */}
             <Descriptions bordered size="small" column={1} style={{ marginBottom: 0 }}
-              labelStyle={{ width: 250, textAlign: 'left' }}>
+              layout={wide ? 'horizontal' : 'vertical'}
+              labelStyle={{ width: wide ? 180 : undefined, textAlign: 'left' }}>
               <Descriptions.Item label={
-                <Space><RocketOutlined style={{ color: '#fa8c16' }} /><span>同步模式</span></Space>
+                <Space><RocketOutlined style={{ color: 'var(--status-warning)' }} /><span>同步模式</span></Space>
               }>
-                <Form form={form} style={{ marginBottom: 0 }}>
-                  <Form.Item name="sync_mode" style={{ marginBottom: 0 }}>
-                    <Radio.Group>
-                      <Radio.Button value="full">全量</Radio.Button>
-                      <Radio.Button value="incremental">增量</Radio.Button>
-                      <Radio.Button value="range">范围</Radio.Button>
-                    </Radio.Group>
-                  </Form.Item>
-                </Form>
+                <Form.Item name="sync_mode" style={{ marginBottom: 0 }}>
+                  <Radio.Group>
+                    <Radio.Button value="full">全量</Radio.Button>
+                    <Radio.Button value="incremental">增量</Radio.Button>
+                    <Radio.Button value="range">范围</Radio.Button>
+                  </Radio.Group>
+                </Form.Item>
               </Descriptions.Item>
 
               {/* 全量：显示触发行 */}
               {currentMode === 'full' && (
                 <Descriptions.Item label={
-                  <Space><RocketOutlined style={{ color: '#fa8c16' }} /><span>全量同步触发时间</span></Space>
+                  <Space><RocketOutlined style={{ color: 'var(--status-warning)' }} /><span>全量同步触发时间</span></Space>
                 }>
                   <Space>
-                    <Tag color="purple" style={{ padding: '4px 14px', fontSize: 13 }}>
-                      {cronToText(form.getFieldValue('cron') || '0 2 * * *')}
+                    <Tag color="processing" style={{ padding: '4px 14px', fontSize: 13 }}>
+                      {cronToText(fullCron)}
                     </Tag>
                     <Text type="secondary" style={{ fontSize: 11 }}>
-                      {form.getFieldValue('cron') || '0 2 * * *'}
+                      {fullCron}
                     </Text>
                     <Button type="link" size="small" onClick={() => { setCronField('cron'); setCronModalOpen(true) }}>修改</Button>
                   </Space>
@@ -362,29 +421,27 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
               {currentMode === 'incremental' && (
                 <>
                   <Descriptions.Item label={
-                    <Space><RocketOutlined style={{ color: '#722ed1' }} /><span>触发时间</span></Space>
+                    <Space><RocketOutlined style={{ color: 'var(--brand-600)' }} /><span>触发时间</span></Space>
                   }>
                     <Space>
-                      <Tag color="blue" style={{ padding: '4px 14px', fontSize: 13 }}>
-                        {cronToText(form.getFieldValue('incremental_cron') || '0 6 * * *')}
+                      <Tag color="processing" style={{ padding: '4px 14px', fontSize: 13 }}>
+                        {cronToText(incrementalCron)}
                       </Tag>
                       <Text type="secondary" style={{ fontSize: 11 }}>
-                        {form.getFieldValue('incremental_cron') || '0 6 * * *'}
+                        {incrementalCron}
                       </Text>
                       <Button type="link" size="small" onClick={() => { setCronField('incremental_cron'); setCronModalOpen(true) }}>修改</Button>
                     </Space>
                   </Descriptions.Item>
                   <Descriptions.Item label={
-                    <Space><RocketOutlined style={{ color: '#13c2c2' }} /><span>回溯天数</span></Space>
+                    <Space><RocketOutlined style={{ color: 'var(--brand-500)' }} /><span>回溯天数</span></Space>
                   }>
                     <Space>
-                      <Form form={form}>
-                        <Form.Item name="recent_days" style={{ marginBottom: 0, display: 'inline-block' }}>
-                          <InputNumber min={1} max={365} step={1} style={{ width: 120 }} addonAfter="天" />
-                        </Form.Item>
-                      </Form>
+                      <Form.Item name="recent_days" style={{ marginBottom: 0, display: 'inline-block' }}>
+                        <InputNumber min={1} max={365} step={1} style={{ width: 120 }} addonAfter="天" />
+                      </Form.Item>
                       <Text type="secondary" style={{ fontSize: 11 }}>
-                        每次同步最近 {form.getFieldValue('recent_days') ?? 30} 天的构建记录
+                        每次同步最近 {watchedRecentDays ?? 30} 天的构建记录
                       </Text>
                     </Space>
                   </Descriptions.Item>
@@ -395,29 +452,27 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
               {currentMode === 'range' && (
                 <>
                   <Descriptions.Item label={
-                    <Space><RocketOutlined style={{ color: '#13c2c2' }} /><span>触发时间</span></Space>
+                    <Space><RocketOutlined style={{ color: 'var(--brand-500)' }} /><span>触发时间</span></Space>
                   }>
                     <Space>
-                      <Tag color="blue" style={{ padding: '4px 14px', fontSize: 13 }}>
-                        {cronToText(form.getFieldValue('incremental_cron') || '0 6 * * *')}
+                      <Tag color="processing" style={{ padding: '4px 14px', fontSize: 13 }}>
+                        {cronToText(incrementalCron)}
                       </Tag>
                       <Text type="secondary" style={{ fontSize: 11 }}>
-                        {form.getFieldValue('incremental_cron') || '0 6 * * *'}
+                        {incrementalCron}
                       </Text>
                       <Button type="link" size="small" onClick={() => { setCronField('incremental_cron'); setCronModalOpen(true) }}>修改</Button>
                     </Space>
                   </Descriptions.Item>
                   <Descriptions.Item label={
-                    <Space><RocketOutlined style={{ color: '#52c41a' }} /><span>每次同步天数</span></Space>
+                    <Space><RocketOutlined style={{ color: 'var(--status-success)' }} /><span>每次同步天数</span></Space>
                   }>
                     <Space>
-                      <Form form={form}>
-                        <Form.Item name="range_days" style={{ marginBottom: 0, display: 'inline-block' }}>
-                          <InputNumber min={1} max={365} step={1} style={{ width: 120 }} addonAfter="天" />
-                        </Form.Item>
-                      </Form>
+                      <Form.Item name="range_days" style={{ marginBottom: 0, display: 'inline-block' }}>
+                        <InputNumber min={1} max={365} step={1} style={{ width: 120 }} addonAfter="天" />
+                      </Form.Item>
                       <Text type="secondary" style={{ fontSize: 11 }}>
-                        每次触发后同步过去 {form.getFieldValue('range_days') ?? 30} 天内的构建
+                        每次触发后同步过去 {watchedRangeDays ?? 30} 天内的构建
                       </Text>
                     </Space>
                   </Descriptions.Item>
@@ -427,16 +482,14 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
 
             <Divider style={{ margin: '16px 0' }} />
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
               <Space>
-                <Form form={form}>
-                  <Form.Item name="is_active" valuePropName="checked" style={{ marginBottom: 0 }}>
-                    <Switch size="small" checkedChildren="开" unCheckedChildren="关" />
-                  </Form.Item>
-                </Form>
+                <Form.Item name="is_active" valuePropName="checked" style={{ marginBottom: 0 }}>
+                  <Switch size="small" aria-label="启用定时同步" checkedChildren="开" unCheckedChildren="关" />
+                </Form.Item>
                 <Text type="secondary" style={{ fontSize: 12 }}>启用定时同步</Text>
               </Space>
-              <Space>
+              <Space wrap>
                 {selectedSchedule?.last_triggered_at && (
                   <Text type="secondary" style={{ fontSize: 11 }}>
                     上次触发: {formatTimezone(selectedSchedule!.last_triggered_at, 'YYYY-MM-DD HH:mm')}
@@ -450,11 +503,13 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
             <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 8 }}>
               修改后需保存，定时任务将在下一次 Scheduler 调度时生效
             </Text>
-          </>
+          </Form>
         ) : (
-          <div style={{ textAlign: 'center', padding: '40px 0', color: '#bfbfbf' }}>
-            请先选择工作流以进行定时同步配置
-          </div>
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="请先选择工作流以进行定时同步配置"
+            style={{ padding: '48px 0' }}
+          />
         )}
       </Card>
 
@@ -471,7 +526,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
         <Card size="small" style={{ ...cardStyle, marginTop: 16 }}
           title={
             <Space>
-              <ClockCircleOutlined style={{ color: '#722ed1', fontSize: 14 }} />
+              <ClockCircleOutlined style={{ color: 'var(--brand-600)', fontSize: 14 }} />
               <span style={{ fontWeight: 600 }}>已配置的定时任务</span>
             </Space>
           }
@@ -479,6 +534,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
         >
           <Table
             dataSource={schedules}
+            scroll={{ x: 760 }}
             rowKey="id"
             size="small"
             pagination={false}
@@ -507,7 +563,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
               },
               {
                 title: '状态', dataIndex: 'is_active', width: 80,
-                render: (v: boolean) => v ? <Tag color="green" style={{ fontSize: 11 }}>启用</Tag> : <Tag color="default" style={{ fontSize: 11 }}>停用</Tag>,
+                render: (v: boolean) => v ? <Tag color="success" style={{ fontSize: 11 }}>启用</Tag> : <Tag color="default" style={{ fontSize: 11 }}>停用</Tag>,
               },
               {
                 title: '操作', key: 'action', width: 120,
@@ -519,19 +575,23 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
                     >
                       编辑
                     </Button>
-                    <Button
-                      type="link" size="middle" danger
-                      icon={<DeleteOutlined />}
-                      onClick={async () => {
-                        try {
-                          await api.delete(`/release-management/sync/schedules/${r.id}`)
-                          message.success('已删除')
-                          load()
-                        } catch { message.error('删除失败') }
-                      }}
+                    <Popconfirm
+                      title={`确定删除「${r.workflow_name}」的定时同步任务？`}
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => handleDeleteSchedule(r.id)}
                     >
-                      删除
-                    </Button>
+                      <Button
+                        type="link"
+                        size="middle"
+                        danger
+                        icon={<DeleteOutlined />}
+                        loading={deletingId === r.id}
+                      >
+                        删除
+                      </Button>
+                    </Popconfirm>
                   </Space>
                 ),
               },

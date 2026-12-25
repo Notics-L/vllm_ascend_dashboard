@@ -4,7 +4,6 @@ import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
-import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import { DeleteOutlined } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
 import { useDeleteDailyTriggerHistory, useDailyTriggerHistory } from '../../../hooks/useDailyPipeline'
@@ -38,10 +37,9 @@ function DailyTriggerHistory({ open, focusId, onClose }: DailyTriggerHistoryProp
   const deleteHistory = useDeleteDailyTriggerHistory()
   const showHistory = open && !focusId
   const history = useDailyTriggerHistory(page, pageSize, showHistory)
-  const opening = useDailyTabOpening(showHistory)
   useDailyQueryError(history, '触发历史加载失败', showHistory)
   const { data, isFetching, isError, refetch } = history
-  const loading = showHistory && (opening || isFetching || deleteHistory.isPending)
+  const loading = showHistory && (isFetching || deleteHistory.isPending)
   const handleDelete = async () => {
     try {
       const result = await deleteHistory.mutateAsync(selectedIds)
@@ -82,7 +80,7 @@ function DailyTriggerHistory({ open, focusId, onClose }: DailyTriggerHistoryProp
       {...dailyTableRefresh(refetch, loading, {
         current: page, pageSize, total: data?.total ?? 0, showSizeChanger: false,
         onChange: (current, size) => { setPage(current); setPageSize(size) },
-      })}
+      }, history)}
       rowKey="id"
       size="small"
       columns={[Table.SELECTION_COLUMN, Table.EXPAND_COLUMN, ...columns]}

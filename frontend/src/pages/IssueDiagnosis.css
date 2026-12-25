@@ -1,0 +1,144 @@
+.diagnosis-page .stripe-page-header {
+  margin-bottom: 0;
+}
+
+.diagnosis-tabs .ant-tabs-nav {
+  margin-bottom: 16px;
+}
+
+.diagnosis-result-card {
+  height: clamp(500px, 68dvh, 760px);
+  min-height: clamp(500px, 68dvh, 760px);
+}
+
+.diagnosis-result-icon {
+  color: var(--brand-600);
+}
+
+.diagnosis-result-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px 20px;
+}
+
+.diagnosis-output {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.diagnosis-output .stream-md-viewport {
+  overscroll-behavior: contain;
+}
+
+.diagnosis-idle-empty {
+  flex: 1 1 auto;
+  height: 100%;
+  border-radius: var(--radius-comfortable, 10px);
+  border: 1px dashed var(--border-subtle);
+  background:
+    radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--brand-500) 6%, transparent) 0%, transparent 65%),
+    var(--surface-subtle);
+}
+
+.diagnosis-idle-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 12px;
+  background: var(--brand-100);
+  color: var(--brand-600);
+  border: 1px solid var(--brand-200);
+}
+
+.diagnosis-idle-title {
+  color: var(--text-primary);
+}
+
+.diagnosis-idle-desc {
+  max-inline-size: 460px;
+  color: var(--text-tertiary);
+}
+
+.diagnosis-idle-steps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.diagnosis-idle-steps .ant-tag {
+  margin-inline-end: 0;
+}
+
+.diagnosis-result-footer {
+  padding: 12px 20px;
+}
+
+.diagnosis-footer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  inline-size: 100%;
+}
+
+.diagnosis-followup-composer {
+  align-items: stretch;
+}
+
+.diagnosis-followup-composer > .ant-btn {
+  height: auto;
+}
+
+.diagnosis-history-kpi-band .ant-statistic-title {
+  color: var(--text-tertiary);
+}
+
+.diagnosis-empty {
+  margin: 0;
+  padding: 32px 0;
+}
+
+.diagnosis-modal-report {
+  max-height: 70vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px;
+}
+
+.diagnosis-modal-report .md-prose {
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+[data-workspace-theme="realDark"] .diagnosis-idle-empty {
+  background:
+    radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--brand-500) 12%, transparent) 0%, transparent 65%),
+    color-mix(in srgb, var(--surface-canvas) 45%, var(--surface-raised));
+  border-color: var(--border-subtle);
+}
+
+[data-workspace-theme="realDark"] .diagnosis-idle-badge {
+  background: color-mix(in srgb, var(--brand-500) 20%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--brand-500) 36%, transparent);
+  color: var(--brand-500);
+}
+
+@container ws-scope (max-width: 860px) {
+  .diagnosis-result-card {
+    height: auto;
+    min-height: 460px;
+  }
+
+  .diagnosis-output {
+    min-height: 360px;
+  }
+}

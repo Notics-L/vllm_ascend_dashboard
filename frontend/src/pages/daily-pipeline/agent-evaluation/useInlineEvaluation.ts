@@ -33,7 +33,9 @@ export function useInlineEvaluation() {
   const { data: user } = useCurrentUser()
   const editable = user?.role === 'admin' || user?.role === 'super_admin'
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const draftsRef = useRef<Record<string, Draft>>({})
   const pending = useRef(new Map<string, Promise<Evaluation | null>>())
+  const lastSaved = useRef(new Map<string, Evaluation | null>())
   const channel = useRef<BroadcastChannel | null>(null)
 
   const refreshSection = useCallback((section: EvaluationSection) => {
@@ -66,18 +68,22 @@ export function useInlineEvaluation() {
 
   function update(row: Evaluatable, change: Partial<Draft>) {
     const { id, review } = row
-    const current = drafts[id] ?? review
+    const current = draftsRef.current[id] ?? review
     const draft = {
       classification: current?.classification ?? null, localization: current?.localization ?? null,
       reason: current?.reason ?? '', ...change,
     }
-    setDrafts(previous => ({ ...previous, [id]: draft }))
+    draftsRef.current = { ...draftsRef.current, [id]: draft }
+    setDrafts(draftsRef.current)
 
-    // Keep rapid edits to one row in order, using the server version from the preceding write.
+    // Keep rapid edits to one row in order, recovering cleanly if an earlier write fails.
     const previous = pending.current.get(id) ?? Promise.resolve(review)
-    const request = previous.then(last => saveEvaluation(id, draft, last?.updatedAt))
+    const request = previous
+      .catch(() => lastSaved.current.get(id) ?? review)
+      .then(last => saveEvaluation(id, draft, last?.updatedAt))
     pending.current.set(id, request)
     void request.then(saved => {
+      lastSaved.current.set(id, saved)
       client.setQueriesData<Page>({ queryKey: analysesKey }, page => updatePage(page, id, saved))
       client.setQueriesData<AdviceTurn[]>({ queryKey: adviceKey }, turns =>
         turns?.map(turn => turn.id === id ? { ...turn, review: saved } : turn))
@@ -91,11 +97,11 @@ export function useInlineEvaluation() {
     }).finally(() => {
       if (pending.current.get(id) !== request) return
       pending.current.delete(id)
-      setDrafts(previous => {
-        const next = { ...previous }
-        delete next[id]
-        return next
-      })
+      lastSaved.current.delete(id)
+      const next = { ...draftsRef.current }
+      delete next[id]
+      draftsRef.current = next
+      setDrafts(next)
     })
   }
 

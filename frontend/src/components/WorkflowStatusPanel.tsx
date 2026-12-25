@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { QueryFailure } from './QueryFailure'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AppstoreOutlined,
@@ -13,12 +14,14 @@ import {
 } from '@ant-design/icons'
 import {
   Button,
-  Card,
   Checkbox,
+  DatePicker,
+  InputNumber,
   Modal,
   Popconfirm,
   Segmented,
   Space,
+  Switch,
   Table,
   Tag,
   Tooltip,
@@ -34,6 +37,7 @@ import {
   useWorkflowStatusBranchCards,
   useWorkflowStatusRuns,
 } from '../hooks/useCI'
+import { useCurrentUser } from '../hooks/useCurrentUser'
 import {
   getWorkflowStatusCategoryLabel,
   refreshActiveWorkflowRuns,
@@ -43,7 +47,7 @@ import {
 } from '../services/ci'
 import { getMyActionsPermission } from '../services/workflowActions'
 import { formatTimezone } from '../utils/timezone'
-import CIDateRefreshBar, { type CIDatePreset } from './CIDateRefreshBar'
+import type { CIDatePreset } from './CIDateRefreshBar'
 import WorkflowBranchArchivesDrawer from './WorkflowBranchArchivesDrawer'
 import WorkflowBranchCardsView from './WorkflowBranchCardsView'
 import { RefreshButton, RefreshLayout } from '../pages/daily-pipeline/shared/DailyTableRefreshLayout'
@@ -93,6 +97,36 @@ const readStoredCategories = (): WorkflowStatusCategory[] => {
   } catch {
     return DEFAULT_CATEGORIES
   }
+}
+
+const parseUrlCategories = (raw: string | null): WorkflowStatusCategory[] | null => {
+  if (raw === null) return null
+  const valid = new Set<string>(CATEGORY_OPTIONS)
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item): item is WorkflowStatusCategory => valid.has(item))
+}
+
+const parseUrlDateRange = (params: URLSearchParams): [Dayjs | null, Dayjs | null] | null => {
+  const startRaw = params.get('start')
+  const endRaw = params.get('end')
+  if (startRaw || endRaw) {
+    const start = startRaw ? dayjs(startRaw) : null
+    const end = endRaw ? dayjs(endRaw) : null
+    return [
+      start && start.isValid() ? start.startOf('day') : null,
+      end && end.isValid() ? end.endOf('day') : null,
+    ]
+  }
+  const preset = params.get('preset')
+  if (!preset) return null
+  const today = dayjs()
+  if (preset === 'today') return [today.startOf('day'), today.endOf('day')]
+  if (preset === '7d') return [today.subtract(6, 'day').startOf('day'), today.endOf('day')]
+  if (preset === '30d') return [today.subtract(29, 'day').startOf('day'), today.endOf('day')]
+  if (preset === 'all') return [null, null]
+  return null
 }
 
 const readStoredDateRange = (): [Dayjs | null, Dayjs | null] => {
@@ -153,23 +187,31 @@ function renderCases(run: WorkflowStatusRun) {
     >
       <Space size={2} style={{ fontVariantNumeric: 'tabular-nums' }}>
         <span>{cases.total}</span>
-        <span style={{ color: '#00a76f' }}>/✓{cases.success}</span>
-        {cases.failure > 0 && <span style={{ color: '#ff4d4f' }}>/✗{cases.failure}</span>}
-        {cases.in_progress > 0 && <span style={{ color: '#fa8c16' }}>/↻{cases.in_progress}</span>}
-        {cases.skipped > 0 && <span style={{ color: '#8c8c8c' }}>/⊘{cases.skipped}</span>}
+        <span style={{ color: 'var(--status-success)' }}>/✓{cases.success}</span>
+        {cases.failure > 0 && <span style={{ color: 'var(--status-danger)' }}>/✗{cases.failure}</span>}
+        {cases.in_progress > 0 && <span style={{ color: 'var(--status-warning)' }}>/↻{cases.in_progress}</span>}
+        {cases.skipped > 0 && <span style={{ color: 'var(--text-tertiary)' }}>/⊘{cases.skipped}</span>}
       </Space>
     </Tooltip>
   )
 }
 
 export default function WorkflowStatusPanel() {
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [viewMode, setViewMode] = useState<WorkflowStatusViewMode>(() => {
+    const urlView = searchParams.get('view')
+    if (urlView === 'list' || urlView === 'branch') return urlView
     if (typeof window === 'undefined') return 'list'
     return window.localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'branch' ? 'branch' : 'list'
   })
-  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null]>(() => readStoredDateRange())
-  const [categories, setCategories] = useState<WorkflowStatusCategory[]>(() => readStoredCategories())
+  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null]>(() => (
+    parseUrlDateRange(searchParams) ?? readStoredDateRange()
+  ))
+  const [categories, setCategories] = useState<WorkflowStatusCategory[]>(() => (
+    parseUrlCategories(searchParams.get('categories')) ?? readStoredCategories()
+  ))
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [autoRefresh, setAutoRefresh] = useState(() => readStoredBoolean(AUTO_REFRESH_STORAGE_KEY, false))
@@ -184,6 +226,8 @@ export default function WorkflowStatusPanel() {
   const [archivesOpen, setArchivesOpen] = useState(false)
   const syncStartedAtRef = useRef<number>(0)
   const [modal, modalHolder] = Modal.useModal()
+  const { data: currentUser } = useCurrentUser()
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
   const actionsPermissionQuery = useQuery({
     queryKey: ['workflow-actions', 'permission'],
     queryFn: getMyActionsPermission,
@@ -230,6 +274,47 @@ export default function WorkflowStatusPanel() {
       // Ignore storage quota / private-mode errors
     }
   }, [categories])
+
+  // Keep shareable view/category/date filters reflected in the URL without stacking history entries.
+  useEffect(() => {
+    const startStr = dateRange[0] ? dateRange[0].format('YYYY-MM-DD') : null
+    const endStr = dateRange[1] ? dateRange[1].format('YYYY-MM-DD') : null
+    const categoriesStr = categories.length > 0 ? categories.join(',') : null
+    const viewStr = viewMode === 'branch' ? 'branch' : null
+
+    const currentView = searchParams.get('view')
+    const currentCategories = searchParams.get('categories')
+    const currentStart = searchParams.get('start')
+    const currentEnd = searchParams.get('end')
+    const currentPreset = searchParams.get('preset')
+
+    if (
+      currentView === viewStr
+      && currentCategories === categoriesStr
+      && currentStart === startStr
+      && currentEnd === endStr
+      && currentPreset === null
+    ) {
+      return
+    }
+
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        next.delete('preset')
+        if (viewStr) next.set('view', viewStr)
+        else next.delete('view')
+        if (categoriesStr) next.set('categories', categoriesStr)
+        else next.delete('categories')
+        if (startStr) next.set('start', startStr)
+        else next.delete('start')
+        if (endStr) next.set('end', endStr)
+        else next.delete('end')
+        return next
+      },
+      { replace: true },
+    )
+  }, [categories, dateRange, searchParams, setSearchParams, viewMode])
 
   const refetchRuns = runsQuery.refetch
   const refetchBranchCards = branchCardsQuery.refetch
@@ -301,7 +386,7 @@ export default function WorkflowStatusPanel() {
     if (!autoRefresh) return undefined
     let active = true
     const runAutoCycle = async () => {
-      if (autoUpdatingRef.current) return
+      if (document.hidden || autoUpdatingRef.current) return
       autoUpdatingRef.current = true
       try {
         const res = await refreshActiveWorkflowRuns()
@@ -372,7 +457,7 @@ export default function WorkflowStatusPanel() {
   }
 
   const handleDeleteRuns = async (runIds: number[]) => {
-    if (runIds.length === 0) return
+    if (!isAdmin || runIds.length === 0) return
     try {
       const res = await deleteMutation.mutateAsync(runIds)
       const deletedSet = new Set(runIds)
@@ -385,7 +470,7 @@ export default function WorkflowStatusPanel() {
   }
 
   const confirmBatchDelete = () => {
-    if (selectedRunIds.length === 0) return
+    if (!isAdmin || selectedRunIds.length === 0) return
     modal.confirm({
       title: `确定删除选中的 ${selectedRunIds.length} 条 Workflow 记录？`,
       content: '关联的 Job 与失败追踪记录将同步清理。',
@@ -418,12 +503,46 @@ export default function WorkflowStatusPanel() {
     }
   }
 
+  const today = dayjs()
+  const start7d = today.subtract(6, 'day')
+  const start30d = today.subtract(29, 'day')
+  const isAllActive = !dateRange[0] && !dateRange[1]
+  const isTodayActive = Boolean(
+    dateRange[0] && dateRange[1] && dateRange[0].isSame(today, 'day') && dateRange[1].isSame(today, 'day'),
+  )
+  const is7dActive = Boolean(
+    dateRange[0] && dateRange[1] && dateRange[0].isSame(start7d, 'day') && dateRange[1].isSame(today, 'day'),
+  )
+  const is30dActive = Boolean(
+    dateRange[0] && dateRange[1] && dateRange[0].isSame(start30d, 'day') && dateRange[1].isSame(today, 'day'),
+  )
+
+  const applyDateRange = (nextStart: Dayjs | null, nextEnd: Dayjs | null) => {
+    const unchanged = page === 1
+      && Boolean(nextStart) === Boolean(dateRange[0])
+      && Boolean(nextEnd) === Boolean(dateRange[1])
+      && (!nextStart || dateRange[0]?.isSame(nextStart, 'day'))
+      && (!nextEnd || dateRange[1]?.isSame(nextEnd, 'day'))
+    setPage(1)
+    setDateRange([nextStart, nextEnd])
+    if (unchanged) {
+      void refetchActiveView()
+    }
+  }
+
+  const handleQuickDays = (days: number, preset: CIDatePreset) => {
+    persistDatePreset(preset)
+    const now = dayjs()
+    applyDateRange(now.subtract(days - 1, 'day').startOf('day'), now.endOf('day'))
+  }
+
   const columns = [
     {
       title: 'Run #',
       dataIndex: 'run_id',
       key: 'run_id',
       width: 130,
+      className: 'ci-num',
       render: (runId: number, run: WorkflowStatusRun) => (
         run.html_url
           ? <a href={run.html_url} target="_blank" rel="noopener noreferrer">{runId}</a>
@@ -484,9 +603,12 @@ export default function WorkflowStatusPanel() {
       dataIndex: 'pr_number',
       key: 'pr_number',
       width: 90,
+      className: 'ci-num',
       render: (prNumber: number | null, run: WorkflowStatusRun) => (
         prNumber
-          ? <a href={run.pr_url || '#'} target="_blank" rel="noopener noreferrer">#{prNumber}</a>
+          ? run.pr_url
+            ? <a href={run.pr_url} target="_blank" rel="noopener noreferrer">#{prNumber}</a>
+            : <span>#{prNumber}</span>
           : '--'
       ),
     },
@@ -516,6 +638,7 @@ export default function WorkflowStatusPanel() {
       dataIndex: 'created_at',
       key: 'created_at',
       width: 180,
+      className: 'ci-num',
       render: (createdAt: string | null) => createdAt ? formatTimezone(createdAt, 'YYYY-MM-DD HH:mm:ss') : '--',
     },
     {
@@ -578,15 +701,36 @@ export default function WorkflowStatusPanel() {
                 </span>
               </Tooltip>
             )}
-            <Popconfirm
-              title={`确定删除 Run #${run.run_id}？`}
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => void handleDeleteRuns([run.run_id])}
-            >
-              <Button size="small" danger type="text" icon={<DeleteOutlined />} />
-            </Popconfirm>
+            {isAdmin ? (
+              <Popconfirm
+                title={`确定删除 Run #${run.run_id}？`}
+                okText="删除"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => void handleDeleteRuns([run.run_id])}
+              >
+                <Button
+                  size="small"
+                  danger
+                  type="text"
+                  icon={<DeleteOutlined />}
+                  aria-label={`删除 Run #${run.run_id}`}
+                />
+              </Popconfirm>
+            ) : (
+              <Tooltip title="仅管理员可删除">
+                <span>
+                  <Button
+                    size="small"
+                    danger
+                    type="text"
+                    icon={<DeleteOutlined />}
+                    disabled
+                    aria-label={`删除 Run #${run.run_id}`}
+                  />
+                </span>
+              </Tooltip>
+            )}
           </Space>
         )
       },
@@ -594,59 +738,179 @@ export default function WorkflowStatusPanel() {
   ]
 
   return (
-    <div className={viewMode === 'list' ? 'ci-board-section ci-viewport-section' : 'ci-board-section'}>
+    <div className={viewMode === 'list' ? 'ci-board-section ci-viewport-section ws-container-scope ws-stack' : 'ci-board-section ws-container-scope ws-stack'}>
       {modalHolder}
 
-      <Card className="ci-filter-card" bordered={false}>
-        <CIDateRefreshBar
-          startDate={dateRange[0]}
-          endDate={dateRange[1]}
-          onRangeChange={(nextStart, nextEnd) => {
-            const unchanged = page === 1
-              && Boolean(nextStart) === Boolean(dateRange[0])
-              && Boolean(nextEnd) === Boolean(dateRange[1])
-              && (!nextStart || dateRange[0]?.isSame(nextStart, 'day'))
-              && (!nextEnd || dateRange[1]?.isSame(nextEnd, 'day'))
-            setPage(1)
-            setDateRange([nextStart, nextEnd])
-            if (unchanged) {
-              void refetchActiveView()
-            }
-          }}
-          onPresetSelect={persistDatePreset}
-          onToday={handleToday}
-          onAll={handleAllDates}
-          showRefreshButton={false}
-          autoRefresh={autoRefresh}
-          onAutoRefreshChange={setAutoRefresh}
-          refreshInterval={refreshInterval}
-          onRefreshIntervalChange={setRefreshInterval}
-          allowClear
-        />
-        <div className="ci-filter-divider" />
-        <div className="ci-filter-row">
-          <div className="ci-filter-group">
+      <section
+        className={viewMode === 'list'
+          ? 'ws-section-card ws-section-card--flush ci-workflow-shell ci-viewport-table-card'
+          : 'ws-section-card ws-section-card--flush ci-workflow-shell ci-workflow-shell--bar-only'}
+        aria-label="Workflow 状态控制台"
+      >
+        <div className="ws-command-bar ci-wf-command-bar">
+          <div className="ws-command-bar__start">
+            <Segmented
+              size="small"
+              value={viewMode}
+              onChange={(val) => setViewMode(val as WorkflowStatusViewMode)}
+              options={[
+                { value: 'list', label: '列表视图', icon: <UnorderedListOutlined /> },
+                { value: 'branch', label: '分支聚合', icon: <AppstoreOutlined /> },
+              ]}
+            />
+            <span className="ws-command-bar__divider" aria-hidden="true" />
+            <DatePicker.RangePicker
+              className="ci-date-range-picker"
+              aria-label="时间范围"
+              size="small"
+              value={[dateRange[0], dateRange[1]]}
+              placeholder={['开始日期', '结束日期']}
+              allowEmpty={[true, true]}
+              allowClear
+              onChange={(values) => {
+                const nextStart = values?.[0] ? values[0].startOf('day') : null
+                const nextEnd = values?.[1] ? values[1].endOf('day') : null
+                applyDateRange(nextStart, nextEnd)
+              }}
+            />
+            <div className="ci-wf-presets" role="group" aria-label="快捷时间范围">
+              <Button
+                size="small"
+                autoInsertSpace={false}
+                className={`ci-date-quick-btn${isTodayActive ? ' is-active' : ''}`}
+                aria-pressed={isTodayActive}
+                onClick={() => {
+                  persistDatePreset('today')
+                  handleToday()
+                }}
+              >
+                今天
+              </Button>
+              <Button
+                size="small"
+                autoInsertSpace={false}
+                className={`ci-date-quick-btn${is7dActive ? ' is-active' : ''}`}
+                aria-pressed={is7dActive}
+                onClick={() => handleQuickDays(7, '7d')}
+              >
+                近 7 天
+              </Button>
+              <Button
+                size="small"
+                autoInsertSpace={false}
+                className={`ci-date-quick-btn${is30dActive ? ' is-active' : ''}`}
+                aria-pressed={is30dActive}
+                onClick={() => handleQuickDays(30, '30d')}
+              >
+                近 30 天
+              </Button>
+              <Button
+                size="small"
+                autoInsertSpace={false}
+                className={`ci-date-quick-btn${isAllActive ? ' is-active' : ''}`}
+                aria-pressed={isAllActive}
+                onClick={() => {
+                  persistDatePreset('all')
+                  handleAllDates()
+                }}
+              >
+                全部
+              </Button>
+            </div>
+          </div>
+
+          <div className="ws-command-bar__end">
+            <div className="ci-auto-refresh-control">
+              <Switch size="small" aria-label="自动更新" checked={autoRefresh} onChange={setAutoRefresh} />
+              <span className="ci-filter-label">自动更新</span>
+              <InputNumber
+                aria-label="自动更新间隔（秒）"
+                size="small"
+                min={5}
+                max={6000}
+                value={refreshInterval}
+                onChange={(value) => {
+                  if (typeof value === 'number') {
+                    setRefreshInterval(Math.min(6000, Math.max(5, value)))
+                  }
+                }}
+                style={{ width: 64 }}
+              />
+              <span className="ci-filter-label">秒</span>
+            </div>
+            <span className="ws-command-bar__divider" aria-hidden="true" />
+            <Button size="small" icon={<SettingOutlined />} onClick={() => navigate('/ci/config?tab=rules')}>
+              关注配置
+            </Button>
+            {viewMode === 'branch' && (
+              <>
+                <Button
+                  size="small"
+                  icon={<HistoryOutlined />}
+                  onClick={() => setArchivesOpen(true)}
+                >
+                  历史归档
+                </Button>
+                <Tooltip title="仅从数据库重新读取当前内容">
+                  <Button
+                    size="small"
+                    icon={<ReloadOutlined />}
+                    loading={branchCardsQuery.isRefetching && !branchCardsQuery.isPlaceholderData}
+                    disabled={branchCardsQuery.isLoading || branchCardsQuery.isPlaceholderData}
+                    onClick={() => void refetchBranchCards()}
+                  >
+                    刷新
+                  </Button>
+                </Tooltip>
+              </>
+            )}
+            <Tooltip title="立即按配置采集最新 Workflow 数据入库并刷新">
+              <Button
+                type="primary"
+                size="small"
+                icon={<CloudSyncOutlined />}
+                loading={syncing}
+                onClick={() => void handleSyncNow()}
+              >
+                {syncButtonLabel}
+              </Button>
+            </Tooltip>
+          </div>
+        </div>
+
+        <div className="ci-wf-filter-strip">
+          <div className="ci-wf-filter-strip__start">
             {viewMode === 'list' ? (
               <>
                 <span className="ci-filter-label">分类筛选</span>
-                {CATEGORY_OPTIONS.map((category) => (
-                  <Checkbox
-                    key={category}
-                    checked={categories.includes(category)}
-                    onChange={(event) => {
-                      setPage(1)
-                      setCategories((previous) => (
-                        event.target.checked
-                          ? [...previous, category]
-                          : previous.filter((item) => item !== category)
-                      ))
-                    }}
-                  >
-                    {getWorkflowStatusCategoryLabel(category)}
-                  </Checkbox>
-                ))}
+                <div className="ci-cat-pill-group">
+                  {CATEGORY_OPTIONS.map((category) => {
+                    const checked = categories.includes(category)
+                    return (
+                      <label
+                        key={category}
+                        className={checked ? 'ci-cat-pill ci-cat-pill--active' : 'ci-cat-pill'}
+                      >
+                        <Checkbox
+                          checked={checked}
+                          onChange={(event) => {
+                            setPage(1)
+                            setCategories((previous) => (
+                              event.target.checked
+                                ? [...previous, category]
+                                : previous.filter((item) => item !== category)
+                            ))
+                          }}
+                        >
+                          {getWorkflowStatusCategoryLabel(category)}
+                        </Checkbox>
+                      </label>
+                    )
+                  })}
+                </div>
                 <Button
                   size="small"
+                  type="text"
                   onClick={() => {
                     setPage(1)
                     setCategories([])
@@ -661,138 +925,130 @@ export default function WorkflowStatusPanel() {
                 <span className="ci-filter-label">聚合范围</span>
                 <Tag color="blue" style={{ marginInlineEnd: 0 }}>按规则聚合</Tag>
                 {branchCardsQuery.data && (
-                  <Text type="secondary" style={{ fontSize: 12 }}>
+                  <Text type="secondary" className="ci-num" style={{ fontSize: 12 }}>
                     聚合规则 {branchCardsQuery.data.aggregation_rule_count} 条 · 分支 {branchCardsQuery.data.total_branches} 个 · Workflow {branchCardsQuery.data.total_workflows} 个
                   </Text>
                 )}
               </>
             )}
           </div>
-        </div>
-      </Card>
 
-      <Card
-        bordered={false}
-        className={viewMode === 'list' ? 'ci-viewport-table-card' : undefined}
-      >
-        <div style={{ marginBottom: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <Space size={8}>
-            {viewMode === 'list' && (
-              <Button
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-                disabled={selectedRunIds.length === 0 || deleteMutation.isPending}
-                loading={deleteMutation.isPending}
-                onClick={confirmBatchDelete}
-              >
-                {selectedRunIds.length > 0 ? `删除 (${selectedRunIds.length})` : '删除'}
-              </Button>
-            )}
-            <Tooltip title="立即按配置采集最新 Workflow 数据入库并刷新">
-              <Button
-                size="small"
-                icon={<CloudSyncOutlined />}
-                loading={syncing}
-                onClick={() => void handleSyncNow()}
-              >
-                {syncButtonLabel}
-              </Button>
-            </Tooltip>
-            {viewMode === 'branch' && (
-              <>
-                <Tooltip title="仅从数据库重新读取当前内容">
-                  <Button
-                    size="small"
-                    icon={<ReloadOutlined />}
-                    loading={branchCardsQuery.isFetching}
-                    onClick={() => void refetchBranchCards()}
-                  >
-                    刷新
-                  </Button>
-                </Tooltip>
-                <Button
-                  size="small"
-                  icon={<HistoryOutlined />}
-                  onClick={() => setArchivesOpen(true)}
-                >
-                  历史归档
-                </Button>
-              </>
-            )}
-          </Space>
-          <Space size={8} wrap>
+          <div className="ci-wf-filter-strip__end">
             {viewMode === 'list' && runsQuery.data?.filter_enabled && (runsQuery.data?.enabled_rule_count ?? 0) > 0 && (
               <Tag color="blue" style={{ marginInlineEnd: 0 }}>
                 已启用规则过滤（{runsQuery.data.enabled_rule_count} 条）
               </Tag>
             )}
-            <Segmented
-              size="small"
-              value={viewMode}
-              onChange={(val) => setViewMode(val as WorkflowStatusViewMode)}
-              options={[
-                { value: 'list', label: '列表视图', icon: <UnorderedListOutlined /> },
-                { value: 'branch', label: '分支聚合', icon: <AppstoreOutlined /> },
-              ]}
-            />
-            <Link to="/ci/config?tab=rules">
-              <Button size="small" icon={<SettingOutlined />}>关注配置</Button>
-            </Link>
-          </Space>
+            {viewMode === 'list' && isAdmin && selectedRunIds.length > 0 && (
+              <Space size={6}>
+                <Button
+                  size="small"
+                  type="text"
+                  onClick={() => setSelectedRunIds([])}
+                >
+                  取消选择
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined />}
+                  disabled={deleteMutation.isPending || runsQuery.isPlaceholderData || !runsQuery.data}
+                  loading={deleteMutation.isPending}
+                  onClick={confirmBatchDelete}
+                >
+                  删除 ({selectedRunIds.length})
+                </Button>
+              </Space>
+            )}
+          </div>
         </div>
 
-        {viewMode === 'branch' ? (
-          <WorkflowBranchCardsView
-            data={branchCardsQuery.data}
-            loading={branchCardsQuery.isFetching}
-            canOperateActions={canOperateActions}
-            refreshingRunId={refreshingRunId}
-            rerunningRunId={rerunningRunId}
-            hasDateFilter={Boolean(dateRange[0] || dateRange[1])}
-            onClearDateFilter={handleAllDates}
-            onRefreshRun={(run) => void handleRefreshRun(run)}
-            onRerunFailedJobs={(run) => void handleRerunFailedJobs(run)}
-          />
-        ) : (
-          <RefreshLayout
-            refresh={() => refetchRuns()}
-            refreshing={runsQuery.isFetching}
-            table={(
-              <Table
-                size="middle"
-                columns={columns}
-                dataSource={visibleRuns}
-                rowKey="run_id"
-                rowSelection={{
-                  selectedRowKeys: selectedRunIds,
-                  preserveSelectedRowKeys: true,
-                  onChange: (keys) => setSelectedRunIds(keys.map(Number)),
-                }}
-                loading={runsQuery.isFetching}
-                pagination={{
-                  current: page,
-                  pageSize,
-                  total: totalRuns,
-                  showSizeChanger: true,
-                  pageSizeOptions: ['10', '20', '50', '100'],
-                  showTotal: (total) => (
-                    <span className="daily-table-pagination-total">
-                      <RefreshButton disabled={runsQuery.isFetching} />
-                      <span>共 {total} 条</span>
-                    </span>
-                  ),
-                  onChange: (nextPage, nextPageSize) => {
-                    setPage(nextPageSize === pageSize ? nextPage : 1)
-                    setPageSize(nextPageSize)
-                  },
-                }}
-                scroll={{ x: 1320 }}
-              />
+        {viewMode === 'list' && (
+          <div className="ci-wf-table-body">
+            {runsQuery.isError && (
+              <div className="ci-wf-error-pad">
+                <QueryFailure
+                  subject="Workflow 列表"
+                  hasData={!!runsQuery.data}
+                  error={runsQuery.error}
+                  retrying={runsQuery.isFetching}
+                  onRetry={refetchRuns}
+                />
+              </div>
             )}
-          />
+            {!(runsQuery.isError && !runsQuery.data) && (
+              <div className="ws-table-scroll ci-wf-table-scroll" tabIndex={0}>
+                <RefreshLayout
+                  refresh={() => refetchRuns()}
+                  refreshing={runsQuery.isFetching}
+                  initialLoading={runsQuery.isLoading}
+                  stale={runsQuery.isPlaceholderData}
+                  table={(
+                    <Table
+                      size="middle"
+                      columns={columns}
+                      dataSource={visibleRuns}
+                      rowKey="run_id"
+                      rowSelection={isAdmin ? {
+                        selectedRowKeys: selectedRunIds,
+                        preserveSelectedRowKeys: true,
+                        onChange: (keys) => setSelectedRunIds(keys.map(Number)),
+                      } : undefined}
+                      loading={runsQuery.isLoading}
+                      pagination={{
+                        current: page,
+                        pageSize,
+                        total: totalRuns,
+                        showSizeChanger: true,
+                        pageSizeOptions: ['10', '20', '50', '100'],
+                        showTotal: (total) => (
+                          <span className="daily-table-pagination-total">
+                            <RefreshButton disabled={runsQuery.isFetching} />
+                            <span>共 {total} 条</span>
+                          </span>
+                        ),
+                        onChange: (nextPage, nextPageSize) => {
+                          setPage(nextPageSize === pageSize ? nextPage : 1)
+                          setPageSize(nextPageSize)
+                        },
+                      }}
+                      scroll={visibleRuns.length > 0 ? { x: 1320 } : undefined}
+                    />
+                  )}
+                />
+              </div>
+            )}
+          </div>
         )}
-      </Card>
+      </section>
+
+      {viewMode === 'branch' && (
+        <>
+          {branchCardsQuery.isError && (
+            <QueryFailure
+              subject="分支聚合"
+              hasData={!!branchCardsQuery.data}
+              error={branchCardsQuery.error}
+              retrying={branchCardsQuery.isFetching}
+              onRetry={refetchBranchCards}
+            />
+          )}
+          {!(branchCardsQuery.isError && !branchCardsQuery.data) && (
+            <WorkflowBranchCardsView
+              data={branchCardsQuery.data}
+              loading={branchCardsQuery.isLoading || branchCardsQuery.isPlaceholderData}
+              canOperateActions={canOperateActions}
+              refreshingRunId={refreshingRunId}
+              rerunningRunId={rerunningRunId}
+              hasDateFilter={Boolean(dateRange[0] || dateRange[1])}
+              onClearDateFilter={handleAllDates}
+              onRefreshRun={(run) => void handleRefreshRun(run)}
+              onRerunFailedJobs={(run) => void handleRerunFailedJobs(run)}
+            />
+          )}
+        </>
+      )}
+
       <WorkflowBranchArchivesDrawer
         open={archivesOpen}
         onClose={() => setArchivesOpen(false)}

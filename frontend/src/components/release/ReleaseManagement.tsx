@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import { formatTimezone } from '@/utils/timezone'
 import * as echarts from 'echarts'
+import './ReleaseManagement.css'
 import {
   Alert,
   Button,
@@ -10,7 +11,9 @@ import {
   Col,
   DatePicker,
   Descriptions,
+  Empty,
   Form,
+  Grid,
   Input,
   Modal,
   message,
@@ -47,7 +50,6 @@ import {
   fmtDuration,
   getOverview,
   getRuns,
-  getStatusColor,
   listWorkflows,
   triggerSync,
   getSyncTask,
@@ -64,6 +66,7 @@ import {
   SyncTask,
   type Workflow,
 } from '../../services/releaseManagement'
+import { useChartPalette } from '../../utils/chartPalette'
 import ThirdPartyTab from './ThirdPartyTab'
 import AIEvaluationTab from './AIEvaluationTab'
 import SyncHistoryTab from './SyncHistoryTab'
@@ -73,6 +76,14 @@ import ScheduleSettingsPanel from './ScheduleSettingsPanel'
 const { Title, Text } = Typography
 const { Option } = Select
 
+function statusPresetColor(status: string): string {
+  const s = (status || '').toLowerCase()
+  if (s === 'success' || s === 'completed') return 'success'
+  if (s === 'failure' || s === 'timed_out' || s === 'startup_failure') return 'error'
+  if (s === 'cancelled' || s === 'action_required' || s === 'queued') return 'warning'
+  if (s === 'skipped') return 'default'
+  return 'processing'
+}
 
 interface KPIProps {
   label: string
@@ -83,16 +94,16 @@ interface KPIProps {
 
 function KPICard({ label, value, color, sub }: KPIProps) {
   return (
-    <Card bordered={false} style={{ borderRadius: 10 }}>
+    <Card bordered={false} style={{ borderRadius: 10, height: '100%' }}>
       <div style={{ textAlign: 'center' }}>
-        <div style={{ fontSize: 28, fontWeight: 700, color }}>
+        <div style={{ fontSize: 28, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>
           {value}
         </div>
-        <div style={{ fontSize: 13, color: '#8c8c8c', marginTop: 4 }}>
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
           {label}
         </div>
         {sub && (
-          <div style={{ fontSize: 11, color: '#bfbfbf', marginTop: 2 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
             {sub}
           </div>
         )}
@@ -155,6 +166,8 @@ function EChartBox({ option, height = 300 }: { option: echarts.EChartsOption; he
 }
 
 export default function ReleaseManagement() {
+  const { lg: sideTabs } = Grid.useBreakpoint()
+  const chartPalette = useChartPalette()
   const [workflows, setWorkflows] = useState<Workflow[]>([])
   const [selectedWfId, setSelectedWfId] = useState<number | null>(null)
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
@@ -168,6 +181,9 @@ export default function ReleaseManagement() {
   const [syncTasks, setSyncTasks] = useState<SyncTask[]>([])
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const [analysisData, setAnalysisData] = useState<{ workflow_id: number; workflow_name: string | null; overview: OverviewData; runs: BuildRun[]; total_runs: number } | null>(null)
+  const [runsPage, setRunsPage] = useState(1)
+  const [runsPageSize, setRunsPageSize] = useState(20)
+  const [runsLoading, setRunsLoading] = useState(false)
   const [runDetailOpen, setRunDetailOpen] = useState(false)
   const [runDetailData, setRunDetailData] = useState<{ run: BuildRun; groups: BuildGroup[] } | null>(null)
   const [runDetailLoading, setRunDetailLoading] = useState(false)
@@ -197,6 +213,7 @@ export default function ReleaseManagement() {
       const data = (e as CustomEvent).detail
       setSelectedWfId(data.workflow_id)
       setAnalysisData(data)
+      setRunsPage(1)
       setActiveTab('build')
       message.info('已加载同步采集的数据')
       try {
@@ -218,20 +235,41 @@ export default function ReleaseManagement() {
     }
   }, [])
 
+  const getEffectiveDaysBack = useCallback(() => {
+    if (dateRange && dateRange[0] && dateRange[1]) {
+      const diffDays = dayjs().endOf('day').diff(dateRange[0].startOf('day'), 'day') + 1
+      return Math.min(365, Math.max(1, diffDays))
+    }
+    return daysBack
+  }, [dateRange, daysBack])
+
   // NO auto-load: data only shows after sync completes or "查看构建分析" is used
   // When sync completes, load data from API:
   const loadAnalysisFromSync = useCallback(() => {
     if (!selectedWfId) return
+    const effectiveDaysBack = getEffectiveDaysBack()
     setLoading(true)
+    setRunsPage(1)
     Promise.all([
-      getOverview([selectedWfId], daysBack),
-      getRuns([selectedWfId], statusFilter, null, 1, 50),
+      getOverview([selectedWfId], effectiveDaysBack),
+      getRuns([selectedWfId], statusFilter, null, 1, runsPageSize),
     ])
       .then(([ov, rd]) => {
+        let overview = ov
+        if (dateRange && dateRange[0] && dateRange[1] && ov.timeline?.length) {
+          const rangeStart = dateRange[0].startOf('day')
+          const rangeEnd = dateRange[1].endOf('day')
+          const filteredTimeline = ov.timeline.filter((point) => {
+            const parsed = dayjs(point.created || point.date_full)
+            if (!parsed.isValid()) return true
+            return !parsed.isBefore(rangeStart) && !parsed.isAfter(rangeEnd)
+          })
+          overview = { ...ov, timeline: filteredTimeline }
+        }
         const data = {
           workflow_id: selectedWfId,
           workflow_name: workflows.find(w => w.id === selectedWfId)?.workflow_name || null,
-          overview: ov,
+          overview,
           runs: rd.runs,
           total_runs: rd.total,
         }
@@ -242,7 +280,31 @@ export default function ReleaseManagement() {
       })
       .catch(() => message.error('加载数据失败'))
       .finally(() => setLoading(false))
-  }, [selectedWfId, daysBack, statusFilter, workflows])
+  }, [dateRange, getEffectiveDaysBack, runsPageSize, selectedWfId, statusFilter, workflows])
+
+  const handleRunsPageChange = useCallback(async (nextPage: number, nextPageSize: number) => {
+    const wfId = analysisData?.workflow_id ?? selectedWfId
+    if (!wfId) return
+    const targetPage = nextPageSize !== runsPageSize ? 1 : nextPage
+    setRunsLoading(true)
+    try {
+      const rd = await getRuns([wfId], statusFilter, null, targetPage, nextPageSize)
+      setRunsPage(targetPage)
+      setRunsPageSize(nextPageSize)
+      setAnalysisData((prev) => {
+        if (!prev) return prev
+        const next = { ...prev, runs: rd.runs, total_runs: rd.total }
+        try {
+          sessionStorage.setItem('release-analysis-data', JSON.stringify(next))
+        } catch { /* ignore */ }
+        return next
+      })
+    } catch {
+      message.error('加载运行记录失败')
+    } finally {
+      setRunsLoading(false)
+    }
+  }, [analysisData?.workflow_id, runsPageSize, selectedWfId, statusFilter])
 
   const refreshAnalysis = useRef(loadAnalysisFromSync)
   useEffect(() => { refreshAnalysis.current = loadAnalysisFromSync }, [loadAnalysisFromSync])
@@ -250,7 +312,10 @@ export default function ReleaseManagement() {
   // Poll helper defined early so useEffect can reference it
   const startPollSync = useCallback((taskId: number) => {
     if (pollTimerRef.current) clearInterval(pollTimerRef.current)
+    let inFlight = false
     pollTimerRef.current = setInterval(async () => {
+      if (document.hidden || inFlight) return
+      inFlight = true
       try {
         const task = await getSyncTask(taskId)
         setActiveSyncTask(task)
@@ -260,21 +325,23 @@ export default function ReleaseManagement() {
           // Don't clear immediately — keep showing the final state briefly
           if (task.status === 'completed') {
             message.success('同步完成')
-            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
+            setSyncTasks((await getSyncTasks(null, null, 20, 0)).tasks)
             refreshAnalysis.current()
             /* Notify child tabs that sync data is fresh */
             window.dispatchEvent(new Event('release-sync-completed'))
           } else if (task.status === 'cancelled') {
             message.info('同步任务已终止')
-            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
+            setSyncTasks((await getSyncTasks(null, null, 20, 0)).tasks)
           } else {
             message.error(`同步失败: ${task.error_message || '未知错误'}`)
-            setSyncTasks(await (await getSyncTasks(null, null, 20, 0)).tasks)
+            setSyncTasks((await getSyncTasks(null, null, 20, 0)).tasks)
           }
           // Clear active task after a delay so UI shows final state
           setTimeout(() => setActiveSyncTask(null), 3000)
         }
-      } catch { /* polling error */ }
+      } catch { /* polling error */ } finally {
+        inFlight = false
+      }
     }, 2000)
   }, [])
 
@@ -369,7 +436,7 @@ export default function ReleaseManagement() {
 
   const handleExportExcel = async () => {
     try {
-      const blob = await exportExcel(selectedWfId ? [selectedWfId] : null, daysBack)
+      const blob = await exportExcel(selectedWfId ? [selectedWfId] : null, getEffectiveDaysBack())
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -384,7 +451,7 @@ export default function ReleaseManagement() {
 
   const handleExportPdf = async () => {
     try {
-      const blob = await exportPdf(selectedWfId ? [selectedWfId] : null, daysBack)
+      const blob = await exportPdf(selectedWfId ? [selectedWfId] : null, getEffectiveDaysBack())
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -436,7 +503,7 @@ export default function ReleaseManagement() {
   const getDurationColor = (val: number, avg: number, maxVal: number) => {
     if (!avg || !maxVal) return undefined
     const threshold = avg * 1.5
-    if (val > threshold) return '#ff4d4f'
+    if (val > threshold) return 'var(--status-danger)'
     return undefined
   }
 
@@ -457,15 +524,21 @@ export default function ReleaseManagement() {
   }
 
   const runsColumns = [
-    { title: 'Run ID', dataIndex: 'github_run_id', width: 100, sorter: (a: BuildRun, b: BuildRun) => a.github_run_id - b.github_run_id },
-    { title: '状态', dataIndex: 'status', width: 100, render: (s: string) => <Tag color={getStatusColor(s)}>{statusLabelMap[s?.toLowerCase()] || s}</Tag> },
+    {
+      title: 'Run ID',
+      dataIndex: 'github_run_id',
+      width: 100,
+      sorter: (a: BuildRun, b: BuildRun) => a.github_run_id - b.github_run_id,
+      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
+    },
+    { title: '状态', dataIndex: 'status', width: 100, render: (s: string) => <Tag color={statusPresetColor(s)}>{statusLabelMap[s?.toLowerCase()] || s}</Tag> },
     { title: '分支', dataIndex: 'branch', width: 150, ellipsis: true },
     { title: '事件', dataIndex: 'event', width: 80 },
     { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v: string) => formatTimezone(v) },
-    { title: '排队', dataIndex: 'wait_duration', width: 90, render: (v: number, r: BuildRun) => <span style={{ color: getDurationColor(r.wait_duration, displayOverview?.stats?.avg_wait || 0, displayOverview?.stats?.max_wait || 0) }}>{fmtDuration(v)}</span> },
-    { title: '执行', dataIndex: 'exec_duration', width: 90, render: (v: number, r: BuildRun) => <span style={{ color: getDurationColor(r.exec_duration, avgWall, maxWall) }}>{fmtDuration(v)}</span> },
-    { title: '总耗时', dataIndex: 'wall_duration', width: 90, render: (v: number, r: BuildRun) => <span style={{ color: getDurationColor(r.wall_duration, avgWall, maxWall) }}>{fmtDuration(v)}</span> },
-    { title: 'Job数', dataIndex: 'num_jobs', width: 60 },
+    { title: '排队', dataIndex: 'wait_duration', width: 90, align: 'right' as const, render: (v: number, r: BuildRun) => <span style={{ color: getDurationColor(r.wait_duration, displayOverview?.stats?.avg_wait || 0, displayOverview?.stats?.max_wait || 0), fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+    { title: '执行', dataIndex: 'exec_duration', width: 90, align: 'right' as const, render: (v: number, r: BuildRun) => <span style={{ color: getDurationColor(r.exec_duration, avgWall, maxWall), fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+    { title: '总耗时', dataIndex: 'wall_duration', width: 90, align: 'right' as const, render: (v: number, r: BuildRun) => <span style={{ color: getDurationColor(r.wall_duration, avgWall, maxWall), fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+    { title: 'Job数', dataIndex: 'num_jobs', width: 60, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
   ]
 
   if (!configCheck?.github_configured) {
@@ -526,22 +599,22 @@ export default function ReleaseManagement() {
             key: 'sync-manage',
             label: <><CloudUploadOutlined /> 同步管理</>,
             children: (
-              <Card size="small" bordered={false} style={{ borderRadius: 12, boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }} bodyStyle={{ padding: 0 }}>
+              <Card size="small" bordered={false} style={{ borderRadius: 12, boxShadow: 'var(--shadow-card)', border: '1px solid var(--border-subtle)' }} bodyStyle={{ padding: 0 }}>
                 <Tabs
-                  tabPosition="left"
-                  destroyInactiveTabPane
+                  className="release-sync-tabs"
+                  tabPosition={sideTabs ? 'left' : 'top'}
                   items={[
                     {
                       key: 'manual',
                       label: <span><CloudUploadOutlined /> 手动同步</span>,
                       children: (
-                        <div style={{ padding: '16px 24px' }}>
-                          <Row gutter={[16, 16]}>
-                            <Col xs={24} md={8}>
+                        <div className="release-sync-manual">
+                          <Row gutter={[16, 16]} align="stretch">
+                            <Col xs={24} md={12} xxl={8}>
                               <Card size="small" title={
-                                <><CloudUploadOutlined style={{ marginRight: 6, color: '#1890ff' }} />同步模式</>
+                                <><CloudUploadOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />同步模式</>
                               }
-                              style={{ background: '#fff', borderRadius: 12, boxShadow: '0 1px 4px rgba(0,0,0,0.06)', border: '1px solid #f0f0f0' }}
+                              style={{ background: 'var(--surface-raised)', borderRadius: 12, boxShadow: 'var(--shadow-card)', border: '1px solid var(--border-subtle)', height: '100%' }}
                               bodyStyle={{ padding: '16px 20px' }}>
                                 <Radio.Group
                                   value={syncMode}
@@ -557,11 +630,11 @@ export default function ReleaseManagement() {
                                 </Radio.Group>
                               </Card>
                             </Col>
-                            <Col xs={24} md={8}>
+                            <Col xs={24} md={12} xxl={8}>
                               <Card size="small" title={
-                                <><CalendarOutlined style={{ marginRight: 6, color: '#52c41a' }} />{syncMode === 'incremental' ? '起始日期' : syncMode === 'full' ? '说明' : '时间范围'}</>
+                                <><CalendarOutlined style={{ marginRight: 6, color: 'var(--status-success)' }} />{syncMode === 'incremental' ? '起始日期' : syncMode === 'full' ? '说明' : '时间范围'}</>
                               }
-                              style={{ background: '#fff', borderRadius: 12, boxShadow: '0 1px 4px rgba(0,0,0,0.06)', border: '1px solid #f0f0f0' }}
+                              style={{ background: 'var(--surface-raised)', borderRadius: 12, boxShadow: 'var(--shadow-card)', border: '1px solid var(--border-subtle)', height: '100%' }}
                               bodyStyle={{ padding: '16px 20px' }}>
                                 {syncMode === 'full' ? (
                                   <Alert message="拉取该工作流的全部历史构建记录，耗时较长" type="info" showIcon style={{ fontSize: 13 }} />
@@ -570,7 +643,7 @@ export default function ReleaseManagement() {
                                     value={singleDate}
                                     onChange={(d) => setSingleDate(d)}
                                     placeholder="选择起始日期"
-                                    style={{ width: 220 }}
+                                    style={{ width: '100%' }}
                                     disabledDate={(current) => current && current && current > dayjs().endOf('day')}
                                   />
                                 ) : (
@@ -584,17 +657,17 @@ export default function ReleaseManagement() {
                                       }
                                     }}
                                     placeholder={['起始日期', '截止日期']}
-                                    style={{ width: 340 }}
+                                    style={{ width: '100%' }}
                                   />
                                 )}
                               </Card>
                             </Col>
-                            <Col xs={24} md={8}>
+                            <Col xs={24} xxl={8}>
                               <Card size="small" title={
-                                <><GithubOutlined style={{ marginRight: 6, color: '#722ed1' }} />目标工作流</>
+                                <><GithubOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />目标工作流</>
                               }
                               extra={
-                                <Space>
+                                <Space wrap>
                                   {workflows.length > 1 ? (
                                     <Button icon={<GlobalOutlined />} onClick={() => { discoverForm.setFieldsValue({ owner: configCheck?.github_owner, repo: configCheck?.github_repo }); setDiscoverModalOpen(true); }}>
                                       发现
@@ -615,10 +688,10 @@ export default function ReleaseManagement() {
                                   </Button>
                                 </Space>
                               }
-                              style={{ background: '#fff', borderRadius: 12, boxShadow: '0 1px 4px rgba(0,0,0,0.06)', border: '1px solid #f0f0f0' }}
+                              style={{ background: 'var(--surface-raised)', borderRadius: 12, boxShadow: 'var(--shadow-card)', border: '1px solid var(--border-subtle)', height: '100%' }}
                               bodyStyle={{ padding: '16px 20px' }}>
                                 <Select
-                                  placeholder="选择工作流（留空则同步全部）"
+                                  placeholder="请选择目标工作流"
                                   value={selectedWfId}
                                   onChange={setSelectedWfId}
                                   style={{ width: '100%' }}
@@ -634,20 +707,20 @@ export default function ReleaseManagement() {
                           </Row>
 
                           {activeSyncTask && (
-                            <Card size="small" style={{ background: '#fff', borderRadius: 12, boxShadow: '0 1px 4px rgba(0,0,0,0.06)', border: '1px solid #f0f0f0', marginTop: 16 }}
+                            <Card size="small" style={{ background: 'var(--surface-raised)', borderRadius: 12, boxShadow: 'var(--shadow-card)', border: '1px solid var(--border-subtle)', marginTop: 16 }}
                               bodyStyle={{ padding: '16px 20px' }}>
                               <Space style={{ marginBottom: 6 }}>
                                 {(activeSyncTask.status === 'running' || activeSyncTask.status === 'pending')
                                   ? <Tag color="processing"><ClockCircleOutlined /> 执行中</Tag>
                                   : <Tag color="default"><ClockCircleOutlined /> 等待中</Tag>}
-                                <Text type="secondary" style={{ fontSize: 12 }}>
+                                <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
                                   {activeSyncTask.processed_items}/{activeSyncTask.total_items} 构建记录
                                 </Text>
                               </Space>
                               <Progress
                                 percent={activeSyncTask.progress || 0}
                                 status={activeSyncTask.status === 'failed' ? 'exception' : 'active'}
-                                strokeColor={{ '0%': '#108ee9', '100%': '#87d068' }}
+                                strokeColor={{ '0%': chartPalette.brand, '100%': chartPalette.success }}
                                 size="small"
                               />
                             </Card>
@@ -667,7 +740,7 @@ export default function ReleaseManagement() {
                       key: 'schedule',
                       label: <span><ClockCircleOutlined /> 定时设置</span>,
                       children: (
-                        <div style={{ padding: '0 24px' }}>
+                        <div className="release-sync-schedule">
                           <ScheduleSettingsPanel
                             workflows={workflows.filter((w) => w.enabled).map((w) => ({ id: w.id, workflow_name: w.workflow_name }))}
                           />
@@ -686,157 +759,241 @@ export default function ReleaseManagement() {
             children: (
               <>
                 <Card bordered={false} style={{ marginBottom: 16 }}>
-                  <Space wrap size="middle" align="center" style={{ marginBottom: 8 }}>
-                    <Text strong>工作流:</Text>
-                    <Select placeholder="选择工作流" value={selectedWfId} onChange={setSelectedWfId} style={{ width: 260 }} showSearch filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}>
-                      {workflows.filter((w) => w.enabled).map((w) => (<Option key={w.id} value={w.id} label={w.workflow_name}>{w.workflow_name}</Option>))}
-                    </Select>
-                    <Text strong>日期范围:</Text>
-                    <DatePicker.RangePicker
-                      value={dateRange}
-                      onChange={(dates) => {
-                        if (dates && dates.length === 2) {
-                          setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs])
-                        } else {
-                          setDateRange(null)
-                        }
-                      }}
-                      presets={[
-                        { label: '最近7天', value: [dayjs().subtract(7, 'day'), dayjs()] },
-                        { label: '最近14天', value: [dayjs().subtract(14, 'day'), dayjs()] },
-                        { label: '最近30天', value: [dayjs().subtract(30, 'day'), dayjs()] },
-                        { label: '最近60天', value: [dayjs().subtract(60, 'day'), dayjs()] },
-                        { label: '最近90天', value: [dayjs().subtract(90, 'day'), dayjs()] },
-                      ]}
-                    />
-                    {!dateRange && (
-                      <Select value={daysBack} onChange={setDaysBack} style={{ width: 80 }}>
-                        <Option value={7}>7 天</Option>
-                        <Option value={14}>14 天</Option>
-                        <Option value={30}>30 天</Option>
-                        <Option value={60}>60 天</Option>
-                        <Option value={90}>90 天</Option>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                    <Space className="release-analysis-filters" wrap size={12} align="center">
+                      <Text strong>工作流:</Text>
+                      <Select placeholder="选择工作流" value={selectedWfId} onChange={setSelectedWfId} style={{ width: 260 }} showSearch filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}>
+                        {workflows.filter((w) => w.enabled).map((w) => (<Option key={w.id} value={w.id} label={w.workflow_name}>{w.workflow_name}</Option>))}
                       </Select>
-                    )}
-                    <Text strong>状态:</Text>
-                    <Select allowClear placeholder="全部" value={statusFilter} onChange={(v) => setStatusFilter(v)} style={{ width: 120 }}>
-                      <Option value="success">成功</Option>
-                      <Option value="failure">失败</Option>
-                      <Option value="cancelled">取消</Option>
-                    </Select>
-                    <Button type="primary" icon={<SearchOutlined />} onClick={loadAnalysisFromSync}>
-                      查询
-                    </Button>
-                    <Button icon={<DownloadOutlined />} onClick={handleExportExcel} disabled={!displayOverview || !displayOverview.stats.total}>
-                      导出 Excel
-                    </Button>
-                    <Button icon={<FilePdfOutlined />} onClick={handleExportPdf} disabled={!displayOverview || !displayOverview.stats.total}>
-                      导出 PDF
-                    </Button>
-                  </Space>
+                      <Text strong>日期范围:</Text>
+                      <DatePicker.RangePicker
+                        value={dateRange}
+                        onChange={(dates) => {
+                          if (dates && dates.length === 2) {
+                            setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs])
+                          } else {
+                            setDateRange(null)
+                          }
+                        }}
+                        presets={[
+                          { label: '最近7天', value: [dayjs().subtract(7, 'day'), dayjs()] },
+                          { label: '最近14天', value: [dayjs().subtract(14, 'day'), dayjs()] },
+                          { label: '最近30天', value: [dayjs().subtract(30, 'day'), dayjs()] },
+                          { label: '最近60天', value: [dayjs().subtract(60, 'day'), dayjs()] },
+                          { label: '最近90天', value: [dayjs().subtract(90, 'day'), dayjs()] },
+                        ]}
+                      />
+                      {!dateRange && (
+                        <Select value={daysBack} onChange={setDaysBack} style={{ width: 80 }}>
+                          <Option value={7}>7 天</Option>
+                          <Option value={14}>14 天</Option>
+                          <Option value={30}>30 天</Option>
+                          <Option value={60}>60 天</Option>
+                          <Option value={90}>90 天</Option>
+                        </Select>
+                      )}
+                      <Text strong>状态:</Text>
+                      <Select allowClear placeholder="全部" value={statusFilter} onChange={(v) => setStatusFilter(v)} style={{ width: 120 }}>
+                        <Option value="success">成功</Option>
+                        <Option value="failure">失败</Option>
+                        <Option value="cancelled">取消</Option>
+                      </Select>
+                    </Space>
+                    <Space wrap size={8}>
+                      <Button type="primary" icon={<SearchOutlined />} onClick={loadAnalysisFromSync}>
+                        查询
+                      </Button>
+                      <Button icon={<DownloadOutlined />} onClick={handleExportExcel} disabled={!displayOverview || !displayOverview.stats.total}>
+                        导出 Excel
+                      </Button>
+                      <Button icon={<FilePdfOutlined />} onClick={handleExportPdf} disabled={!displayOverview || !displayOverview.stats.total}>
+                        导出 PDF
+                      </Button>
+                    </Space>
+                  </div>
                 </Card>
 
                 {displayOverview && (
                   <>
-                    <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-                      <Col span={6}>
-                        <KPICard label="总运行次数" value={displayOverview.stats.total} color="#1890ff" sub={`成功 ${displayOverview.stats.successful} / 失败 ${displayOverview.stats.failed}`} />
+                    <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
+                      <Col xs={24} sm={12} xl={6}>
+                        <KPICard label="总运行次数" value={displayOverview.stats.total} color="var(--brand-600)" sub={`成功 ${displayOverview.stats.successful} / 失败 ${displayOverview.stats.failed}`} />
                       </Col>
-                      <Col span={6}>
-                        <KPICard label="成功率" value={`${displayOverview.stats.success_rate}%`} color={displayOverview.stats.success_rate >= 80 ? '#52c41a' : '#ff4d4f'} sub={`异常慢构建 ${displayOverview.stats.abnormal_count} 次`} />
+                      <Col xs={24} sm={12} xl={6}>
+                        <KPICard label="成功率" value={`${displayOverview.stats.success_rate}%`} color={displayOverview.stats.success_rate >= 80 ? 'var(--status-success)' : 'var(--status-danger)'} sub={`异常慢构建 ${displayOverview.stats.abnormal_count} 次`} />
                       </Col>
-                      <Col span={6}>
-                        <KPICard label="平均执行耗时" value={fmtDuration(displayOverview.stats.avg_exec)} color="#722ed1" sub={`最短 ${fmtDuration(displayOverview.stats.min_exec)} / 最长 ${fmtDuration(displayOverview.stats.max_exec)}`} />
+                      <Col xs={24} sm={12} xl={6}>
+                        <KPICard label="平均执行耗时" value={fmtDuration(displayOverview.stats.avg_exec)} color="var(--brand-600)" sub={`最短 ${fmtDuration(displayOverview.stats.min_exec)} / 最长 ${fmtDuration(displayOverview.stats.max_exec)}`} />
                       </Col>
-                      <Col span={6}>
-                        <KPICard label="耗时波动系数" value={`${displayOverview.stats.cv_exec}%`} color={displayOverview.stats.cv_exec > 50 ? '#ff4d4f' : displayOverview.stats.cv_exec > 30 ? '#faad14' : '#52c41a'} sub={`平均排队 ${fmtDuration(displayOverview.stats.avg_wait)}`} />
+                      <Col xs={24} sm={12} xl={6}>
+                        <KPICard label="耗时波动系数" value={`${displayOverview.stats.cv_exec}%`} color={displayOverview.stats.cv_exec > 50 ? 'var(--status-danger)' : displayOverview.stats.cv_exec > 30 ? 'var(--status-warning)' : 'var(--status-success)'} sub={`平均排队 ${fmtDuration(displayOverview.stats.avg_wait)}`} />
                       </Col>
                     </Row>
 
-                    <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-                      <Col span={16}>
-                        <Card bordered={false} title="构建耗时趋势（排队 vs 执行）">
+                    <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
+                      <Col xs={24} xl={16}>
+                        <Card bordered={false} title="构建耗时趋势（排队 vs 执行）" style={{ height: '100%' }}>
                           {displayOverview.timeline?.length ? (
                             <EChartBox
                               height={400}
                               option={{
-                                tooltip: { trigger: 'axis', formatter: (params) => { const item = Array.isArray(params) ? params[0] : params; const idx = item.dataIndex; return `${item.name}<br/>排队 ${fmtDuration(displayOverview.timeline[idx].wait)}<br/>执行 ${fmtDuration(displayOverview.timeline[idx].exec)}<br/>合计 ${fmtDuration(displayOverview.timeline[idx].wall)}`; } },
-                                legend: { data: ['排队等待', '实际执行'], top: 0, textStyle: { fontSize: 11 } },
+                                tooltip: {
+                                  trigger: 'axis',
+                                  backgroundColor: chartPalette.tooltipBg,
+                                  borderColor: chartPalette.tooltipBorder,
+                                  textStyle: { color: chartPalette.text },
+                                  formatter: (params) => { const item = Array.isArray(params) ? params[0] : params; const idx = item.dataIndex; return `${item.name}<br/>排队 ${fmtDuration(displayOverview.timeline[idx].wait)}<br/>执行 ${fmtDuration(displayOverview.timeline[idx].exec)}<br/>合计 ${fmtDuration(displayOverview.timeline[idx].wall)}`; },
+                                },
+                                legend: { data: ['排队等待', '实际执行'], top: 0, textStyle: { fontSize: 11, color: chartPalette.textSecondary } },
                                 grid: { left: 50, right: 16, top: 36, bottom: 40 },
-                                xAxis: { type: 'category', data: displayOverview.timeline.map((d) => `${d.date_full || d.date} #${String(d.run_id).slice(-4)}`), axisLabel: { fontSize: 9, interval: Math.max(0, Math.floor(displayOverview.timeline!.length / 15) - 1), rotate: 30 } },
-                                yAxis: { type: 'value', name: '秒' },
+                                xAxis: {
+                                  type: 'category',
+                                  data: displayOverview.timeline.map((d) => `${d.date_full || d.date} #${String(d.run_id).slice(-4)}`),
+                                  axisLine: { lineStyle: { color: chartPalette.axis } },
+                                  axisTick: { show: false },
+                                  axisLabel: { fontSize: 9, color: chartPalette.textTertiary, interval: Math.max(0, Math.floor(displayOverview.timeline!.length / 15) - 1), rotate: 30 },
+                                },
+                                yAxis: {
+                                  type: 'value',
+                                  name: '秒',
+                                  nameTextStyle: { color: chartPalette.textTertiary },
+                                  axisLabel: { color: chartPalette.textTertiary },
+                                  splitLine: { lineStyle: { color: chartPalette.grid, type: 'dashed' } },
+                                },
                                 series: [
-                                  { name: '排队等待', type: 'bar', stack: 't', data: displayOverview.timeline.map((d) => d.wait), itemStyle: { color: 'rgba(250,173,20,0.7)' } },
-                                  { name: '实际执行', type: 'bar', stack: 't', data: displayOverview.timeline.map((d) => d.exec), itemStyle: { color: 'rgba(24,144,255,0.7)' } },
+                                  { name: '排队等待', type: 'bar', stack: 't', data: displayOverview.timeline.map((d) => d.wait), itemStyle: { color: chartPalette.warning } },
+                                  { name: '实际执行', type: 'bar', stack: 't', data: displayOverview.timeline.map((d) => d.exec), itemStyle: { color: chartPalette.brand } },
                                 ],
                               }}
                             />
                           ) : (
-                            <div style={{ textAlign: 'center', padding: 40, color: '#bfbfbf' }}>暂无数据</div>
+                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" style={{ padding: '48px 0' }} />
                           )}
                         </Card>
                       </Col>
-                      <Col span={8}>
-                        <Card bordered={false} title="Phase 耗时分布">
+                      <Col xs={24} xl={8}>
+                        <Card bordered={false} title="Phase 耗时分布" style={{ height: '100%' }}>
                           {displayOverview.phase_data?.length ? (
                             <div>
                               <EChartBox
                                 height={200}
                                 option={{
-                                  tooltip: { formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; const pd = displayOverview.phase_data.find((d) => d.name === p.name); const totalAll = displayOverview.phase_data.reduce((s, d) => s + d.total, 0); return `${p.name}<br/>总耗时: ${fmtDuration(Number(p.value))}<br/>占比: ${(Number(p.value) / totalAll * 100).toFixed(1)}%<br/>次数: ${pd?.count || 0}<br/>平均: ${fmtDuration(pd?.avg || 0)}<br/>最长: ${fmtDuration(pd?.max || 0)}`; } },
-                                  series: [{ type: 'pie', radius: ['40%', '70%'], center: ['50%', '55%'], data: displayOverview.phase_data.map((d, i) => ({ name: d.name, value: d.total, itemStyle: { color: ['#5b8ff9', '#5ada7a', '#fd9a31', '#e06024', '#9f7aea', '#17a2b8'][i % 6] } })), label: { formatter: '{b} {d}%', fontSize: 11 } }],
+                                  tooltip: {
+                                    backgroundColor: chartPalette.tooltipBg,
+                                    borderColor: chartPalette.tooltipBorder,
+                                    textStyle: { color: chartPalette.text },
+                                    formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; const pd = displayOverview.phase_data.find((d) => d.name === p.name); const totalAll = displayOverview.phase_data.reduce((s, d) => s + d.total, 0); return `${p.name}<br/>总耗时: ${fmtDuration(Number(p.value))}<br/>占比: ${(Number(p.value) / totalAll * 100).toFixed(1)}%<br/>次数: ${pd?.count || 0}<br/>平均: ${fmtDuration(pd?.avg || 0)}<br/>最长: ${fmtDuration(pd?.max || 0)}`; },
+                                  },
+                                  series: [{
+                                    type: 'pie',
+                                    radius: ['40%', '70%'],
+                                    center: ['50%', '55%'],
+                                    data: displayOverview.phase_data.map((d, i) => ({
+                                      name: d.name,
+                                      value: d.total,
+                                      itemStyle: { color: chartPalette.series[i % chartPalette.series.length] },
+                                    })),
+                                    label: { formatter: '{b} {d}%', fontSize: 11, color: chartPalette.textSecondary },
+                                  }],
                                 }}
                               />
                               <Table dataSource={displayOverview.phase_data} rowKey="name" size="small" pagination={false} bordered
                                 style={{ marginTop: 8 }}
                                 columns={[
                                   { title: 'Phase', dataIndex: 'name', key: 'name', render: (v: string) => <Text strong style={{ fontSize: 12 }}>{v}</Text> },
-                                  { title: '次数', dataIndex: 'count', key: 'count', width: 50, align: 'center' as const, render: (v: number) => <Text style={{ fontSize: 12 }}>{v}</Text> },
-                                  { title: '平均', dataIndex: 'avg', key: 'avg', width: 70, render: (v: number) => <Text style={{ fontSize: 12 }}>{fmtDuration(v)}</Text> },
-                                  { title: '最长', dataIndex: 'max', key: 'max', width: 70, render: (v: number) => <Text style={{ fontSize: 12 }}>{fmtDuration(v)}</Text> },
+                                  { title: '次数', dataIndex: 'count', key: 'count', width: 50, align: 'center' as const, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{v}</Text> },
+                                  { title: '平均', dataIndex: 'avg', key: 'avg', width: 70, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text> },
+                                  { title: '最长', dataIndex: 'max', key: 'max', width: 70, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text> },
                                 ]} />
                             </div>
                           ) : (
-                            <div style={{ textAlign: 'center', padding: 40, color: '#bfbfbf' }}>暂无数据</div>
+                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" style={{ padding: '48px 0' }} />
                           )}
                         </Card>
                       </Col>
                     </Row>
 
-                    <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-                      <Col span={12}>
-                        <Card bordered={false} title="架构耗时对比">
+                    <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
+                      <Col xs={24} xl={12}>
+                        <Card bordered={false} title="架构耗时对比" style={{ height: '100%' }}>
                           {displayOverview.arch_data?.length ? (
                             <EChartBox
                               height={280}
                               option={{
-                                tooltip: { formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; return `${p.name}: 总耗时 ${fmtDuration(Number(p.value))}` } },
+                                tooltip: {
+                                  backgroundColor: chartPalette.tooltipBg,
+                                  borderColor: chartPalette.tooltipBorder,
+                                  textStyle: { color: chartPalette.text },
+                                  formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; return `${p.name}: 总耗时 ${fmtDuration(Number(p.value))}` },
+                                },
                                 grid: { left: 60, right: 20, top: 20, bottom: 30 },
-                                xAxis: { type: 'category', data: displayOverview.arch_data.map((d) => d.name) },
-                                yAxis: { type: 'value', name: '秒' },
-                                series: [{ type: 'bar', data: displayOverview.arch_data.map((d) => d.total), name: '总耗时' }],
+                                xAxis: {
+                                  type: 'category',
+                                  data: displayOverview.arch_data.map((d) => d.name),
+                                  axisLine: { lineStyle: { color: chartPalette.axis } },
+                                  axisTick: { show: false },
+                                  axisLabel: { color: chartPalette.textTertiary },
+                                },
+                                yAxis: {
+                                  type: 'value',
+                                  name: '秒',
+                                  nameTextStyle: { color: chartPalette.textTertiary },
+                                  axisLabel: { color: chartPalette.textTertiary },
+                                  splitLine: { lineStyle: { color: chartPalette.grid, type: 'dashed' } },
+                                },
+                                series: [{
+                                  type: 'bar',
+                                  data: displayOverview.arch_data.map((d) => d.total),
+                                  name: '总耗时',
+                                  itemStyle: { color: chartPalette.brand, borderRadius: [4, 4, 0, 0] },
+                                }],
                               }}
                             />
                           ) : (
-                            <div style={{ textAlign: 'center', padding: 40, color: '#bfbfbf' }}>暂无数据</div>
+                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" style={{ padding: '48px 0' }} />
                           )}
                         </Card>
                       </Col>
-                      <Col span={12}>
-                        <Card bordered={false} title="Top 15 最耗时 Step">
+                      <Col xs={24} xl={12}>
+                        <Card bordered={false} title="Top 15 最耗时 Step" style={{ height: '100%' }}>
                           {displayOverview.step_data?.length ? (
                             <EChartBox
                               height={280}
                               option={{
-                                tooltip: { formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; const step = displayOverview.step_data[p.dataIndex]; return `${step.name}: 平均 ${fmtDuration(step.avg)}, 共 ${step.count} 次` } },
+                                tooltip: {
+                                  backgroundColor: chartPalette.tooltipBg,
+                                  borderColor: chartPalette.tooltipBorder,
+                                  textStyle: { color: chartPalette.text },
+                                  formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; const step = displayOverview.step_data[p.dataIndex]; return `${step.name}: 平均 ${fmtDuration(step.avg)}, 共 ${step.count} 次` },
+                                },
                                 grid: { left: 160, right: 60, top: 10, bottom: 20 },
-                                xAxis: { type: 'value', name: '秒' },
-                                yAxis: { type: 'category', data: displayOverview.step_data.slice(0, 15).map((d) => d.name), axisLabel: { fontSize: 10 } },
-                                series: [{ type: 'bar', data: displayOverview.step_data.slice(0, 15).map((d) => ({ value: d.avg, name: d.name, count: d.count, itemStyle: { color: '#fd9a31' } })) }],
+                                xAxis: {
+                                  type: 'value',
+                                  name: '秒',
+                                  nameTextStyle: { color: chartPalette.textTertiary },
+                                  axisLabel: { color: chartPalette.textTertiary },
+                                  splitLine: { lineStyle: { color: chartPalette.grid, type: 'dashed' } },
+                                },
+                                yAxis: {
+                                  type: 'category',
+                                  data: displayOverview.step_data.slice(0, 15).map((d) => d.name),
+                                  axisLine: { lineStyle: { color: chartPalette.axis } },
+                                  axisTick: { show: false },
+                                  axisLabel: { fontSize: 10, color: chartPalette.textTertiary },
+                                },
+                                series: [{
+                                  type: 'bar',
+                                  data: displayOverview.step_data.slice(0, 15).map((d) => ({
+                                    value: d.avg,
+                                    name: d.name,
+                                    count: d.count,
+                                    itemStyle: { color: chartPalette.warning, borderRadius: [0, 4, 4, 0] },
+                                  })),
+                                }],
                               }}
                             />
                           ) : (
-                            <div style={{ textAlign: 'center', padding: 40, color: '#bfbfbf' }}>暂无数据</div>
+                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" style={{ padding: '48px 0' }} />
                           )}
                         </Card>
                       </Col>
@@ -857,11 +1014,11 @@ export default function ReleaseManagement() {
                           }}
                           columns={[
                             { title: 'Target', dataIndex: 'name', key: 'name', ellipsis: { showTitle: true } },
-                            { title: '次数', dataIndex: 'count', key: 'count', width: 70, align: 'center' as const },
-                            { title: '平均', dataIndex: 'avg', key: 'avg', width: 100, align: 'right' as const, render: (v: number) => fmtDuration(v) },
-                            { title: '最短', dataIndex: 'min', key: 'min', width: 100, align: 'right' as const, render: (v: number) => fmtDuration(v) },
-                            { title: '最长', dataIndex: 'max', key: 'max', width: 100, align: 'right' as const, render: (v: number) => fmtDuration(v) },
-                            { title: '总耗时', dataIndex: 'total', key: 'total', width: 110, align: 'right' as const, render: (v: number) => fmtDuration(v) },
+                            { title: '次数', dataIndex: 'count', key: 'count', width: 70, align: 'center' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
+                            { title: '平均', dataIndex: 'avg', key: 'avg', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+                            { title: '最短', dataIndex: 'min', key: 'min', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+                            { title: '最长', dataIndex: 'max', key: 'max', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+                            { title: '总耗时', dataIndex: 'total', key: 'total', width: 110, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
                           ]}
                         />
                       </Card>
@@ -875,8 +1032,17 @@ export default function ReleaseManagement() {
                       dataSource={displayRuns}
                       rowKey="id"
                       size="small"
+                      loading={runsLoading}
                       scroll={{ x: 900 }}
-                      pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }}
+                      pagination={{
+                        current: runsPage,
+                        pageSize: runsPageSize,
+                        total: displayTotal,
+                        showSizeChanger: true,
+                        pageSizeOptions: [10, 20, 50, 100],
+                        showTotal: (t) => `共 ${t} 条`,
+                        onChange: (page, size) => { void handleRunsPageChange(page, size) },
+                      }}
                       columns={runsColumns}
                       onRow={(record) => ({ style: { cursor: 'pointer' }, onClick: () => handleViewRunDetail(record.id) })}
                     />
@@ -911,7 +1077,7 @@ export default function ReleaseManagement() {
             <>
               <Descriptions column={{ xs: 1, sm: 2, md: 4 }} bordered size="small" style={{ marginBottom: 16 }}>
                 <Descriptions.Item label="状态">
-                  <Tag color={getStatusColor(runDetailData.run.status)}>
+                  <Tag color={statusPresetColor(runDetailData.run.status)}>
                     {statusLabelMap[runDetailData.run.status?.toLowerCase()] || runDetailData.run.status}
                   </Tag>
                 </Descriptions.Item>
@@ -929,25 +1095,27 @@ export default function ReleaseManagement() {
                 </Descriptions.Item>
               </Descriptions>
 
-              <Space size="middle" style={{ width: '100%', justifyContent: 'space-around', marginBottom: 24 }}>
+              <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 24 }}>
                 {[
                   { label: '排队时间', value: fmtDuration(runDetailData.run.wait_duration) },
                   { label: '执行时间', value: fmtDuration(runDetailData.run.exec_duration) },
                   { label: '总耗时', value: fmtDuration(runDetailData.run.wall_duration) },
                   { label: 'Job 数', value: runDetailData.run.num_jobs },
                 ].map((c) => (
-                  <Card key={c.label} bordered={false} style={{ flex: 1, textAlign: 'center', borderRadius: 8, background: '#fafafa' }}>
-                    <div style={{ fontSize: 22, fontWeight: 700, color: '#1890ff' }}>{c.value}</div>
-                    <div style={{ fontSize: 12, color: '#8c8c8c', marginTop: 4 }}>{c.label}</div>
-                  </Card>
+                  <Col key={c.label} xs={12} sm={6}>
+                    <Card bordered={false} style={{ height: '100%', textAlign: 'center', borderRadius: 8, background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}>
+                      <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }}>{c.value}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>{c.label}</div>
+                    </Card>
+                  </Col>
                 ))}
-              </Space>
+              </Row>
 
               {runDetailData.run.conclusion_summary && Object.keys(runDetailData.run.conclusion_summary).length > 0 && (
                 <Card bordered={false} title="结果汇总" style={{ marginBottom: 16 }}>
                   <Space wrap>
                     {Object.entries(runDetailData.run.conclusion_summary).map(([key, val]) => (
-                      <Tag key={key} color={getStatusColor(key)}>{key}: {val}</Tag>
+                      <Tag key={key} color={statusPresetColor(key)}>{key}: {val}</Tag>
                     ))}
                   </Space>
                 </Card>
@@ -1019,10 +1187,10 @@ export default function ReleaseManagement() {
                             )}
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifySelf: 'end' }}>
-                            <Tag color={getStatusColor(g.status)} style={{ marginInlineEnd: 0 }}>
+                            <Tag color={statusPresetColor(g.status)} style={{ marginInlineEnd: 0 }}>
                               {statusLabelMap[g.status?.toLowerCase()] || g.status}
                             </Tag>
-                            <Text type="secondary" style={{ whiteSpace: 'nowrap', minWidth: 64, textAlign: 'right' }}>
+                            <Text type="secondary" style={{ whiteSpace: 'nowrap', minWidth: 64, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                               {fmtDuration(g.total_duration)}
                             </Text>
                           </div>
@@ -1031,9 +1199,9 @@ export default function ReleaseManagement() {
                       children: (
                         <Table rowKey="number" size="small" dataSource={g.steps} pagination={false} scroll={{ y: 320, x: 560 }} columns={[
                           { title: '步骤名称', dataIndex: 'name', key: 'name', ellipsis: { showTitle: true } },
-                          { title: '编号', dataIndex: 'number', key: 'number', width: 80, align: 'center' as const },
-                          { title: '状态', dataIndex: 'status', key: 'status', width: 100, render: (s: string) => <Tag color={getStatusColor(s)}>{statusLabelMap[s?.toLowerCase()] || s}</Tag> },
-                          { title: '耗时', dataIndex: 'duration', key: 'duration', width: 100, align: 'right' as const, render: (v: number) => fmtDuration(v) },
+                          { title: '编号', dataIndex: 'number', key: 'number', width: 80, align: 'center' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
+                          { title: '状态', dataIndex: 'status', key: 'status', width: 100, render: (s: string) => <Tag color={statusPresetColor(s)}>{statusLabelMap[s?.toLowerCase()] || s}</Tag> },
+                          { title: '耗时', dataIndex: 'duration', key: 'duration', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
                         ]} />
                       ),
                     }))}
@@ -1084,9 +1252,9 @@ export default function ReleaseManagement() {
         {discoveredWorkflows.length > 0 && (
           <Card size="small" title={`工作流列表 (${discoveredWorkflows.length})`} style={{ marginTop: 16, maxHeight: 360, overflow: 'auto' }}>
             {discoveredWorkflows.map((w, i) => (
-              <div key={w.id ?? i} style={{ marginBottom: 8, padding: '4px 0', borderBottom: i < discoveredWorkflows.length - 1 ? '1px solid #f0f0f0' : 'none' }}>
+              <div key={w.id ?? i} style={{ marginBottom: 8, padding: '4px 0', borderBottom: i < discoveredWorkflows.length - 1 ? '1px solid var(--border-subtle)' : 'none' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {w.enabled ? <Tag color="green">已启用</Tag> : <Tag color="default">已禁用</Tag>}
+                  {w.enabled ? <Tag color="success">已启用</Tag> : <Tag color="default">已禁用</Tag>}
                   <Tag color="blue">{w.workflow_type || 'other'}</Tag>
                   <Text strong style={{ fontSize: 13 }}>{w.workflow_name}</Text>
                 </div>

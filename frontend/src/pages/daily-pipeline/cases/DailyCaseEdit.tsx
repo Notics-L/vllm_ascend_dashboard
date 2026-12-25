@@ -1,4 +1,5 @@
-import { Alert, Button, Form, Result, Space, Spin, message } from 'antd'
+import { Alert, Button, Form, Result, Space, message } from 'antd'
+import { LoadingState } from '../../../components/LoadingFeedback'
 import { isAxiosError } from 'axios'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useDailyCaseMutations, useDailyCases } from '../../../hooks/useDailyPipeline'
@@ -35,7 +36,7 @@ function DailyCaseEdit() {
 
   return (
     <DailyCasePage title="编辑 Daily 用例" saving={updateCase.isPending} onBack={returnToCases}>
-      {isLoading ? <Spin /> : isError ? (
+      {isLoading ? <LoadingState label="正在加载用例…" /> : isError ? (
         <Alert type="error" showIcon message="Daily 用例加载失败" action={
           <Button size="small" loading={isFetching} onClick={() => void refetch()}>重试</Button>
         } />

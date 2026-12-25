@@ -1,27 +1,31 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { ArrowRightOutlined } from '@ant-design/icons'
 import { Statistic, type StatisticProps } from 'antd'
 import './MetricTile.css'
-
-const GlassCard = lazy(() =>
-  import('./liquid-glass/glass-card').catch(() => ({ default: () => <></> })),
-)
 
 type MetricTileProps = Pick<StatisticProps, 'value' | 'precision' | 'suffix'> & {
   label: ReactNode
   icon?: ReactNode
   tone?: 'blue' | 'indigo' | 'slate' | 'warning' | 'danger' | 'success'
   action?: { label: string; onClick: () => void }
+  className?: string
 }
 
-export default function MetricTile({ label, icon, tone = 'blue', action, ...stat }: MetricTileProps) {
+export default function MetricTile({ label, icon, tone = 'blue', action, className, ...stat }: MetricTileProps) {
+  const classes = [
+    'metric-tile',
+    `metric-tile--${tone}`,
+    action ? 'metric-tile--interactive' : '',
+    className ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
   return (
-    <div className={`metric-tile metric-tile--${tone}`}>
+    <div className={classes}>
       {icon && (
         <>
-          <Suspense fallback={null}>
-            <GlassCard className="metric-lens" material="tinted" surface="liquid" aria-hidden="true" />
-          </Suspense>
+          <span className="metric-lens" aria-hidden="true" />
           <span className="metric-symbol" aria-hidden="true">{icon}</span>
         </>
       )}

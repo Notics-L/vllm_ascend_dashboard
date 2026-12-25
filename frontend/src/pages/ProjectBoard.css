@@ -11,6 +11,50 @@
 }
 
 /* Descriptions */
+.stripe-project-page .project-commit {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.stripe-project-page .project-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.stripe-project-page .project-compare-form {
+  row-gap: 12px;
+  margin-bottom: 20px;
+}
+
+.stripe-project-page .project-compare-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.stripe-project-page .project-modal-center {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  padding: 24px;
+}
+
+.stripe-project-page .project-num {
+  font-variant-numeric: tabular-nums;
+}
+
 .stripe-project-page .ant-descriptions-item-label {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);

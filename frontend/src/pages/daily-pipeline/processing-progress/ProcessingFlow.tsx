@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { Badge, Button, Descriptions, Drawer, List, Space, Spin, Typography } from 'antd'
+import { Badge, Button, Descriptions, Drawer, List, Space, Typography } from 'antd'
 import type { DailyFailedCaseDetail, DailyProcessingStage, DailyVersionFlow } from '../../../types/dailyPipeline'
 import { formatCollectionTime } from '../collection/collectionDisplay'
 import { processingTimelinePaths } from './processingTimelinePaths'
@@ -11,14 +11,14 @@ import VersionCompatibilityFlow from './VersionCompatibilityFlow'
 import './ProcessingProgress.css'
 
 const stageStatus = {
-  discarded: { label: '已废弃', color: '#8c8c8c' },
-  ended: { label: '已结束', color: '#8c8c8c' },
-  pending: { label: '未开始', color: '#8c8c8c' },
-  reset: { label: '待重新处理', color: '#d48806' },
-  waiting: { label: '等待执行', color: '#1677ff' },
-  running: { label: '进行中', color: '#1677ff' },
-  completed: { label: '已完成', color: '#389e0d' },
-  failed: { label: '处理失败', color: '#cf1322' },
+  discarded: { label: '已废弃', color: 'var(--text-tertiary)' },
+  ended: { label: '已结束', color: 'var(--text-tertiary)' },
+  pending: { label: '未开始', color: 'var(--text-tertiary)' },
+  reset: { label: '待重新处理', color: 'var(--status-warning)' },
+  waiting: { label: '等待执行', color: 'var(--brand-600)' },
+  running: { label: '进行中', color: 'var(--brand-600)' },
+  completed: { label: '已完成', color: 'var(--status-success)' },
+  failed: { label: '处理失败', color: 'var(--status-danger)' },
 }
 
 function versionStages(flow: DailyVersionFlow): DailyProcessingStage[] {
@@ -41,12 +41,11 @@ function versionStages(flow: DailyVersionFlow): DailyProcessingStage[] {
   ]
 }
 
-function ProcessingFlow({ flow, failureId, initialStageId = null, allowManual = false, loading = false }: {
+function ProcessingFlow({ flow, failureId, initialStageId = null, allowManual = false }: {
   flow: DailyFailedCaseDetail['processingFlow']
   failureId?: string
   initialStageId?: string | null
   allowManual?: boolean
-  loading?: boolean
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialStageId)
   const version = flow.versionFlow
@@ -131,7 +130,6 @@ function ProcessingFlow({ flow, failureId, initialStageId = null, allowManual = 
     </details>}
     <Drawer rootClassName="daily-processing-stage-drawer" title={selectedStage?.name} placement="right" width={1080}
       styles={{ wrapper: { maxWidth: '100vw' } }} open={Boolean(selectedStage)} onClose={() => setSelectedId(null)} destroyOnHidden>
-      <Spin spinning={loading}>
       {selectedStage && <Fragment key={`${failureId ?? ''}:${selectedStage.id}`}>
         <Descriptions size="small" column={1} items={[
         { key: 'status', label: '状态', children: <Badge color={stageStatus[selectedStage.status].color} text={stageStatus[selectedStage.status].label} /> },
@@ -173,7 +171,6 @@ function ProcessingFlow({ flow, failureId, initialStageId = null, allowManual = 
           </List.Item>} />
         </div>}
       </Fragment>}
-      </Spin>
     </Drawer>
   </section>
 }

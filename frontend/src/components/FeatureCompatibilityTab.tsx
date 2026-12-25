@@ -2,15 +2,22 @@ import { Card, Spin, Typography, Tag, Tooltip, Empty, Space } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { getFeatureCompatibility } from '../services/models'
 import type { FeatureCompatEntry } from '../types/models'
-import dayjs from 'dayjs'
+import { formatTimezone } from '../utils/timezone'
 
 const { Text } = Typography
 
 const COMPAT_COLORS: Record<string, string> = {
-  full: '#52c41a',
-  partial: '#faad14',
-  none: '#ff4d4f',
-  unknown: '#d9d9d9',
+  full: 'var(--status-success)',
+  partial: 'var(--status-warning)',
+  none: 'var(--status-danger)',
+  unknown: 'var(--text-tertiary)',
+}
+
+const COMPAT_CELL_BG: Record<string, string> = {
+  full: 'color-mix(in srgb, var(--status-success) 22%, var(--surface-raised))',
+  partial: 'color-mix(in srgb, var(--status-warning) 22%, var(--surface-raised))',
+  none: 'color-mix(in srgb, var(--status-danger) 22%, var(--surface-raised))',
+  unknown: 'var(--surface-subtle)',
 }
 
 const COMPAT_SYMBOLS: Record<string, string> = {
@@ -27,7 +34,13 @@ export default function FeatureCompatibilityTab() {
   })
 
   if (isLoading) {
-    return <Card><Spin /></Card>
+    return (
+      <Card>
+        <div className="models-loading-state">
+          <Spin />
+        </div>
+      </Card>
+    )
   }
 
   const features = data?.features || []
@@ -36,7 +49,7 @@ export default function FeatureCompatibilityTab() {
   if (features.length === 0) {
     return (
       <Card>
-        <Empty description="暂无特性互操作数据，请先执行上游同步" />
+        <Empty className="models-empty-state" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无特性互操作数据，请先执行上游同步" />
       </Card>
     )
   }
@@ -55,26 +68,28 @@ export default function FeatureCompatibilityTab() {
 
   return (
     <div>
-      <Card style={{ marginBottom: 12 }}>
-        <Space size="large" wrap>
-          {data?.legend && Object.entries(data.legend).map(([key, label]) => (
-            <Tag key={key} style={{ fontSize: '13px' }}>
-              <span style={{ color: COMPAT_COLORS[key] }}>{COMPAT_SYMBOLS[key]}</span> {label}
-            </Tag>
-          ))}
+      <Card size="small" className="models-toolbar-card">
+        <div className="models-toolbar">
+          <Space size={8} wrap>
+            {data?.legend && Object.entries(data.legend).map(([key, label]) => (
+              <Tag key={key} style={{ fontSize: '13px' }}>
+                <span style={{ color: COMPAT_COLORS[key] }}>{COMPAT_SYMBOLS[key]}</span> {label}
+              </Tag>
+            ))}
+          </Space>
           {data?.synced_at && (
-            <Text type="secondary">
-              同步时间: {dayjs(data.synced_at).add(8, 'hour').format('YYYY-MM-DD HH:mm')}
+            <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              同步时间: {formatTimezone(data.synced_at, 'YYYY-MM-DD HH:mm')}
             </Text>
           )}
-        </Space>
+        </div>
       </Card>
 
       <Card title="Feature × Feature 互操作矩阵" styles={{ body: { overflowX: 'auto' } }}>
-        <div style={{ minWidth: labelWidth + features.length * cellSize + 20 }}>
+        <div style={{ minWidth: labelWidth + features.length * (cellSize + 2) + 20 }}>
           {/* Header row */}
-          <div style={{ display: 'flex', height: headerHeight, marginBottom: 4 }}>
-            <div style={{ width: labelWidth, flexShrink: 0 }} />
+          <div style={{ display: 'flex', gap: 2, height: headerHeight, marginBottom: 6 }}>
+            <div className="models-compat-row-label" style={{ width: labelWidth, flexShrink: 0 }} />
             {features.map((feat) => (
               <div
                 key={feat}
@@ -88,7 +103,7 @@ export default function FeatureCompatibilityTab() {
                   transformOrigin: 'bottom center',
                   fontSize: '11px',
                   whiteSpace: 'nowrap',
-                  color: '#666',
+                  color: 'var(--text-secondary)',
                 }}
               >
                 {feat}
@@ -98,15 +113,16 @@ export default function FeatureCompatibilityTab() {
 
           {/* Matrix rows */}
           {features.map((rowFeat) => (
-            <div key={rowFeat} style={{ display: 'flex', height: cellSize, alignItems: 'center' }}>
+            <div key={rowFeat} style={{ display: 'flex', gap: 2, height: cellSize, alignItems: 'center', marginBottom: 2 }}>
               <div
+                className="models-compat-row-label"
                 style={{
                   width: labelWidth,
                   flexShrink: 0,
                   fontSize: '12px',
                   textAlign: 'right',
-                  paddingRight: '8px',
-                  color: '#333',
+                  paddingRight: '10px',
+                  color: 'var(--text-primary)',
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
@@ -124,6 +140,7 @@ export default function FeatureCompatibilityTab() {
                   return (
                     <div
                       key={colFeat}
+                      className="models-compat-cell"
                       style={{
                         width: cellSize,
                         height: cellSize - 2,
@@ -131,8 +148,8 @@ export default function FeatureCompatibilityTab() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        backgroundColor: '#f0f0f0',
-                        border: '1px solid #fff',
+                        backgroundColor: 'var(--surface-subtle)',
+                        opacity: 0.72,
                         fontSize: '14px',
                       }}
                     >
@@ -148,11 +165,12 @@ export default function FeatureCompatibilityTab() {
                       <div>
                         <div>{rowFeat} × {colFeat}</div>
                         <div>{COMPAT_SYMBOLS[compat]} {compat}</div>
-                        {entry?.footnote && <div style={{ marginTop: 4, color: '#faad14' }}>{entry.footnote}</div>}
+                        {entry?.footnote && <div style={{ marginTop: 4, color: '#fcd34d' }}>{entry.footnote}</div>}
                       </div>
                     }
                   >
                     <div
+                      className="models-compat-cell"
                       style={{
                         width: cellSize,
                         height: cellSize - 2,
@@ -160,11 +178,9 @@ export default function FeatureCompatibilityTab() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        backgroundColor: COMPAT_COLORS[compat],
-                        border: '1px solid #fff',
+                        backgroundColor: COMPAT_CELL_BG[compat] || 'var(--surface-subtle)',
                         cursor: 'pointer',
                         fontSize: '14px',
-                        borderRadius: '2px',
                       }}
                     >
                       {COMPAT_SYMBOLS[compat]}

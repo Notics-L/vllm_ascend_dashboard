@@ -83,7 +83,7 @@ export default function NotificationRecipients() {
   return <div className="daily-notification-recipients">
     {holder}
     <ProTable<DailyNotificationRecipient> size="small" rowKey="id" columns={columns} dataSource={query.data?.items ?? []}
-      loading={query.isFetching || busy} search={false}
+      search={false}
       onChange={(_pagination, filters, _sorter, extra) => {
         if (extra.action === 'filter') {
           const nextGithubNames = (filters.githubName ?? []).map(String)
@@ -101,7 +101,7 @@ export default function NotificationRecipients() {
       }} cardProps={false} tableAlertRender={false}
       headerTitle={<Space className="daily-cases-actions" size={8}>
         <Button className="daily-trigger-refresh" size="small" icon={<PlusOutlined />} disabled={!editable || busy} onClick={add}>新增</Button>
-        <Button danger size="small" icon={<DeleteOutlined />} disabled={!editable || busy || selectedIds.length === 0} onClick={() => remove(selectedIds)}>删除</Button>
+        <Button danger size="small" icon={<DeleteOutlined />} disabled={!editable || busy || query.isPlaceholderData || selectedIds.length === 0} onClick={() => remove(selectedIds)}>删除</Button>
       </Space>}
       rowSelection={{ columnWidth: 48, selectedRowKeys: selectedIds, preserveSelectedRowKeys: true,
         onChange: (keys) => setSelectedIds(keys.map(Number)), getCheckboxProps: () => ({ disabled: busy || !editable }) }}
@@ -115,7 +115,7 @@ export default function NotificationRecipients() {
         },
         showSizeChanger: true,
         pageSizeOptions: ['5', '10', '20'],
-      })}
+      }, query)}
       scroll={{ x: 'max-content', y: 280 }} />
     <Modal title="新增映射" open={open} width={480} okText="保存" cancelText="取消"
       confirmLoading={mutations.save.isPending} onOk={() => form.submit()} onCancel={() => { if (!mutations.save.isPending) setOpen(false) }} destroyOnHidden>

@@ -148,12 +148,13 @@ export default function ContactsPanel() {
         <Alert
           type="info"
           showIcon
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: 16 }}
           message="联系人用于后续短信与语音电话通知，请至少填写邮箱或手机号。"
         />
         <Table
           rowKey="id"
           size="small"
+          scroll={{ x: 900 }}
           loading={contactsQuery.isLoading}
           dataSource={contacts}
           pagination={false}
@@ -167,7 +168,7 @@ export default function ContactsPanel() {
                 <Space size={4} wrap>
                   {(ids || []).map((id) => {
                     const group = groups.find((g) => g.id === id)
-                    return <Tag key={id}>{group?.name || id}</Tag>
+                    return <Tag bordered={false} key={id}>{group?.name || id}</Tag>
                   })}
                   {!ids?.length && <Text type="secondary">-</Text>}
                 </Space>
@@ -175,7 +176,7 @@ export default function ContactsPanel() {
             },
             {
               title: '状态', dataIndex: 'enabled', width: 80,
-              render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag>,
+              render: (v: boolean) => <Tag bordered={false} color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag>,
             },
             {
               title: '操作', key: 'actions', width: 140,
@@ -204,6 +205,7 @@ export default function ContactsPanel() {
         <Table
           rowKey="id"
           size="small"
+          scroll={{ x: 860 }}
           loading={groupsQuery.isLoading}
           dataSource={groups}
           pagination={false}
@@ -214,13 +216,13 @@ export default function ContactsPanel() {
               title: '成员', dataIndex: 'contacts', width: 260,
               render: (members: NotificationGroup['contacts']) => (
                 <Space size={4} wrap>
-                  {members.length ? members.map((m) => <Tag key={m.id}>{m.name}</Tag>) : <Text type="secondary">暂无成员</Text>}
+                  {members.length ? members.map((m) => <Tag bordered={false} key={m.id}>{m.name}</Tag>) : <Text type="secondary">暂无成员</Text>}
                 </Space>
               ),
             },
             {
               title: '状态', dataIndex: 'enabled', width: 80,
-              render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag>,
+              render: (v: boolean) => <Tag bordered={false} color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag>,
             },
             {
               title: '操作', key: 'actions', width: 140,

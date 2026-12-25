@@ -6,11 +6,13 @@ import {
   PolarGrid,
   PolarAngleAxis,
   PolarRadiusAxis,
+  Tooltip as RechartsTooltip,
   Legend,
   ResponsiveContainer,
 } from 'recharts'
 import type { ModelComparisonResponse } from '../types/models'
 import dayjs from 'dayjs'
+import { useChartTheme } from './charts/chartTheme'
 import './Modal.css'
 
 const { Text } = Typography
@@ -30,6 +32,7 @@ export function ModelCompareModal({
   comparisonData,
   onClose,
 }: ModelCompareModalProps) {
+  const chart = useChartTheme()
   if (!comparisonData) return null
 
   const { reports, changes, tasks_comparison } = comparisonData
@@ -47,17 +50,62 @@ export function ModelCompareModal({
     return Number(value.toFixed(4)).toLocaleString()
   }
 
-  // 准备雷达图数据
-  const radarData = Object.entries(changes).map(([key, change]) => {
-    const point: { metric: string; baseline?: unknown; current?: unknown } = { metric: key }
-    if (change.baseline !== null && change.baseline !== undefined) {
-      point.baseline = typeof change.baseline === 'number' ? change.baseline * 100 : change.baseline
+  interface RadarMetricPoint {
+    metric: string
+    baseline?: number
+    current?: number
+    rawBaseline: number | null
+    rawCurrent: number | null
+    percentChange: number | null
+    scaleMode: 'ratio' | 'percent' | 'relative'
+  }
+
+  // 准备雷达图数据：按每个指标自身量纲归一化到 [0, 100]，同时保留真实值供 Tooltip 展示
+  const radarData: RadarMetricPoint[] = Object.entries(changes).reduce<RadarMetricPoint[]>((acc, [key, change]) => {
+    const rawBaseline = typeof change.baseline === 'number' && Number.isFinite(change.baseline)
+      ? change.baseline
+      : null
+    const rawCurrent = typeof change.current === 'number' && Number.isFinite(change.current)
+      ? change.current
+      : null
+    if (rawBaseline === null && rawCurrent === null) return acc
+
+    const numericValues = [rawBaseline, rawCurrent].filter((v): v is number => v !== null)
+    const minVal = Math.min(...numericValues)
+    const maxVal = Math.max(...numericValues)
+
+    let scaleMode: RadarMetricPoint['scaleMode'] = 'percent'
+    const normalize = (v: number): number => {
+      if (minVal >= 0 && maxVal <= 1) {
+        scaleMode = 'ratio'
+        return Number((v * 100).toFixed(2))
+      }
+      if (minVal >= 0 && maxVal <= 100) {
+        scaleMode = 'percent'
+        return Number(v.toFixed(2))
+      }
+      scaleMode = 'relative'
+      if (minVal >= 0 && maxVal > 0) {
+        return Number(((v / maxVal) * 100).toFixed(2))
+      }
+      if (maxVal === minVal) return 50
+      return Number((((v - minVal) / (maxVal - minVal)) * 100).toFixed(2))
     }
-    if (change.current !== null && change.current !== undefined) {
-      point.current = typeof change.current === 'number' ? change.current * 100 : change.current
-    }
-    return point
-  })
+
+    const baseline = rawBaseline !== null ? normalize(rawBaseline) : undefined
+    const current = rawCurrent !== null ? normalize(rawCurrent) : undefined
+
+    acc.push({
+      metric: key,
+      baseline,
+      current,
+      rawBaseline,
+      rawCurrent,
+      percentChange: change.percent_change,
+      scaleMode,
+    })
+    return acc
+  }, [])
 
   // 对比表格列
   const columns: TableColumnsType<{ key: string; baseline: unknown; current: unknown; absolute_change: number | null; percent_change: number | null }> = [
@@ -74,25 +122,28 @@ export function ModelCompareModal({
       dataIndex: 'baseline',
       key: 'baseline',
       width: 120,
-      render: (value: unknown) => formatValue(value),
+      align: 'right',
+      render: (value: unknown) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatValue(value)}</span>,
     },
     {
       title: '当前值',
       dataIndex: 'current',
       key: 'current',
       width: 120,
-      render: (value: unknown) => formatValue(value),
+      align: 'right',
+      render: (value: unknown) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatValue(value)}</span>,
     },
     {
       title: '绝对变化',
       dataIndex: 'absolute_change',
       key: 'absolute_change',
       width: 120,
+      align: 'right',
       render: (value: number | null) => {
         if (value === null || value === undefined) return '-'
-        const color = value >= 0 ? '#3f8600' : '#cf1322'
+        const color = value >= 0 ? 'var(--status-success)' : 'var(--status-danger)'
         return (
-          <Text style={{ color }}>
+          <Text style={{ color, fontVariantNumeric: 'tabular-nums' }}>
             {value >= 0 ? '+' : ''}{Number(value.toFixed(4)).toLocaleString()}
           </Text>
         )
@@ -103,11 +154,12 @@ export function ModelCompareModal({
       dataIndex: 'percent_change',
       key: 'percent_change',
       width: 120,
+      align: 'right',
       render: (value: number | null) => {
         if (value === null || value === undefined) return '-'
-        const color = value >= 0 ? '#3f8600' : '#cf1322'
+        const color = value >= 0 ? 'var(--status-success)' : 'var(--status-danger)'
         return (
-          <Text style={{ color }}>
+          <Text style={{ color, fontVariantNumeric: 'tabular-nums' }}>
             {value >= 0 ? '+' : ''}{value.toFixed(2)}%
           </Text>
         )
@@ -130,30 +182,39 @@ export function ModelCompareModal({
       width={1200}
       className="stripe-modal"
     >
-      <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
         {/* 报告基本信息 */}
-        <Space style={{ justifyContent: 'space-between', width: '100%' }}>
-          <Card size="small" style={{ flex: 1 }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
+            gap: 16,
+            alignItems: 'stretch',
+          }}
+        >
+          <Card size="small" style={{ height: '100%' }}>
             <Space direction="vertical" size="small">
               <Text strong>基准报告</Text>
               <div>
-                <Tag color={reports[0]?.pass_fail === 'pass' ? 'green' : 'red'}>
+                <Tag color={reports[0]?.pass_fail === 'pass' ? 'success' : 'error'}>
                   {reports[0]?.pass_fail === 'pass' ? '通过' : '未通过'}
                 </Tag>
               </div>
-              <Text type="secondary">时间：{dayjs(reports[0]?.created_at).format('YYYY-MM-DD HH:mm:ss')}</Text>
-              {reports[0]?.vllm_version && (
-                <Tag color="blue">vLLM {reports[0].vllm_version}</Tag>
-              )}
-              {reports[0]?.dtype && (
-                <Tag color="orange">权重 {reports[0].dtype}</Tag>
-              )}
-              {reports[0]?.report_json?.['vllm_ascend_version'] && (
-                <Tag color="cyan">Ascend {reports[0].report_json['vllm_ascend_version']}</Tag>
-              )}
-              {reports[0]?.hardware && (
-                <Tag color="purple">{reports[0].hardware}</Tag>
-              )}
+              <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>时间：{dayjs(reports[0]?.created_at).format('YYYY-MM-DD HH:mm:ss')}</Text>
+              <Space wrap size={4}>
+                {reports[0]?.vllm_version && (
+                  <Tag color="blue">vLLM {reports[0].vllm_version}</Tag>
+                )}
+                {reports[0]?.dtype && (
+                  <Tag color="orange">权重 {reports[0].dtype}</Tag>
+                )}
+                {reports[0]?.report_json?.['vllm_ascend_version'] && (
+                  <Tag color="cyan">Ascend {reports[0].report_json['vllm_ascend_version']}</Tag>
+                )}
+                {reports[0]?.hardware && (
+                  <Tag color="purple">{reports[0].hardware}</Tag>
+                )}
+              </Space>
               {reports[0]?.features && reports[0].features.length > 0 && (
                 <Space wrap size={4}>
                   {reports[0].features.map((f: string, i: number) => (
@@ -164,29 +225,42 @@ export function ModelCompareModal({
             </Space>
           </Card>
 
-          <div style={{ fontSize: 24, color: '#999' }}>VS</div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 24,
+              color: 'var(--text-tertiary)',
+              padding: '0 4px',
+            }}
+          >
+            VS
+          </div>
 
-          <Card size="small" style={{ flex: 1 }}>
+          <Card size="small" style={{ height: '100%' }}>
             <Space direction="vertical" size="small">
               <Text strong>当前报告</Text>
               <div>
-                <Tag color={reports[1]?.pass_fail === 'pass' ? 'green' : 'red'}>
+                <Tag color={reports[1]?.pass_fail === 'pass' ? 'success' : 'error'}>
                   {reports[1]?.pass_fail === 'pass' ? '通过' : '未通过'}
                 </Tag>
               </div>
-              <Text type="secondary">时间：{dayjs(reports[1]?.created_at).format('YYYY-MM-DD HH:mm:ss')}</Text>
-              {reports[1]?.vllm_version && (
-                <Tag color="blue">vLLM {reports[1].vllm_version}</Tag>
-              )}
-              {reports[1]?.dtype && (
-                <Tag color="orange">权重 {reports[1].dtype}</Tag>
-              )}
-              {reports[1]?.report_json?.['vllm_ascend_version'] && (
-                <Tag color="cyan">Ascend {reports[1].report_json['vllm_ascend_version']}</Tag>
-              )}
-              {reports[1]?.hardware && (
-                <Tag color="purple">{reports[1].hardware}</Tag>
-              )}
+              <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>时间：{dayjs(reports[1]?.created_at).format('YYYY-MM-DD HH:mm:ss')}</Text>
+              <Space wrap size={4}>
+                {reports[1]?.vllm_version && (
+                  <Tag color="blue">vLLM {reports[1].vllm_version}</Tag>
+                )}
+                {reports[1]?.dtype && (
+                  <Tag color="orange">权重 {reports[1].dtype}</Tag>
+                )}
+                {reports[1]?.report_json?.['vllm_ascend_version'] && (
+                  <Tag color="cyan">Ascend {reports[1].report_json['vllm_ascend_version']}</Tag>
+                )}
+                {reports[1]?.hardware && (
+                  <Tag color="purple">{reports[1].hardware}</Tag>
+                )}
+              </Space>
               {reports[1]?.features && reports[1].features.length > 0 && (
                 <Space wrap size={4}>
                   {reports[1].features.map((f: string, i: number) => (
@@ -196,35 +270,76 @@ export function ModelCompareModal({
               )}
             </Space>
           </Card>
-        </Space>
+        </div>
 
         {/* 雷达图 */}
-        <Card title="指标对比雷达图">
+        <Card
+          title="指标对比雷达图"
+          extra={<Text type="secondary" style={{ fontSize: 12 }}>各指标已按 0–100 标度归一化，悬停查看真实值</Text>}
+        >
           {radarData.length > 0 ? (
             <ResponsiveContainer width="100%" height={400}>
-              <RadarChart data={radarData}>
-                <PolarGrid />
-                <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10 }} />
-                <PolarRadiusAxis angle={90} domain={[0, 100]} tickFormatter={(v) => `${v}%`} />
+              <RadarChart data={radarData} outerRadius="72%">
+                <PolarGrid stroke={chart.grid} />
+                <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10, fill: chart.textSecondary }} />
+                <PolarRadiusAxis angle={90} domain={[0, 100]} tickFormatter={(v) => `${v}`} tick={{ fill: chart.textSecondary }} axisLine={false} />
                 <Radar
                   name="基准"
                   dataKey="baseline"
-                  stroke="#1890ff"
-                  fill="#1890ff"
-                  fillOpacity={0.3}
+                  stroke={chart.primary}
+                  strokeWidth={2}
+                  fill={chart.primary}
+                  fillOpacity={0.2}
                 />
                 <Radar
                   name="当前"
                   dataKey="current"
-                  stroke="#2fc25b"
-                  fill="#2fc25b"
-                  fillOpacity={0.3}
+                  stroke={chart.series[1]}
+                  strokeWidth={2}
+                  fill={chart.series[1]}
+                  fillOpacity={0.2}
+                />
+                <RechartsTooltip
+                  content={({ active, payload }) => {
+                    if (!active || !payload?.length) return null
+                    const point = payload[0]?.payload as RadarMetricPoint | undefined
+                    if (!point) return null
+                    return (
+                      <div
+                        style={{
+                          background: chart.tooltipBg,
+                          color: chart.text,
+                          border: `1px solid ${chart.tooltipBorder}`,
+                          borderRadius: 10,
+                          padding: '8px 12px',
+                          boxShadow: chart.isDark ? '0 10px 28px rgba(0, 0, 0, 0.4)' : '0 10px 28px rgba(18, 35, 63, 0.12)',
+                          fontSize: 12,
+                          lineHeight: 1.6,
+                        }}
+                      >
+                        <div style={{ fontWeight: 600, marginBottom: 4 }}>{point.metric}</div>
+                        <div style={{ color: chart.primary, fontVariantNumeric: 'tabular-nums' }}>
+                          基准值：{formatValue(point.rawBaseline)}
+                          {point.scaleMode === 'relative' && point.baseline !== undefined ? `（相对值 ${point.baseline}）` : ''}
+                        </div>
+                        <div style={{ color: chart.series[1], fontVariantNumeric: 'tabular-nums' }}>
+                          当前值：{formatValue(point.rawCurrent)}
+                          {point.scaleMode === 'relative' && point.current !== undefined ? `（相对值 ${point.current}）` : ''}
+                        </div>
+                        {point.percentChange !== null && point.percentChange !== undefined && (
+                          <div style={{ color: point.percentChange >= 0 ? 'var(--status-success)' : 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }}>
+                            变化：{point.percentChange >= 0 ? '+' : ''}{point.percentChange.toFixed(2)}%
+                          </div>
+                        )}
+                      </div>
+                    )
+                  }}
                 />
                 <Legend />
               </RadarChart>
             </ResponsiveContainer>
           ) : (
-            <Empty description="无对比数据" />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无对比数据" />
           )}
         </Card>
 
@@ -351,9 +466,9 @@ export function ModelCompareModal({
                             width: 100,
                             render: (value: number | null) => {
                               if (value === null || value === undefined) return '-'
-                              const color = value >= 0 ? '#3f8600' : '#cf1322'
+                              const color = value >= 0 ? 'var(--status-success)' : 'var(--status-danger)'
                               return (
-                                <Text style={{ color }}>
+                                <Text style={{ color, fontVariantNumeric: 'tabular-nums' }}>
                                   {value >= 0 ? '+' : ''}{Number(value.toFixed(4)).toLocaleString()}
                                 </Text>
                               )

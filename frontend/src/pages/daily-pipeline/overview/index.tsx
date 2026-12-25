@@ -1,20 +1,32 @@
 import { useMemo, useState } from 'react'
-import { Alert, Badge, Card, Col, Empty, Progress, Radio, Row, Skeleton, Tabs, theme } from 'antd'
+import { Alert, Badge, Card, Col, Empty, Progress, Radio, Row, Skeleton, Tabs } from 'antd'
 import { Link } from 'react-router-dom'
 import { useDailyOverview } from '../../../hooks/useDailyPipeline'
+import { useChartPalette } from '../../../utils/chartPalette'
 import OverviewChart from './OverviewChart'
 import RecentRuns from './RecentRuns'
 import RunDurationCard from './RunDurationCard'
-import { overviewCategories, overviewCategoryColors, overviewMini, overviewProcessing, overviewTrend, processingSeries, runSeries } from './overviewCharts'
+import {
+  getOverviewCategoryColors,
+  getProcessingSeries,
+  getRunSeries,
+  overviewCategories,
+  overviewMini,
+  overviewProcessing,
+  overviewTrend,
+} from './overviewCharts'
 import './Overview.css'
 
 const formatCount = (value: number) => value.toLocaleString('zh-CN')
 
 function DailyPipelineOverview() {
-  const { token } = theme.useToken()
+  const p = useChartPalette()
   const [days, setDays] = useState<7 | 14>(14)
   const [view, setView] = useState<'count' | 'rate' | 'recent'>('count')
   const { data, isLoading, isError, isPlaceholderData } = useDailyOverview(days)
+  const runSeries = useMemo(() => getRunSeries(p), [p])
+  const processingSeries = useMemo(() => getProcessingSeries(p), [p])
+  const categoryColors = useMemo(() => getOverviewCategoryColors(p), [p])
   const runDays = data?.trend.filter((point) => runSeries.some((item) => point[item.key] > 0)).length ?? 0
   const rateDays = data?.trend.filter((point) => point.successRate !== null).length ?? 0
   const activeView = runDays < 2 ? 'recent' : view === 'rate' && rateDays < 2 ? 'count' : view
@@ -22,17 +34,17 @@ function DailyPipelineOverview() {
     ...item, count: data?.trend.reduce((total, point) => total + point[item.key], 0) ?? 0,
   }))
   const charts = useMemo(() => data ? {
-    miniCount: overviewMini(data, 'count'), miniRate: overviewMini(data, 'rate'),
-    trend: overviewTrend(data, activeView === 'rate' ? 'rate' : 'count', token),
-    categories: overviewCategories(data, token), processing: overviewProcessing(data, token),
-  } : null, [data, activeView, token])
+    miniCount: overviewMini(data, 'count', p), miniRate: overviewMini(data, 'rate', p),
+    trend: overviewTrend(data, activeView === 'rate' ? 'rate' : 'count', p),
+    categories: overviewCategories(data, p), processing: overviewProcessing(data, p),
+  } : null, [data, activeView, p])
   const summary = data?.summary
   const ranking = [...(data?.hardware ?? [])].map((item) => ({ ...item, count: item.enabled + item.disabled }))
     .sort((a, b) => b.count - a.count || a.hardware.localeCompare(b.hardware))
   const metrics = summary && charts ? [
     { name: 'Daily 用例', value: formatCount(summary.totalCases), scope: '当前',
       footer: `启用 ${formatCount(summary.enabledCases)} · 禁用 ${formatCount(summary.totalCases - summary.enabledCases)}`,
-      content: <Progress percent={summary.totalCases ? summary.enabledCases / summary.totalCases * 100 : 0} showInfo={false} strokeColor={token.colorPrimary} /> },
+      content: <Progress percent={summary.totalCases ? summary.enabledCases / summary.totalCases * 100 : 0} showInfo={false} strokeColor={p.brand} /> },
     { name: '流水线执行', value: formatCount(summary.totalRuns), scope: `近 ${data.trend.length} 天`,
       footer: `已结束 ${formatCount(summary.completedRuns)} · 排队或执行中 ${formatCount(summary.runningRuns)}`,
       content: runDays > 1
@@ -43,10 +55,10 @@ function DailyPipelineOverview() {
       footer: `成功 ${formatCount(summary.successfulRuns)} / 已结束 ${formatCount(summary.completedRuns)}`,
       content: rateDays > 1
         ? <OverviewChart option={charts.miniRate} label="成功率变化" height={34} />
-        : summary.successRate !== null && <Progress percent={summary.successRate} showInfo={false} strokeColor="#35b787" /> },
+        : summary.successRate !== null && <Progress percent={summary.successRate} showInfo={false} strokeColor={p.success} /> },
     { name: 'Open Issue', value: formatCount(summary.openIssues), scope: '当前',
       footer: `待解决用例 ${formatCount(summary.unresolvedCases)}`,
-      content: <Badge color="#8c8c8c" text={`Closed ${formatCount(summary.closedIssues)}`} /> },
+      content: <Badge color={p.neutral} text={`Closed ${formatCount(summary.closedIssues)}`} /> },
   ] : []
 
   return (
@@ -58,7 +70,7 @@ function DailyPipelineOverview() {
       </header>
       {isError && <Alert type="error" showIcon message="概览数据加载失败" />}
       {isLoading ? <Card><Skeleton active paragraph={{ rows: 8 }} /></Card> : data && charts && <div className="daily-overview-content" aria-busy={isPlaceholderData}>
-        <Row gutter={[20, 16]}>
+        <Row gutter={[16, 16]}>
           {metrics.map((item) => <Col key={item.name} xs={24} sm={12} xl={6}>
             <Card className="daily-overview-stat" bordered={false}>
               <div className="daily-overview-stat-heading"><span>{item.name}</span><small>{item.scope}</small></div>
@@ -93,20 +105,20 @@ function DailyPipelineOverview() {
               <div className="daily-overview-section-label">硬件用例分布</div>
               {ranking.length ? <ul>{ranking.map((item) => <li key={item.hardware} className="daily-overview-rank-entry">
                 <div><span>{item.hardware.toUpperCase()}</span><strong>{formatCount(item.count)}</strong></div>
-                <Progress percent={item.enabled / item.count * 100} showInfo={false} size="small" strokeColor={token.colorPrimary}
+                <Progress percent={item.enabled / item.count * 100} showInfo={false} size="small" strokeColor={p.brand}
                   aria-label={`${item.hardware} 启用 ${item.enabled} 条，禁用 ${item.disabled} 条`} />
                 <small>启用 {formatCount(item.enabled)} · 禁用 {formatCount(item.disabled)}</small>
               </li>)}</ul> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无用例" />}
             </aside>
           </div>
         </Card>
-        <Row gutter={[20, 16]}>
+        <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
             <Card title="失败用例分类" className="daily-overview-detail-card" bordered={false}>
               {data.categories.length ? <div className="daily-overview-category-layout">
                 <OverviewChart option={charts.categories} label="失败用例分类占比" height={220} />
                 <ul className="daily-overview-category-list">{data.categories.map((item) => <li key={item.name}>
-                  <Badge color={overviewCategoryColors[item.name] ?? '#bfbfbf'} text={item.name} />
+                  <Badge color={categoryColors[item.name] ?? p.neutral} text={item.name} />
                   <span className="daily-overview-category-percentage">{Math.round(item.count / data.summary.failedCases * 100)}%</span><strong>{formatCount(item.count)}</strong>
                 </li>)}</ul>
               </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无失败用例" />}

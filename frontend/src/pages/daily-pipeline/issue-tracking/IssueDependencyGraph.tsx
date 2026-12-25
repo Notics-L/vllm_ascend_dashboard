@@ -5,6 +5,7 @@ import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, 
 import type { NodeProps } from '@xyflow/react'
 import { useDailyFailedCases } from '../../../hooks/useDailyPipeline'
 import type { DailyIssueItem } from '../../../types/dailyPipeline'
+import { useChartPalette } from '../../../utils/chartPalette'
 import { buildIssueDependencyGraph, ISSUE_CASE_SPACING } from './issueDependencyModel'
 import type { IssueDependencyNode } from './issueDependencyModel'
 import '@xyflow/react/dist/style.css'
@@ -39,12 +40,16 @@ function DependencyNode({ data }: NodeProps<IssueDependencyNode>) {
 
 const nodeTypes = { dependency: DependencyNode }
 const fitViewOptions = { padding: 0.12, minZoom: 0.75, maxZoom: 1 }
-const edgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, color: '#c3cedd', width: 14, height: 14 }, style: { stroke: '#c3cedd', strokeWidth: 1 } }
 
 function IssueDependencyGraph({ issue }: { issue: DailyIssueItem }) {
+  const p = useChartPalette()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const { data, isLoading, isFetching, isError, refetch } = useDailyFailedCases()
   const graph = useMemo(() => buildIssueDependencyGraph(issue, data ?? []), [issue, data])
+  const edgeOptions = useMemo(() => ({
+    markerEnd: { type: MarkerType.ArrowClosed, color: p.axis, width: 14, height: 14 },
+    style: { stroke: p.axis, strokeWidth: 1 },
+  }), [p.axis])
   const count = graph.nodes.filter((node) => node.data.kind === 'case').length
   return <section className="daily-processing-flow" aria-label="Issue 处理依赖图">
     <Typography.Text className="daily-failure-section-title">处理进展</Typography.Text>
@@ -58,7 +63,7 @@ function IssueDependencyGraph({ issue }: { issue: DailyIssueItem }) {
         nodesDraggable={false} nodesConnectable={false} deleteKeyCode={null}
         zoomOnDoubleClick={false} zoomOnScroll={false} panOnScroll
         proOptions={{ hideAttribution: true }}>
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#d5dce6" bgColor="#f3f5f8" />
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color={p.axis} bgColor="transparent" />
         <Controls showInteractive={false} fitViewOptions={fitViewOptions} />
       </ReactFlow>}
       </CaseSelectionContext.Provider>

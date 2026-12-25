@@ -1151,6 +1151,63 @@ async def list_runs(
     return [_to_run_response(run) for run in runs]
 
 
+@router.get("/runs/{run_id}", response_model=CIResultResponse)
+async def get_run_by_id(
+    run_id: int,
+    db: DbSession,
+):
+    """按 run_id 获取单个 Workflow 运行详情（含当前 attempt 的 job 统计）。"""
+    stmt = (
+        select(CIResult)
+        .where(CIResult.run_id == run_id)
+        .order_by(CIResult.id.desc())
+        .limit(1)
+    )
+    run = (await db.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"未找到 run_id={run_id} 的 Workflow 运行记录",
+        )
+
+    job_rows = (await db.execute(
+        select(CIJob.status, CIJob.conclusion, CIJob.data)
+        .where(CIJob.run_id == run.run_id)
+    )).all()
+    current_attempt = extract_run_attempt(run.data)
+    counts = {
+        "total": 0,
+        "executed": 0,
+        "skipped": 0,
+        "success": 0,
+        "failure": 0,
+        "in_progress": 0,
+        "cancelled": 0,
+    }
+    for row in job_rows:
+        if not is_current_run_attempt(row.data, current_attempt):
+            continue
+        counts["total"] += 1
+        conclusion = row.conclusion
+        if conclusion is not None and conclusion != "skipped":
+            counts["executed"] += 1
+        if conclusion == "skipped":
+            counts["skipped"] += 1
+        elif conclusion == "success":
+            counts["success"] += 1
+        elif conclusion == "failure":
+            counts["failure"] += 1
+        elif conclusion == "cancelled":
+            counts["cancelled"] += 1
+        if row.status == "in_progress":
+            counts["in_progress"] += 1
+
+    response = CIResultResponse.model_validate(run)
+    if counts["total"] > 0:
+        response.job_stats = CIRunJobStats(**counts)
+    return response
+
+
 _WORKFLOW_INFRA_JOB_KEYWORDS = (
     "build",
     "parse",

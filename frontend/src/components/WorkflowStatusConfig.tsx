@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import {
+  Alert,
   Button,
   Form,
   Input,
@@ -9,7 +11,6 @@ import {
   Modal,
   Select,
   Space,
-  Spin,
   Switch,
   Tabs,
   Tag,
@@ -20,15 +21,15 @@ import {
 import { ApiOutlined, DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons'
 import { ProTable, type ProColumns } from '@ant-design/pro-components'
 import DailyCasePage from '../pages/daily-pipeline/cases/DailyCasePage'
-import '../pages/daily-pipeline/shared/DailyStableTabs.css'
 import '../pages/daily-pipeline/trigger/Trigger.css'
+import { LoadingState } from './LoadingFeedback'
 import { useDailyRefreshFeedback } from '../pages/daily-pipeline/shared/useDailyRefreshFeedback'
 import { responseErrorText } from '../utils/requestError'
 import {
   CI_AGENT_CONFIG_QUERY_KEY,
   WORKFLOW_WATCH_CONFIG_QUERY_KEY,
   fetchCIAgentConfig,
-  fetchWorkflowWatchConfigSection,
+  fetchWorkflowWatchConfig,
   formatRuleItem,
   formatTrackingRuleSummary,
   getEffectiveRuleGroups,
@@ -62,87 +63,59 @@ interface AgentConfigFormValues {
   automatic: boolean
 }
 
-const DEFAULT_AGENT_CONFIG: CIAgentConfig = {
-  provider: 'ci-model',
-  api: 'openai-completions',
-  baseURL: '',
-  model: '',
-  maxTokens: 16384,
-  automatic: false,
-  keyConfigured: false,
+export default function WorkflowStatusConfig() {
+  const { search } = useLocation()
+  const tab = new URLSearchParams(search).get('tab')
+
+  // Tabs owns the selection. Lazy panels stay mounted, so switching doesn't
+  // rebuild the rules table, refetch settings or re-initialize a draft.
+  return (
+    <div className="ci-board-section ci-viewport-section ci-config-section">
+      <DailyCasePage>
+        <Tabs
+          className="workspace-tabs ci-config-tabs"
+          defaultActiveKey={tab === 'rules' || tab === 'agent' ? tab : 'general'}
+          items={[
+            { key: 'general', label: '配置', children: <GeneralPanel /> },
+            { key: 'rules', label: 'Workflow 规则', children: <RulesPanel /> },
+            { key: 'agent', label: '分析模型', children: <AgentPanel /> },
+          ]}
+        />
+      </DailyCasePage>
+    </div>
+  )
 }
 
-export default function WorkflowStatusConfig() {
-  const navigate = useNavigate()
-  const location = useLocation()
+function ConfigPending({ error, retry }: { error: unknown; retry: () => void }) {
+  const status = isAxiosError(error) ? error.response?.status : undefined
+  return (
+    <div className="ci-config-pending">
+      {error ? (
+        <Alert
+          type="error"
+          showIcon
+          message={status === 404 ? '未找到配置接口（404），请检查后端版本' : '配置加载失败'}
+          action={<Button size="small" onClick={retry}>重试</Button>}
+        />
+      ) : <LoadingState layout="inline" label="正在加载配置…" />}
+    </div>
+  )
+}
+
+// Both panels and the rule editor read and write the same complete document.
+function useWatchConfig() {
   const queryClient = useQueryClient()
-  const tabParam = new URLSearchParams(location.search).get('tab')
-  const initialTab = tabParam === 'rules' || tabParam === 'agent' ? tabParam : 'general'
-  const [activeTab, setActiveTab] = useState(initialTab)
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [generalForm] = Form.useForm<GeneralConfigFormValues>()
-  const [agentForm] = Form.useForm<AgentConfigFormValues>()
-  const [modal, holder] = Modal.useModal()
-
-  const generalConfigQuery = useQuery({
-    queryKey: [...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'general'],
-    queryFn: () => fetchWorkflowWatchConfigSection('general'),
-    enabled: activeTab === 'general',
-    staleTime: 0,
-    refetchOnMount: 'always',
+  const query = useQuery({
+    queryKey: WORKFLOW_WATCH_CONFIG_QUERY_KEY,
+    queryFn: fetchWorkflowWatchConfig,
+    retry: (count, error) => count < 1 && !(isAxiosError(error) && error.response?.status === 404),
+    retryOnMount: false,
   })
-
-  const rulesConfigQuery = useQuery({
-    queryKey: [...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'rules'],
-    queryFn: () => fetchWorkflowWatchConfigSection('rules'),
-    enabled: activeTab === 'rules',
-    staleTime: 0,
-    refetchOnMount: 'always',
-  })
-
-  const agentConfigQuery = useQuery({
-    queryKey: CI_AGENT_CONFIG_QUERY_KEY,
-    queryFn: fetchCIAgentConfig,
-    enabled: activeTab === 'agent',
-    staleTime: 0,
-    refetchOnMount: 'always',
-  })
-
-  const agentConfig: CIAgentConfig = agentConfigQuery.data ?? DEFAULT_AGENT_CONFIG
-
-  const fallbackConfig: WorkflowStatusWatchConfig = {
-    defaultRepository: null,
-    syncIntervalMinutes: 0,
-    nightlySyncIntervalMinutes: 0,
-    nightlySyncBranchPatterns: null,
-    syncDaysBack: 0,
-    retentionDays: 1,
-    failureTrackingRetentionDays: 1,
-    filterEnabled: false,
-    rules: [],
-  }
-  const generalConfig: WorkflowStatusWatchConfig = generalConfigQuery.data ?? fallbackConfig
-  const rulesConfig: WorkflowStatusWatchConfig = rulesConfigQuery.data ?? fallbackConfig
-
-  useEffect(() => {
-    if (activeTab === 'general' && generalConfigQuery.data) {
-      generalForm.setFieldsValue({
-        defaultRepository: generalConfigQuery.data.defaultRepository ?? '',
-        syncIntervalMinutes: generalConfigQuery.data.syncIntervalMinutes ?? 0,
-        nightlySyncIntervalMinutes: generalConfigQuery.data.nightlySyncIntervalMinutes ?? 0,
-        nightlySyncBranchPatterns: generalConfigQuery.data.nightlySyncBranchPatterns ?? '',
-        syncDaysBack: generalConfigQuery.data.syncDaysBack ?? 0,
-        retentionDays: generalConfigQuery.data.retentionDays ?? 1,
-        failureTrackingRetentionDays: generalConfigQuery.data.failureTrackingRetentionDays ?? 1,
-      })
-    }
-  }, [activeTab, generalConfigQuery.data, generalForm])
-
+  const saving = useIsMutating({ mutationKey: WORKFLOW_WATCH_CONFIG_QUERY_KEY }) > 0
   const saveMutation = useMutation({
+    mutationKey: WORKFLOW_WATCH_CONFIG_QUERY_KEY,
     mutationFn: updateWorkflowWatchConfig,
     onSuccess: (saved) => {
-      queryClient.setQueryData([...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'general'], saved)
-      queryClient.setQueryData([...WORKFLOW_WATCH_CONFIG_QUERY_KEY, 'rules'], saved)
       queryClient.setQueryData(WORKFLOW_WATCH_CONFIG_QUERY_KEY, saved)
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status'] })
       void queryClient.invalidateQueries({ queryKey: ['ci-workflow-status-branch-cards'] })
@@ -153,11 +126,41 @@ export default function WorkflowStatusConfig() {
       void message.error(responseErrorText(error) || '保存失败')
     },
   })
+  return { query, saving, saveMutation }
+}
 
-  const persist = async (next: WorkflowStatusWatchConfig, toast?: string) => {
-    await saveMutation.mutateAsync(next)
-    if (toast) void message.success(toast)
+function generalValues(data: WorkflowStatusWatchConfig): GeneralConfigFormValues {
+  return {
+    defaultRepository: data.defaultRepository ?? '',
+    syncIntervalMinutes: data.syncIntervalMinutes ?? 0,
+    nightlySyncIntervalMinutes: data.nightlySyncIntervalMinutes ?? 0,
+    nightlySyncBranchPatterns: data.nightlySyncBranchPatterns ?? '',
+    syncDaysBack: data.syncDaysBack ?? 0,
+    retentionDays: data.retentionDays ?? 1,
+    failureTrackingRetentionDays: data.failureTrackingRetentionDays ?? 1,
   }
+}
+
+function GeneralPanel() {
+  const { query, saving, saveMutation } = useWatchConfig()
+  const [generalForm] = Form.useForm<GeneralConfigFormValues>()
+  const dirty = useRef(false)
+  const generalConfig = query.data
+
+  useEffect(() => {
+    if (generalConfig && !dirty.current) generalForm.setFieldsValue(generalValues(generalConfig))
+  }, [generalConfig, generalForm])
+
+  const refreshFeedback = useDailyRefreshFeedback(async () => {
+    const res = await query.refetch()
+    if (res.isSuccess) {
+      dirty.current = false
+      generalForm.setFieldsValue(generalValues(res.data))
+    }
+  })
+
+  if (!generalConfig) return <ConfigPending error={query.error} retry={() => void query.refetch()} />
+  const generalBusy = refreshFeedback.pending || saving
 
   const saveGeneral = (values: GeneralConfigFormValues) => {
     const repo = (values.defaultRepository || '').trim()
@@ -166,7 +169,7 @@ export default function WorkflowStatusConfig() {
       if (v === null || v === undefined || Number.isNaN(Number(v))) return fallback
       return Math.min(max, Math.max(min, Math.trunc(Number(v))))
     }
-    void persist(
+    saveMutation.mutate(
       {
         ...generalConfig,
         defaultRepository: repo || null,
@@ -177,114 +180,205 @@ export default function WorkflowStatusConfig() {
         retentionDays: clampInt(values.retentionDays, 1, 3650, 1),
         failureTrackingRetentionDays: clampInt(values.failureTrackingRetentionDays, 1, 3650, 1),
       },
-      '已保存配置',
+      {
+        onSuccess: (saved) => {
+          dirty.current = false
+          generalForm.setFieldsValue(generalValues(saved))
+          void message.success('已保存配置')
+        },
+      },
     )
   }
 
-  const refreshFeedback = useDailyRefreshFeedback(async () => {
-    const res = await generalConfigQuery.refetch()
-    if (res.data) {
-      generalForm.setFieldsValue({
-        defaultRepository: res.data.defaultRepository ?? '',
-        syncIntervalMinutes: res.data.syncIntervalMinutes ?? 0,
-        nightlySyncIntervalMinutes: res.data.nightlySyncIntervalMinutes ?? 0,
-        nightlySyncBranchPatterns: res.data.nightlySyncBranchPatterns ?? '',
-        syncDaysBack: res.data.syncDaysBack ?? 0,
-        retentionDays: res.data.retentionDays ?? 1,
-        failureTrackingRetentionDays: res.data.failureTrackingRetentionDays ?? 1,
-      })
-    }
-  })
+  return (
+    <div className="daily-trigger-settings" aria-busy={generalBusy}>
+      <Form
+        form={generalForm}
+        layout="horizontal"
+        labelCol={{ flex: '148px' }}
+        wrapperCol={{ flex: '0 1 360px' }}
+        labelAlign="left"
+        requiredMark={false}
+        colon
+        size="small"
+        initialValues={generalValues(generalConfig)}
+        onValuesChange={() => { dirty.current = true }}
+        disabled={generalBusy}
+        onFinish={saveGeneral}
+        style={{ maxWidth: 560, paddingTop: 4 }}
+      >
+        <Form.Item
+          name="defaultRepository"
+          label="代码仓"
+          rules={[
+            {
+              validator: async (_, value?: string) => {
+                const v = (value || '').trim()
+                if (!v) return
+                if (!/^[^/\s]+\/[^/\s]+$/.test(v)) {
+                  throw new Error('格式需为 owner/repo')
+                }
+              },
+            },
+          ]}
+        >
+          <Input allowClear />
+        </Form.Item>
 
-  useEffect(() => {
-    if (activeTab === 'agent' && agentConfigQuery.data) {
-      agentForm.setFieldsValue({
-        provider: agentConfigQuery.data.provider || 'ci-model',
-        api: agentConfigQuery.data.api || 'openai-completions',
-        baseURL: agentConfigQuery.data.baseURL || '',
-        model: agentConfigQuery.data.model || '',
-        apiKey: '',
-        maxTokens: agentConfigQuery.data.maxTokens ?? 16384,
-        automatic: Boolean(agentConfigQuery.data.automatic),
-      })
-    }
-  }, [activeTab, agentConfigQuery.data, agentForm])
+        <Typography.Title
+          level={5}
+          style={{
+            marginTop: 20,
+            marginBottom: 14,
+            paddingTop: 16,
+            borderTop: '1px solid var(--border-subtle)',
+            fontSize: 15,
+            fontWeight: 600,
+          }}
+        >
+          Workflow 配置
+        </Typography.Title>
+        <Form.Item
+          name="syncIntervalMinutes"
+          label="采集频率"
+          rules={[{ required: true, message: '请输入采集频率（0 表示不采集）' }]}
+        >
+          <InputNumber
+            min={0}
+            max={1440}
+            step={1}
+            precision={0}
+            addonAfter="分钟"
+            style={{ width: 160 }}
+          />
+        </Form.Item>
+        <Form.Item
+          name="syncDaysBack"
+          label="历史同步"
+          rules={[{ required: true, message: '请输入历史同步天数' }]}
+        >
+          <InputNumber
+            min={0}
+            max={90}
+            step={1}
+            precision={0}
+            addonAfter="天"
+            style={{ width: 160 }}
+          />
+        </Form.Item>
+        <Form.Item
+          name="retentionDays"
+          label="workflow 数据保留"
+          rules={[
+            { required: true, message: '请输入保留天数' },
+            { type: 'number', min: 1, message: '不能为 0，最少 1 天' },
+          ]}
+        >
+          <InputNumber
+            min={1}
+            max={3650}
+            step={1}
+            precision={0}
+            addonAfter="天"
+            style={{ width: 160 }}
+          />
+        </Form.Item>
+        <Form.Item
+          name="failureTrackingRetentionDays"
+          label="失败跟踪数据保留"
+          rules={[
+            { required: true, message: '请输入保留天数' },
+            { type: 'number', min: 1, message: '不能为 0，最少 1 天' },
+          ]}
+        >
+          <InputNumber
+            min={1}
+            max={3650}
+            step={1}
+            precision={0}
+            addonAfter="天"
+            style={{ width: 160 }}
+          />
+        </Form.Item>
 
-  const saveAgentMutation = useMutation({
-    mutationFn: updateCIAgentConfig,
-    onSuccess: (saved) => {
-      queryClient.setQueryData(CI_AGENT_CONFIG_QUERY_KEY, saved)
-      agentForm.setFieldValue('apiKey', '')
-      void message.success('已保存分析模型配置')
-    },
-    onError: (error) => {
-      void message.error(responseErrorText(error) || '保存分析模型配置失败')
-    },
-  })
+        <Typography.Title
+          level={5}
+          style={{
+            marginTop: 20,
+            marginBottom: 14,
+            paddingTop: 16,
+            borderTop: '1px solid var(--border-subtle)',
+            fontSize: 15,
+            fontWeight: 600,
+          }}
+        >
+          Nightly 用例配置
+        </Typography.Title>
+        <Form.Item
+          name="nightlySyncIntervalMinutes"
+          label="同步频率"
+          rules={[{ required: true, message: '请输入同步频率（0 表示不同步）' }]}
+        >
+          <InputNumber
+            min={0}
+            max={1440}
+            step={1}
+            precision={0}
+            addonAfter="分钟"
+            style={{ width: 160 }}
+          />
+        </Form.Item>
+        <Form.Item
+          name="nightlySyncBranchPatterns"
+          label="同步分支"
+          rules={[
+            {
+              validator: async (_, value?: string) => {
+                const lines = (value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+                for (const line of lines) {
+                  try {
+                    new RegExp(line)
+                  } catch {
+                    throw new Error('正则表达式格式不正确')
+                  }
+                }
+              },
+            },
+          ]}
+        >
+          <Input allowClear />
+        </Form.Item>
+        <Form.Item wrapperCol={{ offset: 0 }} style={{ marginTop: 16 }}>
+          <Space className="daily-cases-actions" size={8}>
+            <Button type="primary" icon={<SaveOutlined />} htmlType="submit" loading={saveMutation.isPending}>
+              保存
+            </Button>
+            <Button
+              className="daily-trigger-refresh"
+              icon={<ReloadOutlined />}
+              loading={refreshFeedback.pending}
+              onClick={() => void refreshFeedback.run()}
+            >
+              刷新
+            </Button>
+          </Space>
+        </Form.Item>
+      </Form>
+    </div>
+  )
+}
 
-  const testAgentMutation = useMutation({
-    mutationFn: testCIAgentConfig,
-    onSuccess: (res) => {
-      if (res.ok) {
-        void message.success(res.message)
-      } else {
-        void message.error(res.message)
-      }
-    },
-    onError: (error) => {
-      void message.error(responseErrorText(error) || '连通测试请求失败')
-    },
-  })
+type RuleToggle = 'enabled' | 'participateAggregation' | 'trackFailures' | 'participateStats'
 
-  const buildAgentPayload = (values: AgentConfigFormValues) => {
-    const rawKey = (values.apiKey || '').trim()
-    return {
-      provider: (values.provider || 'ci-model').trim() || 'ci-model',
-      api: values.api || 'openai-completions',
-      baseURL: (values.baseURL || '').trim(),
-      model: (values.model || '').trim(),
-      ...(rawKey ? { apiKey: rawKey } : {}),
-      maxTokens: Math.min(1048576, Math.max(1, Math.trunc(Number(values.maxTokens || 16384)))),
-      automatic: Boolean(values.automatic),
-    }
-  }
-
-  const saveAgent = (values: AgentConfigFormValues) => {
-    saveAgentMutation.mutate(buildAgentPayload(values))
-  }
-
-  const handleTestAgent = async () => {
-    try {
-      const values = await agentForm.validateFields()
-      const payload = buildAgentPayload(values)
-      if (!payload.baseURL || !payload.model) {
-        void message.warning('请先填写 API 地址和模型 ID')
-        return
-      }
-      testAgentMutation.mutate(payload)
-    } catch {
-      // form validation messages are shown inline
-    }
-  }
-
-  const agentRefreshFeedback = useDailyRefreshFeedback(async () => {
-    const res = await agentConfigQuery.refetch()
-    if (res.data) {
-      agentForm.setFieldsValue({
-        provider: res.data.provider || 'ci-model',
-        api: res.data.api || 'openai-completions',
-        baseURL: res.data.baseURL || '',
-        model: res.data.model || '',
-        apiKey: '',
-        maxTokens: res.data.maxTokens ?? 16384,
-        automatic: Boolean(res.data.automatic),
-      })
-    }
-  })
-
-  const agentBusy = agentConfigQuery.isFetching || agentRefreshFeedback.pending || saveAgentMutation.isPending
-
-  const generalBusy = generalConfigQuery.isFetching || refreshFeedback.pending || saveMutation.isPending
+function RulesPanel() {
+  const navigate = useNavigate()
+  const { query, saving, saveMutation } = useWatchConfig()
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [pendingSwitch, setPendingSwitch] = useState<{ id: string; field: RuleToggle } | null>(null)
+  const [modal, holder] = Modal.useModal()
+  const ready = useDeferredValue(true, false)
+  const rulesConfig = query.data
+  if (!rulesConfig || !ready) return <ConfigPending error={query.error} retry={() => void query.refetch()} />
 
   const openCreate = () => navigate('/ci/config/rules/new')
 
@@ -299,51 +393,32 @@ export default function WorkflowStatusConfig() {
       okButtonProps: { danger: true },
       onOk: async () => {
         const idSet = new Set(ids)
-        await persist(
-          { ...rulesConfig, rules: rulesConfig.rules.filter(item => !idSet.has(item.id)) },
-          '已删除',
-        )
+        await saveMutation.mutateAsync({
+          ...rulesConfig,
+          rules: rulesConfig.rules.filter(item => !idSet.has(item.id)),
+        })
+        void message.success('已删除')
         setSelectedIds(prev => prev.filter(id => !idSet.has(id)))
       },
     })
   }
 
-  const toggleRuleEnabled = (id: string, enabled: boolean) => {
-    void persist({
-      ...rulesConfig,
-      rules: rulesConfig.rules.map(item => (item.id === id ? { ...item, enabled } : item)),
-    })
-  }
-
-  const toggleRuleAggregation = (id: string, participateAggregation: boolean) => {
-    void persist({
-      ...rulesConfig,
-      rules: rulesConfig.rules.map(item => (item.id === id ? { ...item, participateAggregation } : item)),
-    })
-  }
-
-  const toggleRuleTrackFailures = (id: string, trackFailures: boolean) => {
-    void persist({
-      ...rulesConfig,
-      rules: rulesConfig.rules.map(item => (
-        item.id === id
-          ? { ...item, trackFailures, participateStats: trackFailures }
-          : item
-      )),
-    })
-  }
-
-  const toggleRuleParticipateStats = (id: string, participateStats: boolean) => {
-    void persist({
-      ...rulesConfig,
-      rules: rulesConfig.rules.map(item => (
-        item.id === id
-          ? { ...item, participateStats: item.trackFailures ? participateStats : false }
-          : item
-      )),
-    })
-  }
-
+  const toggleProps = (row: WorkflowWatchRule, field: RuleToggle, label: string) => ({
+    'aria-label': `${row.displayName || row.workflowFile} · ${label}`,
+    disabled: saving,
+    loading: saveMutation.isPending && pendingSwitch?.id === row.id && pendingSwitch.field === field,
+    onChange: (checked: boolean) => {
+      if (saving || (field === 'participateStats' && !row.trackFailures)) return
+      setPendingSwitch({ id: row.id, field })
+      const changes = field === 'trackFailures'
+        ? { trackFailures: checked, participateStats: checked }
+        : { [field]: checked }
+      saveMutation.mutate({
+        ...rulesConfig,
+        rules: rulesConfig.rules.map(item => (item.id === row.id ? { ...item, ...changes } : item)),
+      }, { onSettled: () => setPendingSwitch(null) })
+    },
+  })
   const columns: ProColumns<WorkflowWatchRule>[] = [
     {
       title: '展示名称',
@@ -422,8 +497,8 @@ export default function WorkflowStatusConfig() {
                       ? {
                           padding: '2px 6px',
                           borderRadius: 6,
-                          background: '#f8fafc',
-                          border: '1px solid #e2e8f0',
+                          background: 'var(--surface-subtle)',
+                          border: '1px solid var(--border-subtle)',
                         }
                       : {}),
                   }}
@@ -438,7 +513,7 @@ export default function WorkflowStatusConfig() {
                           style={{
                             fontSize: 11,
                             fontWeight: 600,
-                            color: group.logic === 'OR' ? '#7c3aed' : '#475569',
+                            color: group.logic === 'OR' ? 'var(--brand-600)' : 'var(--text-secondary)',
                           }}
                         >
                           {group.logic}
@@ -512,8 +587,7 @@ export default function WorkflowStatusConfig() {
         <Switch
           size="small"
           checked={Boolean(row.trackFailures)}
-          loading={saveMutation.isPending}
-          onChange={(checked) => toggleRuleTrackFailures(row.id, checked)}
+          {...toggleProps(row, 'trackFailures', '失败追踪')}
         />
       ),
     },
@@ -526,8 +600,7 @@ export default function WorkflowStatusConfig() {
           <Switch
             size="small"
             checked={row.participateStats ?? true}
-            loading={saveMutation.isPending}
-            onChange={(checked) => toggleRuleParticipateStats(row.id, checked)}
+            {...toggleProps(row, 'participateStats', '参与统计')}
           />
         ) : (
           <Tooltip title="需先开启「失败追踪」">
@@ -546,8 +619,7 @@ export default function WorkflowStatusConfig() {
         <Switch
           size="small"
           checked={Boolean(row.participateAggregation)}
-          loading={saveMutation.isPending}
-          onChange={(checked) => toggleRuleAggregation(row.id, checked)}
+          {...toggleProps(row, 'participateAggregation', '参与聚合')}
         />
       ),
     },
@@ -559,8 +631,7 @@ export default function WorkflowStatusConfig() {
         <Switch
           size="small"
           checked={row.enabled}
-          loading={saveMutation.isPending}
-          onChange={(checked) => toggleRuleEnabled(row.id, checked)}
+          {...toggleProps(row, 'enabled', '启用')}
         />
       ),
     },
@@ -569,7 +640,7 @@ export default function WorkflowStatusConfig() {
       valueType: 'option',
       width: 80,
       render: (_, row) => (
-        <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(row)}>
+        <Button type="link" size="small" icon={<EditOutlined />} disabled={saving} onClick={() => openEdit(row)}>
           编辑
         </Button>
       ),
@@ -577,364 +648,237 @@ export default function WorkflowStatusConfig() {
   ]
 
   return (
-    <div className={activeTab === 'rules' ? 'ci-board-section ci-viewport-section' : 'ci-board-section'}>
-      <DailyCasePage>
+    <>
       {holder}
-      <Tabs
-        className="daily-configuration-tabs"
-        activeKey={activeTab}
-        onChange={setActiveTab}
-        animated={false}
-        items={[
-          {
-            key: 'general',
-            label: '配置',
-            children: (
-              <div className="daily-trigger-settings" aria-busy={generalBusy}>
-                <Form
-                  form={generalForm}
-                  layout="horizontal"
-                  labelCol={{ flex: '148px' }}
-                  wrapperCol={{ flex: '0 1 360px' }}
-                  labelAlign="left"
-                  requiredMark={false}
-                  colon
-                  size="small"
-                  initialValues={{
-                    defaultRepository: generalConfig.defaultRepository ?? '',
-                    syncIntervalMinutes: generalConfig.syncIntervalMinutes ?? 0,
-                    nightlySyncIntervalMinutes: generalConfig.nightlySyncIntervalMinutes ?? 0,
-                    nightlySyncBranchPatterns: generalConfig.nightlySyncBranchPatterns ?? '',
-                    syncDaysBack: generalConfig.syncDaysBack ?? 0,
-                    retentionDays: generalConfig.retentionDays ?? 1,
-                    failureTrackingRetentionDays: generalConfig.failureTrackingRetentionDays ?? 1,
-                  }}
-                  onFinish={saveGeneral}
-                  style={{ maxWidth: 560, paddingTop: 4 }}
-                >
-                  <Form.Item
-                    name="defaultRepository"
-                    label="代码仓"
-                    rules={[
-                      {
-                        validator: async (_, value?: string) => {
-                          const v = (value || '').trim()
-                          if (!v) return
-                          if (!/^[^/\s]+\/[^/\s]+$/.test(v)) {
-                            throw new Error('格式需为 owner/repo')
-                          }
-                        },
-                      },
-                    ]}
-                  >
-                    <Input allowClear />
-                  </Form.Item>
-
-                  <Typography.Title
-                    level={5}
-                    style={{
-                      marginTop: 20,
-                      marginBottom: 14,
-                      paddingTop: 16,
-                      borderTop: '1px solid #f0f0f0',
-                      fontSize: 15,
-                      fontWeight: 600,
-                    }}
-                  >
-                    Workflow 配置
-                  </Typography.Title>
-                  <Form.Item
-                    name="syncIntervalMinutes"
-                    label="采集频率"
-                    rules={[{ required: true, message: '请输入采集频率（0 表示不采集）' }]}
-                  >
-                    <InputNumber
-                      min={0}
-                      max={1440}
-                      step={1}
-                      precision={0}
-                      addonAfter="分钟"
-                      style={{ width: 160 }}
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    name="syncDaysBack"
-                    label="历史同步"
-                    rules={[{ required: true, message: '请输入历史同步天数' }]}
-                  >
-                    <InputNumber
-                      min={0}
-                      max={90}
-                      step={1}
-                      precision={0}
-                      addonAfter="天"
-                      style={{ width: 160 }}
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    name="retentionDays"
-                    label="workflow 数据保留"
-                    rules={[
-                      { required: true, message: '请输入保留天数' },
-                      { type: 'number', min: 1, message: '不能为 0，最少 1 天' },
-                    ]}
-                  >
-                    <InputNumber
-                      min={1}
-                      max={3650}
-                      step={1}
-                      precision={0}
-                      addonAfter="天"
-                      style={{ width: 160 }}
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    name="failureTrackingRetentionDays"
-                    label="失败跟踪数据保留"
-                    rules={[
-                      { required: true, message: '请输入保留天数' },
-                      { type: 'number', min: 1, message: '不能为 0，最少 1 天' },
-                    ]}
-                  >
-                    <InputNumber
-                      min={1}
-                      max={3650}
-                      step={1}
-                      precision={0}
-                      addonAfter="天"
-                      style={{ width: 160 }}
-                    />
-                  </Form.Item>
-
-                  <Typography.Title
-                    level={5}
-                    style={{
-                      marginTop: 20,
-                      marginBottom: 14,
-                      paddingTop: 16,
-                      borderTop: '1px solid #f0f0f0',
-                      fontSize: 15,
-                      fontWeight: 600,
-                    }}
-                  >
-                    Nightly 用例配置
-                  </Typography.Title>
-                  <Form.Item
-                    name="nightlySyncIntervalMinutes"
-                    label="同步频率"
-                    rules={[{ required: true, message: '请输入同步频率（0 表示不同步）' }]}
-                  >
-                    <InputNumber
-                      min={0}
-                      max={1440}
-                      step={1}
-                      precision={0}
-                      addonAfter="分钟"
-                      style={{ width: 160 }}
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    name="nightlySyncBranchPatterns"
-                    label="同步分支"
-                    rules={[
-                      {
-                        validator: async (_, value?: string) => {
-                          const lines = (value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-                          for (const line of lines) {
-                            try {
-                              new RegExp(line)
-                            } catch {
-                              throw new Error('正则表达式格式不正确')
-                            }
-                          }
-                        },
-                      },
-                    ]}
-                  >
-                    <Input allowClear />
-                  </Form.Item>
-                  <Form.Item wrapperCol={{ offset: 0 }} style={{ marginTop: 16 }}>
-                    <Space className="daily-cases-actions" size={8}>
-                      <Button type="primary" icon={<SaveOutlined />} htmlType="submit" loading={saveMutation.isPending}>
-                        保存
-                      </Button>
-                      <Button
-                        className="daily-trigger-refresh"
-                        icon={<ReloadOutlined />}
-                        onClick={() => void refreshFeedback.run()}
-                      >
-                        刷新
-                      </Button>
-                    </Space>
-                  </Form.Item>
-                </Form>
-                {generalBusy && (
-                  <div className="daily-trigger-settings-mask" role="status" aria-label="正在加载配置">
-                    <Spin />
-                  </div>
-                )}
-              </div>
-            ),
-          },
-          {
-            key: 'rules',
-            label: 'Workflow 规则',
-            children: (
-              <ProTable<WorkflowWatchRule>
-                className="daily-cases-pro-table"
-                tableClassName="daily-cases-table"
-                size="small"
-                rowKey="id"
-                columns={columns}
-                dataSource={rulesConfig.rules}
-                loading={rulesConfigQuery.isFetching || saveMutation.isPending}
-                search={false}
-                options={false}
-                cardProps={false}
-                tableAlertRender={false}
-                headerTitle={(
-                  <Space className="daily-cases-actions" size={8}>
-                    <Button type="primary" size="small" icon={<PlusOutlined />} onClick={openCreate}>
-                      新增
-                    </Button>
-                    <Button
-                      danger
-                      size="small"
-                      icon={<DeleteOutlined />}
-                      disabled={selectedIds.length === 0 || saveMutation.isPending}
-                      onClick={() => removeRules(selectedIds)}
-                    >
-                      删除
-                    </Button>
-                  </Space>
-                )}
-                rowSelection={{
-                  columnWidth: 44,
-                  selectedRowKeys: selectedIds,
-                  preserveSelectedRowKeys: true,
-                  onChange: (keys) => setSelectedIds(keys.map(String)),
-                }}
-                pagination={{
-                  defaultPageSize: 10,
-                  showSizeChanger: true,
-                  pageSizeOptions: ['10', '20', '50'],
-                  showTotal: (total) => `共 ${total} 条`,
-                }}
-                scroll={{ x: 1360 }}
-              />
-            ),
-          },
-          {
-            key: 'agent',
-            label: '分析模型',
-            children: (
-              <div className="daily-trigger-settings" aria-busy={agentBusy}>
-                <Form
-                  form={agentForm}
-                  layout="horizontal"
-                  labelCol={{ flex: '164px' }}
-                  wrapperCol={{ flex: '0 1 360px' }}
-                  labelAlign="left"
-                  requiredMark={false}
-                  colon
-                  size="small"
-                  initialValues={{
-                    provider: agentConfig.provider,
-                    api: agentConfig.api,
-                    baseURL: agentConfig.baseURL,
-                    model: agentConfig.model,
-                    apiKey: '',
-                    maxTokens: agentConfig.maxTokens,
-                    automatic: agentConfig.automatic,
-                  }}
-                  onFinish={saveAgent}
-                  style={{ maxWidth: 560, paddingTop: 4 }}
-                >
-                  <Form.Item name="provider" label="提供方名称" valuePropName="children">
-                    <span />
-                  </Form.Item>
-                  <Form.Item name="api" label="接口协议">
-                    <Select
-                      options={[
-                        { value: 'openai-completions', label: 'OpenAI Chat Completions' },
-                        { value: 'anthropic-messages', label: 'Anthropic Messages' },
-                      ]}
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    name="baseURL"
-                    label="API 地址"
-                    rules={[
-                      {
-                        validator: async (_, value?: string) => {
-                          const v = (value || '').trim()
-                          if (!v) return
-                          if (!/^https:\/\//.test(v)) {
-                            throw new Error('请输入 HTTPS 接口地址')
-                          }
-                        },
-                      },
-                    ]}
-                  >
-                    <Input allowClear />
-                  </Form.Item>
-                  <Form.Item name="model" label="模型 ID">
-                    <Input allowClear />
-                  </Form.Item>
-                  <Form.Item name="apiKey" label="API Key">
-                    <Input.Password
-                      autoComplete="new-password"
-                      placeholder={agentConfig.keyConfigured ? '已配置，留空保留' : undefined}
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    name="maxTokens"
-                    label="单次最大输出 Token"
-                    rules={[{ required: true, message: '请输入单次最大输出 Token' }]}
-                  >
-                    <InputNumber min={1} max={1048576} precision={0} style={{ width: 180 }} />
-                  </Form.Item>
-                  <Form.Item name="automatic" label="自动分析" valuePropName="checked">
-                    <Switch size="small" />
-                  </Form.Item>
-                  <Form.Item wrapperCol={{ offset: 0 }} style={{ marginTop: 16 }}>
-                    <Space className="daily-cases-actions" size={8}>
-                      <Button
-                        type="primary"
-                        icon={<SaveOutlined />}
-                        htmlType="submit"
-                        loading={saveAgentMutation.isPending}
-                      >
-                        保存
-                      </Button>
-                      <Button
-                        icon={<ApiOutlined />}
-                        loading={testAgentMutation.isPending}
-                        onClick={() => void handleTestAgent()}
-                      >
-                        连通测试
-                      </Button>
-                      <Button
-                        className="daily-trigger-refresh"
-                        icon={<ReloadOutlined />}
-                        onClick={() => void agentRefreshFeedback.run()}
-                      >
-                        刷新
-                      </Button>
-                    </Space>
-                  </Form.Item>
-                </Form>
-                {agentBusy && (
-                  <div className="daily-trigger-settings-mask" role="status" aria-label="正在加载分析模型配置">
-                    <Spin />
-                  </div>
-                )}
-              </div>
-            ),
-          },
-        ]}
+      <ProTable<WorkflowWatchRule>
+        className="daily-cases-pro-table"
+        tableClassName="daily-cases-table"
+        size="small"
+        rowKey="id"
+        columns={columns}
+        dataSource={rulesConfig.rules}
+        search={false}
+        options={false}
+        cardProps={false}
+        tableAlertRender={false}
+        headerTitle={(
+          <Space className="daily-cases-actions" size={8}>
+            <Button type="primary" size="small" icon={<PlusOutlined />} disabled={saving} onClick={openCreate}>
+              新增
+            </Button>
+            <Button
+              danger
+              size="small"
+              icon={<DeleteOutlined />}
+              disabled={selectedIds.length === 0 || saving}
+              onClick={() => removeRules(selectedIds)}
+            >
+              删除
+            </Button>
+          </Space>
+        )}
+        rowSelection={{
+          columnWidth: 44,
+          selectedRowKeys: selectedIds,
+          preserveSelectedRowKeys: true,
+          onChange: (keys) => setSelectedIds(keys.map(String)),
+        }}
+        pagination={{
+          defaultPageSize: 10,
+          showSizeChanger: true,
+          pageSizeOptions: ['10', '20', '50'],
+          showTotal: (total) => `共 ${total} 条`,
+        }}
+        scroll={{ x: 1360 }}
       />
-      </DailyCasePage>
+    </>
+  )
+}
+
+function agentValues(data: CIAgentConfig): AgentConfigFormValues {
+  return {
+    provider: data.provider || 'ci-model',
+    api: data.api || 'openai-completions',
+    baseURL: data.baseURL || '',
+    model: data.model || '',
+    apiKey: '',
+    maxTokens: data.maxTokens ?? 16384,
+    automatic: Boolean(data.automatic),
+  }
+}
+
+function AgentPanel() {
+  const queryClient = useQueryClient()
+  const [agentForm] = Form.useForm<AgentConfigFormValues>()
+  const dirty = useRef(false)
+  const query = useQuery({ queryKey: CI_AGENT_CONFIG_QUERY_KEY, queryFn: fetchCIAgentConfig })
+  const agentConfig = query.data
+
+  useEffect(() => {
+    if (agentConfig && !dirty.current) agentForm.setFieldsValue(agentValues(agentConfig))
+  }, [agentConfig, agentForm])
+
+  const saveAgentMutation = useMutation({
+    mutationFn: updateCIAgentConfig,
+    onSuccess: (saved) => {
+      queryClient.setQueryData(CI_AGENT_CONFIG_QUERY_KEY, saved)
+      dirty.current = false
+      agentForm.setFieldsValue(agentValues(saved))
+      void message.success('已保存分析模型配置')
+    },
+    onError: (error) => {
+      void message.error(responseErrorText(error) || '保存分析模型配置失败')
+    },
+  })
+
+  const testAgentMutation = useMutation({
+    mutationFn: testCIAgentConfig,
+    onSuccess: (res) => {
+      if (res.ok) {
+        void message.success(res.message)
+      } else {
+        void message.error(res.message)
+      }
+    },
+    onError: (error) => {
+      void message.error(responseErrorText(error) || '连通测试请求失败')
+    },
+  })
+
+  const buildAgentPayload = (values: AgentConfigFormValues) => {
+    const rawKey = (values.apiKey || '').trim()
+    return {
+      provider: (values.provider || 'ci-model').trim() || 'ci-model',
+      api: values.api || 'openai-completions',
+      baseURL: (values.baseURL || '').trim(),
+      model: (values.model || '').trim(),
+      ...(rawKey ? { apiKey: rawKey } : {}),
+      maxTokens: Math.min(1048576, Math.max(1, Math.trunc(Number(values.maxTokens || 16384)))),
+      automatic: Boolean(values.automatic),
+    }
+  }
+
+  const saveAgent = (values: AgentConfigFormValues) => {
+    saveAgentMutation.mutate(buildAgentPayload(values))
+  }
+
+  const handleTestAgent = async () => {
+    try {
+      const values = await agentForm.validateFields()
+      const payload = buildAgentPayload(values)
+      if (!payload.baseURL || !payload.model) {
+        void message.warning('请先填写 API 地址和模型 ID')
+        return
+      }
+      testAgentMutation.mutate(payload)
+    } catch {
+      // form validation messages are shown inline
+    }
+  }
+
+  const agentRefreshFeedback = useDailyRefreshFeedback(async () => {
+    const res = await query.refetch()
+    if (res.isSuccess) {
+      dirty.current = false
+      agentForm.setFieldsValue(agentValues(res.data))
+    }
+  })
+
+  if (!agentConfig) return <ConfigPending error={query.error} retry={() => void query.refetch()} />
+  const agentBusy = agentRefreshFeedback.pending || saveAgentMutation.isPending
+
+  return (
+    <div className="daily-trigger-settings" aria-busy={agentBusy}>
+      <Form
+        form={agentForm}
+        layout="horizontal"
+        labelCol={{ flex: '164px' }}
+        wrapperCol={{ flex: '0 1 360px' }}
+        labelAlign="left"
+        requiredMark={false}
+        colon
+        size="small"
+        initialValues={agentValues(agentConfig)}
+        onValuesChange={() => { dirty.current = true }}
+        disabled={agentBusy}
+        onFinish={saveAgent}
+        style={{ maxWidth: 560, paddingTop: 4 }}
+      >
+        <Form.Item name="provider" label="提供方名称" valuePropName="children">
+          <span />
+        </Form.Item>
+        <Form.Item name="api" label="接口协议">
+          <Select
+            options={[
+              { value: 'openai-completions', label: 'OpenAI Chat Completions' },
+              { value: 'anthropic-messages', label: 'Anthropic Messages' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item
+          name="baseURL"
+          label="API 地址"
+          rules={[
+            {
+              validator: async (_, value?: string) => {
+                const v = (value || '').trim()
+                if (!v) return
+                if (!/^https:\/\//.test(v)) {
+                  throw new Error('请输入 HTTPS 接口地址')
+                }
+              },
+            },
+          ]}
+        >
+          <Input allowClear />
+        </Form.Item>
+        <Form.Item name="model" label="模型 ID">
+          <Input allowClear />
+        </Form.Item>
+        <Form.Item name="apiKey" label="API Key">
+          <Input.Password
+            autoComplete="new-password"
+            placeholder={agentConfig.keyConfigured ? '已配置，留空保留' : undefined}
+          />
+        </Form.Item>
+        <Form.Item
+          name="maxTokens"
+          label="单次最大输出 Token"
+          rules={[{ required: true, message: '请输入单次最大输出 Token' }]}
+        >
+          <InputNumber min={1} max={1048576} precision={0} style={{ width: 180 }} />
+        </Form.Item>
+        <Form.Item name="automatic" label="自动分析" valuePropName="checked">
+          <Switch size="small" />
+        </Form.Item>
+        <Form.Item wrapperCol={{ offset: 0 }} style={{ marginTop: 16 }}>
+          <Space className="daily-cases-actions" size={8}>
+            <Button
+              type="primary"
+              icon={<SaveOutlined />}
+              htmlType="submit"
+              loading={saveAgentMutation.isPending}
+            >
+              保存
+            </Button>
+            <Button
+              icon={<ApiOutlined />}
+              loading={testAgentMutation.isPending}
+              onClick={() => void handleTestAgent()}
+            >
+              连通测试
+            </Button>
+            <Button
+              className="daily-trigger-refresh"
+              icon={<ReloadOutlined />}
+              loading={agentRefreshFeedback.pending}
+              onClick={() => void agentRefreshFeedback.run()}
+            >
+              刷新
+            </Button>
+          </Space>
+        </Form.Item>
+      </Form>
     </div>
   )
 }

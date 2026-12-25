@@ -1,7 +1,7 @@
 import { errorText, responseErrorText } from '../../utils/requestError'
 import { useState } from 'react'
 import { Button, Card, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
-import { ReloadOutlined, SendOutlined } from '@ant-design/icons'
+import { HistoryOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { useDeliveries, useRetryDelivery } from '../../hooks/useNotifications'
 import type { NotificationDelivery } from '../../services/notifications'
@@ -61,9 +61,9 @@ export default function DeliveriesPanel() {
     <Card
       className="nc-panel"
       size="small"
-      title="发送记录"
+      title={<Space><HistoryOutlined /><span>发送记录</span></Space>}
       extra={
-        <Space wrap>
+        <Space wrap align="center" size={8}>
           <Select
             allowClear
             size="small"
@@ -115,7 +115,7 @@ export default function DeliveriesPanel() {
               <div>
                 <Text strong>{row.title}</Text>
                 {row.summary && (
-                  <div style={{ fontSize: 12, color: '#8c8c8c', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div className="nc-cell-sub" style={{ fontSize: 12 }}>
                     {row.summary}
                   </div>
                 )}
@@ -124,16 +124,16 @@ export default function DeliveriesPanel() {
           },
           {
             title: '来源', dataIndex: 'source', width: 130,
-            render: (v: string) => <Tag color="blue">{SOURCE_ZH[v] || v}</Tag>,
+            render: (v: string) => <Tag bordered={false} color="blue">{SOURCE_ZH[v] || v}</Tag>,
           },
           {
             title: '渠道', dataIndex: 'channel', width: 80,
-            render: (v: string) => <Tag>{v === 'email' ? '邮件' : v}</Tag>,
+            render: (v: string) => <Tag bordered={false}>{v === 'email' ? '邮件' : v}</Tag>,
           },
           { title: '接收人', dataIndex: 'recipient', width: 200, ellipsis: true },
           {
             title: '状态', dataIndex: 'status', width: 90,
-            render: (v: string) => <Tag color={STATUS_COLOR[v] || 'default'}>{STATUS_ZH[v] || v}</Tag>,
+            render: (v: string) => <Tag bordered={false} color={STATUS_COLOR[v] || 'default'}>{STATUS_ZH[v] || v}</Tag>,
           },
           {
             title: '尝试', dataIndex: 'attempt', width: 60,
@@ -141,7 +141,7 @@ export default function DeliveriesPanel() {
           },
           {
             title: '发生时间', dataIndex: 'created_at', width: 165,
-            render: (v: string) => <Text style={{ whiteSpace: 'nowrap' }}>{fmtTime(v)}</Text>,
+            render: (v: string) => <Text style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtTime(v)}</Text>,
           },
           {
             title: '失败原因', dataIndex: 'error', width: 220, ellipsis: true,

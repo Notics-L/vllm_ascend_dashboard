@@ -12,19 +12,19 @@ export const STATUS_META: Record<string, { label: string; color: string }> = {
   unknown: { label: '未知', color: 'warning' },
 }
 
-// 分段横条配色：红色只留给"失败"，其余状态各有颜色，
-// 避免整条横条被一个颜色占满而看不出各状态占比。
+// 分段横条配色：使用主题语义变量，在浅色与深色模式下保持清晰可读，
+// 红色只留给"失败"，其余状态各有颜色，避免整条横条看不出各状态占比。
 export const SEGMENT_COLOR: Record<string, string> = {
-  passed: '#16a34a',
-  failed: '#dc2626',
-  skipped: '#94a3b8',
-  unknown: '#d97706',
+  passed: 'var(--up-seg-passed, var(--status-success))',
+  failed: 'var(--up-seg-failed, var(--status-danger))',
+  skipped: 'var(--up-seg-skipped, var(--text-tertiary))',
+  unknown: 'var(--up-seg-unknown, var(--status-warning))',
 }
 
 export const IMPACT_COLOR: Record<string, string> = {
-  大: 'red',
-  中: 'orange',
-  小: 'blue',
+  大: 'error',
+  中: 'warning',
+  小: 'processing',
 }
 
 /** 用例/issue 路径列统一宽度：太窄会导致路径按单词截断、行高拉长。 */

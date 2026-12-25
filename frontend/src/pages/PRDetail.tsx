@@ -98,8 +98,8 @@ const PRDetail = () => {
     return (
       <div style={{ padding: 24 }}>
         <Card>
-          <Space direction="vertical" align="center">
-            <ExclamationCircleOutlined style={{ fontSize: 48, color: '#ff4d4f' }} />
+          <Space direction="vertical" align="center" style={{ width: '100%', padding: '48px 0' }}>
+            <ExclamationCircleOutlined style={{ fontSize: 48, color: 'var(--status-danger)' }} />
             <Title level={4}>无效的 PR 编号</Title>
             <Text>请提供有效的 PR 编号</Text>
             <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
@@ -115,8 +115,8 @@ const PRDetail = () => {
     return (
       <div style={{ padding: 24 }}>
         <Card>
-          <Space direction="vertical" align="center">
-            <ExclamationCircleOutlined style={{ fontSize: 48, color: '#ff4d4f' }} />
+          <Space direction="vertical" align="center" style={{ width: '100%', padding: '48px 0' }}>
+            <ExclamationCircleOutlined style={{ fontSize: 48, color: 'var(--status-danger)' }} />
             <Title level={4}>加载失败</Title>
             <Text>{errorText(error) || '无法获取 PR 详情'}</Text>
             <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
@@ -130,7 +130,7 @@ const PRDetail = () => {
 
   if (isLoading) {
     return (
-      <div style={{ padding: 24, textAlign: 'center' }}>
+      <div style={{ padding: '48px 0', textAlign: 'center' }}>
         <Spin size="large" />
       </div>
     )
@@ -140,8 +140,8 @@ const PRDetail = () => {
     return (
       <div style={{ padding: 24 }}>
         <Card>
-          <Space direction="vertical" align="center">
-            <ExclamationCircleOutlined style={{ fontSize: 48, color: '#ff4d4f' }} />
+          <Space direction="vertical" align="center" style={{ width: '100%', padding: '48px 0' }}>
+            <ExclamationCircleOutlined style={{ fontSize: 48, color: 'var(--status-danger)' }} />
             <Title level={4}>PR 不存在</Title>
             <Text>找不到该 PR 的信息</Text>
             <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
@@ -288,7 +288,7 @@ const PRDetail = () => {
           <Title level={3} style={{ margin: 0 }}>
             {pr.title}
           </Title>
-          <Tag color="#108ee9">#{pr.pr_number}</Tag>
+          <Tag color="blue" style={{ fontVariantNumeric: 'tabular-nums' }}>#{pr.pr_number}</Tag>
           <Tag color={stateColorMap[pr.state] || 'default'}>
             {stateLabelMap[pr.state] || pr.state}
           </Tag>
@@ -319,9 +319,9 @@ const PRDetail = () => {
             }
           </Descriptions.Item>
           <Descriptions.Item label="代码变更">
-            <Space>
-              <Text style={{ color: '#52c41a' }}>+{pr.additions}</Text>
-              <Text style={{ color: '#ff4d4f' }}>-{pr.deletions}</Text>
+            <Space style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <Text style={{ color: 'var(--status-success)' }}>+{pr.additions}</Text>
+              <Text style={{ color: 'var(--status-danger)' }}>-{pr.deletions}</Text>
               <Text type="secondary">{pr.changed_files} 个文件</Text>
             </Space>
           </Descriptions.Item>
@@ -352,46 +352,46 @@ const PRDetail = () => {
 
       <Row gutter={16} style={{ marginBottom: 24 }}>
         <Col span={6}>
-          <Card>
+          <Card style={{ height: '100%' }}>
             <Statistic
               title="首次 Review 耗时"
               value={pr.time_to_first_review_hours ?? '-'}
               suffix={pr.time_to_first_review_hours != null ? 'h' : ''}
               precision={1}
-              valueStyle={pr.time_to_first_review_hours != null ? { color: '#1890ff' } : undefined}
+              valueStyle={pr.time_to_first_review_hours != null ? { color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' } : undefined}
             />
           </Card>
         </Col>
         <Col span={6}>
-          <Card>
+          <Card style={{ height: '100%' }}>
             <Statistic
               title="审批耗时"
               value={pr.time_to_approval_hours ?? '-'}
               suffix={pr.time_to_approval_hours != null ? 'h' : ''}
               precision={1}
-              valueStyle={pr.time_to_approval_hours != null ? { color: '#52c41a' } : undefined}
+              valueStyle={pr.time_to_approval_hours != null ? { color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' } : undefined}
             />
           </Card>
         </Col>
         <Col span={6}>
-          <Card>
+          <Card style={{ height: '100%' }}>
             <Statistic
               title="CI 耗时"
               value={pr.ci_duration_hours ?? '-'}
               suffix={pr.ci_duration_hours != null ? 'h' : ''}
               precision={1}
-              valueStyle={pr.ci_duration_hours != null ? { color: '#faad14' } : undefined}
+              valueStyle={pr.ci_duration_hours != null ? { color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' } : undefined}
             />
           </Card>
         </Col>
         <Col span={6}>
-          <Card>
+          <Card style={{ height: '100%' }}>
             <Statistic
               title="合并耗时"
               value={pr.time_to_merge_hours ?? '-'}
               suffix={pr.time_to_merge_hours != null ? 'h' : ''}
               precision={1}
-              valueStyle={pr.time_to_merge_hours != null ? { color: '#13c2c2' } : undefined}
+              valueStyle={pr.time_to_merge_hours != null ? { color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' } : undefined}
             />
           </Card>
         </Col>
@@ -402,7 +402,7 @@ const PRDetail = () => {
           <Space direction="vertical" style={{ width: '100%' }}>
             {pr.reviewers.map((reviewer) => (
               <Space key={reviewer.login} size="middle">
-                <Avatar size="small" src={reviewer.avatar_url} style={{ backgroundColor: '#1677ff' }}>
+                <Avatar size="small" src={reviewer.avatar_url} style={{ backgroundColor: 'var(--brand-600)' }}>
                   {reviewer.login[0]?.toUpperCase()}
                 </Avatar>
                 <Text>{reviewer.login}</Text>

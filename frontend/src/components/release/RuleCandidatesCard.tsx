@@ -141,20 +141,33 @@ export default function RuleCandidatesCard({ onAccepted }: { onAccepted?: () => 
         </Space>
       ),
     },
-    { title: '支持数', dataIndex: 'support', key: 'support', width: 80 },
+    {
+      title: '支持数',
+      dataIndex: 'support',
+      key: 'support',
+      width: 80,
+      align: 'right',
+      render: (value: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value}</span>,
+    },
     {
       title: '一致性',
       dataIndex: 'consistency',
       key: 'consistency',
       width: 90,
-      render: (value: number | null) => (value == null ? '—' : value.toFixed(2)),
+      align: 'right',
+      render: (value: number | null) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value == null ? '—' : value.toFixed(2)}</span>
+      ),
     },
     {
       title: '置信度',
       dataIndex: 'confidence',
       key: 'confidence',
       width: 90,
-      render: (value: number | null) => (value == null ? '—' : value.toFixed(2)),
+      align: 'right',
+      render: (value: number | null) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value == null ? '—' : value.toFixed(2)}</span>
+      ),
     },
     {
       title: '状态',
@@ -233,7 +246,18 @@ export default function RuleCandidatesCard({ onAccepted }: { onAccepted?: () => 
         scroll={{ x: 1000 }}
         expandable={{
           expandedRowRender: (row) => (
-            <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+            <pre
+              style={{
+                margin: 0,
+                padding: '8px 12px',
+                borderRadius: 6,
+                background: 'var(--surface-subtle)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-primary)',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-all',
+              }}
+            >
               {JSON.stringify(row.evidence || {}, null, 2)}
             </pre>
           ),

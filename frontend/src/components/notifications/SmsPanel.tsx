@@ -1,7 +1,7 @@
 import { errorText, responseErrorText } from '../../utils/requestError'
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Alert, Button, Card, Form, Input, Modal, Select, Switch, Tag, Typography, message,
+  Alert, Button, Card, Form, Input, Modal, Popconfirm, Select, Switch, Tag, Typography, message,
 } from 'antd'
 import {
   CloudOutlined, ExperimentOutlined, MessageOutlined, PlusOutlined, SaveOutlined,
@@ -167,6 +167,13 @@ export default function SmsPanel() {
 
   const activeProvider = providers.find((p) => p.id === activeId)
 
+  const handleCardKeyDown = (action: () => void) => (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      action()
+    }
+  }
+
   return (
     <Card className="nc-panel" styles={{ body: { padding: 20 } }} loading={isLoading}>
       <PanelHeader
@@ -188,7 +195,7 @@ export default function SmsPanel() {
       <Alert
         type={data?.enabled ? 'success' : 'warning'}
         showIcon
-        style={{ marginBottom: 16, maxWidth: 820 }}
+        className="nc-callout"
         message={data?.enabled ? '短信通道已启用' : '短信通道未启用'}
         description={
           data?.enabled
@@ -203,8 +210,8 @@ export default function SmsPanel() {
           title="启用与适用范围"
           description="控制短信是否参与告警链路，以及覆盖的告警级别。"
         >
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 240px)', gap: 20 }}>
-            <div>
+          <div className="nc-form-grid">
+            <div className="nc-col-8">
               <ToggleRow
                 label="启用短信通道"
                 description="关闭后所有通知跳过短信"
@@ -216,14 +223,16 @@ export default function SmsPanel() {
                 control={<Form.Item name="fallback_enabled" valuePropName="checked" noStyle><Switch /></Form.Item>}
               />
             </div>
-            <Form.Item name="apply_to" label="适用级别" style={{ marginBottom: 0 }}>
-              <Select
-                options={[
-                  { value: 'critical', label: '仅 critical' },
-                  { value: 'all', label: '全部级别（critical / warning / info）' },
-                ]}
-              />
-            </Form.Item>
+            <div className="nc-col-4">
+              <Form.Item name="apply_to" label="适用级别" style={{ marginBottom: 0 }}>
+                <Select
+                  options={[
+                    { value: 'critical', label: '仅 critical' },
+                    { value: 'all', label: '全部级别（critical / warning / info）' },
+                  ]}
+                />
+              </Form.Item>
+            </div>
           </div>
         </SectionCard>
 
@@ -238,8 +247,12 @@ export default function SmsPanel() {
             {providers.map((p) => (
               <div
                 key={p.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={p.id === selectedId}
                 className={`nc-provider-card${p.id === selectedId ? ' nc-provider-selected' : ''}${p.id === activeId ? ' nc-provider-active' : ''}`}
                 onClick={() => selectProvider(p.id)}
+                onKeyDown={handleCardKeyDown(() => selectProvider(p.id))}
               >
                 <div className="nc-provider-card-title">
                   <CloudOutlined />
@@ -251,12 +264,18 @@ export default function SmsPanel() {
                   {p.sign_name || '未设置签名'}
                 </div>
                 <div className="nc-provider-card-tags">
-                  {p.id === activeId && <Tag color="blue">启用中</Tag>}
-                  {p.access_key_secret_set ? <Tag color="green">密钥已设置</Tag> : <Tag>未设密钥</Tag>}
+                  {p.id === activeId && <Tag bordered={false} color="blue">启用中</Tag>}
+                  {p.access_key_secret_set ? <Tag bordered={false} color="green">密钥已设置</Tag> : <Tag bordered={false}>未设密钥</Tag>}
                 </div>
               </div>
             ))}
-            <div className="nc-provider-add" onClick={addProvider}>
+            <div
+              role="button"
+              tabIndex={0}
+              className="nc-provider-add"
+              onClick={addProvider}
+              onKeyDown={handleCardKeyDown(addProvider)}
+            >
               <PlusOutlined style={{ marginRight: 6 }} />新增配置
             </div>
           </div>
@@ -270,7 +289,17 @@ export default function SmsPanel() {
             >
               {selectedId === activeId ? '当前启用配置' : '启用此配置'}
             </Button>
-            <Button danger onClick={removeProvider} disabled={providers.length <= 1}>删除此配置</Button>
+            <Popconfirm
+              title="确定删除此短信服务商配置？"
+              description="删除后需点击「保存配置」生效"
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={removeProvider}
+              disabled={providers.length <= 1}
+            >
+              <Button danger disabled={providers.length <= 1}>删除此配置</Button>
+            </Popconfirm>
           </div>
 
           <div className="nc-form-grid">
@@ -336,7 +365,7 @@ export default function SmsPanel() {
         okText="发送测试"
         cancelText="取消"
         confirmLoading={testSms.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
           将使用当前启用配置发送一条测试短信。

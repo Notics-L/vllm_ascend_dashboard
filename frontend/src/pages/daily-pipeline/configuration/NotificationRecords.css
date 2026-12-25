@@ -1,13 +1,13 @@
 .daily-notification-records {
   position: relative;
   width: 100%;
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
 }
 .daily-notification-records .ant-table,
 .daily-notification-records .ant-pagination,
 .daily-notification-records .ant-badge-status-text {
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 400;
 }

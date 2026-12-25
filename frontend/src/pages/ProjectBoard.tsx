@@ -1,6 +1,8 @@
-import type { FeatureColumn } from '../services/projectDashboard'
 import { errorText, responseErrorText } from '../utils/requestError'
-import { useState, useEffect } from 'react'
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { QueryFailure } from '../components/QueryFailure'
+import { LoadingState } from '../components/LoadingFeedback'
 import {
   Card,
   Table,
@@ -19,7 +21,6 @@ import {
   Tabs,
   Timeline,
   Tooltip,
-  Spin,
   Empty,
   Popconfirm,
 } from 'antd'
@@ -49,7 +50,6 @@ import {
   deleteVersionQualityReport,
   getVersionQualityReportDownloadUrl,
   type ReleaseInfo,
-  type VllmVersionInfo,
   type ModelSupportEntry,
   type CommitInfo,
   type TagComparisonResult,
@@ -70,27 +70,40 @@ function ProjectBoard() {
   const { data: currentUser } = useCurrentUser()
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
 
-  // 发布版本状态
-  const [releases, setReleases] = useState<ReleaseInfo[]>([])
-  const [releasesLoading, setReleasesLoading] = useState(false)
-
-  // 主分支版本状态
-  const [mainVersions, setMainVersions] = useState<VllmVersionInfo | null>(null)
-  const [versionsLoading, setVersionsLoading] = useState(false)
-
-  // 模型支持矩阵状态
-  const [modelMatrix, setModelMatrix] = useState<ModelSupportEntryWithKey[]>([])
-  const [featureColumns, setFeatureColumns] = useState<FeatureColumn[]>([])
-  const [matrixLoading, setMatrixLoading] = useState(false)
+  const [activeTab, setActiveTab] = useState('releases')
+  const releasesQuery = useQuery({
+    queryKey: ['project-dashboard', 'releases', 'recommended'],
+    queryFn: () => getReleases(true),
+  })
+  const releases = releasesQuery.data?.releases ?? []
+  const versionsQuery = useQuery({
+    queryKey: ['project-dashboard', 'versions', 'main'],
+    queryFn: getMainVersions,
+  })
+  const mainVersions = versionsQuery.data
+  const matrixQuery = useQuery({
+    queryKey: ['project-dashboard', 'model-support-matrix'],
+    queryFn: getModelSupportMatrix,
+    enabled: activeTab === 'models',
+  })
+  const featureColumns = matrixQuery.data?.featureColumns ?? []
+  const modelMatrix = useMemo(() => (matrixQuery.data?.entries ?? []).map((entry, index) => ({
+    ...entry, key: `${index}-${entry.model_name}`,
+  })), [matrixQuery.data])
   const [modelSearchText, setModelSearchText] = useState('')
   const [modelSeriesFilter, setModelSeriesFilter] = useState<string[]>([])
-  const [, setStatusFilter] = useState<string[]>([])
+  const [statusFilter, setStatusFilter] = useState<string[]>([])
 
   // Tag 对比状态
   const [compareForm] = Form.useForm()
   const [compareLoading, setCompareLoading] = useState(false)
   const [compareResult, setCompareResult] = useState<TagComparisonResult | null>(null)
-  const [availableTags, setAvailableTags] = useState<string[]>([])
+  const tagsQuery = useQuery({
+    queryKey: ['project-dashboard', 'releases', 'all'],
+    queryFn: () => getReleases(false),
+    enabled: activeTab === 'compare',
+  })
+  const availableTags = ['main', ...(tagsQuery.data?.releases ?? []).map(release => release.version)]
 
   // 版本质量评估报告状态
   const [reportGenerating, setReportGenerating] = useState(false)
@@ -102,74 +115,6 @@ function ProjectBoard() {
   const [reportPreviewMeta, setReportPreviewMeta] = useState<VersionQualityReportMeta | null>(null)
   const [reportPreviewLoading, setReportPreviewLoading] = useState(false)
   const [reportDeleting, setReportDeleting] = useState<string | null>(null)
-
-  // 加载发布版本
-  useEffect(() => {
-    const loadReleases = async () => {
-      setReleasesLoading(true)
-      try {
-        // Load recommended releases for the table (latest 1 stable + 1 pre-release)
-        const recommendedData = await getReleases(true)
-        setReleases(recommendedData.releases)
-        
-        // Load all tags for comparison dropdown
-        const allTagsData = await getReleases(false)
-        const allTags = allTagsData.releases.map(r => r.version)
-        // Add "main" branch as an option for tag comparison
-        setAvailableTags(['main', ...allTags])
-        
-        // 如果没有 tags，提示用户需要更新缓存
-        if (allTags.length === 0 && isAdmin) {
-          message.warning('未找到任何 release tags，请管理员在"项目看板配置"中更新本地 Git 仓库缓存')
-        }
-      } catch (error) {
-        message.error('加载发布版本失败：' + (responseErrorText(error) || errorText(error)))
-      } finally {
-        setReleasesLoading(false)
-      }
-    }
-    loadReleases()
-  }, [isAdmin])
-
-  // 加载主分支版本
-  useEffect(() => {
-    const loadVersions = async () => {
-      setVersionsLoading(true)
-      try {
-        const data = await getMainVersions()
-        setMainVersions(data)
-      } catch (error) {
-        message.error('加载版本信息失败：' + (responseErrorText(error) || errorText(error)))
-      } finally {
-        setVersionsLoading(false)
-      }
-    }
-    loadVersions()
-  }, [])
-
-  // 加载模型支持矩阵
-  useEffect(() => {
-    const loadMatrix = async () => {
-      setMatrixLoading(true)
-      try {
-        const data = await getModelSupportMatrix()
-        // 加载特性列配置
-        if (data.featureColumns) {
-          setFeatureColumns(data.featureColumns)
-        }
-        // 加载模型数据
-        if (data.entries) {
-          const entriesWithKey = data.entries.map((e: ModelSupportEntry, idx: number) => ({ ...e, key: `${idx}-${e.model_name}` }))
-          setModelMatrix(entriesWithKey)
-        }
-      } catch (error) {
-        message.error('加载模型矩阵失败：' + (responseErrorText(error) || errorText(error)))
-      } finally {
-        setMatrixLoading(false)
-      }
-    }
-    loadMatrix()
-  }, [])
 
   // 复制到剪贴板
   const copyToClipboard = async (text: string) => {
@@ -302,8 +247,6 @@ function ProjectBoard() {
       key: 'model_name',
       width: 200,
       sorter: (a: ModelSupportEntryWithKey, b: ModelSupportEntryWithKey) => a.model_name.localeCompare(b.model_name),
-      filteredValue: modelSeriesFilter.length > 0 ? modelSeriesFilter : null,
-      onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.series === value,
     },
     {
       title: '系列',
@@ -311,6 +254,7 @@ function ProjectBoard() {
       key: 'series',
       width: 150,
       filters: Array.from(new Set(modelMatrix.map(m => m.series))).map(s => ({ text: s, value: s })),
+      filteredValue: modelSeriesFilter.length > 0 ? modelSeriesFilter : null,
       onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.series === value,
     },
     {
@@ -324,6 +268,7 @@ function ProjectBoard() {
         { text: '❌ 不支持', value: 'not_supported' },
         { text: '🟡 未测试', value: 'untested' },
       ],
+      filteredValue: statusFilter.length > 0 ? statusFilter : null,
       onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.support === value,
       render: (support: string) => {
         const statusConfig: Record<string, { color: string; text: string; icon: string }> = {
@@ -485,7 +430,8 @@ function ProjectBoard() {
 
       <Tabs
         className="workspace-tabs"
-        defaultActiveKey="releases"
+        activeKey={activeTab}
+        onChange={setActiveTab}
         items={[
           {
             key: 'releases',
@@ -500,19 +446,22 @@ function ProjectBoard() {
                 {/* 主分支版本 */}
                 <Col span={24}>
                   <Card
-                    title="主分支的vLLM 版本"
-                    loading={versionsLoading}
+                    title="主分支 vLLM 版本"
+                    loading={versionsQuery.isLoading}
                   >
+                    {versionsQuery.isError && (
+                      <QueryFailure subject="主分支版本" error={versionsQuery.error} retrying={versionsQuery.isFetching} onRetry={versionsQuery.refetch} hasData={!!mainVersions} />
+                    )}
                     {mainVersions && (
-                      <Descriptions column={2} bordered>
+                      <Descriptions layout="vertical" size="small" column={{ xs: 1, sm: 1, md: 4, lg: 4, xl: 4, xxl: 4 }}>
                         <Descriptions.Item label="vLLM 版本">
                           <Tag color="blue">{mainVersions.vllm_version === 'Unknown' ? '-' : mainVersions.vllm_version}</Tag>
                         </Descriptions.Item>
-                        <Descriptions.Item label="vLLM Commit">
-                          <Tag color="purple">{mainVersions.vllm_commit || '-'}</Tag>
+                        <Descriptions.Item label="vLLM Commit" span={{ xs: 1, sm: 1, md: 2 }}>
+                          <Tag className="project-commit">{mainVersions.vllm_commit || '-'}</Tag>
                         </Descriptions.Item>
-                        <Descriptions.Item label="最后更新" span={2}>
-                          {dayjs(mainVersions.updated_at).format('YYYY-MM-DD HH:mm')}
+                        <Descriptions.Item label="最后更新">
+                          <span className="project-num">{dayjs(mainVersions.updated_at).format('YYYY-MM-DD HH:mm')}</span>
                         </Descriptions.Item>
                       </Descriptions>
                     )}
@@ -523,16 +472,24 @@ function ProjectBoard() {
                 <Col span={24}>
                   <Card 
                     title="推荐版本"
+                    className="workspace-wrap-head"
                     extra={<Text type="secondary" style={{ fontSize: 12 }}>显示最新 1 个稳定版 + 1 个预发布版本</Text>}
                   >
-                    <Table
+                    {releasesQuery.isError && (
+                      <QueryFailure subject="推荐版本" error={releasesQuery.error} retrying={releasesQuery.isFetching} onRetry={releasesQuery.refetch} hasData={!!releasesQuery.data} />
+                    )}
+                    {(!releasesQuery.isError || releasesQuery.data) && <Table
                       columns={releaseColumns}
                       dataSource={releases}
-                      loading={releasesLoading}
+                      loading={releasesQuery.isLoading}
+                      locale={{ emptyText: releasesQuery.isLoading ? null : (
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+                          description={isAdmin ? '暂无推荐版本，请在项目看板配置中检查 Git 仓库缓存' : '暂无推荐版本'} />
+                      ) }}
                       rowKey="version"
                       pagination={false}
-                      scroll={{ x: 1000 }}
-                    />
+                      scroll={releases.length ? { x: 880 } : undefined}
+                    />}
                   </Card>
                 </Col>
               </Row>
@@ -548,30 +505,29 @@ function ProjectBoard() {
             ),
             children: (
               <Card>
-                <div style={{ marginBottom: 16, display: 'flex', gap: 16 }}>
+                <div className="project-toolbar">
                   <Search
                     placeholder="搜索模型..."
                     value={modelSearchText}
                     onChange={(e) => setModelSearchText(e.target.value)}
-                    style={{ width: 300 }}
+                    style={{ width: 300, maxWidth: '100%' }}
                     allowClear
                   />
                 </div>
-                <Table
+                {matrixQuery.isError && (
+                  <QueryFailure subject="模型支持矩阵" error={matrixQuery.error} retrying={matrixQuery.isFetching} onRetry={matrixQuery.refetch} hasData={!!matrixQuery.data} />
+                )}
+                {(!matrixQuery.isError || matrixQuery.data) && <Table
                   columns={modelColumns}
                   dataSource={filteredModelMatrix}
-                  loading={matrixLoading}
+                  loading={matrixQuery.isLoading}
                   pagination={{ pageSize: 20 }}
                   scroll={{ x: 800 }}
-                  onChange={(pagination, filters) => {
-                    if (filters.series) {
-                      setModelSeriesFilter(filters.series as string[])
-                    }
-                    if (filters.status) {
-                      setStatusFilter(filters.status as string[])
-                    }
+                  onChange={(_pagination, filters) => {
+                    setModelSeriesFilter(Array.isArray(filters.series) ? filters.series.map(String) : [])
+                    setStatusFilter(Array.isArray(filters.support) ? filters.support.map(String) : [])
                   }}
-                />
+                />}
               </Card>
             ),
           },
@@ -586,11 +542,14 @@ function ProjectBoard() {
             children: (
               <Card>
                 {/* Tag 选择器 */}
+                {tagsQuery.isError && (
+                  <QueryFailure subject="版本标签" error={tagsQuery.error} retrying={tagsQuery.isFetching} onRetry={tagsQuery.refetch} hasData={!!tagsQuery.data} />
+                )}
                 <Form
                   form={compareForm}
                   layout="inline"
                   onFinish={handleCompareTags}
-                  style={{ marginBottom: 24 }}
+                  className="project-compare-form"
                 >
                   <Form.Item
                     name="base_tag"
@@ -600,6 +559,7 @@ function ProjectBoard() {
                     <Select
                       style={{ width: 200 }}
                       options={availableTags.map(tag => ({ label: tag, value: tag }))}
+                      loading={tagsQuery.isLoading}
                       showSearch
                       filterOption={(input, option) =>
                         (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
@@ -615,6 +575,7 @@ function ProjectBoard() {
                     <Select
                       style={{ width: 200 }}
                       options={availableTags.map(tag => ({ label: tag, value: tag }))}
+                      loading={tagsQuery.isLoading}
                       showSearch
                       filterOption={(input, option) =>
                         (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
@@ -636,11 +597,11 @@ function ProjectBoard() {
 
                 {compareResult && (
                   <div id="compare-result">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: 8 }}>
+                    <div className="project-compare-header">
                       <Title level={4} style={{ margin: 0 }}>
                         对比：{compareResult.base_tag} → {compareResult.head_tag}
                       </Title>
-                      <Space>
+                      <Space wrap>
                         {isAdmin && (
                           <Tooltip title="基于对比数据调用大模型生成报告，预计耗时 30-60 秒">
                             <Button
@@ -661,9 +622,9 @@ function ProjectBoard() {
                         </Button>
                       </Space>
                     </div>
-                    <Descriptions bordered column={4} style={{ marginBottom: 24 }}>
+                    <Descriptions bordered column={{ xs: 1, sm: 2, md: 4 }} style={{ marginBottom: 20 }}>
                       <Descriptions.Item label="总提交数">
-                        {compareResult.total_commits}
+                        <span className="project-num">{compareResult.total_commits}</span>
                       </Descriptions.Item>
                       <Descriptions.Item label="Bug 修复">
                         <Tag color="red">{compareResult.summary.BugFix}</Tag>
@@ -1060,8 +1021,8 @@ function ProjectBoard() {
         styles={{ body: { height: '75vh', overflow: 'hidden', padding: 0 } }}
       >
         {reportPreviewLoading ? (
-          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <Spin tip="正在加载报告..." size="large" />
+          <div className="project-modal-center">
+            <LoadingState label="正在加载报告…" />
           </div>
         ) : reportPreviewHtml ? (
           <iframe
@@ -1071,7 +1032,9 @@ function ProjectBoard() {
             title="版本质量评估报告"
           />
         ) : (
-          <Empty description="报告内容为空" style={{ marginTop: 100 }} />
+          <div className="project-modal-center">
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="报告内容为空" />
+          </div>
         )}
       </Modal>
 
@@ -1104,6 +1067,7 @@ function ProjectBoard() {
               dataIndex: 'generated_at',
               key: 'generated_at',
               width: 160,
+              className: 'project-num',
               render: (at: string) => at ? dayjs(at).format('YYYY-MM-DD HH:mm') : '-',
             },
             {

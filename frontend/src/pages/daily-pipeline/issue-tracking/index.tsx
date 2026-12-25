@@ -16,13 +16,17 @@ import CollectionRunLink from '../collection/CollectionRunLink'
 import { collectionGithubLink, formatCollectionTime } from '../collection/collectionDisplay'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
-import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import { failedCaseDisplayName, failedCaseProcessingResult } from './failedCaseFilters'
 import type { FailedCaseFilters } from './failedCaseFilters'
 import '../collection/Collection.css'
 import '../shared/DailyStableTabs.css'
 
-const processingResultColors = { 已结束: '#8c8c8c', 成功: '#389e0d', 失败: '#cf1322', 执行中: '#faad14' }
+const processingResultColors = {
+  已结束: 'var(--text-tertiary)',
+  成功: 'var(--status-success)',
+  失败: 'var(--status-danger)',
+  执行中: 'var(--status-warning)',
+}
 const filterOptions = (values: string[]) => [...new Set(values)].map((value) => ({ label: value, value }))
 const selectField = (values: string[], placeholder: string) => ({
   mode: 'multiple' as const, options: filterOptions(values), placeholder, allowClear: true, style: { width: '100%' },
@@ -125,7 +129,6 @@ function DailyPipelineIssueTracking() {
   }), [currentPage, filters, pageSize])
 
   const failedCases = useDailyFailedCasesPage(queryParams, { enabled: showFailures, staleTime: 0 })
-  const opening = useDailyTabOpening(showFailures)
   const { data: pageData, isFetching, refetch } = failedCases
   const data = useMemo(() => pageData?.items ?? [], [pageData?.items])
   const filterOpts: DailyFailedCasesPageFilterOptions = pageData?.filterOptions ?? {
@@ -224,7 +227,7 @@ function DailyPipelineIssueTracking() {
       headerTitle={false} toolBarRender={false} cardProps={false}
       tableAlertRender={false}
       tableExtraRender={canShare ? () => <div className="daily-cases-actions">
-        <Button disabled={selectedIds.length < 2 || share.isPending} onClick={() => {
+        <Button disabled={selectedIds.length < 2 || failedCases.isPlaceholderData || share.isPending} onClick={() => {
           setTarget(undefined)
           setShareOpen(true)
         }}>
@@ -279,7 +282,7 @@ function DailyPipelineIssueTracking() {
         applyFailedFilters({}, true)
       }}
       columns={buildColumns(filterOpts, canShare ? cancelSharing : undefined, unshare.isPending ? unshare.variables : undefined)} dataSource={data}
-      {...dailyTableRefresh(refetch, showFailures && (opening || isFetching), {
+      {...dailyTableRefresh(refetch, showFailures && isFetching, {
         current: currentPage,
         pageSize,
         total: pageData?.total ?? 0,
@@ -289,7 +292,7 @@ function DailyPipelineIssueTracking() {
         },
         pageSizeOptions: ['10', '20', '50'],
         showSizeChanger: true,
-      })}
+      }, failedCases)}
       scroll={{ x: 1244 }}
     />
     <Modal title="共用处理流程" open={shareOpen} okText="确认共用" cancelText="取消"

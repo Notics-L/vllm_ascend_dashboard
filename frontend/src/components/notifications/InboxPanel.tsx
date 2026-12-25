@@ -115,10 +115,10 @@ function InboxRow({ item }: { item: InboxItem }) {
       <div className="nc-inbox-main">
         <div className="nc-inbox-head">
           <Space size={8} wrap>
-            <Tag color={isSms ? 'blue' : 'purple'}>{isSms ? '短信' : '语音电话'}</Tag>
+            <Tag bordered={false} color={isSms ? 'blue' : 'purple'}>{isSms ? '短信' : '语音电话'}</Tag>
             <PhoneBadge phone={item.recipient} />
-            <Tag color={success ? 'green' : 'red'}>{success ? '发送成功' : '发送失败'}</Tag>
-            {item.provider && <Tag>{item.provider === 'mock' ? '模拟' : item.provider}</Tag>}
+            <Tag bordered={false} color={success ? 'green' : 'red'}>{success ? '发送成功' : '发送失败'}</Tag>
+            {item.provider && <Tag bordered={false}>{item.provider === 'mock' ? '模拟' : item.provider}</Tag>}
             {!isSms && typeof item.duration_seconds === 'number' && (
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {item.answered ? `通话 ${item.duration_seconds}s` : '未接通'}
@@ -128,7 +128,7 @@ function InboxRow({ item }: { item: InboxItem }) {
               <Text type="secondary" style={{ fontSize: 12 }}>{item.segments} 条计费</Text>
             ) : null}
           </Space>
-          <Text type="secondary" style={{ fontSize: 12 }}>{formatTime(item.created_at)}</Text>
+          <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{formatTime(item.created_at)}</Text>
         </div>
         <div className="nc-inbox-bubble">
           <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>{item.content || item.title}</Paragraph>

@@ -401,6 +401,23 @@ export const getRuns = async (params?: {
 }
 
 /**
+ * 按 run_id 获取单个 CI 运行详情（兼容尚未重启的旧后端回退）
+ */
+export const getRunById = async (runId: number): Promise<CIResult | null> => {
+  try {
+    const response = await api.get<CIResult>(`/ci/runs/${runId}`)
+    return response.data
+  } catch (error) {
+    const status = (error as { response?: { status?: number } })?.response?.status
+    if (status === 404 || status === 405) {
+      const runs = await getRuns({ limit: 500 })
+      return runs.find(r => r.run_id === runId) ?? null
+    }
+    throw error
+  }
+}
+
+/**
  * 获取 Workflow Status 统一列表（CI Run + 镜像构建 Run）
  */
 export const getWorkflowStatusRuns = async (params?: {

@@ -5,12 +5,14 @@ import {
   Col,
   DatePicker,
   Drawer,
+  Empty,
   Input,
   Modal,
   Radio,
   Row,
   Segmented,
   Select,
+  Skeleton,
   Space,
   Table,
   Tag,
@@ -40,6 +42,7 @@ import {
   YAxis,
 } from 'recharts'
 import type { DailyFailureJob } from '../services/ci'
+import { chartTooltipStyle, useChartPalette, type ChartPalette } from '../utils/chartPalette'
 import { renderConclusionTag } from '../utils/ciRenderers'
 import { formatTimezone } from '../utils/timezone'
 import { STATUS_CONFIG, failureTimingColumns } from './DailyFailureColumns'
@@ -54,20 +57,30 @@ import {
 const { Text } = Typography
 const { TextArea } = Input
 
+function resolveFailureStatusColor(item: { name: string; color: string }, p: ChartPalette): string {
+  if (item.name === '已关闭') return p.success
+  if (item.name === '处理中') return p.brand
+  if (item.name === '未处理') return p.warning
+  if (item.name === '已忽略' || item.name === '误报') return p.neutral
+  return item.color
+}
+
 function FailureChartTooltip({
   active,
   payload,
+  palette,
 }: {
   active?: boolean
   payload?: { name?: string; value?: number; payload?: { name?: string } }[]
+  palette: ChartPalette
 }) {
   if (!active || !payload?.length) return null
   const item = payload[0]
   const name = item?.payload?.name || item?.name || '-'
   return (
-    <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 6, boxShadow: '0 6px 18px rgba(15, 23, 42, 0.12)', padding: '8px 10px' }}>
-      <div style={{ color: '#334155', fontWeight: 600, marginBottom: 3 }}>{name}</div>
-      <div style={{ color: '#64748b' }}>失败数量：<span style={{ color: '#111827', fontWeight: 600 }}>{item.value}</span></div>
+    <div style={{ ...chartTooltipStyle(palette), padding: '8px 10px', fontVariantNumeric: 'tabular-nums' }}>
+      <div style={{ color: 'var(--text-primary)', fontWeight: 600, marginBottom: 3 }}>{name}</div>
+      <div style={{ color: 'var(--text-secondary)' }}>失败数量：<span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{item.value}</span></div>
     </div>
   )
 }
@@ -88,6 +101,8 @@ export interface DailyFailureChartData {
 }
 
 export function DailyFailureAnalysisView({
+  loading,
+  failure,
   displayMode,
   setDisplayMode,
   openExportModal,
@@ -101,6 +116,8 @@ export function DailyFailureAnalysisView({
   setDetailFilter,
   detailJobs,
 }: {
+  loading: boolean
+  failure: React.ReactNode
   displayMode: 'list' | 'analysis'
   setDisplayMode: (mode: 'list' | 'analysis') => void
   openExportModal: () => void
@@ -114,11 +131,13 @@ export function DailyFailureAnalysisView({
   setDetailFilter: (filter: FailureDetailFilter | null) => void
   detailJobs: DailyFailureRow[]
 }) {
+  const p = useChartPalette()
   return (
     <>
       {displayMode === 'analysis' && (
         <Card
           title="失败趋势与维度分析"
+          className="workspace-wrap-head"
           bordered={false}
           extra={(
             <Space size={8}>
@@ -138,9 +157,13 @@ export function DailyFailureAnalysisView({
             </Space>
           )}
         >
+          {failure || (loading ? <Skeleton active paragraph={{ rows: 6 }} /> :
+            !chartData.trend.some(point => point.total > 0) ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前条件下没有可分析的失败记录" style={{ padding: '48px 0', margin: 0 }} />
+            ) : (
           <Row gutter={[16, 16]}>
             <Col xs={24} lg={14}>
-              <Card size="small" title="每日失败趋势" extra={<Text type="secondary">灰色点：当天无失败记录或尚未同步</Text>}>
+              <Card size="small" style={{ height: '100%' }} title="每日失败趋势" extra={<Text type="secondary">灰色点：当天无失败记录或尚未同步</Text>}>
                 <ResponsiveContainer width="100%" height={300}>
                   <LineChart
                     data={chartData.trend}
@@ -150,39 +173,42 @@ export function DailyFailureAnalysisView({
                       if (point?.isoDate && point.dataStatus !== 'no-data') openChartDetail(`${point.isoDate} · 失败详情`, undefined, undefined, point.isoDate)
                     }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" />
-                    <XAxis dataKey="date" /><YAxis allowDecimals={false} /><ChartTooltip /><Legend />
-                    <Line type="monotone" dataKey="total" name="失败总数" stroke="#ff4d4f" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
-                    <Line type="monotone" dataKey="unprocessed" name="未处理" stroke="#fa8c16" strokeWidth={2} dot={{ r: 3 }} />
-                    <Line type="monotone" dataKey="closed" name="已关闭" stroke="#52c41a" strokeWidth={2} dot={{ r: 3 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={p.grid} vertical={false} />
+                    <XAxis dataKey="date" tick={{ fill: p.textTertiary }} axisLine={{ stroke: p.axis }} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fill: p.textTertiary }} axisLine={false} tickLine={false} />
+                    <ChartTooltip contentStyle={chartTooltipStyle(p)} itemStyle={{ color: p.text }} />
+                    <Legend wrapperStyle={{ color: p.textSecondary }} />
+                    <Line type="monotone" dataKey="total" name="失败总数" stroke={p.danger} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                    <Line type="monotone" dataKey="unprocessed" name="未处理" stroke={p.warning} strokeWidth={2} dot={{ r: 3 }} />
+                    <Line type="monotone" dataKey="closed" name="已关闭" stroke={p.success} strokeWidth={2} dot={{ r: 3 }} />
                     {chartData.trend.filter(point => point.dataStatus === 'no-data').map(point => (
-                      <ReferenceDot key={point.date} x={point.date} y={0} r={5} fill="#94a3b8" stroke="#fff" label={{ value: '无数据', position: 'top', fill: '#64748b', fontSize: 11 }} />
+                      <ReferenceDot key={point.date} x={point.date} y={0} r={5} fill={p.neutral} stroke={p.surface} label={{ value: '无数据', position: 'top', fill: p.textTertiary, fontSize: 11 }} />
                     ))}
                   </LineChart>
                 </ResponsiveContainer>
               </Card>
             </Col>
             <Col xs={24} lg={10}>
-              <Card size="small" title="处理状态分布">
+              <Card size="small" style={{ height: '100%' }} title="处理状态分布">
                 <ResponsiveContainer width="100%" height={300}>
                   <PieChart><Pie data={chartData.status} dataKey="value" nameKey="name" innerRadius={65} outerRadius={100} paddingAngle={0} stroke="none" labelLine={false} onClick={(entry) => {
                     const status = entry?.name || entry?.payload?.name
                     if (status) openChartDetail(`${status} · 失败详情`, 'processing_status', status)
                   }}>
-                    {chartData.status.map(item => <Cell key={item.name} fill={item.color} />)}
-                  </Pie><ChartTooltip /><Legend /></PieChart>
+                    {chartData.status.map(item => <Cell key={item.name} fill={resolveFailureStatusColor(item, p)} />)}
+                  </Pie><ChartTooltip contentStyle={chartTooltipStyle(p)} itemStyle={{ color: p.text }} /><Legend wrapperStyle={{ color: p.textSecondary }} /></PieChart>
                 </ResponsiveContainer>
               </Card>
             </Col>
             <Col xs={24} lg={12}>
-              <Card size="small" title="失败来源排行" extra={<Select size="small" value={breakdownDimension} onChange={setBreakdownDimension} options={[{ label: 'Workflow', value: 'workflow' }, { label: '负责人', value: 'owner' }]} />}>
+              <Card size="small" style={{ height: '100%' }} title="失败来源排行" extra={<Select size="small" value={breakdownDimension} onChange={setBreakdownDimension} options={[{ label: 'Workflow', value: 'workflow' }, { label: '负责人', value: 'owner' }]} />}>
                 <ResponsiveContainer width="100%" height={230}>
                   <BarChart data={chartData.breakdown} layout="vertical" barCategoryGap="42%" margin={{ left: 12, right: 18, top: 8, bottom: 8 }}>
-                    <CartesianGrid horizontal={false} stroke="#eef2f7" />
-                    <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} />
-                    <YAxis dataKey="name" type="category" width={88} tickLine={false} axisLine={false} />
-                    <ChartTooltip content={<FailureChartTooltip />} cursor={false} />
-                    <Bar dataKey="value" name="失败数量" fill="#3788e8" radius={[0, 3, 3, 0]} barSize={12} activeBar={{ opacity: 0.72 }} cursor="pointer" onClick={(entry) => {
+                    <CartesianGrid horizontal={false} stroke={p.grid} strokeDasharray="3 3" />
+                    <XAxis type="number" allowDecimals={false} tick={{ fill: p.textTertiary }} tickLine={false} axisLine={false} />
+                    <YAxis dataKey="name" type="category" width={88} tick={{ fill: p.textSecondary }} tickLine={false} axisLine={false} />
+                    <ChartTooltip content={<FailureChartTooltip palette={p} />} cursor={{ fill: p.brandSoft }} />
+                    <Bar dataKey="value" name="失败数量" fill={p.brand} radius={[0, 3, 3, 0]} barSize={12} activeBar={{ opacity: 0.72 }} cursor="pointer" onClick={(entry) => {
                       const value = entry?.payload?.name || entry?.name
                       if (value) openChartDetail(`${value} · 失败详情`, breakdownField, value)
                     }} />
@@ -191,16 +217,20 @@ export function DailyFailureAnalysisView({
               </Card>
             </Col>
             <Col xs={24} lg={12}>
-              <Card size="small" title="问题分类分布">
+              <Card size="small" style={{ height: '100%' }} title="问题分类分布">
                 <ResponsiveContainer width="100%" height={230}>
                   <BarChart data={chartData.categories} barCategoryGap="42%" margin={{ left: 8, right: 18, top: 8, bottom: 8 }} onClick={(event) => openCategoryDetail(event?.activeLabel || event?.activePayload?.[0]?.payload?.name)}>
-                    <CartesianGrid vertical={false} stroke="#eef2f7" /><XAxis dataKey="name" tickLine={false} axisLine={false} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} /><ChartTooltip content={<FailureChartTooltip />} cursor={false} />
-                    <Bar dataKey="value" name="失败数量" fill="#f59e0b" radius={[3, 3, 0, 0]} barSize={16} cursor="pointer" activeBar={{ opacity: 0.72 }} onClick={(entry) => openCategoryDetail(entry?.payload?.name || entry?.name)} />
+                    <CartesianGrid vertical={false} stroke={p.grid} strokeDasharray="3 3" />
+                    <XAxis dataKey="name" tick={{ fill: p.textTertiary }} tickLine={false} axisLine={{ stroke: p.axis }} />
+                    <YAxis allowDecimals={false} tick={{ fill: p.textTertiary }} tickLine={false} axisLine={false} />
+                    <ChartTooltip content={<FailureChartTooltip palette={p} />} cursor={{ fill: p.brandSoft }} />
+                    <Bar dataKey="value" name="失败数量" fill={p.warning} radius={[3, 3, 0, 0]} barSize={16} cursor="pointer" activeBar={{ opacity: 0.72 }} onClick={(entry) => openCategoryDetail(entry?.payload?.name || entry?.name)} />
                   </BarChart>
                 </ResponsiveContainer>
               </Card>
             </Col>
           </Row>
+          ))}
         </Card>
       )}
 
@@ -232,6 +262,7 @@ export function DailyFailureAnalysisView({
 
 export function DailyFailureExportModal({
   open,
+  failure,
   onCancel,
   isFullFetching,
   isExportAnalysesFetching,
@@ -251,6 +282,7 @@ export function DailyFailureExportModal({
   updateExportColumnsManual,
 }: {
   open: boolean
+  failure: React.ReactNode
   onCancel: () => void
   isFullFetching: boolean
   isExportAnalysesFetching: boolean
@@ -273,11 +305,11 @@ export function DailyFailureExportModal({
   return (
     <Modal
       title={(
-        <Space>
+        <Space wrap>
           <DownloadOutlined />
           <span>导出 Excel</span>
           <Text type="secondary" style={{ fontSize: 13, fontWeight: 400 }}>
-            {isLoading ? '正在加载导出数据...' : `将导出 ${exportMatchedCount} 条 / ${exportColumns.length} 列`}
+            {failure ? null : isLoading ? '正在加载导出数据...' : `将导出 ${exportMatchedCount} 条 / ${exportColumns.length} 列`}
           </Text>
         </Space>
       )}
@@ -285,19 +317,20 @@ export function DailyFailureExportModal({
       onCancel={onCancel}
       width={640}
       footer={(
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
           <Checkbox checked={reuseTableColumns} onChange={(e) => onToggleReuse(e.target.checked)}>
             复用列设置
           </Checkbox>
           <Space size={8}>
             <Button onClick={onCancel}>取消</Button>
-            <Button type="primary" loading={isLoading} disabled={isLoading} onClick={onConfirm}>
-              {isLoading ? '加载中...' : `确认导出（${exportMatchedCount} 条）`}
+            <Button type="primary" loading={isLoading} disabled={isLoading || !!failure || !exportMatchedCount || !exportColumns.length} onClick={onConfirm}>
+              {failure ? '确认导出' : isLoading ? '加载中...' : `确认导出（${exportMatchedCount} 条）`}
             </Button>
           </Space>
         </div>
       )}
     >
+      {failure}
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
         <div>
           <Text strong style={{ display: 'block', marginBottom: 8 }}>导出范围</Text>
@@ -661,7 +694,7 @@ export function DailyFailureSingleEditModal({
             <Text type="secondary"> / </Text>
             <Text>{editingJob.job_name}</Text>
             {editingJob.display_name && (
-              <div><Text style={{ fontSize: 12, color: '#1677ff' }}>{editingJob.display_name}</Text></div>
+              <div><Text style={{ fontSize: 12, color: 'var(--brand-600)' }}>{editingJob.display_name}</Text></div>
             )}
           </div>
           <div>

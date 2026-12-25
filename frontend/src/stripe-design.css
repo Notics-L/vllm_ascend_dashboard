@@ -8,39 +8,85 @@
    ============================================ */
 
 :root {
-  /* Product semantic tokens */
+  color-scheme: light;
+  accent-color: var(--brand-600);
+
+  /* Product semantic tokens — Brand & Accent */
+  --accent-base: #1163d8;
   --brand-50: #f0f6ff;
   --brand-100: #dfedff;
   --brand-200: #bfd9ff;
   --brand-500: #3484f2;
   --brand-600: #1163d8;
   --brand-700: #084fb7;
-  --surface-canvas: #f5f8fc;
+
+  /* Surface scale (Light) */
+  --surface-canvas: #f4f7fb;
+  --surface-sunken: #edf2f8;
+  --surface-subtle: #f7f9fc;
   --surface-raised: #ffffff;
-  --panel-surface: linear-gradient(125deg, #ffffffdc, #ffffff80 48%, #ffffffad);
-  --field-surface: linear-gradient(176deg, #eaf1fa8c, #ffffffcf 75%);
+  --surface-elevated: #ffffff;
+  --surface-hover: #f2f6fc;
+  --surface-active: var(--brand-50);
+  --panel-surface: linear-gradient(135deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.80) 52%, rgba(250, 252, 255, 0.92));
+  --panel-border: rgba(255, 255, 255, 0.9);
+  --field-surface: linear-gradient(176deg, rgba(238, 244, 252, 0.55), rgba(255, 255, 255, 0.92) 72%);
   --glass-blur: blur(18px) saturate(145%);
-  --glass-shadow: inset 0 1px 0 #ffffffb3, 0 0 0 1px #39588716,
-    0 6px 20px -8px #31527e1a;
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 0 0 1px rgba(36, 69, 114, 0.095),
+    0 6px 20px -8px rgba(24, 52, 92, 0.10);
   --action-blue: linear-gradient(165deg, #3887fc, #1062df 48%, #0951c2);
-  --action-shadow: inset 0 1px 2px #ffffff9c, inset 0 -2px 5px #80caff80,
-    0 1px 2px #1158c426, 0 4px 10px #2566d226;
-  --surface-subtle: #f8fafc;
+  --action-shadow: inset 0 1px 1.5px rgba(255, 255, 255, 0.55), inset 0 -2px 5px rgba(128, 202, 255, 0.36),
+    0 1px 2px rgba(17, 88, 196, 0.18), 0 4px 10px rgba(37, 102, 210, 0.16);
+
+  /* Text scale */
   --text-primary: #12233f;
   --text-secondary: #415575;
   --text-tertiary: #5f718b;
+
+  /* Status colors + matching soft surfaces & borders */
+  --status-info: var(--brand-600);
   --status-success: #107451;
   --status-warning: #a85a06;
   --status-danger: #c53748;
-  --border-subtle: #e3e9f1;
-  --border-strong: #cdd7e4;
-  --shadow-card: 0 1px 2px rgb(24 55 98 / 3%), 0 5px 18px rgb(43 76 123 / 4%);
-  --shadow-card-hover: 0 2px 5px rgb(24 55 98 / 5%), 0 10px 24px rgb(43 76 123 / 9%);
-  --success-surface: #ecfdf3;
-  --warning-surface: #fff8e6;
-  --danger-surface: #fff1f2;
+  --info-surface: var(--brand-50);
+  --info-border: var(--brand-200);
+  --success-surface: #ecfdf5;
+  --success-border: #bce8d5;
+  --warning-surface: #fff8eb;
+  --warning-border: #f3d9ae;
+  --danger-surface: #fff2f4;
+  --danger-border: #f9ccd3;
 
-  /* Primary Colors */
+  /* Border scale */
+  --border-divider: #ebf0f7;
+  --border-subtle: #e2e9f2;
+  --border-strong: #c8d4e4;
+  --border-focus: color-mix(in srgb, var(--brand-600) 20%, transparent);
+
+  /* Scrollbar scale (WCAG 1.4.11 >= 3:1 non-text contrast against surface tokens) */
+  --scrollbar-thumb: #7588a3;
+  --scrollbar-thumb-hover: #536888;
+  --scrollbar-track: transparent;
+
+  /* Workspace layout rhythm tokens */
+  --ws-gap: 16px;
+  --ws-gap-lg: 20px;
+  --ws-gap-sm: 12px;
+  --ws-radius: var(--radius-lg);
+  --ws-radius-md: var(--radius-md);
+  --ws-sticky-top: calc(var(--app-header-height, 60px) + 10px);
+  --ws-band-surface: var(--panel-surface);
+  --ws-band-divider: var(--border-subtle);
+
+  /* Elevation scale (3 levels) */
+  --shadow-sm: 0 1px 2px rgb(18 42 78 / 4%), 0 4px 14px -4px rgb(31 61 105 / 6%);
+  --shadow-md: 0 2px 6px rgb(18 42 78 / 6%), 0 10px 24px -6px rgb(31 61 105 / 11%);
+  --shadow-lg: 0 0 0 1px rgb(36 69 114 / 8%), 0 6px 16px -4px rgb(18 42 78 / 9%), 0 18px 42px -8px rgb(18 42 78 / 15%);
+  --shadow-card: var(--shadow-sm);
+  --shadow-card-hover: var(--shadow-md);
+  --shadow-overlay: var(--shadow-lg);
+
+  /* Primary Colors (legacy aliases mapped to brand tokens) */
   --stripe-purple: var(--brand-600);
   --stripe-purple-hover: var(--brand-700);
   --stripe-purple-deep: #14396f;
@@ -59,30 +105,30 @@
   --lemon: #9b6829;
 
   /* Neutral Scale */
-  --color-heading: #061b31;
-  --color-label: #273951;
-  --color-body: #64748d;
+  --color-heading: var(--text-primary);
+  --color-label: var(--text-secondary);
+  --color-body: var(--text-tertiary);
   --success-green: #15be53;
-  --success-text: #108c3d;
+  --success-text: var(--status-success);
 
   /* Surface & Borders */
-  --border-default: #e5edf5;
+  --border-default: var(--border-subtle);
   --border-purple: var(--brand-200);
   --border-soft-purple: var(--brand-100);
   --border-magenta: #ffd7ef;
-  --border-dashed: #362baa;
+  --border-dashed: var(--brand-500);
 
   /* Shadow Colors */
-  --shadow-blue: rgba(50, 50, 93, 0.25);
-  --shadow-dark-blue: rgba(3, 3, 39, 0.25);
-  --shadow-black: rgba(0, 0, 0, 0.1);
+  --shadow-blue: rgba(31, 61, 105, 0.14);
+  --shadow-dark-blue: rgba(12, 26, 52, 0.22);
+  --shadow-black: rgba(0, 0, 0, 0.08);
   --shadow-ambient: rgba(23, 23, 23, 0.08);
   --shadow-soft: rgba(23, 23, 23, 0.06);
-  
-  /* Signature Stripe Shadow (for direct use) */
+
+  /* Signature Stripe Shadow (unified to elevation scale) */
   --shadow-stripe-standard: var(--shadow-card);
   --shadow-stripe-hover: var(--shadow-card-hover);
-  --shadow-stripe-deep: rgba(3, 3, 39, 0.25) 0px 14px 21px -14px, rgba(0, 0, 0, 0.1) 0px 8px 17px -8px;
+  --shadow-stripe-deep: var(--shadow-overlay);
 
   /* Typography */
   --font-primary: 'Inter Variable', 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -109,12 +155,17 @@
   --space-56: 56px;
   --space-64: 64px;
 
-  /* Border Radius */
+  /* Border Radius (coherent 8 / 12 / 16 scale + preserved legacy aliases) */
   --radius-micro: 1px;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
   --radius-standard: 8px;
   --radius-comfortable: 10px;
+  --radius-md: 12px;
   --radius-relaxed: 12px;
+  --radius-lg: 16px;
   --radius-large: 16px;
+  --radius-pill: 999px;
 
   /* Typography Sizes */
   --text-display-hero: 56px;
@@ -150,6 +201,94 @@
   --tracking-section: -0.64px;
   --tracking-sub-lg: -0.26px;
   --tracking-sub: -0.22px;
+}
+
+/* Canonical dark theme tokens (single source of truth for realDark) */
+:root[data-workspace-theme="realDark"] {
+  color-scheme: dark;
+  accent-color: var(--brand-500);
+
+  /* Surface scale (Dark) */
+  --surface-canvas: #0f1624;
+  --surface-sunken: #0b111d;
+  --surface-raised: #192538;
+  --surface-subtle: #202f46;
+  --surface-elevated: #22324b;
+  --surface-hover: rgba(255, 255, 255, 0.048);
+  --surface-active: var(--brand-100);
+  --panel-surface: linear-gradient(145deg, rgba(31, 46, 70, 0.86), rgba(24, 36, 55, 0.92));
+  --panel-border: rgba(255, 255, 255, 0.095);
+  --field-surface: linear-gradient(170deg, rgba(13, 21, 36, 0.62), rgba(27, 40, 62, 0.72));
+
+  /* Text scale (Dark) */
+  --text-primary: #eef4ff;
+  --text-secondary: #c1cfe5;
+  --text-tertiary: #93a6c4;
+  --deep-navy: var(--text-primary);
+  --dark-navy: var(--text-primary);
+  --color-heading: var(--text-primary);
+  --color-label: var(--text-secondary);
+  --color-body: var(--text-tertiary);
+
+  /* Border scale (Dark) */
+  --border-divider: rgba(255, 255, 255, 0.075);
+  --border-subtle: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.21);
+  --border-default: var(--border-subtle);
+  --border-focus: color-mix(in srgb, var(--brand-500) 32%, transparent);
+
+  /* Scrollbar scale (Dark — >= 3:1 against dark surfaces) */
+  --scrollbar-thumb: #6e83a3;
+  --scrollbar-thumb-hover: #8ca2c4;
+  --scrollbar-track: transparent;
+  --ws-band-surface: var(--panel-surface);
+  --ws-band-divider: var(--border-subtle);
+
+  /* Status colors + matching soft surfaces & borders (Dark) */
+  --status-info: var(--brand-600);
+  --status-success: #56ddb9;
+  --status-warning: #ffbf71;
+  --status-danger: #ff8995;
+  --success-green: var(--status-success);
+  --success-text: var(--status-success);
+  --info-surface: color-mix(in srgb, var(--brand-500) 14%, var(--surface-raised));
+  --info-border: color-mix(in srgb, var(--brand-500) 34%, transparent);
+  --success-surface: color-mix(in srgb, var(--status-success) 13%, var(--surface-raised));
+  --success-border: color-mix(in srgb, var(--status-success) 32%, transparent);
+  --warning-surface: color-mix(in srgb, var(--status-warning) 14%, var(--surface-raised));
+  --warning-border: color-mix(in srgb, var(--status-warning) 34%, transparent);
+  --danger-surface: color-mix(in srgb, var(--status-danger) 14%, var(--surface-raised));
+  --danger-border: color-mix(in srgb, var(--status-danger) 34%, transparent);
+
+  /* Elevation scale (Dark — 3 levels) */
+  --shadow-sm: 0 1px 2px rgba(2, 6, 16, 0.36), 0 8px 22px -8px rgba(2, 6, 16, 0.44);
+  --shadow-md: 0 4px 12px rgba(2, 6, 16, 0.46), 0 14px 32px -8px rgba(2, 6, 16, 0.56);
+  --shadow-lg: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 20px rgba(2, 6, 16, 0.46), 0 22px 52px rgba(2, 6, 16, 0.62);
+  --shadow-card: var(--shadow-sm);
+  --shadow-card-hover: var(--shadow-md);
+  --shadow-overlay: var(--shadow-lg);
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 8px 26px -6px rgba(2, 6, 16, 0.42);
+}
+
+/* Strengthen subtle borders and scrollbars when user requests higher contrast. */
+@media (prefers-contrast: more) {
+  :root {
+    --border-divider: #b6c4d8;
+    --border-subtle: #8fa3bf;
+    --border-strong: #4e6485;
+    --scrollbar-thumb: #2b3e5c;
+    --scrollbar-thumb-hover: #12233f;
+    --scrollbar-track: #e6edf6;
+  }
+
+  :root[data-workspace-theme="realDark"] {
+    --border-divider: rgba(255, 255, 255, 0.22);
+    --border-subtle: rgba(255, 255, 255, 0.34);
+    --border-strong: rgba(255, 255, 255, 0.56);
+    --scrollbar-thumb: #c4d6f0;
+    --scrollbar-thumb-hover: #ffffff;
+    --scrollbar-track: #0b111d;
+  }
 }
 
 /* ============================================
@@ -375,33 +514,34 @@ body {
    Buttons
    ============================================ */
 
-/* Primary Purple Button */
+/* Primary Brand Button */
 .stripe-btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-8);
   padding: var(--space-8) var(--space-16);
-  background-color: var(--stripe-purple);
+  background: var(--action-blue);
   color: #ffffff;
-  border: none;
-  border-radius: var(--radius-standard);
+  border: 1px solid transparent;
+  border-radius: var(--radius-comfortable);
+  box-shadow: var(--action-shadow);
   font-family: var(--font-primary);
   font-size: var(--text-button);
   font-weight: var(--weight-regular);
   line-height: var(--lh-tight);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: filter 150ms ease, box-shadow 150ms ease, transform 120ms ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
 .stripe-btn-primary:hover {
-  background-color: var(--stripe-purple-hover);
+  filter: brightness(1.07);
 }
 
-.stripe-btn-primary:focus {
-  outline: 2px solid var(--stripe-purple);
+.stripe-btn-primary:focus-visible {
+  outline: 2px solid var(--brand-500);
   outline-offset: 2px;
 }
 
@@ -412,26 +552,28 @@ body {
   justify-content: center;
   gap: var(--space-8);
   padding: var(--space-8) var(--space-16);
-  background-color: transparent;
-  color: var(--stripe-purple);
-  border: 1px solid var(--border-purple);
-  border-radius: var(--radius-standard);
+  background-color: var(--surface-raised);
+  color: var(--brand-600);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-comfortable);
   font-family: var(--font-primary);
   font-size: var(--text-button);
   font-weight: var(--weight-regular);
   line-height: var(--lh-tight);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
 .stripe-btn-ghost:hover {
-  background-color: rgba(83, 58, 253, 0.05);
+  color: var(--brand-700);
+  border-color: var(--brand-200);
+  background-color: var(--brand-50);
 }
 
-.stripe-btn-ghost:focus {
-  outline: 2px solid var(--stripe-purple);
+.stripe-btn-ghost:focus-visible {
+  outline: 2px solid var(--brand-500);
   outline-offset: 2px;
 }
 
@@ -443,21 +585,21 @@ body {
   gap: var(--space-8);
   padding: var(--space-8) var(--space-16);
   background-color: transparent;
-  color: #2874ad;
-  border: 1px solid rgba(43, 145, 223, 0.2);
-  border-radius: var(--radius-standard);
+  color: var(--status-info);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-comfortable);
   font-family: var(--font-primary);
   font-size: var(--text-button);
   font-weight: var(--weight-regular);
   line-height: var(--lh-tight);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
 .stripe-btn-info:hover {
-  background-color: rgba(43, 145, 223, 0.05);
+  background-color: var(--info-surface);
 }
 
 /* Neutral Ghost Button */
@@ -467,22 +609,23 @@ body {
   justify-content: center;
   gap: var(--space-8);
   padding: var(--space-8) var(--space-16);
-  background-color: rgba(255, 255, 255, 0);
-  color: rgba(16, 16, 16, 0.3);
-  border: 1px solid rgb(212, 222, 233);
-  border-radius: var(--radius-standard);
+  background-color: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-comfortable);
   font-family: var(--font-primary);
   font-size: var(--text-button);
   font-weight: var(--weight-regular);
   line-height: var(--lh-tight);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
 .stripe-btn-neutral:hover {
-  background-color: rgba(0, 0, 0, 0.02);
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
 }
 
 /* Small Button */
@@ -496,19 +639,16 @@ body {
    ============================================ */
 
 .stripe-card {
-  background-color: #ffffff;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-comfortable);
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 30px 45px -30px,
-    rgba(0, 0, 0, 0.1) 0px 18px 36px -18px;
-  transition: box-shadow 0.3s ease;
+  background-color: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-large);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 180ms ease, border-color 180ms ease;
 }
 
 .stripe-card:hover {
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 35px 50px -25px,
-    rgba(0, 0, 0, 0.1) 0px 20px 40px -15px;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
 }
 
 /* Card with tight radius */
@@ -523,26 +663,22 @@ body {
 
 /* Card with dark accent border */
 .stripe-card-dark-border {
-  border: 1px solid var(--deep-navy);
+  border: 1px solid var(--border-strong);
 }
 
 /* Ambient shadow (subtle elevation) */
 .stripe-shadow-ambient {
-  box-shadow: rgba(23, 23, 23, 0.08) 0px 15px 35px 0px;
+  box-shadow: var(--shadow-sm);
 }
 
 /* Standard shadow */
 .stripe-shadow-standard {
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 30px 45px -30px,
-    rgba(0, 0, 0, 0.1) 0px 18px 36px -18px;
+  box-shadow: var(--shadow-card);
 }
 
 /* Deep shadow (modals, popovers) */
 .stripe-shadow-deep {
-  box-shadow: 
-    rgba(3, 3, 39, 0.25) 0px 14px 21px -14px,
-    rgba(0, 0, 0, 0.1) 0px 8px 17px -8px;
+  box-shadow: var(--shadow-overlay);
 }
 
 /* ============================================
@@ -554,9 +690,9 @@ body {
   display: inline-flex;
   align-items: center;
   padding: 0px var(--space-6);
-  background-color: #ffffff;
-  color: #000000;
-  border: 1px solid #f6f9fc;
+  background-color: var(--surface-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-standard);
   font-family: var(--font-primary);
   font-size: 11px;
@@ -569,9 +705,9 @@ body {
   display: inline-flex;
   align-items: center;
   padding: 1px var(--space-6);
-  background-color: rgba(21, 190, 83, 0.2);
-  color: var(--success-text);
-  border: 1px solid rgba(21, 190, 83, 0.4);
+  background-color: var(--success-surface);
+  color: var(--status-success);
+  border: 1px solid var(--success-border);
   border-radius: var(--radius-standard);
   font-family: var(--font-primary);
   font-size: 10px;
@@ -587,24 +723,24 @@ body {
   width: 100%;
   padding: var(--space-10) var(--space-12);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-standard);
+  border-radius: var(--radius-comfortable);
   font-family: var(--font-primary);
   font-size: var(--text-body);
   font-weight: var(--weight-light);
-  color: var(--deep-navy);
-  background-color: #ffffff;
-  transition: all 0.2s ease;
+  color: var(--text-primary);
+  background-color: var(--surface-raised);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
   font-feature-settings: "ss01" on;
 }
 
 .stripe-input::placeholder {
-  color: var(--color-body);
+  color: var(--text-tertiary);
 }
 
 .stripe-input:focus {
   outline: none;
-  border-color: var(--stripe-purple);
-  box-shadow: 0 0 0 3px rgba(83, 58, 253, 0.1);
+  border-color: var(--brand-500);
+  box-shadow: 0 0 0 3px var(--border-focus);
 }
 
 .stripe-input-label {
@@ -711,29 +847,6 @@ body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: var(--space-24);
-}
-
-/* ============================================
-   Scrollbar Styling
-   ============================================ */
-
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  border-radius: var(--radius-standard);
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--color-body);
-  border-radius: var(--radius-standard);
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--deep-navy);
 }
 
 /* ============================================
@@ -852,28 +965,25 @@ body {
 }
 
 .ant-card.stripe-theme {
-  border-radius: var(--radius-comfortable);
-  border: 1px solid var(--border-default);
-  box-shadow:
-    var(--shadow-blue) 0px 30px 45px -30px,
-    var(--shadow-black) 0px 18px 36px -18px;
+  border-radius: var(--radius-large);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
 }
 
 .ant-card.stripe-theme:hover {
-  box-shadow:
-    var(--shadow-blue) 0px 35px 50px -25px,
-    var(--shadow-black) 0px 20px 40px -15px;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .ant-input.stripe-theme {
-  border-radius: var(--radius-standard);
+  border-radius: var(--radius-comfortable);
   font-family: var(--font-primary);
   font-feature-settings: "ss01" on;
 }
 
 .ant-input.stripe-theme:focus {
-  border-color: var(--stripe-purple);
-  box-shadow: 0 0 0 2px rgba(83, 58, 253, 0.1);
+  border-color: var(--brand-500);
+  box-shadow: 0 0 0 3px var(--border-focus);
 }
 
 .ant-menu.stripe-theme {

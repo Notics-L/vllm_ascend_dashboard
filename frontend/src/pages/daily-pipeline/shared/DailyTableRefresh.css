@@ -3,20 +3,8 @@
   padding-bottom: 16px;
 }
 
-.daily-table-loading-mask,
-.daily-page-loading-mask {
-  position: absolute;
-  inset: 0;
-  z-index: 8;
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--surface-raised) 76%, transparent);
-  border-radius: 6px;
-  cursor: progress;
-}
-
-.daily-table-refresh-layout[aria-busy="true"] .ant-table-wrapper > .ant-spin-nested-loading > div > .ant-spin {
-  visibility: hidden;
+.daily-table-refresh-layout[inert] .ant-table-tbody {
+  opacity: .58;
 }
 
 .daily-table-refresh-layout > .ant-table-wrapper,
@@ -28,8 +16,8 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  margin-top: 16px;
-  min-height: 24px;
+  min-height: 40px;
+  padding-inline: 12px;
 }
 
 .daily-table-pagination-total {
@@ -39,8 +27,31 @@
   vertical-align: middle;
 }
 
+.daily-table-refresh-layout .ant-pagination .ant-pagination-total-text {
+  display: flex;
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .daily-table-refresh-layout .ant-table-pagination.ant-pagination {
+    justify-content: center;
+    row-gap: 6px;
+  }
+
+  .daily-table-refresh-layout .ant-pagination .ant-pagination-total-text {
+    flex-basis: 100%;
+    justify-content: center;
+    margin-inline: 0;
+  }
+}
+
 .daily-table-refresh-button.ant-btn {
   color: var(--text-tertiary);
+}
+
+.daily-table-refresh-action .daily-table-refresh-button.ant-btn {
+  width: 30px;
+  height: 30px;
 }
 
 .daily-table-refresh-button.ant-btn:not(:disabled):hover,

@@ -6,6 +6,7 @@ import {
   Space,
   Button,
   Modal,
+  Tooltip,
   message,
   Segmented,
 } from 'antd'
@@ -30,6 +31,7 @@ import {
   useCancelAnalysis,
   useFailureAnalysisList,
 } from '../hooks/useFailureAnalysis'
+import { useCurrentUser } from '../hooks/useCurrentUser'
 import type { FailureAnalysis } from '../services/failureAnalysis'
 import { CIAnalysisDrawer } from '../components/CIAnalysisDrawer'
 import {
@@ -40,10 +42,12 @@ import {
 } from '../components/workflowDateRanges'
 import type { DailyFailureBatchUpdateRequest, DailyFailureJob } from '../services/ci'
 import { responseErrorText } from '../utils/requestError'
+import { useChartPalette } from '../utils/chartPalette'
 import { RefreshButton, RefreshLayout } from './daily-pipeline/shared/DailyTableRefreshLayout'
 import './daily-pipeline/cases/DailyCases.css'
 import { buildJobColumns } from './DailyFailureColumns'
 import { DailyFailureFilterBar } from './DailyFailureFilterBar'
+import { QueryFailure } from '../components/QueryFailure'
 import {
   DailyFailureAnalysisView,
   DailyFailureBatchEditModal,
@@ -82,6 +86,7 @@ import {
 } from './dailyFailureHelpers'
 
 function DailyFailureTracking() {
+  const chartPalette = useChartPalette()
   const [searchParams, setSearchParams] = useSearchParams()
   const [savedPreferences] = useState(readDailyFailurePreferences)
   const initialDateFilterMode = getInitialDateFilterMode(savedPreferences)
@@ -144,14 +149,21 @@ function DailyFailureTracking() {
     if (displayMode !== 'list') return undefined
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      if (document.querySelector('.ant-drawer-open, .ant-modal-wrap:not([style*="display: none"])')) {
+        return
+      }
       const target = event.target as HTMLElement | null
       if (
         target
         && (target.tagName === 'INPUT'
           || target.tagName === 'TEXTAREA'
+          || target.tagName === 'SELECT'
           || target.isContentEditable
-          || target.closest('.ant-select-open')
-          || target.closest('.ant-modal-wrap'))
+          || Boolean(
+            target.closest(
+              'input, textarea, select, [contenteditable="true"], [contenteditable=""], .ant-select, .ant-select-open, .ant-picker, .ant-modal-wrap, .ant-drawer',
+            ),
+          ))
       ) {
         return
       }
@@ -233,14 +245,20 @@ function DailyFailureTracking() {
   const {
     data: pageData,
     isLoading: isPageLoading,
+    isError: isPageError,
+    error: pageError,
+    isPlaceholderData: isPagePlaceholder,
     isFetching: isPageFetching,
     refetch: refetchPage,
   } = useDailyFailuresPage(pageQueryParams, displayMode === 'list')
+  const pageReady = !isPagePlaceholder && !!pageData
 
   const needFullData = displayMode === 'analysis' || exportModalOpen
   const {
     data,
     isFetching: isFullFetching,
+    isError: isFullError,
+    refetch: refetchFull,
   } = useDailyFailures({
     start_date: startDate,
     end_date: endDate,
@@ -269,6 +287,8 @@ function DailyFailureTracking() {
   const {
     data: exportAnalysisListData,
     isFetching: isExportAnalysesFetching,
+    isError: isExportAnalysesError,
+    refetch: refetchExportAnalyses,
   } = useFailureAnalysisList(
     exportJobIds.length <= 150 ? { job_ids: exportJobIds } : { days_back: 0 },
     exportModalOpen && exportJobIds.length > 0,
@@ -278,6 +298,8 @@ function DailyFailureTracking() {
   const cancelMutation = useCancelAnalysis()
   const batchAnalyzeMutation = useBatchAnalyzeDailyFailures()
   const deleteFailuresMutation = useDeleteDailyFailures()
+  const { data: currentUser } = useCurrentUser()
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
   const [submittingJobIds, setSubmittingJobIds] = useState<Set<number>>(() => new Set())
   const [cancellingJobIds, setCancellingJobIds] = useState<Set<number>>(() => new Set())
   const [analysisModalState, setAnalysisModalState] = useState<{
@@ -516,12 +538,12 @@ function DailyFailureTracking() {
       ),
     ).map(([name, value]) => ({ name, value }))
     const status = [
-      { name: '未处理', value: totalStats.unprocessed, color: '#ff4d4f' },
-      { name: '处理中', value: totalStats.processing, color: '#fa8c16' },
-      { name: '已关闭', value: totalStats.closed, color: '#52c41a' },
+      { name: '未处理', value: totalStats.unprocessed, color: chartPalette.danger },
+      { name: '处理中', value: totalStats.processing, color: chartPalette.warning },
+      { name: '已关闭', value: totalStats.closed, color: chartPalette.success },
     ].filter(item => item.value > 0)
     return { trend, breakdown, categories, status }
-  }, [allJobs, breakdownDimension, data, endDate, startDate, totalStats])
+  }, [allJobs, breakdownDimension, chartPalette, data, endDate, startDate, totalStats])
 
   const openChartDetail = (title: string, field?: keyof DailyFailureJob, value?: string, date?: string) => {
     setDetailFilter({ title, field, value, date })
@@ -638,6 +660,7 @@ function DailyFailureTracking() {
   }, [analysisByJobId])
 
   const handleAnalyzeRow = useCallback(async (record: DailyFailureRow) => {
+    if (!isAdmin) return
     if (!record.job_id) {
       message.warning('该记录缺少关联的 Job ID，无法触发分析')
       return
@@ -667,10 +690,10 @@ function DailyFailureTracking() {
         return next
       })
     }
-  }, [analysisByJobId, analyzeMutation, handleOpenAnalysis])
+  }, [analysisByJobId, analyzeMutation, handleOpenAnalysis, isAdmin])
 
   const handleCancelRow = useCallback(async (record: DailyFailureRow) => {
-    if (!record.job_id) return
+    if (!isAdmin || !record.job_id) return
     setCancellingJobIds((prev) => {
       const next = new Set(prev)
       next.add(record.job_id)
@@ -688,9 +711,10 @@ function DailyFailureTracking() {
         return next
       })
     }
-  }, [cancelMutation])
+  }, [cancelMutation, isAdmin])
 
   const handleBatchAnalyze = async () => {
+    if (!isAdmin) return
     const ids = selectedRowKeys.map(Number)
     if (ids.length === 0) return
     try {
@@ -714,7 +738,7 @@ function DailyFailureTracking() {
   }
 
   const handleDeleteRows = async (ids: number[]) => {
-    if (ids.length === 0) return
+    if (!isAdmin || ids.length === 0) return
     try {
       const res = await deleteFailuresMutation.mutateAsync(ids)
       setSelectedRowKeys(prev => prev.filter(key => !ids.includes(Number(key))))
@@ -725,6 +749,7 @@ function DailyFailureTracking() {
   }
 
   const handleBatchDelete = () => {
+    if (!isAdmin) return
     const ids = selectedRowKeys.map(Number)
     if (ids.length === 0) return
     Modal.confirm({
@@ -990,10 +1015,11 @@ function DailyFailureTracking() {
       (record) => { void handleDeleteRows([record.id]) },
       (record, nextText) => { void handleUpdateProgress(record, nextText) },
       (record, patch) => { void handleUpdateInlineField(record, patch) },
+      isAdmin,
     )
     return allCols.filter((col) => visibleColumnKeySet.has(String(col.key)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageRowSpans, groupRowIds, selectedIdSet, analysisByJobId, submittingJobIds, cancellingJobIds, visibleColumnKeySet, handleToggleGroupSelect, handleAnalyzeRow, handleCancelRow, handleOpenAnalysis])
+  }, [pageRowSpans, groupRowIds, selectedIdSet, analysisByJobId, submittingJobIds, cancellingJobIds, visibleColumnKeySet, handleToggleGroupSelect, handleAnalyzeRow, handleCancelRow, handleOpenAnalysis, isAdmin])
 
   const normalizeFilters = useCallback((values: FailureTrackingFilters): FailureTrackingFilters => ({
     branches: values.branches?.length ? values.branches : undefined,
@@ -1065,6 +1091,10 @@ function DailyFailureTracking() {
       />
 
       <DailyFailureAnalysisView
+        loading={isFullFetching && !data}
+        failure={isFullError && (
+          <QueryFailure subject="失败趋势" retrying={isFullFetching} onRetry={refetchFull} />
+        )}
         displayMode={displayMode}
         setDisplayMode={setDisplayMode}
         openExportModal={openExportModal}
@@ -1087,32 +1117,63 @@ function DailyFailureTracking() {
                 type="primary"
                 size="small"
                 icon={<EditOutlined />}
-                disabled={selectedRowKeys.length === 0}
+                disabled={!pageReady || selectedRowKeys.length === 0}
                 onClick={openBatchUpdate}
               >
                 批量更新
               </Button>
-              <Button
-                danger
-                size="small"
-                icon={<DeleteOutlined />}
-                disabled={selectedRowKeys.length === 0}
-                loading={deleteFailuresMutation.isPending}
-                onClick={handleBatchDelete}
-              >
-                删除
-              </Button>
-              <Button
-                size="small"
-                icon={<RobotOutlined />}
-                disabled={selectedRowKeys.length === 0}
-                loading={batchAnalyzeMutation.isPending}
-                onClick={() => { void handleBatchAnalyze() }}
-              >
-                分析
-              </Button>
+              {isAdmin ? (
+                <Button
+                  danger
+                  size="small"
+                  icon={<DeleteOutlined />}
+                  disabled={!pageReady || selectedRowKeys.length === 0}
+                  loading={deleteFailuresMutation.isPending}
+                  onClick={handleBatchDelete}
+                >
+                  删除
+                </Button>
+              ) : (
+                <Tooltip title="仅管理员可删除">
+                  <span>
+                    <Button
+                      danger
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      disabled
+                    >
+                      删除
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+              {isAdmin ? (
+                <Button
+                  size="small"
+                  icon={<RobotOutlined />}
+                  disabled={!pageReady || selectedRowKeys.length === 0}
+                  loading={batchAnalyzeMutation.isPending}
+                  onClick={() => { void handleBatchAnalyze() }}
+                >
+                  分析
+                </Button>
+              ) : (
+                <Tooltip title="仅管理员可触发 AI 分析">
+                  <span>
+                    <Button
+                      size="small"
+                      icon={<RobotOutlined />}
+                      disabled
+                    >
+                      分析
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
               {selectedRowKeys.length > 0 && (
-                <Button size="small" onClick={() => setSelectedRowKeys([])}>取消选择</Button>
+                <Button size="small" onClick={() => setSelectedRowKeys([])}>
+                  清空已选（{selectedRowKeys.length}）
+                </Button>
               )}
             </Space>
             <Space size={8}>
@@ -1128,9 +1189,14 @@ function DailyFailureTracking() {
             </Space>
           </div>
           <div ref={tableWrapperRef} className="ci-viewport-table-host">
-            <RefreshLayout
+            {isPageError && (
+              <QueryFailure subject="失败追踪列表" error={pageError} hasData={!!pageData} retrying={isPageFetching} onRetry={refetchPage} />
+            )}
+            {(!isPageError || pageData) && <RefreshLayout
               refresh={() => Promise.all([refetchPage(), refetchAnalyses()])}
               refreshing={isPageFetching}
+              initialLoading={isPageLoading}
+              stale={isPagePlaceholder}
               table={(
                 <Table
                   className="ci-failure-sheet-table"
@@ -1171,13 +1237,18 @@ function DailyFailureTracking() {
                   size="middle"
                 />
               )}
-            />
+            />}
           </div>
         </Card>
       )}
 
       <DailyFailureExportModal
         open={exportModalOpen}
+        failure={isFullError ? (
+          <QueryFailure subject="导出数据" retrying={isFullFetching} onRetry={refetchFull} />
+        ) : exportJobIds.length > 0 && isExportAnalysesError && (
+          <QueryFailure subject="分析结果" retrying={isExportAnalysesFetching} onRetry={refetchExportAnalyses} />
+        )}
         onCancel={() => setExportModalOpen(false)}
         isFullFetching={isFullFetching}
         isExportAnalysesFetching={isExportAnalysesFetching}

@@ -1,11 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Button, ConfigProvider, Form, Input, Modal, Space, Spin, message } from 'antd'
+import { Alert, Button, ConfigProvider, Form, Input, Modal, Space, Spin, Tooltip, message } from 'antd'
 import { isAxiosError } from 'axios'
 import { ApiOutlined, PlayCircleOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons'
 import { useDailyCases, useDailySchedulePreview, useDailyTriggerConfig, useSaveDailyTriggerConfig, useSyncDailyTriggerWorkflow, useTestDailyTriggerConnection, useTriggerDailyPipeline } from '../../../hooks/useDailyPipeline'
 import type { DailyTriggerConfigInput } from '../../../types/dailyPipeline'
 import { useDailyRefreshFeedback } from '../shared/useDailyRefreshFeedback'
-import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
 import CronExpressionInput from './CronExpressionInput'
 import DailyTriggerPreview from './DailyTriggerPreview'
@@ -14,7 +13,7 @@ import DailyWorkflowFields from './DailyWorkflowFields'
 import './Trigger.css'
 
 function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: boolean }) {
-  const { data, isFetching, refetch } = useDailyTriggerConfig(active)
+  const { data, isFetching, isError, error, refetch } = useDailyTriggerConfig(active)
   const casesQuery = useDailyCases(true, { enabled: active, staleTime: 0 })
   useDailyQueryError(casesQuery, 'Daily 用例加载失败', active)
   const saveConfig = useSaveDailyTriggerConfig()
@@ -22,6 +21,7 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
   const syncWorkflow = useSyncDailyTriggerWorkflow()
   const triggerPipeline = useTriggerDailyPipeline()
   const [form] = Form.useForm<DailyTriggerConfigInput>()
+  const dirtyRef = useRef(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [triggerConfirmOpen, setTriggerConfirmOpen] = useState(false)
   const draftCron = Form.useWatch('cron', form) as string | undefined
@@ -33,14 +33,27 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
       : '执行时间预览失败，请重试'
     : undefined
   useEffect(() => {
-    form.setFieldsValue({ cron: data?.cron ?? '' })
+    if (!dirtyRef.current) {
+      form.setFieldsValue({ cron: data?.cron ?? '' })
+    }
   }, [data?.cron, form])
   useEffect(() => {
-    form.setFieldValue('workflowInputs', data?.workflow?.values ?? {})
+    if (!dirtyRef.current) {
+      form.setFieldValue('workflowInputs', data?.workflow?.values ?? {})
+    }
   }, [data?.workflow, form])
   const handleSyncWorkflow = async () => {
     try {
-      await syncWorkflow.mutateAsync()
+      const synced = await syncWorkflow.mutateAsync()
+      if (dirtyRef.current) {
+        const currentInputs = form.getFieldValue('workflowInputs') ?? {}
+        form.setFieldValue('workflowInputs', {
+          ...(synced?.workflow?.values ?? {}),
+          ...currentInputs,
+        })
+      } else {
+        form.setFieldValue('workflowInputs', synced?.workflow?.values ?? {})
+      }
       void message.success('Workflow 参数已同步')
     } catch (error) {
       const detail = isAxiosError(error) ? error.response?.data?.detail : null
@@ -73,15 +86,17 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
       void message.error('刷新失败，请稍后重试')
       return
     }
+    dirtyRef.current = false
     form.setFieldsValue({ cron: refreshed.data?.cron ?? '', githubToken: '' })
     form.setFieldValue('workflowInputs', refreshed.data?.workflow?.values ?? {})
     if (refreshed.data?.cron && refreshed.data.cron === draftCron?.trim().replace(/\s+/g, ' ')) {
       await preview.refetch()
     }
   })
-  const opening = useDailyTabOpening(active)
-  const loading = active && (opening || isFetching || casesQuery.isFetching || refresh.pending || saveConfig.isPending || syncWorkflow.isPending)
-  const triggerDisabled = !active || loading || saveConfig.isPending || testConnection.isPending || triggerPipeline.isPending
+  const loading = active && (isFetching || casesQuery.isFetching || refresh.pending || saveConfig.isPending || syncWorkflow.isPending)
+  const triggerDisabled = !canEdit || !active || loading || (isError && !data) || saveConfig.isPending || testConnection.isPending || triggerPipeline.isPending
+  const saveDisabled = !canEdit || (isError && !data) || triggerPipeline.isPending || testConnection.isPending || (hasCron && (preview.isPending || preview.isError))
+  const readOnlyTooltip = !canEdit ? '仅管理员可修改或手动触发' : undefined
   const controls = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (controls.current) controls.current.inert = !active || loading
@@ -93,6 +108,7 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
         ...(data?.workflow ? { workflowInputs } : {}),
         ...(githubToken?.trim() ? { githubToken: githubToken.trim() } : {}),
       })
+      dirtyRef.current = false
       form.setFieldsValue({ cron: saved.cron ?? '', githubToken: '' })
       form.setFieldValue('workflowInputs', saved.workflow?.values ?? {})
       message.success('配置已保存')
@@ -113,10 +129,27 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
         ? error.response?.data?.detail || '触发失败，请重试' : '触发失败，请重试')
     }
   }
+  const configErrorMessage = isAxiosError<{ detail?: string }>(error)
+    ? error.response?.data?.detail || '请重试加载流水线触发配置'
+    : '请重试加载流水线触发配置'
   return (
     <>
       <div className="daily-trigger-settings" aria-busy={loading}>
         <div ref={controls}>
+          {isError && (
+            <Alert
+              type="error"
+              showIcon
+              message="流水线触发配置加载失败"
+              description={configErrorMessage}
+              action={
+                <Button size="small" onClick={() => void refetch()}>
+                  重试
+                </Button>
+              }
+              style={{ marginBottom: 16 }}
+            />
+          )}
           <Form<DailyTriggerConfigInput>
             id="daily-trigger-config"
             form={form}
@@ -128,7 +161,8 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
             labelWrap
             requiredMark={false}
             colon
-            disabled={saveConfig.isPending || testConnection.isPending || triggerPipeline.isPending}
+            disabled={!canEdit || (isError && !data) || saveConfig.isPending || testConnection.isPending || triggerPipeline.isPending}
+            onValuesChange={() => { dirtyRef.current = true }}
             onFinish={handleSave}
           >
             <Form.Item
@@ -156,35 +190,44 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
             >
               <CronExpressionInput allowClear placeholder="留空并保存可取消定时触发" maxLength={120} />
             </Form.Item>
-            <DailyWorkflowFields workflow={data?.workflow} canEdit={canEdit} onSync={() => void handleSyncWorkflow()} />
+            <DailyWorkflowFields workflow={data?.workflow} canEdit={canEdit} syncing={syncWorkflow.isPending} onSync={() => void handleSyncWorkflow()} />
           </Form>
           <div className="daily-cases-actions daily-trigger-manual-action">
-            <Button
-              color="orange"
-              variant="solid"
-              icon={<PlayCircleOutlined />}
-              loading={triggerPipeline.isPending}
-              disabled={triggerDisabled}
-              onClick={() => setTriggerConfirmOpen(true)}
-            >手动触发</Button>
+            <Tooltip title={readOnlyTooltip}>
+              <span style={{ display: 'inline-block' }}>
+                <Button
+                  color="orange"
+                  variant="solid"
+                  icon={<PlayCircleOutlined />}
+                  loading={triggerPipeline.isPending}
+                  disabled={triggerDisabled}
+                  onClick={() => setTriggerConfirmOpen(true)}
+                >手动触发</Button>
+              </span>
+            </Tooltip>
           </div>
           <div className="daily-trigger-history-entry">
             <Button type="link" className="daily-trigger-history-link" onClick={() => setHistoryOpen(true)}>查看历史记录</Button>
           </div>
           <DailyTriggerPreview cases={casesQuery.data ?? []} />
           <Space className="daily-cases-actions daily-trigger-actions">
-            <Button
-              type="primary"
-              htmlType="submit"
-              form="daily-trigger-config"
-              icon={<SaveOutlined />}
-              loading={saveConfig.isPending}
-              disabled={triggerPipeline.isPending || testConnection.isPending || (hasCron && (preview.isPending || preview.isError))}
-            >保存</Button>
+            <Tooltip title={readOnlyTooltip}>
+              <span style={{ display: 'inline-block' }}>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  form="daily-trigger-config"
+                  icon={<SaveOutlined />}
+                  loading={saveConfig.isPending}
+                  disabled={saveDisabled}
+                >保存</Button>
+              </span>
+            </Tooltip>
             <Button
               className="daily-trigger-refresh"
               icon={<ReloadOutlined />}
               disabled={saveConfig.isPending || testConnection.isPending || triggerPipeline.isPending}
+              loading={refresh.pending}
               onClick={() => void refresh.run()}
             >刷新</Button>
             <Button
@@ -196,7 +239,7 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
             >连通性测试</Button>
           </Space>
         </div>
-        {loading && <div className="daily-trigger-settings-mask" role="status" aria-label="正在加载流水线配置">
+        {active && ((isFetching && !data) || casesQuery.isLoading) && <div className="daily-trigger-settings-mask" role="status" aria-label="正在加载流水线配置">
           <Spin />
         </div>}
       </div>

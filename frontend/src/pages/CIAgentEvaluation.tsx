@@ -29,6 +29,7 @@ import { useCurrentUser } from '../hooks/useCurrentUser'
 import CIDateRefreshBar from '../components/CIDateRefreshBar'
 import { CIAnalysisDrawer } from '../components/CIAnalysisDrawer'
 import { RefreshButton, RefreshLayout } from './daily-pipeline/shared/DailyTableRefreshLayout'
+import { QueryFailure } from '../components/QueryFailure'
 import { PROBLEM_CATEGORY_MAP } from '../services/failureAnalysis'
 import {
   deleteCIAgentEvaluation,
@@ -104,6 +105,7 @@ function useInlineCIEvaluation() {
   const [drafts, setDrafts] = useState<Record<number, DraftState>>({})
   const draftsRef = useRef<Record<number, DraftState>>({})
   const pendingRef = useRef(new Map<number, Promise<CIEvaluationReview | null>>())
+  const lastSavedRef = useRef(new Map<number, CIEvaluationReview | null>())
 
   const update = useCallback((row: CIEvaluationRow, change: Partial<DraftState>) => {
     const { id, review } = row
@@ -118,16 +120,19 @@ function useInlineCIEvaluation() {
     setDrafts(draftsRef.current)
 
     const previous = pendingRef.current.get(id) ?? Promise.resolve(review)
-    const request = previous.then((last) =>
-      saveCIAgentEvaluation(id, {
-        ...nextDraft,
-        previous_updated_at: last?.updated_at ?? null,
-      }),
-    )
+    const request = previous
+      .catch(() => lastSavedRef.current.get(id) ?? review)
+      .then((last) =>
+        saveCIAgentEvaluation(id, {
+          ...nextDraft,
+          previous_updated_at: last?.updated_at ?? null,
+        }),
+      )
     pendingRef.current.set(id, request)
 
     void request
       .then((saved) => {
+        lastSavedRef.current.set(id, saved)
         queryClient.setQueriesData<CIEvaluationPageResponse>(
           { queryKey: CI_EVAL_QUERY_PREFIX },
           (page) => updateCachedPage(page, id, saved),
@@ -142,6 +147,7 @@ function useInlineCIEvaluation() {
       .finally(() => {
         if (pendingRef.current.get(id) !== request) return
         pendingRef.current.delete(id)
+        lastSavedRef.current.delete(id)
         const next = { ...draftsRef.current }
         delete next[id]
         draftsRef.current = next
@@ -212,6 +218,7 @@ function ReasonCell({
 }
 
 export default function CIAgentEvaluation() {
+  const queryClient = useQueryClient()
   const { data: currentUser } = useCurrentUser()
   const editable = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
 
@@ -224,8 +231,20 @@ export default function CIAgentEvaluation() {
   const [pageSize, setPageSize] = useState(20)
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
   const [drawerRow, setDrawerRow] = useState<CIEvaluationRow | null>(null)
+  const drawerMutatedRef = useRef(false)
 
   const { drafts, update } = useInlineCIEvaluation()
+
+  useEffect(() => {
+    if (!drawerRow) return
+    drawerMutatedRef.current = false
+    const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
+      if (event.type === 'updated' && event.action.type === 'success') {
+        drawerMutatedRef.current = true
+      }
+    })
+    return unsubscribe
+  }, [drawerRow, queryClient])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -670,7 +689,7 @@ export default function CIAgentEvaluation() {
                 danger
                 size="small"
                 icon={<DeleteOutlined />}
-                disabled={selectedRowKeys.length === 0}
+                disabled={selectedRowKeys.length === 0 || query.isPlaceholderData || !query.data}
                 loading={deleteBatchMutation.isPending}
                 onClick={handleBatchDelete}
               >
@@ -678,15 +697,20 @@ export default function CIAgentEvaluation() {
               </Button>
               {selectedRowKeys.length > 0 && (
                 <Button size="small" onClick={() => setSelectedRowKeys([])}>
-                  取消选择
+                  清空已选（{selectedRowKeys.length}）
                 </Button>
               )}
             </Space>
           </div>
         )}
-        <RefreshLayout
+        {query.isError && (
+          <QueryFailure subject="Agent 评价" error={query.error} hasData={!!query.data} retrying={query.isFetching} onRetry={query.refetch} />
+        )}
+        {(!query.isError || query.data) && <RefreshLayout
           refresh={() => query.refetch()}
           refreshing={query.isFetching}
+          initialLoading={query.isLoading}
+          stale={query.isPlaceholderData}
           table={(
             <Table<CIEvaluationRow>
               rowKey="id"
@@ -704,7 +728,7 @@ export default function CIAgentEvaluation() {
                 emptyText: (
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={query.isError ? '加载失败，请刷新重试' : '暂无已完成的 CI 分析评价记录'}
+                    description="暂无已完成的 CI 分析评价记录"
                   />
                 ),
               }}
@@ -731,14 +755,16 @@ export default function CIAgentEvaluation() {
               }}
             />
           )}
-        />
+        />}
       </Card>
 
       <CIAnalysisDrawer
         open={Boolean(drawerRow)}
         onClose={() => {
+          const shouldRefetch = drawerMutatedRef.current
+          drawerMutatedRef.current = false
           setDrawerRow(null)
-          void query.refetch()
+          if (shouldRefetch) void query.refetch()
         }}
         jobId={drawerRow?.job_id ?? null}
         initialAnalysisId={drawerRow?.analysis_id ?? null}

@@ -19,7 +19,7 @@ import {
 } from 'antd'
 import { EditOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons'
 import api from '../services/api'
-import { getWorkflowActionError } from '../services/workflowActions'
+import { getQuickActionLoadError } from '../services/workflowActions'
 
 export type ParamOption = { value: string | number | boolean; label: string }
 
@@ -311,9 +311,9 @@ export default function ActionFunctionQuickRun({
       <Alert
         type="error"
         showIcon
-        message={getWorkflowActionError(quickQuery.error)}
+        message={getQuickActionLoadError(quickQuery.error)}
         action={
-          <Button size="small" onClick={() => quickQuery.refetch()}>
+          <Button size="small" loading={quickQuery.isFetching} onClick={() => quickQuery.refetch()}>
             重试
           </Button>
         }

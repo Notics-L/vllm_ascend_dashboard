@@ -56,7 +56,7 @@ export function DailyFailureFilterBar({
   }, [])
 
   const columnSelectorContent = (
-    <div style={{ width: 320 }}>
+    <div style={{ width: 'min(320px, calc(100vw - 56px))' }}>
       <div
         style={{
           display: 'flex',
@@ -64,7 +64,7 @@ export function DailyFailureFilterBar({
           justifyContent: 'space-between',
           paddingBottom: 8,
           marginBottom: 8,
-          borderBottom: '1px solid #f0f0f0',
+          borderBottom: '1px solid var(--border-subtle)',
         }}
       >
         <Checkbox
@@ -94,7 +94,7 @@ export function DailyFailureFilterBar({
           display: 'grid',
           gridTemplateColumns: '1fr 1fr',
           gap: '6px 12px',
-          maxHeight: 320,
+          maxHeight: 'min(320px, 50dvh)',
           overflowY: 'auto',
         }}
       >

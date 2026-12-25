@@ -1,7 +1,8 @@
 import { responseErrorText } from '../utils/requestError'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Alert, Button, Card, DatePicker, Descriptions, Empty, Form, Input, message, Modal, Radio, Select, Space, Spin, Tag, Typography } from 'antd'
+import { Alert, Button, Card, DatePicker, Descriptions, Empty, Form, Input, message, Modal, Radio, Select, Space, Tag, Typography } from 'antd'
+import { LoadingState } from '../components/LoadingFeedback'
 import { ArrowLeftOutlined, DownloadOutlined, GithubOutlined, ReloadOutlined, RobotOutlined } from '@ant-design/icons'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -216,10 +217,7 @@ ${analysis.ai_summary_markdown}
   const renderAISummary = () => {
     if (regenerateAISummaryMutation.isPending) {
       return (
-        <div style={{ textAlign: 'center', padding: '48px 20px' }}>
-          <Spin size="large" tip="正在调用 AI 生成 Commit 总结，预计需要 30-60 秒..." />
-          <div style={{ marginTop: 16, color: '#8c8c8c' }}>AI 正在分析 Commit 数据，请勿关闭页面</div>
-        </div>
+        <LoadingState label="AI 正在生成提交总结…" detail="通常需要 30–60 秒，请保持页面打开。" />
       )
     }
 
@@ -241,19 +239,31 @@ ${analysis.ai_summary_markdown}
 
     if (!analysis?.ai_summary_markdown || analysis.ai_summary_status === 'not_generated') {
       return (
-        <Empty description={isSuperAdmin ? '暂未生成 AI 总结，请点击生成按钮' : '暂未生成 AI 总结'} image={Empty.PRESENTED_IMAGE_SIMPLE}>
-          {isSuperAdmin && (
-            <Button type="primary" icon={<RobotOutlined />} onClick={handleRegenerateAISummary}>
-              生成总结
-            </Button>
-          )}
-        </Empty>
+        <div style={{ padding: '48px 0', textAlign: 'center' }}>
+          <Empty description={isSuperAdmin ? '暂未生成 AI 总结，请点击生成按钮' : '暂未生成 AI 总结'} image={Empty.PRESENTED_IMAGE_SIMPLE}>
+            {isSuperAdmin && (
+              <Button type="primary" icon={<RobotOutlined />} onClick={handleRegenerateAISummary}>
+                生成总结
+              </Button>
+            )}
+          </Empty>
+        </div>
       )
     }
 
     return (
       <div className="ai-summary-container">
-        <div className="summary-meta" style={{ marginBottom: 16 }}>
+        <div
+          className="summary-meta"
+          style={{
+            marginBottom: 16,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
           <Space wrap>
             {analysis.ai_summary_generated_at && (
               <Tag>生成时间：{dayjs(analysis.ai_summary_generated_at).tz(BEIJING_TIMEZONE).format('YYYY-MM-DD HH:mm')}</Tag>
@@ -262,7 +272,7 @@ ${analysis.ai_summary_markdown}
             {analysis.ai_summary_llm_provider && <Tag color="blue">{analysis.ai_summary_llm_provider}</Tag>}
             {analysis.ai_summary_llm_model && <Tag>{analysis.ai_summary_llm_model}</Tag>}
           </Space>
-          <Space style={{ marginLeft: 16 }}>
+          <Space>
             <Button size="small" icon={<DownloadOutlined />} onClick={handleExportAISummary}>
               导出
             </Button>
@@ -273,7 +283,17 @@ ${analysis.ai_summary_markdown}
             )}
           </Space>
         </div>
-        <div style={{ padding: 20, background: '#fafafa', borderRadius: 8, maxHeight: 600, overflowY: 'auto' }}>
+        <div
+          style={{
+            padding: 20,
+            background: 'var(--surface-subtle)',
+            border: '1px solid var(--border-subtle)',
+            color: 'var(--text-primary)',
+            borderRadius: 8,
+            maxHeight: 600,
+            overflowY: 'auto',
+          }}
+        >
           <ReactMarkdown remarkPlugins={[remarkGfm]}>
             {analysis.ai_summary_markdown}
           </ReactMarkdown>
@@ -385,7 +405,7 @@ ${analysis.ai_summary_markdown}
                 disabled={nextPlanApplicability === NOT_APPLICABLE}
               />
             </Form.Item>
-            <Space size={16} style={{ width: '100%' }}>
+            <Space size={16} wrap style={{ width: '100%' }}>
               <Form.Item label="计划闭环时间" name="planned_closure_time">
                 <DatePicker showTime format="YYYY-MM-DD HH:mm" />
               </Form.Item>

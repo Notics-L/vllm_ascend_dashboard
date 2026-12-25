@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { Alert, Button, Card, Col, Descriptions, Drawer, Empty, Input, Progress, Row, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts'
+import { useChartPalette, chartTooltipStyle } from '../utils/chartPalette'
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -75,7 +76,13 @@ const RunnerDetailDrawer = ({
         </Tag>
       ),
     },
-    { title: '耗时', dataIndex: 'duration_seconds', width: 90, render: value => value ? `${value}s` : '-' },
+    {
+      title: '耗时',
+      dataIndex: 'duration_seconds',
+      width: 90,
+      align: 'right',
+      render: value => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value ? `${value}s` : '-'}</span>,
+    },
     {
       title: '开始时间',
       dataIndex: 'started_at',
@@ -142,21 +149,39 @@ const RunnerDetailDrawer = ({
 }
 
 function RunnerInstances({
+  active,
   filters,
   onFiltersChange,
 }: {
+  active: boolean
   filters: RunnerInstanceFilters
   onFiltersChange: Dispatch<SetStateAction<RunnerInstanceFilters>>
 }) {
   const setFilters = (updater: SetStateAction<RunnerInstanceFilters>) => {
     onFiltersChange(prev => (typeof updater === 'function' ? updater(prev) : updater))
   }
+  const [clusterInput, setClusterInput] = useState(filters.cluster || '')
+  const [repoInput, setRepoInput] = useState(filters.repository || '')
+  const [labelInput, setLabelInput] = useState(filters.label || '')
   const [selected, setSelected] = useState<RunnerInstance | null>(null)
   const [downloading, setDownloading] = useState(false)
+
+  useEffect(() => {
+    setClusterInput(filters.cluster || '')
+  }, [filters.cluster])
+
+  useEffect(() => {
+    setRepoInput(filters.repository || '')
+  }, [filters.repository])
+
+  useEffect(() => {
+    setLabelInput(filters.label || '')
+  }, [filters.label])
+
   const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ['runner-instances', filters],
     queryFn: () => listRunnerInstances(filters),
-    refetchInterval: 30_000,
+    refetchInterval: active ? 30_000 : false,
   })
 
   const downloadSample = async () => {
@@ -231,14 +256,14 @@ function RunnerInstances({
   const totals = data?.totals || {}
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Row gutter={[16, 16]}>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="Runner 总数" value={totals.total || 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="空闲" value={totals.idle || 0} valueStyle={{ color: '#52c41a' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="忙碌" value={totals.busy || 0} valueStyle={{ color: '#1677ff' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="离线" value={totals.offline || 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="未知" value={totals.unknown || 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="采集时间" value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14 }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="Runner 总数" value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="空闲" value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="忙碌" value={totals.busy || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="离线" value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="未知" value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="采集时间" value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
       </Row>
 
       {data?.errors && data.errors.length > 0 && (
@@ -250,10 +275,18 @@ function RunnerInstances({
         />
       )}
 
-      <Card
-        title="Runner 实例"
-        extra={
-          <Space wrap>
+      <Card title="Runner 实例">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <Space wrap align="center">
             <Select
               allowClear
               placeholder="状态"
@@ -271,25 +304,68 @@ function RunnerInstances({
               allowClear
               placeholder="集群"
               style={{ width: 160 }}
-              onSearch={value => setFilters(prev => ({ ...prev, cluster: value.trim() || undefined }))}
+              value={clusterInput}
+              onChange={e => {
+                const value = e.target.value
+                setClusterInput(value)
+                if (!value.trim()) setFilters(prev => ({ ...prev, cluster: undefined }))
+              }}
+              onSearch={value => {
+                const trimmed = value.trim()
+                setClusterInput(trimmed)
+                setFilters(prev => ({ ...prev, cluster: trimmed || undefined }))
+              }}
             />
             <Input.Search
               allowClear
               placeholder="仓库"
               style={{ width: 220 }}
-              onSearch={value => setFilters(prev => ({ ...prev, repository: value.trim() || undefined }))}
+              value={repoInput}
+              onChange={e => {
+                const value = e.target.value
+                setRepoInput(value)
+                if (!value.trim()) setFilters(prev => ({ ...prev, repository: undefined }))
+              }}
+              onSearch={value => {
+                const trimmed = value.trim()
+                setRepoInput(trimmed)
+                setFilters(prev => ({ ...prev, repository: trimmed || undefined }))
+              }}
             />
             <Input.Search
               allowClear
               placeholder="标签"
               style={{ width: 180 }}
-              onSearch={value => setFilters(prev => ({ ...prev, label: value.trim() || undefined }))}
+              value={labelInput}
+              onChange={e => {
+                const value = e.target.value
+                setLabelInput(value)
+                if (!value.trim()) setFilters(prev => ({ ...prev, label: undefined }))
+              }}
+              onSearch={value => {
+                const trimmed = value.trim()
+                setLabelInput(trimmed)
+                setFilters(prev => ({ ...prev, label: trimmed || undefined }))
+              }}
             />
+            {(filters.status || filters.cluster || filters.repository || filters.label || clusterInput.trim() || repoInput.trim() || labelInput.trim()) && (
+              <Button
+                onClick={() => {
+                  setClusterInput('')
+                  setRepoInput('')
+                  setLabelInput('')
+                  setFilters({})
+                }}
+              >
+                重置筛选
+              </Button>
+            )}
+          </Space>
+          <Space wrap align="center">
             <Button icon={<DownloadOutlined />} loading={downloading} onClick={downloadSample}>导出诊断样例</Button>
             <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
           </Space>
-        }
-      >
+        </div>
         {error ? (
           <Alert type="error" showIcon message="Runner 数据加载失败" description={(error as Error).message} />
         ) : (
@@ -312,24 +388,27 @@ function RunnerInstances({
 }
 
 
+const tabularCell = () => ({ style: { fontVariantNumeric: 'tabular-nums' } })
+
 const GroupSummaryTable = ({ title, data }: { title: string; data: RunnerGroupSummary[] }) => {
   const columns: ColumnsType<RunnerGroupSummary> = [
     { title: '名称', dataIndex: 'name', ellipsis: true },
-    { title: '总数', dataIndex: 'total', width: 80, align: 'right' },
-    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right' },
-    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right' },
-    { title: '离线', dataIndex: 'offline', width: 80, align: 'right' },
-    { title: '未知', dataIndex: 'unknown', width: 80, align: 'right' },
+    { title: '总数', dataIndex: 'total', width: 80, align: 'right', onCell: tabularCell },
+    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right', onCell: tabularCell },
+    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right', onCell: tabularCell },
+    { title: '离线', dataIndex: 'offline', width: 80, align: 'right', onCell: tabularCell },
+    { title: '未知', dataIndex: 'unknown', width: 80, align: 'right', onCell: tabularCell },
     {
       title: '忙碌率',
       dataIndex: 'utilization',
       width: 100,
       align: 'right',
+      onCell: tabularCell,
       render: (value: number) => `${value.toFixed(1)}%`,
     },
   ]
   return (
-    <Card size="small" title={title}>
+    <Card size="small" title={title} style={{ height: '100%' }}>
       <Table<RunnerGroupSummary>
         rowKey="name"
         size="small"
@@ -342,13 +421,13 @@ const GroupSummaryTable = ({ title, data }: { title: string; data: RunnerGroupSu
   )
 }
 
-const qualityColor = (value: number) => (value >= 95 ? '#52c41a' : value >= 80 ? '#fa8c16' : '#ff4d4f')
-
-const RunnerDataQuality = () => {
+const RunnerDataQuality = ({ active }: { active: boolean }) => {
+  const p = useChartPalette()
+  const qualityColor = (value: number) => (value >= 95 ? p.success : value >= 80 ? p.warning : p.danger)
   const { data, isLoading } = useQuery({
     queryKey: ['runner-data-quality'],
     queryFn: getRunnerDataQuality,
-    refetchInterval: 60_000,
+    refetchInterval: active ? 60_000 : false,
   })
 
   const metrics = [
@@ -367,12 +446,12 @@ const RunnerDataQuality = () => {
       title="数据质量"
       loading={isLoading}
       extra={
-        <Text type="secondary">
+        <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
           集群采集 {data?.clusters_ok || 0}/{data?.clusters_total || 0}，Runner {data?.runners_total || 0}
         </Text>
       }
     >
-      <Row gutter={[24, 12]}>
+      <Row gutter={[16, 16]}>
         {metrics.map(metric => (
           <Col xs={24} md={12} xl={6} key={metric.label}>
             <Space direction="vertical" size={2} style={{ width: '100%' }}>
@@ -386,36 +465,55 @@ const RunnerDataQuality = () => {
   )
 }
 
-const RunnerTrendChart = () => {
+const RunnerTrendChart = ({ active }: { active: boolean }) => {
+  const p = useChartPalette()
   const { data, isLoading } = useQuery({
     queryKey: ['runner-trend', 24],
     queryFn: () => getRunnerTrend(24),
-    refetchInterval: 60_000,
+    refetchInterval: active ? 60_000 : false,
   })
   const points = data?.points || []
 
   return (
     <Card size="small" title="24 小时 Runner 趋势" loading={isLoading}>
       {points.length === 0 ? (
-        <Empty description="暂无快照数据，系统每 5 分钟采集一次" />
+        <Empty description="暂无快照数据，系统每 5 分钟采集一次" style={{ padding: '48px 0' }} />
       ) : (
         <ResponsiveContainer width="100%" height={300}>
           <LineChart data={points}>
-            <CartesianGrid strokeDasharray="3 3" />
+            <CartesianGrid stroke={p.grid} strokeDasharray="3 3" vertical={false} />
             <XAxis
               dataKey="captured_at"
               tickFormatter={(value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+              tick={{ fill: p.textTertiary }}
+              axisLine={{ stroke: p.axis }}
+              tickLine={false}
             />
-            <YAxis yAxisId="left" allowDecimals={false} />
-            <YAxis yAxisId="right" orientation="right" domain={[0, 100]} unit="%" />
+            <YAxis
+              yAxisId="left"
+              allowDecimals={false}
+              tick={{ fill: p.textTertiary }}
+              axisLine={{ stroke: p.axis }}
+              tickLine={false}
+            />
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              domain={[0, 100]}
+              unit="%"
+              tick={{ fill: p.textTertiary }}
+              axisLine={{ stroke: p.axis }}
+              tickLine={false}
+            />
             <RechartsTooltip
+              contentStyle={chartTooltipStyle(p)}
               labelFormatter={(value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })}
             />
-            <Legend />
-            <Line yAxisId="left" type="monotone" dataKey="busy" name="忙碌" stroke="#1677ff" dot={false} />
-            <Line yAxisId="left" type="monotone" dataKey="idle" name="空闲" stroke="#52c41a" dot={false} />
-            <Line yAxisId="left" type="monotone" dataKey="queued_jobs" name="排队 Job" stroke="#fa8c16" dot={false} />
-            <Line yAxisId="right" type="monotone" dataKey="utilization" name="忙碌率" stroke="#722ed1" dot={false} />
+            <Legend wrapperStyle={{ color: p.textSecondary }} />
+            <Line yAxisId="left" type="monotone" dataKey="busy" name="忙碌" stroke={p.brand} dot={false} />
+            <Line yAxisId="left" type="monotone" dataKey="idle" name="空闲" stroke={p.success} dot={false} />
+            <Line yAxisId="left" type="monotone" dataKey="queued_jobs" name="排队 Job" stroke={p.warning} dot={false} />
+            <Line yAxisId="right" type="monotone" dataKey="utilization" name="忙碌率" stroke={p.series[2]} dot={false} />
           </LineChart>
         </ResponsiveContainer>
       )}
@@ -423,11 +521,11 @@ const RunnerTrendChart = () => {
   )
 }
 
-function RunnerOverview() {
+function RunnerOverview({ active }: { active: boolean }) {
   const { data, isLoading, error } = useQuery({
     queryKey: ['runner-overview'],
     queryFn: getRunnerOverview,
-    refetchInterval: 30_000,
+    refetchInterval: active ? 30_000 : false,
   })
   const totals = data?.totals || {}
 
@@ -436,14 +534,14 @@ function RunnerOverview() {
   }
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Row gutter={[16, 16]}>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="Runner 总数" value={totals.total || 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="空闲" value={totals.idle || 0} valueStyle={{ color: '#52c41a' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="忙碌" value={totals.busy || 0} valueStyle={{ color: '#1677ff' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="离线" value={totals.offline || 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="未知" value={totals.unknown || 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="采集时间" value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14 }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="Runner 总数" value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="空闲" value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="忙碌" value={totals.busy || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="离线" value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="未知" value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }} loading={isLoading}><Statistic title="采集时间" value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
       </Row>
 
       {data?.errors && data.errors.length > 0 && (
@@ -455,14 +553,14 @@ function RunnerOverview() {
         />
       )}
 
-      <RunnerDataQuality />
+      <RunnerDataQuality active={active} />
 
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={12}><GroupSummaryTable title="按集群分布" data={data?.by_cluster || []} /></Col>
         <Col xs={24} xl={12}><GroupSummaryTable title="按资源池分布" data={data?.by_pool || []} /></Col>
       </Row>
       <GroupSummaryTable title="最忙资源池 Top 5" data={data?.top_busy_pools || []} />
-      <RunnerTrendChart />
+      <RunnerTrendChart active={active} />
     </Space>
   )
 }
@@ -475,12 +573,14 @@ const formatDuration = (seconds?: number | null) => {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-function RunnerJobs() {
+function RunnerJobs({ active }: { active: boolean }) {
   const [filters, setFilters] = useState<RunnerJobFilters>({ status: 'queued', limit: 50 })
+  const [repoInput, setRepoInput] = useState('')
+  const [poolInput, setPoolInput] = useState('')
   const { data = [], isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ['runner-jobs-feed', filters],
     queryFn: () => listRunnerJobFeed(filters),
-    refetchInterval: 30_000,
+    refetchInterval: active ? 30_000 : false,
   })
 
   const columns: ColumnsType<RunnerJob> = [
@@ -531,10 +631,18 @@ function RunnerJobs() {
   ]
 
   return (
-    <Card
-      title="队列与任务"
-      extra={
-        <Space wrap>
+    <Card title="队列与任务">
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 12,
+          marginBottom: 16,
+        }}
+      >
+        <Space wrap align="center">
           <Select
             style={{ width: 130 }}
             value={filters.status}
@@ -549,18 +657,48 @@ function RunnerJobs() {
             allowClear
             placeholder="仓库"
             style={{ width: 220 }}
-            onSearch={value => setFilters(prev => ({ ...prev, repository: value.trim() || undefined }))}
+            value={repoInput}
+            onChange={e => {
+              const value = e.target.value
+              setRepoInput(value)
+              if (!value.trim()) setFilters(prev => ({ ...prev, repository: undefined }))
+            }}
+            onSearch={value => {
+              const trimmed = value.trim()
+              setRepoInput(trimmed)
+              setFilters(prev => ({ ...prev, repository: trimmed || undefined }))
+            }}
           />
           <Input.Search
             allowClear
             placeholder="资源池"
             style={{ width: 160 }}
-            onSearch={value => setFilters(prev => ({ ...prev, pool: value.trim() || undefined }))}
+            value={poolInput}
+            onChange={e => {
+              const value = e.target.value
+              setPoolInput(value)
+              if (!value.trim()) setFilters(prev => ({ ...prev, pool: undefined }))
+            }}
+            onSearch={value => {
+              const trimmed = value.trim()
+              setPoolInput(trimmed)
+              setFilters(prev => ({ ...prev, pool: trimmed || undefined }))
+            }}
           />
-          <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
+          {(filters.status !== 'queued' || filters.repository || filters.pool || repoInput.trim() || poolInput.trim()) && (
+            <Button
+              onClick={() => {
+                setRepoInput('')
+                setPoolInput('')
+                setFilters({ status: 'queued', limit: 50 })
+              }}
+            >
+              重置筛选
+            </Button>
+          )}
         </Space>
-      }
-    >
+        <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
+      </div>
       {error ? (
         <Alert type="error" showIcon message="任务数据加载失败" description={(error as Error).message} />
       ) : (
@@ -578,12 +716,12 @@ function RunnerJobs() {
   )
 }
 
-function RunnerPools({ onOpenInstances }: { onOpenInstances: (repository: string) => void }) {
+function RunnerPools({ active, onOpenInstances }: { active: boolean; onOpenInstances: (repository: string) => void }) {
   const [keyword, setKeyword] = useState('')
   const { data, isLoading, error } = useQuery({
     queryKey: ['runner-pools'],
     queryFn: getRunnerPools,
-    refetchInterval: 30_000,
+    refetchInterval: active ? 30_000 : false,
   })
 
   const pools = (data?.pools || []).filter(pool =>
@@ -592,17 +730,18 @@ function RunnerPools({ onOpenInstances }: { onOpenInstances: (repository: string
 
   const columns: ColumnsType<RunnerRepositoryPool> = [
     { title: '仓库', dataIndex: 'repository', width: 240, ellipsis: true },
-    { title: '路由数', dataIndex: 'routes', width: 80, align: 'right' },
-    { title: '配置 Runners', dataIndex: 'configured_runners', width: 120, align: 'right' },
-    { title: '实时总数', dataIndex: 'live_total', width: 90, align: 'right' },
-    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right' },
-    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right' },
-    { title: '离线', dataIndex: 'offline', width: 80, align: 'right' },
+    { title: '路由数', dataIndex: 'routes', width: 80, align: 'right', onCell: tabularCell },
+    { title: '配置 Runners', dataIndex: 'configured_runners', width: 120, align: 'right', onCell: tabularCell },
+    { title: '实时总数', dataIndex: 'live_total', width: 90, align: 'right', onCell: tabularCell },
+    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right', onCell: tabularCell },
+    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right', onCell: tabularCell },
+    { title: '离线', dataIndex: 'offline', width: 80, align: 'right', onCell: tabularCell },
     {
       title: '忙碌率',
       dataIndex: 'utilization',
       width: 90,
       align: 'right',
+      onCell: tabularCell,
       render: (value: number) => `${value.toFixed(1)}%`,
     },
     {
@@ -624,7 +763,7 @@ function RunnerPools({ onOpenInstances }: { onOpenInstances: (repository: string
   ]
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       {data?.errors && data.errors.length > 0 && (
         <Alert
           type="warning"
@@ -633,17 +772,31 @@ function RunnerPools({ onOpenInstances }: { onOpenInstances: (repository: string
           description={data.errors.map(item => `${item.cluster_name}: ${item.error}`).join('；')}
         />
       )}
-      <Card
-        title="仓库资源池"
-        extra={
-          <Input.Search
-            allowClear
-            placeholder="按仓库过滤"
-            style={{ width: 260 }}
-            onSearch={value => setKeyword(value.trim())}
-          />
-        }
-      >
+      <Card title="仓库资源池">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <Space wrap align="center">
+            <Input.Search
+              allowClear
+              placeholder="按仓库过滤"
+              style={{ width: 260 }}
+              value={keyword}
+              onChange={e => setKeyword(e.target.value)}
+              onSearch={value => setKeyword(value.trim())}
+            />
+            {keyword.trim() && (
+              <Button onClick={() => setKeyword('')}>重置筛选</Button>
+            )}
+          </Space>
+        </div>
         {error ? (
           <Alert type="error" showIcon message="资源池加载失败" description={(error as Error).message} />
         ) : (
@@ -666,27 +819,28 @@ function RunnerPools({ onOpenInstances }: { onOpenInstances: (repository: string
   )
 }
 
-function RunnerCapacity() {
+function RunnerCapacity({ active }: { active: boolean }) {
   const { data, isLoading, error } = useQuery({
     queryKey: ['runner-capacity'],
     queryFn: getRunnerCapacity,
-    refetchInterval: 60_000,
+    refetchInterval: active ? 60_000 : false,
   })
   const totals = data?.totals || {}
 
   const columns: ColumnsType<RunnerCapacityItem> = [
     { title: '仓库', dataIndex: 'repository', width: 240, ellipsis: true },
-    { title: '配置', dataIndex: 'configured_runners', width: 80, align: 'right' },
-    { title: '实时', dataIndex: 'live_total', width: 80, align: 'right' },
-    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right' },
-    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right' },
-    { title: '离线', dataIndex: 'offline', width: 80, align: 'right' },
-    { title: '排队', dataIndex: 'queued_jobs', width: 80, align: 'right' },
+    { title: '配置', dataIndex: 'configured_runners', width: 80, align: 'right', onCell: tabularCell },
+    { title: '实时', dataIndex: 'live_total', width: 80, align: 'right', onCell: tabularCell },
+    { title: '空闲', dataIndex: 'idle', width: 80, align: 'right', onCell: tabularCell },
+    { title: '忙碌', dataIndex: 'busy', width: 80, align: 'right', onCell: tabularCell },
+    { title: '离线', dataIndex: 'offline', width: 80, align: 'right', onCell: tabularCell },
+    { title: '排队', dataIndex: 'queued_jobs', width: 80, align: 'right', onCell: tabularCell },
     {
       title: '忙碌率',
       dataIndex: 'utilization',
       width: 90,
       align: 'right',
+      onCell: tabularCell,
       render: (value: number) => `${value.toFixed(1)}%`,
     },
     {
@@ -703,13 +857,13 @@ function RunnerCapacity() {
   ]
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Row gutter={[16, 16]}>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="仓库总数" value={totals.total || 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="严重" value={totals.critical || 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="警告" value={totals.warning || 0} valueStyle={{ color: '#fa8c16' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="提示" value={totals.info || 0} valueStyle={{ color: '#1677ff' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="正常" value={totals.ok || 0} valueStyle={{ color: '#52c41a' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="仓库总数" value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="严重" value={totals.critical || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="警告" value={totals.warning || 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="提示" value={totals.info || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card style={{ height: '100%' }}><Statistic title="正常" value={totals.ok || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
       </Row>
       {error ? (
         <Alert type="error" showIcon message="容量分析加载失败" description={(error as Error).message} />
@@ -730,11 +884,11 @@ function RunnerCapacity() {
   )
 }
 
-function RunnerAlerts() {
+function RunnerAlerts({ active }: { active: boolean }) {
   const { data, isLoading, error } = useQuery({
     queryKey: ['runner-alerts'],
     queryFn: getRunnerAlerts,
-    refetchInterval: 30_000,
+    refetchInterval: active ? 30_000 : false,
   })
   const totals = data?.totals || {}
 
@@ -757,7 +911,7 @@ function RunnerAlerts() {
       width: 220,
       render: (_, record) => record.repository || record.pool || record.cluster_name || '-',
     },
-    { title: '数量', dataIndex: 'count', width: 80, align: 'right' },
+    { title: '数量', dataIndex: 'count', width: 80, align: 'right', onCell: tabularCell },
     {
       title: '操作',
       width: 90,
@@ -766,11 +920,11 @@ function RunnerAlerts() {
   ]
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Row gutter={[16, 16]}>
-        <Col xs={12} md={8}><Card><Statistic title="异常总数" value={totals.total || 0} /></Card></Col>
-        <Col xs={12} md={8}><Card><Statistic title="严重" value={totals.critical || 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
-        <Col xs={12} md={8}><Card><Statistic title="警告" value={totals.warning || 0} valueStyle={{ color: '#fa8c16' }} /></Card></Col>
+        <Col xs={12} md={8}><Card style={{ height: '100%' }}><Statistic title="异常总数" value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8}><Card style={{ height: '100%' }}><Statistic title="严重" value={totals.critical || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={8}><Card style={{ height: '100%' }}><Statistic title="警告" value={totals.warning || 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
       </Row>
       {error ? (
         <Alert type="error" showIcon message="告警加载失败" description={(error as Error).message} />
@@ -813,17 +967,24 @@ export default function RunnerMonitoring() {
       activeKey={activeTab}
       onChange={setActiveTab}
       items={[
-        { key: 'overview', label: '总览', children: <RunnerOverview /> },
+        { key: 'overview', label: '总览', children: <RunnerOverview active={activeTab === 'overview'} /> },
         {
           key: 'instances',
           label: 'Runner 实例',
-          children: <RunnerInstances filters={instanceFilters} onFiltersChange={setInstanceFilters} />,
+          children: (
+            <RunnerInstances
+              active={activeTab === 'instances'}
+              filters={instanceFilters}
+              onFiltersChange={setInstanceFilters}
+            />
+          ),
         },
         {
           key: 'pools',
           label: '资源池',
           children: (
             <RunnerPools
+              active={activeTab === 'pools'}
               onOpenInstances={repository => {
                 setInstanceFilters({ repository })
                 setActiveTab('instances')
@@ -831,9 +992,9 @@ export default function RunnerMonitoring() {
             />
           ),
         },
-        { key: 'jobs', label: '队列与任务', children: <RunnerJobs /> },
-        { key: 'capacity', label: '容量分析', children: <RunnerCapacity /> },
-        { key: 'alerts', label: '告警', children: <RunnerAlerts /> },
+        { key: 'jobs', label: '队列与任务', children: <RunnerJobs active={activeTab === 'jobs'} /> },
+        { key: 'capacity', label: '容量分析', children: <RunnerCapacity active={activeTab === 'capacity'} /> },
+        { key: 'alerts', label: '告警', children: <RunnerAlerts active={activeTab === 'alerts'} /> },
         { key: 'inventory', label: '资源拓扑', children: <ResourceInventoryTab /> },
       ]}
     />

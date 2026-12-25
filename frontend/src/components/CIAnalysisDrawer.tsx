@@ -1,4 +1,7 @@
 import React, { useEffect, useState, type ReactNode } from 'react'
+import { LoadingState } from './LoadingFeedback'
+import { QueryFailure } from './QueryFailure'
+import { useDailyRefreshFeedback } from '../pages/daily-pipeline/shared/useDailyRefreshFeedback'
 import {
   Button,
   Collapse,
@@ -21,7 +24,7 @@ import {
   useJobFailureAnalysis,
 } from '../hooks/useFailureAnalysis'
 import {
-  ANALYSIS_STATUS_MAP,
+  getAnalysisStatusInfo,
   type FailureAnalysis,
 } from '../services/failureAnalysis'
 import { responseErrorText } from '../utils/requestError'
@@ -75,7 +78,8 @@ export const CIAnalysisDrawer: React.FC<CIAnalysisDrawerProps> = ({
 
   const analysisQuery = useFailureAnalysis(open ? analysisId : null)
   const jobQuery = useJobFailureAnalysis(open && !analysisId ? jobId : null)
-  const currentAnalysis = analysisQuery.data || jobQuery.data || existingAnalysis || null
+  const recordQuery = analysisId ? analysisQuery : jobQuery
+  const currentAnalysis = recordQuery.data || (analysisId && existingAnalysis?.id !== analysisId ? null : existingAnalysis) || null
   const effectiveJobId = jobId || currentAnalysis?.job_id || null
 
   const analyzeMutation = useAnalyzeFailedJob()
@@ -108,14 +112,9 @@ export const CIAnalysisDrawer: React.FC<CIAnalysisDrawerProps> = ({
     })
   }
 
-  const handleRefresh = () => {
-    if (analysisId) void analysisQuery.refetch()
-    else if (effectiveJobId) void jobQuery.refetch()
-  }
+  const refresh = useDailyRefreshFeedback(recordQuery.refetch)
 
-  const statusInfo = currentAnalysis
-    ? ANALYSIS_STATUS_MAP[currentAnalysis.analysis_status] || { color: 'default', label: currentAnalysis.analysis_status }
-    : null
+  const statusInfo = currentAnalysis ? getAnalysisStatusInfo(currentAnalysis) : null
 
   const ledger = (currentAnalysis?.evidence_ledger || null) as StructuredPayload | null
   const isStructured = Boolean(
@@ -223,16 +222,21 @@ export const CIAnalysisDrawer: React.FC<CIAnalysisDrawerProps> = ({
         </div>
       )}
 
-      {!currentAnalysis ? (
+      {!currentAnalysis && recordQuery.isLoading ? (
+        <LoadingState label="正在加载分析记录…" />
+      ) : !currentAnalysis && recordQuery.isError ? (
+        <QueryFailure subject="分析记录" error={recordQuery.error} retrying={recordQuery.isFetching} onRetry={recordQuery.refetch} />
+      ) : !currentAnalysis ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={analysisQuery.isLoading || jobQuery.isLoading ? '正在加载分析记录…' : '暂无分析记录'}
+          description={analyzeMutation.isPending ? '正在提交分析任务…' : '暂无分析记录'}
+          style={{ padding: '48px 0' }}
         >
           <Button
             size="small"
             type="primary"
             loading={analyzeMutation.isPending}
-            disabled={!effectiveJobId || analysisQuery.isLoading || jobQuery.isLoading}
+            disabled={!effectiveJobId}
             onClick={handleAnalyze}
           >
             开始分析
@@ -476,8 +480,9 @@ export const CIAnalysisDrawer: React.FC<CIAnalysisDrawerProps> = ({
             <Button
               size="small"
               icon={<ReloadOutlined />}
-              loading={analysisQuery.isFetching || jobQuery.isFetching}
-              onClick={handleRefresh}
+              loading={refresh.pending}
+              disabled={analyzeMutation.isPending || cancelMutation.isPending}
+              onClick={() => void refresh.run()}
             >
               刷新
             </Button>

@@ -1,6 +1,7 @@
-﻿import { isAxiosError } from 'axios'
+import { isAxiosError } from 'axios'
 import { responseErrorText } from '../utils/requestError'
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+import { LoadingState } from '../components/LoadingFeedback'
 import * as echarts from 'echarts'
 import {useNavigate, useParams} from 'react-router-dom'
 
@@ -139,6 +140,7 @@ import {
 } from '../services/contributorBoard'
 import { getLLMProviders, type LLMProvider } from '../services/dailySummary'
 import MarkdownRenderer from '../components/MarkdownRenderer'
+import { useChartPalette, type ChartPalette } from '../utils/chartPalette'
 
 const { Title, Text, Paragraph } = Typography
 
@@ -186,12 +188,28 @@ const distributionLabels: Record<string, string> = {
   REPLACE: '低贡献低协作',
 }
 
-const quadrantColors: Record<string, string> = {
-  INCENTIVE: '#52c41a',
-  IMPROVE: '#faad14',
-  ENCOURAGE: '#1890ff',
-  REPLACE: '#ff4d4f',
+const quadrantCssColors: Record<string, string> = {
+  INCENTIVE: 'var(--status-success)',
+  IMPROVE: 'var(--status-warning)',
+  ENCOURAGE: 'var(--brand-600)',
+  REPLACE: 'var(--status-danger)',
 }
+
+const quadrantTagColors: Record<string, string> = {
+  INCENTIVE: 'success',
+  IMPROVE: 'warning',
+  ENCOURAGE: 'processing',
+  REPLACE: 'error',
+}
+
+const getQuadrantChartColors = (p: ChartPalette): Record<string, string> => ({
+  INCENTIVE: p.success,
+  IMPROVE: p.warning,
+  ENCOURAGE: p.brand,
+  REPLACE: p.danger,
+})
+
+const tabularCell = () => ({ style: { fontVariantNumeric: 'tabular-nums' } })
 
 const classificationLabels: Record<string, string> = {
   BugFix: 'Bug 修复',
@@ -281,38 +299,40 @@ function SingleChart({
   const containerRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const disabledQuadsRef = useRef(new Set<string>())
+  const p = useChartPalette()
+  const qColors = useMemo(() => getQuadrantChartColors(p), [p])
 
   const buildOption = useCallback((disabled: Set<string>): echarts.EChartsOption | null => {
     let filtered = data
     if (highlightedLogins.size > 0) {
-      filtered = filtered.filter(p => highlightedLogins.has(p.login))
+      filtered = filtered.filter(pt => highlightedLogins.has(pt.login))
     }
     if (disabled.size > 0 && highlightedLogins.size === 0) {
-      filtered = filtered.filter(p => !disabled.has(p.quadrant))
+      filtered = filtered.filter(pt => !disabled.has(pt.quadrant))
     }
     if (filtered.length === 0) return null
 
-    const fXMax = Math.max(...filtered.map(p => p.x), 1)
-    const fYMax = Math.max(...filtered.map(p => p.y), 1)
+    const fXMax = Math.max(...filtered.map(pt => pt.x), 1)
+    const fYMax = Math.max(...filtered.map(pt => pt.y), 1)
     const xMax = Math.ceil((fXMax + 1) * 1.15)
     const yMax = Math.max(15, Math.ceil((fYMax + 1) * 1.15))
 
     const series: echarts.SeriesOption[] = []
     const allQuads = ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
     for (const q of allQuads) {
-      const qData = filtered.filter(p => p.quadrant === q)
+      const qData = filtered.filter(pt => pt.quadrant === q)
       series.push({
         type: 'scatter',
         name: distributionLabels[q],
         symbolSize: () => highlightedLogins.size > 0 ? 10 : 8,
-        data: qData.length === 0 ? [] : qData.map((p, idx) => {
-          const isHighlighted = highlightedLogins.has(p.login)
+        data: qData.length === 0 ? [] : qData.map((pt, idx) => {
+          const isHighlighted = highlightedLogins.has(pt.login)
           return {
-            value: [p.x, p.y, p.z, idx],
-            login: p.login,
-            quadrant: p.quadrant,
+            value: [pt.x, pt.y, pt.z, idx],
+            login: pt.login,
+            quadrant: pt.quadrant,
             itemStyle: {
-              color: quadrantColors[q],
+              color: qColors[q],
               opacity: highlightedLogins.size === 0 || isHighlighted ? 0.9 : 0.15,
             },
           }
@@ -323,6 +343,9 @@ function SingleChart({
     return {
       tooltip: {
         trigger: 'item',
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        textStyle: { color: p.text },
         formatter: (params) => {
           const raw = (Array.isArray(params) ? params[0] : params).data
           if (!isScatterDatum(raw)) return ''
@@ -335,13 +358,13 @@ function SingleChart({
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
               <img src="https://avatars.githubusercontent.com/${login}" style="width:20px;height:20px;border-radius:50%;" />
               <strong>${login}</strong>
-              ${isMatch ? '<span style="background:#faad14;border:1px solid #fa8c16;color:#fff;padding:1px 8px;border-radius:4px;font-size:12px;font-weight:bold;margin-left:6px;">匹配</span>' : ''}
+              ${isMatch ? `<span style="background:${p.brandSoft};border:1px solid ${p.brand};color:${p.brand};padding:1px 8px;border-radius:4px;font-size:12px;font-weight:bold;margin-left:6px;">匹配</span>` : ''}
             </div>
-            <div style="border-top:1px solid #eee;padding-top:6px;">
+            <div style="border-top:1px solid ${p.tooltipBorder};padding-top:6px;">
               贡献分数: <b>${xVal.toFixed(1)}</b><br/>
               ${yLabel}: <b>${yVal.toFixed(1)}</b><br/>
               合并 PR: <b>${zVal}</b><br/>
-              象限: <span style="color:${quadrantColors[quadrant]};font-weight:bold">${distributionLabels[quadrant] || quadrant}</span>
+              象限: <span style="color:${qColors[quadrant]};font-weight:bold">${distributionLabels[quadrant] || quadrant}</span>
             </div>
           `
         },
@@ -351,9 +374,9 @@ function SingleChart({
         bottom: 0,
         data: allQuads.map(q => ({
           name: distributionLabels[q],
-          itemStyle: { color: quadrantColors[q] },
+          itemStyle: { color: qColors[q] },
         })),
-        textStyle: { fontSize: 12, color: '#666' },
+        textStyle: { fontSize: 12, color: p.textTertiary },
         itemGap: 24,
         itemWidth: 12,
         itemHeight: 12,
@@ -371,7 +394,11 @@ function SingleChart({
         nameGap: 36,
         min: 0,
         max: xMax,
-        splitLine: { lineStyle: { type: 'dashed', color: '#f0f0f0' } },
+        axisLine: { lineStyle: { color: p.axis } },
+        axisTick: { show: false },
+        axisLabel: { color: p.textTertiary },
+        nameTextStyle: { color: p.textSecondary },
+        splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
         scale: true,
       },
       yAxis: {
@@ -381,7 +408,11 @@ function SingleChart({
         nameGap: 44,
         min: 0,
         max: yMax,
-        splitLine: { lineStyle: { type: 'dashed', color: '#f0f0f0' } },
+        axisLine: { lineStyle: { color: p.axis } },
+        axisTick: { show: false },
+        axisLabel: { color: p.textTertiary },
+        nameTextStyle: { color: p.textSecondary },
+        splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
         scale: true,
       },
       dataZoom: [
@@ -391,7 +422,7 @@ function SingleChart({
       series,
       graphic: [],
     }
-  }, [data, yLabel, highlightedLogins])
+  }, [data, yLabel, highlightedLogins, p, qColors])
 
   useEffect(() => {
     const el = containerRef.current
@@ -509,22 +540,24 @@ function buildScatterOption(
   quadX: number,
   quadY: number,
   highlightedLogins: Set<string>,
+  palette: ChartPalette,
   quadFilter?: string,
   isSearchMode?: boolean,
   showXAxisName?: boolean,
 ): echarts.EChartsOption | null {
-  let filtered = quadFilter ? data.filter(p => p.quadrant === quadFilter) : data
+  const qColors = getQuadrantChartColors(palette)
+  let filtered = quadFilter ? data.filter(pt => pt.quadrant === quadFilter) : data
 
   if (isSearchMode && filtered.length > 0) {
-    filtered = filtered.filter(p => highlightedLogins.has(p.login))
+    filtered = filtered.filter(pt => highlightedLogins.has(pt.login))
   }
 
   if (filtered.length === 0) {
     return null
   }
 
-  const fXMax = Math.max(...filtered.map(p => p.x), 1)
-  const fYMax = Math.max(...filtered.map(p => p.y), 1)
+  const fXMax = Math.max(...filtered.map(pt => pt.x), 1)
+  const fYMax = Math.max(...filtered.map(pt => pt.y), 1)
 
   const xMax = Math.ceil((fXMax + 1) * 1.15)
   const yMax = Math.max(15, Math.ceil((fYMax + 1) * 1.15))
@@ -533,21 +566,21 @@ function buildScatterOption(
   const quadsToShow = quadFilter ? [quadFilter] : ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
 
   for (const q of quadsToShow) {
-    const qData = filtered.filter(p => p.quadrant === q)
+    const qData = filtered.filter(pt => pt.quadrant === q)
     if (qData.length === 0 && !quadFilter) continue
 
     series.push({
       type: 'scatter',
       name: distributionLabels[q],
       symbolSize: () => isSearchMode && qData.length <= 20 ? 12 : (highlightedLogins.size > 0 ? 10 : 8),
-      data: qData.map((p, idx) => {
-        const isHighlighted = highlightedLogins.has(p.login)
+      data: qData.map((pt, idx) => {
+        const isHighlighted = highlightedLogins.has(pt.login)
         return {
-          value: [p.x, p.y, p.z, idx],
-          login: p.login,
-          quadrant: p.quadrant,
+          value: [pt.x, pt.y, pt.z, idx],
+          login: pt.login,
+          quadrant: pt.quadrant,
           itemStyle: {
-            color: quadrantColors[q],
+            color: qColors[q],
             opacity: highlightedLogins.size === 0 || isHighlighted ? 0.9 : 0.15,
           },
         }
@@ -558,6 +591,9 @@ function buildScatterOption(
   return {
     tooltip: {
       trigger: 'item',
+      backgroundColor: palette.tooltipBg,
+      borderColor: palette.tooltipBorder,
+      textStyle: { color: palette.text },
       formatter: (params) => {
         const raw = (Array.isArray(params) ? params[0] : params).data
         if (!isScatterDatum(raw)) return ''
@@ -570,13 +606,13 @@ function buildScatterOption(
           <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
             <img src="https://avatars.githubusercontent.com/${login}" style="width:20px;height:20px;border-radius:50%;" />
             <strong>${login}</strong>
-            ${isMatch ? '<span style="background:#faad14;border:1px solid #fa8c16;color:#fff;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:bold;">匹配</span>' : ''}
+            ${isMatch ? `<span style="background:${palette.brandSoft};border:1px solid ${palette.brand};color:${palette.brand};padding:1px 6px;border-radius:4px;font-size:11px;font-weight:bold;">匹配</span>` : ''}
           </div>
-          <div style="border-top:1px solid #eee;padding-top:6px;">
+          <div style="border-top:1px solid ${palette.tooltipBorder};padding-top:6px;">
             贡献分数: <b>${xVal.toFixed(1)}</b><br/>
             ${yLabel}: <b>${yVal.toFixed(1)}</b><br/>
             合并 PR: <b>${zVal}</b><br/>
-            象限: <span style="color:${quadrantColors[quadrant]};font-weight:bold">${distributionLabels[quadrant] || quadrant}</span>
+            象限: <span style="color:${qColors[quadrant]};font-weight:bold">${distributionLabels[quadrant] || quadrant}</span>
           </div>
         `
       },
@@ -586,9 +622,9 @@ function buildScatterOption(
       bottom: 0,
       data: ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE'].map(q => ({
         name: distributionLabels[q],
-        itemStyle: { color: quadrantColors[q] },
+        itemStyle: { color: qColors[q] },
       })),
-      textStyle: { fontSize: 12, color: '#666' },
+      textStyle: { fontSize: 12, color: palette.textTertiary },
       itemGap: 24,
       itemWidth: 12,
       itemHeight: 12,
@@ -606,7 +642,11 @@ function buildScatterOption(
       nameGap: 36,
       min: 0,
       max: xMax,
-      splitLine: { lineStyle: { type: 'dashed', color: '#f0f0f0' } },
+      axisLine: { lineStyle: { color: palette.axis } },
+      axisTick: { show: false },
+      axisLabel: { color: palette.textTertiary },
+      nameTextStyle: { color: palette.textSecondary },
+      splitLine: { lineStyle: { type: 'dashed', color: palette.grid } },
       scale: true,
     },
     yAxis: {
@@ -616,7 +656,11 @@ function buildScatterOption(
       nameGap: 44,
       min: 0,
       max: yMax,
-      splitLine: { lineStyle: { type: 'dashed', color: '#f0f0f0' } },
+      axisLine: { lineStyle: { color: palette.axis } },
+      axisTick: { show: false },
+      axisLabel: { color: palette.textTertiary },
+      nameTextStyle: { color: palette.textSecondary },
+      splitLine: { lineStyle: { type: 'dashed', color: palette.grid } },
       scale: true,
     },
     dataZoom: [
@@ -629,6 +673,7 @@ function buildScatterOption(
 }
 
 function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; selectedRepo?: string }) {
+  const p = useChartPalette()
   const [searchLogin, setSearchLogin] = useState('')
   const [quadrantData, setQuadrantData] = useState<QuadrantData | null>(null)
   const [quadrantLoading, setQuadrantLoading] = useState(true)
@@ -711,9 +756,9 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
 
   const quadOptions = useMemo(() => {
     return quadOrder.map(q =>
-      buildScatterOption(scatterData, yLabel, quadX, quadY, highlightedLogins, q),
+      buildScatterOption(scatterData, yLabel, quadX, quadY, highlightedLogins, p, q),
     )
-  }, [scatterData, yLabel, quadX, quadY, highlightedLogins])
+  }, [scatterData, yLabel, quadX, quadY, highlightedLogins, p])
 
   const handleLocate = () => {
     if (!searchLogin.trim()) return
@@ -735,8 +780,8 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
       <Row gutter={[16, 16]}>
         {quadOrder.map(q => (
           <Col span={6} key={q}>
-            <Card size="small">
-              <Statistic title={distributionLabels[q]} value={quadCounts[q] ?? 0} valueStyle={{ color: quadrantColors[q] }} />
+            <Card size="small" style={{ height: '100%' }}>
+              <Statistic title={distributionLabels[q]} value={quadCounts[q] ?? 0} valueStyle={{ color: quadrantCssColors[q], fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
         ))}
@@ -778,14 +823,14 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
               viewMode === 'single' ? (
                 <SingleChart key="single" data={scatterData} yLabel={yLabel} quadX={quadX} quadY={quadY} highlightedLogins={highlightedLogins} height={700} />
               ) : (
-                <Row gutter={[12, 12]}>
+                <Row gutter={[16, 16]}>
                   {quadOrder.map((q, i) => (
                     <Col span={12} key={q}>
                       <QuadSubChart
                         key={`${q}-${i}`}
                         option={quadOptions[i]}
                         title={distributionLabels[q]}
-                        color={quadrantColors[q]}
+                        color={quadrantCssColors[q]}
                         count={quadCounts[q] ?? 0}
                       />
                     </Col>
@@ -793,9 +838,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
                 </Row>
               )
             ) : (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 300 }}>
-                <Text type="secondary">暂无数据 — 先执行同步采集</Text>
-              </div>
+              <Empty description="暂无数据 — 先执行同步采集" style={{ padding: '48px 0' }} />
             )}
           </Card>
         </Col>
@@ -826,6 +869,13 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
    const [quadrantFilter, setQuadrantFilter] = useState<string>('')
   const [roleStats, setRoleStats] = useState<RoleStats | null>(null)
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 })
+  const [prevRepo, setPrevRepo] = useState(selectedRepo)
+  if (prevRepo !== selectedRepo) {
+    setPrevRepo(selectedRepo)
+    if (pagination.current !== 1) {
+      setPagination(p => ({ ...p, current: 1 }))
+    }
+  }
   const [rankingDays, setRankingDays] = useState(30)
   const [rankingError, setRankingError] = useState<string | null>(null)
   const [rankingSyncedAt, setRankingSyncedAt] = useState<string | null>(null)
@@ -833,12 +883,26 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
   // 排行榜展示累计贡献分层；四象限看板保留独立维度选择
 
   const [searchText, setSearchText] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [exportingCsv, setExportingCsv] = useState(false)
   const [sortModalOpen, setSortModalOpen] = useState(false)
   const [sortRules, setSortRules] = useState<SortRule[]>([{ field: 'contribution_score', order: 'desc' }])
+  const fetchSeqRef = useRef(0)
 
   const [form] = Form.useForm()
 
+  useEffect(() => {
+    const trimmed = searchText.trim()
+    if (!trimmed) {
+      setDebouncedSearch('')
+      return
+    }
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), 300)
+    return () => clearTimeout(timer)
+  }, [searchText])
+
   const fetchRanking = useCallback(async (page: number, size: number) => {
+    const seq = ++fetchSeqRef.current
     setRankingLoading(true)
     setRankingError(null)
     try {
@@ -852,24 +916,27 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         quadrant: quadrantFilter || undefined,
         // 排行榜不再使用 Y 轴判定
         days: rankingDays,
-        search: searchText.trim() || undefined,
+        search: debouncedSearch || undefined,
         sort_rules: sortRules,
       })
+      if (seq !== fetchSeqRef.current) return
       setRankings(data.rankings)
       setRankingTotal(data.total)
       setRankingSyncedAt(data.last_synced_at || null)
       setHasLoadedOnce(true)
     } catch {
+      if (seq !== fetchSeqRef.current) return
       setRankingError('排行榜加载失败，请稍后重试')
     } finally {
-      setRankingLoading(false)
+      if (seq === fetchSeqRef.current) {
+        setRankingLoading(false)
+      }
     }
-  }, [roleType, selectedRepo, sortRules, quadrantFilter, rankingDays, searchText])
+  }, [roleType, selectedRepo, sortRules, quadrantFilter, rankingDays, debouncedSearch])
 
-  // 立即加载排行榜数据（不等待 settings/stats）
   useEffect(() => {
     fetchRanking(pagination.current, pagination.pageSize)
-  }, [fetchRanking, pagination])
+  }, [fetchRanking, pagination.current, pagination.pageSize])
 
   // 异步加载 stats 和 settings（不阻塞排行榜表格）
   useEffect(() => {
@@ -890,49 +957,6 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
     return () => { cancelled = true }
   }, [selectedRepo, rankingDays])
 
-  const handleExportCSV = async () => {
-    const pageSize = 200
-    const all: RankingItem[] = []
-    try {
-      for (let offset = 0; ; offset += pageSize) {
-        const data = await getRanking(roleType, pageSize, {
-          repo_name: selectedRepo || null,
-          sort_by: sortRules.length > 0 ? sortRules[0].field : 'contribution_score',
-          sort_order: sortRules.length > 0 ? sortRules[0].order : 'desc',
-          offset,
-          quadrant: quadrantFilter || undefined,
-          days: rankingDays,
-          search: searchText.trim() || undefined,
-          sort_rules: sortRules,
-        })
-        all.push(...data.rankings)
-        if (all.length >= data.total || data.rankings.length === 0) break
-      }
-    } catch {
-      message.error('导出失败，请稍后重试')
-      return
-    }
-    const deduped = Array.from(new Map(all.map(r => [r.login, r])).values())
-    const rowsData = applySort(deduped, sortRules)
-    const headers = ['排名', '用户名', '工号', '分数', '合并PR', '开放PR', 'Commits', '代码增加行数', '代码删除行数', 'Review', 'Approval', '贡献分层', '角色']
-    const rows = rowsData.map((r, idx) => [
-      idx + 1, r.login, r.employee_id || '', r.score.toFixed(1),
-      r.merged_pr_count, r.pending_pr_count,
-      r.commit_count || 0, r.code_additions, r.code_deletions, r.review_count, r.approval_count,
-      r.dynamic_quadrant || '', r.role_label || '',
-    ])
-    const csvContent = ['\uFEFF', headers.join(','), ...rows.map(r => r.map(v => `"${v}"`).join(','))].join('\n')
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `排行榜_${roleType}_${dayjs().format('YYYYMMDD')}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const roleTypeLabel = roleType === 'reviewer' ? '评审人' : '贡献者'
-
   const applySort = useCallback((data: RankingItem[], rules: SortRule[]) => {
     if (rules.length === 0) return data
     return [...data].sort((a, b) => {
@@ -950,6 +974,64 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       return 0
     })
   }, [])
+
+  const handleExportCSV = async () => {
+    const pageSize = 200
+    const all: RankingItem[] = []
+    setExportingCsv(true)
+    try {
+      for (let offset = 0; ; offset += pageSize) {
+        const data = await getRanking(roleType, pageSize, {
+          repo_name: selectedRepo || null,
+          sort_by: sortRules.length > 0 ? sortRules[0].field : 'contribution_score',
+          sort_order: sortRules.length > 0 ? sortRules[0].order : 'desc',
+          offset,
+          quadrant: quadrantFilter || undefined,
+          days: rankingDays,
+          search: searchText.trim() || undefined,
+          sort_rules: sortRules,
+        })
+        all.push(...data.rankings)
+        if (all.length >= data.total || data.rankings.length === 0) break
+      }
+      const deduped = Array.from(new Map(all.map(r => [r.login, r])).values())
+      const rowsData = applySort(deduped, sortRules)
+      const headers = ['排名', '用户名', '工号', '分数', '合并PR', '开放PR', 'Commits', '代码增加行数', '代码删除行数', 'Review', 'Approval', '贡献分层', '角色']
+      const escapeCsvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+      const rows = rowsData.map((r, idx) => [
+        idx + 1,
+        r.login,
+        r.employee_id || '',
+        (r.score ?? 0).toFixed(1),
+        r.merged_pr_count,
+        r.pending_pr_count,
+        r.commit_count || 0,
+        r.code_additions,
+        r.code_deletions,
+        r.review_count,
+        r.approval_count,
+        r.dynamic_quadrant || '',
+        r.role_label || '',
+      ])
+      const csvContent = '\uFEFF' + [
+        headers.map(escapeCsvCell).join(','),
+        ...rows.map(row => row.map(escapeCsvCell).join(',')),
+      ].join('\n')
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `排行榜_${roleType}_${dayjs().format('YYYYMMDD')}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      message.error(responseErrorText(err) || '导出失败，请稍后重试')
+    } finally {
+      setExportingCsv(false)
+    }
+  }
+
+  const roleTypeLabel = roleType === 'reviewer' ? '评审人' : '贡献者'
 
   const displayData = useMemo(() => {
     const seen = new Set<string>()
@@ -985,6 +1067,8 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       dataIndex: 'rank',
       key: 'rank',
       width: 70,
+      align: 'center' as const,
+      onCell: tabularCell,
       render: (rank: number) => (
         <Tag color={rank <= 3 ? 'gold' : rank <= 10 ? 'blue' : 'default'}>
           <TrophyOutlined /> #{rank}
@@ -1006,7 +1090,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
             {record.is_bot && <Tag color="purple" style={{ marginLeft: 4, fontSize: 11 }}>Bot</Tag>}
           </Space>
           {record.primary_email && (
-            <span style={{ fontSize: 11, color: '#999', paddingLeft: 28 }}>{record.primary_email}</span>
+            <span style={{ fontSize: 11, color: 'var(--text-tertiary)', paddingLeft: 28 }}>{record.primary_email}</span>
           )}
         </Space>
       ),
@@ -1016,7 +1100,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       dataIndex: 'company',
       key: 'company',
       width: 80,
-      render: (company: string | null) => company ? <Tag color="blue">{company}</Tag> : <span style={{ color: '#ccc' }}>—</span>,
+      render: (company: string | null) => company ? <Tag color="blue">{company}</Tag> : <span style={{ color: 'var(--text-tertiary)' }}>—</span>,
     },
     {
       title: '工号',
@@ -1030,6 +1114,8 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       dataIndex: 'score',
       key: 'score',
       width: 100,
+      align: 'right' as const,
+      onCell: tabularCell,
       render: (score: number) => <Text strong>{score.toFixed(1)}</Text>,
     },
     {
@@ -1037,6 +1123,8 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       dataIndex: 'merged_pr_count',
       key: 'merged_pr_count',
       width: 100,
+      align: 'right' as const,
+      onCell: tabularCell,
       render: (val: number) => <Tag color="green">{val}</Tag>,
     },
     {
@@ -1044,6 +1132,8 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       dataIndex: 'pending_pr_count',
       key: 'pending_pr_count',
       width: 100,
+      align: 'right' as const,
+      onCell: tabularCell,
       render: (val: number) => val > 0 ? <Tag color="orange">{val}</Tag> : '-',
     },
     {
@@ -1051,6 +1141,8 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       dataIndex: 'commit_count',
       key: 'commit_count',
       width: 90,
+      align: 'right' as const,
+      onCell: tabularCell,
       render: (val: number) => val > 0 ? <Tag color="geekblue">{val}</Tag> : '-',
     },
     {
@@ -1058,33 +1150,41 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       dataIndex: 'code_additions',
       key: 'code_additions',
       width: 110,
-      render: (val: number) => <Text style={{ color: '#52c41a' }}>+{val}</Text>,
+      align: 'right' as const,
+      onCell: tabularCell,
+      render: (val: number) => <Text style={{ color: 'var(--status-success)' }}>+{val}</Text>,
     },
     {
       title: '代码删除',
       dataIndex: 'code_deletions',
       key: 'code_deletions',
       width: 110,
-      render: (val: number) => <Text style={{ color: '#ff4d4f' }}>-{val}</Text>,
+      align: 'right' as const,
+      onCell: tabularCell,
+      render: (val: number) => <Text style={{ color: 'var(--status-danger)' }}>-{val}</Text>,
     },
     {
       title: 'Review 数',
       dataIndex: 'review_count',
       key: 'review_count',
       width: 100,
+      align: 'right' as const,
+      onCell: tabularCell,
     },
     {
       title: 'Approval 数',
       dataIndex: 'approval_count',
       key: 'approval_count',
       width: 110,
+      align: 'right' as const,
+      onCell: tabularCell,
     },
     {
       title: '贡献分层',
       dataIndex: 'dynamic_quadrant',
       key: 'dynamic_quadrant',
       width: 90,
-      render: (q: string | null) => q ? <Tag color={quadrantColors[q]}>{quadrantLabels[q] || q}</Tag> : '-',
+      render: (q: string | null) => q ? <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> : '-',
     },
     {
       title: '角色',
@@ -1101,68 +1201,92 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
 
   return (
     <Spin spinning={rankingLoading}>
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col span={24}>
-          <Space wrap>
-            <Button type={roleType === 'author' ? 'primary' : 'default'} onClick={() => { setRoleType('author'); setPagination(p => ({ ...p, current: 1 })) }}>贡献者排行</Button>
-            <Button type={roleType === 'reviewer' ? 'primary' : 'default'} onClick={() => { setRoleType('reviewer'); setPagination(p => ({ ...p, current: 1 })) }}>评审人排行</Button>
-            <Divider type="vertical" />
-            <span style={{ fontSize: 13, color: '#8c8c8c' }}>活跃窗口:</span>
-                <Select
-                  value={rankingDays}
-                  onChange={(v) => setRankingDays(v)}
-                  style={{ width: 120 }}
-                  options={[
-                    { label: '近 7 天', value: 7 },
-                    { label: '近 30 天', value: 30 },
-                    { label: '近 60 天', value: 60 },
-                    { label: '近 90 天', value: 90 },
-                    { label: '近 180 天', value: 180 },
-                    { label: '近 365 天', value: 365 },
-                    { label: '全部时间', value: 3650 },
-                  ]}
-                />
-            <Divider type="vertical" />
-            <span style={{ fontSize: 13, color: '#8c8c8c' }}>象限筛选:</span>
-            <Button type={!quadrantFilter ? 'primary' : 'default'} onClick={() => { setQuadrantFilter(''); setPagination(p => ({ ...p, current: 1 })) }}>全部</Button>
-            {['INCENTIVE', 'IMPROVE', 'ENCOURAGE', 'REPLACE'].map(q => (
-              <Button key={q} type={quadrantFilter === q ? 'primary' : 'default'} onClick={() => { setQuadrantFilter(q); setPagination(p => ({ ...p, current: 1 })) }} style={{ borderColor: quadrantColors[q], color: quadrantFilter === q ? '#fff' : quadrantColors[q] }}>
-                {quadrantLabels[q]}
-              </Button>
-            ))}
-            <Divider type="vertical" />
-            <Tag color="default" style={{ margin: 0 }}>
-              分数与分层按累计贡献计算；代码行只统计 merged PR；Review 为提交次数；Approval 为历史 APPROVED 次数；开放 PR 为当前仍 Open 的 PR；活跃窗口只筛选期间有活动的贡献者
-            </Tag>
-            <Tag color="blue" style={{ margin: 0 }}>
-              数据截至 {rankingSyncedAt ? fromTimezoneNow(rankingSyncedAt) : '未知'}
-            </Tag>
-            <Divider type="vertical" />
-            <Button icon={<ReloadOutlined />} onClick={() => { fetchRanking(pagination.current, pagination.pageSize) }}>刷新数据</Button>
-            <Button icon={<DownloadOutlined />} onClick={handleExportCSV}>导出CSV</Button>
-          </Space>
-        </Col>
-      </Row>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 12,
+          marginBottom: 16,
+        }}
+      >
+        <Space wrap align="center">
+          <Button type={roleType === 'author' ? 'primary' : 'default'} onClick={() => { setRoleType('author'); setPagination(p => ({ ...p, current: 1 })) }}>贡献者排行</Button>
+          <Button type={roleType === 'reviewer' ? 'primary' : 'default'} onClick={() => { setRoleType('reviewer'); setPagination(p => ({ ...p, current: 1 })) }}>评审人排行</Button>
+          <Divider type="vertical" />
+          <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>活跃窗口:</span>
+          <Select
+            value={rankingDays}
+            onChange={(v) => { setRankingDays(v); setPagination(p => ({ ...p, current: 1 })) }}
+            style={{ width: 120 }}
+            options={[
+              { label: '近 7 天', value: 7 },
+              { label: '近 30 天', value: 30 },
+              { label: '近 60 天', value: 60 },
+              { label: '近 90 天', value: 90 },
+              { label: '近 180 天', value: 180 },
+              { label: '近 365 天', value: 365 },
+              { label: '全部时间', value: 3650 },
+            ]}
+          />
+          <Divider type="vertical" />
+          <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>象限筛选:</span>
+          <Button type={!quadrantFilter ? 'primary' : 'default'} onClick={() => { setQuadrantFilter(''); setPagination(p => ({ ...p, current: 1 })) }}>全部</Button>
+          {['INCENTIVE', 'IMPROVE', 'ENCOURAGE', 'REPLACE'].map(q => (
+            <Button
+              key={q}
+              type="default"
+              onClick={() => { setQuadrantFilter(q); setPagination(p => ({ ...p, current: 1 })) }}
+              style={
+                quadrantFilter === q
+                  ? {
+                      borderColor: quadrantCssColors[q],
+                      background: `color-mix(in srgb, ${quadrantCssColors[q]} 14%, transparent)`,
+                      color: quadrantCssColors[q],
+                    }
+                  : {
+                      borderColor: `color-mix(in srgb, ${quadrantCssColors[q]} 38%, transparent)`,
+                      color: quadrantCssColors[q],
+                    }
+              }
+            >
+              {quadrantLabels[q]}
+            </Button>
+          ))}
+          <Divider type="vertical" />
+          <Tag color="default" style={{ margin: 0 }}>
+            分数与分层按累计贡献计算；代码行只统计 merged PR；Review 为提交次数；Approval 为历史 APPROVED 次数；开放 PR 为当前仍 Open 的 PR；活跃窗口只筛选期间有活动的贡献者
+          </Tag>
+          <Tag color="blue" style={{ margin: 0 }}>
+            数据截至 {rankingSyncedAt ? fromTimezoneNow(rankingSyncedAt) : '未知'}
+          </Tag>
+        </Space>
+        <Space wrap align="center">
+          <Button icon={<ReloadOutlined />} onClick={() => { fetchRanking(pagination.current, pagination.pageSize) }}>刷新数据</Button>
+          <Button icon={<DownloadOutlined />} loading={exportingCsv} onClick={handleExportCSV}>导出CSV</Button>
+        </Space>
+      </div>
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col span={6}>
-          <Card size="small">
-            <Statistic title="贡献者（作者）人数" value={roleStats?.developer_count ?? 0} valueStyle={{ color: '#1890ff' }} />
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic title="贡献者（作者）人数" value={roleStats?.developer_count ?? 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
         <Col span={6}>
-          <Card size="small">
-            <Statistic title="评审人人数" value={roleStats?.reviewer_count ?? 0} valueStyle={{ color: '#722ed1' }} />
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic title="评审人人数" value={roleStats?.reviewer_count ?? 0} valueStyle={{ color: 'var(--brand-500)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
         <Col span={6}>
-          <Card size="small">
-            <Statistic title="总 PR 数" value={roleStats?.total_pr ?? 0} valueStyle={{ color: '#52c41a' }} />
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic title="总 PR 数" value={roleStats?.total_pr ?? 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
         <Col span={6}>
-          <Card size="small">
-            <Statistic title="代码增删总行数" value={roleStats?.total_code_lines ?? 0} valueStyle={{ color: '#fa8c16' }} />
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic title="代码增删总行数" value={roleStats?.total_code_lines ?? 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
       </Row>
@@ -1174,7 +1298,15 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
             <Input.Search
               placeholder="搜索用户名/工号/公司"
               value={searchText}
-              onChange={e => { setSearchText(e.target.value); setPagination(p => ({ ...p, current: 1 })) }}
+              onChange={e => {
+                setSearchText(e.target.value)
+                setPagination(p => ({ ...p, current: 1 }))
+              }}
+              onSearch={val => {
+                setSearchText(val)
+                setDebouncedSearch(val.trim())
+                setPagination(p => ({ ...p, current: 1 }))
+              }}
               allowClear
               style={{ width: 200 }}
               prefix={<SearchOutlined />}
@@ -1182,12 +1314,12 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
             <Button
               icon={<SortAscendingOutlined />}
               onClick={handleAddSortRule}
-              style={sortRules.length > 0 ? { borderColor: '#1890ff', color: '#1890ff' } : undefined}
+              style={sortRules.length > 0 ? { borderColor: 'var(--brand-600)', color: 'var(--brand-600)' } : undefined}
             >
               排序{sortRuleLabels ? ` (${sortRuleLabels})` : ''}
             </Button>
             {sortRules.length > 0 && (
-              <Button danger size="small" onClick={() => setSortRules([])}>清除排序</Button>
+              <Button danger size="small" onClick={() => { setSortRules([]); setPagination(p => ({ ...p, current: 1 })) }}>清除排序</Button>
             )}
           </Space>
         }
@@ -1200,6 +1332,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
           dataSource={displayData}
           rowKey="login"
           loading={rankingLoading}
+          scroll={{ x: 'max-content' }}
           pagination={{
             current: pagination.current,
             pageSize: pagination.pageSize,
@@ -1361,14 +1494,14 @@ function CronModal({ open, cron, onChange, onClose }: {
   const presetCardStyle = (val: string) => ({
     padding: '8px 14px',
     borderRadius: 8,
-    border: `1.5px solid ${val === selectedPreset ? '#5b46f5' : '#f0f0f0'}`,
-    background: val === selectedPreset ? '#f5f3ff' : '#fafafa',
-    color: val === selectedPreset ? '#5b46f5' : '#666',
+    border: `1.5px solid ${val === selectedPreset ? 'var(--brand-600)' : 'var(--border-subtle)'}`,
+    background: val === selectedPreset ? 'var(--brand-50)' : 'var(--surface-subtle)',
+    color: val === selectedPreset ? 'var(--brand-600)' : 'var(--text-secondary)',
     fontWeight: val === selectedPreset ? 600 : 400,
     cursor: 'pointer',
     textAlign: 'center' as const,
     fontSize: 13,
-    transition: 'all 0.15s',
+    transition: 'border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease',
     userSelect: 'none' as const,
   })
 
@@ -1394,7 +1527,7 @@ function CronModal({ open, cron, onChange, onClose }: {
       />
 
       <Tabs
-        defaultActiveKey="preset"
+        activeKey={mode}
         onChange={key => setMode(key as typeof mode)}
         items={[
           {
@@ -1467,10 +1600,11 @@ function CronModal({ open, cron, onChange, onClose }: {
                         width: 32, height: 32, borderRadius: '50%',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: 12, cursor: 'pointer', userSelect: 'none',
-                        background: weekDays.includes(idx) ? '#5b46f5' : '#f5f5f5',
-                        color: weekDays.includes(idx) ? '#fff' : '#999',
+                        border: `1.5px solid ${weekDays.includes(idx) ? 'var(--brand-600)' : 'var(--border-subtle)'}`,
+                        background: weekDays.includes(idx) ? 'var(--brand-50)' : 'var(--surface-subtle)',
+                        color: weekDays.includes(idx) ? 'var(--brand-600)' : 'var(--text-tertiary)',
                         fontWeight: weekDays.includes(idx) ? 600 : 400,
-                        transition: 'all 0.15s',
+                        transition: 'border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease',
                       }}
                     >
                       {label.slice(1)}
@@ -1514,6 +1648,7 @@ function CronModal({ open, cron, onChange, onClose }: {
 /* ------------------------------------------------------------------ */
 
 function ContributorBoardSettingsPage() {
+  const p = useChartPalette()
   const [activeSubTab, setActiveSubTab] = useState('current')
   const [activeVersion, setActiveVersion] = useState<ScoringVersion | null>(null)
   const [versions, setVersions] = useState<ScoringVersion[]>([])
@@ -1848,19 +1983,19 @@ function ContributorBoardSettingsPage() {
     setApplyMode('draft')
   }
 
-  if (loading) return <Spin size="large" />
+  if (loading) return <LoadingState />
 
   return (
     <Spin tip="加载中" spinning={calculating}>
       <Title level={4} style={{ marginBottom: 16 }}>
-        <SettingOutlined style={{ marginRight: 8, color: '#5b46f5' }} />
+        <SettingOutlined style={{ marginRight: 8, color: 'var(--brand-600)' }} />
         贡献者分析设置
       </Title>
 
       <Tabs activeKey={activeSubTab} onChange={setActiveSubTab}>
         {/* Tab 1: 当前权重 */}
         <Tabs.TabPane tab="当前权重" key="current">
-          <Row gutter={[20, 16]} align="stretch">
+          <Row gutter={[16, 16]} align="stretch">
             <Col xs={24} md={12}>
               <Card title="生效版本信息" size="small" style={{ height: '100%' }}>
                 {activeVersion ? (
@@ -1874,7 +2009,7 @@ function ContributorBoardSettingsPage() {
                     <Descriptions.Item label="置信度">
                       {activeVersion.confidence_score ? (
                         <Progress percent={Math.round(activeVersion.confidence_score * 100)} size="small"
-                          strokeColor="#9d7bea" trailColor="#f0f0f0" />
+                          strokeColor={p.brand} trailColor={p.grid} />
                       ) : <Text type="secondary">暂无</Text>}
                     </Descriptions.Item>
                     <Descriptions.Item label="操作人">{activeVersion.activated_by || '暂无'}</Descriptions.Item>
@@ -1882,7 +2017,7 @@ function ContributorBoardSettingsPage() {
                     <Descriptions.Item label="说明">{activeVersion.description || '暂无'}</Descriptions.Item>
                   </Descriptions>
                 ) : (
-                  <Empty description="暂无生效版本" />
+                  <Empty description="暂无生效版本" style={{ padding: '48px 0' }} />
                 )}
               </Card>
              </Col>
@@ -1898,54 +2033,54 @@ function ContributorBoardSettingsPage() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                         {entries.map(([key, value]) => (
                           <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <Text style={{ width: 84, flexShrink: 0, fontSize: 13, color: '#595959' }}>
+                            <Text style={{ width: 84, flexShrink: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
                               {WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}
                             </Text>
-                            <div style={{ flex: 1, background: '#f5f5f5', borderRadius: 4, height: 8, overflow: 'hidden' }}>
-                              <div style={{ width: `${maxVal > 0 ? (Math.abs(value) / maxVal) * 100 : 0}%`, background: '#b39ddb', height: '100%', borderRadius: 4 }} />
+                            <div style={{ flex: 1, background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+                              <div style={{ width: `${maxVal > 0 ? (Math.abs(value) / maxVal) * 100 : 0}%`, background: 'var(--brand-600)', height: '100%', borderRadius: 4 }} />
                             </div>
-                            <Text style={{ width: 56, textAlign: 'right', flexShrink: 0, fontSize: 13, fontWeight: 500, color: '#262626' }}>
+                            <Text style={{ width: 56, textAlign: 'right', flexShrink: 0, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
                               {typeof value === 'number' ? `${(value * 100).toFixed(1)}%` : value}
                             </Text>
                           </div>
                         ))}
                       </div>
                     )
-                  })() : <Empty />}
+                  })() : <Empty style={{ padding: '48px 0' }} />}
                </Card>
              </Col>
            </Row>
 
-          <Row gutter={16} style={{ marginTop: 16 }}>
+          <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
             <Col span={12}>
-              <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-                <Space>
+              <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+                <Space wrap>
                   <Button type="primary" onClick={handleAutoWeights} loading={calculating}>
                     自动算权
                   </Button>
-                  <Button onClick={handleAIWeightsClick} loading={aiCalculating} style={{ background: 'linear-gradient(135deg, #722ed1 0%, #b745d3 100%)', border: 'none', color: '#fff' }}>
+                  <Button onClick={handleAIWeightsClick} loading={aiCalculating} style={{ background: 'var(--brand-50)', borderColor: 'var(--brand-200)', color: 'var(--brand-600)' }}>
                     AI 评权
                   </Button>
                   <Button onClick={handleRecalculate} danger ghost>
                     仅重算分数
                   </Button>
-                  <Button onClick={handleGenerateAIReportClick} loading={aiReporting} type="primary" style={{ background: 'linear-gradient(135deg, #722ed1 0%, #b745d3 100%)', border: 'none' }}>
+                  <Button onClick={handleGenerateAIReportClick} loading={aiReporting} type="primary">
                     📑 AI 综合报告
                   </Button>
                 </Space>
-                <div style={{ marginTop: 8, fontSize: 12, color: '#999' }}>
+                <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-tertiary)' }}>
                   自动算权基于熵权法，AI 评权调用大模型分析数据分布，AI 综合报告生成多周期决策分析
                 </div>
               </Card>
             </Col>
             <Col span={12}>
-              <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-                <Space>
+              <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+                <Space wrap>
                   <Text strong>当前版本</Text>
                   <Tag color="green">{activeVersion?.version || 'N/A'}</Tag>
                   {activeVersion && <Tag color={METHOD_CONFIG[activeVersion.method]?.color}>{METHOD_CONFIG[activeVersion.method]?.emoji} {METHOD_CONFIG[activeVersion.method]?.label}</Tag>}
                 </Space>
-                <div style={{ marginTop: 8, fontSize: 12, color: '#999' }}>
+                <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-tertiary)' }}>
                   {activeVersion?.activated_at ? `生效于 ${activeVersion.activated_at.slice(0, 10)}` : '尚未生效'}
                 </div>
               </Card>
@@ -1959,7 +2094,7 @@ function ContributorBoardSettingsPage() {
                    <Col span={12} key={dw.key}>
                      <div style={{ marginBottom: 4 }}>
                        <Text style={{ fontWeight: 500 }}>{dw.label}权重</Text>
-                       <Text strong style={{ marginLeft: 8, fontSize: 14 }}>
+                       <Text strong style={{ marginLeft: 8, fontSize: 14, fontVariantNumeric: 'tabular-nums' }}>
                          {manualWeights[dw.key]?.toFixed(2) ?? settings.scoring_weights[dw.key]}
                        </Text>
                      </div>
@@ -1973,7 +2108,7 @@ function ContributorBoardSettingsPage() {
                  <Button type="primary" onClick={handleSaveWeights}>
                    保存修改 — 创建新版本
                  </Button>
-                 <Text style={{ marginLeft: 16, color: '#999', fontSize: 12 }}>
+                 <Text style={{ marginLeft: 16, color: 'var(--text-tertiary)', fontSize: 12 }}>
                    保存后将创建新的手动权重版本（草稿），可在版本历史中应用生效
                  </Text>
                </div>
@@ -2121,17 +2256,17 @@ function ContributorBoardSettingsPage() {
           )}
 
           {versions.length === 0 ? (
-            <Empty description="暂无版本记录" />
+            <Empty description="暂无版本记录" style={{ padding: '48px 0' }} />
           ) : (
             <>
             <style>{`
-              .cb-version-actions .ant-btn { transition: all .18s ease; }
+              .cb-version-actions .ant-btn { transition: color .18s ease, background-color .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
               .cb-version-actions .cb-apply-btn:hover {
-                color: #4f3bdb !important;
-                background: #e9e3ff !important;
-                border-color: #b7a6f7 !important;
+                color: var(--brand-700) !important;
+                background: var(--brand-100) !important;
+                border-color: var(--brand-200) !important;
                 transform: translateY(-1px);
-                box-shadow: 0 4px 10px rgba(91, 70, 245, .16);
+                box-shadow: var(--shadow-card);
               }
               .cb-version-actions .cb-apply-btn:active {
                 transform: translateY(0) scale(.98);
@@ -2144,8 +2279,8 @@ function ContributorBoardSettingsPage() {
               }
               .cb-version-actions .ant-btn-link:hover,
               .cb-version-actions .ant-btn-link:focus {
-                color: #5b46f5 !important;
-                background: rgba(91, 70, 245, .08) !important;
+                color: var(--brand-600) !important;
+                background: color-mix(in srgb, var(--brand-600) 10%, transparent) !important;
                 border-color: transparent !important;
               }
               .cb-version-actions .ant-btn-link:active { transform: scale(.96); }
@@ -2165,12 +2300,12 @@ function ContributorBoardSettingsPage() {
                         <Tag color={METHOD_CONFIG[v.method]?.color || 'default'}>
                           {METHOD_CONFIG[v.method]?.emoji || ''} {METHOD_CONFIG[v.method]?.label || v.method}
                         </Tag>
-                        {v.confidence_score != null && <Text type="secondary">置信度 {v.confidence_score.toFixed(2)}</Text>}
+                        {v.confidence_score != null && <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>置信度 {v.confidence_score.toFixed(2)}</Text>}
                       </Space>
                       <Space size="small" className="cb-version-actions">
                         {v.status !== 'active' && (
                           <Button size="small" className="cb-apply-btn" onClick={() => handleRollback(v.id)} loading={applying === v.id}
-                            style={{ color: '#5b46f5', background: '#f4f1ff', borderColor: '#d9cffb', fontWeight: 500 }}>
+                            style={{ color: 'var(--brand-600)', background: 'var(--brand-50)', borderColor: 'var(--brand-200)', fontWeight: 500 }}>
                             {v.status === 'draft' ? '应用' : '回滚'}
                           </Button>
                         )}
@@ -2178,7 +2313,7 @@ function ContributorBoardSettingsPage() {
                         <Button size="small" type="link" onClick={() => generateScoreSnapshot(v.id).then(r => { if (r) { message.success('快照生成成功'); loadAll(); } })}>生成快照</Button>
                       </Space>
                     </div>
-                    <div style={{ marginTop: 8, color: '#8c8c8c', fontSize: 13 }}>
+                    <div style={{ marginTop: 8, color: 'var(--text-tertiary)', fontSize: 13 }}>
                       创建人：{v.created_by || '系统'}
                       <span style={{ margin: '0 8px' }}>·</span>
                       创建时间：{formatTimezone(v.created_at) || '暂无'}
@@ -2194,7 +2329,7 @@ function ContributorBoardSettingsPage() {
                       const preview = v.ai_response.slice(0, 80)
                       const hasMore = v.ai_response.length > 80
                       return (
-                        <div style={{ marginTop: 10, padding: '10px 14px', background: '#faf9fe', border: '1px solid #f0ecfb', borderRadius: 6, fontSize: 12 }}>
+                        <div style={{ marginTop: 10, padding: '10px 14px', background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderRadius: 6, fontSize: 12 }}>
                           <Space style={{ width: '100%', justifyContent: 'space-between' }}>
                             <Text strong style={{ fontSize: 12 }}>AI 分析</Text>
                             <Button
@@ -2222,7 +2357,7 @@ function ContributorBoardSettingsPage() {
                               查看详情 →
                             </Button>
                           </Space>
-                          <div style={{ marginTop: 4, color: '#595959', lineHeight: 1.6 }}>
+                          <div style={{ marginTop: 4, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
                             {preview}{hasMore ? '…' : ''}
                           </div>
                         </div>
@@ -2245,13 +2380,14 @@ function ContributorBoardSettingsPage() {
               dataSource={snapshots}
               rowKey="id"
               size="middle"
+              scroll={{ x: 'max-content' }}
               locale={{ emptyText: <Empty description="暂无快照记录" /> }}
               pagination={{ pageSize: 10, showSizeChanger: true, showTotal: t => `共 ${t} 条` }}
               columns={[
                 { title: '快照时间', width: 190, render: (r: ScoreSnapshot) => formatTimezone(r.created_at) || r.snapshot_date || '暂无' },
                 { title: '所属版本', width: 120, render: (r: ScoreSnapshot) => versions.find(v => v.id === r.version_id)?.version || '暂无' },
-                { title: '贡献者数', dataIndex: 'contributor_count', width: 110, render: (v: number) => <Text strong>{v ?? 0}</Text> },
-                { title: '分数均值', width: 110, render: (r: ScoreSnapshot) => r.statistics?.score_mean != null ? <Text strong>{r.statistics.score_mean.toFixed(1)}</Text> : <Text type="secondary">暂无</Text> },
+                { title: '贡献者数', dataIndex: 'contributor_count', width: 110, align: 'right' as const, onCell: tabularCell, render: (v: number) => <Text strong>{v ?? 0}</Text> },
+                { title: '分数均值', width: 110, align: 'right' as const, onCell: tabularCell, render: (r: ScoreSnapshot) => r.statistics?.score_mean != null ? <Text strong>{r.statistics.score_mean.toFixed(1)}</Text> : <Text type="secondary">暂无</Text> },
                 { title: '操作人', dataIndex: 'created_by', width: 120, render: (v: string | null) => v || <Text type="secondary">系统</Text> },
                 {
                   title: '操作',
@@ -2274,7 +2410,7 @@ function ContributorBoardSettingsPage() {
                 <Descriptions.Item label="四象限分布">
                   {selectedSnapshot.statistics?.quadrant_distribution &&
                     Object.entries(selectedSnapshot.statistics.quadrant_distribution as Record<string, number>).map(([k, v]) => (
-                      <Tag key={k} color={quadrantColors[k] || 'default'}>
+                      <Tag key={k} color={quadrantTagColors[k] || 'default'}>
                         {quadrantLabels[k] || k}: {v}
                       </Tag>
                     ))
@@ -2286,12 +2422,13 @@ function ContributorBoardSettingsPage() {
                 dataSource={selectedSnapshot.scores}
                 rowKey="login"
                 size="small"
+                scroll={{ x: 'max-content' }}
                 pagination={{ pageSize: 10 }}
                 columns={[
                   { title: '用户', dataIndex: 'login', width: 180 },
-                  { title: '分数', dataIndex: 'score', width: 100, sorter: (a, b) => a.score - b.score, render: (v: number) => Number(v).toFixed(2) },
-                  { title: '错误分', dataIndex: 'error_score', width: 100 },
-                  { title: '象限', dataIndex: 'quadrant', width: 100, render: (q: string) => <Tag color={quadrantColors[q]}>{quadrantLabels[q] || q}</Tag> },
+                  { title: '分数', dataIndex: 'score', width: 100, align: 'right' as const, onCell: tabularCell, sorter: (a, b) => a.score - b.score, render: (v: number) => Number(v).toFixed(2) },
+                  { title: '错误分', dataIndex: 'error_score', width: 100, align: 'right' as const, onCell: tabularCell },
+                  { title: '象限', dataIndex: 'quadrant', width: 100, render: (q: string) => <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> },
                 ]}
               />
             </Card>
@@ -2305,6 +2442,7 @@ function ContributorBoardSettingsPage() {
               dataSource={audits}
               rowKey="id"
               size="middle"
+              scroll={{ x: 'max-content' }}
               locale={{ emptyText: <Empty description="暂无审计记录" /> }}
               pagination={{ pageSize: 10, showSizeChanger: true, showTotal: t => `共 ${t} 条` }}
               expandable={{
@@ -2312,23 +2450,23 @@ function ContributorBoardSettingsPage() {
                 expandedRowRender: (r: ScoreUpdateAudit) => {
                   const entries = Object.entries(r.weight_diff || {})
                   return (
-                    <div style={{ background: '#fafafa', border: '1px solid #f0f0f0', borderRadius: 8, padding: '14px 16px' }}>
+                    <div style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderRadius: 8, padding: '14px 16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                         <Text strong style={{ fontSize: 13 }}>权重变动明细</Text>
                         <Text type="secondary" style={{ fontSize: 12 }}>共 {entries.length} 个维度</Text>
                       </div>
-                      <Row gutter={[12, 10]}>
+                      <Row gutter={[16, 12]}>
                         {entries.map(([key, d]) => {
                           const change = Number(d.change) * 100
                           const up = change > 0.001
                           const down = change < -0.001
                           return (
                             <Col xs={24} sm={12} key={key}>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: '#fff', border: '1px solid #f0f0f0', borderRadius: 6, padding: '8px 12px' }}>
-                                <Text style={{ color: '#595959', fontSize: 13 }}>{WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}</Text>
-                                <Space size={8}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: 'var(--surface-raised)', border: '1px solid var(--border-subtle)', borderRadius: 6, padding: '8px 12px' }}>
+                                <Text style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}</Text>
+                                <Space size={8} style={{ fontVariantNumeric: 'tabular-nums' }}>
                                   <Text type="secondary" style={{ fontSize: 12 }}>{Number(d.from).toFixed(1)}%</Text>
-                                  <span style={{ color: '#bfbfbf' }}>→</span>
+                                  <span style={{ color: 'var(--text-tertiary)' }}>→</span>
                                   <Text style={{ fontSize: 12 }}>{Number(d.to).toFixed(1)}%</Text>
                                   <Tag color={up ? 'red' : down ? 'green' : 'default'} style={{ marginInlineEnd: 0, minWidth: 58, textAlign: 'center' }}>
                                     {up ? '+' : ''}{change.toFixed(1)}%
@@ -2360,6 +2498,8 @@ function ContributorBoardSettingsPage() {
                   title: '最大变动',
                   dataIndex: 'max_weight_shift',
                   width: 110,
+                  align: 'right' as const,
+                  onCell: tabularCell,
                   render: (v: number | null) => v != null
                     ? <Tag color={v > 30 ? 'red' : v > 15 ? 'orange' : 'green'}>{v.toFixed(1)}%</Tag>
                     : <Text type="secondary">暂无</Text>,
@@ -2373,19 +2513,18 @@ function ContributorBoardSettingsPage() {
         {/* Tab 5: AI 综合报告 */}
         <Tabs.TabPane tab="AI 综合报告" key="ai-report">
           <Card style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
               <div>
                 <Text strong>生成 AI 综合分析报告</Text>
-                <div style={{ fontSize: 12, color: '#999' }}>
+                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
                   基于多周期四象限数据，调用大模型生成团队健康度分析和决策建议
                 </div>
               </div>
               <Space>
-                <Button icon={<FilePdfOutlined style={{ color: '#722ed1' }} />} onClick={() => setComprehensivePdfOpen(true)}>
+                <Button icon={<FilePdfOutlined style={{ color: 'var(--brand-600)' }} />} onClick={() => setComprehensivePdfOpen(true)}>
                   导出综合 PDF
                 </Button>
-                <Button type="primary" onClick={handleGenerateAIReportClick} loading={aiReporting}
-                  style={{ background: 'linear-gradient(135deg, #722ed1 0%, #b745d3 100%)', border: 'none' }}>
+                <Button type="primary" onClick={handleGenerateAIReportClick} loading={aiReporting}>
                   生成新报告
                 </Button>
               </Space>
@@ -2475,11 +2614,11 @@ function ContributorBoardSettingsPage() {
 
                 {/* 5 维结构化分析卡片 */}
                 {(() => {
-                  const dimensions: Array<{ key: string; title: string; icon: React.ReactNode; color: string; data?: AIAnalysisDimension | null }> = [
-                    { key: 'team_health', title: '团队健康度', icon: <HeartOutlined />, color: '#1890ff', data: selectedReport.team_health },
-                    { key: 'core_contributors', title: '核心贡献者', icon: <TeamOutlined />, color: '#52c41a', data: selectedReport.core_contributors },
-                    { key: 'new_contributors', title: '新晋贡献者', icon: <RocketOutlined />, color: '#722ed1', data: selectedReport.new_contributors },
-                    { key: 'improvement_areas', title: '改进方向', icon: <WarningOutlined />, color: '#faad14', data: selectedReport.improvement_areas },
+                  const dimensions: Array<{ key: string; title: string; icon: React.ReactNode; color: string; tagColor: string; data?: AIAnalysisDimension | null }> = [
+                    { key: 'team_health', title: '团队健康度', icon: <HeartOutlined />, color: 'var(--brand-600)', tagColor: 'processing', data: selectedReport.team_health },
+                    { key: 'core_contributors', title: '核心贡献者', icon: <TeamOutlined />, color: 'var(--status-success)', tagColor: 'success', data: selectedReport.core_contributors },
+                    { key: 'new_contributors', title: '新晋贡献者', icon: <RocketOutlined />, color: 'var(--brand-500)', tagColor: 'blue', data: selectedReport.new_contributors },
+                    { key: 'improvement_areas', title: '改进方向', icon: <WarningOutlined />, color: 'var(--status-warning)', tagColor: 'warning', data: selectedReport.improvement_areas },
                   ]
                   const visibleDims = dimensions.filter(d => d.data?.content)
                   return visibleDims.length > 0 ? (
@@ -2491,7 +2630,7 @@ function ContributorBoardSettingsPage() {
                             {dim.data!.metrics && Object.keys(dim.data!.metrics).length > 0 && (
                               <div style={{ marginBottom: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                                 {Object.entries(dim.data!.metrics).map(([mk, mv]) => (
-                                  <Tag key={mk} color={dim.color === '#faad14' ? 'gold' : 'blue'} style={{ borderRadius: 4 }}>
+                                  <Tag key={mk} color={dim.tagColor} style={{ borderRadius: 4, fontVariantNumeric: 'tabular-nums' }}>
                                     {mk}: <Text strong style={{ fontSize: 13 }}>{typeof mv === 'number' ? mv : String(mv)}</Text>
                                   </Tag>
                                 ))}
@@ -2512,27 +2651,28 @@ function ContributorBoardSettingsPage() {
                       dataSource={selectedReport.top_contributors}
                       rowKey="login"
                       size="small"
+                      scroll={{ x: 'max-content' }}
                       pagination={false}
                       columns={[
                         {
-                          title: '排名', width: 60,
+                          title: '排名', width: 60, align: 'center' as const, onCell: tabularCell,
                           render: (_: unknown, __: AITopContributor, idx: number) => (
-                            <span style={{ fontWeight: 'bold', color: idx < 3 ? '#fa8c16' : '#999' }}>#{idx + 1}</span>
+                            <span style={{ fontWeight: 'bold', color: idx < 3 ? 'var(--status-warning)' : 'var(--text-tertiary)' }}>#{idx + 1}</span>
                           ),
                         },
                         { title: '用户', dataIndex: 'login', width: 150, render: (v: string) => <Text strong>{v}</Text> },
                         {
-                          title: '分数', dataIndex: 'score', width: 80,
-                          render: (v: number) => <Text strong style={{ color: v >= 70 ? '#52c41a' : v >= 40 ? '#1890ff' : '#faad14' }}>{v}</Text>,
+                          title: '分数', dataIndex: 'score', width: 80, align: 'right' as const, onCell: tabularCell,
+                          render: (v: number) => <Text strong style={{ color: v >= 70 ? 'var(--status-success)' : v >= 40 ? 'var(--brand-600)' : 'var(--status-warning)' }}>{v}</Text>,
                         },
                         {
-                          title: '较上期', dataIndex: 'score_change', width: 110,
+                          title: '较上期', dataIndex: 'score_change', width: 110, align: 'right' as const, onCell: tabularCell,
                           render: (v: number | null, r: AITopContributor) => {
                             if (v == null) return <Text type="secondary">-</Text>
                             const rank = (r as AITopContributor & { rank_change?: number | null }).rank_change
                             return (
                               <Space direction="vertical" size={0}>
-                                <Text style={{ color: v > 0 ? '#52c41a' : v < 0 ? '#ff4d4f' : '#999', fontSize: 12 }}>
+                                <Text style={{ color: v > 0 ? 'var(--status-success)' : v < 0 ? 'var(--status-danger)' : 'var(--text-tertiary)', fontSize: 12 }}>
                                   {v > 0 ? '+' : ''}{v.toFixed(2)} 分
                                 </Text>
                                 {rank != null && rank !== 0 && (
@@ -2546,10 +2686,10 @@ function ContributorBoardSettingsPage() {
                         },
                         {
                           title: '象限', dataIndex: 'quadrant', width: 100,
-                          render: (q: string) => q ? <Tag color={quadrantColors[q]}>{quadrantLabels[q] || q}</Tag> : '-',
+                          render: (q: string) => q ? <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> : '-',
                         },
-                        { title: 'PR', dataIndex: 'pr_merged', width: 60, render: (v: number | null) => v ?? '-' },
-                        { title: '提交', dataIndex: 'commit_count', width: 60, render: (v: number | null) => v ?? '-' },
+                        { title: 'PR', dataIndex: 'pr_merged', width: 60, align: 'right' as const, onCell: tabularCell, render: (v: number | null) => v ?? '-' },
+                        { title: '提交', dataIndex: 'commit_count', width: 60, align: 'right' as const, onCell: tabularCell, render: (v: number | null) => v ?? '-' },
                         { title: 'AI 客观评价', dataIndex: 'evaluation', ellipsis: true },
                       ]}
                     />
@@ -2571,12 +2711,13 @@ function ContributorBoardSettingsPage() {
                           dataSource={rows}
                           rowKey="key"
                           size="small"
+                          scroll={{ x: 'max-content' }}
                           pagination={false}
                           style={{ marginTop: 12 }}
                           columns={[
-                            { title: '象限', dataIndex: 'quadrant', render: (v: string, r) => <Tag color={quadrantColors[r.key]}>{v}</Tag> },
-                            { title: '人数', dataIndex: 'count' },
-                            { title: '占比', dataIndex: 'pct' },
+                            { title: '象限', dataIndex: 'quadrant', render: (v: string, r) => <Tag color={quadrantTagColors[r.key] || 'default'}>{v}</Tag> },
+                            { title: '人数', dataIndex: 'count', align: 'right' as const, onCell: tabularCell },
+                            { title: '占比', dataIndex: 'pct', align: 'right' as const, onCell: tabularCell },
                           ]}
                         />
                       )}
@@ -2592,7 +2733,7 @@ function ContributorBoardSettingsPage() {
                                   {Object.entries(t.distribution).map(([qkey, v]) => {
                                     const pct = total ? (v / total * 100) : 0
                                     return (
-                                      <div key={qkey} title={`${quadrantLabels[qkey] || qkey}: ${v} (${pct.toFixed(1)}%)`} style={{ flex: pct ? Math.max(pct, 4) : 0.5, height: 18, background: quadrantColors[qkey] || '#d9d9d9', borderRadius: 2, minWidth: 4 }} />
+                                      <div key={qkey} title={`${quadrantLabels[qkey] || qkey}: ${v} (${pct.toFixed(1)}%)`} style={{ flex: pct ? Math.max(pct, 4) : 0.5, height: 18, background: quadrantCssColors[qkey] || 'var(--border-strong)', borderRadius: 2, minWidth: 4 }} />
                                     )
                                   })}
                                 </div>
@@ -2612,11 +2753,12 @@ function ContributorBoardSettingsPage() {
                       const text = typeof rec === 'string' ? rec : (rec?.description || rec?.title || JSON.stringify(rec))
                       const isMarkdown = /\n|^- |\*\*|###/.test(text)
                       return (
-                        <div key={i} style={{ padding: '10px 14px', background: '#f5f0ff', borderRadius: 6, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                        <div key={i} style={{ padding: '10px 14px', background: 'var(--brand-50)', border: '1px solid color-mix(in srgb, var(--brand-600) 20%, transparent)', borderRadius: 6, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                           <div style={{
                             width: 24, height: 24, borderRadius: '50%',
-                            background: 'linear-gradient(135deg, #722ed1, #b745d3)',
-                            color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            background: 'color-mix(in srgb, var(--brand-600) 16%, transparent)',
+                            border: '1px solid color-mix(in srgb, var(--brand-600) 32%, transparent)',
+                            color: 'var(--brand-600)', display: 'flex', alignItems: 'center', justifyContent: 'center',
                             fontSize: 12, fontWeight: 'bold', flexShrink: 0
                           }}>{i + 1}</div>
                           <div style={{ flex: 1 }}>
@@ -2644,6 +2786,7 @@ function ContributorBoardSettingsPage() {
                 dataSource={aiReports}
                 rowKey="id"
                 size="small"
+                scroll={{ x: 'max-content' }}
                 pagination={{ pageSize: 10 }}
                 columns={[
                   { title: '报告名称', dataIndex: 'report_name', width: 200 },
@@ -2677,7 +2820,7 @@ function ContributorBoardSettingsPage() {
 
           {/* 综合 PDF 导出 Modal */}
           <Modal
-            title={<span><FilePdfOutlined style={{ color: '#722ed1', marginRight: 6 }} />导出综合 PDF 报告</span>}
+            title={<span><FilePdfOutlined style={{ color: 'var(--brand-600)', marginRight: 6 }} />导出综合 PDF 报告</span>}
             open={comprehensivePdfOpen}
             onOk={handleExportComprehensivePdf}
             confirmLoading={comprehensivePdfExporting}
@@ -2695,7 +2838,7 @@ function ContributorBoardSettingsPage() {
                   style={{ width: '100%' }}
                   placeholder={['开始日期', '结束日期']}
                 />
-                <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>留空表示全量数据</div>
+                <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>留空表示全量数据</div>
               </div>
               <div style={{ marginBottom: 16 }}>
                 <Text strong style={{ display: 'block', marginBottom: 6 }}>Top N</Text>
@@ -2714,7 +2857,7 @@ function ContributorBoardSettingsPage() {
                   onChange={(e) => setPdfQuadrantFilter(e.target.value)}
                   placeholder="如 INCENTIVE,ENCOURAGE；留空表示全部"
                 />
-                <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>
                   可选值: INCENTIVE / ENCOURAGE / IMPROVE / REPLACE
                 </div>
               </div>
@@ -2731,6 +2874,7 @@ function ContributorBoardSettingsPage() {
 /* ------------------------------------------------------------------ */
 
 function ContributorDetailPage() {
+  const p = useChartPalette()
   const navigate = useNavigate()
   const { login } = useParams<{ login: string }>()
   const [referrerTab, setReferrerTab] = useState<string | null>(null)
@@ -2809,10 +2953,25 @@ function ContributorDetailPage() {
     }
   }
 
-  if (loading) return <Spin size="large" />
+  const reviewTrendSeries = useMemo(() => [
+    { name: 'Review 数', dataKey: 'review_count', color: p.brand },
+    { name: 'Approval 数', dataKey: 'approval_count', color: p.series[2] },
+  ], [p])
+
+  const scoreTrendYAxes = useMemo(() => [{ name: '分数 / 次数' }, { name: '代码行数' }], [])
+
+  const scoreTrendSeries = useMemo(() => [
+    { name: '贡献分数', dataKey: 'contribution_score', color: p.success, yAxisIndex: 0 },
+    { name: '出错分数', dataKey: 'error_score', color: p.danger, yAxisIndex: 0 },
+    { name: '检视次数', dataKey: 'review_count', color: p.brand, yAxisIndex: 0 },
+    { name: 'PR合并数', dataKey: 'merged_pr_count', color: p.series[2], yAxisIndex: 0 },
+    { name: '代码行数', dataKey: 'code_additions', color: p.warning, yAxisIndex: 1 },
+  ], [p])
+
+  if (loading) return <LoadingState />
 
   if (!detail) {
-    return <Empty description={`未找到贡献者: ${login}`} />
+    return <div style={{ padding: '48px 0', textAlign: 'center' }}><Empty description={`未找到贡献者: ${login}`} /></div>
   }
 
   return (
@@ -2849,64 +3008,64 @@ function ContributorDetailPage() {
               <Tag color="default">未分配角色</Tag>
             )}
           </Descriptions.Item>
-          <Descriptions.Item label="象限">{detail.quadrant ? <Tag color={quadrantColors[detail.quadrant]}>{quadrantLabels[detail.quadrant] || detail.quadrant}</Tag> : '-'}</Descriptions.Item>
+          <Descriptions.Item label="象限">{detail.quadrant ? <Tag color={quadrantTagColors[detail.quadrant] || 'default'}>{quadrantLabels[detail.quadrant] || detail.quadrant}</Tag> : '-'}</Descriptions.Item>
         </Descriptions>
       </Card>
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col span={6}>
-          <Card>
-            <Statistic title="合并 PR" value={detail.merged_pr_count} valueStyle={{ color: '#5b46f5' }} />
+          <Card style={{ height: '100%' }}>
+            <Statistic title="合并 PR" value={detail.merged_pr_count} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
         <Col span={6}>
-          <Card>
-            <Statistic title="开放 PR" value={detail.pending_pr_count} valueStyle={{ color: '#fa8c16' }} />
+          <Card style={{ height: '100%' }}>
+            <Statistic title="开放 PR" value={detail.pending_pr_count} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
         <Col span={6}>
-          <Card>
-            <Statistic title="代码添加" value={detail.code_additions} suffix="行" valueStyle={{ color: '#52c41a' }} />
+          <Card style={{ height: '100%' }}>
+            <Statistic title="代码添加" value={detail.code_additions} suffix="行" valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
         <Col span={6}>
-          <Card>
-            <Statistic title="代码删除" value={detail.code_deletions} suffix="行" valueStyle={{ color: '#ff4d4f' }} />
+          <Card style={{ height: '100%' }}>
+            <Statistic title="代码删除" value={detail.code_deletions} suffix="行" valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
         <Col span={6}>
-          <Card>
-            <Statistic title="Review 数" value={detail.review_count} valueStyle={{ color: '#1890ff' }} />
+          <Card style={{ height: '100%' }}>
+            <Statistic title="Review 数" value={detail.review_count} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
         <Col span={6}>
-          <Card>
-            <Statistic title="贡献分数" value={detail.contribution_score.toFixed(1)} valueStyle={{ color: '#fa8c16' }} />
+          <Card style={{ height: '100%' }}>
+            <Statistic title="贡献分数" value={detail.contribution_score.toFixed(1)} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
           </Card>
         </Col>
       </Row>
 
       {(detail.ci_failure_count || detail.first_review_hours_avg != null || detail.merge_hours_avg != null || detail.ci_duration_hours_avg != null) && (
-        <Card size="small" title={<><ClockCircleOutlined style={{ marginRight: 6, color: '#1890ff' }} />PR 效率（来自 PR 流水线）</>} style={{ marginTop: 16, borderRadius: 12 }} bodyStyle={{ padding: '16px 20px' }}>
+        <Card size="small" title={<><ClockCircleOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />PR 效率（来自 PR 流水线）</>} style={{ marginTop: 16, borderRadius: 12 }} bodyStyle={{ padding: '16px 20px' }}>
           <Row gutter={[16, 16]}>
             {detail.ci_failure_count != null && (
               <Col span={6}>
-                <Statistic title="CI 失败" value={detail.ci_failure_count} suffix="次" valueStyle={{ color: detail.ci_failure_count > 0 ? '#ff4d4f' : '#52c41a' }} />
+                <Statistic title="CI 失败" value={detail.ci_failure_count} suffix="次" valueStyle={{ color: detail.ci_failure_count > 0 ? 'var(--status-danger)' : 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
               </Col>
             )}
             {detail.first_review_hours_avg != null && (
               <Col span={6}>
-                <Statistic title="首次 Review 响应" value={detail.first_review_hours_avg} suffix="h" precision={1} valueStyle={{ color: '#1890ff' }} />
+                <Statistic title="首次 Review 响应" value={detail.first_review_hours_avg} suffix="h" precision={1} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
               </Col>
             )}
             {detail.merge_hours_avg != null && (
               <Col span={6}>
-                <Statistic title="平均合并时长" value={detail.merge_hours_avg} suffix="h" precision={1} valueStyle={{ color: '#722ed1' }} />
+                <Statistic title="平均合并时长" value={detail.merge_hours_avg} suffix="h" precision={1} valueStyle={{ color: 'var(--brand-500)', fontVariantNumeric: 'tabular-nums' }} />
               </Col>
             )}
             {detail.ci_duration_hours_avg != null && (
               <Col span={6}>
-                <Statistic title="CI 执行时长" value={detail.ci_duration_hours_avg} suffix="h" precision={2} valueStyle={{ color: '#fa8c16' }} />
+                <Statistic title="CI 执行时长" value={detail.ci_duration_hours_avg} suffix="h" precision={2} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
               </Col>
             )}
           </Row>
@@ -2920,17 +3079,16 @@ function ContributorDetailPage() {
             style={{
               marginTop: 16,
               borderRadius: 12,
-              borderTop: '3px solid',
-              borderImage: 'linear-gradient(90deg, #722ed1, #b745d3) 1',
+              borderTop: '3px solid var(--brand-600)',
               overflow: 'hidden',
             }}
             title={
               <Space>
-                <RocketOutlined style={{ color: '#722ed1', fontSize: 18 }} />
+                <RocketOutlined style={{ color: 'var(--brand-600)', fontSize: 18 }} />
                 <span style={{ fontWeight: 600, fontSize: 15 }}>自动化策略中心</span>
                 <Tag
                   color={
-                    policy.has_critical ? '#ff4d4f' : policy.has_warning ? '#faad14' : '#722ed1'
+                    policy.has_critical ? 'error' : policy.has_warning ? 'warning' : 'success'
                   }
                   style={{ fontWeight: 500 }}
                 >
@@ -2956,24 +3114,25 @@ function ContributorDetailPage() {
           >
             <Space direction="vertical" style={{ width: '100%' }} size="middle">
               {/* 告警区域 */}
-              {policy.policies.filter(p => p.execution === 'alert').length > 0 && (
+              {policy.policies.filter(item => item.execution === 'alert').length > 0 && (
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: '#ff4d4f', marginBottom: 6 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--status-danger)', marginBottom: 6 }}>
                     <CloseCircleOutlined /> 需关注 ({policy.alert_count})
                   </div>
-                  <Row gutter={[8, 8]}>
-                    {policy.policies.filter(p => p.execution === 'alert').map((p, i) => (
+                  <Row gutter={[16, 12]}>
+                    {policy.policies.filter(item => item.execution === 'alert').map((item, i) => (
                       <Col span={12} key={`alert-${i}`}>
                         <div style={{
                           padding: '8px 12px', borderRadius: 6,
-                          background: '#fff2f0', border: '1px solid #ffccc7',
+                          background: 'color-mix(in srgb, var(--status-danger) 12%, transparent)',
+                          border: '1px solid color-mix(in srgb, var(--status-danger) 28%, transparent)',
                         }}>
                           <Space size={4} style={{ fontSize: 12 }}>
-                            <CloseCircleOutlined style={{ color: '#ff4d4f' }} />
-                            <span style={{ fontWeight: 500, flex: 1 }}>{p.description}</span>
-                            <Tag color="error" style={{ fontSize: 10, lineHeight: '16px' }}>{p.impact_level}</Tag>
+                            <CloseCircleOutlined style={{ color: 'var(--status-danger)' }} />
+                            <span style={{ fontWeight: 500, flex: 1 }}>{item.description}</span>
+                            <Tag color="error" style={{ fontSize: 10, lineHeight: '16px' }}>{item.impact_level}</Tag>
                           </Space>
-                          <div style={{ fontSize: 11, color: '#8c8c8c', marginTop: 4, paddingLeft: 18 }}>{p.reason}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4, paddingLeft: 18 }}>{item.reason}</div>
                         </div>
                       </Col>
                     ))}
@@ -2982,24 +3141,25 @@ function ContributorDetailPage() {
               )}
 
               {/* 自动执行区域 */}
-              {policy.policies.filter(p => p.execution === 'auto').length > 0 && (
+              {policy.policies.filter(item => item.execution === 'auto').length > 0 && (
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: '#52c41a', marginBottom: 6 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--status-success)', marginBottom: 6 }}>
                     <CheckCircleOutlined /> 已自动执行 ({policy.auto_count})
                   </div>
-                  <Row gutter={[8, 8]}>
-                    {policy.policies.filter(p => p.execution === 'auto').map((p, i) => (
+                  <Row gutter={[16, 12]}>
+                    {policy.policies.filter(item => item.execution === 'auto').map((item, i) => (
                       <Col span={12} key={`auto-${i}`}>
                         <div style={{
                           padding: '8px 12px', borderRadius: 6,
-                          background: '#f6ffed', border: '1px solid #d9f7be',
+                          background: 'color-mix(in srgb, var(--status-success) 12%, transparent)',
+                          border: '1px solid color-mix(in srgb, var(--status-success) 28%, transparent)',
                         }}>
                           <Space size={4} style={{ fontSize: 12 }}>
-                            <CheckCircleOutlined style={{ color: '#52c41a' }} />
-                            <span style={{ fontWeight: 500, flex: 1 }}>{p.description}</span>
+                            <CheckCircleOutlined style={{ color: 'var(--status-success)' }} />
+                            <span style={{ fontWeight: 500, flex: 1 }}>{item.description}</span>
                             <Tag color="success" style={{ fontSize: 10, lineHeight: '16px' }}>自动</Tag>
                           </Space>
-                          <div style={{ fontSize: 11, color: '#8c8c8c', marginTop: 4, paddingLeft: 18 }}>{p.reason}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4, paddingLeft: 18 }}>{item.reason}</div>
                         </div>
                       </Col>
                     ))}
@@ -3008,30 +3168,28 @@ function ContributorDetailPage() {
               )}
 
               {/* 建议执行区域 */}
-              {policy.policies.filter(p => p.execution === 'suggestion').length > 0 && (
+              {policy.policies.filter(item => item.execution === 'suggestion').length > 0 && (
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: '#722ed1', marginBottom: 6 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--brand-600)', marginBottom: 6 }}>
                     <FlagOutlined /> 推荐建议 ({policy.suggestion_count})
                   </div>
-                  <Row gutter={[8, 8]}>
-                    {policy.policies.filter(p => p.execution === 'suggestion').map((p, i) => (
+                  <Row gutter={[16, 12]}>
+                    {policy.policies.filter(item => item.execution === 'suggestion').map((item, i) => (
                       <Col span={12} key={`sug-${i}`}>
                         <div style={{
                           padding: '8px 12px', borderRadius: 6,
-                          background: '#faf5ff', border: '1px solid #d3adf7',
+                          background: 'color-mix(in srgb, var(--brand-600) 12%, transparent)',
+                          border: '1px solid color-mix(in srgb, var(--brand-600) 28%, transparent)',
                         }}>
                           <Space size={4} style={{ fontSize: 12 }}>
-                            <StarOutlined style={{ color: '#722ed1' }} />
-                            <span style={{ fontWeight: 500, flex: 1 }}>{p.description}</span>
+                            <StarOutlined style={{ color: 'var(--brand-600)' }} />
+                            <span style={{ fontWeight: 500, flex: 1 }}>{item.description}</span>
                             <Tag color={
-                              p.impact_level === '高' ? 'error' : p.impact_level === '中' ? 'warning' : 'default'
-                            } style={{ fontSize: 10, lineHeight: '16px' }}>{p.impact_level}</Tag>
-                            <Button size="small" type="primary" style={{
-                              height: 20, padding: '0 6px', fontSize: 11,
-                              background: '#722ed1', borderColor: '#722ed1',
-                            }}>采纳</Button>
+                              item.impact_level === '高' ? 'error' : item.impact_level === '中' ? 'warning' : 'default'
+                            } style={{ fontSize: 10, lineHeight: '16px' }}>{item.impact_level}</Tag>
+                            <Tag color="processing" style={{ fontSize: 10, lineHeight: '16px' }}>建议</Tag>
                           </Space>
-                          <div style={{ fontSize: 11, color: '#8c8c8c', marginTop: 4, paddingLeft: 18 }}>{p.reason}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4, paddingLeft: 18 }}>{item.reason}</div>
                         </div>
                       </Col>
                     ))}
@@ -3040,24 +3198,25 @@ function ContributorDetailPage() {
               )}
 
               {/* 兜底 info */}
-              {policy.policies.filter(p => !['alert', 'auto', 'suggestion'].includes(p.execution)).length > 0 && (
+              {policy.policies.filter(item => !['alert', 'auto', 'suggestion'].includes(item.execution)).length > 0 && (
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: '#1890ff', marginBottom: 6 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--brand-500)', marginBottom: 6 }}>
                     <CheckCircleOutlined /> 其他
                   </div>
-                  <Row gutter={[8, 8]}>
-                    {policy.policies.filter(p => !['alert', 'auto', 'suggestion'].includes(p.execution)).map((p, i) => (
+                  <Row gutter={[16, 12]}>
+                    {policy.policies.filter(item => !['alert', 'auto', 'suggestion'].includes(item.execution)).map((item, i) => (
                       <Col span={12} key={`other-${i}`}>
                         <div style={{
                           padding: '8px 12px', borderRadius: 6,
-                          background: '#f0f5ff', border: '1px solid #b6e0ff',
+                          background: 'color-mix(in srgb, var(--brand-500) 12%, transparent)',
+                          border: '1px solid color-mix(in srgb, var(--brand-500) 28%, transparent)',
                         }}>
                           <Space size={4} style={{ fontSize: 12 }}>
-                            <CheckCircleOutlined style={{ color: '#1890ff' }} />
-                            <span style={{ fontWeight: 500, flex: 1 }}>{p.description}</span>
+                            <CheckCircleOutlined style={{ color: 'var(--brand-500)' }} />
+                            <span style={{ fontWeight: 500, flex: 1 }}>{item.description}</span>
                             <Tag color="blue" style={{ fontSize: 10, lineHeight: '16px' }}>信息</Tag>
                           </Space>
-                          <div style={{ fontSize: 11, color: '#8c8c8c', marginTop: 4, paddingLeft: 18 }}>{p.reason}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4, paddingLeft: 18 }}>{item.reason}</div>
                         </div>
                       </Col>
                     ))}
@@ -3078,7 +3237,9 @@ function ContributorDetailPage() {
               {trend?.commit_trend && trend.commit_trend.length > 0 ? (
                 <EChartsBarChart data={trend.commit_trend} />
               ) : (
-                <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                  <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                </div>
               )}
             </div>
           </Card>
@@ -3090,13 +3251,12 @@ function ContributorDetailPage() {
               {trend?.review_trend && trend.review_trend.length > 0 ? (
                 <EChartsLineChart
                   data={trend.review_trend}
-                  series={[
-                    { name: 'Review 数', dataKey: 'review_count', color: '#1890ff' },
-                    { name: 'Approval 数', dataKey: 'approval_count', color: '#722ed1' },
-                  ]}
+                  series={reviewTrendSeries}
                 />
               ) : (
-                <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                  <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                </div>
               )}
             </div>
           </Card>
@@ -3108,16 +3268,13 @@ function ContributorDetailPage() {
               {trend?.score_trend && trend.score_trend.length > 0 ? (
                 <EChartsLineChart
                   data={trend.score_trend}
-                  series={[
-                    { name: '贡献分数', dataKey: 'contribution_score', color: '#52c41a' },
-                    { name: '出错分数', dataKey: 'error_score', color: '#ff4d4f' },
-                    { name: '检视次数', dataKey: 'review_count', color: '#1890ff' },
-                    { name: 'PR合并数', dataKey: 'merged_pr_count', color: '#722ed1' },
-                    { name: '代码行数', dataKey: 'code_additions', color: '#fa8c16' },
-                  ]}
+                  yAxes={scoreTrendYAxes}
+                  series={scoreTrendSeries}
                 />
               ) : (
-                <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                  <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                </div>
               )}
             </div>
           </Card>
@@ -3134,7 +3291,9 @@ function ContributorDetailPage() {
           {heatmap?.heatmap_data && heatmap.heatmap_data.length > 0 ? (
             <ContributorHeatmapChart data={heatmap.heatmap_data} />
           ) : (
-            <Empty description="暂无热力图数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+              <Empty description="暂无热力图数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            </div>
           )}
         </div>
       </Card>
@@ -3155,7 +3314,9 @@ function ContributorDetailPage() {
                   }))}
                 />
               ) : (
-                <Empty description="暂无模块分布数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                  <Empty description="暂无模块分布数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                </div>
               )}
             </div>
           </Card>
@@ -3167,7 +3328,9 @@ function ContributorDetailPage() {
               {distribution?.type_distribution && distribution.type_distribution.length > 0 ? (
                 <CommitTypeBarChart data={distribution.type_distribution} />
               ) : (
-                <Empty description="暂无类型分布数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                  <Empty description="暂无类型分布数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                </div>
               )}
             </div>
           </Card>
@@ -3209,7 +3372,7 @@ function ContributorDetailPage() {
             }))}
           />
         ) : (
-          <Empty description="暂无时间线数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <Empty description="暂无时间线数据" image={Empty.PRESENTED_IMAGE_SIMPLE} style={{ padding: '48px 0' }} />
         )}
       </Card>
     </div>
@@ -3223,6 +3386,7 @@ function ContributorDetailPage() {
 const { RangePicker } = DatePicker
 
 function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
+  const p = useChartPalette()
   const [syncMode, setSyncMode] = useState<'full' | 'incremental' | 'range'>('incremental')
   const [singleDate, setSingleDate] = useState<dayjs.Dayjs | null>(null)
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
@@ -3311,7 +3475,11 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
     if (pollTimerRef.current) { clearInterval(pollTimerRef.current); pollTimerRef.current = null }
     // 立即拉一次，避免第一次要等到 interval 第一次 tick
     void tickPoll()
-    pollTimerRef.current = setInterval(() => { void tickPoll() }, 1000)
+    pollTimerRef.current = setInterval(() => {
+      if (!document.hidden) {
+        void tickPoll()
+      }
+    }, 1000)
   }, [tickPoll])
 
   useEffect(() => {
@@ -3378,13 +3546,13 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
       content: (
         <div style={{ fontSize: 13, lineHeight: 1.7 }}>
           <p style={{ margin: '0 0 8px' }}>将彻底清空以下已采集数据（排行榜、四象限、贡献者详情、热力图、时间线），评分设置与权重版本会保留：</p>
-          <ul style={{ margin: 0, paddingLeft: 18, color: '#666' }}>
+          <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--text-secondary)' }}>
             <li>贡献者画像 / 排行 / 四象限</li>
             <li>日度 PR 明细（详情页趋势等）</li>
             <li>日度 commit 明细（热力图 / 模块分布 / 时间线）</li>
             <li>贡献者身份表 + 同步历史</li>
           </ul>
-          <p style={{ margin: '10px 0 0', color: '#cf1322' }}>此为不可逆操作，清除后请重新触发全量同步。</p>
+          <p style={{ margin: '10px 0 0', color: 'var(--status-danger)' }}>此为不可逆操作，清除后请重新触发全量同步。</p>
         </div>
       ),
       okText: '确认清除',
@@ -3422,7 +3590,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
       content: (
         <div style={{ fontSize: 13, lineHeight: 1.7 }}>
           <p style={{ margin: '0 0 8px' }}>仅重新拉取并写入日度 PR / commit 明细（热力图、模块分布、时间线、趋势的数据源），不会修改排行榜数据。</p>
-          <p style={{ margin: '0', color: '#fa8c16' }}>
+          <p style={{ margin: '0', color: 'var(--status-warning)' }}>
             注意：需要拉取约 2 × PR 数次 GitHub API，全量约 5 小时（受 5000/h 限额约束）。
           </p>
         </div>
@@ -3476,15 +3644,16 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
   }
 
   const cardStyle = {
-    background: '#fff',
+    background: 'var(--surface-raised)',
     borderRadius: 12,
-    boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
-    border: '1px solid #f0f0f0',
+    boxShadow: 'var(--shadow-card)',
+    border: '1px solid var(--border-subtle)',
+    height: '100%',
   }
 
   const itemCards = [
     {
-      title: <><CloudUploadOutlined style={{ marginRight: 6, color: '#1890ff' }} />同步模式</>,
+      title: <><CloudUploadOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />同步模式</>,
       children: (
         <Radio.Group
           value={syncMode}
@@ -3501,7 +3670,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
       ),
     },
     {
-      title: <><CalendarOutlined style={{ marginRight: 6, color: '#52c41a' }} />{syncMode === 'incremental' ? '起始日期' : syncMode === 'full' ? '说明' : '时间范围'}</>,
+      title: <><CalendarOutlined style={{ marginRight: 6, color: 'var(--status-success)' }} />{syncMode === 'incremental' ? '起始日期' : syncMode === 'full' ? '说明' : '时间范围'}</>,
       children: syncMode === 'full' ? (
         <Alert message="从 2024-01-01 开始拉取所有 PR 数据，耗时较长" type="info" showIcon style={{ fontSize: 13 }} />
       ) : syncMode === 'incremental' ? (
@@ -3522,7 +3691,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
       ),
     },
     {
-      title: <><GithubOutlined style={{ marginRight: 6, color: '#722ed1' }} />目标仓库</>,
+      title: <><GithubOutlined style={{ marginRight: 6, color: 'var(--brand-500)' }} />目标仓库</>,
       extra: (
         <Space>
           <Button
@@ -3580,7 +3749,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
       </Row>
 
       {(currentRecord && (currentRecord.status === 'running' || currentRecord.status === 'pending')) && (
-        <Card size="small" style={{ ...cardStyle, marginTop: 16 }} bodyStyle={{ padding: '16px 20px' }}
+        <Card size="small" style={{ ...cardStyle, height: undefined, marginTop: 16 }} bodyStyle={{ padding: '16px 20px' }}
           extra={
             <Button danger size="small" icon={<StopOutlined />} loading={cancelling} onClick={handleCancel}>
               终止同步
@@ -3599,7 +3768,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
           <Progress
             percent={Math.round(syncProgress)}
             status="active"
-            strokeColor={{ '0%': '#108ee9', '100%': '#87d068' }}
+            strokeColor={{ '0%': p.brand, '100%': p.success }}
             size="small"
           />
           {syncProgressMsg && (
@@ -3747,6 +3916,7 @@ function SyncHistoryTab() {
       key: 'id',
       width: 60,
       align: 'center' as const,
+      onCell: tabularCell,
     },
     {
       title: '状态',
@@ -3813,7 +3983,7 @@ function SyncHistoryTab() {
         <div>
           <Progress percent={Math.round(r.progress_percent)} size="small"
             status={r.status === 'failed' ? 'exception' : r.status === 'cancelled' ? 'normal' : r.status === 'completed' ? 'success' : r.status === 'partial' ? 'normal' : 'active'} />
-          {r.progress_message && <div style={{ fontSize: 11, color: '#999' }}>{r.progress_message}</div>}
+          {r.progress_message && <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{r.progress_message}</div>}
         </div>
       ),
     },
@@ -3823,6 +3993,7 @@ function SyncHistoryTab() {
       key: 'total_prs_scanned',
       width: 70,
       align: 'right' as const,
+      onCell: tabularCell,
       render: (v: number) => v || '-',
     },
     {
@@ -3831,6 +4002,7 @@ function SyncHistoryTab() {
       key: 'contributors_synced',
       width: 80,
       align: 'right' as const,
+      onCell: tabularCell,
     },
     {
       title: '提交数',
@@ -3838,12 +4010,14 @@ function SyncHistoryTab() {
       key: 'commits_classified',
       width: 80,
       align: 'right' as const,
+      onCell: tabularCell,
     },
     {
       title: '耗时',
       key: 'duration',
       width: 80,
       align: 'right' as const,
+      onCell: tabularCell,
       render: (_: unknown, r: SyncRecord) => r.duration_seconds > 0 ? `${(r.duration_seconds / 60).toFixed(1)}min` : '-',
     },
     {
@@ -3886,91 +4060,93 @@ function SyncHistoryTab() {
     <div>
       {/* 统计卡片 */}
       {summary && (
-        <Row gutter={16} style={{ marginBottom: 20 }}>
+        <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="总同步次数" value={summary.total_syncs} suffix="次" valueStyle={{ color: '#1890ff' }} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="总同步次数" value={summary.total_syncs} suffix="次" valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="成功次数" value={summary.completed_count} suffix="次" valueStyle={{ color: '#52c41a' }} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="成功次数" value={summary.completed_count} suffix="次" valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="失败次数" value={summary.failed_count} suffix="次" valueStyle={{ color: summary.failed_count > 0 ? '#ff4d4f' : '#999' }} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="失败次数" value={summary.failed_count} suffix="次" valueStyle={{ color: summary.failed_count > 0 ? 'var(--status-danger)' : 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="已取消" value={summary.cancelled_count} suffix="次" valueStyle={{ color: '#fa8c16' }} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="已取消" value={summary.cancelled_count} suffix="次" valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="正在运行" value={summary.running_count} suffix="个" valueStyle={{ color: summary.running_count > 0 ? '#faad14' : '#999' }} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="正在运行" value={summary.running_count} suffix="个" valueStyle={{ color: summary.running_count > 0 ? 'var(--status-warning)' : 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="最近成功扫描 PR" value={summary.total_prs_scanned} precision={0} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="最近成功扫描 PR" value={summary.total_prs_scanned} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="当前贡献者" value={summary.total_contributors} precision={0} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="当前贡献者" value={summary.total_contributors} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="当前提交总数" value={summary.total_commits} precision={0} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="当前提交总数" value={summary.total_commits} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col span={6}>
-            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="上次同步" value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '无记录'} valueStyle={{ fontSize: 13, color: ['completed', 'partial'].includes(summary.last_sync_status || '') ? '#52c41a' : '#999' }} />
+            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="上次同步" value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '无记录'} valueStyle={{ fontSize: 13, color: ['completed', 'partial'].includes(summary.last_sync_status || '') ? 'var(--status-success)' : 'var(--text-tertiary)' }} />
             </Card>
           </Col>
         </Row>
       )}
 
-      <div style={{ marginBottom: 16, display: 'flex', gap: 12, alignItems: 'center' }}>
+      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <Space wrap align="center">
+          <Select
+            placeholder="选择仓库"
+            allowClear
+            showSearch
+            style={{ width: 200 }}
+            value={filterRepo}
+            onChange={(v) => { setFilterRepo(v); setPagination(p => ({ ...p, current: 1 })) }}
+            options={[
+              { label: '全部仓库', value: null },
+              ...repos.map(r => ({ label: r, value: r })),
+            ]}
+          />
+          <Select
+            allowClear
+            placeholder="状态过滤"
+            style={{ width: 140 }}
+            value={filterStatus}
+            onChange={(v) => { setFilterStatus(v); setPagination(p => ({ ...p, current: 1 })) }}
+            options={[
+              { label: '等待中', value: 'pending' },
+              { label: '执行中', value: 'running' },
+              { label: '成功', value: 'completed' },
+              { label: '失败', value: 'failed' },
+              { label: '部分成功', value: 'partial' },
+              { label: '已取消', value: 'cancelled' },
+            ]}
+          />
+          <Text type="secondary">共 {total} 条记录</Text>
+        </Space>
         <Button onClick={() => { loadHistory(); loadSummary() }} icon={<ReloadOutlined />}>刷新</Button>
-        <Select
-          placeholder="选择仓库"
-          allowClear
-          showSearch
-          style={{ width: 200 }}
-          value={filterRepo}
-          onChange={(v) => { setFilterRepo(v); setPagination(p => ({ ...p, current: 1 })) }}
-          options={[
-            { label: '全部仓库', value: null },
-            ...repos.map(r => ({ label: r, value: r })),
-          ]}
-        />
-        <Select
-          allowClear
-          placeholder="状态过滤"
-          style={{ width: 140 }}
-          value={filterStatus}
-          onChange={(v) => { setFilterStatus(v); setPagination(p => ({ ...p, current: 1 })) }}
-          options={[
-            { label: '等待中', value: 'pending' },
-            { label: '执行中', value: 'running' },
-            { label: '成功', value: 'completed' },
-            { label: '失败', value: 'failed' },
-            { label: '部分成功', value: 'partial' },
-            { label: '已取消', value: 'cancelled' },
-          ]}
-        />
-        <Text type="secondary">共 {total} 条记录</Text>
       </div>
       {total === 0 && !loading && (
         <Empty
           description="暂无同步记录，请先执行数据同步以采集贡献者数据"
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          style={{ padding: '20px 0' }}
+          style={{ padding: '48px 0' }}
         />
       )}
       {total > 0 && (
@@ -3979,6 +4155,7 @@ function SyncHistoryTab() {
           dataSource={records}
           loading={loading}
           rowKey="id"
+          scroll={{ x: 'max-content' }}
           pagination={{
             ...pagination,
             total,
@@ -4090,6 +4267,7 @@ function ScheduleSettingsPanel() {
   const [scheduleLoading, setScheduleLoading] = useState(true)
   const [scheduleSaving, setScheduleSaving] = useState(false)
   const [cronModalOpen, setCronModalOpen] = useState(false)
+  const watchedFullCron = Form.useWatch('scheduled_full_cron', scheduleForm) || schedule?.full_cron || '0 2 * * *'
 
   useEffect(() => {
     let cancelled = false
@@ -4099,9 +4277,11 @@ function ScheduleSettingsPanel() {
         const data = await getSyncSchedule()
         if (!cancelled) {
           setSchedule(data)
-          scheduleForm.setFieldValue('scheduled_enabled', data.enabled)
-          scheduleForm.setFieldValue('scheduled_full_cron', data.full_cron)
-          scheduleForm.setFieldValue('scheduled_incremental_interval', data.incremental_interval_minutes)
+          scheduleForm.setFieldsValue({
+            scheduled_enabled: data.enabled,
+            scheduled_full_cron: data.full_cron || '0 2 * * *',
+            scheduled_incremental_interval: data.incremental_interval_minutes,
+          })
         }
       } catch { /* ignore */ } finally {
         if (!cancelled) setScheduleLoading(false)
@@ -4114,17 +4294,23 @@ function ScheduleSettingsPanel() {
   const handleScheduleSave = async () => {
     try {
       const values = await scheduleForm.validateFields()
+      const fullCron = values.scheduled_full_cron || schedule?.full_cron || '0 2 * * *'
       setScheduleSaving(true)
       await updateSyncSchedule({
         enabled: values.scheduled_enabled,
-        full_cron: values.scheduled_full_cron,
+        full_cron: fullCron,
         incremental_interval_minutes: values.scheduled_incremental_interval,
       })
       message.success('定时同步设置已保存，Scheduler 将在下次重载时生效')
       window.dispatchEvent(new CustomEvent('settings-updated'))
       const data = await getSyncSchedule()
       setSchedule(data)
-    } catch (err) {
+      scheduleForm.setFieldsValue({
+        scheduled_enabled: data.enabled,
+        scheduled_full_cron: data.full_cron || fullCron,
+        scheduled_incremental_interval: data.incremental_interval_minutes,
+      })
+    } catch {
       message.error('保存定时同步设置失败')
     } finally {
       setScheduleSaving(false)
@@ -4132,10 +4318,10 @@ function ScheduleSettingsPanel() {
   }
 
   const cardStyle = {
-    background: '#fff',
+    background: 'var(--surface-raised)',
     borderRadius: 12,
-    boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
-    border: '1px solid #f0f0f0',
+    boxShadow: 'var(--shadow-card)',
+    border: '1px solid var(--border-subtle)',
   }
 
   const cronToText = (expr: string) => {
@@ -4153,67 +4339,72 @@ function ScheduleSettingsPanel() {
 
   return (
     <Spin spinning={scheduleLoading}>
-      <Card size="small" style={cardStyle} bodyStyle={{ padding: '24px 32px' }}
-        title={
-          <Space>
-            <ClockCircleOutlined style={{ color: '#722ed1', fontSize: 18 }} />
-            <span style={{ fontWeight: 600 }}>定时同步设置</span>
-          </Space>
-        }
-        extra={
-          <Space>
-            <Form form={scheduleForm} style={{ marginBottom: 0 }}>
+      <Form form={scheduleForm} style={{ marginBottom: 0 }}>
+        <Form.Item
+          name="scheduled_full_cron"
+          hidden
+          rules={[{ required: true, message: '请设置全量同步时间' }]}
+        >
+          <Input />
+        </Form.Item>
+        <Card size="small" style={cardStyle} bodyStyle={{ padding: '24px 32px' }}
+          title={
+            <Space>
+              <ClockCircleOutlined style={{ color: 'var(--brand-600)', fontSize: 18 }} />
+              <span style={{ fontWeight: 600 }}>定时同步设置</span>
+            </Space>
+          }
+          extra={
+            <Space>
               <Form.Item name="scheduled_enabled" valuePropName="checked" style={{ marginBottom: 0 }}>
                 <Switch size="small" checkedChildren="开" unCheckedChildren="关" />
               </Form.Item>
-            </Form>
-            <Text type="secondary" style={{ fontSize: 12 }}>启用定时</Text>
-          </Space>
-        }
-      >
-        <Descriptions bordered size="small" column={1}
-          style={{ marginBottom: 0 }}
-        >
-          <Descriptions.Item label={
-            <Space><RocketOutlined style={{ color: '#fa8c16' }} /><span>每日校准时间</span></Space>
-          }>
-            <Space>
-              <Tag color="purple" style={{ padding: '4px 12px', fontSize: 13 }}>{cronToText(schedule?.full_cron || '0 2 * * *')}</Tag>
-              <Text type="secondary" style={{ fontSize: 11 }}>{schedule?.full_cron || '0 2 * * *'}</Text>
-              <Button type="link" size="small" onClick={() => setCronModalOpen(true)}>修改</Button>
+              <Text type="secondary" style={{ fontSize: 12 }}>启用定时</Text>
             </Space>
-          </Descriptions.Item>
-          <Descriptions.Item label={
-            <Space><ReloadOutlined style={{ color: '#13c2c2' }} /><span>增量同步间隔</span></Space>
-          }>
-            <Space>
-              <Form form={scheduleForm}>
+          }
+        >
+          <Descriptions bordered size="small" column={1}
+            style={{ marginBottom: 0 }}
+          >
+            <Descriptions.Item label={
+              <Space><RocketOutlined style={{ color: 'var(--status-warning)' }} /><span>每日校准时间</span></Space>
+            }>
+              <Space>
+                <Tag color="blue" style={{ padding: '4px 12px', fontSize: 13 }}>{cronToText(watchedFullCron)}</Tag>
+                <Text type="secondary" style={{ fontSize: 11 }}>{watchedFullCron}</Text>
+                <Button type="link" size="small" onClick={() => setCronModalOpen(true)}>修改</Button>
+              </Space>
+            </Descriptions.Item>
+            <Descriptions.Item label={
+              <Space><ReloadOutlined style={{ color: 'var(--brand-500)' }} /><span>增量同步间隔</span></Space>
+            }>
+              <Space>
                 <Form.Item name="scheduled_incremental_interval" style={{ marginBottom: 0, display: 'inline-block' }}>
                   <InputNumber min={30} max={1440} step={30} style={{ width: 140 }} addonAfter="分钟" />
                 </Form.Item>
-              </Form>
-              <Text type="secondary" style={{ fontSize: 11 }}>
-                当前 {(schedule?.incremental_interval_minutes ?? 360) / 60} 小时
-              </Text>
-            </Space>
-          </Descriptions.Item>
-        </Descriptions>
+                <Text type="secondary" style={{ fontSize: 11 }}>
+                  当前 {(schedule?.incremental_interval_minutes ?? 360) / 60} 小时
+                </Text>
+              </Space>
+            </Descriptions.Item>
+          </Descriptions>
 
-        <Divider style={{ margin: '16px 0' }} />
+          <Divider style={{ margin: '16px 0' }} />
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            每日校准与增量同步都只采集新增数据；需要重建全部画像时，请在手动同步中执行“全量”
-          </Text>
-          <Button type="primary" loading={scheduleSaving} onClick={handleScheduleSave}>
-            保存设置
-          </Button>
-        </div>
-      </Card>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              每日校准与增量同步都只采集新增数据；需要重建全部画像时，请在手动同步中执行“全量”
+            </Text>
+            <Button type="primary" loading={scheduleSaving} onClick={handleScheduleSave}>
+              保存设置
+            </Button>
+          </div>
+        </Card>
+      </Form>
 
       <CronModal
         open={cronModalOpen}
-        cron={schedule?.full_cron || '0 2 * * *'}
+        cron={watchedFullCron}
         onChange={(newCron) => {
           scheduleForm.setFieldValue('scheduled_full_cron', newCron)
         }}
@@ -4232,7 +4423,6 @@ function SyncTab({ selectedRepo }: { selectedRepo?: string }) {
     <Card size="small" bordered={false} style={{ borderRadius: 12 }} bodyStyle={{ padding: '0 0 0 0' }}>
       <Tabs
         tabPosition="left"
-        destroyInactiveTabPane
         items={[
           {
             key: 'manual',
@@ -4367,7 +4557,6 @@ function ContributorBoard() {
        <Tabs
         activeKey={activeTab}
         items={tabItems}
-        destroyInactiveTabPane
         onChange={(key) => {
           setActiveTab(key as typeof activeTab)
         }}
@@ -4383,6 +4572,7 @@ function ContributorBoard() {
 function EChartsBarChart({ data }: { data: Array<{ date: string; merged_pr_count: number; code_additions: number; code_deletions: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
+  const p = useChartPalette()
 
   useEffect(() => {
     if (!ref.current) return
@@ -4390,40 +4580,97 @@ function EChartsBarChart({ data }: { data: Array<{ date: string; merged_pr_count
     const dates = data.map(d => d.date)
     const values = data.map(d => d.merged_pr_count)
     chartRef.current.setOption({
-      tooltip: { trigger: 'axis' },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        textStyle: { color: p.text },
+      },
       grid: { left: 40, right: 20, top: 30, bottom: 30 },
-      xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 11 } },
-      yAxis: { type: 'value' },
-      series: [{ type: 'bar', data: values, itemStyle: { color: '#1890ff' } }],
+      xAxis: {
+        type: 'category',
+        data: dates,
+        axisLine: { lineStyle: { color: p.axis } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 11, color: p.textTertiary },
+      },
+      yAxis: {
+        type: 'value',
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: p.textTertiary },
+        splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
+      },
+      series: [{ type: 'bar', data: values, itemStyle: { color: p.brand, borderRadius: [4, 4, 0, 0] } }],
     })
     const onResize = () => chartRef.current?.resize()
     window.addEventListener('resize', onResize)
     return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
-  }, [data])
+  }, [data, p])
 
   return <div ref={ref} style={{ width: '100%', height: '100%' }} />
 }
 
-function EChartsLineChart<T extends { date: string }>({ data, series }: {
+function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
   data: T[]
-  series: Array<{ name: string; dataKey: string; color: string }>
+  series: Array<{ name: string; dataKey: string; color: string; yAxisIndex?: number }>
+  yAxes?: Array<{ name?: string }>
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
+  const p = useChartPalette()
 
   useEffect(() => {
     if (!ref.current) return
     chartRef.current = echarts.init(ref.current)
     const dates = data.map(d => d.date)
+    const hasRightAxis = series.some(s => (s.yAxisIndex ?? 0) === 1)
     chartRef.current.setOption({
-      tooltip: { trigger: 'axis' },
-      legend: { data: series.map(s => s.name), top: 0, textStyle: { fontSize: 11 } },
-      grid: { left: 40, right: 20, top: 35, bottom: 30 },
-      xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 11 } },
-      yAxis: { type: 'value' },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        textStyle: { color: p.text },
+      },
+      legend: { data: series.map(s => s.name), top: 0, textStyle: { fontSize: 11, color: p.textSecondary } },
+      grid: { left: 48, right: hasRightAxis ? 56 : 20, top: hasRightAxis ? 45 : 35, bottom: 30 },
+      xAxis: {
+        type: 'category',
+        data: dates,
+        axisLine: { lineStyle: { color: p.axis } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 11, color: p.textTertiary },
+      },
+      yAxis: hasRightAxis
+        ? [
+            {
+              type: 'value' as const,
+              name: yAxes?.[0]?.name,
+              nameTextStyle: { color: p.textTertiary },
+              axisLine: { lineStyle: { color: p.axis } },
+              axisLabel: { color: p.textTertiary },
+              splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
+            },
+            {
+              type: 'value' as const,
+              name: yAxes?.[1]?.name,
+              nameTextStyle: { color: p.textTertiary },
+              position: 'right' as const,
+              axisLine: { lineStyle: { color: p.axis } },
+              axisLabel: { color: p.textTertiary },
+              splitLine: { show: false },
+            },
+          ]
+        : {
+            type: 'value' as const,
+            axisLine: { show: false },
+            axisLabel: { color: p.textTertiary },
+            splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
+          },
       series: series.map(s => ({
         name: s.name,
         type: 'line' as const,
+        ...(hasRightAxis ? { yAxisIndex: s.yAxisIndex ?? 0 } : {}),
         data: data.map(d => Number((d as Record<string, unknown>)[s.dataKey] ?? 0)),
         smooth: true,
         lineStyle: { color: s.color },
@@ -4433,7 +4680,7 @@ function EChartsLineChart<T extends { date: string }>({ data, series }: {
     const onResize = () => chartRef.current?.resize()
     window.addEventListener('resize', onResize)
     return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
-  }, [data, series])
+  }, [data, series, yAxes, p])
 
   return <div ref={ref} style={{ width: '100%', height: '100%' }} />
 }
@@ -4441,25 +4688,33 @@ function EChartsLineChart<T extends { date: string }>({ data, series }: {
 function EChartsPieChart({ data }: { data: Array<{ name: string; value: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
+  const p = useChartPalette()
 
   useEffect(() => {
     if (!ref.current) return
     chartRef.current = echarts.init(ref.current)
     chartRef.current.setOption({
-      tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
-      legend: { orient: 'vertical', right: 10, top: 'center', textStyle: { fontSize: 11 } },
+      color: p.series,
+      tooltip: {
+        trigger: 'item',
+        formatter: '{b}: {c} ({d}%)',
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        textStyle: { color: p.text },
+      },
+      legend: { orient: 'vertical', right: 10, top: 'center', textStyle: { fontSize: 11, color: p.textSecondary } },
       series: [{
         type: 'pie' as const,
         radius: ['35%', '65%'],
         center: ['40%', '50%'],
         data,
-        label: { fontSize: 11 },
+        label: { fontSize: 11, color: p.textSecondary },
       }],
     })
     const onResize = () => chartRef.current?.resize()
     window.addEventListener('resize', onResize)
     return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
-  }, [data])
+  }, [data, p])
 
   return <div ref={ref} style={{ width: '100%', height: '100%' }} />
 }
@@ -4467,65 +4722,143 @@ function EChartsPieChart({ data }: { data: Array<{ name: string; value: number }
 function CommitTypeBarChart({ data }: { data: Array<{ commit_type: string; count: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
+  const p = useChartPalette()
 
   useEffect(() => {
     if (!ref.current) return
     chartRef.current = echarts.init(ref.current)
     const sorted = [...data].sort((a, b) => b.count - a.count)
     chartRef.current.setOption({
-      tooltip: { trigger: 'axis' },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        textStyle: { color: p.text },
+      },
       grid: { left: 80, right: 20, top: 20, bottom: 30 },
-      xAxis: { type: 'value' },
-      yAxis: { type: 'category', data: sorted.map(d => d.commit_type), axisLabel: { fontSize: 11 } },
+      xAxis: {
+        type: 'value',
+        axisLine: { show: false },
+        axisLabel: { color: p.textTertiary },
+        splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
+      },
+      yAxis: {
+        type: 'category',
+        data: sorted.map(d => d.commit_type),
+        axisLine: { lineStyle: { color: p.axis } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 11, color: p.textTertiary },
+      },
       series: [{
         type: 'bar' as const,
         data: sorted.map(d => d.count),
-        itemStyle: { color: '#722ed1' },
-        label: { show: true, position: 'right' as const, fontSize: 11 },
+        itemStyle: { color: p.brand, borderRadius: [0, 4, 4, 0] },
+        label: { show: true, position: 'right' as const, fontSize: 11, color: p.textSecondary },
       }],
     })
     const onResize = () => chartRef.current?.resize()
     window.addEventListener('resize', onResize)
     return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
-  }, [data])
+  }, [data, p])
 
   return <div ref={ref} style={{ width: '100%', height: '100%' }} />
 }
 
+const HEATMAP_WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+
 function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_count: number; weekDay: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
+  const p = useChartPalette()
 
   useEffect(() => {
-    if (!ref.current) return
+    if (!ref.current || !data.length) return
     chartRef.current = echarts.init(ref.current)
-    const heatData = data.map(d => [d.weekDay, new Date(d.date).getMonth(), d.commit_count] as [number, number, number])
-    const maxVal = Math.max(...heatData.map(d => d[2]), 1)
+    const sorted = [...data].sort((a, b) => a.date.localeCompare(b.date))
+    const firstDate = dayjs(sorted[0].date)
+    const firstWeekday = (firstDate.day() + 6) % 7 // 0=周一 .. 6=周日
+    const gridStart = firstDate.subtract(firstWeekday, 'day')
+
+    let maxWeekIdx = 0
+    let maxVal = 1
+    const heatData = sorted.map(d => {
+      const dt = dayjs(d.date)
+      const dayDiff = Math.max(0, dt.diff(gridStart, 'day'))
+      const weekIdx = Math.floor(dayDiff / 7)
+      const weekdayIdx = (dt.day() + 6) % 7
+      if (weekIdx > maxWeekIdx) maxWeekIdx = weekIdx
+      if (d.commit_count > maxVal) maxVal = d.commit_count
+      return {
+        value: [weekIdx, weekdayIdx, d.commit_count] as [number, number, number],
+        name: d.date,
+      }
+    })
+
+    const totalWeeks = Math.max(maxWeekIdx + 1, 1)
+    const weekLabels = Array.from({ length: totalWeeks }, (_, w) =>
+      gridStart.add(w * 7, 'day').format('MM/DD'),
+    )
+
     chartRef.current.setOption({
       tooltip: {
-        formatter: (params: { value: [number, number, number] }) => {
-          const [wd, m, cnt] = params.value
-          return `${wd} 周 / ${m + 1} 月<br/>贡献 ${cnt} 次`
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        textStyle: { color: p.text },
+        formatter: (params: { value: [number, number, number]; name?: string }) => {
+          const [weekIdx, wd, cnt] = params.value
+          const dateLabel = params.name || `第 ${weekIdx + 1} 周`
+          const dayLabel = HEATMAP_WEEKDAY_LABELS[wd] ?? ''
+          return `${dateLabel} (${dayLabel})<br/>贡献 ${cnt} 次`
         },
       },
-      grid: { left: 40, right: 20, top: 20, bottom: 30 },
-      xAxis: { type: 'category', data: Array.from({ length: 53 }, (_, i) => `W${i + 1}`), axisLabel: { fontSize: 10 } },
+      grid: { left: 46, right: 20, top: 20, bottom: 48 },
+      xAxis: {
+        type: 'category',
+        data: weekLabels,
+        splitArea: { show: false },
+        axisLine: { lineStyle: { color: p.axis } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 10, color: p.textTertiary },
+      },
       yAxis: {
         type: 'category' as const,
-        data: ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'],
-        axisLabel: { fontSize: 10 },
+        data: HEATMAP_WEEKDAY_LABELS,
+        inverse: true,
+        splitArea: { show: false },
+        axisLine: { lineStyle: { color: p.axis } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 10, color: p.textTertiary },
       },
-      visualMap: { min: 0, max: maxVal, calculable: true, orient: 'horizontal' as const, left: 'center', bottom: 0, textStyle: { fontSize: 10 } },
+      visualMap: {
+        min: 0,
+        max: maxVal,
+        dimension: 2,
+        calculable: true,
+        orient: 'horizontal' as const,
+        left: 'center',
+        bottom: 0,
+        textStyle: { fontSize: 10, color: p.textTertiary },
+        inRange: {
+          color: p.isDark
+            ? [p.grid, p.brandSoft, p.brand, p.info]
+            : [p.grid, p.brandSoft, p.info, p.brand],
+        },
+      },
       series: [{
         type: 'heatmap' as const,
         data: heatData,
         label: { show: false },
+        itemStyle: {
+          borderColor: p.grid,
+          borderWidth: 1,
+          borderRadius: 2,
+        },
       }],
     })
     const onResize = () => chartRef.current?.resize()
     window.addEventListener('resize', onResize)
     return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
-  }, [data])
+  }, [data, p])
 
   return <div ref={ref} style={{ width: '100%', height: '100%' }} />
 }

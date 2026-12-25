@@ -22,6 +22,7 @@ import {
   Tooltip as AntdTooltip,
   Typography,
 } from 'antd'
+import { SyncOutlined } from '@ant-design/icons'
 import { useQuery, useQueries } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import {
@@ -52,6 +53,13 @@ import type {
 } from '../services/resourceMetrics'
 import NpuOccupancyTrend from './NpuOccupancyTrend'
 import NpuQueueDemand from './NpuQueueDemand'
+import {
+  type ChartTheme,
+  rechartsAxisProps,
+  rechartsGridProps,
+  rechartsTooltipProps,
+  useChartTheme,
+} from '../components/charts/chartTheme'
 
 const { Title, Text } = Typography
 
@@ -60,10 +68,12 @@ const formatMemory = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(
 const formatNpu = (value: number) => `${value.toFixed(0)} 卡`
 
 const percent = (used: number, total: number) => (total > 0 ? Math.round(Math.min((used / total) * 100, 100)) : 0)
-const usageColor = (value: number) => (value >= 90 ? '#ff4d4f' : value >= 50 ? '#1677ff' : '#52c41a')
-
-const CLUSTER_COLORS = ['#1677ff', '#52c41a', '#faad14', '#ff4d4f', '#722ed1', '#13c2c2']
-const NODE_COLORS = ['#1677ff', '#52c41a', '#faad14', '#ff4d4f', '#722ed1', '#13c2c2', '#eb2f96', '#fa8c16', '#a0d911', '#2f54eb']
+const usageColor = (value: number, ct: ChartTheme) => (value >= 90 ? ct.danger : value >= 50 ? ct.primary : ct.success)
+const buildNodePalette = (ct: ChartTheme) => (
+  ct.isDark
+    ? [...ct.series, '#6bb89e', '#d9a473', '#8ca8e6']
+    : [...ct.series, '#2e856e', '#c97d32', '#4c6fc4']
+)
 
 // Keep hardware pools together in the realtime view.  New pools are configured
 // as regular Kubernetes clusters, so the model is inferred from the display
@@ -138,37 +148,48 @@ const mergeClusterSummaries = (summaries: ClusterResourceSummary[], cardName: st
 }
 
 function ResourceUsage({ summary }: { summary: ClusterResourceSummary }) {
+  const ct = useChartTheme()
   const cpuPct = percent(summary.used.cpu_cores, summary.total.cpu_cores)
   const memPct = percent(summary.used.memory_bytes, summary.total.memory_bytes)
   const npuPct = percent(summary.used.npu, summary.total.npu)
 
   return (
-    <Space direction="vertical" style={{ width: '100%' }} size="small">
+    <Space direction="vertical" style={{ width: '100%' }} size={10}>
       <div>
-        <Text>CPU {formatCpu(summary.used.cpu_cores)} / {formatCpu(summary.total.cpu_cores)}</Text>
-        <Progress percent={cpuPct} strokeColor={usageColor(cpuPct)} status="normal" size="small" />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+          <Text>CPU</Text>
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCpu(summary.used.cpu_cores)} / {formatCpu(summary.total.cpu_cores)}</Text>
+        </div>
+        <Progress percent={cpuPct} strokeColor={usageColor(cpuPct, ct)} status="normal" size="small" />
       </div>
       <div>
-        <Text>内存 {formatMemory(summary.used.memory_bytes)} / {formatMemory(summary.total.memory_bytes)}</Text>
-        <Progress percent={memPct} strokeColor={usageColor(memPct)} status="normal" size="small" />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+          <Text>内存</Text>
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{formatMemory(summary.used.memory_bytes)} / {formatMemory(summary.total.memory_bytes)}</Text>
+        </div>
+        <Progress percent={memPct} strokeColor={usageColor(memPct, ct)} status="normal" size="small" />
       </div>
       <div>
-        <Text>NPU {formatNpu(summary.used.npu)} / {formatNpu(summary.total.npu)}</Text>
-        <Progress percent={npuPct} strokeColor={usageColor(npuPct)} status="normal" size="small" />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+          <Text>NPU</Text>
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNpu(summary.used.npu)} / {formatNpu(summary.total.npu)}</Text>
+        </div>
+        <Progress percent={npuPct} strokeColor={usageColor(npuPct, ct)} status="normal" size="small" />
       </div>
     </Space>
   )
 }
 
 function NodeResourceTable({ data }: { data: ResourceNodeInfo[] }) {
+  const ct = useChartTheme()
   const visibleNodes = data.filter(record => record.total.npu > 0)
   const renderUsage = (used: number, total: number, available: number, formatter: (value: number) => string) => {
     const value = percent(used, total)
     return (
       <Space direction="vertical" size={2} style={{ width: '100%' }}>
-        <Text>{formatter(used)} / {formatter(total)}</Text>
-        <Progress percent={value} strokeColor={usageColor(value)} status="normal" size="small" />
-        <Text type="secondary">可用 {formatter(available)}</Text>
+        <Text style={{ fontVariantNumeric: 'tabular-nums' }}>{formatter(used)} / {formatter(total)}</Text>
+        <Progress percent={value} strokeColor={usageColor(value, ct)} status="normal" size="small" />
+        <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>可用 {formatter(available)}</Text>
       </Space>
     )
   }
@@ -179,6 +200,7 @@ function NodeResourceTable({ data }: { data: ResourceNodeInfo[] }) {
       dataSource={visibleNodes}
       pagination={false}
       scroll={{ x: 900 }}
+      locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前集群暂无 NPU 节点数据" style={{ padding: '24px 0' }} /> }}
       columns={[
         { title: 'Node', dataIndex: 'node_name', width: 220 },
         { title: 'CPU', render: (_, record) => renderUsage(record.used.cpu_cores, record.total.cpu_cores, record.available.cpu_cores, formatCpu), width: 220 },
@@ -204,6 +226,7 @@ function PodTable({ data }: { data: ResourcePodInfo[] }) {
         onChange: (_, size) => setPageSize(size),
       }}
       scroll={{ x: 1060 }}
+      locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前暂无执行中 Pod" style={{ padding: '24px 0' }} /> }}
       columns={[
         {
           title: '集群',
@@ -214,7 +237,7 @@ function PodTable({ data }: { data: ResourcePodInfo[] }) {
             return (
               <Space size={6}>
                 <span>{clusterName}</span>
-                {hardware ? <Tag color={HARDWARE_TAG_COLORS[hardware]}>{hardware}</Tag> : null}
+                {hardware ? <Tag bordered={false} color={HARDWARE_TAG_COLORS[hardware]}>{hardware}</Tag> : null}
               </Space>
             )
           },
@@ -245,7 +268,7 @@ function PodTable({ data }: { data: ResourcePodInfo[] }) {
         {
           title: '状态',
           width: 120,
-          render: (_, record) => <Tag color={record.phase === 'Running' ? 'green' : record.phase === 'Failed' ? 'red' : 'blue'}>{record.phase}</Tag>,
+          render: (_, record) => <Tag bordered={false} color={record.phase === 'Running' ? 'green' : record.phase === 'Failed' ? 'red' : 'blue'}>{record.phase}</Tag>,
           filters: Array.from(new Set(data.map(record => record.phase).filter((phase): phase is string => Boolean(phase))))
             .sort()
             .map(value => ({ text: value, value })),
@@ -308,7 +331,17 @@ function NpuTrendTooltipContent({ active, payload, label }: TrendTooltipProps) {
   }
 
   return (
-    <div style={{ background: '#fff', border: '1px solid #eee', padding: 12, borderRadius: 4, maxWidth: 500 }}>
+    <div
+      style={{
+        background: 'var(--surface-raised)',
+        color: 'var(--text-primary)',
+        border: '1px solid var(--border-subtle)',
+        padding: 12,
+        borderRadius: 'var(--radius-comfortable)',
+        maxWidth: 500,
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
       <Text strong>{dayjs(label).format('YYYY-MM-DD HH:mm')}</Text>
       {clusterEntries.map(({ clusterId, clusterName, entries }) => {
         const utilEntry = entries.find((e) => e.dataKey.startsWith('npu_utilization_'))
@@ -317,7 +350,7 @@ function NpuTrendTooltipContent({ active, payload, label }: TrendTooltipProps) {
         const topPods: TopPodInfo[] = utilEntry?.payload?.[`top_pods_${clusterId}`] || []
 
         return (
-          <div key={clusterId} style={{ marginTop: 8, borderTop: '1px solid #f0f0f0', paddingTop: 8 }}>
+          <div key={clusterId} style={{ marginTop: 8, borderTop: '1px solid var(--border-subtle)', paddingTop: 8 }}>
             <Text strong style={{ fontSize: 13 }}>{clusterName || `集群 ${clusterId}`}</Text>
             <div style={{ fontSize: 12 }}>
               {utilEntry && <div style={{ color: utilEntry.color }}>NPU 利用率: {utilEntry.value.toFixed(1)}%</div>}
@@ -410,7 +443,17 @@ function mergeNodeTrendClusters(data: NodeMetricsResponse | undefined): NodeMetr
 function NodeTrendTooltipContent({ active, payload, label }: TrendTooltipProps) {
   if (!active || !payload || payload.length === 0) return null
   return (
-    <div style={{ background: '#fff', border: '1px solid #eee', padding: 12, borderRadius: 4, maxWidth: 400 }}>
+    <div
+      style={{
+        background: 'var(--surface-raised)',
+        color: 'var(--text-primary)',
+        border: '1px solid var(--border-subtle)',
+        padding: 12,
+        borderRadius: 'var(--radius-comfortable)',
+        maxWidth: 400,
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
       <Text strong>{dayjs(label).format('YYYY-MM-DD HH:mm')}</Text>
       {payload.map((p) => {
         const nodeName = p.dataKey?.replace(/^npu_/, '')
@@ -433,6 +476,8 @@ function NodeTrendTooltipContent({ active, payload, label }: TrendTooltipProps) 
 }
 
 function NodeSparkline({ metrics, timeRange }: { metrics: NodeMetricPoint[]; timeRange: string }) {
+  const ct = useChartTheme()
+  const tooltipProps = rechartsTooltipProps(ct)
   const data = metrics.map(m => ({
     timeLabel: dayjs(m.collected_at).format(timeRange === '1h' || timeRange === '24h' ? 'HH:mm' : 'MM-DD HH:mm'),
     npu: m.npu_utilization,
@@ -443,25 +488,38 @@ function NodeSparkline({ metrics, timeRange }: { metrics: NodeMetricPoint[]; tim
         <Line
           type="monotone"
           dataKey="npu"
-          stroke="#1677ff"
+          stroke={ct.primary}
           strokeWidth={2}
           dot={false}
           connectNulls
           unit="%"
         />
-        <XAxis dataKey="timeLabel" tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={30} />
+        <XAxis
+          {...rechartsAxisProps(ct)}
+          dataKey="timeLabel"
+          tick={{ fill: ct.textSecondary, fontSize: 10 }}
+          interval="preserveStartEnd"
+          minTickGap={30}
+        />
         <YAxis domain={[0, 100]} hide />
         <Tooltip
+          {...tooltipProps}
+          cursor={{ stroke: ct.axisLine, strokeDasharray: '3 3' }}
           formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'NPU 利用率']}
-          labelStyle={{ fontSize: 12 }}
+          labelStyle={{ ...tooltipProps.labelStyle, fontSize: 12 }}
         />
       </LineChart>
     </ResponsiveContainer>
   )
 }
 
-function NpuTrendTab() {
+function NpuTrendTab({ active }: { active: boolean }) {
   const navigate = useNavigate()
+  const ct = useChartTheme()
+  const nodePalette = useMemo(() => buildNodePalette(ct), [ct])
+  const tooltipProps = useMemo(() => rechartsTooltipProps(ct), [ct])
+  const axisProps = useMemo(() => rechartsAxisProps(ct), [ct])
+  const gridProps = useMemo(() => rechartsGridProps(ct), [ct])
   const [timeRange, setTimeRange] = useState<string>('24h')
   const [selectedClusters] = useState<number[]>([])
   const [selectedNodes] = useState<string[]>([])
@@ -504,12 +562,12 @@ function NpuTrendTab() {
   const { data: metricsData, isLoading: metricsLoading } = useNpuMetrics({
     cluster_ids: activeClusterIds.length > 0 ? activeClusterIds : undefined,
     time_range: timeRange,
-  })
+  }, { active })
 
   const { data: nodeMetricsData } = useNodeMetrics({
     cluster_ids: activeClusterIds.length > 0 ? activeClusterIds : undefined,
     time_range: timeRange,
-  })
+  }, { active })
 
   const trendMetricsData = useMemo(() => mergeNpuTrendClusters(metricsData), [metricsData])
   const trendNodeMetricsData = useMemo(() => mergeNodeTrendClusters(nodeMetricsData), [nodeMetricsData])
@@ -607,94 +665,104 @@ function NpuTrendTab() {
 
   if (metricsLoading && !metricsData) {
     return (
-      <div style={{ padding: 24 }}>
+      <Card>
         <Skeleton active paragraph={{ rows: 6 }} />
-      </div>
+      </Card>
     )
   }
 
   if (allClusters.length === 0) {
     return (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="暂无已启用的算力资源池"
-        style={{ margin: '48px 0' }}
-      >
-        <Space direction="vertical" size="small">
-          <Text type="secondary">请先在资源看板配置中添加 Kubernetes 集群并启用监控。</Text>
-          <Button type="primary" onClick={() => navigate('/admin/resource-dashboard-config')}>
-            去配置资源池
-          </Button>
-        </Space>
-      </Empty>
+      <Card>
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="暂无已启用的算力资源池"
+          style={{ padding: '48px 0' }}
+        >
+          <Space direction="vertical" size="small">
+            <Text type="secondary">请先在资源看板配置中添加 Kubernetes 集群并启用监控。</Text>
+            <Button type="primary" onClick={() => navigate('/admin/resource-dashboard-config')}>
+              去配置资源池
+            </Button>
+          </Space>
+        </Empty>
+      </Card>
     )
   }
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Card size="small">
-        <Radio.Group value={timeRange} onChange={e => setTimeRange(e.target.value)} optionType="button" buttonStyle="solid">
-          <Radio.Button value="1h">近1小时</Radio.Button>
-          <Radio.Button value="24h">近24小时</Radio.Button>
-          <Radio.Button value="7d">近7天</Radio.Button>
-          <Radio.Button value="30d">近30天</Radio.Button>
-        </Radio.Group>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <Space size={10} align="center" wrap>
+            <Text type="secondary">时间范围</Text>
+            <Radio.Group value={timeRange} onChange={e => setTimeRange(e.target.value)} optionType="button" buttonStyle="solid">
+              <Radio.Button value="1h">近1小时</Radio.Button>
+              <Radio.Button value="24h">近24小时</Radio.Button>
+              <Radio.Button value="7d">近7天</Radio.Button>
+              <Radio.Button value="30d">近30天</Radio.Button>
+            </Radio.Group>
+          </Space>
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            已覆盖 {activeClusterIds.length} 个资源池
+          </Text>
+        </div>
       </Card>
 
       {clusterSummaries.length > 0 && (
         <Row gutter={[16, 16]}>
           {clusterSummaries.map(cs => {
-            const avgColor = usageColor(cs.cluster_avg)
+            const avgColor = usageColor(cs.cluster_avg, ct)
             return (
               <Col key={cs.cluster_id} xs={24} sm={12} lg={8}>
                 <Card
                   size="small"
                   title={<span style={{ fontSize: 15, fontWeight: 600 }}>{cs.cluster_name} 汇总</span>}
-                  bodyStyle={{ padding: 20 }}
-                  style={{ borderLeft: `4px solid ${avgColor}` }}
+                  styles={{ body: { padding: 20 } }}
+                  style={{ height: '100%', borderLeft: `4px solid ${avgColor}` }}
                 >
                   <Row gutter={[16, 16]} align="middle">
-                    <Col span={12}>
+                    <Col xs={12} sm={12}>
                       <Statistic
                         title={
                           <AntdTooltip title="所选时间范围内，集群内所有机器 NPU 利用率均值的平均值。先计算每台机器在选定时段的平均利用率，再对所有机器取均值，反映集群整体利用率水平。">
-                            <span style={{ fontSize: 13, cursor: 'help', borderBottom: '1px dashed #999' }}>集群均值</span>
+                            <span style={{ fontSize: 13, cursor: 'help', borderBottom: '1px dashed var(--border-strong)' }}>集群均值</span>
                           </AntdTooltip>
                         }
                         value={cs.cluster_avg}
                         precision={1}
                         suffix="%"
-                        valueStyle={{ color: avgColor, fontSize: 32, fontWeight: 700 }}
+                        valueStyle={{ color: avgColor, fontSize: 32, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
                       />
                     </Col>
-                    <Col span={12}>
+                    <Col xs={12} sm={12}>
                       <Statistic
                         title={<span style={{ fontSize: 13 }}>机器数</span>}
                         value={cs.nodeCount}
                         suffix="台"
-                        valueStyle={{ fontSize: 32, fontWeight: 700 }}
+                        valueStyle={{ fontSize: 32, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
                       />
                     </Col>
-                    <Col span={12}>
+                    <Col xs={12} sm={12}>
                       <Statistic
                         title={<span style={{ fontSize: 13 }}>NPU 总卡数</span>}
                         value={formatNpu(cs.npuTotal)}
-                        valueStyle={{ fontSize: 22 }}
+                        valueStyle={{ fontSize: 22, fontVariantNumeric: 'tabular-nums' }}
                       />
                     </Col>
-                    <Col span={12}>
+                    <Col xs={12} sm={12}>
                       <div>
                         <AntdTooltip title="集群内最高与最低机器利用率均值之差（极差）。极差越大，负载分布越不均匀。判定标准：极差 ≥ 50% 为负载失衡，30%~50% 为轻度不均，< 30% 为负载均衡。">
-                          <Text type="secondary" style={{ fontSize: 13, cursor: 'help', borderBottom: '1px dashed #999' }}>负载均衡度</Text>
+                          <Text type="secondary" style={{ fontSize: 13, cursor: 'help', borderBottom: '1px dashed var(--border-strong)' }}>负载均衡度</Text>
                         </AntdTooltip>
                         <div style={{ marginTop: 8 }}>
                           <Space size={4} wrap>
-                            <span style={{ fontSize: 16, fontWeight: 600 }}>极差 {cs.cluster_spread.toFixed(1)}%</span>
+                            <span style={{ fontSize: 16, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>极差 {cs.cluster_spread.toFixed(1)}%</span>
                             {cs.cluster_spread >= 50
-                              ? <Tag color="red">负载失衡</Tag>
+                              ? <Tag bordered={false} color="red">负载失衡</Tag>
                               : cs.cluster_spread >= 30
-                                ? <Tag color="orange">轻度不均</Tag>
-                                : <Tag color="green">负载均衡</Tag>}
+                                ? <Tag bordered={false} color="orange">轻度不均</Tag>
+                                : <Tag bordered={false} color="green">负载均衡</Tag>}
                           </Space>
                         </div>
                       </div>
@@ -711,28 +779,30 @@ function NpuTrendTab() {
         <Card title="NPU 利用率趋势">
           <ResponsiveContainer width="100%" height={320}>
             <LineChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" />
+              <CartesianGrid {...gridProps} />
               <XAxis
+                {...axisProps}
                 dataKey="timeLabel"
-                tick={{ fontSize: 12 }}
+                tick={{ fill: ct.textSecondary, fontSize: 12 }}
                 angle={-30}
                 textAnchor="end"
                 height={50}
               />
               <YAxis
+                {...axisProps}
                 domain={[0, 100]}
-                label={{ value: 'NPU 利用率 (%)', angle: -90, position: 'insideLeft' }}
+                label={{ value: 'NPU 利用率 (%)', angle: -90, position: 'insideLeft', fill: ct.textSecondary }}
                 tickFormatter={(v: number) => `${v}%`}
               />
-              <Tooltip content={<NpuTrendTooltipContent />} />
-              <Legend formatter={renderLegend} />
+              <Tooltip content={<NpuTrendTooltipContent />} cursor={{ stroke: ct.axisLine, strokeDasharray: '3 3' }} />
+              <Legend formatter={renderLegend} wrapperStyle={{ color: ct.textSecondary }} />
               {trendMetricsData.clusters.map((cluster, index) => (
                 <Line
                   key={cluster.cluster_id}
                   type="monotone"
                   dataKey={`npu_utilization_${cluster.cluster_id}`}
                   name={`${cluster.cluster_name} NPU利用率`}
-                  stroke={CLUSTER_COLORS[index % CLUSTER_COLORS.length]}
+                  stroke={ct.series[index % ct.series.length]}
                   strokeWidth={2}
                   dot={{ r: 2 }}
                   activeDot={{ r: 4 }}
@@ -746,7 +816,7 @@ function NpuTrendTab() {
         </Card>
       ) : (
         <Card title="NPU 利用率趋势">
-          <Empty description="暂无 NPU 趋势数据，请等待采集任务运行" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 NPU 趋势数据，请等待采集任务运行" style={{ padding: '32px 0' }} />
         </Card>
       )}
 
@@ -754,26 +824,31 @@ function NpuTrendTab() {
         <Card title="Pod / PR 数量趋势">
           <ResponsiveContainer width="100%" height={320}>
             <LineChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" />
+              <CartesianGrid {...gridProps} />
               <XAxis
+                {...axisProps}
                 dataKey="timeLabel"
-                tick={{ fontSize: 12 }}
+                tick={{ fill: ct.textSecondary, fontSize: 12 }}
                 angle={-30}
                 textAnchor="end"
                 height={50}
               />
               <YAxis
-                label={{ value: '数量', angle: -90, position: 'insideLeft' }}
+                {...axisProps}
+                label={{ value: '数量', angle: -90, position: 'insideLeft', fill: ct.textSecondary }}
               />
-              <Tooltip />
-              <Legend formatter={renderLegend} />
+              <Tooltip
+                {...tooltipProps}
+                cursor={{ stroke: ct.axisLine, strokeDasharray: '3 3' }}
+              />
+              <Legend formatter={renderLegend} wrapperStyle={{ color: ct.textSecondary }} />
               {trendMetricsData.clusters.map((cluster, index) => (
                 <Line
                   key={`pods-${cluster.cluster_id}`}
                   type="monotone"
                   dataKey={`executing_pods_count_${cluster.cluster_id}`}
                   name={`${cluster.cluster_name} Pod数`}
-                  stroke={CLUSTER_COLORS[index % CLUSTER_COLORS.length]}
+                  stroke={ct.series[index % ct.series.length]}
                   strokeWidth={2}
                   dot={{ r: 2 }}
                   connectNulls
@@ -786,7 +861,7 @@ function NpuTrendTab() {
                   type="monotone"
                   dataKey={`pr_count_${cluster.cluster_id}`}
                   name={`${cluster.cluster_name} PR数`}
-                  stroke={CLUSTER_COLORS[index % CLUSTER_COLORS.length]}
+                  stroke={ct.series[index % ct.series.length]}
                   strokeDasharray="4 4"
                   strokeWidth={1.5}
                   dot={{ r: 2 }}
@@ -818,16 +893,16 @@ function NpuTrendTab() {
               <Card key={cluster.cluster_id} title={`${cluster.cluster_name} — 机器 NPU 利用率趋势`}>
                 <ResponsiveContainer width="100%" height={320}>
                   <LineChart data={nodeChartData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="timeLabel" tick={{ fontSize: 12 }} angle={-30} textAnchor="end" height={50} />
-                    <YAxis domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} />
-                    <Tooltip content={<NodeTrendTooltipContent />} />
-                    <Legend formatter={renderLegend} />
+                    <CartesianGrid {...gridProps} />
+                    <XAxis {...axisProps} dataKey="timeLabel" tick={{ fill: ct.textSecondary, fontSize: 12 }} angle={-30} textAnchor="end" height={50} />
+                    <YAxis {...axisProps} domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} />
+                    <Tooltip content={<NodeTrendTooltipContent />} cursor={{ stroke: ct.axisLine, strokeDasharray: '3 3' }} />
+                    <Legend formatter={renderLegend} wrapperStyle={{ color: ct.textSecondary }} />
                     <ReferenceLine
                       y={clusterAvg}
-                      stroke="#faad14"
+                      stroke={ct.warning}
                       strokeDasharray="6 4"
-                      label={{ value: `集群均值 ${clusterAvg.toFixed(1)}%`, position: 'right', fontSize: 11, fill: '#faad14' }}
+                      label={{ value: `集群均值 ${clusterAvg.toFixed(1)}%`, position: 'right', fontSize: 11, fill: ct.warning }}
                     />
                     {visibleNodes.map((node, i) => (
                       <Line
@@ -835,7 +910,7 @@ function NpuTrendTab() {
                         type="monotone"
                         dataKey={`npu_${node.node_name}`}
                         name={node.node_name}
-                        stroke={NODE_COLORS[i % NODE_COLORS.length]}
+                        stroke={nodePalette[i % nodePalette.length]}
                         strokeWidth={2}
                         dot={{ r: 2 }}
                         connectNulls
@@ -854,6 +929,7 @@ function NpuTrendTab() {
               dataSource={summaryRows}
               pagination={false}
               scroll={{ x: 900 }}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无机器级趋势数据" style={{ padding: '24px 0' }} /> }}
               columns={[
                 {
                   title: '集群',
@@ -880,17 +956,17 @@ function NpuTrendTab() {
                     </Popover>
                   ),
                 },
-                { title: '均值', dataIndex: 'avg', width: 100, render: (v: number) => `${v.toFixed(1)}%`, sorter: (a, b) => a.avg - b.avg },
-                { title: '峰值', dataIndex: 'max', width: 100, render: (v: number) => `${v.toFixed(1)}%` },
-                { title: '最低', dataIndex: 'min', width: 100, render: (v: number) => `${v.toFixed(1)}%` },
-                { title: 'NPU 卡数', dataIndex: 'npu_total', width: 100, render: (v: number) => formatNpu(v) },
+                { title: '均值', dataIndex: 'avg', width: 100, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v.toFixed(1)}%</span>, sorter: (a, b) => a.avg - b.avg },
+                { title: '峰值', dataIndex: 'max', width: 100, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v.toFixed(1)}%</span> },
+                { title: '最低', dataIndex: 'min', width: 100, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v.toFixed(1)}%</span> },
+                { title: 'NPU 卡数', dataIndex: 'npu_total', width: 100, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNpu(v)}</span> },
                 {
                   title: '状态',
                   width: 140,
                   render: (_: unknown, record: NodeSummaryRow) => (
                     <Space size={4} wrap>
-                      {record.avg < 5 && <Tag color="orange">疑似闲置</Tag>}
-                      {record.max >= 100 && <Tag color="red">存在满载</Tag>}
+                      {record.avg < 5 && <Tag bordered={false} color="orange">疑似闲置</Tag>}
+                      {record.max >= 100 && <Tag bordered={false} color="red">存在满载</Tag>}
                     </Space>
                   ),
                 },
@@ -898,21 +974,28 @@ function NpuTrendTab() {
               summary={() => (
                 <>
                   {clusterSummaries.map(cs => (
-                    <Table.Summary.Row key={cs.cluster_id} style={{ background: '#fafafa', fontWeight: 600 }}>
+                    <Table.Summary.Row
+                      key={cs.cluster_id}
+                      style={{
+                        background: 'var(--surface-subtle)',
+                        color: 'var(--text-primary)',
+                        fontWeight: 600,
+                      }}
+                    >
                       <Table.Summary.Cell index={0}>{cs.cluster_name} 汇总</Table.Summary.Cell>
                       <Table.Summary.Cell index={1}>{cs.nodeCount} 台</Table.Summary.Cell>
-                      <Table.Summary.Cell index={2}>{cs.cluster_avg.toFixed(1)}%</Table.Summary.Cell>
+                      <Table.Summary.Cell index={2}><span style={{ fontVariantNumeric: 'tabular-nums' }}>{cs.cluster_avg.toFixed(1)}%</span></Table.Summary.Cell>
                       <Table.Summary.Cell index={3}>—</Table.Summary.Cell>
                       <Table.Summary.Cell index={4}>—</Table.Summary.Cell>
-                      <Table.Summary.Cell index={5}>{formatNpu(cs.npuTotal)}</Table.Summary.Cell>
+                      <Table.Summary.Cell index={5}><span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNpu(cs.npuTotal)}</span></Table.Summary.Cell>
                       <Table.Summary.Cell index={6}>
                         <Space size={4}>
-                          <span>极差 {cs.cluster_spread.toFixed(1)}%</span>
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>极差 {cs.cluster_spread.toFixed(1)}%</span>
                           {cs.cluster_spread >= 50
-                            ? <Tag color="red">负载失衡</Tag>
+                            ? <Tag bordered={false} color="red">负载失衡</Tag>
                             : cs.cluster_spread >= 30
-                              ? <Tag color="orange">轻度不均</Tag>
-                              : <Tag color="green">负载均衡</Tag>}
+                              ? <Tag bordered={false} color="orange">轻度不均</Tag>
+                              : <Tag bordered={false} color="green">负载均衡</Tag>}
                         </Space>
                       </Table.Summary.Cell>
                     </Table.Summary.Row>
@@ -924,15 +1007,16 @@ function NpuTrendTab() {
         </>
       ) : (
         <Card title="机器利用率汇总（按集群分组）">
-          <Empty description="暂无机器级趋势数据" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无机器级趋势数据" style={{ padding: '32px 0' }} />
         </Card>
       )}
     </Space>
   )
 }
 
-function RealtimeDashboardTab() {
+function RealtimeDashboardTab({ active }: { active: boolean }) {
   const navigate = useNavigate()
+  const ct = useChartTheme()
   const [selectedClusters, setSelectedClusters] = useState<number[]>([])
   const [appliedFilters, setAppliedFilters] = useState({ clusterIds: [] as number[] })
   const [selectedClusterSummary, setSelectedClusterSummary] = useState<ClusterResourceSummary | null>(null)
@@ -954,7 +1038,7 @@ function RealtimeDashboardTab() {
     queries: activeClusterIds.map(clusterId => ({
       queryKey: ['cluster-summary', clusterId],
       queryFn: () => getClusterSummary(clusterId),
-      refetchInterval: 60000,
+      refetchInterval: active ? 60000 : false,
       placeholderData: (prev: ClusterResourceSummary | undefined) => prev,
       retry: false,
     })),
@@ -1035,23 +1119,21 @@ function RealtimeDashboardTab() {
 
   if (anyLoading) {
     return (
-      <div style={{ padding: 24 }}>
-        <Skeleton active paragraph={{ rows: 2 }} style={{ marginBottom: 24 }} />
-        <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-          <Col xs={24} md={8}><Card><Skeleton active paragraph={{ rows: 1 }} /></Card></Col>
-          <Col xs={24} md={8}><Card><Skeleton active paragraph={{ rows: 1 }} /></Card></Col>
-        </Row>
-        <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-          <Col xs={24} md={8}><Card><Skeleton active paragraph={{ rows: 1 }} /></Card></Col>
-          <Col xs={24} md={8}><Card><Skeleton active paragraph={{ rows: 1 }} /></Card></Col>
-          <Col xs={24} md={8}><Card><Skeleton active paragraph={{ rows: 1 }} /></Card></Col>
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <Card size="small"><Skeleton active paragraph={{ rows: 1 }} /></Card>
+        <Row gutter={[16, 16]}>
+          {Array.from({ length: 6 }).map((_, index) => (
+            <Col xs={12} sm={12} md={8} xxl={4} key={index}>
+              <Card size="small" style={{ height: '100%' }}><Skeleton active paragraph={{ rows: 1 }} /></Card>
+            </Col>
+          ))}
         </Row>
         <Row gutter={[16, 16]}>
-          <Col xs={24} lg={12} xl={8}><Card><Skeleton active paragraph={{ rows: 5 }} /></Card></Col>
-          <Col xs={24} lg={12} xl={8}><Card><Skeleton active paragraph={{ rows: 5 }} /></Card></Col>
-          <Col xs={24} lg={12} xl={8}><Card><Skeleton active paragraph={{ rows: 5 }} /></Card></Col>
+          <Col xs={24} md={12} xl={8}><Card style={{ height: '100%' }}><Skeleton active paragraph={{ rows: 5 }} /></Card></Col>
+          <Col xs={24} md={12} xl={8}><Card style={{ height: '100%' }}><Skeleton active paragraph={{ rows: 5 }} /></Card></Col>
+          <Col xs={24} md={12} xl={8}><Card style={{ height: '100%' }}><Skeleton active paragraph={{ rows: 5 }} /></Card></Col>
         </Row>
-      </div>
+      </Space>
     )
   }
 
@@ -1063,46 +1145,51 @@ function RealtimeDashboardTab() {
         message="资源看板数据加载失败"
         description={`无法获取集群列表：${(clustersError as Error).message}。请检查后端服务是否正常运行。`}
         action={<Button size="small" onClick={() => refetchClusters()}>重试</Button>}
-        style={{ margin: 24 }}
       />
     )
   }
 
   if (allClusters.length === 0) {
     return (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="暂无已启用的算力资源池"
-        style={{ margin: '48px 0' }}
-      >
-        <Space direction="vertical" size="small">
-          <Text type="secondary">请先在资源看板配置中添加 Kubernetes 集群并启用监控。</Text>
-          <Button type="primary" onClick={() => navigate('/admin/resource-dashboard-config')}>
-            去配置资源池
-          </Button>
-        </Space>
-      </Empty>
+      <Card>
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="暂无已启用的算力资源池"
+          style={{ padding: '48px 0' }}
+        >
+          <Space direction="vertical" size="small">
+            <Text type="secondary">请先在资源看板配置中添加 Kubernetes 集群并启用监控。</Text>
+            <Button type="primary" onClick={() => navigate('/admin/resource-dashboard-config')}>
+              去配置资源池
+            </Button>
+          </Space>
+        </Empty>
+      </Card>
     )
   }
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Card size="small">
-        <Space wrap align="end" size="middle" style={{ width: '100%' }}>
-          <div style={{ minWidth: 360, flex: 1 }}>
-            <Text>集群</Text>
-            <Select mode="multiple" allowClear maxTagCount="responsive" placeholder="默认全部启用集群" options={clusterOptions} value={selectedClusters} onChange={setSelectedClusters} style={{ width: '100%', marginTop: 8 }} />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 320px', maxWidth: 560, minWidth: 0 }}>
+            <Text type="secondary" style={{ whiteSpace: 'nowrap' }}>集群</Text>
+            <Select mode="multiple" allowClear maxTagCount="responsive" placeholder="默认全部启用集群" options={clusterOptions} value={selectedClusters} onChange={setSelectedClusters} style={{ flex: 1, minWidth: 200 }} />
           </div>
-          <Space>
+          <Space size={8} wrap>
             <Button type="primary" onClick={applyFilters}>应用筛选</Button>
             <Button onClick={resetFilters}>重置</Button>
+            <Button
+              icon={<SyncOutlined spin={anyFetching} />}
+              onClick={() => clusterQueries.forEach(query => { void query.refetch() })}
+              title={anyFetching ? '正在刷新资源数据…' : '刷新资源数据'}
+              aria-label="刷新资源数据"
+            >
+              刷新
+            </Button>
           </Space>
-        </Space>
+        </div>
       </Card>
-
-      {anyFetching && (
-        <Alert type="info" showIcon message="正在刷新资源数据…" banner />
-      )}
 
       {failedSummaries.length > 0 && (
         <Alert
@@ -1114,15 +1201,12 @@ function RealtimeDashboardTab() {
       )}
 
       <Row gutter={[16, 16]}>
-        <Col xs={24} md={8}><Card><Statistic title="运行实例" value={overall.running_instances} /></Card></Col>
-        <Col xs={24} md={8}><Card><Statistic title="执行中 Pod" value={overall.executing_pods_count} /></Card></Col>
-        <Col xs={24} md={8}><Card><Statistic title="可用 NPU" value={formatNpu(overall.available.npu)} /></Card></Col>
-      </Row>
-
-      <Row gutter={[16, 16]}>
-        <Col xs={24} md={8}><Card><Statistic title="CPU 总量" value={formatCpu(overall.total.cpu_cores)} /></Card></Col>
-        <Col xs={24} md={8}><Card><Statistic title="内存总量" value={formatMemory(overall.total.memory_bytes)} /></Card></Col>
-        <Col xs={24} md={8}><Card><Statistic title="NPU 总量" value={formatNpu(overall.total.npu)} /></Card></Col>
+        <Col xs={12} sm={12} md={8} xxl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="运行实例" value={overall.running_instances} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={12} md={8} xxl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="执行中 Pod" value={overall.executing_pods_count} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={12} md={8} xxl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="可用 NPU" value={formatNpu(overall.available.npu)} valueStyle={{ color: ct.primary, fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={12} md={8} xxl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="CPU 总量" value={formatCpu(overall.total.cpu_cores)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={12} md={8} xxl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="内存总量" value={formatMemory(overall.total.memory_bytes)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={12} md={8} xxl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="NPU 总量" value={formatNpu(overall.total.npu)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
       </Row>
 
       <Row gutter={[16, 16]}>
@@ -1146,31 +1230,31 @@ function RealtimeDashboardTab() {
           ))
 
           return (
-            <Col xs={24} lg={12} xl={8} key={group.key}>
+            <Col xs={24} md={12} xl={8} key={group.key}>
               <Card
                 hoverable
                 title={
-                  <Space size={8}>
+                  <Space size={8} wrap>
                     <span>{group.name}</span>
                     {hardwareLabels.map(hardware => (
-                      <Tag key={hardware} color={HARDWARE_TAG_COLORS[hardware]}>{hardware}</Tag>
+                      <Tag bordered={false} key={hardware} color={HARDWARE_TAG_COLORS[hardware]}>{hardware}</Tag>
                     ))}
                   </Space>
                 }
                 extra={
-                  failedEntries.length > 0 ? <Tag color="orange">部分异常</Tag>
-                    : isLoading ? <Tag color="blue">加载中</Tag>
-                      : <Tag color="green">正常</Tag>
+                  failedEntries.length > 0 ? <Tag bordered={false} color="orange">部分异常</Tag>
+                    : isLoading ? <Tag bordered={false} color="blue">加载中</Tag>
+                      : <Tag bordered={false} color="green">正常</Tag>
                 }
                 onClick={() => summary && setSelectedClusterSummary(summary)}
-                style={{ cursor: summary ? 'pointer' : 'default' }}
+                style={{ height: '100%', cursor: summary ? 'pointer' : 'default' }}
               >
                 {summary ? (
-                  <Space direction="vertical" style={{ width: '100%' }}>
+                  <Space direction="vertical" size={12} style={{ width: '100%' }}>
                     <ResourceUsage summary={summary} />
-                    <Space wrap>
-                      <Tag>运行实例 {summary.running_instances}</Tag>
-                      <Tag>执行中 Pod {summary.executing_pods_count}</Tag>
+                    <Space size={6} wrap>
+                      <Tag bordered={false}>运行实例 {summary.running_instances}</Tag>
+                      <Tag bordered={false}>执行中 Pod {summary.executing_pods_count}</Tag>
                     </Space>
                     {errorMessage && <Text type="warning">部分资源池查询失败：{errorMessage}</Text>}
                   </Space>
@@ -1212,7 +1296,7 @@ function ResourceDashboard() {
     <div className="stripe-page-container">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <div>
-          <Title level={2}>资源看板</Title>
+          <Title level={2} style={{ margin: '0 0 4px' }}>资源看板</Title>
           <Text type="secondary">查看多个 Kubernetes 资源池的 CPU、内存和 NPU 分配情况</Text>
         </div>
       </div>
@@ -1225,12 +1309,12 @@ function ResourceDashboard() {
           {
             key: 'realtime',
             label: '实时看板',
-            children: <RealtimeDashboardTab />,
+            children: <RealtimeDashboardTab active={activeTab === 'realtime'} />,
           },
           {
             key: 'trend',
             label: 'NPU 趋势',
-            children: <NpuTrendTab />,
+            children: <NpuTrendTab active={activeTab === 'trend'} />,
           },
           {
             key: 'occupancy',
@@ -1240,7 +1324,7 @@ function ResourceDashboard() {
           {
             key: 'queue-demand',
             label: 'NPU 排队与需求',
-            children: <NpuQueueDemand />,
+            children: <NpuQueueDemand active={activeTab === 'queue-demand'} />,
           },
         ]}
       />

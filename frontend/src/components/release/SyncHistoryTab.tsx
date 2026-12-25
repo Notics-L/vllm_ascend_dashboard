@@ -16,6 +16,7 @@ import {
   cancelSync, exportSyncExcel, exportSyncPdf, archiveSyncTask,
   fmtDuration, type SyncTask, type SyncSummary,
 } from '../../services/releaseManagement'
+import { useChartPalette } from '../../utils/chartPalette'
 
 dayjs.extend(relativeTime)
 
@@ -26,16 +27,17 @@ const { Option } = Select
 function StatBlock({ label, value, color, icon }: { label: string; value: string | number; color: string; icon: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-      <span style={{ fontSize: 18, opacity: 0.45 }}>{icon}</span>
+      <span style={{ fontSize: 18, color: 'var(--text-tertiary)' }}>{icon}</span>
       <div>
-        <div style={{ fontSize: 22, fontWeight: 700, color }}>{value}</div>
-        <div style={{ fontSize: 11, color: '#999' }}>{label}</div>
+        <div style={{ fontSize: 22, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+        <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{label}</div>
       </div>
     </div>
   )
 }
 
 export default function SyncHistoryTab() {
+  const chartPalette = useChartPalette()
   const [retryingId, setRetryingId] = useState<number | null>(null)
   const [tasks, setTasks] = useState<SyncTask[]>([])
   const [total, setTotal] = useState(0)
@@ -230,12 +232,12 @@ export default function SyncHistoryTab() {
     }
   }
 
-  const statusConfig: Record<string, { color: string; label: string; icon: React.ReactNode; bg: string }> = {
-    pending: { color: '#faad14', label: '等待中', icon: <ClockCircleOutlined />, bg: '#fffbe6' },
-    running: { color: '#1677ff', label: '执行中', icon: <ClockCircleOutlined />, bg: '#e6f4ff' },
-    completed: { color: '#52c41a', label: '成功', icon: <CheckCircleOutlined />, bg: '#f6ffed' },
-    failed: { color: '#ff4d4f', label: '失败', icon: <CloseCircleOutlined />, bg: '#fff2f0' },
-    cancelled: { color: '#999', label: '已终止', icon: <StopOutlined />, bg: '#fafafa' },
+  const statusConfig: Record<string, { color: string; label: string; icon: React.ReactNode }> = {
+    pending: { color: 'warning', label: '等待中', icon: <ClockCircleOutlined /> },
+    running: { color: 'processing', label: '执行中', icon: <ClockCircleOutlined /> },
+    completed: { color: 'success', label: '成功', icon: <CheckCircleOutlined /> },
+    failed: { color: 'error', label: '失败', icon: <CloseCircleOutlined /> },
+    cancelled: { color: 'default', label: '已终止', icon: <StopOutlined /> },
   }
 
   const triggerConfig: Record<string, { color: string; label: string }> = {
@@ -254,6 +256,7 @@ export default function SyncHistoryTab() {
       key: 'id',
       width: 60,
       align: 'center' as const,
+      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
     },
     {
       title: '状态',
@@ -261,7 +264,7 @@ export default function SyncHistoryTab() {
       key: 'status',
       width: 100,
       render: (status: string) => {
-        const cfg = statusConfig[status] || { color: '#999', label: status, icon: null, bg: '' }
+        const cfg = statusConfig[status] || { color: 'default', label: status, icon: null }
         return <Tag color={cfg.color}>{cfg.icon} {cfg.label}</Tag>
       },
     },
@@ -289,7 +292,7 @@ export default function SyncHistoryTab() {
       key: 'days_back',
       width: 80,
       align: 'right' as const,
-      render: (v: number) => v || '-',
+      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v || '-'}</span>,
     },
     {
       title: '进度',
@@ -301,14 +304,14 @@ export default function SyncHistoryTab() {
             percent={r.progress || 0}
             size="small"
             strokeColor={
-              r.status === 'completed' ? '#52c41a'
-                : r.status === 'failed' ? '#ff4d4f'
-                : r.status === 'cancelled' ? '#d9d9d9'
-                : '#1677ff'
+              r.status === 'completed' ? chartPalette.success
+                : r.status === 'failed' ? chartPalette.danger
+                : r.status === 'cancelled' ? chartPalette.neutral
+                : chartPalette.brand
             }
           />
           {r.progress_message && (
-            <div style={{ fontSize: 11, color: '#999', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: 11, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {r.progress_message}
             </div>
           )}
@@ -321,15 +324,18 @@ export default function SyncHistoryTab() {
       key: 'collected_items',
       width: 80,
       align: 'right' as const,
-      render: (v: number) => v != null ? v : '-',
+      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v != null ? v : '-'}</span>,
     },
     {
       title: '耗时',
       key: 'duration',
       width: 80,
       align: 'right' as const,
-      render: (_: unknown, r: SyncTask) =>
-        r.duration_seconds > 0 ? fmtDuration(r.duration_seconds) : '-',
+      render: (_: unknown, r: SyncTask) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {r.duration_seconds > 0 ? fmtDuration(r.duration_seconds) : '-'}
+        </span>
+      ),
     },
     {
       title: '时间',
@@ -409,30 +415,30 @@ export default function SyncHistoryTab() {
       {/* 精致聚合统计卡片 — 单行显示 */}
       {summary && (
         <Card size="small" bordered={false}
-          style={{ marginBottom: 16, borderRadius: 8, background: '#fafafa' }}
+          style={{ marginBottom: 16, borderRadius: 8, background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}
           styles={{ body: { padding: '10px 20px' } }}
         >
-          <Row gutter={[24, 8]} justify="space-between">
+          <Row gutter={[16, 12]} justify="space-between">
             <Col>
-              <StatBlock label="总同步" value={summary.total_syncs} color="#1677ff" icon={<FlagOutlined />} />
+              <StatBlock label="总同步" value={summary.total_syncs} color="var(--brand-600)" icon={<FlagOutlined />} />
             </Col>
             <Col>
-              <StatBlock label="成功" value={summary.completed_count} color="#52c41a" icon={<CheckCircleOutlined />} />
+              <StatBlock label="成功" value={summary.completed_count} color="var(--status-success)" icon={<CheckCircleOutlined />} />
             </Col>
             <Col>
-              <StatBlock label="失败" value={summary.failed_count} color={summary.failed_count > 0 ? '#ff4d4f' : '#bbb'} icon={<CloseCircleOutlined />} />
+              <StatBlock label="失败" value={summary.failed_count} color={summary.failed_count > 0 ? 'var(--status-danger)' : 'var(--text-tertiary)'} icon={<CloseCircleOutlined />} />
             </Col>
             <Col>
-              <StatBlock label="运行中" value={summary.running_count} color={summary.running_count > 0 ? '#fa8c16' : '#bbb'} icon={<ClockCircleOutlined />} />
+              <StatBlock label="运行中" value={summary.running_count} color={summary.running_count > 0 ? 'var(--status-warning)' : 'var(--text-tertiary)'} icon={<ClockCircleOutlined />} />
             </Col>
             <Col>
-              <StatBlock label="采集记录" value={summary.total_collected} color="#722ed1" icon={<CheckCircleOutlined />} />
+              <StatBlock label="采集记录" value={summary.total_collected} color="var(--brand-600)" icon={<CheckCircleOutlined />} />
             </Col>
             <Col>
               <StatBlock
                 label="上次同步"
                 value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '-'}
-                color={summary.last_sync_status === 'completed' ? '#52c41a' : '#bbb'}
+                color={summary.last_sync_status === 'completed' ? 'var(--status-success)' : 'var(--text-tertiary)'}
                 icon={<ClockCircleOutlined />}
               />
             </Col>
@@ -441,41 +447,43 @@ export default function SyncHistoryTab() {
       )}
 
       {/* 筛选栏 */}
-      <div style={{ marginBottom: 16, display: 'flex', gap: 12, alignItems: 'center' }}>
+      <div style={{ marginBottom: 16, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Space wrap size={12}>
+          <Select
+            placeholder="选择 Workflow"
+            allowClear
+            showSearch
+            style={{ width: 220 }}
+            value={filterWorkflow}
+            onChange={(v) => { setFilterWorkflow(v); setPagination(p => ({ ...p, current: 1 })) }}
+            options={workflowOptions.map(w => ({ label: w.name, value: w.id }))}
+            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+          />
+          <Select
+            allowClear
+            placeholder="状态过滤"
+            style={{ width: 140 }}
+            value={filterStatus}
+            onChange={(v) => { setFilterStatus(v); setPagination(p => ({ ...p, current: 1 })) }}
+          >
+            <Option value="pending">等待中</Option>
+            <Option value="running">执行中</Option>
+            <Option value="completed">成功</Option>
+            <Option value="failed">失败</Option>
+            <Option value="cancelled">已终止</Option>
+          </Select>
+          <Text type="secondary">共 {total} 条记录</Text>
+        </Space>
         <Button onClick={() => { loadTasks(); loadSummary() }} icon={<ReloadOutlined />} loading={loading}>
           刷新
         </Button>
-        <Select
-          placeholder="选择 Workflow"
-          allowClear
-          showSearch
-          style={{ width: 220 }}
-          value={filterWorkflow}
-          onChange={(v) => { setFilterWorkflow(v); setPagination(p => ({ ...p, current: 1 })) }}
-          options={workflowOptions.map(w => ({ label: w.name, value: w.id }))}
-          filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-        />
-        <Select
-          allowClear
-          placeholder="状态过滤"
-          style={{ width: 140 }}
-          value={filterStatus}
-          onChange={(v) => { setFilterStatus(v); setPagination(p => ({ ...p, current: 1 })) }}
-        >
-          <Option value="pending">等待中</Option>
-          <Option value="running">执行中</Option>
-          <Option value="completed">成功</Option>
-          <Option value="failed">失败</Option>
-          <Option value="cancelled">已终止</Option>
-        </Select>
-        <Text type="secondary">共 {total} 条记录</Text>
       </div>
 
       {total === 0 && !loading && (
         <Empty
           description="暂无同步记录，请先执行数据同步以采集构建数据"
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          style={{ padding: '20px 0' }}
+          style={{ padding: '48px 0' }}
         />
       )}
 
@@ -559,7 +567,7 @@ export default function SyncHistoryTab() {
       <Modal
         title={
           <Space>
-            <CloseCircleOutlined style={{ color: '#ff4d4f' }} />
+            <CloseCircleOutlined style={{ color: 'var(--status-danger)' }} />
             <span>同步失败详情</span>
           </Space>
         }

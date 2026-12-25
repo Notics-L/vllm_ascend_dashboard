@@ -1,0 +1,167 @@
+/* Project Board Config — Theme-aware layout & surfaces (Light + realDark) */
+
+.pbc-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.pbc-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 20px;
+}
+
+.pbc-page-header .ant-typography {
+  margin: 0;
+}
+
+.pbc-header-icon {
+  margin-right: 8px;
+  color: var(--brand-600);
+}
+
+.pbc-card.ant-card {
+  background: var(--surface-raised);
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-relaxed, 12px);
+  box-shadow: var(--shadow-card);
+}
+
+.pbc-card .ant-card-head {
+  border-bottom-color: var(--border-subtle);
+}
+
+.pbc-hint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-standard, 8px);
+}
+
+.pbc-hint-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pbc-unsaved-dot {
+  margin-left: 4px;
+  color: currentColor;
+}
+
+.pbc-empty-state,
+.pbc-loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  padding: 36px 16px;
+  text-align: center;
+}
+
+/* Feature toggle button in matrix table */
+.pbc-feature-toggle.ant-btn {
+  background-color: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.pbc-feature-toggle.ant-btn:hover {
+  background-color: var(--surface-subtle);
+  border-color: var(--border-subtle);
+}
+
+.pbc-feature-toggle--unset.ant-btn {
+  color: var(--text-tertiary);
+}
+
+/* Force merge timeline */
+.pbc-timeline {
+  padding-top: 8px;
+}
+
+.pbc-merge-card.ant-card {
+  margin-top: 4px;
+  background: var(--surface-raised);
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-standard, 8px);
+}
+
+.pbc-merge-link {
+  color: var(--brand-600);
+}
+
+.pbc-merge-meta-icon {
+  margin-right: 6px;
+  color: var(--text-tertiary);
+}
+
+.pbc-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft-tinted semantic tags */
+.ant-tag.pbc-tag {
+  margin-inline-end: 0;
+  border-radius: 6px;
+}
+
+.ant-tag.pbc-tag--brand {
+  background: color-mix(in srgb, var(--brand-500) 12%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--brand-500) 28%, var(--border-subtle));
+  color: var(--brand-600);
+}
+
+.ant-tag.pbc-tag--success {
+  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--status-success) 28%, var(--border-subtle));
+  color: var(--status-success);
+}
+
+.ant-tag.pbc-tag--warning {
+  background: color-mix(in srgb, var(--status-warning) 12%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--status-warning) 28%, var(--border-subtle));
+  color: var(--status-warning);
+}
+
+.ant-tag.pbc-tag--neutral {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+/* Feature management modal */
+.pbc-modal-alert {
+  margin-bottom: 16px;
+}
+
+.pbc-modal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.pbc-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}

@@ -4,26 +4,23 @@
 
 /* Activity Card */
 .stripe-activity-card {
-  background: #ffffff;
-  border: 1px solid var(--border-default);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-comfortable);
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 30px 45px -30px,
-    rgba(0, 0, 0, 0.1) 0px 18px 36px -18px;
-  transition: all 0.3s ease;
+  box-shadow: var(--shadow-card);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
   height: 100%;
   cursor: pointer;
 }
 
 .stripe-activity-card:hover {
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 35px 50px -25px,
-    rgba(0, 0, 0, 0.1) 0px 20px 40px -15px;
+  border-color: var(--brand-200);
+  box-shadow: var(--shadow-card-hover);
   transform: translateY(-2px);
 }
 
 .stripe-activity-card .ant-card-head {
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
   padding: var(--space-16) var(--space-20);
   font-family: var(--font-primary);
   font-feature-settings: "ss01" on;
@@ -38,7 +35,7 @@
   font-family: var(--font-primary);
   font-size: var(--text-sub-heading);
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
   font-feature-settings: "ss01" on;
 }
 
@@ -47,12 +44,12 @@
 }
 
 .stripe-activity-arrow {
-  color: var(--color-body);
-  transition: all 0.2s ease;
+  color: var(--text-tertiary);
+  transition: color 0.2s ease, transform 0.2s ease;
 }
 
 .stripe-activity-card:hover .stripe-activity-arrow {
-  color: var(--stripe-purple);
+  color: var(--brand-600);
   transform: translateX(4px);
 }
 
@@ -69,7 +66,7 @@
 .stripe-activity-section-label {
   font-family: var(--font-primary);
   font-size: var(--text-caption-sm);
-  color: var(--color-body);
+  color: var(--text-tertiary);
   font-feature-settings: "ss01" on;
   display: flex;
   align-items: center;
@@ -105,23 +102,24 @@
 }
 
 .stripe-release-tag-pre {
-  background-color: rgba(250, 173, 20, 0.2) !important;
-  color: #d48806 !important;
+  background-color: color-mix(in srgb, var(--status-warning) 12%, transparent) !important;
+  color: var(--status-warning) !important;
+  border: 1px solid color-mix(in srgb, var(--status-warning) 28%, transparent) !important;
 }
 
 /* Release Link */
 .stripe-release-link {
-  color: var(--deep-navy);
+  color: var(--text-primary);
   text-decoration: none;
   font-family: var(--font-primary);
   font-size: var(--text-body);
   font-weight: var(--weight-regular);
-  transition: all 0.2s ease;
+  transition: color 0.2s ease;
   font-feature-settings: "ss01" on;
 }
 
 .stripe-release-link:hover {
-  color: var(--stripe-purple);
+  color: var(--brand-600);
   text-decoration: underline;
 }
 
@@ -129,7 +127,7 @@
 .stripe-release-empty {
   font-family: var(--font-primary);
   font-size: var(--text-caption-sm);
-  color: var(--color-body);
+  color: var(--text-tertiary);
   font-feature-settings: "ss01" on;
 }
 
@@ -157,7 +155,7 @@
   font-family: var(--font-primary);
   font-size: 11px;
   font-weight: var(--weight-regular);
-  color: var(--color-body);
+  color: var(--text-tertiary);
   margin-bottom: var(--space-8);
   font-feature-settings: "ss01" on;
   display: flex;
@@ -172,15 +170,15 @@
 }
 
 .stripe-activity-stat-icon-pr {
-  color: #1890ff;
+  color: var(--brand-600);
 }
 
 .stripe-activity-stat-icon-issue {
-  color: #fa8c16;
+  color: var(--status-warning);
 }
 
 .stripe-activity-stat-icon-commit {
-  color: #15be53;
+  color: var(--status-success);
 }
 
 /* Stat Values */
@@ -190,18 +188,19 @@
   font-weight: var(--weight-regular);
   line-height: 1;
   font-feature-settings: "tnum" on;
+  font-variant-numeric: tabular-nums;
 }
 
 .stripe-activity-stat-value-pr {
-  color: #1890ff;
+  color: var(--brand-600);
 }
 
 .stripe-activity-stat-value-issue {
-  color: #fa8c16;
+  color: var(--status-warning);
 }
 
 .stripe-activity-stat-value-commit {
-  color: #15be53;
+  color: var(--status-success);
 }
 
 /* Stat Footer */
@@ -209,7 +208,7 @@
   font-family: var(--font-primary);
   font-size: 10px;
   font-weight: var(--weight-regular);
-  color: var(--color-body);
+  color: var(--text-tertiary);
   margin-top: var(--space-6);
   font-feature-settings: "ss01" on;
 }
@@ -221,12 +220,10 @@
 
 /* Error Card */
 .stripe-error-card {
-  background: #ffffff;
-  border: 1px solid var(--border-default);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-comfortable);
-  box-shadow:
-    var(--shadow-blue) 0px 30px 45px -30px,
-    var(--shadow-black) 0px 18px 36px -18px;
+  box-shadow: var(--shadow-card);
 }
 
 .stripe-error-card .ant-card-body {

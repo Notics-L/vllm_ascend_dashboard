@@ -1,0 +1,249 @@
+/* Shared polish for MarkdownRenderer and StreamMarkdownRenderer (Light + realDark). */
+
+.md-prose {
+  color: var(--text-primary);
+  overflow-wrap: break-word;
+}
+
+.md-prose > :is(p, ul, ol, h1, h2, h3, h4, blockquote) {
+  max-width: 80ch;
+}
+
+.md-prose > :first-child {
+  margin-top: 0;
+}
+
+.md-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.md-code-block {
+  position: relative;
+  margin: 10px 0;
+}
+
+.md-code-copy {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 1;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.md-code-copy:hover {
+  border-color: var(--brand-500);
+  color: var(--brand-600);
+}
+
+.md-code-copy.is-copied {
+  color: var(--status-success);
+  border-color: color-mix(in srgb, var(--status-success) 40%, var(--border-subtle));
+}
+
+.md-code-copy.is-failed {
+  color: var(--status-danger);
+  border-color: color-mix(in srgb, var(--status-danger) 40%, var(--border-subtle));
+}
+
+.md-code-pre {
+  background: color-mix(in srgb, var(--surface-canvas) 40%, var(--surface-subtle));
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  padding: 34px 14px 12px 14px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 0;
+}
+
+[data-workspace-theme="realDark"] .md-code-pre {
+  background: color-mix(in srgb, var(--surface-canvas) 72%, var(--surface-subtle));
+}
+
+.md-code-pre code {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+}
+
+.md-inline-code {
+  background: var(--surface-subtle);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
+  color: var(--text-primary);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.md-blockquote {
+  margin: 10px 0;
+  padding: 10px 16px;
+  border-left: 3px solid var(--brand-500);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--brand-50) 45%, var(--surface-subtle));
+  color: var(--text-secondary);
+}
+
+.md-table-wrap {
+  overflow-x: auto;
+  margin: 12px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.md-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.md-table th {
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  padding: 8px 12px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.md-table th:last-child,
+.md-table td:last-child {
+  border-right: none;
+}
+
+.md-table td {
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  padding: 8px 12px;
+  color: var(--text-primary);
+  vertical-align: top;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.md-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--surface-subtle) 55%, transparent);
+}
+
+.md-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--brand-600) 6%, transparent);
+}
+
+.md-link {
+  color: var(--brand-600);
+  text-decoration: none;
+}
+
+.md-link:hover {
+  text-decoration: underline;
+}
+
+/* StreamMarkdownRenderer layout */
+.stream-md-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.stream-md-bar {
+  padding: 8px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  margin-bottom: 10px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stream-md-viewport-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+}
+
+.stream-md-viewport {
+  flex: 1;
+  padding: 18px 20px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  overflow-y: auto;
+  min-height: 200px;
+  color: var(--text-primary);
+}
+
+.stream-md-thread {
+  max-width: 840px;
+  margin: 0 auto;
+}
+
+.stream-md-msg {
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.stream-md-msg:last-child {
+  margin-bottom: 0;
+}
+
+.stream-md-msg.is-user {
+  margin-left: auto;
+  max-width: min(720px, 86%);
+  background: var(--brand-50);
+  border-color: var(--brand-200);
+}
+
+.stream-md-role {
+  color: var(--brand-600);
+  margin-bottom: 8px;
+}
+
+.stream-md-empty {
+  height: 100%;
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 32px 16px;
+  color: var(--text-secondary);
+}
+
+.stream-md-scroll-btn {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--brand-600);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.stream-md-scroll-btn:hover {
+  border-color: var(--brand-500);
+}

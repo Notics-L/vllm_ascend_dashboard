@@ -185,15 +185,15 @@ function UserManagement() {
       user: { color: 'blue', text: '普通用户' },
     }
     const config = roleMap[role] || { color: 'default', text: role }
-    return <Tag color={config.color}>{config.text}</Tag>
+    return <Tag bordered={false} color={config.color}>{config.text}</Tag>
   }
 
   // 状态标签
   const renderStatusTag = (isActive: boolean) => {
     return isActive ? (
-      <Tag color="success">正常</Tag>
+      <Tag bordered={false} color="success">正常</Tag>
     ) : (
-      <Tag color="default">禁用</Tag>
+      <Tag bordered={false} color="default">禁用</Tag>
     )
   }
 
@@ -203,7 +203,8 @@ function UserManagement() {
       title: 'ID',
       dataIndex: 'id',
       key: 'id',
-      width: 60,
+      width: 68,
+      render: (id: number) => <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--text-tertiary)' }}>{id}</span>,
     },
     {
       title: '用户名',
@@ -211,7 +212,7 @@ function UserManagement() {
       key: 'username',
       render: (text: string) => (
         <span>
-          <UserOutlined style={{ marginRight: 8 }} />
+          <UserOutlined style={{ marginRight: 8, color: 'var(--brand-600)' }} />
           {text}
         </span>
       ),
@@ -220,7 +221,7 @@ function UserManagement() {
       title: '邮箱',
       dataIndex: 'email',
       key: 'email',
-      render: (email: string | null) => email || '-',
+      render: (email: string | null) => email || <span style={{ color: 'var(--text-tertiary)' }}>-</span>,
     },
     {
       title: '角色',
@@ -238,7 +239,7 @@ function UserManagement() {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (date: string) => formatTimezone(date),
+      render: (date: string) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatTimezone(date)}</span>,
     },
     {
       title: '操作',
@@ -294,9 +295,18 @@ function UserManagement() {
   return (
     <div className="stripe-page-container">
       {/* 页面标题 */}
-      <div className="stripe-page-header">
+      <div
+        className="stripe-page-header"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 16,
+        }}
+      >
         <h1 className="stripe-page-title" style={{ margin: 0, fontSize: 24, fontWeight: 400 }}>用户管理</h1>
-        <Space>
+        <Space align="center">
           <Button
             icon={<UploadOutlined />}
             onClick={() => setIsImportModalOpen(true)}
@@ -317,18 +327,30 @@ function UserManagement() {
 
       {/* 用户列表 */}
       <Card>
-        <Input.Search
-          allowClear
-          placeholder="搜索用户名或邮箱"
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          style={{ width: 320, marginBottom: 16 }}
-        />
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <Input.Search
+            allowClear
+            placeholder="搜索用户名或邮箱"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            style={{ width: 320, maxWidth: '100%' }}
+          />
+        </div>
         <Table
           columns={columns}
           dataSource={filteredUsers}
           loading={isLoading}
           rowKey="id"
+          scroll={{ x: 960 }}
           pagination={{
             pageSize: 20,
             showSizeChanger: false,
@@ -401,7 +423,7 @@ function UserManagement() {
             <Switch checkedChildren="正常" unCheckedChildren="禁用" />
           </Form.Item>
 
-          <Form.Item style={{ marginBottom: 0, marginTop: 24 }}>
+          <Form.Item style={{ marginBottom: 0, marginTop: 24, paddingTop: 16, borderTop: '1px solid var(--border-subtle)' }}>
             <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
               <Button
                 onClick={() => {

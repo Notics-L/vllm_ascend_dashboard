@@ -1,7 +1,7 @@
 import { errorText, responseErrorText } from '../../utils/requestError'
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Switch, Table, Tag, Typography, message,
+  Alert, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Select, Switch, Table, Tag, Typography, message,
 } from 'antd'
 import {
   CloudOutlined, ExperimentOutlined, KeyOutlined, PhoneOutlined, PlusOutlined, SaveOutlined,
@@ -178,6 +178,13 @@ export default function VoicePanel() {
 
   const activeProvider = providers.find((p) => p.id === activeId)
 
+  const handleCardKeyDown = (action: () => void) => (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      action()
+    }
+  }
+
   return (
     <Card className="nc-panel" styles={{ body: { padding: 20 } }} loading={isLoading}>
       <PanelHeader
@@ -199,7 +206,7 @@ export default function VoicePanel() {
       <Alert
         type={data?.enabled ? 'success' : 'warning'}
         showIcon
-        style={{ marginBottom: 16, maxWidth: 820 }}
+        className="nc-callout"
         message={data?.enabled ? '语音通道已启用' : '语音通道未启用'}
         description={
           data?.enabled
@@ -254,8 +261,12 @@ export default function VoicePanel() {
             {providers.map((p) => (
               <div
                 key={p.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={p.id === selectedId}
                 className={`nc-provider-card${p.id === selectedId ? ' nc-provider-selected' : ''}${p.id === activeId ? ' nc-provider-active' : ''}`}
                 onClick={() => selectProvider(p.id)}
+                onKeyDown={handleCardKeyDown(() => selectProvider(p.id))}
               >
                 <div className="nc-provider-card-title">
                   <PhoneOutlined />
@@ -267,12 +278,18 @@ export default function VoicePanel() {
                   {p.called_show_number || '未设置主叫号码'}
                 </div>
                 <div className="nc-provider-card-tags">
-                  {p.id === activeId && <Tag color="blue">启用中</Tag>}
-                  {p.access_key_secret_set ? <Tag color="green">密钥已设置</Tag> : <Tag>未设密钥</Tag>}
+                  {p.id === activeId && <Tag bordered={false} color="blue">启用中</Tag>}
+                  {p.access_key_secret_set ? <Tag bordered={false} color="green">密钥已设置</Tag> : <Tag bordered={false}>未设密钥</Tag>}
                 </div>
               </div>
             ))}
-            <div className="nc-provider-add" onClick={addProvider}>
+            <div
+              role="button"
+              tabIndex={0}
+              className="nc-provider-add"
+              onClick={addProvider}
+              onKeyDown={handleCardKeyDown(addProvider)}
+            >
               <PlusOutlined style={{ marginRight: 6 }} />新增配置
             </div>
           </div>
@@ -286,7 +303,17 @@ export default function VoicePanel() {
             >
               {selectedId === activeId ? '当前启用配置' : '启用此配置'}
             </Button>
-            <Button danger onClick={removeProvider} disabled={providers.length <= 1}>删除此配置</Button>
+            <Popconfirm
+              title="确定删除此语音服务商配置？"
+              description="删除后需点击「保存配置」生效"
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={removeProvider}
+              disabled={providers.length <= 1}
+            >
+              <Button danger disabled={providers.length <= 1}>删除此配置</Button>
+            </Popconfirm>
           </div>
 
           <div className="nc-form-grid">
@@ -383,7 +410,7 @@ export default function VoicePanel() {
           </div>
           {data?.callback_token && (
             <Form.Item label="服务商回调地址" style={{ marginBottom: 0 }}>
-              <Paragraph copyable style={{ marginBottom: 0, wordBreak: 'break-all', fontSize: 12 }}>
+              <Paragraph copyable className="nc-code-box" style={{ marginBottom: 0, wordBreak: 'break-all', fontSize: 12 }}>
                 {`/api/v1/notifications/voice/callback?token=${data.callback_token}`}
               </Paragraph>
             </Form.Item>
@@ -410,9 +437,12 @@ export default function VoicePanel() {
               },
               {
                 title: '状态', dataIndex: 'status', width: 100,
-                render: (v: string) => <Tag color={v === 'success' ? 'green' : v === 'failed' ? 'red' : 'gold'}>{v}</Tag>,
+                render: (v: string) => <Tag bordered={false} color={v === 'success' ? 'green' : v === 'failed' ? 'red' : 'gold'}>{v}</Tag>,
               },
-              { title: '时间', dataIndex: 'created_at', width: 165, render: (v: string) => v ? v.replace('T', ' ').slice(0, 19) : '-' },
+              {
+                title: '时间', dataIndex: 'created_at', width: 165,
+                render: (v: string) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v ? v.replace('T', ' ').slice(0, 19) : '-'}</span>,
+              },
             ]}
           />
         </SectionCard>
@@ -426,7 +456,7 @@ export default function VoicePanel() {
         okText="发起测试"
         cancelText="取消"
         confirmLoading={testVoice.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
           将使用当前启用配置发起一次测试呼叫。

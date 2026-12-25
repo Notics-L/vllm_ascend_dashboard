@@ -25,6 +25,7 @@ import {
   reviewFeature,
   type FeatureReviewCase,
 } from '../../services/upstreamTest'
+import './upstream-test.css'
 
 const { Text, Title, Paragraph } = Typography
 
@@ -36,14 +37,14 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
 }
 
 const SEVERITY_META: Record<string, { label: string; color: string }> = {
-  high: { label: '高', color: 'red' },
-  medium: { label: '中', color: 'orange' },
-  low: { label: '低', color: 'blue' },
+  high: { label: '高', color: 'error' },
+  medium: { label: '中', color: 'warning' },
+  low: { label: '低', color: 'processing' },
 }
 
 const CONFIDENCE_META: Record<string, { label: string; color: string }> = {
-  high: { label: '高置信', color: 'green' },
-  medium: { label: '中置信', color: 'gold' },
+  high: { label: '高置信', color: 'success' },
+  medium: { label: '中置信', color: 'warning' },
   low: { label: '低置信', color: 'default' },
 }
 
@@ -143,7 +144,7 @@ export default function UpstreamFeatureReview() {
       dataIndex: 'weekly',
       width: 130,
       render: (_value, record) =>
-        record.weekly?.category ? <Tag color="volcano">{record.weekly.category}</Tag> : '-',
+        record.weekly?.category ? <Tag color="warning">{record.weekly.category}</Tag> : '-',
     },
     {
       title: '涉及情况（AI）',
@@ -183,7 +184,7 @@ export default function UpstreamFeatureReview() {
                 rel="noreferrer"
                 style={{ fontSize: 12 }}
               >
-                #{issue.number} <Tag color={issue.state === 'open' ? 'red' : 'default'}>{issue.state}</Tag>
+                #{issue.number} <Tag color={issue.state === 'open' ? 'error' : 'default'}>{issue.state}</Tag>
               </a>
             ))}
           </Space>
@@ -194,199 +195,215 @@ export default function UpstreamFeatureReview() {
   ]
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Card size="small">
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          <Space wrap>
-            <Button
-              type="text"
-              size="small"
-              icon={<ArrowLeftOutlined />}
-              onClick={() => navigate('/upstream-test/landscape')}
-            >
-              返回全景
-            </Button>
-            <Title level={5} style={{ margin: 0 }}>
-              <ExperimentOutlined /> 特性覆盖视察
-            </Title>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              由大模型从当前版本全量上游用例中挑选相关用例，并结合 vllm-ascend 执行情况与 issue 总结问题
-            </Text>
-          </Space>
-          <Space wrap>
-            <Input.Search
-              allowClear
-              placeholder="请输入特性，例如 v1/messages"
-              style={{ width: 420 }}
-              enterButton="确认"
-              value={feature}
-              onChange={(event) => setFeature(event.target.value)}
-              onSearch={run}
-              loading={review.isPending}
-            />
-            <Space size={8} wrap>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                <ThunderboltOutlined /> 热门特性：
-              </Text>
-              {(hotQuery.data?.features || []).map((item) => (
-                <Button key={item} size="small" onClick={() => run(item)} disabled={review.isPending}>
-                  {item}
+    <div className="up-page">
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <Card size="small">
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <div className="up-header-row">
+              <div className="up-header-title-line">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<ArrowLeftOutlined />}
+                  onClick={() => navigate('/upstream-test/landscape')}
+                >
+                  返回全景
                 </Button>
-              ))}
-            </Space>
-          </Space>
-        </Space>
-      </Card>
-
-      {review.isPending && (
-        <Card>
-          <Space direction="vertical" size={16} style={{ width: '100%', alignItems: 'center' }}>
-            <Spin size="large" />
-            <Text type="secondary">
-              大模型正在挑选用例并生成报告（先全量挑选，再结合执行情况分析），通常需要 30–60 秒…
-            </Text>
+                <Title level={5} style={{ margin: 0 }}>
+                  <ExperimentOutlined className="up-header-icon" /> 特性覆盖视察
+                </Title>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  由大模型从当前版本全量上游用例中挑选相关用例，并结合 vllm-ascend 执行情况与 issue 总结问题
+                </Text>
+              </div>
+            </div>
+            <div className="up-toolbar">
+              <div className="up-toolbar-filters">
+                <Input.Search
+                  allowClear
+                  placeholder="请输入特性，例如 v1/messages"
+                  className="up-review-search"
+                  enterButton="确认"
+                  value={feature}
+                  onChange={(event) => setFeature(event.target.value)}
+                  onSearch={run}
+                  loading={review.isPending}
+                />
+                <Space size={8} wrap>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    <ThunderboltOutlined /> 热门特性：
+                  </Text>
+                  {(hotQuery.data?.features || []).map((item) => (
+                    <Button key={item} size="small" onClick={() => run(item)} disabled={review.isPending}>
+                      {item}
+                    </Button>
+                  ))}
+                </Space>
+              </div>
+            </div>
           </Space>
         </Card>
-      )}
 
-      {review.isError && (
-        <Alert
-          type="error"
-          showIcon
-          message="特性视察失败"
-          description={review.error instanceof Error ? review.error.message : '请查看后端日志'}
-        />
-      )}
+        {review.isPending && (
+          <Card>
+            <div className="up-center-state">
+              <Spin size="large" />
+              <Text type="secondary">
+                大模型正在挑选用例并生成报告（先全量挑选，再结合执行情况分析），通常需要 30–60 秒…
+              </Text>
+            </div>
+          </Card>
+        )}
 
-      {result && !result.available && (
-        <Alert type="warning" showIcon message="暂时无法完成特性视察" description={result.reason} />
-      )}
+        {review.isError && (
+          <Alert
+            type="error"
+            showIcon
+            message="特性视察失败"
+            description={review.error instanceof Error ? review.error.message : '请查看后端日志'}
+          />
+        )}
 
-      {result?.available && (
-        <>
-          <Card size="small">
-            <Space direction="vertical" size={8} style={{ width: '100%' }}>
-              <Space wrap>
-                <Tag color="blue">{result.feature}</Tag>
-                {result.version && <Tag>{result.version}</Tag>}
-                {result.commit_sha && (
-                  <Tooltip title={`统计 commit：${result.commit_sha}`}>
-                    <Tag>{result.commit_sha.slice(0, 8)}</Tag>
-                  </Tooltip>
+        {result && !result.available && (
+          <Alert type="warning" showIcon message="暂时无法完成特性视察" description={result.reason} />
+        )}
+
+        {result?.available && (
+          <>
+            <Card size="small">
+              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                <Space wrap>
+                  <Tag color="processing">{result.feature}</Tag>
+                  {result.version && <Tag>{result.version}</Tag>}
+                  {result.commit_sha && (
+                    <Tooltip title={`统计 commit：${result.commit_sha}`}>
+                      <Tag>{result.commit_sha.slice(0, 8)}</Tag>
+                    </Tooltip>
+                  )}
+                  {result.confidence && (
+                    <Tag color={CONFIDENCE_META[result.confidence]?.color || 'default'}>
+                      {CONFIDENCE_META[result.confidence]?.label || result.confidence}
+                    </Tag>
+                  )}
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {result.model} · {result.matched_total ?? 0} 条相关用例
+                    {result.truncated && result.reported_total
+                      ? `（模型共识别 ${result.reported_total} 条，展示前 ${result.matched_total} 条）`
+                      : ''}{' '}
+                    · {result.generated_at ? dayjs(result.generated_at).format('YYYY-MM-DD HH:mm') : '-'}
+                  </Text>
+                </Space>
+                {result.truncated && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message={`相关用例较多：模型共识别 ${result.reported_total ?? 0} 条，本次只分析了前 ${
+                      result.matched_total ?? 0
+                    } 条`}
+                    description="按相关度保留前 N 条（上限 200）。如需完整清单，可以换更精确的特性名再视察一次。"
+                  />
                 )}
-                {result.confidence && (
-                  <Tag color={CONFIDENCE_META[result.confidence]?.color || 'default'}>
-                    {CONFIDENCE_META[result.confidence]?.label || result.confidence}
-                  </Tag>
+                {result.interpretation && (
+                  <Text style={{ fontSize: 13 }}>特性理解：{result.interpretation}</Text>
                 )}
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  {result.model} · {result.matched_total ?? 0} 条相关用例
-                  {result.truncated && result.reported_total
-                    ? `（模型共识别 ${result.reported_total} 条，展示前 ${result.matched_total} 条）`
-                    : ''}{' '}
-                  · {result.generated_at ? dayjs(result.generated_at).format('YYYY-MM-DD HH:mm') : '-'}
-                </Text>
+                {result.summary && <Paragraph style={{ marginBottom: 0 }}>{result.summary}</Paragraph>}
+                {result.conclusion && (
+                  <Text strong style={{ fontSize: 13 }}>
+                    结论：{result.conclusion}
+                  </Text>
+                )}
+                {result.local_summary && (
+                  <div className="up-caption-strip">
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      上游测试情况：{result.local_summary.recorded} 条有历史执行记录（通过{' '}
+                      {result.local_summary.passed} / 失败 {result.local_summary.failed} / 跳过{' '}
+                      {result.local_summary.skipped} / 未知 {result.local_summary.unknown}），
+                      {result.local_summary.missing} 条无记录。
+                    </Text>
+                  </div>
+                )}
               </Space>
-              {result.truncated && (
-                <Alert
-                  type="warning"
-                  showIcon
-                  message={`相关用例较多：模型共识别 ${result.reported_total ?? 0} 条，本次只分析了前 ${
-                    result.matched_total ?? 0
-                  } 条`}
-                  description="按相关度保留前 N 条（上限 200）。如需完整清单，可以换更精确的特性名再视察一次。"
+            </Card>
+
+            {result.report_error && (
+              <Alert type="warning" showIcon message={result.report_error} />
+            )}
+
+            <Row gutter={[16, 16]} className="up-equal-cards">
+              <Col xs={24} lg={12}>
+                <Card title={`问题（${result.problems?.length ?? 0}）`} size="small">
+                  {result.problems?.length ? (
+                    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                      {result.problems.map((problem) => (
+                        <div key={problem.title} className="up-review-item">
+                          <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                            <Space size={8} wrap>
+                              <Tag color={SEVERITY_META[problem.severity]?.color || 'default'}>
+                                {SEVERITY_META[problem.severity]?.label || problem.severity}
+                              </Tag>
+                              <Text strong style={{ fontSize: 13 }}>
+                                {problem.title}
+                              </Text>
+                            </Space>
+                            {problem.detail && (
+                              <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'normal' }}>
+                                {problem.detail}
+                              </Text>
+                            )}
+                          </Space>
+                        </div>
+                      ))}
+                    </Space>
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="未发现问题" className="up-empty-compact" />
+                  )}
+                </Card>
+              </Col>
+              <Col xs={24} lg={12}>
+                <Card title={`覆盖缺口（${result.gaps?.length ?? 0}）`} size="small">
+                  {result.gaps?.length ? (
+                    <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                      {result.gaps.map((gap) => (
+                        <div key={gap} className="up-review-item">
+                          <Text style={{ fontSize: 12, whiteSpace: 'normal' }}>
+                            · {gap}
+                          </Text>
+                        </div>
+                      ))}
+                    </Space>
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="未发现明显缺口" className="up-empty-compact" />
+                  )}
+                </Card>
+              </Col>
+            </Row>
+
+            <Card title={`相关用例（${result.cases?.length ?? 0}）`} size="small">
+              {result.cases?.length ? (
+                <Table
+                  size="small"
+                  rowKey="path"
+                  dataSource={sortedCases}
+                  columns={caseColumns}
+                  pagination={{
+                    defaultPageSize: 20,
+                    pageSizeOptions: [20, 50, 100],
+                    showSizeChanger: true,
+                    showTotal: (total) => `共 ${total} 条`,
+                  }}
+                  scroll={{ x: 1530 }}
+                />
+              ) : (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="大模型没有找到与该特性相关的用例"
+                  className="up-empty-compact"
                 />
               )}
-              {result.interpretation && (
-                <Text style={{ fontSize: 13 }}>特性理解：{result.interpretation}</Text>
-              )}
-              {result.summary && <Paragraph style={{ marginBottom: 0 }}>{result.summary}</Paragraph>}
-              {result.conclusion && (
-                <Text strong style={{ fontSize: 13 }}>
-                  结论：{result.conclusion}
-                </Text>
-              )}
-              {result.local_summary && (
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  上游测试情况：{result.local_summary.recorded} 条有历史执行记录（通过{' '}
-                  {result.local_summary.passed} / 失败 {result.local_summary.failed} / 跳过{' '}
-                  {result.local_summary.skipped} / 未知 {result.local_summary.unknown}），
-                  {result.local_summary.missing} 条无记录。
-                </Text>
-              )}
-            </Space>
-          </Card>
-
-          {result.report_error && (
-            <Alert type="warning" showIcon message={result.report_error} />
-          )}
-
-          <Row gutter={16}>
-            <Col xs={24} lg={12}>
-              <Card title={`问题（${result.problems?.length ?? 0}）`} size="small">
-                {result.problems?.length ? (
-                  <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                    {result.problems.map((problem) => (
-                      <Space key={problem.title} direction="vertical" size={2} style={{ width: '100%' }}>
-                        <Space size={8}>
-                          <Tag color={SEVERITY_META[problem.severity]?.color || 'default'}>
-                            {SEVERITY_META[problem.severity]?.label || problem.severity}
-                          </Tag>
-                          <Text strong style={{ fontSize: 13 }}>
-                            {problem.title}
-                          </Text>
-                        </Space>
-                        {problem.detail && (
-                          <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'normal' }}>
-                            {problem.detail}
-                          </Text>
-                        )}
-                      </Space>
-                    ))}
-                  </Space>
-                ) : (
-                  <Empty description="未发现问题" />
-                )}
-              </Card>
-            </Col>
-            <Col xs={24} lg={12}>
-              <Card title={`覆盖缺口（${result.gaps?.length ?? 0}）`} size="small">
-                {result.gaps?.length ? (
-                  <Space direction="vertical" size={6} style={{ width: '100%' }}>
-                    {result.gaps.map((gap) => (
-                      <Text key={gap} style={{ fontSize: 12, whiteSpace: 'normal' }}>
-                        · {gap}
-                      </Text>
-                    ))}
-                  </Space>
-                ) : (
-                  <Empty description="未发现明显缺口" />
-                )}
-              </Card>
-            </Col>
-          </Row>
-
-          <Card title={`相关用例（${result.cases?.length ?? 0}）`} size="small">
-            {result.cases?.length ? (
-              <Table
-                size="small"
-                rowKey="path"
-                dataSource={sortedCases}
-                columns={caseColumns}
-                pagination={{
-                  defaultPageSize: 20,
-                  pageSizeOptions: [20, 50, 100],
-                  showSizeChanger: true,
-                  showTotal: (total) => `共 ${total} 条`,
-                }}
-                scroll={{ x: 1530 }}
-              />
-            ) : (
-              <Empty description="大模型没有找到与该特性相关的用例" />
-            )}
-          </Card>
-        </>
-      )}
-    </Space>
+            </Card>
+          </>
+        )}
+      </Space>
+    </div>
   )
 }

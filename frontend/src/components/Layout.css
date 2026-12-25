@@ -1,13 +1,31 @@
-.app-shell.ant-pro-layout {
+/* Keep the header, tabs and columns still when switching to a taller page. */
+html:has(.app-shell) {
   --app-header-height: 60px;
+  scrollbar-gutter: stable;
+  scroll-behavior: auto;
+  background-color: var(--surface-canvas);
+  scroll-padding-block-start: calc(var(--app-header-height) + 12px);
+}
+
+/* Keep keyboard focus and anchor jumps visible beneath sticky page command bars (WCAG 2.4.11). */
+html:has(.ws-command-bar--sticky, .ws-sticky-host) {
+  scroll-padding-block-start: calc(var(--app-header-height, 60px) + 76px);
+}
+
+/* Chromium uses the body's track when body overflow propagates to the viewport. */
+:is(html, body):has(.app-shell)::-webkit-scrollbar-track {
+  margin-top: calc(var(--app-header-height) + 4px);
+  margin-bottom: 4px;
+}
+
+.app-shell.ant-pro-layout {
   --workspace-gap: clamp(20px, 2vw, 32px);
   isolation: isolate;
   min-height: 100vh;
   background:
-    radial-gradient(ellipse 70% 550px at 12% 0, #dceaff, transparent),
-    radial-gradient(ellipse 50% 440px at 100% 0, #f1ecfb, transparent),
+    radial-gradient(ellipse 68% 520px at 12% 0, rgba(214, 231, 255, 0.85), transparent 72%),
+    radial-gradient(ellipse 48% 420px at 100% 0, rgba(238, 234, 250, 0.72), transparent 68%),
     var(--surface-canvas);
-  background-attachment: fixed;
 }
 
 .skip-link {
@@ -27,6 +45,11 @@
   transform: translateY(0);
 }
 
+.skip-link:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
 .app-shell.ant-pro-layout > .ant-layout,
 .app-shell .ant-pro-layout-container {
   min-width: 0;
@@ -38,10 +61,10 @@
   height: var(--app-header-height) !important;
   line-height: normal !important;
   padding: 0 !important;
-  background: linear-gradient(180deg, #ffffffd6, #ffffffa8) !important;
-  border-bottom: 1px solid #32528114;
-  backdrop-filter: blur(22px) saturate(140%);
-  box-shadow: 0 1px 0 #ffffffcc, 0 4px 16px #1c376608;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.76)) !important;
+  border-bottom: 1px solid rgba(36, 69, 114, 0.09);
+  backdrop-filter: blur(22px) saturate(145%);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.75), 0 4px 16px -4px rgba(18, 42, 78, 0.05);
   z-index: 130 !important;
 }
 
@@ -53,6 +76,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  contain: layout style;
 }
 
 .app-header-left,
@@ -107,6 +131,7 @@
   gap: 4px;
   min-width: 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
@@ -129,7 +154,7 @@
   font-weight: 490;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: color 100ms, background-color 140ms, border-color 140ms, box-shadow 140ms;
 }
 
 .app-top-nav-item:hover {
@@ -165,10 +190,48 @@
   height: 36px;
   padding-inline: 14px;
   color: var(--brand-700);
-  background: linear-gradient(160deg, #fffffff0, #ebf4ffbc);
-  border: 1px solid #fff;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96), rgba(235, 244, 255, 0.82));
+  border: 1px solid rgba(255, 255, 255, 0.95);
   border-radius: 999px;
-  box-shadow: inset 0 -2px 5px #1a57b311, 0 0 0 1px #547eba30, 0 3px 9px #1c37660b;
+  box-shadow: inset 0 -1px 4px rgba(26, 87, 179, 0.07), 0 0 0 1px rgba(84, 126, 186, 0.2), 0 2px 8px rgba(28, 55, 102, 0.05);
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+
+.app-header .header-action-button:hover {
+  border-color: var(--brand-200);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px color-mix(in srgb, var(--brand-600) 26%, transparent), 0 4px 12px rgba(28, 55, 102, 0.09);
+}
+
+.app-header .header-search-button {
+  height: 36px;
+  padding-inline: 12px 10px;
+  gap: 8px;
+  color: var(--text-secondary);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96), rgba(244, 248, 255, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-radius: 999px;
+  box-shadow: inset 0 -1px 4px rgba(26, 87, 179, 0.05), 0 0 0 1px rgba(84, 126, 186, 0.16), 0 2px 8px rgba(28, 55, 102, 0.04);
+  transition: border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.app-header .header-search-button:hover {
+  color: var(--brand-700);
+  border-color: var(--brand-200);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px color-mix(in srgb, var(--brand-600) 22%, transparent), 0 4px 12px rgba(28, 55, 102, 0.07);
+}
+
+.header-search-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .app-shell .app-header .appearance-control .appearance-button.ant-btn {
@@ -230,10 +293,12 @@
   top: var(--app-header-height);
   margin-top: var(--app-header-height);
   height: calc(100dvh - var(--app-header-height));
-  border-right: 1px solid #ffffffe0;
-  background: linear-gradient(145deg, #ffffffba, #f8fbff90 58%, #ffffffcc) !important;
-  box-shadow: inset -2px 0 6px #ffffffc9, 1px 0 #506e971a, 6px 0 24px #2f528d08;
+  border-right: 1px solid rgba(36, 69, 114, 0.085);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.80), rgba(248, 251, 255, 0.68) 58%, rgba(255, 255, 255, 0.86)) !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.85), 4px 0 20px -6px rgba(24, 52, 92, 0.05);
   backdrop-filter: blur(22px) saturate(135%);
+  /* Width transitions resize every table and chart on every frame. */
+  transition: none;
   z-index: 110;
 }
 
@@ -264,6 +329,8 @@
 .app-sider-section-icon {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 32px;
   color: var(--brand-600);
   font-size: 14px;
 }
@@ -275,9 +342,11 @@
 .app-nav {
   height: 100%;
   overflow: hidden auto;
+  overscroll-behavior: contain;
   padding: 10px;
   scrollbar-width: thin;
-  scrollbar-color: #6889b245 transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  contain: layout style;
 }
 
 .app-nav .ant-menu-root,
@@ -296,6 +365,7 @@
   margin: 2px 0;
   width: 100%;
   border-radius: 10px;
+  transition: background-color 120ms ease-out, color 100ms ease-out, box-shadow 140ms ease-out;
 }
 
 .app-nav .ant-menu-item-divider {
@@ -306,31 +376,22 @@
   padding-inline-start: 13px !important;
 }
 
-.app-nav .ant-menu .ant-pro-base-menu-inline-item-icon {
+.app-nav .ant-menu .ant-menu-item-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18px;
-  margin-inline-end: 10px;
-  font-size: 16px;
+  font-size: 17px;
 }
 
 :is(.app-nav, .app-mobile-drawer) .ant-menu .ant-menu-sub.ant-menu-inline {
-  position: relative;
   background: transparent;
 }
 
-:is(.app-nav, .app-mobile-drawer) .ant-menu-sub.ant-menu-inline::before {
-  display: block;
-  content: '';
-  position: absolute;
-  inset: 4px auto 4px 22px;
-  width: 1px;
-  background: #879ec456;
-}
-
-.app-nav .ant-menu-sub.ant-menu-inline .ant-menu-item {
-  padding-inline-start: 42px !important;
+:is(.app-nav, .app-mobile-drawer) .ant-menu-sub.ant-menu-inline > .ant-menu-item {
+  margin-inline: var(--submenu-indent, 30px) 0;
+  width: calc(100% - var(--submenu-indent, 30px));
+  padding-inline-start: 12px !important;
   height: 36px;
   line-height: 36px;
   font-size: 13px;
@@ -341,32 +402,52 @@
   inset: 50% 14px auto auto;
   transform: translateY(-50%);
   font-size: 10px !important;
-  color: #6c7f9b;
-  transition: transform 0.2s;
+  color: var(--text-tertiary);
+  transition: transform 160ms cubic-bezier(.2,.7,.25,1), color 120ms ease;
 }
 
 .ant-menu-submenu-open > .ant-menu-submenu-title > .app-submenu-chevron {
   transform: translateY(-50%) rotate(90deg);
 }
 
-.app-nav .ant-menu .ant-menu-submenu-selected > .ant-menu-submenu-title {
+:is(.app-nav, .app-mobile-drawer) .ant-menu .ant-menu-submenu-selected > .ant-menu-submenu-title {
   color: var(--brand-700);
   font-weight: 600;
 }
 
-:is(.app-nav, .app-mobile-drawer) .ant-menu .ant-menu-item.ant-menu-item-selected {
+:is(.app-nav, .app-mobile-drawer) .ant-menu-inline :is(.ant-menu-item:not(.ant-menu-item-selected, .ant-menu-item-disabled), .ant-menu-submenu-title):hover {
+  color: var(--brand-700);
+  background-color: color-mix(in srgb, var(--brand-500) 7%, transparent);
+}
+
+:is(.app-nav, .app-mobile-drawer) .ant-menu .ant-menu-item.ant-menu-item-selected,
+.app-nav .ant-menu-inline-collapsed .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  position: relative;
   font-weight: 600;
-  color: #fff;
-  background: var(--action-blue);
-  box-shadow: var(--action-shadow);
+  color: var(--brand-700);
+  background-color: color-mix(in srgb, var(--brand-500) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-600) 16%, transparent);
 }
 
-:is(.app-nav, .app-mobile-drawer) .ant-menu .ant-menu-item.ant-menu-item-selected .ant-pro-base-menu-inline-item-icon,
-:is(.app-nav, .app-mobile-drawer) .ant-menu .ant-menu-item.ant-menu-item-selected .anticon {
-  color: #fff;
+/* Crisp left accent rail on expanded active nav items */
+:is(.app-nav, .app-mobile-drawer) .ant-menu-inline .ant-menu-item.ant-menu-item-selected::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--brand-600);
 }
 
-/* Collapsed sidebar: perfectly center icons inside the 64px rail */
+/* Bridge hover (6%) -> press (10%) -> selected (13%) smoothly without a darker-then-lighter flash. */
+.app-shell :is(.app-top-nav-item, .app-nav .ant-menu-item, .app-nav .ant-menu-submenu-title):not(.ant-menu-item-disabled, .ant-menu-item-selected, .is-active):active {
+  background-color: color-mix(in srgb, var(--brand-500) 10%, transparent);
+  transition-duration: 50ms;
+}
+
+/* Keep the same icon centers and row pitch on both sides of a collapse. */
 .app-shell .ant-pro-sider.ant-layout-sider-collapsed .app-nav {
   padding: 10px 0;
 }
@@ -378,9 +459,9 @@
 .app-nav .ant-menu-inline-collapsed > .ant-menu-item,
 .app-nav .ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title {
   width: 44px !important;
-  height: 40px !important;
-  line-height: 40px !important;
-  margin: 4px auto !important;
+  height: var(--nav-row) !important;
+  line-height: var(--nav-row) !important;
+  margin: 2px auto !important;
   padding: 0 !important;
   display: flex !important;
   align-items: center;
@@ -388,18 +469,12 @@
 }
 
 .app-nav .ant-menu-inline-collapsed .ant-menu-title-content {
-  display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  margin: 0 !important;
-  opacity: 1 !important;
+  position: absolute;
+  width: 0;
+  overflow: hidden;
+  margin: 0;
 }
 
-.app-nav .ant-menu-inline-collapsed .ant-pro-base-menu-inline-item-text {
-  display: none !important;
-}
-
-.app-nav .ant-menu-inline-collapsed .ant-pro-base-menu-inline-item-icon,
 .app-nav .ant-menu-inline-collapsed .anticon {
   margin: 0 !important;
   line-height: 1 !important;
@@ -410,51 +485,63 @@
   display: none;
 }
 
-.app-nav .ant-menu-inline-collapsed .ant-menu-submenu-selected > .ant-menu-submenu-title {
-  background: var(--brand-100);
-  color: var(--brand-700);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-600) 24%, transparent);
-}
-
 .app-sider-footer {
-  border-top: 1px solid #32528114;
+  border-top: 1px solid var(--border-divider);
   padding: 6px 10px;
 }
 
 .app-shell .app-sider-footer .sider-collapse-button.ant-btn {
   width: 100%;
   height: 36px;
-  color: #405370;
+  border-radius: 9px;
+  color: var(--text-secondary);
   font-size: 13px;
+}
+
+.app-shell .app-sider-footer .sider-collapse-button.ant-btn:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
 }
 
 /* Main content area & lightweight breadcrumb */
 .app-content {
+  container: workspace / inline-size;
   width: 100%;
-  max-width: 1720px;
+  min-width: 0;
   min-height: calc(100vh - var(--app-header-height));
-  margin: 0 auto;
-  padding: 18px var(--workspace-gap) 48px;
+  min-height: calc(100dvh - var(--app-header-height));
+  padding: 20px var(--workspace-gap) 48px;
   background: transparent;
   position: relative;
   z-index: 1;
 }
 
-.app-content.app-content-wide {
-  max-width: none;
-}
-
 .page-context {
   flex: 0 0 auto;
   min-width: 0;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .page-context .ant-breadcrumb {
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font-size: 14px;
   font-weight: 400;
   line-height: 22px;
+}
+
+.page-context .ant-breadcrumb .ant-breadcrumb-separator {
+  color: var(--text-tertiary);
+  opacity: 0.65;
+}
+
+.page-context .ant-breadcrumb a {
+  color: var(--text-secondary);
+  transition: color 140ms ease;
+}
+
+.page-context .ant-breadcrumb a:hover {
+  color: var(--brand-600);
+  background: transparent;
 }
 
 .page-context .ant-breadcrumb ol {
@@ -478,20 +565,22 @@
   white-space: nowrap;
 }
 
-.app-content > * {
-  animation: content-enter 0.2s ease-out;
+.app-content > .route-loading-state {
+  min-height: 260px;
+  background: transparent;
 }
 
-@keyframes content-enter {
-  from {
-    opacity: 0;
-    transform: translateY(5px);
+@media (prefers-reduced-motion: no-preference) {
+  .app-nav > .ant-menu-inline > .ant-menu-item > .ant-menu-title-content,
+  .app-nav > .ant-menu-inline > .ant-menu-submenu > .ant-menu-submenu-title > .ant-menu-title-content,
+  .app-sider-section-name {
+    animation: nav-label-enter 150ms ease-out;
   }
+}
 
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+@keyframes nav-label-enter {
+  from { opacity: 0; transform: translateX(-4px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
 /* Mobile drawer */
@@ -507,9 +596,11 @@
   display: flex;
   flex-direction: column;
   padding: 12px;
+  overscroll-behavior: contain;
 }
 
 .app-mobile-drawer .ant-menu {
+  --submenu-indent: 56px;
   flex: 1;
   border-inline-end: 0 !important;
 }
@@ -540,18 +631,22 @@
 
 /* Dark theme adjustments for mix navigation */
 [data-workspace-theme="realDark"] .app-shell .ant-pro-layout-header-fixed-header {
-  background: #131f34d8 !important;
+  background: rgba(17, 27, 45, 0.84) !important;
   border-bottom-color: var(--border-subtle);
-  box-shadow: var(--glass-shadow);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04), 0 6px 22px rgba(2, 6, 16, 0.36);
 }
 
 [data-workspace-theme="realDark"] .app-shell .ant-pro-sider.ant-layout-sider {
-  background: #131f34b8 !important;
+  background: rgba(16, 25, 42, 0.78) !important;
   border-right-color: var(--border-subtle);
 }
 
+[data-workspace-theme="realDark"] .app-mobile-drawer .ant-drawer-content {
+  background: var(--surface-raised);
+}
+
 [data-workspace-theme="realDark"] .app-header-divider {
-  background: #ffffff24;
+  background: rgba(255, 255, 255, 0.14);
 }
 
 [data-workspace-theme="realDark"] .app-top-nav-item {
@@ -560,14 +655,18 @@
 
 [data-workspace-theme="realDark"] .app-top-nav-item:hover {
   color: var(--text-primary);
-  background: #ffffff10;
+  background: rgba(255, 255, 255, 0.065);
 }
 
 [data-workspace-theme="realDark"] .app-top-nav-item.is-active {
   color: var(--brand-700);
   background: var(--brand-100);
-  border-color: color-mix(in srgb, var(--brand-500) 28%, transparent);
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--brand-500) 32%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-workspace-theme="realDark"] :is(.app-nav, .app-mobile-drawer) .ant-menu-inline .ant-menu-item.ant-menu-item-selected::before {
+  background: var(--brand-500);
 }
 
 [data-workspace-theme="realDark"] .app-sider-section-header,
@@ -579,9 +678,32 @@
   color: var(--text-secondary);
 }
 
-[data-workspace-theme="realDark"] .app-nav .ant-menu-inline-collapsed .ant-menu-submenu-selected > .ant-menu-submenu-title {
-  background: var(--brand-100);
+[data-workspace-theme="realDark"] .app-header .header-search-button,
+[data-workspace-theme="realDark"] .app-header .header-action-button {
+  background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+  border-color: var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(2, 6, 16, 0.24);
+}
+
+[data-workspace-theme="realDark"] .app-header .header-search-button {
+  color: var(--text-secondary);
+}
+
+[data-workspace-theme="realDark"] .app-header .header-action-button {
   color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .app-header .header-search-button:hover,
+[data-workspace-theme="realDark"] .app-header .header-action-button:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+[data-workspace-theme="realDark"] .header-search-kbd {
+  background: var(--surface-sunken);
+  border-color: var(--border-subtle);
+  color: var(--text-tertiary);
 }
 
 /* Responsive breakpoints */
@@ -630,7 +752,24 @@
   }
 }
 
-@media (max-width: 640px), (min-width: 1025px) and (max-width: 1120px) {
+@media (max-width: 1280px) {
+  .header-search-kbd {
+    display: none;
+  }
+}
+
+@media (max-width: 720px), (min-width: 1025px) and (max-width: 1180px) {
+  .header-search-label {
+    display: none;
+  }
+
+  .app-header .header-search-button {
+    width: 36px;
+    padding: 0;
+  }
+}
+
+@media (max-width: 720px), (min-width: 1025px) and (max-width: 1120px) {
   .diagnosis-label,
   .user-copy,
   .user-menu-chevron {
@@ -652,20 +791,36 @@
 }
 
 @media (max-width: 420px) {
+  .app-header {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+
+  .app-header-left { gap: 4px; }
+  .app-header .mobile-menu-toggle { flex: none; }
+  .app-header-brand { min-width: 0; flex: 0 1 auto; }
+
   .app-header-brand .brand-logo-image {
     width: 104px;
+    max-width: 100%;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-content > * {
-    animation: none;
-  }
-
   .app-shell *,
   .app-shell *::before,
   .app-shell *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Preserve active navigation cues in Windows Forced Colors Mode. */
+@media (forced-colors: active) {
+  .app-top-nav-item.is-active,
+  :is(.app-nav, .app-mobile-drawer) .ant-menu .ant-menu-item.ant-menu-item-selected {
+    border: 1px solid Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
   }
 }

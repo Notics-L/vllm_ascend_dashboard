@@ -10,6 +10,7 @@ import {
   DatePicker,
   Descriptions,
   Drawer,
+  Empty,
   Form,
   Input,
   InputNumber,
@@ -19,6 +20,7 @@ import {
   Row,
   Select,
   Space,
+  Spin,
   Statistic,
   Switch,
   Table,
@@ -81,9 +83,9 @@ const ALERT_TYPE_ZH: Record<string, string> = {
   stuck: '构建卡住',
 }
 const ALERT_TYPE_COLOR: Record<string, string> = {
-  failure: 'red',
-  missing: 'magenta',
-  stuck: 'orange',
+  failure: 'error',
+  missing: 'volcano',
+  stuck: 'warning',
 }
 const STATUS_ZH: Record<string, string> = {
   unresolved: '未恢复',
@@ -92,10 +94,10 @@ const STATUS_ZH: Record<string, string> = {
   resolved: '已恢复',
 }
 const STATUS_COLOR: Record<string, string> = {
-  unresolved: 'orange',
-  open: 'red',
+  unresolved: 'warning',
+  open: 'error',
   acknowledged: 'gold',
-  resolved: 'green',
+  resolved: 'success',
 }
 const SEVERITY_META: Record<
   string,
@@ -103,21 +105,21 @@ const SEVERITY_META: Record<
 > = {
   critical: {
     icon: <FireFilled />,
-    color: '#cf1322',
+    color: 'var(--status-danger)',
     label: '严重',
     desc: '构建失败或定时未触发',
   },
   warning: {
     icon: <WarningFilled />,
-    color: '#d46b08',
+    color: 'var(--status-warning)',
     label: '警告',
     desc: '构建长时间未完成（卡住）',
   },
 }
 
 const RUN_STATUS_COLOR: Record<string, string> = {
-  success: 'green',
-  failure: 'red',
+  success: 'success',
+  failure: 'error',
   cancelled: 'default',
   timed_out: 'volcano',
   startup_failure: 'volcano',
@@ -128,7 +130,7 @@ const RUN_STATUS_COLOR: Record<string, string> = {
   pending: 'blue',
   skipped: 'default',
   neutral: 'default',
-  action_required: 'orange',
+  action_required: 'warning',
 }
 
 const RUN_STATUS_ZH: Record<string, string> = {  success: '成功',
@@ -428,7 +430,7 @@ export default function ImageBuildMonitor() {
             <span style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>{c.workflow_name}</span>
             <span
               style={{
-                color: '#8c8c8c',
+                color: 'var(--text-tertiary)',
                 fontSize: 12,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -446,7 +448,7 @@ export default function ImageBuildMonitor() {
     }
     return Array.from(groups.entries()).map(([repo, options]) => ({
       label: (
-        <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, color: '#8c8c8c' }}>
+        <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, color: 'var(--text-tertiary)' }}>
           <span>{repo}</span>
           <span>{options.length} 个 Workflow</span>
         </span>
@@ -558,9 +560,9 @@ export default function ImageBuildMonitor() {
       key: 'cron',
       render: (_, r) => (
         <div>
-          <Tag color={r.schedule_cron ? 'blue' : 'default'}>{r.schedule_cron || '未配置'}</Tag>
-          <div style={{ fontSize: 12, color: '#999' }}>容忍 {r.grace_minutes} 分钟 · {r.timezone}</div>
-          <div style={{ fontSize: 12, color: '#999' }}>
+          <Tag color={r.schedule_cron ? 'processing' : 'default'}>{r.schedule_cron || '未配置'}</Tag>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>容忍 {r.grace_minutes} 分钟 · {r.timezone}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
             监控窗口：{r.notify_window_enabled ? `${r.notify_window_start}-${r.notify_window_end}` : '全天'}
           </div>
         </div>
@@ -588,7 +590,7 @@ export default function ImageBuildMonitor() {
             <Tag color={RUN_STATUS_COLOR[r.latest_run.status || ''] || 'default'}>
               {RUN_STATUS_ZH[r.latest_run.status || ''] ?? r.latest_run.status ?? '-'}
             </Tag>
-            <div style={{ fontSize: 12, color: '#999' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
               {fmtTime(r.latest_run.created_at)} · {fmtDuration(r.latest_run.wall_duration)}
             </div>
           </div>
@@ -598,7 +600,11 @@ export default function ImageBuildMonitor() {
     {
       title: '未恢复告警',
       dataIndex: 'open_alert_count',
-      render: (v: number) => <Tag color={v > 0 ? 'red' : 'green'}>{v}</Tag>,
+      render: (v: number) => (
+        <Tag color={v > 0 ? 'error' : 'success'} style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {v}
+        </Tag>
+      ),
     },
     {
       title: '状态',
@@ -611,7 +617,7 @@ export default function ImageBuildMonitor() {
               : `最近成功：${fmtTime(r.last_check_success_at)}`
           }
         >
-          <Tag color={r.last_check_error ? 'orange' : v ? 'green' : 'default'}>
+          <Tag color={r.last_check_error ? 'warning' : v ? 'success' : 'default'}>
             {r.last_check_error ? '检测异常' : v ? '监控中' : '已停用'}
           </Tag>
         </Tooltip>
@@ -656,7 +662,7 @@ export default function ImageBuildMonitor() {
       render: (v: string) => {
         const meta = SEVERITY_META[v] ?? {
           icon: <InfoCircleOutlined />,
-          color: '#8c8c8c',
+          color: 'var(--text-tertiary)',
           label: v || '未知',
           desc: '未识别的告警级别',
         }
@@ -697,7 +703,7 @@ export default function ImageBuildMonitor() {
           <div
             style={{
               fontSize: 12,
-              color: '#8c8c8c',
+              color: 'var(--text-tertiary)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -738,11 +744,11 @@ export default function ImageBuildMonitor() {
         if (!r.last_notified_at) return <Text type="secondary">未发送</Text>
         return r.notification_success ? (
           <Tooltip title={fmtTime(r.last_notified_at)}>
-            <Tag color="green">已发送</Tag>
+            <Tag color="success">已发送</Tag>
           </Tooltip>
         ) : (
           <Tooltip title={r.notification_error || '发送失败'}>
-            <Tag color="red">失败</Tag>
+            <Tag color="error">失败</Tag>
           </Tooltip>
         )
       },
@@ -758,7 +764,7 @@ export default function ImageBuildMonitor() {
               size="small"
               type="link"
               className="alert-action-run"
-              style={{ color: '#1677ff' }}
+              style={{ color: 'var(--brand-600)' }}
               icon={<LinkOutlined />}
               href={r.run_url}
               target="_blank"
@@ -771,7 +777,7 @@ export default function ImageBuildMonitor() {
               size="small"
               type="link"
               className="alert-action-ack"
-              style={{ color: '#d48806' }}
+              style={{ color: 'var(--status-warning)' }}
               icon={<CheckOutlined />}
               onClick={() => actionMutation.mutate({ action: 'ack', id: r.id })}
             >
@@ -783,7 +789,7 @@ export default function ImageBuildMonitor() {
               size="small"
               type="link"
               className="alert-action-resolve"
-              style={{ color: '#389e0d' }}
+              style={{ color: 'var(--status-success)' }}
               icon={<CheckCircleOutlined />}
               onClick={() => actionMutation.mutate({ action: 'resolve', id: r.id })}
             >
@@ -794,7 +800,7 @@ export default function ImageBuildMonitor() {
             size="small"
             type="link"
             className="alert-action-renotify"
-            style={{ color: '#722ed1' }}
+            style={{ color: 'var(--brand-600)' }}
             icon={<BellOutlined />}
             onClick={() => actionMutation.mutate({ action: 'renotify', id: r.id })}
           >
@@ -809,16 +815,16 @@ export default function ImageBuildMonitor() {
     <div>
       <style>{`
         .help-tip-icon {
-          color: #faad14;
+          color: var(--status-warning);
           font-size: 15px;
           cursor: help;
           transition: color 0.2s ease, transform 0.2s ease, filter 0.2s ease;
-          filter: drop-shadow(0 1px 3px rgba(250, 173, 20, 0.35));
+          filter: drop-shadow(0 1px 3px color-mix(in srgb, var(--status-warning) 35%, transparent));
         }
         .help-tip-icon:hover {
-          color: #d48806;
+          color: var(--status-warning);
           transform: translateY(-1px) scale(1.12);
-          filter: drop-shadow(0 2px 6px rgba(250, 173, 20, 0.5));
+          filter: brightness(1.08) drop-shadow(0 2px 6px color-mix(in srgb, var(--status-warning) 48%, transparent));
         }
         .severity-icon {
           display: inline-flex;
@@ -830,23 +836,23 @@ export default function ImageBuildMonitor() {
           transition: transform 0.2s ease, filter 0.2s ease;
         }
         .severity-icon .anticon {
-          filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+          filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-primary) 20%, transparent));
         }
         .severity-critical {
-          color: #e53935;
-          filter: drop-shadow(0 2px 5px rgba(207, 19, 34, 0.38));
+          color: var(--status-danger);
+          filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--status-danger) 35%, transparent));
         }
         .severity-warning {
-          color: #fa8c16;
-          filter: drop-shadow(0 2px 5px rgba(212, 107, 8, 0.34));
+          color: var(--status-warning);
+          filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--status-warning) 34%, transparent));
         }
         .severity-unknown {
-          color: #8c8c8c;
-          filter: drop-shadow(0 2px 5px rgba(140, 140, 140, 0.28));
+          color: var(--text-tertiary);
+          filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--text-tertiary) 28%, transparent));
         }
         .severity-icon:hover {
           transform: translateY(-1px) scale(1.18);
-          filter: brightness(1.08) drop-shadow(0 3px 7px rgba(0, 0, 0, 0.26));
+          filter: brightness(1.08) drop-shadow(0 3px 7px color-mix(in srgb, var(--text-primary) 24%, transparent));
         }
         .image-build-alert-actions .ant-btn {
           padding-inline: 6px;
@@ -858,37 +864,38 @@ export default function ImageBuildMonitor() {
           transform: translateY(-1px);
         }
         .image-build-alert-actions .alert-action-run:hover {
-          background: #e6f4ff;
-          box-shadow: 0 2px 6px rgba(22, 119, 255, 0.18);
+          background: color-mix(in srgb, var(--brand-600) 12%, transparent);
+          box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 20%, transparent);
         }
         .image-build-alert-actions .alert-action-ack:hover {
-          background: #fffbe6;
-          box-shadow: 0 2px 6px rgba(212, 136, 6, 0.2);
+          background: color-mix(in srgb, var(--status-warning) 12%, transparent);
+          box-shadow: 0 2px 6px color-mix(in srgb, var(--status-warning) 20%, transparent);
         }
         .image-build-alert-actions .alert-action-resolve:hover {
-          background: #f6ffed;
-          box-shadow: 0 2px 6px rgba(56, 158, 13, 0.2);
+          background: color-mix(in srgb, var(--status-success) 12%, transparent);
+          box-shadow: 0 2px 6px color-mix(in srgb, var(--status-success) 20%, transparent);
         }
         .image-build-alert-actions .alert-action-renotify:hover {
-          background: #f9f0ff;
-          box-shadow: 0 2px 6px rgba(114, 46, 209, 0.2);
+          background: color-mix(in srgb, var(--brand-600) 12%, transparent);
+          box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 20%, transparent);
         }
       `}</style>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <Typography.Title level={4} style={{ margin: 0 }}>镜像构建监控</Typography.Title>
           <Text type="secondary" style={{ fontSize: 13 }}>
             监控定时镜像构建的失败、未触发与长时间卡住，并邮件通知责任人
           </Text>
-          <div style={{ fontSize: 12, color: '#999', marginTop: 2 }}>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
             最近检测成功：{fmtTime(overview?.monitor_health?.last_success_at)}
             {overview?.monitor_health?.last_checked_at
               ? ` · 最近检测：${fmtTime(overview.monitor_health.last_checked_at)}`
               : ''}
           </div>
         </div>
-        <Space>
+        <Space wrap>
           <Select
+            aria-label="镜像监控时间范围"
             value={days}
             style={{ width: 120 }}
             onChange={setDays}
@@ -899,7 +906,7 @@ export default function ImageBuildMonitor() {
               { value: 30, label: '近 30 天' },
             ]}
           />
-          <Button icon={<ReloadOutlined />} onClick={refreshAll}>刷新</Button>
+          <Button icon={<ReloadOutlined />} loading={overviewQuery.isRefetching} onClick={refreshAll}>刷新</Button>
           <Button
             icon={<PlayCircleOutlined />}
             loading={checkMutation.isPending}
@@ -916,6 +923,10 @@ export default function ImageBuildMonitor() {
         </Space>
       </div>
 
+      {overviewQuery.isError && (
+        <Alert type="error" showIcon style={{ marginBottom: 16 }} message="监控概览加载失败"
+          action={<Button size="small" onClick={() => overviewQuery.refetch()}>重试</Button>} />
+      )}
       {(overview?.monitor_health?.targets_with_error ?? 0) > 0 && (
         <Alert
           type="warning"
@@ -946,43 +957,93 @@ export default function ImageBuildMonitor() {
         />
       )}
 
-      <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
+      {overview && <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
         <Col xs={12} md={8} lg={4}>
-          <Card size="small"><Statistic title="监控目标" value={overview?.targets_total ?? 0} suffix={`/ ${overview?.targets_enabled ?? 0} 启用`} /></Card>
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic
+              title="监控目标"
+              value={overview?.targets_total ?? 0}
+              suffix={`/ ${overview?.targets_enabled ?? 0} 启用`}
+              valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+            />
+          </Card>
         </Col>
         <Col xs={12} md={8} lg={4}>
-          <Card size="small"><Statistic title={`近 ${days} 天运行`} value={overview?.runs_total ?? 0} /></Card>
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic
+              title={`近 ${days} 天运行`}
+              value={overview?.runs_total ?? 0}
+              valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+            />
+          </Card>
         </Col>
         <Col xs={12} md={8} lg={4}>
-          <Card size="small"><Statistic title="失败运行" value={overview?.failed_runs ?? 0} valueStyle={{ color: (overview?.failed_runs ?? 0) > 0 ? '#cf1322' : '#3f8600' }} /></Card>
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic
+              title="失败运行"
+              value={overview?.failed_runs ?? 0}
+              valueStyle={{
+                color: (overview?.failed_runs ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            />
+          </Card>
         </Col>
         <Col xs={12} md={8} lg={4}>
-          <Card size="small"><Statistic title="定时未触发" value={overview?.by_type?.missing ?? 0} valueStyle={{ color: '#c41d7f' }} /></Card>
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic
+              title="定时未触发"
+              value={overview?.by_type?.missing ?? 0}
+              valueStyle={{
+                color: (overview?.by_type?.missing ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            />
+          </Card>
         </Col>
         <Col xs={12} md={8} lg={4}>
-          <Card size="small"><Statistic title="构建卡住" value={overview?.by_type?.stuck ?? 0} valueStyle={{ color: '#d46b08' }} /></Card>
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic
+              title="构建卡住"
+              value={overview?.by_type?.stuck ?? 0}
+              valueStyle={{
+                color: (overview?.by_type?.stuck ?? 0) > 0 ? 'var(--status-warning)' : 'var(--status-success)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            />
+          </Card>
         </Col>
         <Col xs={12} md={8} lg={4}>
-          <Card size="small"><Statistic title="未恢复告警" value={overview?.unresolved_alerts ?? 0} valueStyle={{ color: (overview?.unresolved_alerts ?? 0) > 0 ? '#cf1322' : '#3f8600' }} /></Card>
+          <Card size="small" style={{ height: '100%' }}>
+            <Statistic
+              title="未恢复告警"
+              value={overview?.unresolved_alerts ?? 0}
+              valueStyle={{
+                color: (overview?.unresolved_alerts ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            />
+          </Card>
         </Col>
-      </Row>
+      </Row>}
 
       <Card
         size="small"
         title="监控目标"
         style={{ marginBottom: 20 }}
-        extra={<Button size="small" icon={<ReloadOutlined />} onClick={() => targetsQuery.refetch()}>刷新</Button>}
+        extra={<Button size="small" icon={<ReloadOutlined />} loading={targetsQuery.isRefetching} disabled={targetsQuery.isLoading} onClick={() => targetsQuery.refetch()}>刷新</Button>}
       >
         <Table
           rowKey="id"
           size="small"
           loading={targetsQuery.isLoading}
+          locale={{ emptyText: targetsQuery.isError ? '监控目标加载失败，请点击刷新' : '暂无监控目标' }}
           columns={targetColumns}
           dataSource={targets}
           pagination={false}
           scroll={{ x: 1100 }}
         />
-        {!targetsQuery.isLoading && targets.length === 0 && (
+        {targetsQuery.isSuccess && targets.length === 0 && (
           <Alert
             style={{ marginTop: 12 }}
             type="info"
@@ -994,29 +1055,35 @@ export default function ImageBuildMonitor() {
       </Card>
 
       <Card
+        className="workspace-wrap-head"
         size="small"
         title={
           <Space size={6}>
-            <span>{`告警列表（${alertsQuery.data?.total ?? 0}）`}</span>
+            <span>{alertsQuery.data ? `告警列表（${alertsQuery.data.total}）` : '告警列表'}</span>
             <Tooltip
               placement="bottomLeft"
+              color="var(--surface-raised)"
               overlayStyle={{ maxWidth: 420 }}
+              overlayInnerStyle={{
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-subtle)',
+              }}
               title={
-                <div style={{ fontSize: 12, lineHeight: 1.7 }}>
+                <div style={{ fontSize: 12, lineHeight: 1.7, color: 'var(--text-primary)' }}>
                   <div style={{ fontWeight: 600, marginBottom: 4 }}>告警操作说明</div>
                   <div>
-                    <strong style={{ color: '#d48806' }}>已知晓</strong>
+                    <strong style={{ color: 'var(--status-warning)' }}>已知晓</strong>
                     ：停止重复邮件提醒，告警仍保留在列表；问题处理完成后请点击「恢复」关闭。
                   </div>
                   <div>
-                    <strong style={{ color: '#389e0d' }}>恢复</strong>
+                    <strong style={{ color: 'var(--status-success)' }}>恢复</strong>
                     ：确认问题已处理完成，关闭该告警。
                   </div>
                   <div>
-                    <strong style={{ color: '#722ed1' }}>重发</strong>
+                    <strong style={{ color: 'var(--brand-600)' }}>重发</strong>
                     ：重新发送该告警的邮件通知。
                   </div>
-                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid rgba(0,0,0,0.08)' }}>
+                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
                     <strong>级别</strong>：红色图标为严重（构建失败 / 定时未触发）；橙色图标为警告（构建长时间卡住）。
                   </div>
                 </div>
@@ -1059,7 +1126,7 @@ export default function ImageBuildMonitor() {
               }}
               options={Object.entries(STATUS_ZH).map(([value, label]) => ({ value, label }))}
             />
-            <Button size="small" icon={<ReloadOutlined />} onClick={() => alertsQuery.refetch()}>刷新</Button>
+            <Button size="small" icon={<ReloadOutlined />} loading={alertsQuery.isRefetching} disabled={alertsQuery.isLoading} onClick={() => alertsQuery.refetch()}>刷新</Button>
           </Space>
         }
       >
@@ -1067,12 +1134,13 @@ export default function ImageBuildMonitor() {
           rowKey="id"
           size="small"
           loading={alertsQuery.isLoading}
+          locale={{ emptyText: alertsQuery.isError ? '告警列表加载失败，请点击刷新' : '暂无告警' }}
           columns={alertColumns}
           dataSource={alerts}
           pagination={false}
           scroll={{ x: 1260 }}
         />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 12 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 12 }}>
           <Pagination
             current={alertPage}
             pageSize={alertPageSize}
@@ -1105,8 +1173,8 @@ export default function ImageBuildMonitor() {
                 width: 32,
                 height: 32,
                 borderRadius: 8,
-                background: '#e6f4ff',
-                color: '#1677ff',
+                background: 'var(--brand-50)',
+                color: 'var(--brand-600)',
               }}
             >
               {editing ? <EditOutlined /> : <PlusOutlined />}
@@ -1115,7 +1183,7 @@ export default function ImageBuildMonitor() {
               <div style={{ fontSize: 16, fontWeight: 600 }}>
                 {editing ? '编辑监控目标' : '新增监控目标'}
               </div>
-              <div style={{ fontSize: 12, fontWeight: 400, color: '#8c8c8c' }}>
+              <div style={{ fontSize: 12, fontWeight: 400, color: 'var(--text-tertiary)' }}>
                 选择要监控的 Workflow，并配置调度与告警通知
               </div>
             </span>
@@ -1140,7 +1208,7 @@ export default function ImageBuildMonitor() {
           onFinish={(values) => saveMutation.mutate(values)}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '4px 0 14px' }}>
-            <span style={{ width: 3, height: 14, borderRadius: 2, background: '#1677ff' }} />
+            <span style={{ width: 3, height: 14, borderRadius: 2, background: 'var(--brand-600)' }} />
             <Text strong>基础配置</Text>
           </div>
           <Form.Item
@@ -1208,7 +1276,7 @@ export default function ImageBuildMonitor() {
           </Row>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 14px' }}>
-            <span style={{ width: 3, height: 14, borderRadius: 2, background: '#722ed1' }} />
+            <span style={{ width: 3, height: 14, borderRadius: 2, background: 'var(--brand-600)' }} />
             <Text strong>通知设置</Text>
           </div>
           <Form.Item
@@ -1218,23 +1286,23 @@ export default function ImageBuildMonitor() {
           >
             <Select mode="tags" tokenSeparators={[',', ';', ' ']} placeholder="例如：owner@example.com" />
           </Form.Item>
-          <Row gutter={12}>
+          <Row gutter={16}>
             <Col span={8}>
-              <div style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '10px 12px', background: '#fafafa' }}>
+              <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, padding: '10px 12px', background: 'var(--surface-subtle)' }}>
                 <Form.Item name="notify_on_failure" label="失败通知" valuePropName="checked" style={{ marginBottom: 0 }}>
                   <Switch />
                 </Form.Item>
               </div>
             </Col>
             <Col span={8}>
-              <div style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '10px 12px', background: '#fafafa' }}>
+              <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, padding: '10px 12px', background: 'var(--surface-subtle)' }}>
                 <Form.Item name="notify_on_missing" label="未触发通知" valuePropName="checked" style={{ marginBottom: 0 }}>
                   <Switch />
                 </Form.Item>
               </div>
             </Col>
             <Col span={8}>
-              <div style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '10px 12px', background: '#fafafa' }}>
+              <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, padding: '10px 12px', background: 'var(--surface-subtle)' }}>
                 <Form.Item name="notify_on_stuck" label="卡住通知" valuePropName="checked" style={{ marginBottom: 0 }}>
                   <Switch />
                 </Form.Item>
@@ -1242,15 +1310,15 @@ export default function ImageBuildMonitor() {
             </Col>
           </Row>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '18px 0 14px' }}>
-            <span style={{ width: 3, height: 14, borderRadius: 2, background: '#fa8c16' }} />
+            <span style={{ width: 3, height: 14, borderRadius: 2, background: 'var(--status-warning)' }} />
             <Text strong>监控时间窗口</Text>
             <Text type="secondary" style={{ fontSize: 12 }}>
               仅统计窗口内启动的运行，默认晚 20:00 至次日 08:00
             </Text>
           </div>
-          <Row gutter={12} align="middle">
+          <Row gutter={16} align="middle">
             <Col span={8}>
-              <div style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '10px 12px', background: '#fafafa' }}>
+              <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, padding: '10px 12px', background: 'var(--surface-subtle)' }}>
                 <Form.Item name="notify_window_enabled" label="启用时间窗口" valuePropName="checked" style={{ marginBottom: 0 }}>
                   <Switch />
                 </Form.Item>
@@ -1286,7 +1354,7 @@ export default function ImageBuildMonitor() {
               </Form.Item>
             </Col>
             <Col span={12}>
-              <div style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '10px 12px', background: '#fafafa' }}>
+              <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, padding: '10px 12px', background: 'var(--surface-subtle)' }}>
                 <Form.Item name="enabled" label="启用监控" valuePropName="checked" style={{ marginBottom: 0 }}>
                   <Switch />
                 </Form.Item>
@@ -1322,21 +1390,23 @@ export default function ImageBuildMonitor() {
             column={2}
             bordered
             style={{ marginBottom: 16 }}
-            labelStyle={{ width: 96, whiteSpace: 'nowrap', background: '#fafafa' }}
-            contentStyle={{ whiteSpace: 'nowrap' }}
+            labelStyle={{ width: 96, whiteSpace: 'nowrap', background: 'var(--surface-subtle)' }}
+            contentStyle={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
           >
             <Descriptions.Item label="仓库">
               <Tag color="blue">{runTarget.repo_owner}/{runTarget.repo_name}</Tag>
             </Descriptions.Item>
             <Descriptions.Item label="期望调度">
-              <Tag color={runTarget.schedule_cron ? 'geekblue' : 'default'}>
+              <Tag color={runTarget.schedule_cron ? 'processing' : 'default'}>
                 {runTarget.schedule_cron || '未配置'}
               </Tag>
               <Text type="secondary" style={{ marginLeft: 8 }}>{runTarget.timezone}</Text>
             </Descriptions.Item>
             <Descriptions.Item label="最近检测">{fmtTime(runTarget.last_checked_at)}</Descriptions.Item>
             <Descriptions.Item label="未恢复告警">
-              <Tag color={runTarget.open_alert_count > 0 ? 'red' : 'green'}>{runTarget.open_alert_count}</Tag>
+              <Tag color={runTarget.open_alert_count > 0 ? 'error' : 'success'} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {runTarget.open_alert_count}
+              </Tag>
             </Descriptions.Item>
           </Descriptions>
         )}
@@ -1382,7 +1452,7 @@ export default function ImageBuildMonitor() {
               r.status === 'failure' ||
               r.status === 'timed_out' ||
               r.status === 'startup_failure'
-                ? { background: '#fff1f0' }
+                ? { background: 'color-mix(in srgb, var(--status-danger) 12%, transparent)' }
                 : undefined,
           })}
           pagination={{
@@ -1420,13 +1490,13 @@ export default function ImageBuildMonitor() {
                     )}
                   </Space>
                   {r.commit_sha && (
-                    <div style={{ fontSize: 11, color: '#999' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
                       {r.commit_sha.slice(0, 8)}
                     </div>
                   )}
                   {r.is_rerun && (
                     <div style={{ marginTop: 2 }}>
-                      <Tag color="orange" style={{ marginRight: 4 }}>
+                      <Tag color="warning" style={{ marginRight: 4 }}>
                         重跑 #{r.run_attempt}
                       </Tag>
                       <Button
@@ -1472,7 +1542,7 @@ export default function ImageBuildMonitor() {
               ellipsis: { showTitle: true },
               render: (v: string) => (
                 <Tooltip title={v || '-'}>
-                  <Tag color={(v || '').startsWith('releases/') ? 'purple' : 'geekblue'}>
+                  <Tag color={(v || '').startsWith('releases/') ? 'processing' : 'default'}>
                     {v || '-'}
                   </Tag>
                 </Tooltip>
@@ -1483,7 +1553,7 @@ export default function ImageBuildMonitor() {
               dataIndex: 'created_at',
               width: 140,
               render: (v: string) => (
-                <Text style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{fmtTime(v)}</Text>
+                <Text style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtTime(v)}</Text>
               ),
             },
             {
@@ -1491,7 +1561,7 @@ export default function ImageBuildMonitor() {
               dataIndex: 'completed_at',
               width: 140,
               render: (v: string) => (
-                <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
                   {fmtTime(v)}
                 </Text>
               ),
@@ -1509,9 +1579,10 @@ export default function ImageBuildMonitor() {
                         display: 'inline-block',
                         padding: '0 5px',
                         borderRadius: 4,
-                        background: `${color}14`,
+                        background: `color-mix(in srgb, ${color} 12%, transparent)`,
                         color,
                         fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
                         whiteSpace: 'nowrap',
                       }}
                     >
@@ -1521,11 +1592,11 @@ export default function ImageBuildMonitor() {
                 )
                 return (
                   <Space size={6} style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                    {chip('📦', s.total, '#595959', '总 Job')}
-                    {chip('✅', s.success, '#389e0d', '成功')}
-                    {chip('❌', s.failure, '#cf1322', '失败')}
-                    {chip('⏭', s.skipped, '#8c8c8c', '跳过')}
-                    {chip('➖', s.other, '#d46b08', '其他')}
+                    {chip('📦', s.total, 'var(--text-secondary)', '总 Job')}
+                    {chip('✅', s.success, 'var(--status-success)', '成功')}
+                    {chip('❌', s.failure, 'var(--status-danger)', '失败')}
+                    {chip('⏭', s.skipped, 'var(--text-tertiary)', '跳过')}
+                    {chip('➖', s.other, 'var(--status-warning)', '其他')}
                   </Space>
                 )
               },
@@ -1535,7 +1606,7 @@ export default function ImageBuildMonitor() {
               dataIndex: 'wall_duration',
               width: 90,
               render: (v: number) => (
-                <Text style={{ whiteSpace: 'nowrap' }}>{fmtDuration(v)}</Text>
+                <Text style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text>
               ),
             },
           ]}
@@ -1551,10 +1622,18 @@ export default function ImageBuildMonitor() {
         {(() => {
           const detail: AlertDetail | undefined = alertDetailQuery.data
           if (alertDetailQuery.isFetching && !detail) {
-            return <Text type="secondary">加载中...</Text>
+            return (
+              <div style={{ padding: '48px 0', textAlign: 'center' }}>
+                <Spin />
+              </div>
+            )
           }
           if (!detail) {
-            return <Text type="secondary">暂无详情</Text>
+            return (
+              <div style={{ padding: '48px 0', textAlign: 'center' }}>
+                <Empty description="暂无详情" />
+              </div>
+            )
           }
           const summary = detail.job_summary || {}
           const run = detail.run
@@ -1565,7 +1644,8 @@ export default function ImageBuildMonitor() {
                 column={2}
                 bordered
                 style={{ marginBottom: 16 }}
-                labelStyle={{ width: 96, whiteSpace: 'nowrap', background: '#fafafa' }}
+                labelStyle={{ width: 96, whiteSpace: 'nowrap', background: 'var(--surface-subtle)' }}
+                contentStyle={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 <Descriptions.Item label="类型">
                   <Tag color={ALERT_TYPE_COLOR[detail.alert_type] || 'default'}>
@@ -1609,15 +1689,15 @@ export default function ImageBuildMonitor() {
               {!!Object.keys(summary).length && (
                 <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
                   {([
-                    ['total', '总 Job', '#1677ff'],
-                    ['success', '成功', '#389e0d'],
-                    ['failure', '失败', '#cf1322'],
-                    ['skipped', '跳过', '#8c8c8c'],
-                    ['other', '其他', '#d46b08'],
+                    ['total', '总 Job', 'var(--brand-600)'],
+                    ['success', '成功', 'var(--status-success)'],
+                    ['failure', '失败', 'var(--status-danger)'],
+                    ['skipped', '跳过', 'var(--text-tertiary)'],
+                    ['other', '其他', 'var(--status-warning)'],
                   ] as const).map(([key, label, color]) => (
-                    <Card size="small" key={key} style={{ flex: 1, textAlign: 'center' }}>
-                      <div style={{ fontSize: 12, color: '#888' }}>{label}</div>
-                      <div style={{ fontSize: 20, fontWeight: 600, color }}>{summary[key] ?? 0}</div>
+                    <Card size="small" key={key} style={{ flex: 1, height: '100%', textAlign: 'center' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{label}</div>
+                      <div style={{ fontSize: 20, fontWeight: 600, color, fontVariantNumeric: 'tabular-nums' }}>{summary[key] ?? 0}</div>
                     </Card>
                   ))}
                 </div>
@@ -1656,7 +1736,7 @@ export default function ImageBuildMonitor() {
                             <Text type="secondary" style={{ fontSize: 12 }}>失败步骤：</Text>
                             <Space size={4} wrap>
                               {job.failed_steps.map((step, stepIndex) => (
-                                <Tag key={`${step.name}-${stepIndex}`} color="red">
+                                <Tag key={`${step.name}-${stepIndex}`} color="error">
                                   {step.name || '-'} {step.status ? `(${step.status})` : ''}
                                 </Tag>
                               ))}
@@ -1830,9 +1910,9 @@ export default function ImageBuildMonitor() {
           style={{
             width: '100%',
             height: 620,
-            border: '1px solid #f0f0f0',
+            border: '1px solid var(--border-subtle)',
             borderRadius: 8,
-            background: '#fafafa',
+            background: 'var(--surface-subtle)',
           }}
           sandbox=""
         />
@@ -1859,8 +1939,8 @@ export default function ImageBuildMonitor() {
               width: 130,
               render: (v: number, r) => (
                 <Space size={4}>
-                  <Text strong>Attempt #{v}</Text>
-                  {r.is_current && <Tag color="blue">当前</Tag>}
+                  <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>Attempt #{v}</Text>
+                  {r.is_current && <Tag color="processing">当前</Tag>}
                 </Space>
               ),
             },
@@ -1878,14 +1958,14 @@ export default function ImageBuildMonitor() {
               title: '开始时间',
               dataIndex: 'started_at',
               render: (v: string | null) => (
-                <Text style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{fmtTime(v)}</Text>
+                <Text style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtTime(v)}</Text>
               ),
             },
             {
               title: '完成时间',
               dataIndex: 'completed_at',
               render: (v: string | null) => (
-                <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
                   {fmtTime(v)}
                 </Text>
               ),

@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as api from '../services/prPipeline'
 
 const invalidatePRPipelineQueries = (queryClient: ReturnType<typeof useQueryClient>) => {
@@ -44,6 +44,7 @@ export const usePRPipelineList = (params?: {
   return useQuery({
     queryKey: ['pr-pipeline-list', params],
     queryFn: () => api.getList(params),
+    placeholderData: keepPreviousData,
   })
 }
 

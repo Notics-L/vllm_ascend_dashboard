@@ -5,27 +5,48 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>vLLM Ascend Dashboard</title>
-    
-    <!-- Stripe Design System Fonts -->
-    <!-- sohne-var (Primary Font) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,300;400;500;700&display=swap" rel="stylesheet">
-    
-    <!-- Source Code Pro (Monospace) -->
-    <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
-    
-    <!-- Fallback font configuration -->
+
+    <script>
+      ;(function () {
+        try {
+          var raw = localStorage.getItem('dashboard.appearance.v1')
+          if (!raw) return
+          var saved = JSON.parse(raw)
+          var palette = ['#1163d8', '#4c51cf', '#7942ce', '#bb3069', '#b34c12', '#485c78']
+          var theme = saved && saved.navTheme === 'realDark' ? 'realDark' : 'light'
+          var accent = saved && palette.indexOf(saved.colorPrimary) !== -1 ? saved.colorPrimary : '#1163d8'
+          var root = document.documentElement
+          root.dataset.workspaceTheme = theme
+          root.style.setProperty('--accent-base', accent)
+        } catch (e) {
+          // Ignore storage access errors in restricted environments.
+        }
+      })()
+    </script>
+
+    <!-- Fallback font and pre-paint dark canvas tokens -->
     <style>
-      /* Use DM Sans as fallback for sohne-var (similar geometric sans-serif) */
       :root {
-        --font-primary: 'DM Sans', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif;
-        --font-mono: 'Source Code Pro', 'SFMono-Regular', 'Consolas', monospace;
+        --font-primary: 'Inter Variable', 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        --font-mono: 'SFMono-Regular', 'Consolas', 'Menlo', monospace;
       }
-      
+
       /* Apply font-feature-settings globally */
       html {
         font-feature-settings: "ss01" on;
+      }
+
+      html[data-workspace-theme="realDark"] {
+        color-scheme: dark;
+        background-color: #101724;
+        --surface-canvas: #101724;
+        --surface-raised: #1d293e;
+        --surface-subtle: #243046;
+        --text-primary: #f0f5ff;
+        --text-secondary: #c4d2e8;
+        --text-tertiary: #a1b2cf;
+        --border-subtle: #ffffff1c;
+        --border-strong: #ffffff38;
       }
     </style>
   </head>

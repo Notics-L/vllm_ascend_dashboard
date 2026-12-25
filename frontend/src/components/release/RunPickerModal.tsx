@@ -56,7 +56,7 @@ export default function RunPickerModal({
 
   return (
     <Modal
-      title={<span><SwapOutlined style={{ marginRight: 6, color: '#1890ff' }} />{title}</span>}
+      title={<span><SwapOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />{title}</span>}
       open={open}
       onCancel={onClose}
       footer={null}
@@ -64,34 +64,36 @@ export default function RunPickerModal({
       style={{ maxWidth: '95vw', top: 24 }}
       destroyOnClose
     >
-      <Space wrap style={{ marginBottom: 12 }}>
-        <Input
-          allowClear
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="搜索 Run ID / 分支 / Commit"
-          style={{ width: 280 }}
-        />
-        <Select
-          value={statusFilter}
-          onChange={setStatusFilter}
-          style={{ width: 150 }}
-          options={[
-            { label: '全部状态', value: 'all' },
-            { label: '成功', value: 'success' },
-            { label: '失败', value: 'failure' },
-            { label: '已取消', value: 'cancelled' },
-            { label: '进行中', value: 'in_progress' },
-            { label: '排队中', value: 'queued' },
-          ]}
-        />
-        <Text type="secondary">共 {filteredRuns.length} 次执行</Text>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
+        <Space wrap size={12}>
+          <Input
+            allowClear
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="搜索 Run ID / 分支 / Commit"
+            style={{ width: 280 }}
+          />
+          <Select
+            value={statusFilter}
+            onChange={setStatusFilter}
+            style={{ width: 150 }}
+            options={[
+              { label: '全部状态', value: 'all' },
+              { label: '成功', value: 'success' },
+              { label: '失败', value: 'failure' },
+              { label: '已取消', value: 'cancelled' },
+              { label: '进行中', value: 'in_progress' },
+              { label: '排队中', value: 'queued' },
+            ]}
+          />
+          <Text type="secondary">共 {filteredRuns.length} 次执行</Text>
+        </Space>
         {onRefresh && (
           <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={onRefresh}>
             刷新
           </Button>
         )}
-      </Space>
+      </div>
       <Table
         dataSource={filteredRuns}
         rowKey="id"
@@ -134,7 +136,8 @@ export default function RunPickerModal({
             title: '组件数',
             dataIndex: 'component_count',
             width: 90,
-            render: (value: number) => <Tag>{value}</Tag>,
+            align: 'right' as const,
+            render: (value: number) => <Tag style={{ fontVariantNumeric: 'tabular-nums' }}>{value}</Tag>,
           },
           {
             title: '状态',

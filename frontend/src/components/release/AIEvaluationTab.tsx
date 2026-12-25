@@ -6,13 +6,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import dayjs, { type Dayjs } from 'dayjs'
 import { formatTimezone } from '@/utils/timezone'
+import { errorText, responseErrorText } from '@/utils/requestError'
 import {
+  Alert,
   Button,
   Card,
   Col,
   DatePicker,
   Descriptions,
   Drawer,
+  Empty,
   message,
   Modal,
   Row,
@@ -36,24 +39,49 @@ import {
   listEvaluations,
   getLatestEvaluation,
   getEvaluationDetail,
-  trustScoreColor,
   trustLevelLabel,
-  getTrustLevelColor,
   type AIEvaluationSummary,
   type AIEvaluation,
   type Workflow,
 } from '../../services/releaseManagement'
+import { useChartPalette, type ChartPalette } from '../../utils/chartPalette'
 import { getLLMProviders, type LLMProvider } from '../../services/dailySummary'
 
 const { Text, Paragraph } = Typography
 const { RangePicker } = DatePicker
 const { Option } = Select
 
+const EVAL_POLL_INTERVAL_MS = 3000
+const EVAL_MAX_POLL_ATTEMPTS = 60
+
+function scoreTextColor(score: number | null): string {
+  if (score === null) return 'var(--text-tertiary)'
+  if (score >= 80) return 'var(--status-success)'
+  if (score >= 60) return 'var(--status-warning)'
+  return 'var(--status-danger)'
+}
+
+function scoreChartColor(score: number | null, p: ChartPalette): string {
+  if (score === null) return p.neutral
+  if (score >= 80) return p.success
+  if (score >= 60) return p.warning
+  return p.danger
+}
+
+function trustLevelPreset(level: string | null | undefined): string {
+  const l = (level || 'low').toLowerCase()
+  if (l === 'high') return 'success'
+  if (l === 'medium') return 'warning'
+  return 'error'
+}
+
 /* ===================== ECharts 仪表盘 ===================== */
 
 function GaugeChart({ score, size = 'normal' }: { score: number | null; size?: 'small' | 'normal' | 'large' }) {
   const domRef = useRef<HTMLDivElement | null>(null)
-  const color = score !== null ? trustScoreColor(score) : '#8c8c8c'
+  const p = useChartPalette()
+  const chartColor = scoreChartColor(score, p)
+  const textColor = scoreTextColor(score)
 
   const dimMap = {
     small: { chartH: 160, scoreFont: 28, labelFont: 11, pointerW: 6, axisW: 18 },
@@ -78,15 +106,15 @@ function GaugeChart({ score, size = 'normal' }: { score: number | null; size?: '
           show: true,
           length: '55%',
           width: dim.pointerW,
-          itemStyle: { color },
+          itemStyle: { color: chartColor },
         },
         axisLine: {
           lineStyle: {
             width: dim.axisW,
             color: [
-              [0.4, '#ff4d4f'],
-              [0.6, '#faad14'],
-              [1, '#52c41a'],
+              [0.4, p.danger],
+              [0.6, p.warning],
+              [1, p.success],
             ],
           },
         },
@@ -105,15 +133,15 @@ function GaugeChart({ score, size = 'normal' }: { score: number | null; size?: '
       window.removeEventListener('resize', onResize)
       chart.dispose()
     }
-  }, [score, size, color, dim.axisW, dim.pointerW])
+  }, [score, size, chartColor, p, dim.axisW, dim.pointerW])
 
   return (
     <div style={{ width: '100%', textAlign: 'center' }}>
       <div ref={domRef} style={{ width: '100%', height: dim.chartH }} />
-      <div style={{ fontSize: dim.scoreFont, fontWeight: 700, color, lineHeight: 1 }}>
+      <div style={{ fontSize: dim.scoreFont, fontWeight: 700, color: textColor, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
         {score ?? '-'}
       </div>
-      <div style={{ fontSize: dim.labelFont, color: '#8c8c8c', marginTop: 4 }}>可信度评分</div>
+      <div style={{ fontSize: dim.labelFont, color: 'var(--text-secondary)', marginTop: 4 }}>可信度评分</div>
     </div>
   )
 }
@@ -137,11 +165,15 @@ function TriggerFormSelector({
   defaultRange: [Dayjs | null, Dayjs | null]
   onWorkflowChange: (id: number | undefined) => void
 }) {
-  const [wfId, setWorkflowId] = useState<number | undefined>(defaultWorkflow || undefined)
+  const [wfId, setWorkflowId] = useState<number | undefined>(defaultWorkflow ?? undefined)
   const [evalType, setEvalType] = useState('trustworthiness')
   const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(defaultRange ?? null)
   const [modelName, setModelName] = useState<string | undefined>(undefined)
   const [llmProviders, setLlmProviders] = useState<LLMProvider[]>([])
+
+  useEffect(() => {
+    setWorkflowId(defaultWorkflow ?? undefined)
+  }, [defaultWorkflow])
 
   useEffect(() => {
     getLLMProviders().then(setLlmProviders).catch(() => setLlmProviders([]))
@@ -150,8 +182,8 @@ function TriggerFormSelector({
   const enabledProviders = llmProviders.filter(p => p.enabled && p.api_key_configured)
 
   return (
-    <Row gutter={[16, 0]} align="middle">
-      <Col>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+      <Space wrap size={12}>
         <Select
           value={wfId}
           onChange={(v) => { setWorkflowId(v); onWorkflowChange(v) }}
@@ -167,17 +199,11 @@ function TriggerFormSelector({
             <Option key={w.id} value={w.id} label={w.workflow_name}>{w.workflow_name}</Option>
           ))}
         </Select>
-      </Col>
-      <Col>
         <Select value={evalType} onChange={setEvalType} style={{ width: 140 }}>
           <Option value="trustworthiness">可信度评估</Option>
           <Option value="release_readiness">发布就绪评估</Option>
         </Select>
-      </Col>
-      <Col>
         <RangePicker value={dateRange} onChange={setDateRange} style={{ width: 260 }} />
-      </Col>
-      <Col>
         <Select
           mode="tags"
           value={modelName}
@@ -192,23 +218,21 @@ function TriggerFormSelector({
             </Option>
           ))}
         </Select>
-      </Col>
-      <Col>
-        <Button
-          type="primary"
-          icon={<PlayCircleOutlined />}
-          loading={triggerLoading}
-          onClick={() => onTrigger({
-            workflow_id: wfId,
-            evaluation_type: evalType,
-            date_range: dateRange,
-            model_name: modelName,
-          })}
-        >
-          触发评估
-        </Button>
-      </Col>
-    </Row>
+      </Space>
+      <Button
+        type="primary"
+        icon={<PlayCircleOutlined />}
+        loading={triggerLoading}
+        onClick={() => onTrigger({
+          workflow_id: wfId,
+          evaluation_type: evalType,
+          date_range: dateRange,
+          model_name: modelName,
+        })}
+      >
+        触发评估
+      </Button>
+    </div>
   )
 }
 
@@ -226,12 +250,22 @@ function parseDataSummary(text: string): Array<{ key: string; value: string }> {
   return items
 }
 
+function formatJsonReport(content: string | null | undefined): string {
+  if (!content) return ''
+  try {
+    return JSON.stringify(JSON.parse(content), null, 2)
+  } catch {
+    return content
+  }
+}
+
 function LatestEvaluationPanel({
-  evaluation, reloadKey, compact,
+  evaluation, reloadKey, compact, loading = false,
 }: {
   evaluation: AIEvaluation | null
   reloadKey: number
   compact?: boolean
+  loading?: boolean
 }) {
   const [detailLoading, setDetailLoading] = useState(false)
   const [detail, setDetail] = useState<AIEvaluation | null>(null)
@@ -239,33 +273,52 @@ function LatestEvaluationPanel({
   const [jsonContent, setJsonContent] = useState('')
 
   useEffect(() => {
-    if (!evaluation?.id) return
+    if (!evaluation?.id) {
+      setDetail(null)
+      setJsonContent('')
+      setDetailLoading(false)
+      return
+    }
+    if (evaluation.report_content) {
+      setDetail(evaluation)
+      setJsonContent(formatJsonReport(evaluation.report_content))
+      setDetailLoading(false)
+      return
+    }
+
+    let cancelled = false
+    setDetail(null)
+    setJsonContent('')
     setDetailLoading(true)
     getEvaluationDetail(evaluation.id)
       .then((data) => {
+        if (cancelled) return
         setDetail(data)
-        if (data.report_content) {
-          try {
-            const parsed = JSON.parse(data.report_content)
-            setJsonContent(JSON.stringify(parsed, null, 2))
-          } catch {
-            setJsonContent(data.report_content)
-          }
-        }
+        setJsonContent(formatJsonReport(data.report_content))
       })
-      .catch(() => message.error('加载评估详情失败'))
-      .finally(() => setDetailLoading(false))
-  }, [evaluation?.id, reloadKey])
+      .catch(() => {
+        if (!cancelled) message.error('加载评估详情失败')
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false)
+      })
 
-  const ev = detail || evaluation
+    return () => { cancelled = true }
+  }, [evaluation, reloadKey])
+
+  const ev = detail && evaluation?.id && detail.id === evaluation.id ? detail : evaluation
 
   if (!ev || !ev.id) {
     return (
-      <Card bordered={false} style={{ marginBottom: 16 }}>
-        <div style={{ textAlign: 'center', padding: '40px 0', color: '#bfbfbf' }}>
-          暂无评估数据，请先触发一次评估
-        </div>
-      </Card>
+      <Spin spinning={loading}>
+        <Card bordered={false} style={{ marginBottom: 16 }}>
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="暂无评估数据，请先触发一次评估"
+            style={{ padding: '48px 0' }}
+          />
+        </Card>
+      </Spin>
     )
   }
 
@@ -298,22 +351,22 @@ function LatestEvaluationPanel({
   const summaryItems = dataSummaryText ? parseDataSummary(dataSummaryText) : []
 
   return (
-    <Spin spinning={detailLoading}>
+    <Spin spinning={loading || detailLoading}>
       {/* Score + Summary — equal height via stretch */}
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }} align="stretch">
         <Col span={compact ? 8 : 8}>
-          <Card bordered={false} title="可信度评分" bodyStyle={{ height: '100%' }}>
+          <Card bordered={false} title="可信度评分" style={{ height: '100%' }}>
             <GaugeChart score={score} size={gaugeSize} />
             <Space style={{ marginTop: 8, justifyContent: 'center', display: 'flex', flexWrap: 'wrap', width: '100%' }}>
-              <Tag color={getTrustLevelColor(ev.trust_level || 'low')} style={{ fontSize: 14, padding: '2px 10px' }}>
+              <Tag color={trustLevelPreset(ev.trust_level)} style={{ fontSize: 14, padding: '2px 10px' }}>
                 {trustLevelLabel(ev.trust_level)}
               </Tag>
               {ev.production_ready ? (
-                <Tag color="#52c41a" style={{ fontSize: 14, padding: '2px 10px' }}>
+                <Tag color="success" style={{ fontSize: 14, padding: '2px 10px' }}>
                   可上线
                 </Tag>
               ) : (
-                <Tag color="#ff4d4f" style={{ fontSize: 14, padding: '2px 10px' }}>
+                <Tag color="error" style={{ fontSize: 14, padding: '2px 10px' }}>
                   不建议上线
                 </Tag>
               )}
@@ -321,7 +374,7 @@ function LatestEvaluationPanel({
           </Card>
         </Col>
         <Col span={compact ? 16 : 16}>
-          <Card bordered={false} title="评估概要" extra={
+          <Card bordered={false} title="评估概要" style={{ height: '100%' }} extra={
             ev.report_content ? (
               <Button size="small" icon={<CodeOutlined />} onClick={() => setJsonVisible(true)}>
                 查看 JSON 详情
@@ -332,15 +385,26 @@ function LatestEvaluationPanel({
               <Descriptions.Item label="评估类型">
                 {ev.evaluation_type === 'trustworthiness' ? '可信度评估' : '发布就绪评估'}
               </Descriptions.Item>
-              <Descriptions.Item label="覆盖次数">{ev.run_count} 次</Descriptions.Item>
+              <Descriptions.Item label="覆盖次数">
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{ev.run_count} 次</span>
+              </Descriptions.Item>
               <Descriptions.Item label="评估模型">{ev.llm_model || '-'}</Descriptions.Item>
               <Descriptions.Item label="生成时间">
                 {formatTimezone(ev.generated_at)}
               </Descriptions.Item>
             </Descriptions>
             {ev.executive_summary && (
-              <Paragraph style={{ marginTop: 12, padding: '8px 12px', background: '#fafafa', borderRadius: 6 }}
-                ellipsis={{ rows: 4, expandable: true, symbol: '展开' }}>
+              <Paragraph
+                style={{
+                  marginTop: 12,
+                  padding: '8px 12px',
+                  background: 'var(--surface-subtle)',
+                  border: '1px solid var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                  borderRadius: 6,
+                }}
+                ellipsis={{ rows: 4, expandable: true, symbol: '展开' }}
+              >
                 {ev.executive_summary}
               </Paragraph>
             )}
@@ -353,17 +417,17 @@ function LatestEvaluationPanel({
         <Row gutter={[16, 16]} style={{ marginBottom: 16 }} align="stretch">
           {breakdown && (
             <Col span={12}>
-              <Card bordered={false} title="算法评分明细">
+              <Card bordered={false} title="算法评分明细" style={{ height: '100%' }}>
                 <Descriptions column={1} size="small" bordered>
                   {Object.entries(breakdown).map(([key, value]) => (
                     <Descriptions.Item key={key} label={dimensionMap[key] || key}>
-                      <Text strong style={{ color: trustScoreColor(value) }}>
+                      <Text strong style={{ color: scoreTextColor(value), fontVariantNumeric: 'tabular-nums' }}>
                         {value}
                       </Text>
                     </Descriptions.Item>
                   ))}
                   <Descriptions.Item label="总分">
-                    <Text strong style={{ color: trustScoreColor(score), fontSize: 16 }}>
+                    <Text strong style={{ color: scoreTextColor(score), fontSize: 16, fontVariantNumeric: 'tabular-nums' }}>
                       {score}
                     </Text>
                   </Descriptions.Item>
@@ -373,7 +437,7 @@ function LatestEvaluationPanel({
           )}
           {summaryItems.length > 0 && (
             <Col span={breakdown ? 12 : 24}>
-              <Card bordered={false} title="数据摘要">
+              <Card bordered={false} title="数据摘要" style={{ height: '100%' }}>
                 <Descriptions column={1} size="small" bordered>
                   {summaryItems.map((item) => (
                     <Descriptions.Item key={item.key} label={item.key}>
@@ -388,12 +452,12 @@ function LatestEvaluationPanel({
       )}
 
       {/* Findings + Risks + Recommendations */}
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+      <Row gutter={[16, 16]} style={{ marginBottom: 16 }} align="stretch">
         {ev.findings?.length > 0 && (
           <Col span={8}>
-            <Card bordered={false} title="核心发现">
-              {ev.findings.map((f) => (
-                <div key={f.id} style={{ marginBottom: 12, paddingBottom: 12, borderBottom: '1px solid #f0f0f0' }}>
+            <Card bordered={false} title="核心发现" style={{ height: '100%' }}>
+              {ev.findings.map((f, idx) => (
+                <div key={f.id} style={{ marginBottom: idx < ev.findings.length - 1 ? 12 : 0, paddingBottom: idx < ev.findings.length - 1 ? 12 : 0, borderBottom: idx < ev.findings.length - 1 ? '1px solid var(--border-subtle)' : 'none' }}>
                   <Space>
                     <Tag color={
                       f.severity === 'high' ? 'error' :
@@ -403,7 +467,7 @@ function LatestEvaluationPanel({
                     </Tag>
                     <Text strong>{f.title}</Text>
                   </Space>
-                  <Paragraph style={{ marginTop: 4, marginBottom: 0, fontSize: 12, color: '#8c8c8c' }}>
+                  <Paragraph style={{ marginTop: 4, marginBottom: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
                     {f.description}
                   </Paragraph>
                 </div>
@@ -414,12 +478,12 @@ function LatestEvaluationPanel({
 
         {ev.risk_factors?.length > 0 && (
           <Col span={8}>
-            <Card bordered={false} title="风险因子">
+            <Card bordered={false} title="风险因子" style={{ height: '100%' }}>
               {ev.risk_factors.map((r, i) => (
                 <div key={i} style={{ marginBottom: 10 }}>
                   <Text strong style={{ display: 'block' }}>{r.name}</Text>
                   <Text type="secondary" style={{ fontSize: 12 }}>{r.description}</Text>
-                  <Tag color="orange" style={{ marginTop: 4 }}>影响: {r.impact}</Tag>
+                  <Tag color="warning" style={{ marginTop: 4 }}>影响: {r.impact}</Tag>
                 </div>
               ))}
             </Card>
@@ -428,19 +492,19 @@ function LatestEvaluationPanel({
 
         {ev.recommendations?.length > 0 && (
           <Col span={8}>
-            <Card bordered={false} title="改进建议">
+            <Card bordered={false} title="改进建议" style={{ height: '100%' }}>
               {ev.recommendations.map((r, i) => (
                 <div key={i} style={{ marginBottom: 10 }}>
                   <Space>
                     <Tag color={
-                      r.priority === 'high' ? 'red' :
-                      r.priority === 'medium' ? 'orange' : 'blue'
+                      r.priority === 'high' ? 'error' :
+                      r.priority === 'medium' ? 'warning' : 'processing'
                     }>
                       {r.priority}
                     </Tag>
                     <Text strong>{r.title}</Text>
                   </Space>
-                  <Paragraph style={{ marginTop: 2, marginBottom: 0, fontSize: 12, color: '#8c8c8c' }}>
+                  <Paragraph style={{ marginTop: 2, marginBottom: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
                     {r.description}
                   </Paragraph>
                 </div>
@@ -455,7 +519,7 @@ function LatestEvaluationPanel({
         <Card bordered={false} title="数据质量问题" style={{ marginBottom: 16 }}>
           <Space wrap>
             {ev.data_quality_issues.map((issue, i) => (
-              <Tag key={i} color="yellow" style={{ fontSize: 12 }}>{issue}</Tag>
+              <Tag key={i} color="warning" style={{ fontSize: 12 }}>{issue}</Tag>
             ))}
           </Space>
         </Card>
@@ -470,9 +534,18 @@ function LatestEvaluationPanel({
         width={800}
       >
         <pre style={{
-          whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          fontFamily: 'monospace', fontSize: 12, lineHeight: 1.6,
-          maxHeight: 600, overflow: 'auto', background: '#fafafa', padding: 12, borderRadius: 6,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          fontFamily: 'monospace',
+          fontSize: 12,
+          lineHeight: 1.6,
+          maxHeight: 600,
+          overflow: 'auto',
+          background: 'var(--surface-subtle)',
+          border: '1px solid var(--border-subtle)',
+          color: 'var(--text-primary)',
+          padding: 12,
+          borderRadius: 6,
         }}>
           {jsonContent}
         </pre>
@@ -493,7 +566,10 @@ function HistoryTable({
   const [loading, setLoading] = useState(false)
   const [evaluations, setEvaluations] = useState<AIEvaluationSummary[]>([])
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
+  const [pageState, setPageState] = useState<{ workflowId: number | null; page: number }>({
+    workflowId,
+    page: 1,
+  })
   const [pageSize, setPageSize] = useState(20)
   const [viewingEv, setViewingEv] = useState<AIEvaluationSummary | null>(null)
   const [viewLoading, setViewLoading] = useState(false)
@@ -501,22 +577,34 @@ function HistoryTable({
   const [jsonModalVisible, setJsonModalVisible] = useState(false)
   const [jsonText, setJsonText] = useState('')
   const [drawerKey, setDrawerKey] = useState(0)
+  const requestIdRef = useRef(0)
+
+  const page = pageState.workflowId === workflowId ? pageState.page : 1
+  const setPage = useCallback((nextPage: number) => {
+    setPageState({ workflowId, page: nextPage })
+  }, [workflowId])
 
   const loadData = useCallback(async () => {
+    const reqId = ++requestIdRef.current
     setLoading(true)
     try {
       const result = await listEvaluations(workflowId, page, pageSize)
+      if (requestIdRef.current !== reqId) return
       setEvaluations(result.evaluations)
       setTotal(result.total)
     } catch {
-      message.error('加载评估列表失败')
+      if (requestIdRef.current === reqId) {
+        message.error('加载评估列表失败')
+      }
     } finally {
-      setLoading(false)
+      if (requestIdRef.current === reqId) {
+        setLoading(false)
+      }
     }
   }, [workflowId, page, pageSize])
 
   useEffect(() => {
-    loadData()
+    void loadData()
   }, [loadData, reloadKey])
 
   const handleViewReport = async (record: AIEvaluationSummary) => {
@@ -539,12 +627,7 @@ function HistoryTable({
     try {
       const d = await getEvaluationDetail(record.id)
       if (d.report_content) {
-        try {
-          const parsed = JSON.parse(d.report_content)
-          setJsonText(JSON.stringify(parsed, null, 2))
-        } catch {
-          setJsonText(d.report_content)
-        }
+        setJsonText(formatJsonReport(d.report_content))
         setJsonModalVisible(true)
       } else {
         message.info('该评估没有完整报告')
@@ -555,7 +638,13 @@ function HistoryTable({
   }
 
   const columns = [
-    { title: 'ID', dataIndex: 'id', width: 50 },
+    {
+      title: 'ID',
+      dataIndex: 'id',
+      width: 50,
+      align: 'right' as const,
+      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
+    },
     {
       title: '评估类型',
       dataIndex: 'evaluation_type',
@@ -566,8 +655,9 @@ function HistoryTable({
       title: '可信度评分',
       dataIndex: 'trust_score',
       width: 90,
+      align: 'right' as const,
       render: (s: number | null) => (
-        <Text strong style={{ color: trustScoreColor(s) }}>
+        <Text strong style={{ color: scoreTextColor(s), fontVariantNumeric: 'tabular-nums' }}>
           {s ?? '-'}
         </Text>
       ),
@@ -577,7 +667,7 @@ function HistoryTable({
       dataIndex: 'trust_level',
       width: 70,
       render: (v: string | null) => (
-        <Tag color={getTrustLevelColor(v || 'low')}>
+        <Tag color={trustLevelPreset(v)}>
           {trustLevelLabel(v)}
         </Tag>
       ),
@@ -586,9 +676,15 @@ function HistoryTable({
       title: '可上线',
       dataIndex: 'production_ready',
       width: 60,
-      render: (v: boolean) => v ? <Tag color="green">是</Tag> : <Tag color="red">否</Tag>,
+      render: (v: boolean) => v ? <Tag color="success">是</Tag> : <Tag color="error">否</Tag>,
     },
-    { title: '覆盖次数', dataIndex: 'run_count', width: 70 },
+    {
+      title: '覆盖次数',
+      dataIndex: 'run_count',
+      width: 70,
+      align: 'right' as const,
+      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
+    },
     { title: '模型', dataIndex: 'llm_model', width: 90, ellipsis: true },
     {
       title: '生成时间',
@@ -607,7 +703,7 @@ function HistoryTable({
             size="small"
             icon={<EyeOutlined />}
             loading={viewLoading && viewingEv?.id === record.id}
-            onClick={() => handleViewReport(record)}
+            onClick={() => { void handleViewReport(record) }}
           >
             查看
           </Button>
@@ -615,7 +711,7 @@ function HistoryTable({
             type="link"
             size="small"
             icon={<CodeOutlined />}
-            onClick={() => handleViewJson(record)}
+            onClick={() => { void handleViewJson(record) }}
           >
             JSON
           </Button>
@@ -635,7 +731,7 @@ function HistoryTable({
           </Space>
         }
         extra={
-          <Button icon={<ReloadOutlined />} onClick={loadData}>
+          <Button icon={<ReloadOutlined />} onClick={() => { void loadData() }}>
             刷新
           </Button>
         }
@@ -652,7 +748,10 @@ function HistoryTable({
             total,
             showSizeChanger: true,
             showTotal: (t) => `共 ${t} 条`,
-            onChange: (p, ps) => { setPage(p); setPageSize(ps); },
+            onChange: (p, ps) => {
+              setPage(ps !== pageSize ? 1 : p)
+              if (ps !== pageSize) setPageSize(ps)
+            },
           }}
           columns={columns}
         />
@@ -680,9 +779,18 @@ function HistoryTable({
         width={800}
       >
         <pre style={{
-          whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          fontFamily: 'monospace', fontSize: 12, lineHeight: 1.6,
-          maxHeight: 600, overflow: 'auto', background: '#fafafa', padding: 12, borderRadius: 6,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          fontFamily: 'monospace',
+          fontSize: 12,
+          lineHeight: 1.6,
+          maxHeight: 600,
+          overflow: 'auto',
+          background: 'var(--surface-subtle)',
+          border: '1px solid var(--border-subtle)',
+          color: 'var(--text-primary)',
+          padding: 12,
+          borderRadius: 6,
         }}>
           {jsonText}
         </pre>
@@ -698,11 +806,23 @@ interface AIEvaluationTabProps {
   workflows: Workflow[]
 }
 
+interface PendingEvaluationTask {
+  taskId: string | number
+  workflowId: number
+  previousEvalId: number | null
+  previousGeneratedAt: string | null
+  targetEvalId: number | null
+}
+
 export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluationTabProps) {
-  const [latest, setLatest] = useState<AIEvaluationSummary | null>(null)
+  const [latest, setLatest] = useState<AIEvaluation | null>(null)
+  const [latestLoading, setLatestLoading] = useState(false)
+  const [latestError, setLatestError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [triggerLoading, setTriggerLoading] = useState(false)
+  const [pendingTask, setPendingTask] = useState<PendingEvaluationTask | null>(null)
   const [aiWorkflowId, setAiWorkflowIdState] = useState<number | null>(selectedIds?.[0] ?? null)
+  const latestRequestIdRef = useRef(0)
 
   const setAiWorkflowId = (id: number | undefined) => {
     setAiWorkflowIdState(id ?? null)
@@ -710,30 +830,117 @@ export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluation
 
   // Sync with external selection when it changes
   useEffect(() => {
-    if (selectedIds?.[0]) {
-      setAiWorkflowIdState(selectedIds[0])
-    }
+    setAiWorkflowIdState(selectedIds?.[0] ?? null)
   }, [selectedIds])
 
-  const loadLatest = useCallback(() => {
-    getLatestEvaluation(aiWorkflowId)
-      .then(setLatest)
-      .catch(() => {})
+  const loadLatest = useCallback(async (targetWorkflowId: number | null = aiWorkflowId) => {
+    const reqId = ++latestRequestIdRef.current
+    setLatestLoading(true)
+    setLatestError(null)
+    try {
+      const data = await getLatestEvaluation(targetWorkflowId)
+      if (latestRequestIdRef.current !== reqId) return null
+      setLatest(data ?? null)
+      return data ?? null
+    } catch (err) {
+      if (latestRequestIdRef.current === reqId) {
+        setLatestError(responseErrorText(err) || errorText(err) || '加载最新评估失败，请稍后重试')
+      }
+      return undefined
+    } finally {
+      if (latestRequestIdRef.current === reqId) {
+        setLatestLoading(false)
+      }
+    }
   }, [aiWorkflowId])
 
   useEffect(() => {
-    loadLatest()
-  }, [loadLatest])
+    setLatest(null)
+    setLatestError(null)
+    void loadLatest(aiWorkflowId)
+  }, [aiWorkflowId, loadLatest])
 
-  const handleTriggered = () => {
-    setReloadKey((k) => k + 1)
-    loadLatest()
-  }
+  // Poll cleanly while an async evaluation is running; pause when tab hidden, stop on completion/unmount.
+  useEffect(() => {
+    if (!pendingTask) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let attempts = 0
+
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    const scheduleNext = () => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      clearTimer()
+      timer = setTimeout(() => { void pollOnce() }, EVAL_POLL_INTERVAL_MS)
+    }
+
+    const pollOnce = async () => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      attempts += 1
+      const data = await loadLatest(pendingTask.workflowId)
+      if (cancelled) return
+
+      const isCompleted = Boolean(
+        data
+        && data.trust_score != null
+        && (
+          (pendingTask.targetEvalId != null && data.id === pendingTask.targetEvalId)
+          || data.id !== pendingTask.previousEvalId
+          || data.generated_at !== pendingTask.previousGeneratedAt
+        ),
+      )
+
+      if (isCompleted) {
+        setPendingTask(null)
+        setReloadKey((k) => k + 1)
+        message.success('AI 评估已完成')
+        return
+      }
+
+      if (attempts >= EVAL_MAX_POLL_ATTEMPTS) {
+        setPendingTask(null)
+        message.info('评估仍在后台运行，请稍后手动刷新查看最新结果')
+        return
+      }
+
+      scheduleNext()
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void pollOnce()
+      } else {
+        clearTimer()
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    scheduleNext()
+
+    return () => {
+      cancelled = true
+      clearTimer()
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [pendingTask, loadLatest])
 
   const handleTrigger = async (v: TriggerFormValues) => {
     if (!v.workflow_id) { message.warning('请选择工作流'); return }
     const periodStart = v.date_range?.[0]?.toISOString() ?? null
     const periodEnd = v.date_range?.[1]?.toISOString() ?? null
+    const prevEvalId = latest?.workflow_id === v.workflow_id ? latest.id : null
+    const prevGeneratedAt = latest?.workflow_id === v.workflow_id ? latest.generated_at : null
+
+    if (v.workflow_id !== aiWorkflowId) {
+      setAiWorkflowIdState(v.workflow_id)
+    }
+
     setTriggerLoading(true)
     try {
       const result = await triggerEvaluation(
@@ -743,12 +950,29 @@ export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluation
         periodEnd,
         v.model_name || null,
       )
-      message.success(
-        `评估已提交 (任务 ${result.task_id}) · 可信度: ${result.trust_score ?? '计算中'}`,
-      )
-      handleTriggered()
-    } catch {
-      message.error('触发评估失败')
+      const isPendingAsync = result?.trust_score == null
+        || result?.status === 'pending'
+        || result?.status === 'running'
+
+      if (isPendingAsync) {
+        message.success(`评估已提交 (任务 ${result?.task_id ?? '-'})，正在后台计算并自动刷新结果`)
+        setPendingTask({
+          taskId: result?.task_id ?? '-',
+          workflowId: v.workflow_id,
+          previousEvalId: prevEvalId,
+          previousGeneratedAt: prevGeneratedAt,
+          targetEvalId: typeof result?.evaluation_id === 'number' ? result.evaluation_id : null,
+        })
+      } else {
+        message.success(
+          `评估已完成 (任务 ${result.task_id}) · 可信度: ${result.trust_score}`,
+        )
+        setPendingTask(null)
+        setReloadKey((k) => k + 1)
+        await loadLatest(v.workflow_id)
+      }
+    } catch (err) {
+      message.error(responseErrorText(err) || errorText(err) || '触发评估失败')
     } finally {
       setTriggerLoading(false)
     }
@@ -759,7 +983,7 @@ export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluation
       {/* Trigger Area */}
       <Card bordered={false} title="触发评估" style={{ marginBottom: 16 }}>
         <TriggerFormSelector
-          onTrigger={handleTrigger}
+          onTrigger={(v) => { void handleTrigger(v) }}
           triggerLoading={triggerLoading}
           defaultWorkflow={aiWorkflowId}
           workflows={workflows}
@@ -768,8 +992,53 @@ export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluation
         />
       </Card>
 
+      {(triggerLoading || pendingTask) && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={
+            <Space size={8}>
+              <Spin size="small" />
+              <span>
+                {triggerLoading
+                  ? '正在执行 AI 评估，请稍候...'
+                  : `评估任务 ${pendingTask?.taskId} 正在后台运行，页面将自动刷新结果...`}
+              </span>
+            </Space>
+          }
+          action={
+            pendingTask ? (
+              <Space size="small">
+                <Button size="small" icon={<ReloadOutlined />} onClick={() => { void loadLatest(pendingTask.workflowId) }}>
+                  立即刷新
+                </Button>
+                <Button size="small" onClick={() => setPendingTask(null)}>
+                  停止跟踪
+                </Button>
+              </Space>
+            ) : undefined
+          }
+        />
+      )}
+
+      {latestError && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="加载最新评估失败"
+          description={latestError}
+          action={
+            <Button size="small" onClick={() => { void loadLatest(aiWorkflowId) }}>
+              重试
+            </Button>
+          }
+        />
+      )}
+
       {/* Latest Evaluation */}
-      <LatestEvaluationPanel evaluation={latest as AIEvaluation} reloadKey={reloadKey} />
+      <LatestEvaluationPanel evaluation={latest} reloadKey={reloadKey} loading={latestLoading} />
 
       {/* History Table */}
       <HistoryTable

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Card, Col, Input, Row, Skeleton, Space, Statistic, Table, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Card, Col, Empty, Input, Row, Skeleton, Space, Statistic, Table, Tag, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -24,7 +24,7 @@ const MatrixCell = ({ nodes, cards, karmadaMember }: { nodes: number; cards: num
   const muted = !karmadaMember
   return (
     <Tooltip title={muted ? '未参与 Karmada 联邦或未被联邦选择器命中' : `机器 ${nodes} 台 / NPU ${cards} 卡`}>
-      <span style={{ color: muted ? '#8c8c8c' : undefined }}>
+      <span style={{ color: muted ? 'var(--text-tertiary)' : undefined, fontVariantNumeric: 'tabular-nums' }}>
         {nodes} / {cards}
       </span>
     </Tooltip>
@@ -37,8 +37,8 @@ const LiveClusterBadge = ({ live }: { live: ClusterInventoryLive }) => {
     <Tooltip
       title={`资源池 ${live.cluster_name} · 实时 NPU ${live.npu_used.toFixed(0)} / ${live.npu_total.toFixed(0)} 卡 · 执行中 Pod ${live.executing_pods_count} · ${live.collected_at || '时间未知'}`}
     >
-      <Text style={{ fontSize: 12 }} type="secondary">
-        <Tag color={color} style={{ marginInlineEnd: 4 }}>{live.utilization.toFixed(1)}%</Tag>
+      <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }} type="secondary">
+        <Tag bordered={false} color={color} style={{ marginInlineEnd: 4 }}>{live.utilization.toFixed(1)}%</Tag>
         空闲 {live.npu_available.toFixed(0)} 卡
       </Text>
     </Tooltip>
@@ -88,7 +88,7 @@ const buildMatrixColumns = (columns: ClusterInventoryMatrixColumn[]): ColumnsTyp
       key: 'total',
       width: 130,
       align: 'center',
-      render: (_, row) => <Text strong>{row.total_nodes} / {row.total_cards}</Text>,
+      render: (_, row) => <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{row.total_nodes} / {row.total_cards}</Text>,
     },
   ]
 }
@@ -110,21 +110,22 @@ const InventoryMatrix = ({ inventory }: { inventory: ClusterInventoryResponse })
         scroll={{ x: 1180 }}
         dataSource={matrix.rows}
         columns={columns}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无集群资源矩阵数据" style={{ padding: '24px 0' }} /> }}
         summary={() => (
-          <Table.Summary.Row>
+          <Table.Summary.Row style={{ background: 'var(--surface-subtle)' }}>
             <Table.Summary.Cell index={0}>
               <Text strong>合计</Text>
             </Table.Summary.Cell>
             {matrix.columns.map((column, index) => {
               const cell = matrix.totals.cells[column.key]
               return (
-                <Table.Summary.Cell index={index + 1} key={column.key}>
-                  <Text strong>{cell?.nodes || 0} / {cell?.cards || 0}</Text>
+                <Table.Summary.Cell index={index + 1} key={column.key} align="center">
+                  <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{cell?.nodes || 0} / {cell?.cards || 0}</Text>
                 </Table.Summary.Cell>
               )
             })}
-            <Table.Summary.Cell index={summaryCellCount - 1}>
-              <Text strong>{matrix.totals.total_nodes} / {matrix.totals.total_cards}</Text>
+            <Table.Summary.Cell index={summaryCellCount - 1} align="center">
+              <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{matrix.totals.total_nodes} / {matrix.totals.total_cards}</Text>
             </Table.Summary.Cell>
           </Table.Summary.Row>
         )}
@@ -150,6 +151,7 @@ const ClusterDetailTable = ({ inventory }: { inventory: ClusterInventoryResponse
         pagination={{ pageSize: 10, showSizeChanger: true }}
         scroll={{ x: 960 }}
         dataSource={rows}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无集群机型明细" style={{ padding: '24px 0' }} /> }}
         columns={[
           { title: '集群', dataIndex: 'cluster_name', width: 170 },
           { title: '地域', dataIndex: 'region', width: 110 },
@@ -162,7 +164,7 @@ const ClusterDetailTable = ({ inventory }: { inventory: ClusterInventoryResponse
             title: '联邦',
             dataIndex: 'karmada_member',
             width: 90,
-            render: (value: boolean) => value ? <Tag color="green">是</Tag> : <Tag>否</Tag>,
+            render: (value: boolean) => value ? <Tag bordered={false} color="green">是</Tag> : <Tag bordered={false}>否</Tag>,
           },
         ]}
       />
@@ -183,7 +185,7 @@ const RepositoryRoutes = ({ repositories }: { repositories: string[] }) => {
       title="仓库 → 集群 / 资源路由"
       extra={<Text type="secondary">按仓库子串查询，如 vllm、verl</Text>}
     >
-      <Space direction="vertical" style={{ width: '100%' }} size="middle">
+      <Space direction="vertical" style={{ width: '100%' }} size={16}>
         <Input.Search
           allowClear
           placeholder="输入 GitHub 仓库，例如 vllm-project/vllm-ascend"
@@ -191,10 +193,16 @@ const RepositoryRoutes = ({ repositories }: { repositories: string[] }) => {
           style={{ maxWidth: 520 }}
         />
         {repositories.length > 0 && (
-          <Space wrap size={4}>
+          <Space wrap size={6}>
             <Text type="secondary">快速选择：</Text>
             {repositories.slice(0, 12).map(repository => (
-              <Tag key={repository} style={{ cursor: 'pointer' }} onClick={() => setQuery(repository)}>
+              <Tag
+                bordered={false}
+                color={query === repository ? 'blue' : undefined}
+                key={repository}
+                style={{ cursor: 'pointer', marginInlineEnd: 0 }}
+                onClick={() => setQuery(repository)}
+              >
                 {repository}
               </Tag>
             ))}
@@ -210,6 +218,7 @@ const RepositoryRoutes = ({ repositories }: { repositories: string[] }) => {
             dataSource={data?.routes || []}
             pagination={{ pageSize: 10, showSizeChanger: true }}
             scroll={{ x: 1180 }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无匹配的仓库路由" style={{ padding: '24px 0' }} /> }}
             columns={[
               { title: '仓库', dataIndex: 'repository', width: 220 },
               {
@@ -227,20 +236,20 @@ const RepositoryRoutes = ({ repositories }: { repositories: string[] }) => {
                 title: '芯片',
                 dataIndex: 'chip_types',
                 width: 160,
-                render: (chips: string[]) => <Space wrap size={2}>{chips.map(chip => <Tag key={chip}>{chip}</Tag>)}</Space>,
+                render: (chips: string[]) => <Space wrap size={4}>{chips.map(chip => <Tag bordered={false} key={chip} style={{ marginInlineEnd: 0 }}>{chip}</Tag>)}</Space>,
               },
               {
                 title: '目标集群',
                 dataIndex: 'target_clusters',
                 width: 320,
-                render: (clusters: string[]) => <Space wrap size={2}>{clusters.map(cluster => <Tag key={cluster} color="blue">{cluster}</Tag>)}</Space>,
+                render: (clusters: string[]) => <Space wrap size={4}>{clusters.map(cluster => <Tag bordered={false} key={cluster} color="blue" style={{ marginInlineEnd: 0 }}>{cluster}</Tag>)}</Space>,
               },
               {
                 title: '可用机器 / 卡数',
                 key: 'available',
                 width: 150,
                 align: 'center',
-                render: (_, record) => <Text strong>{record.available_nodes} / {record.available_cards}</Text>,
+                render: (_, record) => <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{record.available_nodes} / {record.available_cards}</Text>,
               },
               { title: 'Runners', dataIndex: 'runner_count', width: 90, align: 'right' },
             ]}
@@ -260,10 +269,11 @@ export default function ResourceInventoryTab() {
 
   if (isLoading) {
     return (
-      <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <Card size="small"><Skeleton active paragraph={{ rows: 1 }} /></Card>
         <Row gutter={[16, 16]}>
           {Array.from({ length: 6 }).map((_, index) => (
-            <Col xs={12} md={8} xl={4} key={index}><Card><Skeleton active paragraph={{ rows: 1 }} /></Card></Col>
+            <Col xs={12} sm={8} md={8} xl={4} key={index}><Card size="small" style={{ height: '100%' }}><Skeleton active paragraph={{ rows: 1 }} /></Card></Col>
           ))}
         </Row>
         <Card><Skeleton active paragraph={{ rows: 8 }} /></Card>
@@ -285,24 +295,26 @@ export default function ResourceInventoryTab() {
 
   const stats = data.stats
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Card size="small">
-        <Space wrap size="large">
-          <Text type="secondary">生成时间：{data.generated_at || '未知'}</Text>
-          <Text type="secondary">物理盘点：{data.physical_inventory_at || '未知'}</Text>
-          <Text type="secondary">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <Space wrap size={16}>
+            <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>生成时间：{data.generated_at || '未知'}</Text>
+            <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>物理盘点：{data.physical_inventory_at || '未知'}</Text>
+          </Space>
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
             已匹配实时集群：{data.clusters.filter(cluster => cluster.live).length} / {data.stats.clusters}
           </Text>
-        </Space>
+        </div>
       </Card>
 
       <Row gutter={[16, 16]}>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="物理集群" value={formatCount(stats.clusters)} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="NPU 节点" value={formatCount(stats.nodes)} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="NPU 卡" value={formatCount(stats.cards)} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="机型" value={formatCount(stats.models)} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="联邦仓库" value={formatCount(stats.projects)} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="Runners" value={formatCount(stats.runners)} /></Card></Col>
+        <Col xs={12} sm={8} md={8} xl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="物理集群" value={formatCount(stats.clusters)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={8} md={8} xl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="NPU 节点" value={formatCount(stats.nodes)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={8} md={8} xl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="NPU 卡" value={formatCount(stats.cards)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={8} md={8} xl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="机型" value={formatCount(stats.models)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={8} md={8} xl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="联邦仓库" value={formatCount(stats.projects)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} sm={8} md={8} xl={4}><Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '16px 20px' } }}><Statistic title="Runners" value={formatCount(stats.runners)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
       </Row>
 
       <InventoryMatrix inventory={data} />

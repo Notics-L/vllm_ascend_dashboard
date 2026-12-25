@@ -12,7 +12,6 @@ import { collectionGithubLink } from '../collection/collectionDisplay'
 import IssueProgressLink from './IssueProgressLink'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
-import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 
 interface IssueFilters {
   number?: string
@@ -64,8 +63,7 @@ function IssueTable({ active }: { active: boolean }) {
   const issues = useDailyIssuesPage(queryParams, { enabled: active, staleTime: 0 })
   const { data: pageData, isFetching, refetch } = issues
   const data = useMemo(() => pageData?.items ?? [], [pageData?.items])
-  const opening = useDailyTabOpening(active)
-  const loading = active && (opening || isFetching)
+  const loading = active && isFetching
   useDailyQueryError(issues, 'Issue 列表加载失败', active)
 
   useEffect(() => {
@@ -178,8 +176,8 @@ function IssueTable({ active }: { active: boolean }) {
         applyFilters({}, true)
       }}
       headerTitle={<Space className="daily-cases-actions" size={8}>
-        <Button color="danger" variant="outlined" icon={<DeleteOutlined />} disabled={!selectedNumbers.length || busy} loading={deleteIssues.isPending} onClick={handleDelete}>删除</Button>
-        <Button color="danger" variant="solid" icon={<CheckCircleOutlined />} disabled={!openNumbers.length || busy} loading={closeIssues.isPending} onClick={() => void handleClose()}>关闭</Button>
+        <Button color="danger" variant="outlined" icon={<DeleteOutlined />} disabled={!selectedNumbers.length || loading || busy} loading={deleteIssues.isPending} onClick={handleDelete}>删除</Button>
+        <Button color="danger" variant="solid" icon={<CheckCircleOutlined />} disabled={!openNumbers.length || loading || busy} loading={closeIssues.isPending} onClick={() => void handleClose()}>关闭</Button>
       </Space>}
       rowSelection={{ columnWidth: 48, selectedRowKeys: selectedNumbers, preserveSelectedRowKeys: true,
         onChange: (keys) => setSelectedNumbers(keys.map(Number)), getCheckboxProps: () => ({ disabled: busy }) }}
@@ -194,7 +192,7 @@ function IssueTable({ active }: { active: boolean }) {
         },
         pageSizeOptions: ['10', '20', '50'],
         showSizeChanger: true,
-      })}
+      }, issues)}
       scroll={{ x: 976 }}
     />
   </>

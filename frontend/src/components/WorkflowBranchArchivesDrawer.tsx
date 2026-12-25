@@ -81,10 +81,10 @@ function renderItemCases(item: WorkflowBranchArchiveItem) {
     >
       <Space size={2} style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
         <span>{cases.total}</span>
-        <span style={{ color: '#00a76f' }}>/✓{cases.success}</span>
-        {cases.failure > 0 && <span style={{ color: '#ff4d4f' }}>/✗{cases.failure}</span>}
-        {cases.in_progress > 0 && <span style={{ color: '#fa8c16' }}>/↻{cases.in_progress}</span>}
-        {cases.skipped > 0 && <span style={{ color: '#8c8c8c' }}>/⊘{cases.skipped}</span>}
+        <span style={{ color: 'var(--status-success)' }}>/✓{cases.success}</span>
+        {cases.failure > 0 && <span style={{ color: 'var(--status-danger)' }}>/✗{cases.failure}</span>}
+        {cases.in_progress > 0 && <span style={{ color: 'var(--status-warning)' }}>/↻{cases.in_progress}</span>}
+        {cases.skipped > 0 && <span style={{ color: 'var(--text-tertiary)' }}>/⊘{cases.skipped}</span>}
       </Space>
     </Tooltip>
   )
@@ -134,7 +134,7 @@ export default function WorkflowBranchArchivesDrawer({
       open={open}
       onClose={onClose}
       destroyOnClose={false}
-      styles={{ body: { padding: '16px 20px', background: '#f5f7fb' } }}
+      styles={{ body: { padding: '16px 20px', background: 'var(--surface-canvas)' } }}
     >
       <div className="ci-archive-toolbar">
         <Space size={8} wrap>
@@ -154,7 +154,7 @@ export default function WorkflowBranchArchivesDrawer({
           <Input
             size="small"
             allowClear
-            prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
+            prefix={<SearchOutlined style={{ color: 'var(--text-tertiary)' }} />}
             placeholder="搜索备注 / Workflow / Run #（回车搜索）"
             style={{ width: 280 }}
             value={searchInput}
@@ -175,16 +175,16 @@ export default function WorkflowBranchArchivesDrawer({
         <Button
           size="small"
           icon={<ReloadOutlined />}
-          loading={archivesQuery.isFetching}
+          loading={archivesQuery.isRefetching} disabled={archivesQuery.isLoading}
           onClick={() => void archivesQuery.refetch()}
         >
           刷新
         </Button>
       </div>
 
-      <Spin spinning={archivesQuery.isFetching}>
+      <Spin spinning={archivesQuery.isLoading}>
         {records.length === 0 ? (
-          <Card bordered={false} style={{ borderRadius: 10 }}>
+          <Card variant="borderless" style={{ borderRadius: 10 }}>
             <Empty
               description={
                 branch || keyword
@@ -199,7 +199,7 @@ export default function WorkflowBranchArchivesDrawer({
             {records.map((record) => (
               <Card
                 key={record.id}
-                bordered={false}
+                variant="borderless"
                 className={`ci-branch-card ${getArchiveAccentClass(record)}`}
                 styles={{ body: { padding: 0 } }}
               >

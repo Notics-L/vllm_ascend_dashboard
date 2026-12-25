@@ -84,9 +84,13 @@ function sourceUrl(commit: string | null | undefined, filepath: string) {
   return `https://github.com/vllm-project/vllm-ascend/blob/${commit}/tests/e2e/${filepath}`
 }
 
-export default function E2ECoverageTab() {
-  const { data, isLoading, error } = useE2ECoverage()
-  const { data: syncStatus } = useCoverageSyncStatus()
+interface E2ECoverageTabProps {
+  active?: boolean
+}
+
+export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
+  const { data, isLoading, error } = useE2ECoverage(active)
+  const { data: syncStatus } = useCoverageSyncStatus(active)
   const [search, setSearch] = useState('')
   const [card, setCard] = useState<string>()
   const [arch, setArch] = useState<string>()
@@ -176,15 +180,16 @@ export default function E2ECoverageTab() {
 
   const exportCsv = () => {
     const header = ['文件', '测试用例', '卡数', '模型', ...DIM_ORDER.map((dimension) => DIM_LABEL[dimension])]
-    const rows = [header, ...filtered.map((test) => [
+    const escapeCell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`
+    const rows = [header, ...explorerFiltered.map((test) => [
       test.filepath,
       test.test_name,
       test.card_count,
       test.models.join(';'),
       ...DIM_ORDER.map((dimension) => (test.coverage[dimension] ?? []).join(';')),
     ])]
-    const csv = rows.map((row) => row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\n')
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const csv = '\uFEFF' + rows.map((row) => row.map(escapeCell).join(',')).join('\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
     const link = document.createElement('a')
     link.href = url
     link.download = 'e2e_coverage.csv'
@@ -196,23 +201,23 @@ export default function E2ECoverageTab() {
     <div>
       {error && <Alert type="error" showIcon message="E2E 覆盖率加载失败" description={String(error)} style={{ marginBottom: 16 }} />}
 
-      <Row gutter={12} style={{ marginBottom: 16 }}>
-        <Col span={4}><Card loading={isLoading}><Statistic title="E2E 测试总数" value={summary?.total_tests ?? 0} /></Card></Col>
-        <Col span={4}><Card loading={isLoading}><Statistic title="已标记测试" value={summary?.marked_tests ?? 0} /></Card></Col>
-        <Col span={4}><Card loading={isLoading}><Statistic title="标记覆盖率" value={Math.round((summary?.marked_ratio ?? 0) * 100)} suffix="%" valueStyle={{ color: '#1890ff' }} /></Card></Col>
-        <Col span={4}><Card loading={isLoading}><Statistic title="1 卡" value={summary?.by_card?.['1'] ?? 0} /></Card></Col>
-        <Col span={4}><Card loading={isLoading}><Statistic title="2 卡" value={summary?.by_card?.['2'] ?? 0} /></Card></Col>
-        <Col span={4}><Card loading={isLoading}><Statistic title="4 卡" value={summary?.by_card?.['4'] ?? 0} /></Card></Col>
+      <Row gutter={[16, 16]} className="test-board-kpi-cards">
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="E2E 测试总数" value={summary?.total_tests ?? 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="已标记测试" value={summary?.marked_tests ?? 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="标记覆盖率" value={Math.round((summary?.marked_ratio ?? 0) * 100)} suffix="%" valueStyle={{ color: 'var(--brand-600)' }} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="1 卡" value={summary?.by_card?.['1'] ?? 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="2 卡" value={summary?.by_card?.['2'] ?? 0} /></Card></Col>
+        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="4 卡" value={summary?.by_card?.['4'] ?? 0} /></Card></Col>
       </Row>
 
-      <Card size="small" style={{ marginBottom: 16 }}>
+      <Card size="small" className="test-board-filter-card">
         <Space wrap>
           <Input.Search placeholder="搜索测试名、模型或覆盖标签" allowClear style={{ width: 280 }} value={search} onChange={(event) => setSearch(event.target.value)} />
           <Select placeholder="卡数" allowClear style={{ width: 110 }} value={card} onChange={setCard} options={[1, 2, 4].map((value) => ({ label: `${value} 卡`, value: String(value) }))} />
           <Select placeholder="架构" allowClear style={{ width: 150 }} value={arch} onChange={setArch} options={archOptions} />
           <Select placeholder="图模式" allowClear style={{ width: 160 }} value={graphMode} onChange={setGraphMode} options={graphOptions} />
           <Checkbox checked={showUnmarked} onChange={(event) => setShowUnmarked(event.target.checked)}>显示未标记</Checkbox>
-          <Button icon={<DownloadOutlined />} onClick={exportCsv} disabled={!filtered.length}>导出 CSV</Button>
+          <Button icon={<DownloadOutlined />} onClick={exportCsv} disabled={!explorerFiltered.length}>导出 CSV</Button>
           <Text type="secondary">最近同步：{lastSync ? new Date(lastSync).toLocaleString() : '-'}</Text>
         </Space>
       </Card>
@@ -280,7 +285,7 @@ export default function E2ECoverageTab() {
       <Card title={`E2E 覆盖明细（${explorerFiltered.length}）`} size="small">
         {!data && !isLoading ? <Empty description="暂无 E2E 覆盖数据，请先同步覆盖率" /> : grouped.length ? grouped.map((group) => (
           <div key={group.card} style={{ marginBottom: 16 }}>
-            <Text strong>{group.card} 卡测试（{group.items.length}）</Text>
+            <Text strong className="test-board-group-title">{group.card} 卡测试（{group.items.length}）</Text>
             <Table<E2ETestItem> dataSource={group.items} rowKey={(row) => `${row.filepath}-${row.test_name}`} columns={columns} size="small" pagination={false} scroll={{ x: 1500 }} style={{ marginTop: 8 }} />
           </div>
         )) : <Empty description="没有匹配的 E2E 测试" />}

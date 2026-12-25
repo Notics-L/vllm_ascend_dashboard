@@ -11,6 +11,7 @@ import {
   ResponsiveContainer,
 } from 'recharts'
 import type { ModelTrendData } from '../../types/models'
+import { useChartTheme, rechartsAxisProps, rechartsGridProps, rechartsTooltipProps } from './chartTheme'
 
 const { Text } = Typography
 
@@ -57,16 +58,28 @@ function TaskTrendChart({
   height: number
   colorIndex: number
 }) {
-  // 颜色映射（为每个指标分配不同颜色）
-  const colors = [
-    '#1890ff', '#2fc25b', '#facc14', '#f04864', '#8543e0',
-    '#13c2c2', '#fa8c16', '#a0d911', '#fa541c', '#722ed1',
-  ]
+  const chart = useChartTheme()
+  const colors = [...chart.series, chart.success, chart.warning, chart.danger]
+
+  // 兼容旧版扁平指标格式：当 taskName 为「全部指标」或数据中不存在嵌套键时直接使用扁平 metricKey
+  const metricDataKeys = new Map<string, string>()
+  const dataKeyToMetric = new Map<string, string>()
+  for (const metricKey of metrics) {
+    const nestedKey = `${taskName}.${metricKey}`
+    let resolvedKey = nestedKey
+    if (taskName === '全部指标') {
+      resolvedKey = metricKey
+    } else if (!data.some((d) => d[nestedKey] !== undefined) && data.some((d) => d[metricKey] !== undefined)) {
+      resolvedKey = metricKey
+    }
+    metricDataKeys.set(metricKey, resolvedKey)
+    dataKeyToMetric.set(resolvedKey, metricKey)
+  }
 
   // 计算所有指标的 Y 轴范围
   const allValues = metrics.flatMap(metricKey =>
     data.map(d => {
-      const key = `${taskName}.${metricKey}`
+      const key = metricDataKeys.get(metricKey) ?? metricKey
       return d[key]
     }).filter((v): v is number => typeof v === 'number' && !isNaN(v))
   )
@@ -103,7 +116,7 @@ function TaskTrendChart({
       title={
         <Space>
           <Text strong>{taskName}</Text>
-          <Tag color={colors[colorIndex % colors.length]}>
+          <Tag color="blue">
             {visibleMetrics.size}/{metrics.length} 个指标
           </Tag>
         </Space>
@@ -125,22 +138,25 @@ function TaskTrendChart({
     >
       <ResponsiveContainer width="100%" height={height}>
         <LineChart data={data}>
-          <CartesianGrid strokeDasharray="3 3" />
+          <CartesianGrid {...rechartsGridProps(chart)} />
           <XAxis
             dataKey="date"
-            label={{ value: '日期', position: 'insideBottom', offset: -5 }}
-            tick={{ fontSize: 12 }}
+            {...rechartsAxisProps(chart)}
+            label={{ value: '日期', position: 'insideBottom', offset: -5, fill: chart.textSecondary }}
+            tick={{ fontSize: 12, fill: chart.textSecondary }}
             angle={-45}
             textAnchor="end"
             height={60}
           />
           <YAxis
             domain={yAxisDomain}
+            {...rechartsAxisProps(chart)}
             label={{ 
               value: '数值', 
               angle: -90, 
               position: 'insideLeft',
-              offset: 0
+              offset: 0,
+              fill: chart.textSecondary,
             }}
             tickFormatter={(value) => {
               if (typeof value === 'number') {
@@ -152,6 +168,7 @@ function TaskTrendChart({
             }}
           />
           <Tooltip
+            {...rechartsTooltipProps(chart)}
             formatter={(value, name) => {
               if (typeof value === 'number') {
                 if (value >= 1000000) return [(value / 1000000).toFixed(2) + 'M', name]
@@ -171,10 +188,9 @@ function TaskTrendChart({
               return (
                 <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                   {payload.map((entry, index: number) => {
-                    // entry.dataKey 是完整的 taskName.metricKey 格式
                     const fullKey = entry.dataKey as string
-                    // 提取原始的 metricKey（去掉 taskName 前缀）
-                    const metricKey = fullKey.includes('.') ? fullKey.split('.').pop()! : fullKey
+                    const metricKey = dataKeyToMetric.get(fullKey)
+                      ?? (fullKey.startsWith(`${taskName}.`) ? fullKey.slice(taskName.length + 1) : fullKey)
                     const isVisible = visibleMetrics.has(metricKey)
                     return (
                       <li
@@ -197,7 +213,7 @@ function TaskTrendChart({
                             borderRadius: 2,
                           }}
                         />
-                        <span style={{ color: isVisible ? '#333' : '#999' }}>{entry.value}</span>
+                        <span style={{ color: isVisible ? 'var(--text-primary)' : 'var(--text-tertiary)' }}>{entry.value}</span>
                       </li>
                     )
                   })}
@@ -206,7 +222,7 @@ function TaskTrendChart({
             }}
           />
           {metrics.map((metricKey, index) => {
-            const fullKey = `${taskName}.${metricKey}`
+            const fullKey = metricDataKeys.get(metricKey) ?? metricKey
             const color = colors[(colorIndex + index) % colors.length]
             const isVisible = visibleMetrics.has(metricKey)
             
@@ -242,7 +258,7 @@ export function ModelTrendChart({
   if (!data || data.length === 0) {
     return (
       <Card title="指标趋势">
-        <Empty description="暂无趋势数据" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无趋势数据" />
       </Card>
     )
   }
@@ -294,12 +310,6 @@ export function ModelTrendChart({
     return point
   })
 
-  // 颜色映射
-  const colors = [
-    '#1890ff', '#2fc25b', '#facc14', '#f04864', '#8543e0',
-    '#13c2c2', '#fa8c16', '#a0d911', '#fa541c', '#722ed1',
-  ]
-
   // 生成 Tab 项目
   const tabItems = Array.from(taskMetricsMap.entries()).map(([taskName, metrics], taskIndex) => {
     const metricKeys = Array.from(metrics.keys())
@@ -309,7 +319,7 @@ export function ModelTrendChart({
       label: (
         <Space>
           <Text strong>{taskName}</Text>
-          <Tag color={colors[taskIndex % colors.length]}>
+          <Tag color="blue">
             {metricKeys.length} 个指标
           </Tag>
         </Space>

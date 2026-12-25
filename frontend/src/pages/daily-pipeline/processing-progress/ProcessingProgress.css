@@ -2,7 +2,7 @@
 .daily-failure-information .ant-typography,
 .daily-failure-information .ant-descriptions-item-label,
 .daily-failure-information .ant-descriptions-item-content {
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 400;
 }
@@ -13,7 +13,7 @@
   font-family: inherit;
   font-size: 13px;
   font-weight: 400;
-  color: #10213a;
+  color: var(--text-primary);
 }
 
 .daily-failure-information .ant-tag {
@@ -24,7 +24,7 @@
 .daily-processing-flow {
   margin-top: 24px;
   padding-top: 20px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .daily-processing-timeline-layout { position: relative; }
@@ -40,7 +40,7 @@
 
 .daily-processing-timeline-connections path {
   fill: none;
-  stroke: #94a3b8;
+  stroke: var(--border-strong);
   stroke-width: 1.25;
 }
 
@@ -51,7 +51,7 @@
   padding: 20px 16px 8px;
   margin: 0;
   list-style: none;
-  color: #10213a;
+  color: var(--text-primary);
   font-family: inherit;
   font-size: 13px;
   font-weight: 400;
@@ -87,15 +87,16 @@
 }
 
 .daily-processing-event-trigger:focus-visible {
-  outline: 2px solid #1677ff;
+  outline: 2px solid var(--brand-600);
   outline-offset: 2px;
 }
 
 .daily-processing-event-time {
   display: block;
   margin-bottom: 12px;
-  color: #637087;
+  color: var(--text-tertiary);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   line-height: 20px;
 }
 
@@ -108,7 +109,7 @@
 }
 
 .daily-processing-event-trigger:hover .daily-processing-event-time {
-  color: #1677ff;
+  color: var(--brand-600);
 }
 
 .daily-processing-event-trigger:hover .daily-processing-event-dot,
@@ -148,7 +149,7 @@
 .daily-processing-stage-drawer .ant-descriptions-item-label,
 .daily-processing-stage-drawer .ant-descriptions-item-content,
 .daily-processing-stage-drawer .ant-badge-status-text {
-  color: #10213a;
+  color: var(--text-primary);
   font-family: inherit;
   font-size: 13px;
   font-weight: 400;
@@ -171,7 +172,7 @@
 .daily-processing-execution-records {
   margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .daily-recommendation-heading {
@@ -184,7 +185,7 @@
 .daily-agent-activity {
   margin-block: 12px;
   padding: 12px 14px;
-  border: 1px solid #e4e9f1;
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   font-size: 13px;
 }
@@ -196,22 +197,22 @@
 }
 .daily-agent-activity-header { justify-content: space-between; flex-wrap: wrap; }
 .daily-agent-activity-header > span,
-.daily-agent-last-event, .daily-agent-steps time, .daily-agent-steps small { color: #637087; font-size: 12px; }
+.daily-agent-last-event, .daily-agent-steps time, .daily-agent-steps small { color: var(--text-tertiary); font-size: 12px; }
 .daily-agent-activity-status { margin-top: 6px; }
 .daily-agent-activity-status.is-running > .anticon,
-.daily-agent-steps .is-working > .anticon { color: #1677ff; }
+.daily-agent-steps .is-working > .anticon { color: var(--brand-600); }
 .daily-agent-activity-status.is-completed > .anticon,
-.daily-agent-steps .is-done > .anticon { color: #389e0d; }
+.daily-agent-steps .is-done > .anticon { color: var(--status-success); }
 .daily-agent-activity-status.is-failed > .anticon,
-.daily-agent-steps .is-failed > .anticon { color: #cf1322; }
-.daily-agent-steps .is-retry > .anticon { color: #ad6800; }
+.daily-agent-steps .is-failed > .anticon { color: var(--status-danger); }
+.daily-agent-steps .is-retry > .anticon { color: var(--status-warning); }
 .daily-agent-steps {
   list-style: none;
   max-height: 18rem;
   overflow-y: auto;
   padding: 8px 0 0;
   margin: 10px 0 0;
-  border-top: 1px solid #edf0f5;
+  border-top: 1px solid var(--border-subtle);
 }
 .daily-agent-steps li { padding-block: 4px; }
 .daily-agent-steps li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -253,8 +254,8 @@
   display: grid;
   gap: 4px;
   padding: 8px 12px;
-  border-inline-start: 2px solid #d9e0eb;
-  background: #f7f9fc;
+  border-inline-start: 2px solid var(--border-strong);
+  background: var(--surface-subtle);
 }
 
 .daily-localization-finding {
@@ -274,7 +275,7 @@
 
 .daily-analysis-block {
   margin: 0;
-  color: #10213a;
+  color: var(--text-primary);
   line-height: 1.68;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -282,15 +283,15 @@
 
 .daily-analysis-block-label {
   margin-inline-end: 4px;
-  color: #0f2544;
+  color: var(--text-primary);
   font-weight: 600;
 }
 
 .daily-analysis-code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: #f1f5f9;
-  color: #334155;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 12px;
 }
@@ -313,9 +314,9 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
-  border: 1px solid #d8e4f5;
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: #f8fbff;
+  background: var(--surface-subtle);
 }
 
 .daily-pr-card-header {
@@ -332,7 +333,7 @@
 }
 
 .daily-pr-evidence-collapse {
-  background: #fff;
+  background: var(--surface-raised);
 }
 
 .daily-no-candidate-tag.ant-tag {
@@ -345,9 +346,9 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px 12px;
-  border: 1px solid #e6ebf2;
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
-  background: #fafbfd;
+  background: var(--surface-subtle);
   font-size: 12px;
 }
 
@@ -360,7 +361,7 @@
 }
 
 .daily-comparison-repo {
-  color: #475569;
+  color: var(--text-secondary);
   font-weight: 500;
 }
 
@@ -368,14 +369,14 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #1677ff;
+  color: var(--brand-600);
 }
 
 .daily-comparison-sha code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: #eef2f7;
-  color: #1e293b;
+  background: var(--surface-raised);
+  color: var(--text-primary);
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 11.5px;
 }
@@ -400,7 +401,7 @@
 
 .daily-analysis-error {
   margin: 0;
-  color: #cf1322;
+  color: var(--status-danger);
 }
 
 .daily-processing-manual-action .ant-form {
@@ -413,7 +414,7 @@
 .daily-processing-stage-drawer .ant-input-number,
 .daily-processing-stage-drawer .ant-btn,
 .daily-processing-stage-drawer .ant-list-item {
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 400;
 }
@@ -429,7 +430,7 @@
 }
 
 .daily-processing-execution-records time {
-  color: #637087;
+  color: var(--text-tertiary);
   font-size: 12px;
 }
 
@@ -443,7 +444,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 400;
 }
@@ -452,12 +453,7 @@
   margin-bottom: 16px;
 }
 
-.daily-processing-loading-placeholder {
-  min-height: 180px;
-}
-
-.daily-processing-loading .ant-spin-blur,
-.daily-processing-stage-drawer .ant-spin-blur {
+.daily-processing-loading .ant-spin-blur {
   pointer-events: none;
   user-select: none;
 }

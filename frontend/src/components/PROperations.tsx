@@ -1,6 +1,7 @@
 import { errorText, responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
-import { Card, Input, Button, Space, message, Descriptions, Tag, Spin, Modal, Alert, Typography } from 'antd'
+import { Card, Input, Button, Space, message, Descriptions, Tag, Modal, Alert, Typography } from 'antd'
+import { LoadingState } from './LoadingFeedback'
 import { ReloadOutlined, MergeOutlined } from '@ant-design/icons'
 import { getPRCIStatus, rerunPRCI, forceMergePR, type WorkflowRun } from '../services/projectDashboard'
 import { useCurrentUser } from '../hooks/useCurrentUser'
@@ -165,7 +166,7 @@ export default function PROperations({ isAdmin }: PROperationsProps) {
           </Card>
 
           {/* CI 状态显示 */}
-          {ciStatusLoading && <Spin tip="加载 CI 状态中..." />}
+          {ciStatusLoading && <LoadingState label="正在查询 CI 状态…" />}
 
           {ciStatus && !ciStatusLoading && (
             <Card size="small" style={{ marginBottom: 16 }}>

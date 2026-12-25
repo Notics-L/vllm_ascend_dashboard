@@ -30,7 +30,6 @@ import {
   CIReportTrendCard,
 } from '../components/CIReportWidgets'
 import {
-  CATEGORY_COLORS,
   buildPresetRange,
   buildWorkflowBranchOptions,
   detectPresetFromRange,
@@ -42,6 +41,7 @@ import {
   type TimePreset,
   type TrendMode,
 } from '../components/ciReportHelpers'
+import { useChartPalette } from '../utils/chartPalette'
 
 const { RangePicker } = DatePicker
 
@@ -79,6 +79,7 @@ const readStoredReportWfCategories = (): WorkflowStatusCategory[] => {
 }
 
 function CIDailyComprehensiveReport() {
+  const p = useChartPalette()
   const initial = useMemo(() => buildPresetRange('7d'), [])
   const [pickerValue, setPickerValue] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(initial.range)
   const [queryParams, setQueryParams] = useState<ReportQueryParams>({
@@ -285,19 +286,26 @@ function CIDailyComprehensiveReport() {
         ? branchChartData
         : foChartData
 
-  const caseRankData = useMemo(
-    () =>
-      (summary?.case_ranking ?? []).slice(0, 10).map((item) => ({
-        name: truncateText(item.name, 22),
-        fullName: item.name,
-        count: item.count,
-        category: item.category,
-        hardware: item.hardware,
-        model_fo: item.model_fo,
-        color: CATEGORY_COLORS[item.category] || '#1677ff',
-      })),
-    [summary?.case_ranking],
-  )
+  const caseRankData = useMemo(() => {
+    const categoryColorMap: Record<string, string> = {
+      代码问题: p.brand,
+      环境问题: p.warning,
+      用例问题: p.series[1],
+      版本配套问题: p.series[2],
+      workflow执行问题: p.series[4],
+      未能分类: p.neutral,
+      未分类: p.neutral,
+    }
+    return (summary?.case_ranking ?? []).slice(0, 10).map((item) => ({
+      name: truncateText(item.name, 22),
+      fullName: item.name,
+      count: item.count,
+      category: item.category,
+      hardware: item.hardware,
+      model_fo: item.model_fo,
+      color: categoryColorMap[item.category] || p.brand,
+    }))
+  }, [summary?.case_ranking, p])
 
   const activeNonCiCategories = useMemo(() => {
     const totals: Record<string, number> = {}

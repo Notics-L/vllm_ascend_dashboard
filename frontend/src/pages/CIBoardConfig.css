@@ -1,0 +1,196 @@
+/* CI Board Config — Theme-aware layout & surfaces (Light + realDark) */
+
+.cibc-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.cibc-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 20px;
+}
+
+.cibc-page-header .ant-typography {
+  margin: 0;
+}
+
+.cibc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.cibc-toolbar-left,
+.cibc-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cibc-workflow-filter {
+  width: 260px;
+  max-width: 100%;
+}
+
+.cibc-hidden-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-standard, 8px);
+}
+
+.cibc-card.ant-card {
+  background: var(--surface-raised);
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-relaxed, 12px);
+  box-shadow: var(--shadow-card);
+}
+
+/* Job summary metric strip */
+.cibc-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.cibc-stat-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 18px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-relaxed, 12px);
+  box-shadow: var(--shadow-card);
+}
+
+.cibc-stat-card--success {
+  border-left: 3px solid var(--status-success);
+}
+
+.cibc-stat-card--muted {
+  border-left: 3px solid var(--border-strong);
+}
+
+.cibc-stat-card--brand {
+  border-left: 3px solid var(--brand-500);
+}
+
+.cibc-stat-value {
+  font-size: 24px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.cibc-stat-value--success {
+  color: var(--status-success);
+}
+
+.cibc-stat-value--muted {
+  color: var(--text-tertiary);
+}
+
+.cibc-stat-value--brand {
+  color: var(--brand-600);
+}
+
+.cibc-stat-label {
+  color: var(--text-tertiary);
+  margin-top: 4px;
+}
+
+/* Table cell helpers */
+.cibc-job-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cibc-job-display-name.ant-typography {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--brand-600);
+}
+
+.cibc-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft-tinted semantic tags */
+.ant-tag.cibc-tag {
+  margin-inline-end: 0;
+  border-radius: 6px;
+}
+
+.ant-tag.cibc-tag--success {
+  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--status-success) 28%, var(--border-subtle));
+  color: var(--status-success);
+}
+
+.ant-tag.cibc-tag--brand {
+  background: color-mix(in srgb, var(--brand-500) 12%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--brand-500) 28%, var(--border-subtle));
+  color: var(--brand-600);
+}
+
+.ant-tag.cibc-tag--neutral {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.ant-tag.cibc-tag--muted {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-tertiary);
+}
+
+/* Modals & grouped form sections */
+.cibc-section-divider.ant-divider {
+  margin: 12px 0 16px;
+  border-block-start-color: var(--border-subtle);
+}
+
+.cibc-hour-select {
+  width: 110px;
+}
+
+.cibc-field-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-top: 6px;
+}
+
+.cibc-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 900px) {
+  .cibc-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .cibc-workflow-filter {
+    width: 100%;
+  }
+}

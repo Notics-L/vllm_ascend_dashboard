@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
-import { ArrowRightOutlined, CheckOutlined, LoadingOutlined } from '@ant-design/icons'
+import { ArrowRightOutlined, CheckOutlined } from '@ant-design/icons'
+import { LoadingRing } from '../components/LoadingFeedback'
 
 // Load the Liquid Glass UI renderer separately. Keep a usable native submit
 // button even if its chunk is unavailable.
@@ -29,7 +30,7 @@ export default function AuthSubmit({
   showArrow?: boolean
   children: string
 }) {
-  const icon = loading ? <LoadingOutlined /> : success ? <CheckOutlined /> : showArrow && <ArrowRightOutlined />
+  const icon = loading ? <LoadingRing /> : success ? <CheckOutlined /> : showArrow && <ArrowRightOutlined />
   const props = { children, disabled: loading || success, icon }
   return (
     <Suspense fallback={<PlainSubmit {...props} />}>

@@ -2,6 +2,7 @@ import { Descriptions, Space, Tag, Typography } from 'antd'
 import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
+import { LoadingState } from '../../../components/LoadingFeedback'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import { useDailyTriggerHistoryDetail } from '../../../hooks/useDailyPipeline'
 import type { DailyTriggerHistoryDetail } from '../../../types/dailyPipeline'
@@ -26,7 +27,8 @@ const caseColumns: ProColumns<DailyTriggerHistoryDetail['dailyCases'][number]>[]
 function TriggerHistoryDetail({ id }: { id: string }) {
   const history = useDailyTriggerHistoryDetail(id)
   useDailyQueryError(history, '日志加载失败')
-  const { data, isLoading, isFetching, refetch } = history
+  const { data, isFetching, refetch } = history
+  if (history.isLoading) return <LoadingState label="正在加载触发日志…" />
   return <Space className="daily-trigger-history-detail" direction="vertical" size={12}>
     <Descriptions size="small" column={1} items={[
       { key: 'time', label: '触发时间', children: data ? formatTime(data.triggeredAt) : '—' },
@@ -36,7 +38,7 @@ function TriggerHistoryDetail({ id }: { id: string }) {
       { key: 'cron', label: 'Cron', children: data?.cron ?? '—' },
     ]} />
     <Typography.Text>Daily 用例</Typography.Text>
-    <ProTable search={false} headerTitle={false} toolBarRender={false} cardProps={false} {...dailyTableRefresh(refetch, isLoading || isFetching, false)} loading={isLoading || isFetching} rowKey="id" size="small" columns={caseColumns} dataSource={data?.dailyCases ?? []}  scroll={{ x: 500 }} />
+    <ProTable search={false} headerTitle={false} toolBarRender={false} cardProps={false} {...dailyTableRefresh(refetch, isFetching, false, history)} rowKey="id" size="small" columns={caseColumns} dataSource={data?.dailyCases ?? []} scroll={{ x: 500 }} />
     <Typography.Text>日志</Typography.Text>
     <pre className="daily-trigger-history-log">{data?.logs.map((item) => `${formatTime(item.time)} [${item.level}] ${item.message}`).join('\n')}</pre>
   </Space>

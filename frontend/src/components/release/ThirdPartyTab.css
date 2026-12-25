@@ -2,7 +2,7 @@
 .third-party-tab-modal {
   font-family: var(--font-primary);
   font-weight: 400;
-  color: #1f2329;
+  color: var(--text-primary);
 }
 
 .third-party-tab .ant-tabs-tab {
@@ -14,16 +14,16 @@
   font-family: var(--font-primary);
   font-size: 13px;
   font-weight: 400;
-  color: #1f2329;
+  color: var(--text-primary);
 }
 
 .third-party-tab .ant-table-thead > tr > th,
 .third-party-tab-modal .ant-table-thead > tr > th {
-  background: #f7f8fa;
-  color: #4b5563;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
   font-size: 12.5px;
   font-weight: 600;
-  border-bottom: 1px solid #eceff3;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .third-party-tab .ant-table-tbody > tr > td,
@@ -35,7 +35,7 @@
 
 .third-party-tab .ant-table-tbody > tr:hover > td,
 .third-party-tab-modal .ant-table-tbody > tr:hover > td {
-  background: #f5f9ff;
+  background: var(--brand-50);
 }
 
 .third-party-tab .ant-table-tbody > tr > td strong,
@@ -76,4 +76,46 @@
 .third-party-tab .ant-table-tbody > tr > td .ant-space,
 .third-party-tab-modal .ant-table-tbody > tr > td .ant-space {
   flex-wrap: nowrap;
+}
+
+[data-workspace-theme="realDark"] .third-party-tab,
+[data-workspace-theme="realDark"] .third-party-tab-modal {
+  color: var(--text-primary);
+}
+
+[data-workspace-theme="realDark"] .third-party-tab .ant-card,
+[data-workspace-theme="realDark"] .third-party-tab-modal .ant-modal-content {
+  background: var(--surface-raised);
+  border-color: var(--border-subtle);
+}
+
+[data-workspace-theme="realDark"] .third-party-tab .ant-table,
+[data-workspace-theme="realDark"] .third-party-tab-modal .ant-table {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+[data-workspace-theme="realDark"] .third-party-tab .ant-table-thead > tr > th,
+[data-workspace-theme="realDark"] .third-party-tab-modal .ant-table-thead > tr > th {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border-bottom-color: var(--border-subtle);
+}
+
+[data-workspace-theme="realDark"] .third-party-tab .ant-table-tbody > tr > td,
+[data-workspace-theme="realDark"] .third-party-tab-modal .ant-table-tbody > tr > td {
+  border-bottom-color: var(--border-subtle);
+}
+
+[data-workspace-theme="realDark"] .third-party-tab .ant-table-tbody > tr:hover > td,
+[data-workspace-theme="realDark"] .third-party-tab-modal .ant-table-tbody > tr:hover > td {
+  background: color-mix(in srgb, var(--brand-500) 12%, var(--surface-raised));
+}
+
+.diff-row-changed td {
+  background-color: color-mix(in srgb, var(--status-danger) 10%, transparent) !important;
+}
+
+.run-picker-selected td {
+  background-color: color-mix(in srgb, var(--brand-600) 12%, transparent) !important;
 }

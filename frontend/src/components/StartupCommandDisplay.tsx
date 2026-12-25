@@ -1,13 +1,13 @@
 import type { CollapseProps } from 'antd'
 import { useState } from 'react'
-import { Card, Collapse, Typography, Space, Tag, Button, message } from 'antd'
+import { Card, Collapse, Empty, Typography, Space, Tag, Button, message } from 'antd'
 import {
   CopyOutlined,
   CheckOutlined,
 } from '@ant-design/icons'
 import type { StartupCommands } from '../types/models'
 
-const { Text, Paragraph } = Typography
+const { Paragraph } = Typography
 
 interface StartupCommandDisplayProps {
   modelId: number
@@ -53,7 +53,7 @@ export function StartupCommandDisplay({
   if (!commands || Object.keys(commands).length === 0) {
     return (
       <Card title="vLLM 启动命令" size="small">
-        <Text type="secondary">暂无启动命令配置</Text>
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无启动命令配置" />
       </Card>
     )
   }
@@ -95,9 +95,11 @@ export function StartupCommandDisplay({
                 <Space direction="vertical" style={{ width: '100%' }} size="small">
                   <Paragraph
                     style={{
-                      backgroundColor: '#f5f5f5',
+                      backgroundColor: 'var(--surface-subtle)',
+                      border: '1px solid var(--border-subtle)',
+                      color: 'var(--text-primary)',
                       padding: 12,
-                      borderRadius: 4,
+                      borderRadius: 8,
                       fontFamily: 'monospace',
                       fontSize: 12,
                       whiteSpace: 'pre-wrap',
@@ -165,9 +167,11 @@ export function StartupCommandDisplay({
               <Space direction="vertical" style={{ width: '100%' }} size="small">
                 <Paragraph
                   style={{
-                    backgroundColor: '#f5f5f5',
+                    backgroundColor: 'var(--surface-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                    color: 'var(--text-primary)',
                     padding: 12,
-                    borderRadius: 4,
+                    borderRadius: 8,
                     fontFamily: 'monospace',
                     fontSize: 12,
                     whiteSpace: 'pre-wrap',

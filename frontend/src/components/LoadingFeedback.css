@@ -1,0 +1,148 @@
+.loading-ring {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  color: inherit;
+  line-height: 1;
+  vertical-align: -0.125em;
+}
+
+.loading-ring > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Use the active palette for Ant's nested indicators too. In particular,
+   the default dark-algorithm primary is too dim over a tinted mask. */
+.ant-spin .loading-ring.ant-spin-dot {
+  color: var(--brand-600);
+}
+
+/* Table keeps the empty row for its height. Do not announce or paint
+   “no results” underneath an initial spinner. */
+.ant-spin-blur > .ant-table .ant-table-placeholder {
+  visibility: hidden;
+}
+
+/* Ant buttons do not inherit ConfigProvider.spin. Keep the original icon's
+   accessible name, dimensions and enter/leave motion, and redraw its arc. */
+.anticon.anticon-loading {
+  position: relative;
+}
+
+.anticon.anticon-loading > svg {
+  visibility: hidden;
+}
+
+.anticon.anticon-loading::after {
+  content: '';
+  position: absolute;
+  inset: .04em;
+  border: .13em solid currentColor;
+  border-left-color: color-mix(in srgb, currentColor 17%, transparent);
+  border-radius: 50%;
+}
+
+.loading-state-section {
+  display: grid;
+  min-height: 160px;
+  padding: 28px 16px;
+  place-items: center;
+}
+
+.loading-state-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--text-secondary);
+  font: 500 14px/1.55 var(--font-primary);
+}
+
+.loading-state-content .loading-ring {
+  color: var(--brand-600);
+  font-size: 24px;
+}
+
+.route-loading-state .loading-ring {
+  font-size: 28px;
+}
+
+.loading-state-detail {
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.loading-state-inline .loading-state-content {
+  flex-direction: row;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.loading-state-inline .loading-ring {
+  font-size: 16px;
+}
+
+.refresh-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 6;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.refresh-progress::before {
+  content: '';
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background-color: var(--brand-500);
+}
+
+/* Only delay the paint, never the request, disabled state, or completion.
+   Button feedback is immediate; tiny background reads should not flash. */
+.loading-state-content,
+.ant-spin-spinning .loading-ring,
+.ant-spin-spinning .ant-spin-text,
+.refresh-progress {
+  animation: loading-feedback-in 100ms ease-out 150ms backwards;
+}
+
+@keyframes loading-feedback-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading-ring-turn,
+  .anticon.anticon-loading.anticon-spin {
+    animation: loading-ring-rotate 900ms linear infinite;
+  }
+
+  @keyframes loading-ring-rotate {
+    to { transform: rotate(1turn); }
+  }
+
+  .refresh-progress::before {
+    width: 32%;
+    animation: refresh-progress-move 1.35s ease-in-out 150ms infinite both;
+  }
+
+  @keyframes refresh-progress-move {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(315%); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anticon.anticon-spin, .anticon.anticon-spin::before, .anticon .anticon-spin,
+  .ant-skeleton.ant-skeleton-active .ant-skeleton-content :is(.ant-skeleton-title, .ant-skeleton-paragraph > li) {
+    animation: none;
+  }
+}

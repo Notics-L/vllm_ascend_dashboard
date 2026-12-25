@@ -17,7 +17,7 @@
   z-index: 8;
   display: grid;
   place-items: center;
-  background: rgb(255 255 255 / 76%);
+  background: color-mix(in srgb, var(--surface-raised) 76%, transparent);
   border-radius: 6px;
   cursor: progress;
 }
@@ -36,32 +36,35 @@
 
 .daily-trigger-actions .daily-trigger-refresh.ant-btn:not(:disabled),
 .daily-notification-actions .daily-trigger-refresh.ant-btn:not(:disabled) {
-  color: #1677ff;
-  border-color: #1677ff;
-  background: #fff;
+  color: var(--brand-600);
+  border-color: color-mix(in srgb, var(--brand-600) 48%, transparent);
+  background: var(--surface-raised);
 }
 
 .daily-trigger-actions .daily-trigger-refresh.ant-btn:not(:disabled):hover,
 .daily-notification-actions .daily-trigger-refresh.ant-btn:not(:disabled):hover {
-  color: #4096ff;
-  border-color: #4096ff;
+  color: var(--brand-700);
+  border-color: var(--brand-600);
+  background: var(--brand-50);
 }
 
 .daily-trigger-actions .daily-trigger-test.ant-btn:not(:disabled) {
-  color: #389e0d;
-  border-color: #52c41a;
-  background: #fff;
+  color: var(--status-success);
+  border-color: color-mix(in srgb, var(--status-success) 48%, transparent);
+  background: var(--surface-raised);
 }
 
 .daily-trigger-actions .daily-trigger-test.ant-btn:not(:disabled):hover {
-  color: #52c41a;
-  border-color: #73d13d;
+  color: var(--status-success);
+  border-color: var(--status-success);
+  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
 }
 
 .daily-trigger-form .daily-trigger-cron-time {
-  color: #1677ff;
+  color: var(--brand-600);
   font-size: 13px;
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
   display: flex;
   flex-wrap: wrap;
   gap: 2px 12px;
@@ -92,7 +95,7 @@
 
 .daily-trigger-form .daily-trigger-cron-info {
   flex: none;
-  color: #1677ff;
+  color: var(--brand-600);
   cursor: help;
 }
 
@@ -137,7 +140,7 @@
 .daily-trigger-history-link.ant-btn {
   height: auto;
   padding: 0;
-  color: #1677ff;
+  color: var(--brand-600);
   font-size: 13px;
   font-weight: 400;
 }
@@ -175,12 +178,31 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: #10213a;
-  background: #f5f5f5;
+  color: var(--text-primary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   font-size: 13px;
 }
 
 .daily-trigger-history-actions {
   margin-bottom: 12px;
+}
+
+[data-workspace-theme="realDark"] .daily-trigger-actions .daily-trigger-refresh.ant-btn:not(:disabled),
+[data-workspace-theme="realDark"] .daily-notification-actions .daily-trigger-refresh.ant-btn:not(:disabled) {
+  background: var(--surface-subtle);
+}
+
+[data-workspace-theme="realDark"] .daily-trigger-actions .daily-trigger-refresh.ant-btn:not(:disabled):hover,
+[data-workspace-theme="realDark"] .daily-notification-actions .daily-trigger-refresh.ant-btn:not(:disabled):hover {
+  background: var(--brand-100);
+}
+
+[data-workspace-theme="realDark"] .daily-trigger-actions .daily-trigger-test.ant-btn:not(:disabled) {
+  background: var(--surface-subtle);
+}
+
+[data-workspace-theme="realDark"] .daily-trigger-actions .daily-trigger-test.ant-btn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--status-success) 14%, var(--surface-raised));
 }
