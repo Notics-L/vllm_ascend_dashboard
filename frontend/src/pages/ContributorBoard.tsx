@@ -173,10 +173,10 @@ const roleColors: Record<string, string> = {
 }
 
 const quadrantLabels: Record<string, string> = {
-  INCENTIVE: '激励区',
-  IMPROVE: '改进区',
-  ENCOURAGE: '鼓励区',
-  REPLACE: '置换区',
+  INCENTIVE: '核心区',
+  IMPROVE: '成长区',
+  ENCOURAGE: '参与区',
+  REPLACE: '观察区',
 }
 
 const quadrantColors: Record<string, string> = {
@@ -811,7 +811,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 })
   const [rankingDays, setRankingDays] = useState(30)
   const [, setHasLoadedOnce] = useState(false)
-  // 排行榜象限 Y 轴已固定为 error_score，无需手动切换（四象限看板的维度选择保留）
+  // 排行榜展示累计贡献分层；四象限看板保留独立维度选择
 
   const [searchText, setSearchText] = useState('')
   const [sortModalOpen, setSortModalOpen] = useState(false)
@@ -830,7 +830,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         sort_order: sortDir,
         offset: (page - 1) * size,
         quadrant: quadrantFilter || undefined,
-        // y_axis_type 不再传：排行榜象限 Y 轴已固定为 error_score
+        // 排行榜不再使用 Y 轴判定
         days: rankingDays,
       })
       setRankings(data.rankings)
@@ -866,7 +866,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
   }, [selectedRepo, rankingDays])
 
   const handleExportCSV = () => {
-    const headers = ['排名', '用户名', '工号', '分数', '贡献分数', '合并PR', '未合并PR', 'Commits', '代码增加', '代码删除', 'Review', 'Approval', '四象限', '角色']
+    const headers = ['排名', '用户名', '工号', '分数', '贡献分数', '合并PR', '未合并PR', 'Commits', '代码增加行数', '代码删除行数', 'Review', 'Approval', '贡献分层', '角色']
     const rows = displayData.map((r, idx) => [
       idx + 1, r.login, r.employee_id || '', r.score.toFixed(1),
       r.contribution_score.toFixed(1), r.merged_pr_count, r.pending_pr_count,
@@ -1041,7 +1041,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       width: 110,
     },
     {
-      title: '四象限',
+      title: '贡献分层',
       dataIndex: 'dynamic_quadrant',
       key: 'dynamic_quadrant',
       width: 90,
@@ -1052,7 +1052,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       dataIndex: 'role_label',
       key: 'role_label',
       width: 80,
-      render: (r: string | null) => r ? <Tag color={quadrantRoleColors[r]}>{quadrantRoleLabels[r] || r}</Tag> : '-',
+      render: (r: string | null) => r ? <Tag color={roleColors[r]}>{roleLabels[r] || r}</Tag> : '-',
     },
   ]
 
@@ -1068,7 +1068,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
             <Button type={roleType === 'author' ? 'primary' : 'default'} onClick={() => { setRoleType('author'); setPagination(p => ({ ...p, current: 1 })) }}>贡献者排行</Button>
             <Button type={roleType === 'reviewer' ? 'primary' : 'default'} onClick={() => { setRoleType('reviewer'); setPagination(p => ({ ...p, current: 1 })) }}>评审人排行</Button>
             <Divider type="vertical" />
-            <span style={{ fontSize: 13, color: '#8c8c8c' }}>时间范围:</span>
+            <span style={{ fontSize: 13, color: '#8c8c8c' }}>活跃窗口:</span>
                 <Select
                   value={rankingDays}
                   onChange={(v) => setRankingDays(v)}
@@ -1093,7 +1093,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
             ))}
             <Divider type="vertical" />
             <Tag color="default" style={{ margin: 0 }}>
-              X=贡献分数 · Y=低产出/低活动
+              分数与分层按累计贡献计算，活跃窗口只筛选期间有活动的贡献者
             </Tag>
             <Divider type="vertical" />
             <Button icon={<ReloadOutlined />} onClick={() => { fetchRanking(pagination.current, pagination.pageSize) }}>刷新数据</Button>
@@ -1120,7 +1120,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         </Col>
         <Col span={6}>
           <Card size="small">
-            <Statistic title="总代码行数" value={roleStats?.total_code_lines ?? 0} valueStyle={{ color: '#fa8c16' }} />
+            <Statistic title="代码增删总行数" value={roleStats?.total_code_lines ?? 0} valueStyle={{ color: '#fa8c16' }} />
           </Card>
         </Col>
       </Row>
@@ -2706,7 +2706,7 @@ function ContributorDetailPage() {
     setLoading(true)
     try {
       const [detailData, policyData, trendData, heatmapData, distData, timelineData] = await Promise.all([
-        getContributorDetail(login, 30).catch(() => null),
+        getContributorDetail(login, 3650).catch(() => null),
         getContributorPolicy(login).catch(() => null),
         getExtendedTrend(login).catch(() => null),
         getContributorHeatmap(login).catch(() => null),
@@ -3409,7 +3409,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
 
   const [cancelling, setCancelling] = useState(false)
 
-  const isRunning = currentRecord?.status === 'running' || currentRecord?.status === 'pending'
+  const isRunning = currentRecord?.status === 'running' || currentRecord?.status === 'pending' || currentRecord?.status === 'cancelling'
 
   const handleCancel = async () => {
     if (!currentRecord || cancelling) return
@@ -3682,6 +3682,7 @@ function SyncHistoryTab() {
   const statusConfig: Record<string, { color: string; label: string; icon: JSX.Element | null }> = {
     pending: { color: 'default', label: '等待中', icon: <ClockCircleOutlined /> },
     running: { color: 'processing', label: '执行中', icon: <ClockCircleOutlined /> },
+    cancelling: { color: 'warning', label: '取消中', icon: <StopOutlined /> },
     completed: { color: 'success', label: '成功', icon: <CheckCircleOutlined /> },
     failed: { color: 'error', label: '失败', icon: <CloseCircleOutlined /> },
     partial: { color: 'warning', label: '部分成功', icon: <FlagOutlined /> },
@@ -3730,7 +3731,8 @@ function SyncHistoryTab() {
       render: (v: string) => {
         const map: Record<string, { color: string; label: string }> = {
           manual: { color: 'blue', label: '手动' },
-          scheduled_full: { color: 'cyan', label: '定时全量' },
+          scheduled_full: { color: 'cyan', label: '定时校准' },
+          scheduled_refresh: { color: 'cyan', label: '定时校准' },
           scheduled_incremental: { color: 'purple', label: '定时增量' },
         }
         const cfg = map[v ?? ''] || { color: 'default', label: v ?? '其他' }
@@ -3857,27 +3859,32 @@ function SyncHistoryTab() {
           </Col>
           <Col span={6}>
             <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
+              <Statistic title="已取消" value={summary.cancelled_count} suffix="次" valueStyle={{ color: '#fa8c16' }} />
+            </Card>
+          </Col>
+          <Col span={6}>
+            <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
               <Statistic title="正在运行" value={summary.running_count} suffix="个" valueStyle={{ color: summary.running_count > 0 ? '#faad14' : '#999' }} />
             </Card>
           </Col>
           <Col span={6}>
             <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="扫描 PR 总计" value={summary.total_prs_scanned} precision={0} />
+              <Statistic title="最近成功扫描 PR" value={summary.total_prs_scanned} precision={0} />
             </Card>
           </Col>
           <Col span={6}>
             <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="贡献者总计" value={summary.total_contributors} precision={0} />
+              <Statistic title="当前贡献者" value={summary.total_contributors} precision={0} />
             </Card>
           </Col>
           <Col span={6}>
             <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="提交总计" value={summary.total_commits} precision={0} />
+              <Statistic title="当前提交总数" value={summary.total_commits} precision={0} />
             </Card>
           </Col>
           <Col span={6}>
             <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="上次同步" value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '无记录'} valueStyle={{ fontSize: 13, color: summary.last_sync_status === 'completed' ? '#52c41a' : '#999' }} />
+              <Statistic title="上次同步" value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '无记录'} valueStyle={{ fontSize: 13, color: ['completed', 'partial'].includes(summary.last_sync_status || '') ? '#52c41a' : '#999' }} />
             </Card>
           </Col>
         </Row>
@@ -4123,7 +4130,7 @@ function ScheduleSettingsPanel() {
           style={{ marginBottom: 0 }}
         >
           <Descriptions.Item label={
-            <Space><RocketOutlined style={{ color: '#fa8c16' }} /><span>全量同步时间</span></Space>
+            <Space><RocketOutlined style={{ color: '#fa8c16' }} /><span>每日校准时间</span></Space>
           }>
             <Space>
               <Tag color="purple" style={{ padding: '4px 12px', fontSize: 13 }}>{cronToText(schedule?.full_cron || '0 2 * * *')}</Tag>
@@ -4151,7 +4158,7 @@ function ScheduleSettingsPanel() {
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            修改后需保存并等待下次 Scheduler 重载生效
+            每日校准与增量同步都只采集新增数据；需要重建全部画像时，请在手动同步中执行“全量”
           </Text>
           <Button type="primary" loading={scheduleSaving} onClick={handleScheduleSave}>
             保存设置

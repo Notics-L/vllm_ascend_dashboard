@@ -19,7 +19,7 @@ import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, text
 
 from contracts.schemas.contributor_board import (
     BuildOptimizationStats,
@@ -53,7 +53,6 @@ from contracts.schemas.contributor_board import (
 from contributor_board.classifier import classify_commit
 from contributor_board.quadrant_engine import calculate_quadrants
 from contributor_board.scoring_engine import (
-    assign_tier,
     calculate_score,
     get_default_weights,
     recalculate_all_scores,
@@ -97,6 +96,15 @@ class ContributorBoardService:
         if repo_name:
             base = base.where(ContributorProfile.repo_name == repo_name)
         rows = (await db.execute(base)).scalars().all()
+        days = max(1, int(days))
+        if days < 3650:
+            active_logins = await self._window_active_logins(db, repo_name, days)
+            window_start = date.today() - timedelta(days=days)
+            rows = [
+                r for r in rows
+                if (r.last_seen is not None and r.last_seen >= window_start)
+                or r.login in active_logins
+            ]
 
         total = len(rows)
         community = sum(1 for r in rows if r.role != "developer")
@@ -203,54 +211,24 @@ class ContributorBoardService:
         if tier:
             base = base.where(ContributorProfile.tier == tier)
 
-        # 时间窗不用于过滤贡献者：榜单始终返回全量贡献者，
-        # 仅按窗口内活跃程度调整评分，使近期不活跃者分数下降而不是消失。
-        days = max(1, int(days))
-        window_start = date.today() - timedelta(days=days)
-
         rows = (await db.execute(base)).scalars().all()
 
-        # 按窗口缩放指标 + 重算 score
-        weights = self._load_weights_setting(
-            (await db.execute(
-                select(ContributorBoardSettings).where(
-                    ContributorBoardSettings.setting_key == "scoring_weights"
-                )
-            )).scalars().first()
-        )
-        scale = min(1.0, days / 90.0)  # active_days_90 是 90 天窗口值；days>=90 不缩放
-        for r in rows:
-            active_in_window = r.last_seen is not None and r.last_seen >= window_start
-            active = r.active_days_90 or 0
-            if active_in_window:
-                if scale < 1.0:
-                    r.active_days_90 = max(1, int(active * scale))
-                r.span_days = min(r.span_days or 0, days)
-            else:
-                r.active_days_90 = 0
-                r.span_days = 0
-            metrics = {
-                "commit_count": r.commit_count or 0,
-                "code_files": r.code_files or 0,
-                "doc_files": r.doc_files or 0,
-                "pr_merged": r.pr_merged or 0,
-                "pr_open": r.pr_open or 0,
-                "pr_closed": r.pr_closed or 0,
-                "active_days_90": r.active_days_90 or 0,
-                "span_days": r.span_days or 0,
-            }
-            if not active_in_window:
-                for key in (
-                    "commit_count", "code_files", "doc_files",
-                    "pr_merged", "pr_open", "pr_closed",
-                ):
-                    metrics[key] = 0
-            r.total_score = calculate_score(metrics, weights)
-            r.tier = assign_tier(r.total_score, r.active_days_90 or 0)
+        # 时间范围只筛选窗口内有活动的贡献者，不再把历史贡献清零后重算
+        # 分数。分数、分层和 90 天活跃度属于稳定的累计口径，缩小窗口不会
+        # 把贡献者批量打成“待观察”。
+        days = max(1, int(days))
+        if days < 3650:
+            active_logins = await self._window_active_logins(db, repo_name, days)
+            window_start = date.today() - timedelta(days=days)
+            rows = [
+                r for r in rows
+                if (r.last_seen is not None and r.last_seen >= window_start)
+                or r.login in active_logins
+            ]
 
         total = len(rows)
 
-        # 内存排序（用重算后的 score）
+        # 内存排序（使用库内累计 score）
         sort_key = self._sort_key(sort_by)
         rows.sort(key=sort_key, reverse=(sort_order != "asc"))
 
@@ -315,6 +293,7 @@ class ContributorBoardService:
         rows = (await db.execute(stmt)).scalars().all()
 
         ident_map = await self._contributor_identity_map(db, [r.login for r in rows])
+        role_map = {r.login: r.role for r in rows}
         metrics_list = []
         for r in rows:
             ident = ident_map.get(r.login) or {}
@@ -341,7 +320,7 @@ class ContributorBoardService:
                 y_value=p.y_value,
                 y_axis_type="review_ratio",
                 quadrant=p.quadrant,
-                role_label=p.quadrant,
+                role_label=role_map.get(p.login),
                 merged_pr_count=p.merged_pr_count,
                 is_community=p.is_community,
                 company=ident.get("company"),
@@ -367,6 +346,15 @@ class ContributorBoardService:
         if repo_name:
             stmt = stmt.where(ContributorProfile.repo_name == repo_name)
         rows = (await db.execute(stmt)).scalars().all()
+        days = max(1, int(days))
+        if days < 3650:
+            active_logins = await self._window_active_logins(db, repo_name, days)
+            window_start = date.today() - timedelta(days=days)
+            rows = [
+                r for r in rows
+                if (r.last_seen is not None and r.last_seen >= window_start)
+                or r.login in active_logins
+            ]
 
         developers = [r for r in rows if r.role == "developer"]
         reviewers = [r for r in rows if r.role == "reviewer"]
@@ -378,7 +366,9 @@ class ContributorBoardService:
             developer_count=len(developers),
             reviewer_count=len(reviewers),
             total_pr=sum(r.pr_merged or 0 for r in rows),
-            total_code_lines=sum(r.commit_count or 0 for r in rows),
+            total_code_lines=sum(
+                (r.code_additions or 0) + (r.code_deletions or 0) for r in rows
+            ),
             total_reviews=sum(r.review_count or 0 for r in rows),
             total_approvals=sum(r.approval_count or 0 for r in rows),
         )
@@ -403,8 +393,8 @@ class ContributorBoardService:
             **base.model_dump(),
             merged_pr_count=profile.pr_merged or 0,
             pending_pr_count=profile.pr_open or 0,
-            code_additions=profile.code_files or 0,
-            code_deletions=profile.doc_files or 0,
+            code_additions=profile.code_additions or 0,
+            code_deletions=profile.code_deletions or 0,
             review_count=profile.review_count or 0,
             approval_count=profile.approval_count or 0,
             contribution_score=profile.total_score or 0,
@@ -552,7 +542,7 @@ class ContributorBoardService:
         res = (
             await db.execute(
                 select(ContributorSyncRecord).where(
-                    ContributorSyncRecord.status.in_(["running", "pending"])
+                    ContributorSyncRecord.status.in_(["running", "pending", "cancelling"])
                 )
             )
         ).scalars().all()
@@ -574,6 +564,63 @@ class ContributorBoardService:
         )
         return counts
 
+    async def _recover_stale_syncs(self, db) -> int:
+        """回收已经没有心跳的同步记录。
+
+        任务是进程内 asyncio task，进程重启/部署后数据库记录可能永远停在
+        running。心跳由任务协程每 20 秒刷新，租约默认 5 分钟；这里在每次
+        触发前回收过期租约，避免拖住后续调度。
+        """
+        now = datetime.now(UTC)
+        active = (
+            await db.execute(
+                select(ContributorSyncRecord).where(
+                    ContributorSyncRecord.status.in_(["running", "pending", "cancelling"])
+                )
+            )
+        ).scalars().all()
+        recovered = 0
+        for rec in active:
+            lease = rec.lease_expires_at
+            if lease is not None and lease.tzinfo is None:
+                lease = lease.replace(tzinfo=UTC)
+            heartbeat = rec.heartbeat_at
+            if heartbeat is not None and heartbeat.tzinfo is None:
+                heartbeat = heartbeat.replace(tzinfo=UTC)
+            expired = (
+                (lease is not None and lease < now)
+                or (lease is None and heartbeat is not None and heartbeat < now - timedelta(minutes=15))
+                or (lease is None and heartbeat is None and rec.created_at is not None
+                    and rec.created_at.replace(tzinfo=UTC) < now - timedelta(minutes=15))
+            )
+            if not expired:
+                continue
+            rec.status = "cancelled" if rec.status == "cancelling" else "failed"
+            rec.completed_at = now
+            rec.progress_message = (
+                "任务租约已过期，进程可能已重启；已回收并允许重新触发"
+            )
+            prior_errors = rec.errors if isinstance(rec.errors, list) else []
+            rec.errors = prior_errors + ["任务租约过期，由系统回收"]
+            recovered += 1
+            if rec.background_task_id:
+                try:
+                    await db.execute(
+                        text(
+                            "UPDATE background_task_records "
+                            "SET status = 'cancelled', error_message = '任务租约过期，由系统回收', "
+                            "completed_at = NOW() WHERE id = :tid "
+                            "AND status IN ('pending', 'running')"
+                        ),
+                        {"tid": rec.background_task_id},
+                    )
+                except Exception as exc:
+                    logger.warning("Failed to recover background task %s: %s", rec.background_task_id, exc)
+        if recovered:
+            await db.commit()
+            logger.warning("Recovered %d stale contributor sync record(s)", recovered)
+        return recovered
+
     async def trigger_sync(
         self, db, since_date: date | None = None, until_date: date | None = None,
         full_resync: bool = False, repo_name: str | None = None,
@@ -582,11 +629,12 @@ class ContributorBoardService:
         # 未指定起始日期时等价于从历史起点扫描，必须走全量重建，
         # 否则增量 merge 会把整段历史重复累加到已有画像上。
         effective_full = full_resync or (since_date is None and until_date is None)
+        await self._recover_stale_syncs(db)
         # 已有 running 任务则拒绝
         running = (
             await db.execute(
                 select(func.count(ContributorSyncRecord.id)).where(
-                    ContributorSyncRecord.status.in_(["running", "pending"])
+                    ContributorSyncRecord.status.in_(["running", "pending", "cancelling"])
                 )
             )
         ).scalar_one()
@@ -602,6 +650,8 @@ class ContributorBoardService:
             until_date=until_date,
             progress_percent=0,
             progress_message="任务已创建",
+            heartbeat_at=now,
+            lease_expires_at=now + timedelta(minutes=5),
             trigger_source=trigger_source,
             started_at=now,
         )
@@ -654,10 +704,11 @@ class ContributorBoardService:
         repo_name: str | None = None,
     ) -> ContributorSyncResponse:
         """独立触发日度明细补录（不碰 contributor_profiles）。"""
+        await self._recover_stale_syncs(db)
         running = (
             await db.execute(
                 select(func.count(ContributorSyncRecord.id)).where(
-                    ContributorSyncRecord.status.in_(["running", "pending"])
+                    ContributorSyncRecord.status.in_(["running", "pending", "cancelling"])
                 )
             )
         ).scalar_one()
@@ -673,6 +724,8 @@ class ContributorBoardService:
             until_date=until_date,
             progress_percent=0,
             progress_message="日度明细补录已创建",
+            heartbeat_at=now,
+            lease_expires_at=now + timedelta(minutes=5),
             trigger_source="api",
             started_at=now,
         )
@@ -871,13 +924,41 @@ class ContributorBoardService:
         if repo_name:
             base = base.where(ContributorSyncRecord.repo_name == repo_name)
         rows = (await db.execute(base)).scalars().all()
+        def _sort_dt(value):
+            if value is None:
+                return datetime.min.replace(tzinfo=UTC)
+            return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+        latest = max(rows, key=lambda r: _sort_dt(r.created_at), default=None)
+        latest_ok = max(
+            (r for r in rows if r.status in ("completed", "partial")),
+            key=lambda r: _sort_dt(r.completed_at or r.synced_at or r.created_at),
+            default=None,
+        )
+
+        profile_stmt = select(
+            func.count(ContributorProfile.id),
+            func.coalesce(func.sum(ContributorProfile.commit_count), 0),
+        )
+        if repo_name:
+            profile_stmt = profile_stmt.where(ContributorProfile.repo_name == repo_name)
+        profile_count, profile_commits = (await db.execute(profile_stmt)).one()
+        plan_stmt = select(func.count(ImageBuildPlan.id))
+        if repo_name:
+            plan_stmt = plan_stmt.where(ImageBuildPlan.repo_name == repo_name)
+        plan_count = (await db.execute(plan_stmt)).scalar_one()
         return ContributorSyncSummary(
             total_syncs=len(rows),
-            completed_count=sum(1 for r in rows if r.status == "completed"),
+            completed_count=sum(1 for r in rows if r.status in ("completed", "partial")),
             failed_count=sum(1 for r in rows if r.status == "failed"),
-            running_count=sum(1 for r in rows if r.status in ("running", "pending")),
-            total_contributors=sum(r.contributors_synced or 0 for r in rows),
-            total_commits=sum(r.commits_classified or 0 for r in rows),
+            cancelled_count=sum(1 for r in rows if r.status == "cancelled"),
+            running_count=sum(1 for r in rows if r.status in ("running", "pending", "cancelling")),
+            total_contributors=int(profile_count or 0),
+            total_commits=int(profile_commits or 0),
+            total_build_plans=int(plan_count or 0),
+            total_prs_scanned=int(latest_ok.total_prs_scanned or 0) if latest_ok else 0,
+            last_sync_at=latest.completed_at or latest.synced_at or latest.created_at if latest else None,
+            last_sync_status=latest.status if latest else None,
         )
 
     # ══════════════════════════ 设置 ══════════════════════════
@@ -891,15 +972,13 @@ class ContributorBoardService:
 
         from contracts.schemas.contributor_board import QuadrantConfig
         scoring = ScoringWeightsConfig(
-            merged_pr_weight=weights.get("pr_merged_rate", 15.0),
-            code_line_weight=weights.get("code_files", 15.0),
-            review_weight=weights.get("commit_count", 25.0),
-            approval_weight=0.0,
-            core_module_weight=weights.get("doc_files", 10.0),
-            files_changed_weight=weights.get("pr_total", 10.0),
-            bugfix_weight=0.0,
-            feature_weight=0.0,
-            active_duration_weight=weights.get("span_days", 10.0),
+            commit_count=weights.get("commit_count", 25.0),
+            code_files=weights.get("code_files", 15.0),
+            doc_files=weights.get("doc_files", 10.0),
+            pr_merged_rate=weights.get("pr_merged_rate", 15.0),
+            pr_total=weights.get("pr_total", 10.0),
+            active_days_90=weights.get("active_days_90", 15.0),
+            span_days=weights.get("span_days", 10.0),
         )
         return ContributorBoardSettingsResponse(
             quadrant_config=QuadrantConfig(
@@ -1305,6 +1384,33 @@ class ContributorBoardService:
 
     # ══════════════════════════ 内部工具 ══════════════════════════
 
+    async def _window_active_logins(
+        self, db, repo_name: str | None, days: int
+    ) -> set[str]:
+        """窗口内有 PR/commit 的作者集合，补足 last_seen 缺失的历史数据。"""
+        if days >= 3650:
+            return set()
+        window_start = date.today() - timedelta(days=days)
+        window_dt = datetime.now(UTC) - timedelta(days=days)
+        active: set[str] = set()
+        try:
+            commit_stmt = select(DailyCommit.author).where(
+                DailyCommit.data_date >= window_start
+            )
+            if repo_name:
+                commit_stmt = commit_stmt.where(DailyCommit.project == repo_name)
+            active.update((await db.execute(commit_stmt)).scalars().all())
+        except Exception as exc:
+            logger.warning("Failed to query active commit authors: %s", exc)
+        try:
+            pr_stmt = select(DailyPR.author).where(DailyPR.created_at >= window_dt)
+            if repo_name:
+                pr_stmt = pr_stmt.where(DailyPR.project == repo_name)
+            active.update((await db.execute(pr_stmt)).scalars().all())
+        except Exception as exc:
+            logger.warning("Failed to query active PR authors: %s", exc)
+        return {login for login in active if login}
+
     def _to_ranking_item(self, r: ContributorProfile, rank: int) -> ContributorRankingItem:
         return ContributorRankingItem(
             login=r.login,
@@ -1312,15 +1418,15 @@ class ContributorBoardService:
             rank=rank,
             merged_pr_count=r.pr_merged or 0,
             pending_pr_count=r.pr_open or 0,
-            code_additions=r.code_files or 0,
-            code_deletions=r.doc_files or 0,
+            code_additions=r.code_additions or 0,
+            code_deletions=r.code_deletions or 0,
             review_count=r.review_count or 0,
             approval_count=r.approval_count or 0,
             contribution_score=r.total_score or 0,
             error_score=0,
             commit_count=r.commit_count or 0,
             dynamic_quadrant=r.tier,
-            role_label=r.tier,
+            role_label=r.role,
             is_bot=False,
         )
 
@@ -1351,7 +1457,7 @@ class ContributorBoardService:
     @staticmethod
     async def _last_sync_at(db, repo_name: str | None) -> datetime | None:
         stmt = select(ContributorSyncRecord.synced_at).where(
-            ContributorSyncRecord.status == "completed",
+            ContributorSyncRecord.status.in_(["completed", "partial"]),
             ContributorSyncRecord.synced_at.isnot(None),
         )
         if repo_name:

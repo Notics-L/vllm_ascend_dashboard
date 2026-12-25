@@ -150,7 +150,7 @@ async def evaluate_build(
 async def get_overview_stats(
     db: DbSession,
     repo_name: str | None = Query(None, description="仓库名过滤"),
-    days: int = Query(30, ge=1, le=365, description="统计时间窗（天），默认 30 与 PR 流水线一致"),
+    days: int = Query(30, ge=1, le=3650, description="活跃窗口（天），默认 30；3650 表示全部时间"),
 ):
     """获取总体统计数据（与 PR 流水线贡献者 Tab 对齐）"""
     service = get_contributor_board_service()
@@ -188,7 +188,7 @@ async def list_contributors(
 async def get_contributor(
     login: str,
     db: DbSession,
-    days: int = Query(30, ge=1, le=365, description="统计时间窗（天），默认 30 与排行榜一致"),
+    days: int = Query(30, ge=1, le=3650, description="保留兼容参数；详情页展示累计贡献画像"),
 ):
     """获取贡献者详情"""
     service = get_contributor_board_service()
@@ -229,8 +229,8 @@ async def get_ranking(
     offset: int = Query(0, ge=0, description="分页偏移"),
     limit: int = Query(20, ge=1, le=200, description="分页大小"),
     quadrant: str | None = Query(None, description="四象限过滤: INCENTIVE/IMPROVE/ENCOURAGE/REPLACE"),
-    y_axis_type: str | None = Query(None, description="[deprecated] 排行榜象限 Y 轴已固定为 error_score"),
-    days: int = Query(30, ge=1, le=3650, description="统计时间窗（天），仅影响活跃度评分，不过滤贡献者"),
+    y_axis_type: str | None = Query(None, description="[deprecated] 排行榜不使用 Y 轴判定"),
+    days: int = Query(30, ge=1, le=3650, description="活跃窗口（天），只筛选窗口内有活动的贡献者，不改变累计分数"),
 ):
     """获取排行榜（完全复用 PR 流水线贡献者数据，管理员可见）"""
     service = get_contributor_board_service()
@@ -406,8 +406,6 @@ async def cancel_sync(
     _access: CurrentSuperAdminUser,
 ):
     """取消/终止正在运行的同步任务（管理员可见）"""
-    from datetime import UTC, datetime
-
     from sqlalchemy import text
     from sqlalchemy import update as sa_update
 
@@ -417,15 +415,19 @@ async def cancel_sync(
     if not sync_record:
         from infrastructure.core.exceptions import NotFoundError
         raise NotFoundError(f"Sync record {record_id} not found")
-    if sync_record.status not in ("running", "pending", "cancelled"):
+    if sync_record.status in ("completed", "failed", "partial"):
         from infrastructure.core.exceptions import ValidationError
         raise ValidationError(f"Sync record {record_id} status={sync_record.status}, cannot cancel")
+    if sync_record.status == "cancelled":
+        return {"success": True, "message": "任务已取消"}
+    if sync_record.status == "cancelling":
+        return {"success": True, "message": "取消请求已发送，等待任务退出"}
 
     # 更新 contributor_sync_records
     await db.execute(
         sa_update(ContributorSyncRecord)
         .where(ContributorSyncRecord.id == record_id)
-        .values(status="cancelled", progress_message="任务被用户取消", completed_at=datetime.now(UTC))
+        .values(status="cancelling", progress_message="取消请求已发送，等待任务退出")
     )
     await db.commit()
 
@@ -470,7 +472,7 @@ async def get_role_stats(
     db: DbSession,
     _access: CurrentSuperAdminUser,
     repo_name: str | None = Query(None),
-    days: int = Query(30, ge=1, le=365, description="统计时间窗（天），默认 30 与 PR 流水线一致"),
+    days: int = Query(30, ge=1, le=3650, description="活跃窗口（天），默认 30；3650 表示全部时间"),
 ):
     """获取角色维度统计（管理员可见）"""
     service = get_contributor_board_service()

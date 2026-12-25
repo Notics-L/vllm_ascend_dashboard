@@ -210,36 +210,37 @@ ENCOURAGE_RULES = [
     ),
 ]
 
-# 置换区策略 (REPLACE): 低贡献 + 高错误
+# 观察区策略 (REPLACE): 当前贡献或协作参与度较低，只给支持性建议，
+# 不作为权限限制或绩效处理的依据。
 REPLACE_RULES = [
     (
-        PolicyAction.PERMISSION_RESTRICTION, 0, 10, 0,
+        PolicyAction.RECOMMEND_BEGINNER_ISSUE, 0, 0, 0,
         {
-            "severity": PolicySeverity.CRITICAL,
-            "execution": PolicyExecution.ALERT,
-            "description": "限制直接合并权限",
-            "reason_template": "出错分数 {error:.1f} 过高，建议限制 write 权限",
-            "impact_level": "高",
-        },
-    ),
-    (
-        PolicyAction.DOUBLE_REVIEW, 0, 0, 0,
-        {
-            "severity": PolicySeverity.CRITICAL,
-            "execution": PolicyExecution.AUTO,
-            "description": "自动启用双重 Review 机制",
-            "reason_template": "连续多次 Revert，系统已要求所有 PR 双重 Review 才能合并",
-            "impact_level": "高",
-        },
-    ),
-    (
-        PolicyAction.CODE_QUALITY_TRACK, 0, 0, 0,
-        {
-            "severity": PolicySeverity.WARNING,
+            "severity": PolicySeverity.INFO,
             "execution": PolicyExecution.SUGGESTION,
-            "description": "要求制定代码质量整改计划",
-            "reason_template": "出错分数 {error:.1f} 且贡献分数 {score:.1f}，需要整改",
-            "impact_level": "高",
+            "description": "推荐适合入门的 Issue",
+            "reason_template": "当前贡献分数 {score:.1f}，建议先从范围清晰的 Issue 开始",
+            "impact_level": "低",
+        },
+    ),
+    (
+        PolicyAction.PAIR_MENTOR, 0, 0, 0,
+        {
+            "severity": PolicySeverity.INFO,
+            "execution": PolicyExecution.SUGGESTION,
+            "description": "安排一次结对或导师沟通",
+            "reason_template": "当前 Review {reviews} 次、贡献分数 {score:.1f}，可通过结对了解项目流程",
+            "impact_level": "低",
+        },
+    ),
+    (
+        PolicyAction.SKILL_GROWTH_PLAN, 0, 0, 0,
+        {
+            "severity": PolicySeverity.INFO,
+            "execution": PolicyExecution.SUGGESTION,
+            "description": "生成个性化成长路径",
+            "reason_template": "当前贡献分数 {score:.1f}，建议按兴趣补充代码、文档或评审参与",
+            "impact_level": "中",
         },
     ),
 ]

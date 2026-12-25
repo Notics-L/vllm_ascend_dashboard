@@ -421,7 +421,7 @@ class ScoringVersionService:
     ) -> int | None:
         from contributor_board.scoring_engine import (
             assign_tier,
-            calculate_score,
+            calculate_role_score,
             get_default_weights,
             infer_role,
         )
@@ -459,10 +459,10 @@ class ScoringVersionService:
         #    让排行榜（读宽表 total_score）与四象限图、AI 报告都能读到最新分数
         scores = []
         for login, m in metrics_by_login.items():
-            score = calculate_score(m, weights)
             active_days = m.get("active_days_90", 0)
-            tier = assign_tier(score, active_days)
             role = infer_role(m)
+            score = calculate_role_score(m, weights, role=role)
+            tier = assign_tier(score, active_days)
             profile = profile_by_login.get(login)
             if profile is not None:
                 profile.total_score = score

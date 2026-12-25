@@ -350,6 +350,8 @@ export interface SyncRecord {
   synced_at: string | null
   progress_percent: number
   progress_message: string | null
+  heartbeat_at?: string | null
+  lease_expires_at?: string | null
   trigger_source: string
   started_at: string | null
   completed_at: string | null
@@ -455,6 +457,7 @@ export interface SyncSummary {
   completed_count: number
   failed_count: number
   running_count: number
+  cancelled_count: number
   total_contributors: number
   total_commits: number
   total_build_plans: number

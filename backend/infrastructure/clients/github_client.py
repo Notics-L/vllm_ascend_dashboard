@@ -81,6 +81,8 @@ class GitHubClient:
         self.rate_wait_loops = 0
         # 可选取消检查回调：限流等待期间周期性调用，支持用户在长等待中取消任务
         self.cancel_check_func = None
+        # 可选进度提示回调：限流等待期间向同步记录写入“正在等待配额”
+        self.wait_callback = None
 
         # 创建 HTTP 客户端
         self._anonymous_fallback_done = False
@@ -135,6 +137,17 @@ class GitHubClient:
             "User-Agent": f"vllm-ascend-dashboard/{self.API_VERSION}",
         }
 
+    async def _raise_if_cancelled(self) -> None:
+        if self.cancel_check_func is None:
+            return
+        try:
+            if await self.cancel_check_func():
+                raise GitHubAPIError("Sync cancelled by user")
+        except GitHubAPIError:
+            raise
+        except Exception:
+            pass
+
     async def _request(
         self,
         method: str,
@@ -163,6 +176,7 @@ class GitHubClient:
 
         while retry_count < self.MAX_RETRIES:
             try:
+                await self._raise_if_cancelled()
                 # 检查速率限制（在每次请求前）：未触顶则等待到复位再发
                 if self.rate_limit_remaining < self.RATE_LIMIT_THRESHOLD:
                     if self.rate_limit_reset and datetime.now(UTC) < self.rate_limit_reset:
@@ -209,7 +223,6 @@ class GitHubClient:
                         # 403 限流触顶后：等待复位并重新发送本次请求
                         # 重试计数不计增加，避免占用 MAX_RETRIES 配额
                         retry_count = max(0, retry_count - 1)
-                        self.rate_wait_loops = 0
                         continue
 
                 if response.status_code == httpx.codes.UNAUTHORIZED:
@@ -227,7 +240,7 @@ class GitHubClient:
                     return {}
                 return response.json()
 
-            except (GitHubAuthenticationError, GitHubRateLimitError):
+            except (GitHubAuthenticationError, GitHubRateLimitError, GitHubAPIError):
                 # 速率限制不重试
                 raise
 
@@ -297,6 +310,13 @@ class GitHubClient:
             self.rate_wait_loops + 1, self.RATE_LIMIT_WAIT_LOOPS,
         )
         self.rate_wait_loops += 1
+        if self.wait_callback is not None:
+            try:
+                await self.wait_callback(
+                    f"GitHub API 限流，等待至 {self.rate_limit_reset.strftime('%Y-%m-%d %H:%M:%S UTC')}"
+                )
+            except Exception:
+                pass
         # 分片等待，期间检查取消状态；否则用户在限流窗口内取消后仍要干等数十分钟
         remaining = wait_secs
         while remaining > 0:
@@ -1117,6 +1137,7 @@ class GitHubClient:
         end_time: datetime,
         max_items: int | None = None,
         resume_before: datetime | None = None,
+        progress_callback=None,
     ) -> list[dict[str, Any]]:
         """Fetch PR summaries incrementally, ordered by GitHub ``updated_at``.
 
@@ -1143,6 +1164,23 @@ class GitHubClient:
         page = 1
 
         while True:
+            # 拉取 PR 列表也可能跨越数百页，取消和进度必须在这里可见，
+            # 否则用户点“终止”后只能等整批列表拉完。
+            if self.cancel_check_func is not None:
+                try:
+                    if await self.cancel_check_func():
+                        raise GitHubAPIError("Sync cancelled by user")
+                except GitHubAPIError:
+                    raise
+                except Exception:
+                    pass
+            if progress_callback is not None:
+                try:
+                    await progress_callback(
+                        2, f"拉取 PR 列表第 {page} 页（已获取 {len(results)} 条）"
+                    )
+                except Exception:
+                    pass
             result = await self._request(
                 "GET",
                 url,

@@ -43,6 +43,25 @@ async def _read_config_async(config_key: str) -> dict | None:
         return None
 
 
+def _next_incremental_since(last_record, now_date: date | None = None) -> date | None:
+    """计算下一次增量同步起点。
+
+    只使用“画像同步成功记录的结束日期/完成日期”，不再使用 since_date，
+    否则 ``until_date`` 为空的记录会让 next_since 永远从历史起点重扫。
+    """
+    if last_record is None:
+        return None
+    base = getattr(last_record, "until_date", None)
+    if base is None and getattr(last_record, "synced_at", None) is not None:
+        base = last_record.synced_at.date()
+    if base is None:
+        base = getattr(last_record, "since_date", None)
+    if base is None:
+        return None
+    next_date = base + timedelta(days=1)
+    return next_date
+
+
 class DataSyncScheduler:
     """
     数据同步定时任务调度器
@@ -512,7 +531,7 @@ class DataSyncScheduler:
                 self._sync_contributors_job,
                 trigger=CronTrigger(hour=2, minute=0, timezone=self._timezone),
                 id="contributor_sync",
-                name="Contributor Full Sync",
+                name="Contributor Daily Refresh",
                 replace_existing=True,
             )
             logger.info("Contributor full sync scheduled at 02:00 daily")
@@ -1587,7 +1606,7 @@ class DataSyncScheduler:
                     timezone=self._timezone,
                 ),
                 id="contributor_sync",
-                name="Contributor Full Sync",
+                name="Contributor Daily Refresh",
                 replace_existing=True,
             )
             logger.info(f"Contributor full sync schedule updated: {full_cron}")
@@ -1790,11 +1809,12 @@ class DataSyncScheduler:
                 if cfg.enabled is False:
                     logger.info("Scheduled contributor sync skipped: schedule disabled")
                     return
+                await service._recover_stale_syncs(db)
                 if cfg.skip_when_in_progress:
                     running = (
                         await db.execute(
                             select(func.count(ContributorSyncRecord.id)).where(
-                                ContributorSyncRecord.status.in_(["running", "pending"])
+                                ContributorSyncRecord.status.in_(["running", "pending", "cancelling"])
                             )
                         )
                     ).scalar_one()
@@ -1805,36 +1825,40 @@ class DataSyncScheduler:
                         )
                         return
 
-                # 查询最近一次成功同步的时间，只同步之后的新增数据
+                # 只以画像同步成功记录作为游标，日度补录和清空/取消记录
+                # 不能推进或倒退画像同步起点。
                 stmt = (
                     select(ContributorSyncRecord)
                     .where(
                         ContributorSyncRecord.status.in_(["completed", "partial"])
                     )
+                    .where(ContributorSyncRecord.sync_type.in_(["full", "incremental"]))
+                    .where(ContributorSyncRecord.repo_name.is_(None))
                     .order_by(ContributorSyncRecord.synced_at.desc())
                     .limit(1)
                 )
                 result = await db.execute(stmt)
                 last_record = result.scalar_one_or_none()
 
-                if last_record and last_record.synced_at:
-                    # Start from the day after last sync to avoid zero-data syncs
-                    # when multiple scheduled runs fall on the same day.
-                    since_date = last_record.synced_at.date() + timedelta(days=1)
-                    now_date = datetime.now(UTC).date()
-                    if since_date > now_date:
-                        since_date = now_date
+                now_date = datetime.now(UTC).date()
+                since_date = _next_incremental_since(last_record)
+                if since_date and since_date > now_date:
+                    logger.info(
+                        "Last profile sync already covered %s, skipping duplicate daily refresh",
+                        last_record.synced_at if last_record else now_date,
+                    )
+                    return
+                if since_date:
                     logger.info("Last successful sync was at %s, syncing since %s", last_record.synced_at, since_date)
                 else:
-                    since_date = None
-                    logger.info("No previous successful sync found, doing full sync from beginning")
+                    logger.info("No previous successful profile sync found, doing full sync from beginning")
 
                 resp = await service.trigger_sync(
                     db=db,
                     since_date=since_date,
                     full_resync=False,
                     repo_name=None,
-                    trigger_source="scheduled_full",
+                    trigger_source="scheduled_refresh",
                 )
             logger.info("Scheduled sync triggered, record_id=%s", resp.record_id)
         except Exception as e:
@@ -1859,11 +1883,12 @@ class DataSyncScheduler:
                 if cfg.enabled is False:
                     logger.info("Scheduled contributor incremental sync skipped: schedule disabled")
                     return
+                await service._recover_stale_syncs(db)
                 if cfg.skip_when_in_progress:
                     running = (
                         await db.execute(
                             select(func.count(ContributorSyncRecord.id)).where(
-                                ContributorSyncRecord.status.in_(["running", "pending"])
+                                ContributorSyncRecord.status.in_(["running", "pending", "cancelling"])
                             )
                         )
                     ).scalar_one()
@@ -1874,42 +1899,31 @@ class DataSyncScheduler:
                         )
                         return
 
-                # 查询最近一次成功同步的时间
+                # 只认画像同步成功记录，排除 daily_backfill / 取消 / 失败记录。
                 stmt = (
                     select(ContributorSyncRecord)
                     .where(
                         ContributorSyncRecord.status.in_(["completed", "partial"])
                     )
+                    .where(ContributorSyncRecord.sync_type.in_(["full", "incremental"]))
+                    .where(ContributorSyncRecord.repo_name.is_(None))
                     .order_by(ContributorSyncRecord.synced_at.desc())
                     .limit(1)
                 )
                 result = await db.execute(stmt)
                 last_record = result.scalar_one_or_none()
 
-                if last_record and last_record.synced_at:
-                    # Determine the next since_date from the last successful sync.
-                    # Only advance the baseline when the last sync actually collected
-                    # data (total_prs_scanned > 0).  When a scheduled incremental sync
-                    # scans zero PRs, we keep the same since_date so the next run will
-                    # retry the same window instead of blindly skipping ahead.
-                    if last_record.total_prs_scanned and last_record.total_prs_scanned > 0:
-                        if last_record.until_date:
-                            since_date = last_record.until_date + timedelta(days=1)
-                        elif last_record.since_date:
-                            since_date = last_record.since_date + timedelta(days=1)
-                        else:
-                            since_date = last_record.synced_at.date() + timedelta(days=1)
-                    else:
-                        # Last sync had no data — retry the same date range.
-                        if last_record.since_date:
-                            since_date = last_record.since_date
-                        else:
-                            since_date = last_record.synced_at.date()
-                    now_date = datetime.now(UTC).date()
-                    if since_date > now_date:
-                        since_date = now_date
+                now_date = datetime.now(UTC).date()
+                since_date = _next_incremental_since(last_record)
+                if since_date and since_date > now_date:
                     logger.info(
-                        "Last sync scanned %s PRs (since=%s until=%s) at %s, syncing since %s",
+                        "Last profile sync already covered %s, skipping duplicate incremental run",
+                        last_record.synced_at if last_record else now_date,
+                    )
+                    return
+                if last_record:
+                    logger.info(
+                        "Last profile sync scanned %s PRs (since=%s until=%s) at %s, syncing since %s",
                         last_record.total_prs_scanned,
                         last_record.since_date,
                         last_record.until_date,
@@ -1917,8 +1931,9 @@ class DataSyncScheduler:
                         since_date,
                     )
                 else:
-                    since_date = (datetime.now(UTC) - timedelta(days=1)).date()
-                    logger.info("No previous successful sync found, syncing since %s", since_date)
+                    # 没有任何画像成功记录时从历史起点重建，避免用一天的
+                    # 增量窗口拼出一个残缺画像。
+                    logger.info("No previous successful profile sync found, doing full sync from beginning")
 
                 resp = await service.trigger_sync(
                     db=db,
@@ -2210,10 +2225,11 @@ async def _recover_stale_scheduled_syncs() -> None:
         async with AsyncSessionLocal() as db:
             await db.execute(_text("""
                 UPDATE contributor_sync_records
-                SET status = 'failed',
-                    error_message = '调度进程重启导致任务中断，请重新触发（已完成进度可通过断点续跑）',
+                SET status = CASE WHEN status = 'cancelling' THEN 'cancelled' ELSE 'failed' END,
+                    errors = JSON_ARRAY('调度进程重启导致任务中断，请重新触发（已完成进度可通过断点续跑）'),
+                    progress_message = '调度进程重启导致任务中断',
                     completed_at = NOW()
-                WHERE status IN ('running', 'pending')
+                WHERE status IN ('running', 'pending', 'cancelling')
                   AND trigger_source LIKE 'scheduled_%'
             """))
             await db.execute(_text("""

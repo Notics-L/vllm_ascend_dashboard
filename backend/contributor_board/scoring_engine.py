@@ -51,6 +51,18 @@ NORM_PR = 40.0           # log10(1+40)~1.61
 NORM_SPAN = 720.0        # log10(1+720)~2.86
 NORM_ACTIVE_DAYS = 90.0  # 线性满分 90 天
 
+# ── Reviewer 评分 ──
+# Review / Approval 主笔不能复用作者的 7 维评分，否则纯评审人分数接近 0。
+REVIEW_NORM_COUNT = 200.0
+REVIEW_NORM_APPROVALS = 100.0
+REVIEW_SCORE_WEIGHTS: dict[str, float] = {
+    "review_count": 40.0,
+    "approval_rate": 20.0,
+    "approval_count": 20.0,
+    "active_days_90": 10.0,
+    "span_days": 10.0,
+}
+
 
 def log10p1(x: float) -> float:
     """log10(1+x)，对 0 安全。"""
@@ -121,6 +133,40 @@ def assign_tier(score: float, active_days_90: int = 0) -> str:
     if score >= TIER_IMPROVE:
         return "IMPROVE"
     return "REPLACE"
+
+
+def calculate_review_score(metrics: dict[str, Any]) -> float:
+    """计算 Reviewer 的 0-100 综合分。
+
+    评审贡献的价值主要集中在检视次数、批准质量和持续参与。原来的 7 维
+    作者评分没有 Review 维度，纯评审人即使有数百次 Review 也会得到 0 分。
+    """
+    review_count = max(0, metrics.get("review_count", 0) or 0)
+    approval_count = max(0, metrics.get("approval_count", 0) or 0)
+    approval_rate = approval_count / review_count if review_count > 0 else 0.0
+
+    parts = {
+        "review_count": log10p1(review_count) / log10p1(REVIEW_NORM_COUNT),
+        "approval_rate": approval_rate,
+        "approval_count": log10p1(approval_count) / log10p1(REVIEW_NORM_APPROVALS),
+        "active_days_90": min(1.0, (metrics.get("active_days_90", 0) or 0) / NORM_ACTIVE_DAYS),
+        "span_days": log10p1(metrics.get("span_days", 0)) / log10p1(NORM_SPAN),
+    }
+    parts = {k: min(1.0, max(0.0, v)) for k, v in parts.items()}
+    total = sum(parts[k] * REVIEW_SCORE_WEIGHTS[k] for k in REVIEW_SCORE_WEIGHTS)
+    return round(min(100.0, max(0.0, total)), 2)
+
+
+def calculate_role_score(
+    metrics: dict[str, Any],
+    weights: dict[str, float] | None = None,
+    role: str | None = None,
+) -> float:
+    """按角色选择评分模型。未指定角色时先用 infer_role 判定。"""
+    effective_role = role or infer_role(metrics)
+    if effective_role == "reviewer":
+        return calculate_review_score(metrics)
+    return calculate_score(metrics, weights)
 
 
 def infer_role(metrics: dict[str, Any]) -> str:
@@ -220,9 +266,10 @@ async def recalculate_all_scores(
             "review_count": p.review_count or 0,
             "approval_count": p.approval_count or 0,
         }
-        p.total_score = calculate_score(metrics, weights)
+        role = infer_role(metrics)
+        p.role = role
+        p.total_score = calculate_role_score(metrics, weights, role=role)
         p.tier = assign_tier(p.total_score, p.active_days_90 or 0)
-        p.role = infer_role(metrics)
         count += 1
 
     await db.commit()

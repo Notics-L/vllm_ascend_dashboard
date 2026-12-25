@@ -1351,10 +1351,13 @@ class ContributorProfile(Base):
     commit_count = Column(Integer, default=0)
     code_files = Column(Integer, default=0)
     doc_files = Column(Integer, default=0)
+    code_additions = Column(Integer, default=0)
+    code_deletions = Column(Integer, default=0)
     pr_merged = Column(Integer, default=0)
     pr_open = Column(Integer, default=0)
     pr_closed = Column(Integer, default=0)
     active_days_90 = Column(Integer, default=0)
+    active_dates_90 = Column(JSON, nullable=True)
     span_days = Column(Integer, default=0)
 
     # ── Reviewer 角色指标 ──
@@ -1388,12 +1391,15 @@ class ContributorProfile(Base):
             "commit_count": self.commit_count or 0,
             "code_files": self.code_files or 0,
             "doc_files": self.doc_files or 0,
+            "code_additions": self.code_additions or 0,
+            "code_deletions": self.code_deletions or 0,
             "pr_merged": self.pr_merged or 0,
             "pr_open": self.pr_open or 0,
             "pr_closed": self.pr_closed or 0,
             "pr_total": (self.pr_merged or 0) + (self.pr_open or 0) + (self.pr_closed or 0),
             "pr_merge_rate": round((self.pr_merged or 0) / max(1, (self.pr_merged or 0) + (self.pr_open or 0) + (self.pr_closed or 0)), 4),
             "active_days_90": self.active_days_90 or 0,
+            "active_dates_90": self.active_dates_90 or [],
             "span_days": self.span_days or 0,
             "review_count": self.review_count or 0,
             "approval_count": self.approval_count or 0,
@@ -1461,6 +1467,8 @@ class ContributorSyncRecord(Base):
     synced_at = Column(TIMESTAMP)
     progress_percent = Column(Float, default=0)
     progress_message = Column(String(500))
+    heartbeat_at = Column(TIMESTAMP, nullable=True)
+    lease_expires_at = Column(TIMESTAMP, nullable=True, index=True)
     trigger_source = Column(String(32), nullable=False, default="manual")
     # 关联的 background_task_records.id（用于 cancel 时跨表取消）
     background_task_id = Column(Integer, nullable=True, index=True)

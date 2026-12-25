@@ -152,8 +152,8 @@ def build_fallback_report(
         return {"metrics": metrics, "content": content}
 
     team_content = (
-        f"本期共 {total} 名贡献者。四象限分布为：激励区 {dist['INCENTIVE']} 人、"
-        f"鼓励区 {dist['ENCOURAGE']} 人、改进区 {improve} 人、置换区 {replace} 人。"
+        f"本期共 {total} 名贡献者。四象限分布为：核心区 {dist['INCENTIVE']} 人、"
+        f"参与区 {dist['ENCOURAGE']} 人、成长区 {improve} 人、观察区 {replace} 人。"
         "报告由统计快照自动生成，未经过模型自由撰写，请结合原始数据核实。"
     )
     core_content = (
@@ -165,12 +165,12 @@ def build_fallback_report(
         "人员流动的归因需结合更长周期数据进一步确认。"
     )
     improvement_content = (
-        f"改进区 {improve} 人、置换区 {replace} 人需要持续关注。"
+        f"成长区 {improve} 人、观察区 {replace} 人需要持续关注。"
         "建议结合后续周期数据制定具体改进措施。"
     )
     recommendations = [
         "核对本期统计口径与数据完整性后重新生成 AI 报告",
-        "对改进区与置换区人员安排一对一沟通并跟踪后续周期表现",
+        "对成长区与观察区人员安排一对一沟通并跟踪后续周期表现",
     ]
     top_items = [
         {
@@ -193,7 +193,7 @@ def build_fallback_report(
         "### 新增贡献者融入",
         new_content,
         "",
-        "### 改进区与置换区",
+        "### 成长区与观察区",
         improvement_content,
         "",
         "### 决策建议",
@@ -202,7 +202,7 @@ def build_fallback_report(
     note = "（降级报告）" if issues else ""
     return {
         "executive_summary": (
-            f"{note}本期 {total} 名贡献者，改进区 {improve} 人、置换区 {replace} 人。"
+            f"{note}本期 {total} 名贡献者，成长区 {improve} 人、观察区 {replace} 人。"
         )[:200],
         "report_content": report_md,
         "team_health": dim(team_content, {"total_contributors": total, "quadrant_distribution": dist}),

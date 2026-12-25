@@ -2,10 +2,10 @@
 
 # 四象限中文标签映射
 QUADRANT_LABELS: dict[str, str] = {
-    "INCENTIVE": "激励区",
-    "IMPROVE": "改进区",
-    "ENCOURAGE": "鼓励区",
-    "REPLACE": "置换区",
+    "INCENTIVE": "核心区",
+    "IMPROVE": "成长区",
+    "ENCOURAGE": "参与区",
+    "REPLACE": "观察区",
     "unknown": "未知",
 }
 

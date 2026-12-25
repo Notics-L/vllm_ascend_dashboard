@@ -100,6 +100,9 @@ from database.migrations.contributor_metrics_pr_efficiency import run as migrate
 from database.migrations.contributor_board_repo_name import run as migrate_contributor_board_repo_name
 from database.migrations.contributor_sync_checkpoint import run as migrate_contributor_sync_checkpoint
 from database.migrations.contributor_sync_checkpoint_kind import run as migrate_contributor_sync_checkpoint_kind
+from database.migrations.contributor_board_activity_sync_health import (
+    run as migrate_contributor_board_activity_sync_health,
+)
 from database.migrations.contributor_sync_records import run as migrate_contributor_sync_records
 from database.migrations.image_build_plans_reasoning import run as migrate_image_build_plans_reasoning
 from database.migrations.image_build_plans_files_changed import run as migrate_image_build_plans_files_changed
@@ -232,6 +235,7 @@ async def migrate() -> None:
     ai_report_result = await migrate_contributor_ai_report()
     await migrate_contributor_ai_report_quality()
     contributor_refactor_result = await migrate_contributor_board_refactor()
+    await migrate_contributor_board_activity_sync_health()
     release_task_result = await migrate_release_analysis_task_columns()
     await migrate_release_build_run_attempt()
     release_groups_result = await migrate_release_build_groups_columns()

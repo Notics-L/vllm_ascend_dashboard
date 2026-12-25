@@ -82,7 +82,7 @@ class QuadrantPoint(BaseModel):
     y_value: float = Field(default=0, description="当前Y轴指标值")
     y_axis_type: str = Field(default="error_score", description="当前Y轴类型")
     quadrant: str = Field(description="象限: INCENTIVE/IMPROVE/ENCOURAGE/REPLACE")
-    role_label: str | None = Field(None, description="角色标签: star/active/observer/at_risk")
+    role_label: str | None = Field(None, description="角色标签: developer/reviewer/contributor")
     merged_pr_count: int = Field(default=0, description="合并 PR 数")
     is_community: bool = Field(default=True, description="是否社区贡献者")
     company: str | None = Field(None, description="公司（来自邮箱域名）")
@@ -205,7 +205,7 @@ class ContributorRankingItem(BaseModel):
     error_score: float = Field(default=0, description="出错分数")
     commit_count: int = Field(default=0, description="代码提交次数")
     dynamic_quadrant: str | None = Field(None, description="动态四象限: INCENTIVE/IMPROVE/ENCOURAGE/REPLACE")
-    role_label: str | None = Field(None, description="角色标签: star/active/observer/at_risk")
+    role_label: str | None = Field(None, description="角色标签: developer/reviewer/contributor")
     employee_id: str | None = Field(None, description="工号")
     company: str | None = Field(None, description="公司（来自邮箱域名）")
     primary_email: str | None = Field(None, description="主要邮箱")
@@ -287,7 +287,7 @@ class ContributorSyncScheduleConfig(BaseModel):
     """定时同步设置"""
     full_cron: str = Field(
         default="0 2 * * *",
-        description="全量同步 CRON 表达式（5字段，默认每日 02:00）"
+        description="每日画像校准 CRON 表达式（5字段，默认每日 02:00）；只采集增量，不会重建全部历史"
     )
     incremental_interval_minutes: int = Field(
         default=360, ge=30, le=1440,
@@ -304,7 +304,7 @@ class ContributorSyncScheduleConfig(BaseModel):
 
 
 class ContributorSyncScheduleUpdateRequest(BaseModel):
-    full_cron: str | None = Field(None, description="全量同步 CRON 表达式（5字段）")
+    full_cron: str | None = Field(None, description="每日画像校准 CRON 表达式（5字段）")
     incremental_interval_minutes: int | None = Field(None, ge=30, le=1440, description="增量同步间隔（分钟）")
     skip_when_in_progress: bool | None = Field(None, description="定时触发时若已有任务在跑则跳过（默认 True）")
     enabled: bool | None = Field(None, description="是否启用定时同步")
@@ -390,6 +390,8 @@ class ContributorSyncRecordResponse(BaseModel):
     synced_at: datetime | None = None
     progress_percent: float = 0
     progress_message: str | None = None
+    heartbeat_at: datetime | None = None
+    lease_expires_at: datetime | None = None
     trigger_source: str = "manual"
     started_at: datetime | None = None
     completed_at: datetime | None = None
@@ -419,6 +421,7 @@ class ContributorSyncSummary(BaseModel):
     completed_count: int = 0
     failed_count: int = 0
     running_count: int = 0
+    cancelled_count: int = 0
     total_contributors: int = 0
     total_commits: int = 0
     total_build_plans: int = 0
