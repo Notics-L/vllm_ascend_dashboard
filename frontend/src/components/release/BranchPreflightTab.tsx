@@ -147,6 +147,9 @@ export default function BranchPreflightTab({
         </Card>
       ) : (
         <div>
+          {result.notice && (
+            <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={result.notice} />
+          )}
           {result.error && (
             <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={result.error} />
           )}
@@ -158,6 +161,13 @@ export default function BranchPreflightTab({
             title={<span><BranchesOutlined /> 分支最新提交</span>}
           >
             <Descriptions size="small" column={2}>
+              <Descriptions.Item label="数据来源">
+                {result.source === 'observed' ? (
+                  <Tag color="orange">已观测层（GitHub 不可用）</Tag>
+                ) : (
+                  <Tag color="blue">GitHub 分支最新提交</Tag>
+                )}
+              </Descriptions.Item>
               <Descriptions.Item label="分支">{result.branch}</Descriptions.Item>
               <Descriptions.Item label="提交">
                 {result.head ? (

@@ -1194,6 +1194,7 @@ export interface ThirdPartyBranchPreflightResult {
   workflow_id: number
   workflow_name?: string
   branch: string
+  source?: 'github' | 'observed' | string | null
   head: { sha: string; short_sha: string; message?: string | null; date?: string | null } | null
   head_is_observed: boolean
   observed_run: {
@@ -1217,6 +1218,7 @@ export interface ThirdPartyBranchPreflightResult {
     findings: Array<{ left_component?: string; right_component?: string; status?: string; severity?: string; message?: string }>
     created_at: string | null
   } | null
+  notice?: string | null
   error: string | null
 }
 

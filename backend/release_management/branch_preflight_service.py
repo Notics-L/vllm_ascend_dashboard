@@ -129,6 +129,7 @@ async def branch_overview(
         "workflow_id": workflow_id,
         "workflow_name": workflow.workflow_name,
         "branch": branch,
+        "source": None,
         "head": None,
         "head_is_observed": False,
         "observed_run": _observed_summary(observed),
@@ -239,31 +240,42 @@ async def branch_preflight(
         "snapshots": 0,
         "collected": 0,
         "preflight": None,
+        "notice": None,
         "error": None,
     }
 
     head: dict[str, Any] | None = None
+    github = None
     if global_github_configured():
         github = GitHubClient(owner=workflow.repo_owner, repo=workflow.repo_name)
-        try:
-            head = await github.get_branch_head(branch)
-            sha = (head or {}).get("sha")
-            if not sha:
-                result["error"] = "无法获取分支最新提交（分支不存在或无权限）"
-                return result
+    try:
+        if github is not None:
+            try:
+                head = await github.get_branch_head(branch)
+            except Exception as exc:  # noqa: BLE001
+                result["notice"] = (
+                    f"读取 GitHub 分支最新提交失败：{exc}，已降级为已观测层"
+                )
+            if not head or not head.get("sha"):
+                result["notice"] = (
+                    result["notice"] or "无法获取分支最新提交，已降级为已观测层"
+                )
+        else:
+            result["notice"] = "未配置 GitHub 凭证，已降级为已观测层"
 
+        sha = str(head["sha"]) if head and head.get("sha") else None
+        if sha:
+            result["source"] = "github"
             observed = await _observed_run(db, workflow_id, sha)
             result["observed_run"] = _run_summary(observed)
             result["head_is_observed"] = observed is not None
-
             existing = (await db.execute(
                 select(ReleaseSnapshot.id).where(
                     ReleaseSnapshot.workflow_id == workflow_id,
                     ReleaseSnapshot.commit_sha == sha,
                 )
             )).scalars().all()
-
-            if refresh or not existing:
+            if github is not None and (refresh or not existing):
                 result["collected"] = await collect_commit_snapshots(
                     db,
                     github,
@@ -272,25 +284,58 @@ async def branch_preflight(
                     branch=branch,
                     refresh=refresh,
                 )
-            result["snapshots"] = len((await db.execute(
-                select(ReleaseSnapshot.id).where(
-                    ReleaseSnapshot.workflow_id == workflow_id,
-                    ReleaseSnapshot.commit_sha == sha,
+            result["head"] = {
+                "sha": sha,
+                "short_sha": sha[:8],
+                "message": head.get("message"),
+                "date": head.get("date"),
+            }
+        else:
+            result["source"] = "observed"
+            snapshot_commits = select(ReleaseSnapshot.commit_sha).where(
+                ReleaseSnapshot.workflow_id == workflow_id,
+                ReleaseSnapshot.commit_sha.is_not(None),
+            )
+            observed_branch = (await db.execute(
+                select(ReleaseBuildRun)
+                .where(
+                    ReleaseBuildRun.workflow_id == workflow_id,
+                    ReleaseBuildRun.branch == branch,
+                    ReleaseBuildRun.commit_sha.in_(snapshot_commits),
                 )
-            )).scalars().all())
-        finally:
-            await github.close()
-    else:
-        result["error"] = "未配置 GitHub 凭证，无法读取分支最新提交"
-        return result
+                .order_by(ReleaseBuildRun.created_at_remote.desc())
+                .limit(1)
+            )).scalars().first()
+            if observed_branch is None or not observed_branch.commit_sha:
+                result["error"] = "GitHub 不可用且该分支暂无已采集依赖快照的构建，无法提前预检"
+                return result
+            sha = observed_branch.commit_sha
+            result["observed_run"] = _run_summary(observed_branch)
+            result["head_is_observed"] = True
+            result["head"] = {
+                "sha": sha,
+                "short_sha": sha[:8],
+                "message": None,
+                "date": (
+                    observed_branch.created_at_remote.isoformat()
+                    if observed_branch.created_at_remote else None
+                ),
+            }
+            if refresh:
+                result["notice"] = (
+                    (result["notice"] or "")
+                    + "；GitHub 不可用，已使用已有快照，未重新采集"
+                ).lstrip("；")
 
-    sha = head["sha"]
-    result["head"] = {
-        "sha": sha,
-        "short_sha": sha[:8],
-        "message": head.get("message"),
-        "date": head.get("date"),
-    }
+        result["snapshots"] = len((await db.execute(
+            select(ReleaseSnapshot.id).where(
+                ReleaseSnapshot.workflow_id == workflow_id,
+                ReleaseSnapshot.commit_sha == sha,
+            )
+        )).scalars().all())
+    finally:
+        if github is not None:
+            await github.close()
 
     if result["snapshots"] == 0:
         result["error"] = "在该提交中未发现可识别的依赖声明或 lock 文件"
