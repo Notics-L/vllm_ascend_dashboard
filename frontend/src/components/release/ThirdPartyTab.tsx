@@ -35,6 +35,7 @@ import CompatRulesTab from './CompatRulesTab'
 import CompatPreflightCard from './CompatPreflightCard'
 import CompatGateTab from './CompatGateTab'
 import CompatAttributionTab from './CompatAttributionTab'
+import BranchPreflightTab from './BranchPreflightTab'
 import RuntimeSignalsCard from './RuntimeSignalsCard'
 import RunPickerModal from './RunPickerModal'
 import RunStatusTag from './RunStatusTag'
@@ -56,6 +57,7 @@ import {
   ThunderboltOutlined,
   UploadOutlined,
   ClockCircleOutlined,
+  BranchesOutlined,
 } from '@ant-design/icons'
 import {
   Bar,
@@ -976,24 +978,6 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }
   }, [])
 
-  const branchOptions = useMemo(() => {
-    const seen = new Set<string>()
-    const opts: { label: string; value: string }[] = []
-    for (const r of runs) {
-      if (!r.branch || seen.has(r.branch)) continue
-      seen.add(r.branch)
-      opts.push({ label: r.branch, value: r.branch })
-    }
-    return opts
-  }, [runs])
-
-  const handleBranchChange = (value: string) => {
-    setBranch(value)
-    const candidates = runs.filter((r) => r.branch === value)
-    setSelectedRunId(candidates[0]?.id)
-  }
-
-  /* ─── 加载快照 ─── */
   const loadSnapshot = useCallback(async (runId: number) => {
     setSnapshotLoading(true)
     try {
@@ -1790,17 +1774,6 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 </div>
               )
             }}
-          />
-        </Col>
-        <Col>
-          <Select
-            value={branch}
-            onChange={handleBranchChange}
-            style={{ width: 220 }}
-            placeholder="选择分支"
-            disabled={!wfId || branchOptions.length === 0}
-            showSearch
-            options={branchOptions.map((b) => ({ label: b.label, value: b.value }))}
           />
         </Col>
         <Col>
@@ -2898,6 +2871,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   )
 
   const tabItems: TabsProps['items'] = [
+    {
+      key: 'branch',
+      label: <span><BranchesOutlined /> 分支提前预检</span>,
+      children: <BranchPreflightTab workflows={wfOptions} />,
+    },
     {
       key: 'inspection',
       label: <span><SwapOutlined /> 发布件体检</span>,

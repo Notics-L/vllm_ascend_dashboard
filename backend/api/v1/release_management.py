@@ -1012,6 +1012,38 @@ async def list_third_party_runs(
     return await tp.list_runs_with_third_party(workflow_id, limit, branch)
 
 
+@router.get("/release-management/third-party/branches")
+async def list_third_party_branches(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+):
+    """列出工作流对应的分支（GitHub 优先，降级为已同步执行的分支）"""
+    from release_management.branch_preflight_service import list_workflow_branches
+
+    return await list_workflow_branches(db, workflow_id)
+
+
+@router.post("/release-management/third-party/branch-preflight")
+async def run_third_party_branch_preflight(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str = Query(...),
+    refresh: bool = Query(False),
+):
+    """对「工作流 + 分支」最新提交执行提前预检（不依赖已完成的执行）"""
+    from release_management.branch_preflight_service import branch_preflight
+
+    return await branch_preflight(
+        db,
+        workflow_id=workflow_id,
+        branch=branch,
+        refresh=refresh,
+        created_by=f"branch-preflight:{branch}",
+    )
+
+
 @router.get("/release-management/third-party/run-snapshot/{run_id}")
 async def get_third_party_run_snapshot(
     db: DbSession,

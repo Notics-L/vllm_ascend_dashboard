@@ -1170,6 +1170,58 @@ export const getThirdPartyRuns = async (workflowId?: number, limit = 50, branch?
   return response.data
 }
 
+export interface ThirdPartyBranchInfo {
+  name: string
+  sha: string | null
+}
+
+export interface ThirdPartyBranchList {
+  branches: ThirdPartyBranchInfo[]
+  source: string
+  error: string | null
+}
+
+export interface ThirdPartyBranchPreflightResult {
+  workflow_id: number
+  workflow_name?: string
+  branch: string
+  head: { sha: string; short_sha: string; message?: string | null; date?: string | null } | null
+  head_is_observed: boolean
+  observed_run: {
+    id: number
+    github_run_id: number
+    status: string
+    branch: string | null
+    commit_sha: string
+    created_at: string | null
+  } | null
+  snapshots: number
+  collected: number
+  preflight: {
+    id: number
+    commit_sha: string
+    status: string
+    summary: { status?: string; block?: number; warn?: number; info?: number; pass?: number }
+    findings: Array<{ left_component?: string; right_component?: string; status?: string; severity?: string; message?: string }>
+    created_at: string | null
+  } | null
+  error: string | null
+}
+
+export const getThirdPartyBranches = async (workflowId: number) => {
+  const response = await api.get<ThirdPartyBranchList>('/release-management/third-party/branches', {
+    params: { workflow_id: workflowId },
+  })
+  return response.data
+}
+
+export const runThirdPartyBranchPreflight = async (workflowId: number, branch: string, refresh = false) => {
+  const response = await api.post<ThirdPartyBranchPreflightResult>('/release-management/third-party/branch-preflight', null, {
+    params: { workflow_id: workflowId, branch, refresh },
+  })
+  return response.data
+}
+
 export const getThirdPartyRunSnapshot = async (runId: number) => {
   const response = await api.get<ThirdPartySnapshot>(`/release-management/third-party/run-snapshot/${runId}`)
   return response.data
