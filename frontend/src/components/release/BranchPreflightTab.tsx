@@ -27,6 +27,7 @@ import {
   type ThirdPartyBranchPreflightResult,
 } from '@/services/releaseManagement'
 import { formatTimezone } from '@/utils/timezone'
+import MarkdownRenderer from '@/components/MarkdownRenderer'
 
 const { Text } = Typography
 
@@ -172,7 +173,18 @@ export default function BranchPreflightTab({
               <Descriptions.Item label="提交">
                 {result.head ? (
                   <Space size={6}>
-                    <code>{result.head.short_sha}</code>
+                    {result.head.url ? (
+                      <a
+                        href={result.head.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`在 GitHub 查看提交 ${result.head.sha}`}
+                      >
+                        <code>{result.head.short_sha}</code>
+                      </a>
+                    ) : (
+                      <code>{result.head.short_sha}</code>
+                    )}
                     {result.head_is_observed ? (
                       <Tag color="blue">已观测（有构建执行）</Tag>
                     ) : (
@@ -184,7 +196,20 @@ export default function BranchPreflightTab({
                 )}
               </Descriptions.Item>
               <Descriptions.Item label="提交信息" span={2}>
-                {result.head?.message || '—'}
+                {result.head?.message ? (
+                  <div
+                    style={{
+                      maxHeight: 380,
+                      overflowY: 'auto',
+                      padding: '8px 12px',
+                      border: '1px solid #f0f0f0',
+                      borderRadius: 8,
+                      background: '#fff',
+                    }}
+                  >
+                    <MarkdownRenderer content={result.head.message} />
+                  </div>
+                ) : '—'}
               </Descriptions.Item>
               <Descriptions.Item label="提交时间">
                 {result.head?.date ? formatTimezone(result.head.date) : '—'}

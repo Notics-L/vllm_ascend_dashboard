@@ -203,6 +203,9 @@ class TestImageSizeMarker:
         ]
         assert parse_image_size_bytes(logs) == 2147483648
 
+    def test_generic_size_line_is_not_treated_as_image_size(self):
+        assert parse_image_size_bytes(["layer cache size: 4 GB"]) is None
+
 
 class TestDeclaredRoots:
     def test_roots_skip_non_pypi_and_unconstrained(self):

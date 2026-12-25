@@ -38,6 +38,28 @@ METRIC_LABELS = {
 }
 
 
+def _metric_config() -> dict[str, float | int]:
+    from infrastructure.core.config import settings
+
+    return {
+        "window": max(1, int(getattr(
+            settings, "RELEASE_METRIC_BASELINE_WINDOW", BASELINE_WINDOW
+        ))),
+        "min_samples": max(2, int(getattr(
+            settings, "RELEASE_METRIC_BASELINE_MIN_SAMPLES", BASELINE_MIN_SAMPLES
+        ))),
+        "image_ratio": max(0.0, float(getattr(
+            settings, "RELEASE_METRIC_IMAGE_RATIO", IMAGE_RATIO
+        ))),
+        "duration_ratio": max(0.0, float(getattr(
+            settings, "RELEASE_METRIC_DURATION_RATIO", DURATION_RATIO
+        ))),
+        "dependency_ratio": max(0.0, float(getattr(
+            settings, "RELEASE_METRIC_DEPENDENCY_RATIO", DEPENDENCY_RATIO
+        ))),
+    }
+
+
 def _max_size(files: list[dict[str, Any]] | None) -> int | None:
     sizes = [
         f.get("size")
@@ -129,10 +151,15 @@ async def enrich_run_metrics(
     return {"updated": updated, "total": len(rows)}
 
 
-def robust_baseline(values: list[float | None], ratio: float) -> dict[str, float] | None:
+def robust_baseline(
+    values: list[float | None],
+    ratio: float,
+    *,
+    min_samples: int = BASELINE_MIN_SAMPLES,
+) -> dict[str, float] | None:
     """计算中位数与 MAD 基线；样本不足返回 None。"""
     present = [float(value) for value in values if value is not None]
-    if len(present) < BASELINE_MIN_SAMPLES:
+    if len(present) < min_samples:
         return None
     base = median(present)
     mad = median([abs(value - base) for value in present])
@@ -148,12 +175,17 @@ def _trailing_flags(
     runs: list[ReleaseBuildRun],
     values: list[float | None],
     ratio: float,
+    *,
+    window: int = BASELINE_WINDOW,
+    min_samples: int = BASELINE_MIN_SAMPLES,
 ) -> list[dict[str, Any]]:
     """按时间顺序对每个点用此前若干成功构建计算滚动基线。"""
     history: list[float] = []
     points: list[dict[str, Any]] = []
     for run, value in zip(runs, values, strict=False):
-        baseline = robust_baseline(history[-BASELINE_WINDOW:], ratio)
+        baseline = robust_baseline(
+            history[-window:], ratio, min_samples=min_samples
+        )
         anomaly = bool(
             baseline
             and str(run.status or "").lower() == "success"
@@ -202,29 +234,40 @@ async def _dependency_totals(
 
 
 def build_anomaly_index(
-    runs: list[ReleaseBuildRun], dep_totals: dict[int, int]
+    runs: list[ReleaseBuildRun],
+    dep_totals: dict[int, int],
+    *,
+    ratios: dict[str, float] | None = None,
+    window: int = BASELINE_WINDOW,
+    min_samples: int = BASELINE_MIN_SAMPLES,
 ) -> dict[int, list[str]]:
     """返回 run_id -> 异常指标列表，用于版本时间轴等只读展示。"""
+    ratios = ratios or {}
+    image_ratio = float(ratios.get("image_size", IMAGE_RATIO))
+    duration_ratio = float(ratios.get("duration", DURATION_RATIO))
+    dependency_ratio = float(ratios.get("dependency_size", DEPENDENCY_RATIO))
     metric_values = {
         "image_size": (
             [r.image_size_bytes for r in runs],
-            IMAGE_RATIO,
+            image_ratio,
         ),
         "duration": (
             [
                 float(r.wall_duration or r.exec_duration or 0) or None
                 for r in runs
             ],
-            DURATION_RATIO,
+            duration_ratio,
         ),
         "dependency_size": (
             [dep_totals.get(r.id) for r in runs],
-            DEPENDENCY_RATIO,
+            dependency_ratio,
         ),
     }
     result: dict[int, list[str]] = {}
     for metric, (values, ratio) in metric_values.items():
-        points = _trailing_flags(runs, values, ratio)
+        points = _trailing_flags(
+            runs, values, ratio, window=window, min_samples=min_samples
+        )
         for run, point in zip(runs, points, strict=False):
             if point["anomaly"]:
                 result.setdefault(run.id, []).append(metric)
@@ -252,7 +295,18 @@ async def metric_anomaly_map(
         return {}
     runs.reverse()
     dep_totals = await _dependency_totals(db, [r.id for r in runs])
-    return build_anomaly_index(runs, dep_totals)
+    cfg = _metric_config()
+    return build_anomaly_index(
+        runs,
+        dep_totals,
+        ratios={
+            "image_size": cfg["image_ratio"],
+            "duration": cfg["duration_ratio"],
+            "dependency_size": cfg["dependency_ratio"],
+        },
+        window=int(cfg["window"]),
+        min_samples=int(cfg["min_samples"]),
+    )
 
 
 def select_stale_package_names(
@@ -591,6 +645,7 @@ async def build_metric_findings(
     """为单次成功构建生成体积 / 时长异常 finding，基线取同分支最近 20 次成功构建。"""
     if run is None or str(run.status or "").lower() != "success":
         return []
+    cfg = _metric_config()
 
     stmt = select(ReleaseBuildRun).where(
         ReleaseBuildRun.workflow_id == run.workflow_id,
@@ -606,13 +661,16 @@ async def build_metric_findings(
     if run.branch:
         stmt = stmt.where(ReleaseBuildRun.branch == run.branch)
     prior_runs = (await db.execute(
-        stmt.order_by(ReleaseBuildRun.created_at_remote.desc()).limit(BASELINE_WINDOW)
+        stmt.order_by(ReleaseBuildRun.created_at_remote.desc())
+        .limit(int(cfg["window"]))
     )).scalars().all()
 
     findings: list[dict[str, Any]] = []
     if run.image_size_bytes:
         baseline = robust_baseline(
-            [r.image_size_bytes for r in prior_runs], IMAGE_RATIO
+            [r.image_size_bytes for r in prior_runs],
+            float(cfg["image_ratio"]),
+            min_samples=int(cfg["min_samples"]),
         )
         if baseline and run.image_size_bytes > baseline["threshold"]:
             findings.append(_metric_finding(
@@ -620,7 +678,7 @@ async def build_metric_findings(
                 run_id=run.id,
                 actual=float(run.image_size_bytes),
                 baseline=baseline,
-                ratio=IMAGE_RATIO,
+                ratio=float(cfg["image_ratio"]),
             ))
 
     duration = float(run.wall_duration or run.exec_duration or 0)
@@ -631,7 +689,8 @@ async def build_metric_findings(
                 for r in prior_runs
                 if (r.wall_duration or r.exec_duration)
             ],
-            DURATION_RATIO,
+            float(cfg["duration_ratio"]),
+            min_samples=int(cfg["min_samples"]),
         )
         if baseline and duration > baseline["threshold"]:
             findings.append(_metric_finding(
@@ -639,7 +698,7 @@ async def build_metric_findings(
                 run_id=run.id,
                 actual=duration,
                 baseline=baseline,
-                ratio=DURATION_RATIO,
+                ratio=float(cfg["duration_ratio"]),
             ))
 
     prior_ids = [r.id for r in prior_runs]
@@ -647,7 +706,9 @@ async def build_metric_findings(
     current_total = (await _dependency_totals(db, [run.id])).get(run.id)
     if current_total:
         baseline = robust_baseline(
-            [totals.get(r.id) for r in prior_runs], DEPENDENCY_RATIO
+            [totals.get(r.id) for r in prior_runs],
+            float(cfg["dependency_ratio"]),
+            min_samples=int(cfg["min_samples"]),
         )
         if baseline and current_total > baseline["threshold"]:
             findings.append(_metric_finding(
@@ -655,7 +716,7 @@ async def build_metric_findings(
                 run_id=run.id,
                 actual=float(current_total),
                 baseline=baseline,
-                ratio=DEPENDENCY_RATIO,
+                ratio=float(cfg["dependency_ratio"]),
             ))
     return findings
 
@@ -669,6 +730,7 @@ async def metrics_trend(
 ) -> dict[str, Any]:
     """返回镜像体积 / 构建时长 / 依赖体积趋势及异常点。"""
     since = datetime.now(UTC) - timedelta(days=days)
+    cfg = _metric_config()
     stmt = (
         select(ReleaseBuildRun)
         .where(
@@ -758,7 +820,13 @@ async def metrics_trend(
     anomalies: list[dict[str, Any]] = []
 
     def series(values, ratio, metric) -> list[dict[str, Any]]:
-        points = _trailing_flags(runs, values, ratio)
+        points = _trailing_flags(
+            runs,
+            values,
+            ratio,
+            window=int(cfg["window"]),
+            min_samples=int(cfg["min_samples"]),
+        )
         out = []
         for run, value, point in zip(runs, values, points, strict=False):
             base = point["baseline"]
@@ -789,9 +857,15 @@ async def metrics_trend(
         "workflow_id": workflow_id,
         "branch": branch,
         "days": days,
-        "image_size": series(image_values, IMAGE_RATIO, "image_size"),
-        "duration": series(duration_values, DURATION_RATIO, "duration"),
-        "dependency_size": series(dep_values, DEPENDENCY_RATIO, "dependency_size"),
+        "image_size": series(
+            image_values, float(cfg["image_ratio"]), "image_size"
+        ),
+        "duration": series(
+            duration_values, float(cfg["duration_ratio"]), "duration"
+        ),
+        "dependency_size": series(
+            dep_values, float(cfg["dependency_ratio"]), "dependency_size"
+        ),
         "top_dependencies": top_dependencies,
         "top_downloads": top_downloads,
         "anomalies": anomalies,

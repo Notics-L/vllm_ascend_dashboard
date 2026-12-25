@@ -29,6 +29,15 @@
 | 镜像体积 `image_size_bytes` | 构建 | **需二选一**：① workflow 增加 `docker image inspect` 并输出到日志，由系统解析；② 从镜像仓库 manifest 拉取（skopeo/crane） |
 | 构建时长 `duration` | 构建 | 已有 `exec_duration / wall_duration`，直接用 |
 
+镜像体积输出约定：workflow 在构建镜像后打印一行 `IMAGE_SIZE_BYTES=<字节数>`，例如：
+
+```bash
+IMAGE_SIZE=$(docker image inspect <image> --format '{{.Size}}')
+echo "IMAGE_SIZE_BYTES=${IMAGE_SIZE}"
+```
+
+解析器优先读取 `IMAGE_SIZE_BYTES` 标记，其次兼容明确的 `image size: 1.2 GB` 与 `docker inspect` JSON 中的 `"Size": <字节>`；普通日志里的裸 `size` 字段不再作为镜像体积来源。
+
 ### 1.2 异常检测（基线 + 波动）
 
 - 基线：同工作流同分支最近 N=20 次的**中位数 `median` 与 MAD**（比均值更抗异常）。

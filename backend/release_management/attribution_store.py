@@ -61,7 +61,14 @@ async def replace_for_run(
     await db.commit()
     for row in rows:
         await db.refresh(row)
-    return [_dict(row) for row in rows]
+    return sorted(
+        (_dict(row) for row in rows),
+        key=lambda item: (
+            item["confidence"] is None,
+            -(item["confidence"] if item["confidence"] is not None else 0.0),
+            item["id"],
+        ),
+    )
 
 
 async def list_by_run(db: AsyncSession, run_id: int) -> list[dict[str, Any]]:

@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     # 历史构建依赖树补解析
     RELEASE_TREE_BACKFILL_ENABLED: bool = True
     RELEASE_TREE_BACKFILL_INTERVAL_MINUTES: int = 1440
+    # 三方件健康指标基线口径
+    RELEASE_METRIC_BASELINE_WINDOW: int = 20
+    RELEASE_METRIC_BASELINE_MIN_SAMPLES: int = 5
+    RELEASE_METRIC_IMAGE_RATIO: float = 0.2
+    RELEASE_METRIC_DURATION_RATIO: float = 0.5
+    RELEASE_METRIC_DEPENDENCY_RATIO: float = 0.3
 
     # Daily 模块独立调度服务的内部控制地址。
     DAILY_PIPELINE_SCHEDULER_URL: str = "http://daily-catalog:9001"

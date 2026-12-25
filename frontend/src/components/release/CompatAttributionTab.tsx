@@ -321,16 +321,124 @@ function LogSignalsView({ signals }: { signals: Array<Record<string, unknown>> }
         <div
           key={index}
           style={{
-            padding: '6px 8px',
+            padding: '7px 10px',
             borderBottom: index === signals.length - 1 ? 'none' : '1px solid #f0f0f0',
             fontFamily: 'var(--font-mono)',
             fontSize: 12,
+            lineHeight: 1.6,
             whiteSpace: 'pre-wrap',
-            wordBreak: 'break-all',
+            wordBreak: 'break-word',
           }}
         >
           <Tag color="volcano" style={{ marginInlineEnd: 6 }}>{String(signal.type || 'signal')}</Tag>
           {String(signal.line || '')}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function FailedJobsView({ jobs }: { jobs: Array<Record<string, unknown>> }) {
+  if (jobs.length === 0) return <Text type="secondary">—</Text>
+  return (
+    <Space direction="vertical" size={8} style={{ width: '100%' }}>
+      {jobs.map((job, index) => {
+        const name = String(job.name || '未命名 Job')
+        const conclusion = String(job.conclusion || '')
+        const target = job.target ? String(job.target) : ''
+        const url = typeof job.html_url === 'string' ? job.html_url : ''
+        const steps = Array.isArray(job.failed_steps)
+          ? job.failed_steps.map((step) => String(step))
+          : []
+        return (
+          <div
+            key={index}
+            style={{
+              padding: '8px 10px',
+              border: '1px solid #f0f0f0',
+              borderRadius: 6,
+              background: '#fff',
+            }}
+          >
+            <Space wrap size={6}>
+              <Text strong style={{ fontSize: 13 }}>{name}</Text>
+              {conclusion && (
+                <Tag color={conclusion === 'failure' ? 'red' : 'default'}>
+                  {conclusion}
+                </Tag>
+              )}
+              {target && <Tag color="blue">target {target}</Tag>}
+              {url && (
+                <a href={url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12 }}>
+                  查看 Job
+                </a>
+              )}
+            </Space>
+            {steps.length > 0 && (
+              <div style={{ marginTop: 6, fontSize: 12 }}>
+                <Text type="secondary">失败步骤：</Text>
+                <Space size={[4, 4]} wrap style={{ marginLeft: 6 }}>
+                  {steps.map((step) => (
+                    <Tag key={step} color="orange" style={{ marginInlineEnd: 0 }}>
+                      {step}
+                    </Tag>
+                  ))}
+                </Space>
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </Space>
+  )
+}
+
+function ErrorLinesView({ lines }: { lines: string[] }) {
+  if (lines.length === 0) return <Text type="secondary">—</Text>
+  return (
+    <div
+      style={{
+        maxHeight: 360,
+        overflow: 'auto',
+        background: '#fafafa',
+        border: '1px solid #f0f0f0',
+        borderRadius: 6,
+      }}
+    >
+      {lines.map((line, index) => (
+        <div
+          key={index}
+          style={{
+            display: 'flex',
+            gap: 10,
+            padding: '4px 10px',
+            borderBottom: index === lines.length - 1 ? 'none' : '1px solid #f5f5f5',
+          }}
+        >
+          <span
+            style={{
+              color: '#bfbfbf',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 12,
+              minWidth: 28,
+              textAlign: 'right',
+              userSelect: 'none',
+            }}
+          >
+            {index + 1}
+          </span>
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: 12,
+              lineHeight: 1.6,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              color: '#262626',
+            }}
+          >
+            {line}
+          </span>
         </div>
       ))}
     </div>
@@ -343,19 +451,32 @@ function FailureLogsView({ logs }: { logs: Array<Record<string, unknown>> }) {
     <Space direction="vertical" size={10} style={{ width: '100%' }}>
       {logs.map((log, index) => (
         <div key={index} style={{ border: '1px solid #f0f0f0', borderRadius: 8, overflow: 'hidden' }}>
-          <div style={{ padding: '6px 10px', background: '#fafafa', fontWeight: 500 }}>
-            <Tag color="green">{String(log.job || 'job')}</Tag>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '8px 12px',
+              background: '#fafafa',
+              borderBottom: '1px solid #f0f0f0',
+            }}
+          >
+            <Text strong style={{ fontSize: 13 }}>{String(log.job || 'job')}</Text>
+            <Tag color="green" bordered={false}>日志片段</Tag>
           </div>
           <pre
             style={{
               margin: 0,
-              padding: 10,
-              maxHeight: 320,
+              padding: '12px 14px',
+              maxHeight: 360,
               overflow: 'auto',
               fontSize: 12,
+              lineHeight: 1.65,
               background: '#fff',
               whiteSpace: 'pre-wrap',
-              wordBreak: 'break-all',
+              wordBreak: 'break-word',
+              fontFamily: 'var(--font-mono)',
+              color: '#262626',
             }}
           >
             {String(log.excerpt || '')}
@@ -379,6 +500,7 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
         const isLogSignals = key === 'log_signals' && Array.isArray(value)
         const isFailureLogs = key === 'failure_logs' && Array.isArray(value)
         const isErrorLines = LOG_LINE_KEYS.has(key) && Array.isArray(value)
+        const isFailedJobs = key === 'failed_jobs' && Array.isArray(value)
         return (
           <div key={key} style={{ border: '1px solid #f0f0f0', borderRadius: 8, background: '#fff' }}>
             <div
@@ -404,9 +526,9 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
               ) : isFailureLogs ? (
                 <FailureLogsView logs={value as Array<Record<string, unknown>>} />
               ) : isErrorLines ? (
-                <pre style={{ margin: 0, maxHeight: 320, overflow: 'auto', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                  {(value as unknown[]).map((item) => String(item)).join('\n')}
-                </pre>
+                <ErrorLinesView lines={(value as unknown[]).map((item) => String(item))} />
+              ) : isFailedJobs ? (
+                <FailedJobsView jobs={value as Array<Record<string, unknown>>} />
               ) : Array.isArray(value) ? (
                 <Space size={[4, 4]} wrap>
                   {value.length === 0 ? (
@@ -461,6 +583,10 @@ export default function CompatAttributionTab({
   const [includeGithub, setIncludeGithub] = useState(true)
   const [detailRow, setDetailRow] = useState<AttributionFinding | null>(null)
 
+  const sortByConfidence = (items: AttributionFinding[]) => (
+    [...items].sort((a, b) => (b.confidence ?? -1) - (a.confidence ?? -1))
+  )
+
   useEffect(() => {
     listWorkflows()
       .then((items) =>
@@ -498,7 +624,7 @@ export default function CompatAttributionTab({
     setRunId(linkedRunId)
     setLoading(true)
     getRunAttribution(linkedRunId)
-      .then((items) => setRows(items))
+      .then((items) => setRows(sortByConfidence(items)))
       .catch(() => {
         setRows([])
         message.error('查询溯源结果失败')
@@ -513,7 +639,7 @@ export default function CompatAttributionTab({
     }
     setLoading(true)
     try {
-      setRows(await getRunAttribution(runId))
+      setRows(sortByConfidence(await getRunAttribution(runId)))
     } catch {
       message.error('查询溯源结果失败')
     } finally {
@@ -528,7 +654,7 @@ export default function CompatAttributionTab({
       const result = await recomputeAttribution(runId, {
         include_github: includeGithub,
       })
-      setRows(result)
+      setRows(sortByConfidence(result))
       setModalOpen(false)
       message.success(`溯源完成，共 ${result.length} 条`)
     } catch {
