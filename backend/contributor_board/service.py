@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select, text
+from sqlalchemy import and_, delete, func, select, text
 
 from contracts.schemas.contributor_board import (
     BuildOptimizationStats,
@@ -53,8 +54,11 @@ from contracts.schemas.contributor_board import (
 from contributor_board.classifier import classify_commit
 from contributor_board.quadrant_engine import calculate_quadrants
 from contributor_board.scoring_engine import (
+    assign_tier,
+    calculate_role_score,
     calculate_score,
     get_default_weights,
+    infer_role,
     recalculate_all_scores,
 )
 from infrastructure.persistence.models import (
@@ -74,6 +78,69 @@ logger = logging.getLogger(__name__)
 _TIER_ORDER = {"INCENTIVE": 0, "ENCOURAGE": 1, "IMPROVE": 2, "REPLACE": 3}
 # 兼容旧四象限名（前端/旧参数可能传 star/active/observer/at_risk）
 _LEGACY_TIER_MAP = {"star": "INCENTIVE", "active": "ENCOURAGE", "observer": "ENCOURAGE", "at_risk": "REPLACE"}
+
+
+@dataclass
+class AggregatedContributor:
+    """多个仓库画像合并后的人员级数据，供榜单和统计统一使用。"""
+
+    login: str
+    repo_name: str | None = None
+    contributor_id: int | None = None
+    commit_count: int = 0
+    code_files: int = 0
+    doc_files: int = 0
+    code_additions: int = 0
+    code_deletions: int = 0
+    pr_merged: int = 0
+    pr_open: int = 0
+    pr_closed: int = 0
+    active_days_90: int = 0
+    active_dates_90: list[str] = field(default_factory=list)
+    span_days: int = 0
+    review_count: int = 0
+    approval_count: int = 0
+    review_ratio: float = 0.0
+    total_score: float = 0.0
+    tier: str | None = None
+    role: str | None = None
+    first_seen: date | None = None
+    last_seen: date | None = None
+
+    @property
+    def pr_total(self) -> int:
+        return self.pr_merged + self.pr_open + self.pr_closed
+
+    @property
+    def pr_merge_rate(self) -> float:
+        return round(self.pr_merged / max(1, self.pr_total), 4)
+
+    def to_profile_dict(self) -> dict[str, Any]:
+        pr_total = self.pr_merged + self.pr_open + self.pr_closed
+        return {
+            "login": self.login,
+            "repo_name": self.repo_name,
+            "commit_count": self.commit_count,
+            "code_files": self.code_files,
+            "doc_files": self.doc_files,
+            "code_additions": self.code_additions,
+            "code_deletions": self.code_deletions,
+            "pr_merged": self.pr_merged,
+            "pr_open": self.pr_open,
+            "pr_closed": self.pr_closed,
+            "pr_total": pr_total,
+            "pr_merge_rate": round(self.pr_merged / max(1, pr_total), 4),
+            "active_days_90": self.active_days_90,
+            "span_days": self.span_days,
+            "review_count": self.review_count,
+            "approval_count": self.approval_count,
+            "review_ratio": self.review_ratio,
+            "total_score": self.total_score,
+            "tier": self.tier,
+            "role": self.role,
+            "first_seen": str(self.first_seen) if self.first_seen else None,
+            "last_seen": str(self.last_seen) if self.last_seen else None,
+        }
 
 
 def _normalize_tier(value: str | None) -> str | None:
@@ -96,6 +163,8 @@ class ContributorBoardService:
         if repo_name:
             base = base.where(ContributorProfile.repo_name == repo_name)
         rows = (await db.execute(base)).scalars().all()
+        if not repo_name:
+            rows = await self._aggregate_profiles(db, rows)
         days = max(1, int(days))
         if days < 3650:
             active_logins = await self._window_active_logins(db, repo_name, days)
@@ -188,30 +257,27 @@ class ContributorBoardService:
         quadrant: str | None = None,
         y_axis_type: str | None = None,
         days: int = 30,
+        search: str | None = None,
     ) -> ContributorRankingResponse:
         base = select(ContributorProfile)
-        if role_type == "author":
-            # 贡献者榜单：排除"纯 reviewer"（role='reviewer' 且无任何作者 PR）。
-            # 多身份贡献者（role 被标成 reviewer 但 pr_merged/pr_open/pr_closed>0，
-            # 如 wangxiyuan）需同时出现在贡献者榜单，否则开发者侧搜不到。
-            base = base.where(
-                or_(
-                    ContributorProfile.role != "reviewer",
-                    ContributorProfile.pr_merged > 0,
-                    ContributorProfile.pr_open > 0,
-                    ContributorProfile.pr_closed > 0,
-                )
-            )
-        elif role_type == "reviewer":
-            base = base.where(ContributorProfile.role == "reviewer")
-        # role_type == "all"：不加角色过滤
         if repo_name:
             base = base.where(ContributorProfile.repo_name == repo_name)
         tier = _normalize_tier(quadrant)
-        if tier:
-            base = base.where(ContributorProfile.tier == tier)
 
         rows = (await db.execute(base)).scalars().all()
+        if not repo_name:
+            rows = await self._aggregate_profiles(db, rows)
+        if role_type == "author":
+            # 贡献者榜单排除纯 reviewer。必须先跨仓库聚合再判断，避免一个
+            # 仓库的 reviewer 身份把另一个仓库的作者贡献排除掉。
+            rows = [
+                r for r in rows
+                if r.role != "reviewer" or (r.pr_merged + r.pr_open + r.pr_closed) > 0
+            ]
+        elif role_type == "reviewer":
+            rows = [r for r in rows if r.role == "reviewer"]
+        if tier:
+            rows = [r for r in rows if r.tier == tier]
 
         # 时间范围只筛选窗口内有活动的贡献者，不再把历史贡献清零后重算
         # 分数。分数、分层和 90 天活跃度属于稳定的累计口径，缩小窗口不会
@@ -226,15 +292,27 @@ class ContributorBoardService:
                 or r.login in active_logins
             ]
 
+        # 身份信息需要参与搜索，因此在分页和排序前一次性加载。
+        logins = [r.login for r in rows]
+        ident_map = await self._contributor_identity_map(db, logins)
+        if search:
+            term = search.strip().lower()
+            if term:
+                rows = [
+                    r for r in rows
+                    if term in r.login.lower()
+                    or term in str((ident_map.get(r.login) or {}).get("employee_id") or "").lower()
+                    or term in str((ident_map.get(r.login) or {}).get("company") or "").lower()
+                    or term in str((ident_map.get(r.login) or {}).get("email") or "").lower()
+                    or term in str(r.role or "").lower()
+                    or term in str(r.tier or "").lower()
+                ]
+
         total = len(rows)
 
         # 内存排序（使用库内累计 score）
         sort_key = self._sort_key(sort_by)
         rows.sort(key=sort_key, reverse=(sort_order != "asc"))
-
-        # join 身份信息（avatar/employee/company/email）
-        logins = [r.login for r in rows]
-        ident_map = await self._contributor_identity_map(db, logins)
 
         items = []
         for i, r in enumerate(rows[offset:offset + limit]):
@@ -252,6 +330,7 @@ class ContributorBoardService:
             rankings=items,
             total=total,
             repo_name=repo_name,
+            last_synced_at=await self._last_sync_at(db, repo_name),
         )
 
     async def get_module_hotspot(
@@ -277,8 +356,23 @@ class ContributorBoardService:
     async def get_contributor_policy(
         self, db, login: str
     ) -> dict | None:
-        from contributor_board.policy_engine import evaluate_policy_from_db
-        return await evaluate_policy_from_db(db, login=login)
+        from contributor_board.policy_engine import evaluate_policy
+
+        rows = (
+            await db.execute(
+                select(ContributorProfile).where(ContributorProfile.login == login)
+            )
+        ).scalars().all()
+        if not rows:
+            return None
+        profile = (await self._aggregate_profiles(db, rows))[0]
+        return evaluate_policy(
+            login=login,
+            quadrant=profile.tier or "REPLACE",
+            contribution_score=profile.total_score,
+            error_score=0,
+            review_count=profile.review_count,
+        )
 
     # ══════════════════════════ 四象限 ══════════════════════════
 
@@ -291,6 +385,8 @@ class ContributorBoardService:
         if repo_name:
             stmt = stmt.where(ContributorProfile.repo_name == repo_name)
         rows = (await db.execute(stmt)).scalars().all()
+        if not repo_name:
+            rows = await self._aggregate_profiles(db, rows)
 
         ident_map = await self._contributor_identity_map(db, [r.login for r in rows])
         role_map = {r.login: r.role for r in rows}
@@ -337,6 +433,7 @@ class ContributorBoardService:
             repo_name=repo_name,
             total_count=len(out_points),
             quadrant_counts=quad_counts,
+            last_synced_at=await self._last_sync_at(db, repo_name),
         )
 
     # ══════════════════════════ 角色统计 ══════════════════════════
@@ -346,6 +443,8 @@ class ContributorBoardService:
         if repo_name:
             stmt = stmt.where(ContributorProfile.repo_name == repo_name)
         rows = (await db.execute(stmt)).scalars().all()
+        if not repo_name:
+            rows = await self._aggregate_profiles(db, rows)
         days = max(1, int(days))
         if days < 3650:
             active_logins = await self._window_active_logins(db, repo_name, days)
@@ -383,9 +482,10 @@ class ContributorBoardService:
         ).scalar_one_or_none()
         if contributor is None:
             return None
-        profile = (
+        profile_rows = (
             await db.execute(select(ContributorProfile).where(ContributorProfile.login == login))
-        ).scalars().first()
+        ).scalars().all()
+        profile = (await self._aggregate_profiles(db, profile_rows))[0] if profile_rows else None
         base = ContributorResponse.model_validate(contributor)
         if profile is None:
             return ContributorDetailResponse(**base.model_dump())
@@ -406,16 +506,17 @@ class ContributorBoardService:
         self, db, login: str, period_start: date | None = None, period_end: date | None = None
     ) -> ContributorTrendResponse:
         # 宽表无月度明细，趋势返回基于最近活跃窗口的近似（单点汇总）
-        profile = (
+        profile_rows = (
             await db.execute(select(ContributorProfile).where(ContributorProfile.login == login))
-        ).scalars().first()
+        ).scalars().all()
+        profile = (await self._aggregate_profiles(db, profile_rows))[0] if profile_rows else None
         points: list[ContributorTrendPoint] = []
         if profile and profile.last_seen:
             points = [ContributorTrendPoint(
                 date=profile.last_seen,
                 merged_pr_count=profile.pr_merged or 0,
-                code_additions=profile.code_files or 0,
-                code_deletions=profile.doc_files or 0,
+                code_additions=profile.code_additions or 0,
+                code_deletions=profile.code_deletions or 0,
                 review_count=profile.review_count or 0,
                 contribution_score=profile.total_score or 0,
             )]
@@ -625,10 +726,13 @@ class ContributorBoardService:
         self, db, since_date: date | None = None, until_date: date | None = None,
         full_resync: bool = False, repo_name: str | None = None,
         trigger_source: str = "api",
+        use_repo_cursors: bool = False,
     ) -> ContributorSyncResponse:
         # 未指定起始日期时等价于从历史起点扫描，必须走全量重建，
         # 否则增量 merge 会把整段历史重复累加到已有画像上。
-        effective_full = full_resync or (since_date is None and until_date is None)
+        effective_full = full_resync or (
+            since_date is None and until_date is None and not use_repo_cursors
+        )
         await self._recover_stale_syncs(db)
         # 已有 running 任务则拒绝
         running = (
@@ -677,6 +781,7 @@ class ContributorBoardService:
                 "until_date": until_date.isoformat() if until_date else None,
                 "repo_name": repo_name,
                 "trigger_source": trigger_source,
+                "use_repo_cursors": use_repo_cursors,
             },
             repo_name=repo_name,
         )
@@ -937,7 +1042,7 @@ class ContributorBoardService:
         )
 
         profile_stmt = select(
-            func.count(ContributorProfile.id),
+            func.count(func.distinct(ContributorProfile.login)),
             func.coalesce(func.sum(ContributorProfile.commit_count), 0),
         )
         if repo_name:
@@ -1383,6 +1488,109 @@ class ContributorBoardService:
         return ContributorTimelineResponse(login=login, commits=items)
 
     # ══════════════════════════ 内部工具 ══════════════════════════
+
+    async def _aggregate_profiles(self, db, rows: list[ContributorProfile]) -> list[AggregatedContributor]:
+        """把多个仓库的画像合并成人员级画像。
+
+        PR、Commit、Review 等计数相加；近 90 天活跃日期取并集；首次和最晚
+        活跃时间取最小值和最大值。聚合后重新计算分数和分层，避免沿用单个
+        仓库的分数。
+        """
+        if not rows:
+            return []
+        weights = self._load_weights_setting(
+            (await db.execute(
+                select(ContributorBoardSettings).where(
+                    ContributorBoardSettings.setting_key == "scoring_weights"
+                )
+            )).scalars().first()
+        )
+        buckets: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            bucket = buckets.setdefault(row.login, {
+                "contributor_id": row.contributor_id,
+                "dates": set(),
+                "legacy_active_max": 0,
+                "first_seen": None,
+                "last_seen": None,
+                "counts": {
+                    "commit_count": 0,
+                    "code_files": 0,
+                    "doc_files": 0,
+                    "code_additions": 0,
+                    "code_deletions": 0,
+                    "pr_merged": 0,
+                    "pr_open": 0,
+                    "pr_closed": 0,
+                    "review_count": 0,
+                    "approval_count": 0,
+                },
+            })
+            for key in bucket["counts"]:
+                bucket["counts"][key] += int(getattr(row, key, 0) or 0)
+            for raw in (row.active_dates_90 or []):
+                try:
+                    bucket["dates"].add(
+                        raw if isinstance(raw, date) else date.fromisoformat(str(raw))
+                    )
+                except (TypeError, ValueError):
+                    continue
+            if row.active_dates_90 is None:
+                bucket["legacy_active_max"] = max(
+                    bucket["legacy_active_max"], row.active_days_90 or 0
+                )
+            bucket["first_seen"] = (
+                row.first_seen
+                if bucket["first_seen"] is None
+                else min(bucket["first_seen"], row.first_seen)
+                if row.first_seen is not None
+                else bucket["first_seen"]
+            )
+            bucket["last_seen"] = (
+                row.last_seen
+                if bucket["last_seen"] is None
+                else max(bucket["last_seen"], row.last_seen)
+                if row.last_seen is not None
+                else bucket["last_seen"]
+            )
+
+        aggregated: list[AggregatedContributor] = []
+        for login, bucket in buckets.items():
+            counts = bucket["counts"]
+            active_days = min(
+                90,
+                max(len(bucket["dates"]), bucket["legacy_active_max"]),
+            )
+            first_seen = bucket["first_seen"]
+            last_seen = bucket["last_seen"]
+            span_days = (last_seen - first_seen).days if first_seen and last_seen else 0
+            pr_total = counts["pr_merged"] + counts["pr_open"] + counts["pr_closed"]
+            review_ratio = round(
+                counts["review_count"] / max(1, counts["review_count"] + pr_total), 4
+            )
+            metrics = {
+                **counts,
+                "active_days_90": active_days,
+                "span_days": span_days,
+            }
+            role = infer_role(metrics)
+            score = calculate_role_score(metrics, weights, role=role)
+            tier = assign_tier(score, active_days)
+            aggregated.append(AggregatedContributor(
+                login=login,
+                contributor_id=bucket["contributor_id"],
+                **counts,
+                active_days_90=active_days,
+                active_dates_90=sorted(d.isoformat() for d in bucket["dates"]),
+                span_days=span_days,
+                review_ratio=review_ratio,
+                total_score=score,
+                tier=tier,
+                role=role,
+                first_seen=first_seen,
+                last_seen=last_seen,
+            ))
+        return aggregated
 
     async def _window_active_logins(
         self, db, repo_name: str | None, days: int

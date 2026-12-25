@@ -173,6 +173,7 @@ export interface QuadrantData {
   period_end: string | null
   total_count: number
   quadrant_counts: Record<string, number>
+  last_synced_at?: string | null
 }
 
 export interface ContributorDetail {
@@ -233,6 +234,7 @@ export interface ContributorRanking {
   rankings: RankingItem[]
   total: number
   repo_name: string | null
+  last_synced_at?: string | null
 }
 
 export interface TrendPoint {
@@ -307,6 +309,7 @@ export const getRanking = async (
     quadrant?: string | null
     y_axis_type?: string | null
     days?: number
+    search?: string
   }
 ) => {
   const response = await api.get<ContributorRanking>('/contributor-board/ranking', {

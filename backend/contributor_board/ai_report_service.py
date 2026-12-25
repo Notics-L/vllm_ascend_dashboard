@@ -294,6 +294,9 @@ async def export_comprehensive_pdf(
         stmt = stmt.where(ContributorProfile.tier.in_(quadrant_filter))
     result = await db.execute(stmt)
     profiles = result.scalars().all()
+    if not repo_name:
+        from contributor_board.service import ContributorBoardService
+        profiles = await ContributorBoardService()._aggregate_profiles(db, profiles)
 
     if not profiles:
         return b"", ""

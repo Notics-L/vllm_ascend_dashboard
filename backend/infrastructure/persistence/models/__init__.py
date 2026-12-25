@@ -1477,6 +1477,43 @@ class ContributorSyncRecord(Base):
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
 
 
+class ContributorReviewEvent(Base):
+    """单条 GitHub Review 事件，用于增量同步幂等去重。
+
+    Review 是 PR 生命周期中持续变化的数据。仅按 PR 创建时间累加画像会漏掉
+    旧 PR 上的新 Review，按 PR 更新窗口累加又会重复计数，因此单独立事件表。
+    """
+    __tablename__ = "contributor_review_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    repo_name = Column(String(200), nullable=False, index=True)
+    pr_number = Column(Integer, nullable=False, index=True)
+    reviewer = Column(String(100), nullable=False, index=True)
+    review_id = Column(BigInteger, nullable=True, index=True)
+    state = Column(String(30), nullable=False)
+    submitted_at = Column(TIMESTAMP, nullable=False)
+    created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
+    updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "repo_name", "pr_number", "reviewer", "submitted_at",
+            name="uq_review_event_repo_pr_reviewer_time",
+        ),
+    )
+
+
+class ContributorSyncCursor(Base):
+    """每个仓库独立的画像同步游标。"""
+    __tablename__ = "contributor_sync_cursors"
+
+    repo_name = Column(String(200), primary_key=True)
+    last_success_at = Column(TIMESTAMP, nullable=True)
+    last_since_date = Column(Date, nullable=True)
+    last_until_date = Column(Date, nullable=True)
+    updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+
 class ContributorSyncCheckpoint(Base):
     """贡献者同步断点持久化（跨额度窗口续跑）。
 

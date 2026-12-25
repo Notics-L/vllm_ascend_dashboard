@@ -1825,40 +1825,13 @@ class DataSyncScheduler:
                         )
                         return
 
-                # 只以画像同步成功记录作为游标，日度补录和清空/取消记录
-                # 不能推进或倒退画像同步起点。
-                stmt = (
-                    select(ContributorSyncRecord)
-                    .where(
-                        ContributorSyncRecord.status.in_(["completed", "partial"])
-                    )
-                    .where(ContributorSyncRecord.sync_type.in_(["full", "incremental"]))
-                    .where(ContributorSyncRecord.repo_name.is_(None))
-                    .order_by(ContributorSyncRecord.synced_at.desc())
-                    .limit(1)
-                )
-                result = await db.execute(stmt)
-                last_record = result.scalar_one_or_none()
-
-                now_date = datetime.now(UTC).date()
-                since_date = _next_incremental_since(last_record)
-                if since_date and since_date > now_date:
-                    logger.info(
-                        "Last profile sync already covered %s, skipping duplicate daily refresh",
-                        last_record.synced_at if last_record else now_date,
-                    )
-                    return
-                if since_date:
-                    logger.info("Last successful sync was at %s, syncing since %s", last_record.synced_at, since_date)
-                else:
-                    logger.info("No previous successful profile sync found, doing full sync from beginning")
-
                 resp = await service.trigger_sync(
                     db=db,
-                    since_date=since_date,
+                    since_date=None,
                     full_resync=False,
                     repo_name=None,
                     trigger_source="scheduled_refresh",
+                    use_repo_cursors=True,
                 )
             logger.info("Scheduled sync triggered, record_id=%s", resp.record_id)
         except Exception as e:
@@ -1899,48 +1872,13 @@ class DataSyncScheduler:
                         )
                         return
 
-                # 只认画像同步成功记录，排除 daily_backfill / 取消 / 失败记录。
-                stmt = (
-                    select(ContributorSyncRecord)
-                    .where(
-                        ContributorSyncRecord.status.in_(["completed", "partial"])
-                    )
-                    .where(ContributorSyncRecord.sync_type.in_(["full", "incremental"]))
-                    .where(ContributorSyncRecord.repo_name.is_(None))
-                    .order_by(ContributorSyncRecord.synced_at.desc())
-                    .limit(1)
-                )
-                result = await db.execute(stmt)
-                last_record = result.scalar_one_or_none()
-
-                now_date = datetime.now(UTC).date()
-                since_date = _next_incremental_since(last_record)
-                if since_date and since_date > now_date:
-                    logger.info(
-                        "Last profile sync already covered %s, skipping duplicate incremental run",
-                        last_record.synced_at if last_record else now_date,
-                    )
-                    return
-                if last_record:
-                    logger.info(
-                        "Last profile sync scanned %s PRs (since=%s until=%s) at %s, syncing since %s",
-                        last_record.total_prs_scanned,
-                        last_record.since_date,
-                        last_record.until_date,
-                        last_record.synced_at,
-                        since_date,
-                    )
-                else:
-                    # 没有任何画像成功记录时从历史起点重建，避免用一天的
-                    # 增量窗口拼出一个残缺画像。
-                    logger.info("No previous successful profile sync found, doing full sync from beginning")
-
                 resp = await service.trigger_sync(
                     db=db,
-                    since_date=since_date,
+                    since_date=None,
                     full_resync=False,
                     repo_name=None,
                     trigger_source="scheduled_incremental",
+                    use_repo_cursors=True,
                 )
             logger.info("Scheduled incremental sync triggered, record_id=%s", resp.record_id)
         except Exception as e:

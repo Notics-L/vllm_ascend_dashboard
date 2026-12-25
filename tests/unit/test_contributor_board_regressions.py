@@ -1,12 +1,14 @@
 """Regression tests for contributor board time-window, scoring and sync fixes."""
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 from contributor_board.scoring_engine import (
     calculate_review_score,
     calculate_role_score,
+    get_default_weights,
     infer_role,
 )
 from contributor_board.service import ContributorBoardService
@@ -109,3 +111,60 @@ def test_observation_zone_does_not_restrict_permissions():
     result = evaluate_policy("low-contributor", "REPLACE", contribution_score=5, error_score=0)
     assert result.policies
     assert all(p.action != PolicyAction.PERMISSION_RESTRICTION for p in result.policies)
+
+
+def test_profiles_from_multiple_repositories_are_merged_by_login(monkeypatch):
+    class _Scalars:
+        def first(self):
+            return None
+
+        def all(self):
+            return []
+
+    class _Result:
+        def scalars(self):
+            return _Scalars()
+
+    class _FakeDB:
+        async def execute(self, *args, **kwargs):
+            return _Result()
+
+    monkeypatch.setattr(
+        ContributorBoardService,
+        "_load_weights_setting",
+        lambda self, row: get_default_weights(),
+    )
+
+    def _row(repo: str, commits: int, additions: int, active_date: str):
+        return SimpleNamespace(
+            login="alice",
+            repo_name=repo,
+            contributor_id=7,
+            commit_count=commits,
+            code_files=2,
+            doc_files=1,
+            code_additions=additions,
+            code_deletions=10,
+            pr_merged=1,
+            pr_open=1,
+            pr_closed=0,
+            review_count=2,
+            approval_count=1,
+            active_days_90=1,
+            active_dates_90=[active_date],
+            span_days=5,
+            first_seen=date(2026, 11, 1),
+            last_seen=date(2026, 12, 1),
+        )
+
+    rows = [_row("org/repo-a", 3, 100, "2026-12-01"), _row("org/repo-b", 4, 50, "2026-12-02")]
+    merged = asyncio.run(ContributorBoardService()._aggregate_profiles(_FakeDB(), rows))  # type: ignore[arg-type]
+    assert len(merged) == 1
+    person = merged[0]
+    assert person.commit_count == 7
+    assert person.code_additions == 150
+    assert person.pr_merged == 2
+    assert person.pr_open == 2
+    assert person.review_count == 4
+    assert person.active_days_90 == 2
+    assert person.total_score > 0

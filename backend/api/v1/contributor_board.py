@@ -231,6 +231,7 @@ async def get_ranking(
     quadrant: str | None = Query(None, description="四象限过滤: INCENTIVE/IMPROVE/ENCOURAGE/REPLACE"),
     y_axis_type: str | None = Query(None, description="[deprecated] 排行榜不使用 Y 轴判定"),
     days: int = Query(30, ge=1, le=3650, description="活跃窗口（天），只筛选窗口内有活动的贡献者，不改变累计分数"),
+    search: str | None = Query(None, description="按用户名、工号、公司、邮箱搜索"),
 ):
     """获取排行榜（完全复用 PR 流水线贡献者数据，管理员可见）"""
     service = get_contributor_board_service()
@@ -239,7 +240,7 @@ async def get_ranking(
     return await service.get_ranking(
         db, role_type=effective_type, repo_name=repo_name,
         sort_by=sort_by, sort_order=sort_order, offset=offset, limit=limit,
-        quadrant=quadrant, y_axis_type=y_axis_type, days=days,
+        quadrant=quadrant, y_axis_type=y_axis_type, days=days, search=search,
     )
 
 

@@ -179,6 +179,13 @@ const quadrantLabels: Record<string, string> = {
   REPLACE: '观察区',
 }
 
+const distributionLabels: Record<string, string> = {
+  INCENTIVE: '高贡献高协作',
+  IMPROVE: '高贡献低协作',
+  ENCOURAGE: '低贡献高协作',
+  REPLACE: '低贡献低协作',
+}
+
 const quadrantColors: Record<string, string> = {
   INCENTIVE: '#52c41a',
   IMPROVE: '#faad14',
@@ -296,7 +303,7 @@ function SingleChart({
       const qData = filtered.filter(p => p.quadrant === q)
       series.push({
         type: 'scatter',
-        name: quadrantLabels[q],
+        name: distributionLabels[q],
         symbolSize: () => highlightedLogins.size > 0 ? 10 : 8,
         data: qData.length === 0 ? [] : qData.map((p, idx) => {
           const isHighlighted = highlightedLogins.has(p.login)
@@ -334,7 +341,7 @@ function SingleChart({
               贡献分数: <b>${xVal.toFixed(1)}</b><br/>
               ${yLabel}: <b>${yVal.toFixed(1)}</b><br/>
               合并 PR: <b>${zVal}</b><br/>
-              象限: <span style="color:${quadrantColors[quadrant]};font-weight:bold">${quadrantLabels[quadrant] || quadrant}</span>
+              象限: <span style="color:${quadrantColors[quadrant]};font-weight:bold">${distributionLabels[quadrant] || quadrant}</span>
             </div>
           `
         },
@@ -343,14 +350,14 @@ function SingleChart({
         orient: 'horizontal',
         bottom: 0,
         data: allQuads.map(q => ({
-          name: quadrantLabels[q],
+          name: distributionLabels[q],
           itemStyle: { color: quadrantColors[q] },
         })),
         textStyle: { fontSize: 12, color: '#666' },
         itemGap: 24,
         itemWidth: 12,
         itemHeight: 12,
-        selected: Object.fromEntries(allQuads.map(q => [quadrantLabels[q], !disabled.has(q)])),
+        selected: Object.fromEntries(allQuads.map(q => [distributionLabels[q], !disabled.has(q)])),
       },
       grid: {
         left: 60,
@@ -403,7 +410,7 @@ function SingleChart({
       const selected = new Map(Object.entries(params.selected))
       const newDisabled = new Set<string>()
       for (const q of ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']) {
-        if (!selected.get(quadrantLabels[q])) {
+        if (!selected.get(distributionLabels[q])) {
           newDisabled.add(q)
         }
       }
@@ -531,7 +538,7 @@ function buildScatterOption(
 
     series.push({
       type: 'scatter',
-      name: quadrantLabels[q],
+      name: distributionLabels[q],
       symbolSize: () => isSearchMode && qData.length <= 20 ? 12 : (highlightedLogins.size > 0 ? 10 : 8),
       data: qData.map((p, idx) => {
         const isHighlighted = highlightedLogins.has(p.login)
@@ -569,7 +576,7 @@ function buildScatterOption(
             贡献分数: <b>${xVal.toFixed(1)}</b><br/>
             ${yLabel}: <b>${yVal.toFixed(1)}</b><br/>
             合并 PR: <b>${zVal}</b><br/>
-            象限: <span style="color:${quadrantColors[quadrant]};font-weight:bold">${quadrantLabels[quadrant] || quadrant}</span>
+            象限: <span style="color:${quadrantColors[quadrant]};font-weight:bold">${distributionLabels[quadrant] || quadrant}</span>
           </div>
         `
       },
@@ -578,7 +585,7 @@ function buildScatterOption(
       orient: 'horizontal',
       bottom: 0,
       data: ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE'].map(q => ({
-        name: quadrantLabels[q],
+        name: distributionLabels[q],
         itemStyle: { color: quadrantColors[q] },
       })),
       textStyle: { fontSize: 12, color: '#666' },
@@ -625,6 +632,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
   const [searchLogin, setSearchLogin] = useState('')
   const [quadrantData, setQuadrantData] = useState<QuadrantData | null>(null)
   const [quadrantLoading, setQuadrantLoading] = useState(true)
+  const [quadrantError, setQuadrantError] = useState<string | null>(null)
   const [yAxisType, setYAxisType] = useState('review_count')
   const [viewMode, setViewMode] = useState<ViewMode>('single')
 
@@ -654,11 +662,14 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
 
   const loadQuadrant = useCallback(async (axis: string, repo: string | undefined) => {
     setQuadrantLoading(true)
+    setQuadrantError(null)
     try {
       const data = await getQuadrantData({ y_axis_type: axis, repo_name: repo || null })
       await new Promise(r => setTimeout(r, 400))
       setQuadrantData(data)
-    } catch { /* silently fail */ } finally {
+    } catch {
+      setQuadrantError('贡献分布加载失败，请稍后重试')
+    } finally {
       setQuadrantLoading(false)
     }
   }, [])
@@ -718,20 +729,26 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
 
   return (
     <Spin spinning={quadrantLoading}>
+      {quadrantError && (
+        <Alert type="error" showIcon message={quadrantError} style={{ marginBottom: 12 }} />
+      )}
       <Row gutter={[16, 16]}>
         {quadOrder.map(q => (
           <Col span={6} key={q}>
             <Card size="small">
-              <Statistic title={quadrantLabels[q]} value={quadCounts[q] ?? 0} valueStyle={{ color: quadrantColors[q] }} />
+              <Statistic title={distributionLabels[q]} value={quadCounts[q] ?? 0} valueStyle={{ color: quadrantColors[q] }} />
             </Card>
           </Col>
         ))}
 
         <Col span={24}>
           <Card
-            title="四象限散点图"
+            title="贡献分布图（相对位置）"
             extra={
               <Space size="small" wrap>
+                <Tag color="blue">
+                  数据截至 {quadrantData?.last_synced_at ? fromTimezoneNow(quadrantData.last_synced_at) : '未知'}
+                </Tag>
                 <Radio.Group size="small" value={viewMode} onChange={e => setViewMode(e.target.value)}>
                   <Radio.Button value="single">单图</Radio.Button>
                   <Radio.Button value="quad">四分图</Radio.Button>
@@ -767,7 +784,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
                       <QuadSubChart
                         key={`${q}-${i}`}
                         option={quadOptions[i]}
-                        title={quadrantLabels[q]}
+                        title={distributionLabels[q]}
                         color={quadrantColors[q]}
                         count={quadCounts[q] ?? 0}
                       />
@@ -792,7 +809,7 @@ type SortRule = { field: string; order: 'asc' | 'desc' }
 const sortableColumns: { key: string; label: string }[] = [
   { key: 'pr_count', label: 'PR 数' },
   { key: 'merged_pr_count', label: '合并 PR' },
-  { key: 'pending_pr_count', label: '未合并 PR' },
+  { key: 'pending_pr_count', label: '开放 PR' },
   { key: 'code_additions', label: '代码增加' },
   { key: 'code_deletions', label: '代码删除' },
   { key: 'review_count', label: 'Review 数' },
@@ -810,6 +827,8 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
   const [roleStats, setRoleStats] = useState<RoleStats | null>(null)
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 })
   const [rankingDays, setRankingDays] = useState(30)
+  const [rankingError, setRankingError] = useState<string | null>(null)
+  const [rankingSyncedAt, setRankingSyncedAt] = useState<string | null>(null)
   const [, setHasLoadedOnce] = useState(false)
   // 排行榜展示累计贡献分层；四象限看板保留独立维度选择
 
@@ -821,6 +840,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
 
   const fetchRanking = useCallback(async (page: number, size: number) => {
     setRankingLoading(true)
+    setRankingError(null)
     try {
       const sortField = sortRules.length > 0 ? sortRules[0].field : 'contribution_score'
       const sortDir = sortRules.length > 0 ? sortRules[0].order : 'desc'
@@ -832,14 +852,18 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         quadrant: quadrantFilter || undefined,
         // 排行榜不再使用 Y 轴判定
         days: rankingDays,
+        search: searchText.trim() || undefined,
       })
       setRankings(data.rankings)
       setRankingTotal(data.total)
+      setRankingSyncedAt(data.last_synced_at || null)
       setHasLoadedOnce(true)
+    } catch {
+      setRankingError('排行榜加载失败，请稍后重试')
     } finally {
       setRankingLoading(false)
     }
-  }, [roleType, selectedRepo, sortRules, quadrantFilter, rankingDays])
+  }, [roleType, selectedRepo, sortRules, quadrantFilter, rankingDays, searchText])
 
   // 立即加载排行榜数据（不等待 settings/stats）
   useEffect(() => {
@@ -865,11 +889,33 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
     return () => { cancelled = true }
   }, [selectedRepo, rankingDays])
 
-  const handleExportCSV = () => {
-    const headers = ['排名', '用户名', '工号', '分数', '贡献分数', '合并PR', '未合并PR', 'Commits', '代码增加行数', '代码删除行数', 'Review', 'Approval', '贡献分层', '角色']
-    const rows = displayData.map((r, idx) => [
+  const handleExportCSV = async () => {
+    const pageSize = 200
+    const all: RankingItem[] = []
+    try {
+      for (let offset = 0; ; offset += pageSize) {
+        const data = await getRanking(roleType, pageSize, {
+          repo_name: selectedRepo || null,
+          sort_by: sortRules.length > 0 ? sortRules[0].field : 'contribution_score',
+          sort_order: sortRules.length > 0 ? sortRules[0].order : 'desc',
+          offset,
+          quadrant: quadrantFilter || undefined,
+          days: rankingDays,
+          search: searchText.trim() || undefined,
+        })
+        all.push(...data.rankings)
+        if (all.length >= data.total || data.rankings.length === 0) break
+      }
+    } catch {
+      message.error('导出失败，请稍后重试')
+      return
+    }
+    const deduped = Array.from(new Map(all.map(r => [r.login, r])).values())
+    const rowsData = applySort(deduped, sortRules)
+    const headers = ['排名', '用户名', '工号', '分数', '合并PR', '开放PR', 'Commits', '代码增加行数', '代码删除行数', 'Review', 'Approval', '贡献分层', '角色']
+    const rows = rowsData.map((r, idx) => [
       idx + 1, r.login, r.employee_id || '', r.score.toFixed(1),
-      r.contribution_score.toFixed(1), r.merged_pr_count, r.pending_pr_count,
+      r.merged_pr_count, r.pending_pr_count,
       r.commit_count || 0, r.code_additions, r.code_deletions, r.review_count, r.approval_count,
       r.dynamic_quadrant || '', r.role_label || '',
     ])
@@ -905,22 +951,13 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
 
   const displayData = useMemo(() => {
     const seen = new Set<string>()
-    let data = rankings.filter(r => {
+    const data = rankings.filter(r => {
       if (seen.has(r.login)) return false
       seen.add(r.login)
       return true
     })
-    if (searchText) {
-      const lower = searchText.toLowerCase()
-      data = data.filter(r =>
-        r.login.toLowerCase().includes(lower) ||
-        (r.employee_id && r.employee_id.toLowerCase().includes(lower)) ||
-        (r.dynamic_quadrant && r.dynamic_quadrant.toLowerCase().includes(lower)) ||
-        (r.role_label && r.role_label.toLowerCase().includes(lower)),
-      )
-    }
     return applySort(data, sortRules)
-  }, [rankings, searchText, sortRules, applySort])
+  }, [rankings, sortRules, applySort])
 
   const handleAddSortRule = () => {
     form.resetFields()
@@ -1001,7 +1038,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       render: (val: number) => <Tag color="green">{val}</Tag>,
     },
     {
-      title: '未合并 PR',
+      title: '开放 PR',
       dataIndex: 'pending_pr_count',
       key: 'pending_pr_count',
       width: 100,
@@ -1093,7 +1130,10 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
             ))}
             <Divider type="vertical" />
             <Tag color="default" style={{ margin: 0 }}>
-              分数与分层按累计贡献计算，活跃窗口只筛选期间有活动的贡献者
+              分数与分层按累计贡献计算；代码行只统计 merged PR；Review 为提交次数；Approval 为历史 APPROVED 次数；开放 PR 为当前仍 Open 的 PR；活跃窗口只筛选期间有活动的贡献者
+            </Tag>
+            <Tag color="blue" style={{ margin: 0 }}>
+              数据截至 {rankingSyncedAt ? fromTimezoneNow(rankingSyncedAt) : '未知'}
             </Tag>
             <Divider type="vertical" />
             <Button icon={<ReloadOutlined />} onClick={() => { fetchRanking(pagination.current, pagination.pageSize) }}>刷新数据</Button>
@@ -1130,9 +1170,9 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         extra={
           <Space>
             <Input.Search
-              placeholder="搜索用户名/工号"
+              placeholder="搜索用户名/工号/公司"
               value={searchText}
-              onChange={e => setSearchText(e.target.value)}
+              onChange={e => { setSearchText(e.target.value); setPagination(p => ({ ...p, current: 1 })) }}
               allowClear
               style={{ width: 200 }}
               prefix={<SearchOutlined />}
@@ -1150,6 +1190,9 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
           </Space>
         }
       >
+        {rankingError && (
+          <Alert type="error" showIcon message={rankingError} style={{ marginBottom: 12 }} />
+        )}
         <Table
           columns={rankingColumns}
           dataSource={displayData}
@@ -2816,7 +2859,7 @@ function ContributorDetailPage() {
         </Col>
         <Col span={6}>
           <Card>
-            <Statistic title="未合并 PR" value={detail.pending_pr_count} valueStyle={{ color: '#fa8c16' }} />
+            <Statistic title="开放 PR" value={detail.pending_pr_count} valueStyle={{ color: '#fa8c16' }} />
           </Card>
         </Col>
         <Col span={6}>
@@ -4263,7 +4306,7 @@ function ContributorBoard() {
     const tabItems = [
     {
       key: 'quadrant',
-      label: <><GithubOutlined /> 四象限看板</>,
+      label: <><GithubOutlined /> 贡献分布</>,
       children: <QuadrantTab refreshKey={settingsRefreshTrigger} selectedRepo={selectedRepo} />,
     },
     {

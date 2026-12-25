@@ -103,6 +103,9 @@ from database.migrations.contributor_sync_checkpoint_kind import run as migrate_
 from database.migrations.contributor_board_activity_sync_health import (
     run as migrate_contributor_board_activity_sync_health,
 )
+from database.migrations.contributor_board_review_events import (
+    run as migrate_contributor_board_review_events,
+)
 from database.migrations.contributor_sync_records import run as migrate_contributor_sync_records
 from database.migrations.image_build_plans_reasoning import run as migrate_image_build_plans_reasoning
 from database.migrations.image_build_plans_files_changed import run as migrate_image_build_plans_files_changed
@@ -236,6 +239,7 @@ async def migrate() -> None:
     await migrate_contributor_ai_report_quality()
     contributor_refactor_result = await migrate_contributor_board_refactor()
     await migrate_contributor_board_activity_sync_health()
+    await migrate_contributor_board_review_events()
     release_task_result = await migrate_release_analysis_task_columns()
     await migrate_release_build_run_attempt()
     release_groups_result = await migrate_release_build_groups_columns()

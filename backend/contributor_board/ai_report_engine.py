@@ -371,6 +371,9 @@ async def build_report_context(db: Any, repo_name: str | None = None) -> dict[st
     if repo_name:
         stmt = stmt.where(ContributorProfile.repo_name == repo_name)
     profiles = (await db.execute(stmt)).scalars().all()
+    if not repo_name:
+        from contributor_board.service import ContributorBoardService
+        profiles = await ContributorBoardService()._aggregate_profiles(db, profiles)
 
     # 为每个 profile 计算 review_ratio（Y 轴：review_count / (code_files+commit_count+review_count)），
     # 宽表若已存 review_ratio 则优先用，否则按公式算

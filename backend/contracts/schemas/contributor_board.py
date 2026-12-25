@@ -112,6 +112,7 @@ class QuadrantDataResponse(BaseModel):
     period_end: date | None = None
     total_count: int = 0
     quadrant_counts: dict[str, int] = Field(default_factory=dict, description="各象限人数")
+    last_synced_at: datetime | None = None
 
 
 # ============ Commit Classification Schemas ============
@@ -220,6 +221,7 @@ class ContributorRankingResponse(BaseModel):
     repo_name: str | None = Field(None, description="当前筛选的仓库")
     period_start: date | None = None
     period_end: date | None = None
+    last_synced_at: datetime | None = None
 
 
 # ============ Settings Schemas ============

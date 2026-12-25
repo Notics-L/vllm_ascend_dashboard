@@ -45,7 +45,9 @@ from infrastructure.db.base import SessionLocal as AsyncSessionLocal
 from infrastructure.persistence.models import (
     Contributor,
     ContributorProfile,
+    ContributorReviewEvent,
     ContributorSyncCheckpoint,
+    ContributorSyncCursor,
     DailyCommit,
     DailyPR,
     ImageBuildPlan,
@@ -164,6 +166,7 @@ class ContributorSyncCollector:
         # 增量同步只把窗口内新建的 PR 计入画像，避免按 updated_at 反复
         # 扫到旧 PR 后重复累加计数。日度明细仍按 updated_at 正常刷新。
         self._profile_since: datetime | None = None
+        self._full_sync = False
 
     # ── 入口方法 ──────────────────────────────────────────────────
 
@@ -183,6 +186,7 @@ class ContributorSyncCollector:
             until = datetime.now(UTC)
 
         self._profile_since = None if full_resync else since
+        self._full_sync = bool(full_resync)
 
         logger.info(
             "Starting contributor sync: %s since=%s until=%s",
@@ -414,6 +418,41 @@ class ContributorSyncCollector:
             self.owner, self.repo, pr_number
         )
 
+    async def _record_review_event(
+        self, review: dict[str, Any], pr_number: int
+    ) -> bool:
+        """写入一条 Review 事件，返回是否为首次看到该事件。"""
+        reviewer = (review.get("user") or {}).get("login", "")
+        submitted_at = self._parse_datetime(review.get("submitted_at"))
+        if not reviewer or submitted_at is None:
+            return False
+        existing = (
+            await self.db.execute(
+                select(ContributorReviewEvent).where(
+                    ContributorReviewEvent.repo_name == self.repo_name,
+                    ContributorReviewEvent.pr_number == pr_number,
+                    ContributorReviewEvent.reviewer == reviewer,
+                    ContributorReviewEvent.submitted_at == submitted_at,
+                )
+            )
+        ).scalars().first()
+        state = str(review.get("state") or "COMMENTED")
+        if existing is not None:
+            existing.state = state
+            existing.review_id = review.get("id")
+            return False
+        self.db.add(
+            ContributorReviewEvent(
+                repo_name=self.repo_name,
+                pr_number=pr_number,
+                reviewer=reviewer,
+                review_id=review.get("id"),
+                state=state,
+                submitted_at=submitted_at,
+            )
+        )
+        return True
+
     async def _process_pr(
         self,
         pr: dict[str, Any],
@@ -459,6 +498,7 @@ class ContributorSyncCollector:
         author_email = ""
         commit_shas: list[str] = []
         commit_types: list[str] = []
+        commit_authors: dict[str, dict[str, Any]] = {}
         for commit in commits:
             sha = commit.get("sha", "")
             if not sha:
@@ -470,6 +510,7 @@ class ContributorSyncCollector:
             commit_author = (commit.get("author") or {}).get("login", "")
             if not commit_author:
                 commit_author = author
+            commit_authors[commit_author] = commit.get("author") or {}
             cdt = self._parse_datetime((commit.get("author") or {}).get("date"))
             if cdt:
                 active_days.add(cdt.date())
@@ -477,14 +518,16 @@ class ContributorSyncCollector:
             if email and commit_author == author:
                 author_email = email
 
-        author_profile = self._ensure_profile(profiles, author, user_info) if count_for_profile else None
-        if author_profile is not None:
+        author_profile = self._ensure_profile(profiles, author, user_info)
+        for commit_author, commit_user in commit_authors.items():
+            self._ensure_profile(profiles, commit_author, commit_user)
+        if count_for_profile:
             author_profile["active_days"] |= active_days  # type: ignore[operator]
             if pr_created:
                 self._touch_profile(author_profile, pr_created)
 
         # 文件/提交计数（仅 merged PR 计入 code/doc files，避免未合入改动污染质量维）
-        if author_profile is not None and is_merged:
+        if count_for_profile and is_merged:
             author_profile["code_files"] += len(code_paths)
             author_profile["doc_files"] += len(doc_paths)
             author_profile["code_additions"] += int(pr.get("additions") or 0)
@@ -498,42 +541,46 @@ class ContributorSyncCollector:
                         author_profile["merge_hours"] = hours
                     else:
                         author_profile["merge_hours"] += hours
-        elif author_profile is not None and pr_state == "open":
+        elif count_for_profile and pr_state == "open":
             author_profile["pr_open"] += 1
-        elif author_profile is not None:
+        elif count_for_profile:
             author_profile["pr_closed"] += 1
 
         result.commits_classified += len(commits)
-        if author_profile is not None:
+        if count_for_profile:
             author_profile["commits"] += len(commits)
             author_email_set = author_email
             if author_email_set:
                 self._set_email(author_profile, author_email_set)
 
         # ── Reviewers ──
-        if count_for_profile:
-            for review in reviews:
-                rv_login = (review.get("user") or {}).get("login", "")
-                if not rv_login or rv_login == "app":
-                    continue
-                rv_profile = self._ensure_profile(profiles, rv_login, None, reviewer_only=True)
-                rv_profile["review_count"] += 1
-                if review.get("state") == "APPROVED":
-                    rv_profile["approval_count"] += 1
-                rdt = self._parse_datetime(review.get("submitted_at"))
-                if rdt:
-                    # 让纯评审人的 last_seen/first_seen 也反映评审活动，
-                    # 否则按时间窗口筛选时会把最近只做 Review 的人误判为不活跃。
-                    self._touch_profile(rv_profile, rdt)
-                    if author_profile is not None and author_profile.get("_first_review_anchor") is None:
-                        author_profile["_first_review_anchor"] = rdt
-                    # 首次检视响应时长
-                    if author_profile is not None and pr_created and rdt > pr_created:
-                        hours = (rdt - pr_created).total_seconds() / 3600
-                        if author_profile["first_review_hours"] is None:
-                            author_profile["first_review_hours"] = hours
-                        else:
-                            author_profile["first_review_hours"] = min(author_profile["first_review_hours"], hours)
+        # Review 事件独立落表。全量同步按事件全量重建，增量同步只对首次
+        # 看到的事件累加，旧 PR 上的新 Review 可以进入画像而不会重复计数。
+        for review in reviews:
+            rv_login = (review.get("user") or {}).get("login", "")
+            if not rv_login or rv_login == "app" or rv_login == author:
+                continue
+            is_new_event = await self._record_review_event(review, pr_number)
+            rv_profile = self._ensure_profile(profiles, rv_login, None, reviewer_only=True)
+            if not (self._full_sync or is_new_event):
+                continue
+            rv_profile["review_count"] += 1
+            if review.get("state") == "APPROVED":
+                rv_profile["approval_count"] += 1
+            rdt = self._parse_datetime(review.get("submitted_at"))
+            if rdt:
+                # 让纯评审人的 last_seen/first_seen 也反映评审活动，
+                # 否则按时间窗口筛选时会把最近只做 Review 的人误判为不活跃。
+                self._touch_profile(rv_profile, rdt)
+                if author_profile.get("_first_review_anchor") is None:
+                    author_profile["_first_review_anchor"] = rdt
+                # 首次检视响应时长
+                if pr_created and rdt > pr_created:
+                    hours = (rdt - pr_created).total_seconds() / 3600
+                    if author_profile["first_review_hours"] is None:
+                        author_profile["first_review_hours"] = hours
+                    else:
+                        author_profile["first_review_hours"] = min(author_profile["first_review_hours"], hours)
 
         # ── 日度明细（贡献者详情页趋势/热力图/分布/时间线）──
         # 注意：_write_daily_pr / _write_daily_commits 是 async 方法，必须 await
@@ -1251,6 +1298,7 @@ class ContributorSyncCollector:
         now = datetime.now(UTC)
         active_cutoff = (now - timedelta(days=90)).date()
         weights = await self._load_scoring_weights()
+        daily_metrics = await self._load_daily_profile_metrics(set(profiles))
 
         # 1. 清空本仓库旧画像
         await self.db.execute(
@@ -1262,6 +1310,23 @@ class ContributorSyncCollector:
         created = 0
         for login, prof in profiles.items():
             email = prof.pop("_email", "") or ""
+            daily = daily_metrics.get(login)
+            if daily:
+                # 全量与增量共用同一套归属：PR 数按 PR 作者，Commit 和
+                # 代码行按 commit 作者。日度事实表是唯一的代码贡献来源。
+                prof["commits"] = daily["commit_count"]
+                prof["code_files"] = daily["code_files"]
+                prof["doc_files"] = daily["doc_files"]
+                prof["code_additions"] = daily["code_additions"]
+                prof["code_deletions"] = daily["code_deletions"]
+                prof["pr_merged"] = daily["pr_merged"]
+                prof["pr_open"] = daily["pr_open"]
+                prof["pr_closed"] = daily["pr_closed"]
+                daily_dates = daily.get("active_dates") or set()
+                prof["active_days"] |= daily_dates
+                if daily_dates:
+                    prof["first_seen"] = _min_dt(prof["first_seen"], min(daily_dates))
+                    prof["last_seen"] = _max_dt(prof["last_seen"], max(daily_dates))
             pr_total = prof["pr_merged"] + prof["pr_open"] + prof["pr_closed"]
             # 近 90 天活跃天数
             active_dates = sorted(
@@ -1661,6 +1726,7 @@ async def sync_contributors(
     cancel_check_func=None,
     full_resync: bool = False,
     wait_callback=None,
+    use_repo_cursors: bool = False,
 ) -> SyncResult:
     """执行贡献者数据同步的主入口（多仓库，并行）。"""
     import asyncio
@@ -1692,6 +1758,30 @@ async def sync_contributors(
         repo_key = f"{owner}/{repo}"
         repo_base_pct = (repo_idx - 1) / total * 100 if total > 1 else 0
         repo_pct_range = 100 / total if total > 1 else 100
+        repo_since = since_date
+        repo_until = until_date
+        repo_full = full_resync
+        if use_repo_cursors and since_date is None and until_date is None:
+            try:
+                async with AsyncSessionLocal() as cdb:
+                    cursor = await cdb.get(ContributorSyncCursor, repo_key)
+            except Exception as cursor_exc:
+                logger.warning("Failed to load sync cursor for %s: %s", repo_key, cursor_exc)
+                cursor = None
+            if cursor is None:
+                repo_full = True
+            else:
+                base = cursor.last_until_date or (
+                    cursor.last_success_at.date() if cursor.last_success_at else None
+                )
+                if base is None:
+                    repo_full = True
+                else:
+                    next_day = base + timedelta(days=1)
+                    if next_day > datetime.now(UTC).date():
+                        logger.info("Sync cursor for %s is already up to date, skipping", repo_key)
+                        return SyncResult(synced_at=datetime.now(UTC))
+                    repo_since = datetime(next_day.year, next_day.month, next_day.day, tzinfo=UTC)
         logger.info("=== Starting sync for repo: %s ===", repo_key)
         result = SyncResult(errors=[f"Repo {repo_key}: skipped"])
         try:
@@ -1710,8 +1800,8 @@ async def sync_contributors(
                     )
                     # collect 不再自己提交，由外层统一 commit，实现 Build Plan + 画像原子化
                     result = await collector.collect(
-                        since=since_date, until=until_date,
-                        commit_profiles=False, full_resync=full_resync,
+                        since=repo_since, until=repo_until,
+                        commit_profiles=False, full_resync=repo_full,
                     )
                     if result.total_prs_scanned == 0:
                         # 0 PR：可能是 token 失效 / 网络异常 / 日期范围无 PR，
@@ -1734,6 +1824,19 @@ async def sync_contributors(
                             pass
                     else:
                         await db.commit()
+            if use_repo_cursors and not result.errors:
+                try:
+                    async with AsyncSessionLocal() as cdb:
+                        cursor = await cdb.get(ContributorSyncCursor, repo_key)
+                        if cursor is None:
+                            cursor = ContributorSyncCursor(repo_name=repo_key)
+                            cdb.add(cursor)
+                        cursor.last_success_at = result.synced_at or datetime.now(UTC)
+                        cursor.last_since_date = repo_since.date() if repo_since else None
+                        cursor.last_until_date = repo_until.date() if repo_until else None
+                        await cdb.commit()
+                except Exception as cursor_exc:
+                    logger.warning("Failed to update sync cursor for %s: %s", repo_key, cursor_exc)
         except Exception as e:
             logger.error("Sync failed for repo %s: %s", repo_key, e, exc_info=True)
             result = SyncResult(errors=[f"Repo {repo_key}: {e}"])
@@ -1818,6 +1921,7 @@ async def sync_full_task_func(params: dict, tracker) -> dict:
     until_s = params.get("until_date")
     repo_name = params.get("repo_name")
     full_resync = params.get("sync_type") == "full"
+    use_repo_cursors = bool(params.get("use_repo_cursors"))
 
     since_dt = datetime.fromisoformat(since_s) if since_s else None
     until_dt = datetime.fromisoformat(until_s) if until_s else None
@@ -1886,6 +1990,7 @@ async def sync_full_task_func(params: dict, tracker) -> dict:
             cancel_check_func=_cancel_check,
             full_resync=full_resync,
             wait_callback=_note,
+            use_repo_cursors=use_repo_cursors,
         )
     except Exception as e:
         heartbeat.cancel()
