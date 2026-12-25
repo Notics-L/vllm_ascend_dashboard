@@ -1260,6 +1260,9 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [metricsEnriching, setMetricsEnriching] = useState(false)
   const [metricsTrend, setMetricsTrend] = useState<MetricsTrendResult | null>(null)
   const [trendDays, setTrendDays] = useState(30)
+  const [riskDimensionType, setRiskDimensionType] = useState<'all' | 'rule' | 'component'>('all')
+  const [riskDimensionName, setRiskDimensionName] = useState('')
+  const [inspectionPanels, setInspectionPanels] = useState<string[]>([])
 
   /* ─── 基线 ─── */
   const [baselines, setBaselines] = useState<ThirdPartyBaseline[]>([])
@@ -2746,6 +2749,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       {snapshotTab}
       <Collapse
         style={{ marginTop: 16 }}
+        activeKey={inspectionPanels}
+        onChange={(keys) => setInspectionPanels(
+          Array.isArray(keys) ? keys.map(String) : [String(keys)]
+        )}
         items={[
           {
             key: 'overview',
@@ -3222,6 +3229,29 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     setActiveTab('inspection')
   }
 
+  const handleAttributionDrill = (runId?: number) => {
+    if (runId) setSelectedRunId(runId)
+    setInspectionPanels(['attribution'])
+    setActiveTab('inspection')
+  }
+
+  const riskDimensionOptions = riskDimensionType === 'rule'
+    ? (metricsTrend?.risk_trend_rules || [])
+    : riskDimensionType === 'component'
+      ? (metricsTrend?.risk_trend_components || [])
+      : []
+  const selectedRiskSeries = riskDimensionOptions.find(
+    (item) => item.name === riskDimensionName
+  )
+  const riskChartData = riskDimensionType !== 'all' && selectedRiskSeries
+    ? selectedRiskSeries.points.map((point) => ({
+      date: point.date,
+      block_findings: point.block,
+      warn_findings: point.warn,
+      info_findings: 0,
+    }))
+    : (metricsTrend?.preflight_trend || [])
+
   const healthTrendTab = (
     <div>
       <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
@@ -3460,16 +3490,48 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </div>
         </Card>
       )}
-      {metricsTrend?.preflight_trend && metricsTrend.preflight_trend.length > 0 && (
+      {metricsTrend && (metricsTrend.preflight_trend?.length || 0) > 0 && (
         <Card
           bordered={false}
           size="small"
           style={{ marginBottom: 16 }}
           title={<span><SafetyOutlined /> 预检风险趋势{branch ? `（${branch}）` : ''}</span>}
+          extra={
+            <Space>
+              <Select
+                size="small"
+                value={riskDimensionType}
+                onChange={(value) => {
+                  setRiskDimensionType(value)
+                  setRiskDimensionName('')
+                }}
+                style={{ width: 110 }}
+                options={[
+                  { value: 'all', label: '全部风险' },
+                  { value: 'rule', label: '按规则' },
+                  { value: 'component', label: '按组件' },
+                ]}
+              />
+              {riskDimensionType !== 'all' && (
+                <Select
+                  size="small"
+                  showSearch
+                  value={riskDimensionName || undefined}
+                  onChange={setRiskDimensionName}
+                  placeholder={riskDimensionType === 'rule' ? '选择规则' : '选择组件'}
+                  style={{ width: 180 }}
+                  options={riskDimensionOptions.map((item) => ({
+                    value: item.name,
+                    label: item.name,
+                  }))}
+                />
+              )}
+            </Space>
+          }
         >
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={metricsTrend.preflight_trend}>
+              <BarChart data={riskChartData}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="date" fontSize={12} />
                 <YAxis fontSize={12} allowDecimals={false} />
@@ -3527,7 +3589,24 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 style={{ marginTop: 8 }}
                 dataSource={metricsTrend.risk_top_components || []}
                 columns={[
-                  { title: '组件', dataIndex: 'name', ellipsis: true },
+                  {
+                    title: '组件',
+                    dataIndex: 'name',
+                    ellipsis: true,
+                    render: (name: string) => (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ paddingInline: 0 }}
+                        onClick={() => {
+                          setHistoryComponent(name)
+                          setHistoryDrawerOpen(true)
+                        }}
+                      >
+                        {name}
+                      </Button>
+                    ),
+                  },
                   {
                     title: '阻断',
                     dataIndex: 'block',
@@ -3558,16 +3637,24 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             <Col xs={24} md={10}>
               <Space wrap size={[16, 16]}>
                 {metricsTrend.attribution_summary.by_verdict.map((item) => (
-                  <Statistic
+                  <div
                     key={item.verdict}
-                    title={{
-                      confirmed: '已确认',
-                      likely: '很可能',
-                      candidate: '候选',
-                      insufficient: '证据不足',
-                    }[item.verdict] || item.verdict}
-                    value={item.count}
-                  />
+                    style={{
+                      cursor: item.sample_run_id ? 'pointer' : 'default',
+                      padding: 4,
+                    }}
+                    onClick={() => handleAttributionDrill(item.sample_run_id)}
+                  >
+                    <Statistic
+                      title={{
+                        confirmed: '已确认',
+                        likely: '很可能',
+                        candidate: '候选',
+                        insufficient: '证据不足',
+                      }[item.verdict] || item.verdict}
+                      value={item.count}
+                    />
+                  </div>
                 ))}
               </Space>
             </Col>
@@ -3578,7 +3665,21 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 rowKey="component"
                 dataSource={metricsTrend.attribution_summary.top_components}
                 columns={[
-                  { title: '组件', dataIndex: 'component', ellipsis: true },
+                  {
+                    title: '组件',
+                    dataIndex: 'component',
+                    ellipsis: true,
+                    render: (component: string, record: { sample_run_id?: number }) => (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ paddingInline: 0 }}
+                        onClick={() => handleAttributionDrill(record.sample_run_id)}
+                      >
+                        {component}
+                      </Button>
+                    ),
+                  },
                   { title: '归因次数', dataIndex: 'count', width: 90 },
                   {
                     title: '最高置信度',

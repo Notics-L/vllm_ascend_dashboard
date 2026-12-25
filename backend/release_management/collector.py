@@ -61,6 +61,80 @@ def run_preflight_ready(status: str | None) -> bool:
     return bool(normalized) and normalized not in _INCOMPLETE_RUN_STATUSES
 
 
+async def repair_run_durations(
+    db: AsyncSession,
+    *,
+    workflow_id: int | None = None,
+    days: int = 90,
+    limit: int = 200,
+) -> dict[str, int | str | None]:
+    """按 GitHub 的 completed_at 重新计算历史构建耗时，修正 updated_at 口径问题。"""
+    from infrastructure.core.github_credentials import global_github_configured
+
+    if not global_github_configured():
+        return {
+            "repaired": 0,
+            "failed": 0,
+            "skipped": 0,
+            "candidates": 0,
+            "error": "未配置 GitHub 凭证",
+        }
+    since = datetime.now(UTC) - timedelta(days=days)
+    stmt = select(ReleaseBuildRun).where(
+        ReleaseBuildRun.created_at_remote >= since,
+        ReleaseBuildRun.completed_at_remote.is_not(None),
+    )
+    if workflow_id is not None:
+        stmt = stmt.where(ReleaseBuildRun.workflow_id == workflow_id)
+    runs = list((await db.execute(
+        stmt.order_by(ReleaseBuildRun.created_at_remote.desc()).limit(limit)
+    )).scalars().all())
+    clients: dict[tuple[str, str], GitHubClient] = {}
+    repaired = 0
+    failed = 0
+    skipped = 0
+    try:
+        for run in runs:
+            workflow = await db.get(ReleaseWorkflow, run.workflow_id)
+            if not workflow or not workflow.repo_owner or not workflow.repo_name:
+                skipped += 1
+                continue
+            key = (workflow.repo_owner, workflow.repo_name)
+            client = clients.get(key)
+            if client is None:
+                client = GitHubClient(owner=key[0], repo=key[1])
+                clients[key] = client
+            try:
+                detail = await client.get_workflow_run(run.github_run_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Repair run duration fetch failed for %s: %s", run.id, exc)
+                detail = None
+            if not detail:
+                failed += 1
+                continue
+            created = detail.get("created_at", "")
+            started = detail.get("run_started_at") or created
+            completed = detail.get("completed_at") or detail.get("updated_at", "")
+            run.created_at_remote = _to_dt(created)
+            run.started_at_remote = _to_dt(started)
+            run.completed_at_remote = _to_dt(completed)
+            run.wait_duration = calc_duration(created, started)
+            run.exec_duration = calc_duration(started, completed)
+            run.wall_duration = calc_duration(created, completed)
+            repaired += 1
+        await db.commit()
+    finally:
+        for client in clients.values():
+            await client.close()
+    return {
+        "repaired": repaired,
+        "failed": failed,
+        "skipped": skipped,
+        "candidates": len(runs),
+        "error": None,
+    }
+
+
 FAILED_RUN_STATUSES = {"failure", "timed_out", "startup_failure"}
 
 
@@ -328,7 +402,7 @@ class ReleaseWorkflowCollector:
         """更新已有的 run 记录"""
         created = run.get("created_at", "")
         started = run.get("run_started_at", created) or created
-        updated = run.get("updated_at", "")
+        completed = run.get("completed_at") or run.get("updated_at", "")
 
         run_record.run_attempt = int(run.get("run_attempt") or 1)
         run_record.status = run.get("conclusion") or run.get("status") or ""
@@ -337,10 +411,10 @@ class ReleaseWorkflowCollector:
         run_record.commit_sha = run.get("head_sha") or ""
         run_record.created_at_remote = _to_dt(created)
         run_record.started_at_remote = _to_dt(started)
-        run_record.completed_at_remote = _to_dt(updated)
+        run_record.completed_at_remote = _to_dt(completed)
         run_record.wait_duration = calc_duration(created, started)
-        run_record.exec_duration = calc_duration(started, updated)
-        run_record.wall_duration = calc_duration(created, updated)
+        run_record.exec_duration = calc_duration(started, completed)
+        run_record.wall_duration = calc_duration(created, completed)
         run_record.num_jobs = len(jobs)
         run_record.conclusion_summary = json.dumps(self._build_conclusion_summary(jobs))
 
@@ -385,7 +459,7 @@ class ReleaseWorkflowCollector:
         """持久化单次运行的数据，返回 run_record.id"""
         created = run.get("created_at", "")
         started = run.get("run_started_at", created) or created
-        updated = run.get("updated_at", "")
+        completed = run.get("completed_at") or run.get("updated_at", "")
 
         run_record = ReleaseBuildRun(
             workflow_id=workflow_config.id,
@@ -397,10 +471,10 @@ class ReleaseWorkflowCollector:
             commit_sha=run.get("head_sha") or "",
             created_at_remote=_to_dt(created),
             started_at_remote=_to_dt(started),
-            completed_at_remote=_to_dt(updated),
+            completed_at_remote=_to_dt(completed),
             wait_duration=calc_duration(created, started),
-            exec_duration=calc_duration(started, updated),
-            wall_duration=calc_duration(created, updated),
+            exec_duration=calc_duration(started, completed),
+            wall_duration=calc_duration(created, completed),
             num_jobs=len(jobs),
             conclusion_summary=json.dumps(self._build_conclusion_summary(jobs)),
         )

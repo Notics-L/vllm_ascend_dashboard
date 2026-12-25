@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from statistics import median
 from typing import Any
 
@@ -32,6 +32,7 @@ BASELINE_MIN_SAMPLES = 5
 IMAGE_RATIO = 0.2
 DURATION_RATIO = 0.5
 DEPENDENCY_RATIO = 0.3
+_LOCAL_TZ = timezone(timedelta(hours=8))
 
 METRIC_LABELS = {
     "image_size": "镜像体积",
@@ -60,6 +61,13 @@ def _metric_config() -> dict[str, float | int]:
             settings, "RELEASE_METRIC_DEPENDENCY_RATIO", DEPENDENCY_RATIO
         ))),
     }
+
+
+def _local_dt(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    aware = value.replace(tzinfo=UTC) if value.tzinfo is None else value
+    return aware.astimezone(_LOCAL_TZ)
 
 
 def _max_size(files: list[dict[str, Any]] | None) -> int | None:
@@ -727,7 +735,7 @@ def build_status_series(runs: list[ReleaseBuildRun]) -> list[dict[str, Any]]:
     """按日期聚合成败/失败/其他构建数量。"""
     buckets: dict[str, dict[str, Any]] = {}
     for run in runs:
-        created = run.created_at_remote
+        created = _local_dt(run.created_at_remote)
         label = created.strftime("%m-%d") if created else f"#{run.github_run_id}"
         bucket = buckets.setdefault(label, {
             "date": label,
@@ -755,7 +763,7 @@ def build_preflight_risk_series(
     """按日期聚合预检次数与 finding 风险数量。"""
     buckets: dict[str, dict[str, Any]] = {}
     for row in preflights:
-        created = row.created_at
+        created = _local_dt(row.created_at)
         label = created.strftime("%m-%d") if created else "unknown"
         bucket = buckets.setdefault(label, {
             "date": label,
@@ -813,8 +821,12 @@ async def metrics_trend(
     preflights = (await db.execute(preflight_stmt)).scalars().all()
     risk_rules: dict[str, dict[str, Any]] = {}
     risk_components: dict[str, dict[str, Any]] = {}
+    risk_rule_daily: dict[str, dict[str, dict[str, int]]] = {}
+    risk_component_daily: dict[str, dict[str, dict[str, int]]] = {}
     for row in preflights[-300:]:
         report = row.report or {}
+        local_created = _local_dt(row.created_at)
+        day_label = local_created.strftime("%m-%d") if local_created else "unknown"
         for finding in report.get("findings") or []:
             if not isinstance(finding, dict):
                 continue
@@ -842,12 +854,44 @@ async def metrics_trend(
                 })
                 entry[severity] += 1
                 entry["total"] += 1
+                daily_store = (
+                    risk_rule_daily if store is risk_rules else risk_component_daily
+                )
+                day_entry = daily_store.setdefault(name, {}).setdefault(
+                    day_label, {"block": 0, "warn": 0}
+                )
+                day_entry[severity] += 1
     risk_top_rules = sorted(
         risk_rules.values(), key=lambda item: (-item["total"], item["name"])
     )[:10]
     risk_top_components = sorted(
         risk_components.values(), key=lambda item: (-item["total"], item["name"])
     )[:10]
+
+    def _dimension_series(
+        daily: dict[str, dict[str, dict[str, int]]],
+        top_items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        result = []
+        for item in top_items:
+            points = daily.get(item["name"], {})
+            result.append({
+                "name": item["name"],
+                "points": [
+                    {
+                        "date": day,
+                        "block": counts["block"],
+                        "warn": counts["warn"],
+                    }
+                    for day, counts in sorted(points.items())
+                ],
+            })
+        return result
+
+    risk_trend_rules = _dimension_series(risk_rule_daily, risk_top_rules)
+    risk_trend_components = _dimension_series(
+        risk_component_daily, risk_top_components
+    )
     run_ids = [r.id for r in runs]
     attribution_rows = []
     if run_ids:
@@ -858,23 +902,33 @@ async def metrics_trend(
         )).scalars().all())
     verdict_counts: dict[str, int] = defaultdict(int)
     attribution_components: dict[str, dict[str, Any]] = {}
+    verdict_sample: dict[str, tuple[float, int]] = {}
     for row in attribution_rows:
         verdict = str(row.verdict or "unknown")
         verdict_counts[verdict] += 1
         component = str(row.component_name or "unknown")
+        confidence = float(row.confidence or 0)
+        current = verdict_sample.get(verdict)
+        if current is None or confidence > current[0]:
+            verdict_sample[verdict] = (confidence, int(row.run_id or 0))
         entry = attribution_components.setdefault(component, {
             "component": component,
             "count": 0,
             "max_confidence": 0.0,
+            "sample_run_id": int(row.run_id or 0),
         })
         entry["count"] += 1
-        entry["max_confidence"] = max(
-            entry["max_confidence"], float(row.confidence or 0)
-        )
+        if confidence > entry["max_confidence"]:
+            entry["max_confidence"] = confidence
+            entry["sample_run_id"] = int(row.run_id or 0)
     attribution_summary = {
         "total": len(attribution_rows),
         "by_verdict": [
-            {"verdict": verdict, "count": count}
+            {
+                "verdict": verdict,
+                "count": count,
+                "sample_run_id": verdict_sample.get(verdict, (0, 0))[1],
+            }
             for verdict, count in sorted(
                 verdict_counts.items(), key=lambda item: (-item[1], item[0])
             )
@@ -950,7 +1004,8 @@ async def metrics_trend(
         ]
 
     def _label(run: ReleaseBuildRun) -> str:
-        return run.created_at_remote.strftime("%m-%d %H:%M") if run.created_at_remote else f"#{run.github_run_id}"
+        local = _local_dt(run.created_at_remote)
+        return local.strftime("%m-%d %H:%M") if local else f"#{run.github_run_id}"
 
     duration_values = [
         float(r.wall_duration or r.exec_duration or 0) or None for r in runs
@@ -1063,6 +1118,8 @@ async def metrics_trend(
         "summary": summary,
         "risk_top_rules": risk_top_rules,
         "risk_top_components": risk_top_components,
+        "risk_trend_rules": risk_trend_rules,
+        "risk_trend_components": risk_trend_components,
         "attribution_summary": attribution_summary,
         "anomalies": anomalies,
     }

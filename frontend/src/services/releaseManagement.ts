@@ -1389,10 +1389,23 @@ export interface MetricsTrendResult {
   }
   risk_top_rules?: Array<{ name: string; block: number; warn: number; total: number }>
   risk_top_components?: Array<{ name: string; block: number; warn: number; total: number }>
+  risk_trend_rules?: Array<{
+    name: string
+    points: Array<{ date: string; block: number; warn: number }>
+  }>
+  risk_trend_components?: Array<{
+    name: string
+    points: Array<{ date: string; block: number; warn: number }>
+  }>
   attribution_summary?: {
     total: number
-    by_verdict: Array<{ verdict: string; count: number }>
-    top_components: Array<{ component: string; count: number; max_confidence: number }>
+    by_verdict: Array<{ verdict: string; count: number; sample_run_id?: number }>
+    top_components: Array<{
+      component: string
+      count: number
+      max_confidence: number
+      sample_run_id?: number
+    }>
   }
   anomalies: Array<{
     run_id: number

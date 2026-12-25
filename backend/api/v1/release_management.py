@@ -1722,6 +1722,22 @@ async def update_compat_rule(
     return result
 
 
+@router.post("/release-management/repair-durations")
+async def repair_release_run_durations(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int | None = Query(None),
+    days: int = Query(90, ge=1, le=365),
+    limit: int = Query(200, ge=1, le=1000),
+):
+    """按 GitHub 的 completed_at 修正历史构建耗时。"""
+    from release_management.collector import repair_run_durations
+
+    return await repair_run_durations(
+        db, workflow_id=workflow_id, days=days, limit=limit
+    )
+
+
 @router.delete("/release-management/compat/rules/{rule_id}")
 async def deprecate_compat_rule(
     db: DbSession,
