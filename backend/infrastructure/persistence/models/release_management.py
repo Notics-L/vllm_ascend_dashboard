@@ -216,6 +216,24 @@ class ReleaseDependencyFallback(Base):
     )
 
 
+class ReleasePackageDownloadHistory(Base):
+    """三方包下载量日级历史（用于月度/年度趋势）。"""
+    __tablename__ = "release_package_download_history"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    package_name = Column(String(255), nullable=False, index=True)
+    stat_date = Column(Date, nullable=False, index=True)
+    downloads = Column(BigInteger, nullable=False, default=0)
+    collected_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "package_name", "stat_date",
+            name="uq_release_pkg_download_history",
+        ),
+    )
+
+
 class ReleaseAIEvaluation(Base):
     """AI 评估报告表"""
     __tablename__ = "release_ai_evaluations"

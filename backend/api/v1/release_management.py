@@ -1085,6 +1085,25 @@ async def get_third_party_metrics_trend(
     )
 
 
+@router.get("/release-management/third-party/package-trend")
+async def get_third_party_package_trend(
+    db: DbSession,
+    current_user: CurrentUser,
+    component_name: str = Query(...),
+    granularity: str = Query("month", pattern="^(month|year)$"),
+    branch: str | None = Query(None),
+):
+    """返回单个组件的月度/年度下载量趋势与体积变化。"""
+    from release_management.package_trend_service import get_package_trend
+
+    return await get_package_trend(
+        db,
+        component_name=component_name,
+        granularity=granularity,
+        branch=branch,
+    )
+
+
 @router.get("/release-management/third-party/run-snapshot/{run_id}")
 async def get_third_party_run_snapshot(
     db: DbSession,

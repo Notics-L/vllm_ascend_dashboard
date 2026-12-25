@@ -362,6 +362,9 @@ export interface ThirdPartySnapshotComponent {
   parse_ok?: boolean
   parse_note?: string | null
   sources?: ThirdPartySnapshotSource[]
+  size_bytes?: number | null
+  download_count?: number | null
+  download_count_at?: string | null
 }
 
 export interface ThirdPartySnapshot {
@@ -1280,6 +1283,32 @@ export const getThirdPartyMetricsTrend = async (workflowId: number, branch?: str
   const params: Record<string, unknown> = { workflow_id: workflowId, days }
   if (branch) params.branch = branch
   const response = await api.get<MetricsTrendResult>('/release-management/third-party/metrics-trend', { params })
+  return response.data
+}
+
+export interface PackageTrendResult {
+  package: string
+  display_name: string
+  granularity: 'month' | 'year'
+  downloads: Array<{ period: string; downloads: number }>
+  sizes: Array<{ date: string; version: string | null; size_bytes: number }>
+  note?: string | null
+}
+
+export const getThirdPartyPackageTrend = async (
+  componentName: string,
+  granularity: 'month' | 'year' = 'month',
+  branch?: string,
+) => {
+  const params: Record<string, unknown> = {
+    component_name: componentName,
+    granularity,
+  }
+  if (branch) params.branch = branch
+  const response = await api.get<PackageTrendResult>(
+    '/release-management/third-party/package-trend',
+    { params },
+  )
   return response.data
 }
 

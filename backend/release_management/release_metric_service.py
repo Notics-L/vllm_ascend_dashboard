@@ -4,16 +4,17 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from statistics import median
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
     ReleaseBuildRun,
+    ReleasePackageDownloadHistory,
     ReleaseThirdPartyDependency,
 )
 
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 PYPI_JSON = "https://pypi.org/pypi"
 PYPISTATS_RECENT = "https://pypistats.org/api/packages/{name}/recent"
+PYPISTATS_OVERALL = "https://pypistats.org/api/packages/{name}/overall"
 _TIMEOUT = httpx.Timeout(20.0, connect=8.0)
 
 BASELINE_WINDOW = 20
@@ -436,6 +438,110 @@ async def refresh_dependency_sizes(
         "updated_rows": updated_rows,
         "failed": sum(1 for size in results.values() if size is None),
     }
+
+
+async def _fetch_download_history(
+    client: httpx.AsyncClient, name: str
+) -> list[tuple[date, int]] | None:
+    try:
+        resp = await client.get(PYPISTATS_OVERALL.format(name=name))
+        if resp.status_code != 200:
+            return None
+        data = (resp.json() or {}).get("data") or []
+        rows = [
+            row for row in data
+            if isinstance(row, dict)
+            and row.get("date") is not None
+            and row.get("downloads") is not None
+        ]
+        if not rows:
+            return []
+        without_mirrors = [
+            row for row in rows if row.get("category") == "without_mirrors"
+        ]
+        chosen = without_mirrors or rows
+        parsed: list[tuple[date, int]] = []
+        for row in chosen:
+            try:
+                stat_date = date.fromisoformat(str(row["date"])[:10])
+                downloads = int(row["downloads"])
+            except (TypeError, ValueError):
+                continue
+            parsed.append((stat_date, downloads))
+        parsed.sort(key=lambda item: item[0])
+        return parsed
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("pypistats history failed for %s: %s", name, exc)
+        return None
+
+
+async def refresh_download_history(
+    db: AsyncSession,
+    package_names: list[str] | None = None,
+    *,
+    limit: int = 200,
+    max_days: int = 400,
+    concurrency: int = 4,
+) -> dict[str, int]:
+    """拉取 pypistats 日级下载量并写入历史表，供月度/年度趋势使用。"""
+    if package_names is None:
+        rows = (await db.execute(
+            select(
+                ReleaseThirdPartyDependency.name,
+                func.max(ReleaseThirdPartyDependency.run_id),
+            )
+            .group_by(ReleaseThirdPartyDependency.name)
+            .order_by(func.max(ReleaseThirdPartyDependency.run_id).desc())
+            .limit(limit)
+        )).all()
+        names = [row[0] for row in rows if row[0]]
+    else:
+        names = [str(name) for name in package_names if name][:limit]
+    if not names:
+        return {"packages": 0, "rows": 0, "failed": 0}
+
+    sem = asyncio.Semaphore(concurrency)
+    results: dict[str, list[tuple[date, int]] | None] = {}
+    async with httpx.AsyncClient(
+        timeout=_TIMEOUT,
+        follow_redirects=True,
+        headers={"User-Agent": "vllm-ascend-dashboard/metrics"},
+    ) as client:
+        async def worker(name: str) -> None:
+            async with sem:
+                results[name] = await _fetch_download_history(client, name)
+
+        await asyncio.gather(*(worker(name) for name in names))
+
+    cutoff = date.today() - timedelta(days=max_days)
+    now = datetime.now(UTC)
+    total_rows = 0
+    success = 0
+    failed = 0
+    for name, series in results.items():
+        if series is None:
+            failed += 1
+            continue
+        await db.execute(
+            delete(ReleasePackageDownloadHistory).where(
+                ReleasePackageDownloadHistory.package_name == name
+            )
+        )
+        kept = [(stat_date, downloads) for stat_date, downloads in series if stat_date >= cutoff]
+        if kept:
+            db.add_all([
+                ReleasePackageDownloadHistory(
+                    package_name=name,
+                    stat_date=stat_date,
+                    downloads=downloads,
+                    collected_at=now,
+                )
+                for stat_date, downloads in kept
+            ])
+        total_rows += len(kept)
+        success += 1
+    await db.commit()
+    return {"packages": success, "rows": total_rows, "failed": failed}
 
 
 def _metric_finding(

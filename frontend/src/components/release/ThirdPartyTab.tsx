@@ -95,8 +95,10 @@ import {
   getThirdPartyRunSnapshot,
   getThirdPartyRunDiff,
   getThirdPartyMetricsTrend,
+  getThirdPartyPackageTrend,
   enrichThirdPartyDependencyMetrics,
   type MetricsTrendResult,
+  type PackageTrendResult,
   redetectThirdParty,
   getDependencyTree,
   resolveDependencyTree,
@@ -200,9 +202,12 @@ function VersionHistoryDrawer({
 }) {
   const [loading, setLoading] = useState(false)
   const [history, setHistory] = useState<ThirdPartyVersionHistory[]>([])
-  const [view, setView] = useState<'table' | 'timeline'>('timeline')
+  const [view, setView] = useState<'table' | 'timeline' | 'trend'>('timeline')
   const [onlyChanges, setOnlyChanges] = useState(true)
   const [visibleCount, setVisibleCount] = useState(20)
+  const [trend, setTrend] = useState<PackageTrendResult | null>(null)
+  const [trendGranularity, setTrendGranularity] = useState<'month' | 'year'>('month')
+  const [trendLoading, setTrendLoading] = useState(false)
 
   useEffect(() => {
     if (!open || !componentName) return
@@ -216,6 +221,25 @@ function VersionHistoryDrawer({
   useEffect(() => {
     setVisibleCount(20)
   }, [onlyChanges, componentName, branch, open])
+
+  useEffect(() => {
+    if (!open || !componentName || view !== 'trend') return
+    let cancelled = false
+    setTrendLoading(true)
+    getThirdPartyPackageTrend(componentName, trendGranularity, branch || undefined)
+      .then((data) => {
+        if (!cancelled) setTrend(data)
+      })
+      .catch(() => {
+        if (!cancelled) setTrend(null)
+      })
+      .finally(() => {
+        if (!cancelled) setTrendLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, componentName, view, trendGranularity, branch])
 
   const runGroups = useMemo(() => {
     type Group = {
@@ -346,7 +370,7 @@ function VersionHistoryDrawer({
       <Tabs
         size="small"
         activeKey={view}
-        onChange={(k) => setView(k as 'table' | 'timeline')}
+        onChange={(k) => setView(k as 'table' | 'timeline' | 'trend')}
         items={[
           {
             key: 'timeline',
@@ -381,6 +405,86 @@ function VersionHistoryDrawer({
                   >
                     加载更多（还有 {filteredGroups.length - visibleCount} 次构建）
                   </Button>
+                )}
+              </div>
+            ),
+          },
+          {
+            key: 'trend',
+            label: '趋势图',
+            children: trendLoading ? (
+              <Spin />
+            ) : !trend ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无趋势数据" />
+            ) : (
+              <div>
+                {trend.note && (
+                  <Alert type="info" showIcon style={{ marginBottom: 12 }} message={trend.note} />
+                )}
+                <Space wrap style={{ marginBottom: 8 }}>
+                  <Text strong>下载量趋势</Text>
+                  <Select
+                    size="small"
+                    value={trendGranularity}
+                    onChange={(value) => setTrendGranularity(value)}
+                    style={{ width: 100 }}
+                    options={[
+                      { value: 'month', label: '月度' },
+                      { value: 'year', label: '年度' },
+                    ]}
+                  />
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    来自 pypistats 日级历史聚合，当前展示最近 {trendGranularity === 'year' ? '5 年' : '24 个月'}
+                  </Text>
+                </Space>
+                {trend.downloads.length > 0 ? (
+                  <div style={{ height: 240, marginBottom: 16 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={trend.downloads}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="period" fontSize={12} />
+                        <YAxis fontSize={12} tickFormatter={(value) => formatCount(Number(value))} />
+                        <RechartsTooltip formatter={(value) => [formatCount(Number(value)), '下载量']} />
+                        <Line type="monotone" dataKey="downloads" name="下载量" stroke="#1677FF" dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="暂无下载量历史，后台采集任务执行后生成"
+                    style={{ marginBottom: 16 }}
+                  />
+                )}
+                <Space wrap style={{ marginBottom: 8 }}>
+                  <Text strong>体积变化</Text>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    来自各次构建依赖树的包体积，分支{branch ? ` ${branch}` : '不限'}
+                  </Text>
+                </Space>
+                {trend.sizes.length > 0 ? (
+                  <div style={{ height: 240 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart
+                        data={trend.sizes.map((item) => ({
+                          label: item.date ? item.date.slice(5, 10) : '',
+                          mb: Math.round((item.size_bytes / 1024 / 1024) * 10) / 10,
+                          version: item.version,
+                        }))}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="label" fontSize={12} />
+                        <YAxis unit="MB" fontSize={12} />
+                        <RechartsTooltip formatter={(value) => [`${value} MB`, '体积']} />
+                        <Line type="monotone" dataKey="mb" name="体积(MB)" stroke="#FA8C16" dot />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="暂无体积历史，需先解析依赖树并补全体积"
+                  />
                 )}
               </div>
             ),
@@ -1653,6 +1757,28 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           </Space>
         )
       },
+    },
+    {
+      title: '体积',
+      dataIndex: 'size_bytes',
+      width: 100,
+      render: (v?: number | null) => (
+        <Text type="secondary" style={subtleStyle}>{formatBytes(v)}</Text>
+      ),
+    },
+    {
+      title: '下载量',
+      dataIndex: 'download_count',
+      width: 110,
+      render: (v?: number | null, r?: ThirdPartySnapshotComponent) => (
+        v == null
+          ? <Text type="secondary">—</Text>
+          : (
+            <Tooltip title={r?.download_count_at ? `统计时间 ${formatTimezone(r.download_count_at)}` : undefined}>
+              <Text style={subtleStyle}>{formatCount(v)}</Text>
+            </Tooltip>
+          )
+      ),
     },
     {
       title: '来源',

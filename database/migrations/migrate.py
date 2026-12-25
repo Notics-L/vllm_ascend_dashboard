@@ -128,6 +128,9 @@ from database.migrations.release_dependency_edges import (
 from database.migrations.release_dependency_fallbacks import (
     run as migrate_release_dependency_fallbacks,
 )
+from database.migrations.release_package_download_history import (
+    run as migrate_release_package_download_history,
+)
 from database.migrations.release_snapshot_phase_model import (
     run as migrate_release_snapshot_phase_model,
 )
@@ -239,6 +242,7 @@ async def migrate() -> None:
     await migrate_release_third_party_dependency_tree()
     await migrate_release_dependency_edges()
     await migrate_release_dependency_fallbacks()
+    await migrate_release_package_download_history()
     await migrate_release_snapshot_phase_model()
     await migrate_release_multi_repo_scope()
     await migrate_release_compat_rules()

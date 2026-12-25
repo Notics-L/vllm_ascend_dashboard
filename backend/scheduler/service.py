@@ -595,6 +595,28 @@ class DataSyncScheduler:
                 f"Failed to add release download refresh job: {e}", exc_info=True
             )
 
+        # 发布件三方件日级下载量历史采集
+        try:
+            if getattr(settings, "RELEASE_DOWNLOAD_HISTORY_ENABLED", True):
+                history_interval = getattr(
+                    settings, "RELEASE_DOWNLOAD_HISTORY_INTERVAL_MINUTES", 1440
+                )
+                self.scheduler.add_job(
+                    self._refresh_release_download_history_job,
+                    trigger=IntervalTrigger(minutes=history_interval),
+                    id="release_download_history_refresh",
+                    name="Release Download History Refresh",
+                    replace_existing=True,
+                )
+                logger.info(
+                    "Release download history refresh scheduled every %s minutes",
+                    history_interval,
+                )
+        except Exception as e:
+            logger.error(
+                f"Failed to add release download history job: {e}", exc_info=True
+            )
+
         # 镜像构建监控 - 定时检测失败/未触发/卡住并邮件通知
         try:
             monitor_enabled = getattr(settings, 'IMAGE_BUILD_MONITOR_ENABLED', True)
@@ -2033,6 +2055,28 @@ class DataSyncScheduler:
             except Exception as e:
                 logger.error(
                     "Release download counts refresh failed: %s", e, exc_info=True
+                )
+            finally:
+                await db.close()
+
+    async def _refresh_release_download_history_job(self):
+        """Periodically collect daily download history for package trends."""
+        async with SessionLocal() as db:
+            try:
+                from release_management.release_metric_service import (
+                    refresh_download_history,
+                )
+
+                result = await refresh_download_history(db)
+                logger.info(
+                    "Release download history refreshed: packages=%s rows=%s failed=%s",
+                    result.get("packages"),
+                    result.get("rows"),
+                    result.get("failed"),
+                )
+            except Exception as e:
+                logger.error(
+                    "Release download history refresh failed: %s", e, exc_info=True
                 )
             finally:
                 await db.close()
