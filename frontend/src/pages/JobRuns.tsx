@@ -1,6 +1,6 @@
 import type { FailureAnalysis } from '../services/failureAnalysis'
 import { useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { Card, Table, Space, Tag, Typography, Button, Descriptions, Alert, Select, Tooltip } from 'antd'
 import {
   ArrowLeftOutlined,
@@ -21,6 +21,18 @@ import { FailureAnalysisDetailModal } from '../components/FailureAnalysisDetailM
 
 const { Text, Title } = Typography
 
+const HEX_TO_PRESET_TAG: Record<string, string> = {
+  '#15be53': 'success',
+  '#52c41a': 'success',
+  '#1890ff': 'processing',
+  '#ff4d4f': 'error',
+  '#faad14': 'warning',
+  '#64748b': 'default',
+  '#64748d': 'default',
+  '#8c8c8c': 'default',
+}
+const toPresetTagColor = (color: string) => HEX_TO_PRESET_TAG[color.toLowerCase()] ?? color
+
 interface JobRun {
   id: number
   job_id: number
@@ -40,6 +52,10 @@ interface JobRun {
 function JobRuns() {
   const { workflowName, jobName } = useParams<{ workflowName: string; jobName: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
+  const requestedReturn = (location.state as { returnTo?: unknown } | null)?.returnTo
+  const hasCustomReturn = typeof requestedReturn === 'string' && requestedReturn.startsWith('/')
+  const returnTo = hasCustomReturn ? requestedReturn : '/ci/workflow-status'
 
   const [conclusionFilter, setConclusionFilter] = useState<string[]>([])
   const [daysFilter, setDaysFilter] = useState<number | 'all'>(7)
@@ -162,9 +178,9 @@ function JobRuns() {
       render: (hardware: string | null) => {
         if (!hardware) return '-'
         const colorMap: Record<string, string> = {
-          A2: 'green',
-          A3: 'purple',
-          '310P': 'orange',
+          A2: 'success',
+          A3: 'processing',
+          '310P': 'warning',
         }
         return <Tag color={colorMap[hardware] || 'default'}>{hardware}</Tag>
       },
@@ -193,7 +209,9 @@ function JobRuns() {
           <Button
             type="link"
             icon={<EyeOutlined />}
-            onClick={() => navigate(`/ci/jobs/${record.job_id}`)}
+            onClick={() => navigate(`/ci/jobs/${record.job_id}`, {
+              state: { returnTo: `${location.pathname}${location.search}` },
+            })}
           >
             查看详情
           </Button>
@@ -229,8 +247,8 @@ function JobRuns() {
       render: (_: unknown, record: JobRun) => {
         const analysis = analysisMap.get(record.job_id)
         if (!analysis || !analysis.problem_category) return '-'
-        const catInfo = PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: '#64748d', label: analysis.problem_category }
-        return <Tag color={catInfo.color}>{catInfo.label}</Tag>
+        const catInfo = PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: 'default', label: analysis.problem_category }
+        return <Tag color={toPresetTagColor(catInfo.color)}>{catInfo.label}</Tag>
       },
     },
     {
@@ -269,9 +287,10 @@ function JobRuns() {
       key: 'started_at',
       width: 180,
       sorter: (a: JobRun, b: JobRun) => {
+        if (!a.started_at && !b.started_at) return 0
         if (!a.started_at) return -1
         if (!b.started_at) return 1
-        return new Date(b.started_at).getTime() - new Date(a.started_at).getTime()
+        return new Date(a.started_at).getTime() - new Date(b.started_at).getTime()
       },
       render: (startedAt: string | null) => {
         if (!startedAt) return '-'
@@ -309,10 +328,10 @@ function JobRuns() {
 
   return (
     <div className="stripe-page-container">
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <Space>
-          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/ci?tab=job')}>
-            返回 Job 统计
+          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(returnTo)}>
+            {hasCustomReturn ? '返回' : '返回 Workflow 状态'}
           </Button>
           <Button icon={<ReloadOutlined />} onClick={() => refetch()}>
             刷新
@@ -371,24 +390,24 @@ function JobRuns() {
       </Card>
 
       <Card style={{ marginBottom: 24 }}>
-        <Space size="large" style={{ justifyContent: 'space-around', width: '100%' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-around', gap: 16, width: '100%' }}>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold' }}>{stats.total}</div>
-            <div style={{ color: '#999' }}>总运行次数</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>{stats.total}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>总运行次数</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#52c41a' }}>{stats.success}</div>
-            <div style={{ color: '#999' }}>成功</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--status-success)' }}>{stats.success}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>成功</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#ff4d4f' }}>{stats.failure}</div>
-            <div style={{ color: '#999' }}>失败</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--status-danger)' }}>{stats.failure}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>失败</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#1890ff' }}>{stats.inProgress}</div>
-            <div style={{ color: '#999' }}>进行中</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--brand-600)' }}>{stats.inProgress}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>进行中</div>
           </div>
-        </Space>
+        </div>
       </Card>
 
       <Card title="运行记录">

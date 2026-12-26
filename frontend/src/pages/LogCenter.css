@@ -1,95 +1,95 @@
-/* LogCenter.css — Datadog-style log viewer */
+/* LogCenter.css — Master-detail token-based log viewer (Light & realDark) */
 
-.log-center {
-  display: flex;
-  height: calc(100vh - 64px - 48px);
-  gap: 0;
-  background: #f5f5f5;
+.log-center-page {
+  min-inline-size: 0;
+}
+
+.log-center-layout {
+  align-items: start;
 }
 
 .log-center-sidebar {
-  width: 280px;
-  min-width: 280px;
-  background: #1a1a2e;
-  color: #e0e0e0;
-  padding: 20px 16px;
-  overflow-y: auto;
+  padding: 18px 16px;
+  color: var(--text-secondary);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
 
 .log-center-sidebar h3 {
-  color: #fff;
+  color: var(--text-tertiary);
   font-size: 13px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   margin: 0 0 8px 0;
-  opacity: 0.7;
 }
 
 .log-center-sidebar .ant-checkbox-wrapper {
-  color: #ccc;
+  color: var(--text-secondary);
   font-size: 13px;
   margin-bottom: 4px;
 }
 
 .log-center-sidebar .ant-checkbox-wrapper:hover {
-  color: #fff;
+  color: var(--text-primary);
 }
 
 .log-center-sidebar .ant-radio-wrapper {
-  color: #ccc;
+  color: var(--text-secondary);
   font-size: 13px;
   display: block;
   margin-bottom: 4px;
 }
 
 .log-center-sidebar .ant-radio-wrapper:hover {
-  color: #fff;
+  color: var(--text-primary);
 }
 
 .log-center-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  background: #fff;
-  overflow: hidden;
-  min-width: 0;
+  min-inline-size: 0;
 }
 
-.log-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid #e8e8e8;
-  background: #fafafa;
-  flex-shrink: 0;
+.log-result-count {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.log-viewer-card {
+  position: relative;
 }
 
 .log-list-container {
-  flex: 1;
+  min-block-size: 420px;
+  max-block-size: calc(100vh - 230px);
+  max-block-size: calc(100dvh - 230px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.log-list-container:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: -2px;
 }
 
 .log-list-empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
-  color: #999;
+  min-block-size: 360px;
+  padding: 48px 24px;
+  color: var(--text-tertiary);
   font-size: 14px;
 }
 
 .log-pagination {
-  display: flex;
   justify-content: center;
-  padding: 12px 16px;
-  border-top: 1px solid #e8e8e8;
-  background: #fafafa;
-  flex-shrink: 0;
 }
 
 .source-stat {
@@ -98,13 +98,15 @@
   align-items: center;
   padding: 4px 0;
   font-size: 12px;
-  color: #aaa;
+  color: var(--text-secondary);
 }
 
 .source-stat .count {
-  color: #fff;
+  color: var(--text-primary);
   font-weight: 500;
-  background: rgba(255, 255, 255, 0.1);
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
   padding: 1px 8px;
   border-radius: 10px;
 }
@@ -123,6 +125,40 @@
 }
 
 .log-center-sidebar .ant-divider {
-  border-color: rgba(255, 255, 255, 0.1);
-  margin: 8px 0;
+  border-color: var(--border-divider);
+  margin: 2px 0;
+}
+
+/* Dark theme refinements */
+[data-workspace-theme="realDark"] .log-center-sidebar {
+  background: var(--panel-surface);
+  border-color: var(--panel-border);
+}
+
+[data-workspace-theme="realDark"] .log-list-container {
+  background: color-mix(in srgb, var(--surface-canvas) 35%, var(--surface-raised));
+}
+
+[data-workspace-theme="realDark"] .source-stat .count {
+  background: color-mix(in srgb, var(--surface-canvas) 55%, var(--surface-subtle));
+  border-color: var(--border-subtle);
+}
+
+[data-workspace-theme="realDark"] .log-list-container:focus-visible {
+  outline-color: color-mix(in srgb, var(--brand-500, #7cb3ff) 85%, #ffffff);
+}
+
+@container ws-scope (max-width: 860px) {
+  .log-list-container {
+    min-block-size: 320px;
+    max-block-size: min(68dvh, 620px);
+  }
+}
+
+@media (forced-colors: active) {
+  .log-center-sidebar,
+  .log-viewer-card,
+  .source-stat .count {
+    border-color: CanvasText;
+  }
 }

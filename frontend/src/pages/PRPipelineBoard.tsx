@@ -1,13 +1,14 @@
 import { responseErrorText } from '../utils/requestError'
-import { useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, Tabs, Statistic, Row, Col, Table, Tag, Space, Button, message, Spin, Typography, Avatar, Tooltip, Badge, Select, Input } from 'antd'
-import { PullRequestOutlined, SyncOutlined, DashboardOutlined, AppstoreOutlined, UnorderedListOutlined, BarChartOutlined, TeamOutlined, ClockCircleOutlined, BranchesOutlined, CloseCircleOutlined, EditOutlined, InfoCircleOutlined } from '@ant-design/icons'
+import { Card, Tabs, Table, Tag, Space, message, Spin, Typography, Avatar, Tooltip, Badge, Select, Input, Empty } from 'antd'
+import { LoadingRing, LoadingState } from '../components/LoadingFeedback'
+import { PullRequestOutlined, SyncOutlined, DashboardOutlined, AppstoreOutlined, UnorderedListOutlined, BarChartOutlined, TeamOutlined, ClockCircleOutlined, BranchesOutlined, CloseCircleOutlined, EditOutlined, InfoCircleOutlined, ArrowRightOutlined } from '@ant-design/icons'
 import * as hooks from '../hooks/usePRPipeline'
 import type { PullRequestResponse, PRPipelineContributor } from '../services/prPipeline'
 import dayjs from 'dayjs'
-import MetricTile from '../components/MetricTile'
 import GlassAction from '../components/GlassAction'
+import { useChartPalette, chartTooltipStyle, type ChartPalette } from '../utils/chartPalette'
 import './PRPipelineBoard.css'
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer, ReferenceLine, Cell } from 'recharts'
 
@@ -164,17 +165,13 @@ const renderAvatar = (
   email?: string | null,
 ) => {
   const identity = email ? `${author} <${email}>` : author
-  const maxTextWidth = email ? 200 : 140
-
   return (
-    <Space size={4} style={{ maxWidth: '100%' }}>
-      <Avatar size={20} src={avatarBase64 || avatarUrl} style={{ backgroundColor: '#1677ff', flex: 'none' }}>
+    <span className="pr-identity" title={identity}>
+      <Avatar size={20} src={avatarBase64 || avatarUrl}>
         {author?.[0]?.toUpperCase()}
       </Avatar>
-      <Tooltip title={identity}>
-        <Text ellipsis style={{ maxWidth: maxTextWidth }}>{identity}</Text>
-      </Tooltip>
-    </Space>
+      <span>{identity}</span>
+    </span>
   )
 }
 
@@ -187,169 +184,424 @@ const formatHours = (hours: number | null) => {
 
 const backlogTone = (index: number) => index < 1.5 ? 'success' : index < 3 ? 'warning' : 'danger'
 
-const stagePalette: Record<string, string> = {
-  submitted: '#98abc5', reviewing: '#4389ee', approved: '#399e9d',
-  ci_running: '#eeaa3d', ci_passed: '#268563', ci_failed: '#df5262',
-  merging: '#9899dc', merged: '#595dc7', closed: '#62728e',
+const stageColorFromPalette = (stage: string, p: ChartPalette): string => {
+  switch (stage) {
+    case 'submitted': return p.neutral
+    case 'reviewing': return p.info
+    case 'approved': return p.series[1]
+    case 'ci_running': return p.warning
+    case 'ci_passed': return p.success
+    case 'ci_failed': return p.danger
+    case 'merging': return p.brand
+    case 'merged': return p.series[2]
+    case 'closed': return p.textSecondary
+    default: return p.neutral
+  }
 }
-const stageColor = (stage: string) => stagePalette[stage] ?? '#98abc5'
 
-const OverviewTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: DrillDownFilters) => void }) => {
+type PeriodTabProps = {
+  period: number
+  onDrillDown: (filters: DrillDownFilters) => void
+  onSwitchTab?: (tabKey: string) => void
+}
+
+const BACKLOG_STATUS_LABELS: Record<'success' | 'warning' | 'danger', string> = {
+  success: '健康',
+  warning: '偏高',
+  danger: '积压',
+}
+
+const ACTIVE_PIPELINE_STAGES = new Set([
+  'submitted',
+  'reviewing',
+  'approved',
+  'ci_running',
+  'ci_passed',
+  'ci_failed',
+  'merging',
+])
+
+const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab }: PeriodTabProps) {
   const { data, isLoading } = hooks.usePRPipelineOverview(period)
+  const palette = useChartPalette()
 
-  if (isLoading) return <Spin style={{ display: 'block', margin: '40px auto' }} />
-  if (!data) return <Text type="secondary">暂无数据</Text>
+  if (isLoading) return <LoadingState />
+  if (!data) return <div className="pr-state-center"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" /></div>
 
   const stages = Object.entries(data.pipeline_stage_distribution ?? {})
+  const totalStageCount = stages.reduce((sum, [, count]) => sum + count, 0)
+  const activeStages = stages.filter(([stage]) => ACTIVE_PIPELINE_STAGES.has(stage))
+  const activeStageTotal = activeStages.reduce((sum, [, count]) => sum + count, 0)
+  const topActiveStage = activeStages.reduce<[string, number] | null>(
+    (best, curr) => (curr[1] > (best?.[1] ?? 0) ? curr : best),
+    null,
+  )
+  const ciFailedCount = data.pipeline_stage_distribution?.ci_failed ?? 0
+  const bottleneckCount = (topActiveStage?.[1] ?? 0)
+    + (topActiveStage && topActiveStage[0] !== 'ci_failed' ? ciFailedCount : 0)
+  const bottleneckPct = activeStageTotal > 0 ? Math.round((bottleneckCount / activeStageTotal) * 100) : 0
+  const maxStageCount = stages.reduce((max, [, count]) => Math.max(max, count), 0)
+
+  const stageColor = (stage: string) => stageColorFromPalette(stage, palette)
+  const currentBacklogTone = backlogTone(data.backlog_index)
+  const mergeRateTone = data.merge_rate >= 0.6 ? 'success' : 'warning'
+  const finishedTotal = data.merged_count + data.closed_count
+  const recentOpened = data.recent_opened_count ?? 0
+  const recentMerged = data.recent_merged_count ?? 0
+  const recentTotal = recentOpened + recentMerged
+  const recentMergedShare = recentTotal > 0 ? Math.round((recentMerged / recentTotal) * 100) : 0
 
   return (
-    <div className="pr-overview">
-      <div className="pr-metrics">
-        <MetricTile
-          label={<MetricTitle title="开启" definitionKey="open_count" />}
-          value={data.open_count} icon={<PullRequestOutlined />}
-          action={{ label: '查看开启的 PR', onClick: () => onDrillDown({ state: 'open' }) }}
-        />
-        <MetricTile
-          label={<MetricTitle title="已合并" definitionKey="merged_count" />}
-          value={data.merged_count} icon={<BranchesOutlined />} tone="indigo"
-          action={{ label: '查看已合并的 PR', onClick: () => onDrillDown({ state: 'merged' }) }}
-        />
-        <MetricTile
-          label={<MetricTitle title="已关闭" definitionKey="closed_count" />}
-          value={data.closed_count} icon={<CloseCircleOutlined />} tone="slate"
-          action={{ label: '查看已关闭的 PR', onClick: () => onDrillDown({ state: 'closed' }) }}
-        />
-        <MetricTile
-          label={<MetricTitle title="草稿" definitionKey="draft_count" />}
-          value={data.draft_count} icon={<EditOutlined />} tone="warning"
-          action={{ label: '查看草稿 PR', onClick: () => onDrillDown({ state: 'open', is_draft: true }) }}
-        />
-      </div>
-
-      <div className="pr-metrics pr-efficiency">
-        <MetricTile
-          label={<MetricTitle title="积压指数" definitionKey="backlog_index" />}
-          value={data.backlog_index} suffix="天" precision={1} tone={backlogTone(data.backlog_index)}
-          action={{ label: '查看积压的 PR', onClick: () => onDrillDown({ state: 'open' }) }}
-        />
-        <MetricTile
-          label={<MetricTitle title="合并率" definitionKey="merge_rate" />}
-          value={data.merge_rate * 100} suffix="%" precision={1} tone={data.merge_rate >= 0.6 ? 'success' : 'warning'}
-          action={{ label: '查看已合并的 PR 列表', onClick: () => onDrillDown({ state: 'merged' }) }}
-        />
-        <MetricTile
-          label={<MetricTitle title="平均首次 Review" definitionKey="avg_first_review" />}
-          value={formatHours(data.avg_time_to_first_review_hours)}
-        />
-        <MetricTile
-          label={<MetricTitle title="平均合并时间" definitionKey="avg_merge" />}
-          value={formatHours(data.avg_time_to_merge_hours)}
-        />
-      </div>
-
-      <Card
-        className="pr-stages"
-        title="流水线阶段分布"
-        extra={data.last_sync_at && (
-          <span className="pr-sync-time">
-            <ClockCircleOutlined /> 最后同步 {dayjs(data.last_sync_at).format('YYYY-MM-DD HH:mm:ss')}
+    <div className="pr-overview ws-stack">
+      <div className="ws-kpi-band ws-kpi-band--cols-4 pr-volume-band" role="region" aria-label="PR 状态总览">
+        <button
+          type="button"
+          className="ws-kpi-item ws-kpi-item--interactive ws-kpi-item--brand pr-volume-item"
+          aria-label="查看开启的 PR"
+          onClick={() => onDrillDown({ state: 'open' })}
+        >
+          <span className="ws-kpi-label pr-volume-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <MetricTitle title="开启" definitionKey="open_count" />
+            <PullRequestOutlined className="pr-volume-icon" aria-hidden="true" />
           </span>
-        )}
-      >
-        <div className="pr-stage-bar" aria-hidden="true">
-          {stages.map(([stage, count]) => count > 0 && (
-            <span key={stage} style={{ flex: count, background: stageColor(stage) }} />
-          ))}
-        </div>
-        <div className="pr-stage-list">
-          {stages.map(([stage, count]) => (
-            <button key={stage} type="button" onClick={() => onDrillDown({ pipeline_stage: stage, state: 'open' })}>
-              <span className="pr-stage-dot" style={{ background: stageColor(stage) }} />
-              {STAGE_LABELS[stage] || stage}
-              <strong>{count.toLocaleString()}</strong>
-            </button>
-          ))}
-        </div>
-      </Card>
+          <span className="ws-kpi-value">{data.open_count.toLocaleString()}</span>
+          <span className="ws-kpi-meta pr-volume-meta">
+            <span>活跃开启 PR</span>
+            <ArrowRightOutlined rotate={-45} className="pr-drill-arrow" aria-hidden="true" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="ws-kpi-item ws-kpi-item--interactive ws-kpi-item--success pr-volume-item"
+          aria-label="查看已合并的 PR"
+          onClick={() => onDrillDown({ state: 'merged' })}
+        >
+          <span className="ws-kpi-label pr-volume-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <MetricTitle title="已合并" definitionKey="merged_count" />
+            <BranchesOutlined className="pr-volume-icon" aria-hidden="true" />
+          </span>
+          <span className="ws-kpi-value">{data.merged_count.toLocaleString()}</span>
+          <span className="ws-kpi-meta pr-volume-meta">
+            <span>近 {period} 天合入 {recentMerged.toLocaleString()}</span>
+            <ArrowRightOutlined rotate={-45} className="pr-drill-arrow" aria-hidden="true" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="ws-kpi-item ws-kpi-item--interactive pr-volume-item pr-volume-item--neutral"
+          aria-label="查看已关闭的 PR"
+          onClick={() => onDrillDown({ state: 'closed' })}
+        >
+          <span className="ws-kpi-label pr-volume-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <MetricTitle title="已关闭" definitionKey="closed_count" />
+            <CloseCircleOutlined className="pr-volume-icon" aria-hidden="true" />
+          </span>
+          <span className="ws-kpi-value">{data.closed_count.toLocaleString()}</span>
+          <span className="ws-kpi-meta pr-volume-meta">
+            <span>未合入关闭</span>
+            <ArrowRightOutlined rotate={-45} className="pr-drill-arrow" aria-hidden="true" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="ws-kpi-item ws-kpi-item--interactive ws-kpi-item--warning pr-volume-item"
+          aria-label="查看草稿 PR"
+          onClick={() => onDrillDown({ state: 'open', is_draft: true })}
+        >
+          <span className="ws-kpi-label pr-volume-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <MetricTitle title="草稿" definitionKey="draft_count" />
+            <EditOutlined className="pr-volume-icon" aria-hidden="true" />
+          </span>
+          <span className="ws-kpi-value">{data.draft_count.toLocaleString()}</span>
+          <span className="ws-kpi-meta pr-volume-meta">
+            <span>WIP 草稿状态</span>
+            <ArrowRightOutlined rotate={-45} className="pr-drill-arrow" aria-hidden="true" />
+          </span>
+        </button>
+      </div>
+
+      <div className="ws-bento-7-5 pr-overview-bento">
+        <section className="ws-section-card pr-stages" aria-label="流水线阶段分布">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="pr-stages-title-row">
+                <h4 className="ws-section-title">流水线阶段分布</h4>
+                <span className="pr-stage-total-pill">共 {totalStageCount.toLocaleString()} 个 PR</span>
+              </div>
+            </div>
+            {data.last_sync_at && (
+              <div className="ws-section-actions">
+                <span className="pr-sync-time">
+                  <ClockCircleOutlined /> 最后同步 {dayjs(data.last_sync_at).format('YYYY-MM-DD HH:mm:ss')}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="ws-section-body pr-stages-body">
+            <div className="pr-stage-bar" aria-hidden="true">
+              {stages.map(([stage, count]) => count > 0 && (
+                <span
+                  key={stage}
+                  style={{ flex: count, background: stageColor(stage) }}
+                  title={`${STAGE_LABELS[stage] || stage}: ${count}`}
+                />
+              ))}
+            </div>
+            <div className="pr-stage-list">
+              {stages.map(([stage, count]) => {
+                const drillState = stage === 'merged' || stage === 'closed' ? stage : 'open'
+                const barWidth = maxStageCount > 0 ? Math.max(count > 0 ? 6 : 0, Math.round((count / maxStageCount) * 100)) : 0
+                const isAlertStage = stage === 'ci_failed' && count > 0
+                return (
+                  <button
+                    key={stage}
+                    type="button"
+                    className={isAlertStage ? 'pr-stage-cell pr-stage-cell--alert' : 'pr-stage-cell'}
+                    onClick={() => onDrillDown({ pipeline_stage: stage, state: drillState })}
+                  >
+                    <span className="pr-stage-cell-top">
+                      <span className="pr-stage-dot" style={{ background: stageColor(stage) }} />
+                      <span className="pr-stage-name">{STAGE_LABELS[stage] || stage}</span>
+                      <strong>{count.toLocaleString()}</strong>
+                    </span>
+                    <span className="pr-stage-meter" aria-hidden="true">
+                      <span style={{ width: `${barWidth}%`, background: stageColor(stage) }} />
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {topActiveStage && activeStageTotal > 0 && (
+            <div className="ws-section-footer pr-bottleneck-footer">
+              <div className="pr-bottleneck-copy">
+                <span
+                  className="pr-stage-dot"
+                  style={{ background: stageColor(topActiveStage[0]) }}
+                  aria-hidden="true"
+                />
+                <span>
+                  当前主要滞留：<strong>{STAGE_LABELS[topActiveStage[0]] || topActiveStage[0]} ({topActiveStage[1]})</strong>
+                  {topActiveStage[0] !== 'ci_failed' && ciFailedCount > 0 && (
+                    <> 与 <strong className="pr-bottleneck-danger">CI 失败 ({ciFailedCount})</strong></>
+                  )}
+                  ，占活跃开启 PR 的 {bottleneckPct}%
+                </span>
+              </div>
+              {onSwitchTab && (
+                <button
+                  type="button"
+                  className="pr-inline-link"
+                  onClick={() => onSwitchTab('kanban')}
+                >
+                  查看看板 →
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="ws-section-card pr-velocity-card" aria-label="评审与合并效率">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <h4 className="ws-section-title">评审与合并效率</h4>
+            </div>
+            <div className="ws-section-actions">
+              <Tag color="blue" style={{ marginInlineEnd: 0 }}>近 {period} 天</Tag>
+            </div>
+          </div>
+
+          <div className="ws-section-body pr-velocity-body">
+            <div className="pr-velocity-grid">
+              <button
+                type="button"
+                className={`pr-velocity-cell pr-velocity-cell--interactive pr-velocity-cell--${currentBacklogTone}`}
+                aria-label="查看积压的 PR"
+                onClick={() => onDrillDown({ state: 'open' })}
+              >
+                <div className="pr-velocity-head">
+                  <span className="ws-kpi-label pr-velocity-label">
+                    <MetricTitle title="积压指数" definitionKey="backlog_index" />
+                  </span>
+                  <span className={`pr-velocity-pill pr-velocity-pill--${currentBacklogTone}`}>
+                    {BACKLOG_STATUS_LABELS[currentBacklogTone]}
+                  </span>
+                </div>
+                <div className="pr-velocity-value-row">
+                  <span className="ws-kpi-value pr-velocity-value">{data.backlog_index.toFixed(1)}</span>
+                  <span className="ws-kpi-meta pr-velocity-unit">天</span>
+                </div>
+                <div className="ws-kpi-meta pr-velocity-meta">
+                  <span>健康阈值 &lt; 1.5 天</span>
+                  <ArrowRightOutlined rotate={-45} className="pr-drill-arrow" aria-hidden="true" />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className={`pr-velocity-cell pr-velocity-cell--interactive pr-velocity-cell--${mergeRateTone}`}
+                aria-label="查看已合并的 PR 列表"
+                onClick={() => onDrillDown({ state: 'merged' })}
+              >
+                <div className="pr-velocity-head">
+                  <span className="ws-kpi-label pr-velocity-label">
+                    <MetricTitle title="合并率" definitionKey="merge_rate" />
+                  </span>
+                </div>
+                <div className="pr-velocity-value-row">
+                  <span className="ws-kpi-value pr-velocity-value">{(data.merge_rate * 100).toFixed(1)}</span>
+                  <span className="ws-kpi-meta pr-velocity-unit">%</span>
+                </div>
+                <div className="ws-kpi-meta pr-velocity-meta">
+                  <span>{data.merged_count.toLocaleString()} / {finishedTotal.toLocaleString()} 已完结</span>
+                  <ArrowRightOutlined rotate={-45} className="pr-drill-arrow" aria-hidden="true" />
+                </div>
+              </button>
+
+              <div className="pr-velocity-cell pr-velocity-cell--brand">
+                <div className="pr-velocity-head">
+                  <span className="ws-kpi-label pr-velocity-label">
+                    <MetricTitle title="平均首次 Review" definitionKey="avg_first_review" />
+                  </span>
+                </div>
+                <div className="ws-kpi-value pr-velocity-value">
+                  {formatHours(data.avg_time_to_first_review_hours)}
+                </div>
+                <div className="ws-kpi-meta pr-velocity-meta">
+                  <span>创建 → 首次 Review</span>
+                </div>
+              </div>
+
+              <div className="pr-velocity-cell">
+                <div className="pr-velocity-head">
+                  <span className="ws-kpi-label pr-velocity-label">
+                    <MetricTitle title="平均合并时间" definitionKey="avg_merge" />
+                  </span>
+                </div>
+                <div className="ws-kpi-value pr-velocity-value">
+                  {formatHours(data.avg_time_to_merge_hours)}
+                </div>
+                <div className="ws-kpi-meta pr-velocity-meta">
+                  <span>创建 → 合并入库</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="ws-section-footer pr-velocity-footer">
+            <div className="pr-velocity-throughput">
+              <div className="pr-velocity-throughput-row">
+                <span>周期吞吐</span>
+                <span className="pr-velocity-throughput-nums">
+                  <strong>合入 {recentMerged.toLocaleString()}</strong>
+                  <span aria-hidden="true">·</span>
+                  <span>新增 {recentOpened.toLocaleString()}</span>
+                </span>
+              </div>
+              <div className="pr-velocity-throughput-bar" aria-hidden="true">
+                <span style={{ width: `${recentMergedShare}%` }} />
+              </div>
+            </div>
+            {onSwitchTab && (
+              <button
+                type="button"
+                className="pr-inline-link"
+                onClick={() => onSwitchTab('metrics')}
+              >
+                详细指标 →
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
     </div>
   )
-}
+})
 
-const KanbanTab = ({ onDrillDown }: { onDrillDown: (f: DrillDownFilters) => void }) => {
+const KanbanTab = memo(function KanbanTab({ onDrillDown }: Pick<PeriodTabProps, 'onDrillDown'>) {
   const navigate = useNavigate()
+  const palette = useChartPalette()
   const [kanbanState, setKanbanState] = useState<string>('open')
   const [includeDraft, setIncludeDraft] = useState<boolean>(false)
   const { data, isLoading } = hooks.usePRPipelineKanban(kanbanState, includeDraft, 20)
+  const stageColor = (stage: string) => stageColorFromPalette(stage, palette)
 
-  if (isLoading) return <Spin style={{ display: 'block', margin: '40px auto' }} />
+  if (isLoading) return <LoadingState />
 
   const handleCardClick = (prNumber: number) => {
     navigate(`/pr-pipeline/${prNumber}`)
   }
 
+  const visibleColumns = data
+    ? STAGE_COLUMNS.filter((stage) => {
+        const prs = data[stage] || []
+        return !(prs.length === 0 && kanbanState === 'open' && stage !== 'submitted')
+      })
+    : []
+  const visiblePRCount = data
+    ? visibleColumns.reduce((sum, stage) => sum + (data[stage]?.length || 0), 0)
+    : 0
+
   return (
-    <div>
-      <div style={{ marginBottom: 16, display: 'flex', gap: 16, alignItems: 'center' }}>
-        <Select
-          value={kanbanState}
-          onChange={setKanbanState}
-          style={{ width: 120 }}
-          options={[
-            { value: 'open', label: '开启' },
-            { value: 'all', label: '全部' },
-          ]}
-        />
-        <Space>
-          <Text>包含草稿：</Text>
+    <div className="ws-stack">
+      <div className="ws-command-bar ws-command-bar--subtle pr-toolbar">
+        <div className="ws-command-bar__start">
           <Select
-            value={includeDraft ? 'yes' : 'no'}
-            onChange={(v) => setIncludeDraft(v === 'yes')}
-            style={{ width: 80 }}
+            value={kanbanState}
+            onChange={setKanbanState}
+            style={{ width: 120 }}
             options={[
-              { value: 'no', label: '否' },
-              { value: 'yes', label: '是' },
+              { value: 'open', label: '开启' },
+              { value: 'all', label: '全部' },
             ]}
           />
-        </Space>
+          <Space>
+            <Text>包含草稿：</Text>
+            <Select
+              value={includeDraft ? 'yes' : 'no'}
+              onChange={(v) => setIncludeDraft(v === 'yes')}
+              style={{ width: 80 }}
+              options={[
+                { value: 'no', label: '否' },
+                { value: 'yes', label: '是' },
+              ]}
+            />
+          </Space>
+        </div>
+        {data && (
+          <div className="ws-command-bar__end">
+            <Text type="secondary" className="pr-num">
+              {visibleColumns.length} 个阶段 · {visiblePRCount} 个 PR
+            </Text>
+          </div>
+        )}
       </div>
 
       {!data ? (
-        <Text type="secondary">暂无数据</Text>
+        <div className="pr-state-center"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" /></div>
       ) : (
-        <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 16 }}>
+        <div className="pr-kanban-board">
           {STAGE_COLUMNS.map((stage) => {
             const prs = data[stage] || []
             if (prs.length === 0 && kanbanState === 'open' && stage !== 'submitted') return null
             return (
-              <div
-                key={stage}
-                style={{
-                  minWidth: 280,
-                  maxWidth: 320,
-                  flex: '0 0 300px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
+              <div key={stage} className="pr-kanban-col">
                 <div
+                  className="pr-kanban-col-head"
                   style={{
-                    padding: '8px 12px',
-                    borderRadius: '6px 6px 0 0',
                     fontWeight: 600,
                     fontSize: 14,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    backgroundColor: stage === 'submitted' ? '#f0f0f0' :
-                      stage === 'reviewing' ? '#e6f7ff' :
-                      stage === 'approved' ? '#f6ffed' :
-                      stage === 'ci_running' ? '#fff7e6' :
-                      stage === 'ci_passed' ? '#f6ffed' :
-                      stage === 'ci_failed' ? '#fff2f0' :
-                      stage === 'merging' ? '#f9f0ff' :
-                      stage === 'merged' ? '#e6fffb' :
-                      '#fafafa',
+                    backgroundColor: `color-mix(in srgb, ${stageColor(stage)} 12%, var(--surface-raised))`,
+                    borderTop: `3px solid ${stageColor(stage)}`,
                   }}
                 >
                   <Tag color={PIPELINE_STAGE_COLORS[stage]} style={{ fontSize: 13 }}>
@@ -358,32 +610,32 @@ const KanbanTab = ({ onDrillDown }: { onDrillDown: (f: DrillDownFilters) => void
                   <Tooltip title="点击查看明细列表">
                     <Badge
                       count={prs.length}
-                      style={{ backgroundColor: '#666', cursor: 'pointer' }}
+                      style={{
+                        backgroundColor: 'var(--surface-raised)',
+                        color: 'var(--text-primary)',
+                        boxShadow: '0 0 0 1px var(--border-subtle) inset',
+                        cursor: 'pointer',
+                      }}
                       onClick={() => onDrillDown({ pipeline_stage: stage })}
                     />
                   </Tooltip>
                 </div>
-                <div
-                  style={{
-                    flex: 1,
-                    padding: '8px',
-                    backgroundColor: '#fafafa',
-                    borderRadius: '0 0 6px 6px',
-                    overflowY: 'auto',
-                    maxHeight: 600,
-                  }}
-                >
+                <div className="pr-kanban-col-body">
                   {prs.length === 0 && (
-                      <Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: 16 }}>
-                        暂无 PR
-                      </Text>
+                    <Text
+                      type="secondary"
+                      style={{ display: 'block', textAlign: 'center', padding: 24, color: 'var(--text-tertiary)' }}
+                    >
+                      暂无 PR
+                    </Text>
                   )}
                   {prs.map((pr: PullRequestResponse) => (
                     <Card
                       key={pr.id}
                       size="small"
+                      variant="borderless"
                       hoverable
-                      style={{ marginBottom: 8, cursor: 'pointer' }}
+                      className="pr-kanban-card"
                       onClick={() => handleCardClick(pr.pr_number)}
                     >
                       <div style={{ marginBottom: 4 }}>
@@ -396,13 +648,21 @@ const KanbanTab = ({ onDrillDown }: { onDrillDown: (f: DrillDownFilters) => void
                           {pr.author?.[0]?.toUpperCase()}
                         </Avatar>
                         <Text style={{ fontSize: 12 }}>#{pr.pr_number}</Text>
-                        <Text style={{ fontSize: 12, color: '#999' }}>{pr.author}</Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>{pr.author}</Text>
                       </div>
                       <div style={{ marginBottom: 4 }}>
-                        <Space size={4}>
+                        <Space size={4} wrap>
                           {pr.is_draft && <Tag color="gold" style={{ fontSize: 11 }}>草稿</Tag>}
-                          {pr.review_status && <Tag color={REVIEW_STATUS_COLORS[pr.review_status] || 'default'} style={{ fontSize: 11 }}>{pr.review_status}</Tag>}
-                          {pr.ci_status && <Tag color={CI_STATUS_COLORS[pr.ci_status] || 'default'} style={{ fontSize: 11 }}>{pr.ci_status}</Tag>}
+                          {pr.review_status && (
+                            <Tag color={REVIEW_STATUS_COLORS[pr.review_status] || 'default'} style={{ fontSize: 11 }}>
+                              {REVIEW_STATUS_LABELS[pr.review_status] || pr.review_status}
+                            </Tag>
+                          )}
+                          {pr.ci_status && (
+                            <Tag color={CI_STATUS_COLORS[pr.ci_status] || 'default'} style={{ fontSize: 11 }}>
+                              {CI_STATUS_LABELS[pr.ci_status] || pr.ci_status}
+                            </Tag>
+                          )}
                           {pr.labels?.slice(0, 2).map((label: string) => (
                             <Tag key={label} style={{ fontSize: 11 }}>{label}</Tag>
                           ))}
@@ -421,38 +681,27 @@ const KanbanTab = ({ onDrillDown }: { onDrillDown: (f: DrillDownFilters) => void
       )}
     </div>
   )
-}
+})
 
-const ListTab = ({ filters, onFiltersChange, page, pageSize, onPageChange }: ListTabProps) => {
+const ListResults = memo(function ListResults({ filters, page, pageSize, onPageChange }: Omit<ListTabProps, 'onFiltersChange'>) {
   const navigate = useNavigate()
-
-  const stateFilter = filters.state
-  const authorFilter = filters.author
-  const stageFilter = filters.pipeline_stage
-  const searchFilter = filters.search
-
-  const { data, isLoading } = hooks.usePRPipelineList({
-    state: stateFilter,
-    author: authorFilter,
-    pipeline_stage: stageFilter,
-    is_draft: filters.is_draft,
-    search: searchFilter,
+  const { data: response, isLoading, isPlaceholderData } = hooks.usePRPipelineList({
+    ...filters,
     page,
     page_size: pageSize,
   })
-
-  const updateFilter = (patch: Partial<DrillDownFilters>) => {
-    onFiltersChange({ ...filters, ...patch })
-  }
-
-  const columns = [
+  // Query notifications are synchronous. Let input and navigation interrupt
+  // the expensive row render, including when a fresh response arrives.
+  const data = useDeferredValue(response)
+  const updating = isPlaceholderData || data !== response
+  const columns = useMemo(() => [
     {
       title: 'PR #',
       dataIndex: 'pr_number',
       key: 'pr_number',
-      width: 80,
+      width: 96,
       render: (prNumber: number) => (
-        <a onClick={() => navigate(`/pr-pipeline/${prNumber}`)} style={{ fontWeight: 500 }}>
+        <a onClick={(event) => { event.stopPropagation(); navigate(`/pr-pipeline/${prNumber}`) }} style={{ fontWeight: 500 }}>
           #{prNumber}
         </a>
       ),
@@ -517,7 +766,7 @@ const ListTab = ({ filters, onFiltersChange, page, pageSize, onPageChange }: Lis
             <div style={{ cursor: 'help' }}>
               {tag}
               {record.ci_duration_hours != null && (
-                <div style={{ fontSize: 11, color: '#999' }}>{formatHours(record.ci_duration_hours)}</div>
+                <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{formatHours(record.ci_duration_hours)}</div>
               )}
             </div>
           </Tooltip>
@@ -558,6 +807,8 @@ const ListTab = ({ filters, onFiltersChange, page, pageSize, onPageChange }: Lis
       dataIndex: 'time_to_first_review_hours',
       key: 'time_to_first_review_hours',
       width: 100,
+      align: 'right' as const,
+      className: 'pr-num',
       render: (hours: number | null) => formatHours(hours),
     },
     {
@@ -565,6 +816,8 @@ const ListTab = ({ filters, onFiltersChange, page, pageSize, onPageChange }: Lis
       dataIndex: 'time_to_merge_hours',
       key: 'time_to_merge_hours',
       width: 100,
+      align: 'right' as const,
+      className: 'pr-num',
       render: (hours: number | null) => formatHours(hours),
     },
     {
@@ -572,6 +825,7 @@ const ListTab = ({ filters, onFiltersChange, page, pageSize, onPageChange }: Lis
       dataIndex: 'created_at',
       key: 'created_at',
       width: 140,
+      className: 'pr-num',
       render: (date: string) => dayjs(date).format('YYYY-MM-DD HH:mm'),
     },
     {
@@ -579,66 +833,17 @@ const ListTab = ({ filters, onFiltersChange, page, pageSize, onPageChange }: Lis
       dataIndex: 'updated_at',
       key: 'updated_at',
       width: 140,
+      className: 'pr-num',
       render: (date: string | null) => date ? dayjs(date).format('YYYY-MM-DD HH:mm') : '—',
     },
-  ]
+  ], [navigate])
 
-  return (
-    <div>
-      {Object.keys(filters).length > 0 && (
-        <div style={{ marginBottom: 8 }}>
-          <Tag
-            closable
-            onClose={() => onFiltersChange({})}
-            color="blue"
-            style={{ cursor: 'pointer' }}
-          >
-            已应用筛选：点击清除全部
-          </Tag>
-        </div>
-      )}
-      <div style={{ marginBottom: 16, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Select
-          placeholder="状态"
-          allowClear
-          style={{ width: 120 }}
-          value={stateFilter}
-          onChange={(v) => updateFilter({ state: v })}
-          options={[
-            { value: 'open', label: '开启' },
-            { value: 'merged', label: '已合并' },
-            { value: 'closed', label: '已关闭' },
-          ]}
-        />
-        <Input
-          placeholder="作者"
-          allowClear
-          style={{ width: 150 }}
-          value={authorFilter}
-          onChange={(e) => updateFilter({ author: e.target.value || undefined })}
-        />
-        <Select
-          placeholder="流水线阶段"
-          allowClear
-          style={{ width: 150 }}
-          value={stageFilter}
-          onChange={(v) => updateFilter({ pipeline_stage: v })}
-          options={STAGE_COLUMNS.map((s) => ({ value: s, label: STAGE_LABELS[s] }))}
-        />
-        <Input.Search
-          placeholder="搜索 PR"
-          allowClear
-          style={{ width: 200 }}
-          value={searchFilter}
-          onChange={(e) => updateFilter({ search: e.target.value || undefined })}
-          onSearch={(v) => updateFilter({ search: v || undefined })}
-        />
-      </div>
-
+  const table = useMemo(() => {
+    const items = data?.items || []
+    return (
       <Table
         columns={columns}
-        dataSource={data?.items || []}
-        loading={isLoading}
+        dataSource={items}
         rowKey="id"
         pagination={{
           current: page,
@@ -646,25 +851,162 @@ const ListTab = ({ filters, onFiltersChange, page, pageSize, onPageChange }: Lis
           total: data?.total || 0,
           showSizeChanger: true,
           showTotal: (total) => `共 ${total} 个 PR`,
-          onChange: (p, ps) => onPageChange(p, ps),
+          onChange: onPageChange,
         }}
-        scroll={{ x: 1400 }}
+        scroll={items.length > 0 ? { x: 1400 } : undefined}
         onRow={(record: PullRequestResponse) => ({
           onClick: () => navigate(`/pr-pipeline/${record.pr_number}`),
           style: { cursor: 'pointer' },
         })}
       />
+    )
+  }, [columns, data, navigate, onPageChange, page, pageSize])
+
+  return (
+    <Spin spinning={isLoading || updating}>
+      <div className="ws-table-scroll" tabIndex={0} aria-busy={isLoading || updating} inert={updating}>{table}</div>
+    </Spin>
+  )
+})
+
+const ListTab = memo(function ListTab({ filters, onFiltersChange, page, pageSize, onPageChange }: ListTabProps) {
+  const {
+    state: stateFilter,
+    author: authorFilter,
+    pipeline_stage: stageFilter,
+    is_draft: isDraftFilter,
+    search: searchFilter,
+  } = filters
+  const [authorInput, setAuthorInput] = useState(authorFilter ?? '')
+  const [searchInput, setSearchInput] = useState(searchFilter ?? '')
+  const filtersRef = useRef(filters)
+  filtersRef.current = filters
+
+  useEffect(() => {
+    setAuthorInput((prev) => (prev.trim() === (authorFilter ?? '') ? prev : (authorFilter ?? '')))
+  }, [authorFilter])
+
+  useEffect(() => {
+    setSearchInput((prev) => (prev.trim() === (searchFilter ?? '') ? prev : (searchFilter ?? '')))
+  }, [searchFilter])
+
+  useEffect(() => {
+    const normalized = authorInput.trim() || undefined
+    if (normalized === filtersRef.current.author) return undefined
+    const timer = window.setTimeout(() => {
+      onFiltersChange({ ...filtersRef.current, author: normalized })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [authorInput, onFiltersChange])
+
+  useEffect(() => {
+    const normalized = searchInput.trim() || undefined
+    if (normalized === filtersRef.current.search) return undefined
+    const timer = window.setTimeout(() => {
+      onFiltersChange({ ...filtersRef.current, search: normalized })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchInput, onFiltersChange])
+
+  const updateFilter = (patch: Partial<DrillDownFilters>) => {
+    onFiltersChange({ ...filters, ...patch })
+  }
+  // Defer the table, not the controlled inputs. Keep page and filters in one snapshot.
+  const query = useMemo(() => ({ filters, page, pageSize }), [filters, page, pageSize])
+  const results = useDeferredValue(query)
+  const hasActiveFilters = Boolean(authorInput.trim() || searchInput.trim())
+    || Object.values(filters).some(value => value != null && value !== '')
+
+  return (
+    <div className="ws-stack">
+      <div className="ws-command-bar ws-command-bar--subtle pr-toolbar">
+        <div className="ws-command-bar__start">
+          <Select
+            placeholder="状态"
+            allowClear
+            style={{ width: 120 }}
+            value={stateFilter}
+            onChange={(v) => updateFilter({ state: v })}
+            options={[
+              { value: 'open', label: '开启' },
+              { value: 'merged', label: '已合并' },
+              { value: 'closed', label: '已关闭' },
+            ]}
+          />
+          <Input
+            placeholder="作者"
+            allowClear
+            style={{ width: 150 }}
+            value={authorInput}
+            onChange={(e) => setAuthorInput(e.target.value)}
+          />
+          <Select
+            placeholder="流水线阶段"
+            allowClear
+            style={{ width: 150 }}
+            value={stageFilter}
+            onChange={(v) => updateFilter({ pipeline_stage: v })}
+            options={STAGE_COLUMNS.map((s) => ({ value: s, label: STAGE_LABELS[s] }))}
+          />
+          <Select
+            aria-label="草稿"
+            placeholder="草稿"
+            allowClear
+            style={{ width: 110 }}
+            value={isDraftFilter === undefined ? undefined : isDraftFilter ? 'true' : 'false'}
+            onChange={(v) => updateFilter({ is_draft: v === undefined ? undefined : v === 'true' })}
+            options={[
+              { value: 'true', label: '仅草稿' },
+              { value: 'false', label: '非草稿' },
+            ]}
+          />
+          <Input.Search
+            placeholder="搜索 PR"
+            allowClear
+            style={{ width: 200 }}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            onSearch={(v) => {
+              setSearchInput(v)
+              const normalized = v.trim() || undefined
+              if (normalized !== filters.search) {
+                updateFilter({ search: normalized })
+              }
+            }}
+          />
+        </div>
+        {hasActiveFilters && (
+          <div className="ws-command-bar__end">
+            <button
+              type="button"
+              className="pr-clear-filters"
+              onClick={() => {
+                setAuthorInput('')
+                setSearchInput('')
+                onFiltersChange({})
+              }}
+            >
+              清除筛选
+            </button>
+          </div>
+        )}
+      </div>
+
+      <section className="ws-section-card ws-section-card--flush pr-list-card" aria-busy={query !== results} inert={query !== results}>
+        <div className="ws-section-body">
+          <ListResults {...results} onPageChange={onPageChange} />
+        </div>
+      </section>
     </div>
   )
-}
+})
 
-const MetricsTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: DrillDownFilters) => void }) => {
+const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabProps) {
   const { data, isLoading } = hooks.usePRPipelineMetrics(period)
+  const palette = useChartPalette()
 
-  if (isLoading) return <Spin style={{ display: 'block', margin: '40px auto' }} />
-  if (!data) return <Text type="secondary">暂无数据</Text>
-
-  const backlogColor = `var(--status-${backlogTone(data.backlog_index)})`
+  if (isLoading) return <LoadingState />
+  if (!data) return <div className="pr-state-center"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" /></div>
 
   const metricRows = [
     { label: <MetricTitle title="首次响应" definitionKey="first_response" />, key: 'first_response_hours', metric: data.first_response_hours },
@@ -697,124 +1039,174 @@ const MetricsTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: 
     hours: p.hours,
   }))
 
-  return (
-    <div>
-      <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-        <Col span={8}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'merged' })} style={{ cursor: 'pointer' }}>
-            <Statistic
-              title={<MetricTitle title="合并率" definitionKey="merge_rate" />}
-              value={data.merge_rate * 100}
-              suffix="%"
-              precision={1}
-              valueStyle={{ color: data.merge_rate >= 0.6 ? '#52c41a' : '#faad14' }}
-            />
-          </Card>
-        </Col>
-        <Col span={8}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'open' })} style={{ cursor: 'pointer' }}>
-            <Statistic
-              title={<MetricTitle title="积压指数" definitionKey="backlog_index" />}
-              value={data.backlog_index}
-              suffix="天"
-              precision={1}
-              valueStyle={{ color: backlogColor }}
-            />
-          </Card>
-        </Col>
-        <Col span={8}>
-          <Card hoverable onClick={() => onDrillDown({ state: 'merged' })} style={{ cursor: 'pointer' }}>
-            <Statistic title={<MetricTitle title="已分析 PR 数" definitionKey="analyzed_pr_count" />} value={data.total_cycle_hours?.count || 0} />
-          </Card>
-        </Col>
-      </Row>
+  const metricsBacklogTone = backlogTone(data.backlog_index)
+  const metricsMergeTone = data.merge_rate >= 0.6 ? 'success' : 'warning'
 
-      <Card title="百分位指标（小时）" style={{ marginBottom: 24 }}>
-        <ResponsiveContainer width="100%" height={260}>
-          <BarChart data={percentileChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" />
-            <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-            <YAxis tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12 }} />
-            <RechartsTooltip formatter={(v) => formatHours(Number(v))} />
-            <Legend />
-            <Bar dataKey="P50" fill="#1677ff" radius={[3, 3, 0, 0]} />
-            <Bar dataKey="P90" fill="#faad14" radius={[3, 3, 0, 0]} />
-            <Bar dataKey="均值" fill="#52c41a" radius={[3, 3, 0, 0]} />
+  const survivalCard = survivalChartData.length > 0 ? (
+    <Card variant="borderless" title="存活分布（累计合并率）" className="pr-metrics-chart-card">
+      <div className="ws-chart-stage">
+        <ResponsiveContainer width="100%" height={280}>
+          <AreaChart data={survivalChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+            <defs>
+              <linearGradient id="survivalGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={palette.brand} stopOpacity={0.38} />
+                <stop offset="100%" stopColor={palette.brand} stopOpacity={0.03} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
+            <XAxis dataKey="day" tickFormatter={(d) => `${d}d`} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={{ stroke: palette.axis }} tickLine={false} />
+            <YAxis domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={false} tickLine={false} />
+            <RechartsTooltip formatter={(v) => `${Math.round(Number(v))}%`} labelFormatter={(d) => `${d} 天内`} contentStyle={chartTooltipStyle(palette)} />
+            <Area type="monotone" dataKey="percent" stroke={palette.brand} strokeWidth={2} fill="url(#survivalGrad)" name="累计合并率" />
+            {p50Day !== null && <ReferenceLine x={p50Day} stroke={palette.success} strokeDasharray="4 4" label={{ value: `P50 ${p50Day}d`, position: 'top', fill: palette.success, fontSize: 11 }} />}
+            {p90Day !== null && <ReferenceLine x={p90Day} stroke={palette.warning} strokeDasharray="4 4" label={{ value: `P90 ${p90Day}d`, position: 'top', fill: palette.warning, fontSize: 11 }} />}
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </Card>
+  ) : null
+
+  const slowestCard = slowestChartData.length > 0 ? (
+    <Card variant="borderless" title="最慢合并 PR Top 10（created → merged）" className="pr-metrics-chart-card">
+      <div className="ws-chart-stage">
+        <ResponsiveContainer width="100%" height={Math.max(260, slowestChartData.length * 34)}>
+          <BarChart data={slowestChartData} layout="vertical" margin={{ top: 8, right: 24, left: 8, bottom: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} horizontal={false} />
+            <XAxis type="number" tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={{ stroke: palette.axis }} tickLine={false} />
+            <YAxis type="category" dataKey="name" width={200} tick={{ fontSize: 11, fill: palette.textSecondary }} axisLine={false} tickLine={false} />
+            <RechartsTooltip formatter={(v) => formatHours(Number(v))} contentStyle={chartTooltipStyle(palette)} cursor={{ fill: palette.brandSoft }} />
+            <Bar dataKey="hours" name="合并耗时" radius={[0, 4, 4, 0]} maxBarSize={22}>
+              {slowestChartData.map((entry, i) => (
+                <Cell key={i} fill={entry.hours >= 72 ? palette.danger : entry.hours >= 24 ? palette.warning : palette.success} />
+              ))}
+            </Bar>
           </BarChart>
         </ResponsiveContainer>
-        <Table
-          dataSource={metricRows}
-          rowKey="key"
-          pagination={false}
-          size="small"
-          style={{ marginTop: 16 }}
-          columns={[
-            { title: '指标', dataIndex: 'label', key: 'label', width: 200 },
-            { title: 'P50', key: 'p50', width: 100, render: (_, row) => formatHours(row.metric?.p50) },
-            { title: 'P90', key: 'p90', width: 100, render: (_, row) => formatHours(row.metric?.p90) },
-            { title: '平均值', key: 'avg', width: 100, render: (_, row) => formatHours(row.metric?.avg) },
-            { title: '数量', key: 'count', width: 80, render: (_, row) => row.metric?.count || 0 },
-          ]}
-        />
-      </Card>
+      </div>
+    </Card>
+  ) : null
 
-      {survivalChartData.length > 0 && (
-        <Card title="存活分布（累计合并率）" style={{ marginBottom: 24 }}>
-          <ResponsiveContainer width="100%" height={280}>
-            <AreaChart data={survivalChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="survivalGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#1677ff" stopOpacity={0.6} />
-                  <stop offset="100%" stopColor="#1677ff" stopOpacity={0.05} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="day" tickFormatter={(d) => `${d}d`} tick={{ fontSize: 12 }} />
-              <YAxis domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12 }} />
-              <RechartsTooltip formatter={(v) => `${Math.round(Number(v))}%`} labelFormatter={(d) => `${d} 天内`} />
-              <Area type="monotone" dataKey="percent" stroke="#1677ff" fill="url(#survivalGrad)" name="累计合并率" />
-              {p50Day !== null && <ReferenceLine x={p50Day} stroke="#52c41a" strokeDasharray="4 4" label={{ value: `P50 ${p50Day}d`, position: 'top', fill: '#52c41a', fontSize: 11 }} />}
-              {p90Day !== null && <ReferenceLine x={p90Day} stroke="#faad14" strokeDasharray="4 4" label={{ value: `P90 ${p90Day}d`, position: 'top', fill: '#faad14', fontSize: 11 }} />}
-            </AreaChart>
-          </ResponsiveContainer>
-        </Card>
-      )}
+  return (
+    <div className="ws-stack">
+      <div className="ws-kpi-band ws-kpi-band--cols-3" role="region" aria-label="核心效能指标">
+        <button
+          type="button"
+          className={`ws-kpi-item ws-kpi-item--interactive ws-kpi-item--${metricsMergeTone}`}
+          onClick={() => onDrillDown({ state: 'merged' })}
+        >
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <MetricTitle title="合并率" definitionKey="merge_rate" />
+          </span>
+          <span className="ws-kpi-value">{(data.merge_rate * 100).toFixed(1)}%</span>
+        </button>
 
-      {slowestChartData.length > 0 && (
-        <Card title="最慢合并 PR Top 10（created → merged）" style={{ marginBottom: 24 }}>
-          <ResponsiveContainer width="100%" height={Math.max(260, slowestChartData.length * 34)}>
-            <BarChart data={slowestChartData} layout="vertical" margin={{ top: 8, right: 24, left: 8, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-              <XAxis type="number" tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12 }} />
-              <YAxis type="category" dataKey="name" width={240} tick={{ fontSize: 11 }} />
-              <RechartsTooltip formatter={(v) => formatHours(Number(v))} />
-              <Bar dataKey="hours" name="合并耗时" radius={[0, 3, 3, 0]}>
-                {slowestChartData.map((entry, i) => (
-                  <Cell key={i} fill={entry.hours >= 72 ? '#ff4d4f' : entry.hours >= 24 ? '#faad14' : '#52c41a'} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
+        <button
+          type="button"
+          className={`ws-kpi-item ws-kpi-item--interactive ws-kpi-item--${metricsBacklogTone}`}
+          onClick={() => onDrillDown({ state: 'open' })}
+        >
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <MetricTitle title="积压指数" definitionKey="backlog_index" />
+          </span>
+          <span className="ws-kpi-value">{data.backlog_index.toFixed(1)} 天</span>
+        </button>
+
+        <button
+          type="button"
+          className="ws-kpi-item ws-kpi-item--interactive ws-kpi-item--brand"
+          onClick={() => onDrillDown({ state: 'merged' })}
+        >
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <MetricTitle title="已分析 PR 数" definitionKey="analyzed_pr_count" />
+          </span>
+          <span className="ws-kpi-value">{(data.total_cycle_hours?.count || 0).toLocaleString()}</span>
+        </button>
+      </div>
+
+      <section className="ws-section-card" aria-label="百分位指标（小时）">
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h4 className="ws-section-title">百分位指标（小时）</h4>
+          </div>
+          <div className="ws-section-actions">
+            <Tag color="blue" style={{ marginInlineEnd: 0 }}>近 {period} 天</Tag>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <div className="ws-bento-7-5 ws-bento-align-start">
+            <div className="ws-chart-stage">
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={percentileChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={{ stroke: palette.axis }} tickLine={false} />
+                  <YAxis tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={false} tickLine={false} />
+                  <RechartsTooltip formatter={(v) => formatHours(Number(v))} contentStyle={chartTooltipStyle(palette)} cursor={{ fill: palette.brandSoft }} />
+                  <Legend wrapperStyle={{ color: palette.textSecondary }} />
+                  <Bar dataKey="P50" fill={palette.brand} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                  <Bar dataKey="P90" fill={palette.warning} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                  <Bar dataKey="均值" fill={palette.success} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="ws-table-scroll" tabIndex={0}>
+              <Table
+                dataSource={metricRows}
+                rowKey="key"
+                pagination={false}
+                size="small"
+                columns={[
+                  { title: '指标', dataIndex: 'label', key: 'label', width: 132 },
+                  { title: 'P50', key: 'p50', width: 68, align: 'right' as const, className: 'pr-num', render: (_, row) => formatHours(row.metric?.p50) },
+                  { title: 'P90', key: 'p90', width: 68, align: 'right' as const, className: 'pr-num', render: (_, row) => formatHours(row.metric?.p90) },
+                  { title: '平均值', key: 'avg', width: 72, align: 'right' as const, className: 'pr-num', render: (_, row) => formatHours(row.metric?.avg) },
+                  { title: '数量', key: 'count', width: 62, align: 'right' as const, className: 'pr-num', render: (_, row) => row.metric?.count || 0 },
+                ]}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {survivalCard && slowestCard ? (
+        <div className="ws-bento-2col">
+          {survivalCard}
+          {slowestCard}
+        </div>
+      ) : (
+        <>
+          {survivalCard}
+          {slowestCard}
+        </>
       )}
     </div>
   )
-}
+})
 
-const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown: (f: DrillDownFilters) => void }) => {
+const ContributorsTab = memo(function ContributorsTab({ period, onDrillDown }: PeriodTabProps) {
   const [authorCompany, setAuthorCompany] = useState<string | undefined>(undefined)
   const [reviewerCompany, setReviewerCompany] = useState<string | undefined>(undefined)
   const [authorPage, setAuthorPage] = useState(1)
   const [reviewerPage, setReviewerPage] = useState(1)
+  const [prevPeriod, setPrevPeriod] = useState(period)
+  if (prevPeriod !== period) {
+    setPrevPeriod(period)
+    if (authorPage !== 1) setAuthorPage(1)
+    if (reviewerPage !== 1) setReviewerPage(1)
+  }
   const pageSize = 20
 
-  const { data: authorData, isFetching: authorFetching } = hooks.usePRPipelineContributors(
+  const { data: authorResponse, isFetching: authorFetching } = hooks.usePRPipelineContributors(
     period, 'author', (authorPage - 1) * pageSize, pageSize, authorCompany,
   )
-  const { data: reviewerData, isFetching: reviewerFetching } = hooks.usePRPipelineContributors(
+  const { data: reviewerResponse, isFetching: reviewerFetching } = hooks.usePRPipelineContributors(
     period, 'reviewer', (reviewerPage - 1) * pageSize, pageSize, reviewerCompany,
   )
 
+  const authorData = useDeferredValue(authorResponse)
+  const reviewerData = useDeferredValue(reviewerResponse)
   const authors = authorData?.items || []
   const authorTotal = authorData?.total || 0
   const reviewers = reviewerData?.items || []
@@ -841,6 +1233,8 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
       dataIndex: 'pr_count',
       key: 'pr_count',
       width: 100,
+      align: 'right' as const,
+      className: 'pr-num',
       sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.pr_count - b.pr_count,
       render: (val: number, record: PRPipelineContributor) => (
         <a onClick={() => onDrillDown({ author: record.username })}>{val}</a>
@@ -851,6 +1245,8 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
       dataIndex: 'merged_count',
       key: 'merged_count',
       width: 100,
+      align: 'right' as const,
+      className: 'pr-num',
       sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.merged_count - b.merged_count,
       render: (val: number, record: PRPipelineContributor) => (
         <a onClick={() => onDrillDown({ author: record.username, state: 'merged' })}>{val}</a>
@@ -861,6 +1257,8 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
       dataIndex: 'lines_added',
       key: 'lines_added',
       width: 120,
+      align: 'right' as const,
+      className: 'pr-num',
       sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.lines_added - b.lines_added,
     },
     {
@@ -868,6 +1266,8 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
       dataIndex: 'lines_removed',
       key: 'lines_removed',
       width: 120,
+      align: 'right' as const,
+      className: 'pr-num',
       sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.lines_removed - b.lines_removed,
     },
   ]
@@ -893,6 +1293,8 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
       dataIndex: 'review_count',
       key: 'review_count',
       width: 120,
+      align: 'right' as const,
+      className: 'pr-num',
       sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.review_count - b.review_count,
     },
     {
@@ -900,14 +1302,17 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
       dataIndex: 'avg_first_response_hours',
       key: 'avg_first_response_hours',
       width: 150,
+      align: 'right' as const,
+      className: 'pr-num',
       render: (hours: number | null) => formatHours(hours),
       sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => (a.avg_first_response_hours || 0) - (b.avg_first_response_hours || 0),
     },
   ]
 
   return (
-    <div>
+    <div className="ws-bento-7-5 ws-bento-align-start">
       <Card
+        variant="borderless"
         title="作者"
         extra={
           <Select
@@ -923,24 +1328,28 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
             ]}
           />
         }
-        style={{ marginBottom: 24 }}
       >
-        <Table
-          columns={authorColumns}
-          dataSource={authors}
-          loading={authorFetching}
-          rowKey="username"
-          pagination={{
-            current: authorPage,
-            pageSize,
-            total: authorTotal,
-            onChange: (p) => setAuthorPage(p),
-            showSizeChanger: false,
-          }}
-        />
+        <div className="ws-table-scroll" tabIndex={0}>
+          <Table
+            columns={authorColumns}
+            dataSource={authors}
+            loading={authorFetching || authorData !== authorResponse}
+            tableLayout="fixed"
+            scroll={authors.length > 0 ? { x: 780 } : undefined}
+            rowKey="username"
+            pagination={{
+              current: authorPage,
+              pageSize,
+              total: authorTotal,
+              onChange: (p) => setAuthorPage(p),
+              showSizeChanger: false,
+            }}
+          />
+        </div>
       </Card>
 
       <Card
+        variant="borderless"
         title="评审人"
         extra={
           <Select
@@ -957,25 +1366,29 @@ const ContributorsTab = ({ period, onDrillDown }: { period: number; onDrillDown:
           />
         }
       >
-        <Table
-          columns={reviewerColumns}
-          dataSource={reviewers}
-          loading={reviewerFetching}
-          rowKey="username"
-          pagination={{
-            current: reviewerPage,
-            pageSize,
-            total: reviewerTotal,
-            onChange: (p) => setReviewerPage(p),
-            showSizeChanger: false,
-          }}
-        />
+        <div className="ws-table-scroll" tabIndex={0}>
+          <Table
+            columns={reviewerColumns}
+            dataSource={reviewers}
+            loading={reviewerFetching || reviewerData !== reviewerResponse}
+            tableLayout="fixed"
+            scroll={reviewers.length > 0 ? { x: 530 } : undefined}
+            rowKey="username"
+            pagination={{
+              current: reviewerPage,
+              pageSize,
+              total: reviewerTotal,
+              onChange: (p) => setReviewerPage(p),
+              showSizeChanger: false,
+            }}
+          />
+        </div>
       </Card>
     </div>
   )
-}
+})
 
-const SyncButton = ({ daysBack }: { daysBack: number }) => {
+const SyncButton = memo(function SyncButton({ daysBack }: { daysBack: number }) {
   const syncMutation = hooks.usePRPipelineSync()
   const { data: syncStatus } = hooks.usePRPipelineSyncStatus()
   const isSyncing = syncStatus?.running || syncMutation.isPending
@@ -1001,7 +1414,7 @@ const SyncButton = ({ daysBack }: { daysBack: number }) => {
 
   return (
     <GlassAction
-      icon={<SyncOutlined spin={isSyncing} />}
+      icon={isSyncing ? <LoadingRing /> : <SyncOutlined />}
       aria-busy={isSyncing}
       disabled={isSyncing}
       onClick={handleSync}
@@ -1009,6 +1422,13 @@ const SyncButton = ({ daysBack }: { daysBack: number }) => {
       {isSyncing ? '同步中…' : '同步数据'}
     </GlassAction>
   )
+})
+
+// Commit the tab selection first. Ant keeps visited panels mounted, so this
+// only defers their first mount and never clears filters on a return visit.
+function DeferredPanel({ children }: { children: ReactNode }) {
+  const ready = useDeferredValue(true, false)
+  return ready ? children : <LoadingState />
 }
 
 const PRPipelineBoard = () => {
@@ -1020,13 +1440,21 @@ const PRPipelineBoard = () => {
   const [listPage, setListPage] = useState(1)
   const [listPageSize, setListPageSize] = useState(20)
 
-  const handleDrillDown = (filters: DrillDownFilters) => {
+  const handleFiltersChange = useCallback((filters: DrillDownFilters) => {
     setListFilters(filters)
     setListPage(1)
+  }, [])
+  const handlePageChange = useCallback((page: number, size: number) => {
+    setListPage(page)
+    setListPageSize(size)
+  }, [])
+  const handleDrillDown = useCallback((filters: DrillDownFilters) => {
+    handleFiltersChange(filters)
     setActiveTab('list')
-  }
+  }, [handleFiltersChange])
 
-  const tabItems = [
+  // Keep pane elements referentially stable when only the active key changes.
+  const tabItems = useMemo(() => [
     {
       key: 'overview',
       label: (
@@ -1035,7 +1463,7 @@ const PRPipelineBoard = () => {
             <span>概览</span>
           </Space>
       ),
-      children: <OverviewTab period={overviewPeriod} onDrillDown={handleDrillDown} />,
+      children: <OverviewTab period={overviewPeriod} onDrillDown={handleDrillDown} onSwitchTab={setActiveTab} />,
     },
     {
       key: 'kanban',
@@ -1045,7 +1473,7 @@ const PRPipelineBoard = () => {
             <span>看板</span>
           </Space>
       ),
-      children: <KanbanTab onDrillDown={handleDrillDown} />,
+      children: <DeferredPanel><KanbanTab onDrillDown={handleDrillDown} /></DeferredPanel>,
     },
     {
       key: 'list',
@@ -1056,13 +1484,15 @@ const PRPipelineBoard = () => {
           </Space>
       ),
       children: (
-        <ListTab
-          filters={listFilters}
-          onFiltersChange={(f) => { setListFilters(f); setListPage(1) }}
-          page={listPage}
-          pageSize={listPageSize}
-          onPageChange={(p, ps) => { setListPage(p); setListPageSize(ps) }}
-        />
+        <DeferredPanel>
+          <ListTab
+            filters={listFilters}
+            onFiltersChange={handleFiltersChange}
+            page={listPage}
+            pageSize={listPageSize}
+            onPageChange={handlePageChange}
+          />
+        </DeferredPanel>
       ),
     },
     {
@@ -1073,7 +1503,7 @@ const PRPipelineBoard = () => {
             <span>指标</span>
           </Space>
       ),
-      children: <MetricsTab period={metricsPeriod} onDrillDown={handleDrillDown} />,
+      children: <DeferredPanel><MetricsTab period={metricsPeriod} onDrillDown={handleDrillDown} /></DeferredPanel>,
     },
     {
       key: 'contributors',
@@ -1083,9 +1513,10 @@ const PRPipelineBoard = () => {
             <span>贡献者</span>
           </Space>
       ),
-      children: <ContributorsTab period={contributorsPeriod} onDrillDown={handleDrillDown} />,
+      children: <DeferredPanel><ContributorsTab period={contributorsPeriod} onDrillDown={handleDrillDown} /></DeferredPanel>,
     },
-  ]
+  ], [overviewPeriod, metricsPeriod, contributorsPeriod, listFilters, listPage, listPageSize,
+    handleDrillDown, handleFiltersChange, handlePageChange])
 
   const periods = {
     overview: [overviewPeriod, setOverviewPeriod],
@@ -1095,7 +1526,7 @@ const PRPipelineBoard = () => {
   const period = periods[activeTab as keyof typeof periods]
 
   return (
-    <div className="pr-board">
+    <div className="pr-board ws-container-scope ws-stack">
       <div className="pr-heading">
         <div>
           <Title level={3}>PR 流水线看板</Title>
@@ -1107,7 +1538,12 @@ const PRPipelineBoard = () => {
         </div>
       </div>
 
-      <Tabs className="workspace-tabs" activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
+      <Tabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        className="workspace-tabs pr-view-switch"
+        items={tabItems}
+      />
     </div>
   )
 }

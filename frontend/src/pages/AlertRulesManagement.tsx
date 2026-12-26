@@ -1,13 +1,17 @@
 import { responseErrorText } from '../utils/requestError'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
-  Button, Card, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space,
+  Button, Card, Col, Empty, Form, Input, InputNumber, Modal, Popconfirm, Row, Segmented, Select, Space,
   Switch, Table, Tag, Typography, message, Divider, Radio,
 } from 'antd'
-import { DeleteOutlined, EditOutlined, HistoryOutlined, PlusOutlined, MinusCircleOutlined } from '@ant-design/icons'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import {
+  DeleteOutlined, EditOutlined, HistoryOutlined, PlusOutlined, MinusCircleOutlined,
+  ReloadOutlined, SearchOutlined,
+} from '@ant-design/icons'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
 import dayjs from 'dayjs'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import {
   AlertRule, AlertRuleCreate, AlertRuleUpdate, AlertCondition, AlertHistory,
   METRIC_FIELD_OPTIONS, OPERATOR_OPTIONS,
@@ -17,9 +21,12 @@ import { getEnabledResourceClusters, getClusterSummary, ResourceNodeInfo } from 
 
 const { Text, Title } = Typography
 
+type RuleStatusFilter = 'all' | 'enabled' | 'disabled'
+
 const newCondition = (): AlertCondition => ({ metric_field: 'npu_utilization', operator: '>', threshold: 0, is_exclude: false })
 
 function AlertRulesManagement() {
+  const queryClient = useQueryClient()
   const [form] = Form.useForm()
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRule, setEditingRule] = useState<AlertRule | null>(null)
@@ -27,15 +34,27 @@ function AlertRulesManagement() {
   const [historyRuleId, setHistoryRuleId] = useState<number | null>(null)
   const [clusterNodes, setClusterNodes] = useState<ResourceNodeInfo[]>([])
   const [nodesLoading, setNodesLoading] = useState(false)
+  const [searchText, setSearchText] = useState('')
+  const [statusFilter, setStatusFilter] = useState<RuleStatusFilter>('all')
+  const [clusterFilter, setClusterFilter] = useState<number | 'global' | undefined>(undefined)
 
   // Condition groups local state
   const [groups, setGroups] = useState<{ logic: string; conditions: AlertCondition[] }[]>([
     { logic: 'AND', conditions: [newCondition()] },
   ])
 
-  const { data: rules = [], isLoading: rulesLoading } = useQuery({ queryKey: ['alert-rules'], queryFn: getAlertRules })
+  const {
+    data: rules = [],
+    isLoading: rulesLoading,
+    isFetching: rulesFetching,
+    refetch: refetchRules,
+  } = useQuery({ queryKey: ['alert-rules'], queryFn: getAlertRules })
   const { data: clusters = [] } = useQuery({ queryKey: ['resource-clusters-enabled'], queryFn: getEnabledResourceClusters })
-  const { data: ruleHistories = [] } = useQuery({
+  const {
+    data: ruleHistories = [],
+    isLoading: historyLoading,
+    isFetching: historyFetching,
+  } = useQuery({
     queryKey: ['alert-rule-history', historyRuleId],
     queryFn: () => (historyRuleId ? getAlertRuleHistory(historyRuleId) : Promise.resolve([])),
     enabled: !!historyRuleId,
@@ -43,17 +62,32 @@ function AlertRulesManagement() {
 
   const createMutation = useMutation({
     mutationFn: createAlertRule,
-    onSuccess: () => { message.success('已创建'); setModalOpen(false); form.resetFields(); setGroups([{ logic: 'AND', conditions: [newCondition()] }]) },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['alert-rules'] })
+      message.success('已创建')
+      setModalOpen(false)
+      form.resetFields()
+      setGroups([{ logic: 'AND', conditions: [newCondition()] }])
+    },
     onError: (e) => message.error(responseErrorText(e) || '创建失败'),
   })
   const updateMutation = useMutation({
     mutationFn: ({ id, data }: { id: number; data: AlertRuleUpdate }) => updateAlertRule(id, data),
-    onSuccess: () => { message.success('已更新'); setModalOpen(false); setEditingRule(null); form.resetFields() },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['alert-rules'] })
+      message.success('已更新')
+      setModalOpen(false)
+      setEditingRule(null)
+      form.resetFields()
+    },
     onError: (e) => message.error(responseErrorText(e) || '更新失败'),
   })
   const deleteMutation = useMutation({
     mutationFn: deleteAlertRule,
-    onSuccess: () => message.success('已删除'),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['alert-rules'] })
+      message.success('已删除')
+    },
     onError: () => message.error('删除失败'),
   })
 
@@ -67,6 +101,7 @@ function AlertRulesManagement() {
 
   const openCreateModal = () => {
     setEditingRule(null)
+    setClusterNodes([])
     form.resetFields()
     form.setFieldsValue({ enabled: true, notify_email: true })
     setGroups([{ logic: 'AND', conditions: [newCondition()] }])
@@ -100,12 +135,54 @@ function AlertRulesManagement() {
 
   const fm = (field: string) => METRIC_FIELD_OPTIONS.find(o => o.value === field)?.label || field
 
+  const clusterNameById = useMemo(
+    () => new Map(clusters.map(c => [c.id, c.name])),
+    [clusters],
+  )
+
+  const kpiStats = useMemo(() => {
+    const total = rules.length
+    const enabled = rules.filter(r => r.enabled).length
+    const paused = total - enabled
+    const emailEnabled = rules.filter(r => r.notify_email).length
+    const triggered = rules.filter(r => Boolean(r.last_triggered_at)).length
+    const recentTriggered = rules.filter(
+      r => r.last_triggered_at && dayjs().diff(dayjs(r.last_triggered_at), 'hour') < 24,
+    ).length
+    return { total, enabled, paused, emailEnabled, triggered, recentTriggered }
+  }, [rules])
+
+  const hasActiveFilters = Boolean(searchText.trim() || statusFilter !== 'all' || clusterFilter !== undefined)
+
+  const filteredRules = useMemo(() => {
+    const keyword = searchText.trim().toLowerCase()
+    return rules.filter(rule => {
+      if (statusFilter === 'enabled' && !rule.enabled) return false
+      if (statusFilter === 'disabled' && rule.enabled) return false
+      if (clusterFilter === 'global' && rule.cluster_id !== null) return false
+      if (typeof clusterFilter === 'number' && rule.cluster_id !== clusterFilter) return false
+      if (!keyword) return true
+      const clusterName = rule.cluster_id ? (clusterNameById.get(rule.cluster_id) ?? String(rule.cluster_id)) : '全部集群'
+      const metricLabels = (rule.groups || []).flatMap(g =>
+        g.conditions.map(c => `${c.metric_field} ${fm(c.metric_field)}`),
+      )
+      return [rule.name, rule.node_name ?? '', clusterName, ...metricLabels]
+        .some(value => value.toLowerCase().includes(keyword))
+    })
+  }, [rules, statusFilter, clusterFilter, searchText, clusterNameById])
+
+  const resetFilters = () => {
+    setSearchText('')
+    setStatusFilter('all')
+    setClusterFilter(undefined)
+  }
+
   const rulesColumns: ColumnsType<AlertRule> = [
     { title: '名称', dataIndex: 'name', width: 160 },
     { title: '条件', width: 280, render: (_, r) => (
-      <Space size={[2, 2]} wrap>
+      <Space size={[4, 4]} wrap>
         {(r.groups || []).map((g, gi) => (
-          <Tag key={gi} color="blue" style={{ marginBottom: 2 }}>
+          <Tag bordered={false} key={gi} color="blue" style={{ marginBottom: 2, marginInlineEnd: 0 }}>
             {gi > 0 && <Text type="secondary" style={{ fontSize: 10 }}>AND </Text>}
             {g.conditions.map((c, ci) => (
               <span key={ci}>
@@ -118,17 +195,17 @@ function AlertRulesManagement() {
         ))}
       </Space>
     )},
-    { title: '集群', dataIndex: 'cluster_id', width: 110, render: v => v ? <Tag color="green">{clusters.find(c => c.id === v)?.name || v}</Tag> : <Tag color="blue">全部</Tag> },
-    { title: '节点', dataIndex: 'node_name', width: 150, render: v => v ? <Tag color="purple">{v}</Tag> : <Text type="secondary">集群级</Text> },
-    { title: '启用', dataIndex: 'enabled', width: 60, render: v => <Tag color={v ? 'green' : 'default'}>{v ? '是' : '否'}</Tag> },
-    { title: '上次触发', dataIndex: 'last_triggered_at', width: 130, render: v => v ? dayjs(v).format('MM-DD HH:mm') : <Text type="secondary">-</Text> },
+    { title: '集群', dataIndex: 'cluster_id', width: 110, render: v => v ? <Tag bordered={false} color="green">{clusterNameById.get(v) || v}</Tag> : <Tag bordered={false} color="blue">全部</Tag> },
+    { title: '节点', dataIndex: 'node_name', width: 150, render: v => v ? <Tag bordered={false} color="purple">{v}</Tag> : <Text type="secondary">集群级</Text> },
+    { title: '启用', dataIndex: 'enabled', width: 60, render: v => <Tag bordered={false} color={v ? 'green' : 'default'}>{v ? '是' : '否'}</Tag> },
+    { title: '上次触发', dataIndex: 'last_triggered_at', width: 130, render: v => v ? <span style={{ fontVariantNumeric: 'tabular-nums' }}>{dayjs(v).format('MM-DD HH:mm')}</span> : <Text type="secondary">-</Text> },
     {
       title: '操作', width: 200, render: (_, r) => (
         <Space>
           <Button size="small" icon={<EditOutlined />} onClick={() => openEditModal(r)}>编辑</Button>
           <Button size="small" icon={<HistoryOutlined />} onClick={() => openHistoryModal(r.id)}>历史</Button>
           <Popconfirm title="确认删除？" onConfirm={() => deleteMutation.mutate(r.id)}>
-            <Button size="small" danger icon={<DeleteOutlined />} />
+            <Button size="small" danger icon={<DeleteOutlined />} aria-label={`删除告警规则 ${r.name}`} />
           </Popconfirm>
         </Space>
       ),
@@ -137,47 +214,213 @@ function AlertRulesManagement() {
 
   const historyColumns: ColumnsType<AlertHistory> = [
     { title: '规则', dataIndex: 'rule_name', width: 120 },
-    { title: '实际值', dataIndex: 'actual_value', width: 100, render: v => <Text style={{ color: '#ff4d4f', fontWeight: 'bold' }}>{v}</Text> },
+    { title: '实际值', dataIndex: 'actual_value', width: 100, render: v => <Text style={{ color: 'var(--status-danger)', fontWeight: 'bold', fontVariantNumeric: 'tabular-nums' }}>{v}</Text> },
     { title: '集群', dataIndex: 'cluster_name', width: 120, render: v => v || '-' },
     { title: '节点', dataIndex: 'node_name', width: 140, render: v => v || '-' },
-    { title: '触发时间', dataIndex: 'triggered_at', width: 160, render: v => dayjs(v).format('YYYY-MM-DD HH:mm:ss') },
-    { title: '通知', dataIndex: 'notification_sent', width: 70, render: (v, r) => v ? <Tag color="green">已发</Tag> : <Tag color="red" title={r.notification_error || ''}>失败</Tag> },
+    { title: '触发时间', dataIndex: 'triggered_at', width: 160, render: v => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{dayjs(v).format('YYYY-MM-DD HH:mm:ss')}</span> },
+    { title: '通知', dataIndex: 'notification_sent', width: 70, render: (v, r) => v ? <Tag bordered={false} color="green">已发</Tag> : <Tag bordered={false} color="red" title={r.notification_error || ''}>失败</Tag> },
   ]
 
   return (
-    <div>
-      <Card>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div><Title level={4}>告警规则</Title><Text type="secondary">条件组: 组间 AND，组内 AND/OR，支持 NOT 排除</Text></div>
+    <div className="stripe-page-container ws-container-scope ws-stack">
+      <div>
+        <Title level={4} style={{ margin: '0 0 4px' }}>告警规则</Title>
+        <Text type="secondary">条件组: 组间 AND，组内 AND/OR，支持 NOT 排除</Text>
+      </div>
+
+      {/* Client-derived 4-col KPI summary band */}
+      <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="告警规则概览">
+        <button
+          type="button"
+          className={`ws-kpi-item${statusFilter === 'all' ? ' is-active' : ''}`}
+          aria-pressed={statusFilter === 'all'}
+          onClick={() => setStatusFilter('all')}
+        >
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <span>规则总数</span>
+          </span>
+          <span className="ws-kpi-value">{kpiStats.total}</span>
+          <span className="ws-kpi-meta">邮件通知 {kpiStats.emailEnabled} 条</span>
+        </button>
+
+        <button
+          type="button"
+          className={`ws-kpi-item ws-kpi-item--success${statusFilter === 'enabled' ? ' is-active' : ''}`}
+          aria-pressed={statusFilter === 'enabled'}
+          onClick={() => setStatusFilter('enabled')}
+        >
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <span>已启用</span>
+          </span>
+          <span className="ws-kpi-value">{kpiStats.enabled}</span>
+          <span className="ws-kpi-meta">
+            {kpiStats.total > 0 ? `启用占比 ${Math.round((kpiStats.enabled / kpiStats.total) * 100)}%` : '暂无规则'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`ws-kpi-item ws-kpi-item--warning${statusFilter === 'disabled' ? ' is-active' : ''}`}
+          aria-pressed={statusFilter === 'disabled'}
+          onClick={() => setStatusFilter('disabled')}
+        >
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <span>已暂停</span>
+          </span>
+          <span className="ws-kpi-value">{kpiStats.paused}</span>
+          <span className="ws-kpi-meta">当前未参与巡检</span>
+        </button>
+
+        <div className={`ws-kpi-item ${kpiStats.recentTriggered > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--brand'}`}>
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <span>触发统计</span>
+          </span>
+          <span className="ws-kpi-value">{kpiStats.triggered}</span>
+          <span className="ws-kpi-meta">近 24h 触发 {kpiStats.recentTriggered} 条</span>
+        </div>
+      </section>
+
+      {/* Unified Command Bar */}
+      <section className="ws-command-bar ws-command-bar--subtle" aria-label="告警规则筛选与操作">
+        <div className="ws-command-bar__start">
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="搜索规则名称、节点或指标…"
+            value={searchText}
+            onChange={e => setSearchText(e.target.value)}
+            style={{ width: 240, maxWidth: '100%' }}
+          />
+          <Select<number | 'global'>
+            allowClear
+            placeholder="筛选集群范围"
+            style={{ minWidth: 160 }}
+            value={clusterFilter}
+            onChange={setClusterFilter}
+            options={[
+              { label: '全部集群规则', value: 'global' },
+              ...clusters.map(c => ({ label: c.name, value: c.id })),
+            ]}
+          />
+          <Segmented
+            aria-label="按启用状态筛选"
+            value={statusFilter}
+            onChange={v => setStatusFilter(v as RuleStatusFilter)}
+            options={[
+              { label: '全部', value: 'all' },
+              { label: '已启用', value: 'enabled' },
+              { label: '已暂停', value: 'disabled' },
+            ]}
+          />
+          {hasActiveFilters && (
+            <Button onClick={resetFilters}>重置筛选</Button>
+          )}
+        </div>
+        <div className="ws-command-bar__end">
+          <Button icon={<ReloadOutlined />} loading={rulesFetching} onClick={() => void refetchRules()}>
+            刷新
+          </Button>
+          <span className="ws-command-bar__divider" aria-hidden="true" />
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>新增规则</Button>
         </div>
-        <Table<AlertRule> rowKey="id" loading={rulesLoading} dataSource={rules} columns={rulesColumns} scroll={{ x: 1200 }} locale={{ emptyText: <Empty description="暂无告警规则" /> }} />
-      </Card>
+      </section>
+
+      {/* Framed Table */}
+      <section
+        className="ws-section-card ws-section-card--flush"
+        style={{ position: 'relative' }}
+        aria-busy={rulesFetching || undefined}
+      >
+        {rulesFetching && rules.length > 0 && <RefreshProgress label="正在刷新告警规则" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h2 className="ws-section-title">规则列表</h2>
+          </div>
+          <div className="ws-section-actions">
+            <Tag bordered={false}>
+              {hasActiveFilters ? `显示 ${filteredRules.length} / ${rules.length} 条` : `共 ${rules.length} 条`}
+            </Tag>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          {rulesLoading && rules.length === 0 ? (
+            <LoadingState layout="section" label="正在加载告警规则…" />
+          ) : (
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="告警规则列表">
+              <Table<AlertRule>
+                className="workspace-table"
+                rowKey="id"
+                dataSource={filteredRules}
+                columns={rulesColumns}
+                scroll={filteredRules.length > 0 ? { x: 1080 } : undefined}
+                locale={{
+                  emptyText: hasActiveFilters ? (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选条件下暂无匹配规则" style={{ padding: '24px 0' }}>
+                      <Button size="small" onClick={resetFilters}>重置筛选</Button>
+                    </Empty>
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无告警规则" style={{ padding: '24px 0' }} />
+                  ),
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* Create/Edit Modal */}
       <Modal title={editingRule ? '编辑告警规则' : '新增告警规则'} open={modalOpen}
         onCancel={() => { setModalOpen(false); setEditingRule(null); form.resetFields() }}
         onOk={submitForm} confirmLoading={createMutation.isPending || updateMutation.isPending}
-        width={800} destroyOnClose
+        width={800} destroyOnHidden
       >
         <Form form={form} layout="vertical">
           <Form.Item name="name" label="规则名称" rules={[{ required: true }]}><Input placeholder="例如：节点高负载告警" /></Form.Item>
-          <Space style={{ width: '100%' }} size="middle">
-            <Form.Item name="cluster_id" label="集群" style={{ width: 220 }}>
-              <Select allowClear placeholder="全部集群" options={clusters.map(c => ({ label: c.name, value: c.id }))} onChange={loadClusterNodes} />
-            </Form.Item>
-            <Form.Item name="node_name" label="节点" style={{ width: 200 }}>
-              <Select allowClear placeholder="全部节点" loading={nodesLoading}
-                options={clusterNodes.filter(n => n.total.npu > 0).map(n => ({ label: n.node_name, value: n.node_name }))} />
-            </Form.Item>
-          </Space>
-          <Form.Item name="enabled" label="启用" valuePropName="checked"><Switch /></Form.Item>
-          <Form.Item name="notify_email" label="邮件通知" valuePropName="checked"><Switch /></Form.Item>
-          <Form.Item name="notification_email" label="通知邮箱" extra="留空使用账号邮箱"><Input placeholder="user@example.com" /></Form.Item>
+          <Row gutter={[16, 0]}>
+            <Col xs={24} sm={12}>
+              <Form.Item name="cluster_id" label="集群">
+                <Select
+                  allowClear
+                  placeholder="全部集群"
+                  options={clusters.map(c => ({ label: c.name, value: c.id }))}
+                  onChange={(clusterId) => {
+                    form.setFieldValue('node_name', undefined)
+                    loadClusterNodes(clusterId ?? null)
+                  }}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item name="node_name" label="节点">
+                <Select allowClear placeholder="全部节点" loading={nodesLoading}
+                  options={clusterNodes.filter(n => n.total.npu > 0).map(n => ({ label: n.node_name, value: n.node_name }))} />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={[16, 0]}>
+            <Col xs={12} sm={6}>
+              <Form.Item name="enabled" label="启用" valuePropName="checked"><Switch /></Form.Item>
+            </Col>
+            <Col xs={12} sm={6}>
+              <Form.Item name="notify_email" label="邮件通知" valuePropName="checked"><Switch /></Form.Item>
+            </Col>
+          </Row>
+          <Form.Item
+            name="notification_email"
+            label="通知邮箱"
+            extra="留空使用账号邮箱"
+            rules={[{ type: 'email', message: '请输入有效的邮箱地址' }]}
+          >
+            <Input placeholder="user@example.com" />
+          </Form.Item>
 
           <Divider orientation="left" plain>条件组（组间 AND）</Divider>
           {groups.map((group, gi) => (
-            <Card key={gi} size="small" style={{ marginBottom: 8, background: '#fafafa' }}
+            <Card key={gi} size="small" variant="outlined" style={{ marginBottom: 12, background: 'var(--surface-subtle)', borderColor: 'var(--border-subtle)' }}
               title={<Space>
                 <Text strong>组 {gi + 1}</Text>
                 <Radio.Group size="small" value={group.logic}
@@ -190,8 +433,8 @@ function AlertRulesManagement() {
                 onClick={() => setGroups(groups.filter((_, i) => i !== gi))}>删除组</Button>}
             >
               {group.conditions.map((cond, ci) => (
-                <Space key={ci} style={{ width: '100%', marginBottom: 4 }} align="start" wrap>
-                  {cond.is_exclude && <Tag color="red" style={{ marginTop: 4 }}>NOT</Tag>}
+                <Space key={ci} style={{ width: '100%', marginBottom: 8 }} align="center" wrap>
+                  {cond.is_exclude && <Tag bordered={false} color="red" style={{ marginInlineEnd: 0 }}>NOT</Tag>}
                   <Select style={{ width: 170 }} value={cond.metric_field}
                     onChange={v => { const gs = [...groups]; gs[gi].conditions[ci].metric_field = v; setGroups(gs) }}
                     options={METRIC_FIELD_OPTIONS} />
@@ -205,6 +448,7 @@ function AlertRulesManagement() {
                     {cond.is_exclude ? '排除中' : '排除'}
                   </Button>
                   {group.conditions.length > 1 && <Button size="small" danger icon={<MinusCircleOutlined />}
+                    aria-label="删除条件"
                     onClick={() => {
                       const gs = [...groups];
                       gs[gi].conditions = gs[gi].conditions.filter((_, i) => i !== ci);
@@ -227,7 +471,24 @@ function AlertRulesManagement() {
 
       {/* History Modal */}
       <Modal title="告警触发历史" open={historyModalOpen} onCancel={() => { setHistoryModalOpen(false); setHistoryRuleId(null) }} footer={null} width={960}>
-        <Table<AlertHistory> rowKey="id" dataSource={ruleHistories} columns={historyColumns} pagination={{ pageSize: 10 }} scroll={{ x: 700 }} locale={{ emptyText: <Empty description="暂无触发记录" /> }} />
+        <div style={{ position: 'relative' }} aria-busy={historyFetching || undefined}>
+          {historyFetching && ruleHistories.length > 0 && <RefreshProgress label="正在刷新触发历史" />}
+          {historyLoading && ruleHistories.length === 0 ? (
+            <LoadingState layout="section" label="正在加载触发历史…" />
+          ) : (
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="告警触发历史列表">
+              <Table<AlertHistory>
+                className="workspace-table"
+                rowKey="id"
+                dataSource={ruleHistories}
+                columns={historyColumns}
+                pagination={{ pageSize: 10 }}
+                scroll={ruleHistories.length > 0 ? { x: 700 } : undefined}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无触发记录" style={{ padding: '24px 0' }} /> }}
+              />
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   )

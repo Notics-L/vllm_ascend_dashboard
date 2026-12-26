@@ -16,7 +16,13 @@ export type IssueDependencyNode = Node<IssueDependencyData, 'dependency'>
 export const ISSUE_CASE_SPACING = 76
 const ISSUE_HEIGHT = 180
 const CASE_HEIGHT = 64
-const progressColors = { 已结束: '#8c8c8c', 已解决: '#389e0d', 未解决: '#cf1322', 处理中: '#1677ff', 待处理: '#8c8c8c' }
+const progressColors = {
+  已结束: 'var(--text-tertiary)',
+  已解决: 'var(--status-success)',
+  未解决: 'var(--status-danger)',
+  处理中: 'var(--brand-600)',
+  待处理: 'var(--text-tertiary)',
+}
 
 export function buildIssueDependencyGraph(issue: DailyIssueItem, records: DailyFailedCase[]): { nodes: IssueDependencyNode[]; edges: Edge[] } {
   const failures = [...new Map(records.filter((row) => row.runId === issue.runId).slice().reverse().map((row) => [JSON.stringify([row.name, row.hardware, row.group, row.vllmVersion]), row])).values()]
@@ -25,7 +31,7 @@ export function buildIssueDependencyGraph(issue: DailyIssueItem, records: DailyF
     id: 'issue', type: 'dependency', position: { x: failures.length ? 420 : 0, y: centerY - ISSUE_HEIGHT / 2 },
     data: {
       kind: 'issue', title: `#${issue.number}`, subtitle: 'Issue', status: issue.state === 'open' ? 'open' : 'close',
-      color: issue.state === 'open' ? '#1677ff' : '#8c8c8c',
+      color: issue.state === 'open' ? 'var(--brand-600)' : 'var(--text-tertiary)',
       caseCount: failures.length, resolvedCount: failures.filter((row) => row.processingProgress === '已解决').length,
     },
   }]

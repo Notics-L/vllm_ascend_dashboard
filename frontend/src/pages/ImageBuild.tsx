@@ -85,7 +85,7 @@ const triggerRecordColumns: ProColumns<ImageBuildTriggerRecord>[] = [
     title: '触发时间',
     dataIndex: 'triggered_at',
     width: 170,
-    render: (_, record) => formatTimezone(record.triggered_at),
+    render: (_, record) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatTimezone(record.triggered_at)}</span>,
   },
   { title: 'Workflow 分支', dataIndex: 'workflow_branch', width: 160 },
   { title: '触发人', dataIndex: 'username', width: 100 },
@@ -377,7 +377,7 @@ function BuildTriggerForm({
                   ) : recommendationQuery.isPending ? (
                     <Typography.Text type="secondary">正在读取 Daily 推荐…</Typography.Text>
                   ) : recommendation ? (
-                    <Descriptions size="small" column={1} items={[
+                    <Descriptions size="small" column={1} contentStyle={{ fontVariantNumeric: 'tabular-nums' }} items={[
                       {
                         key: 'sha',
                         label: '推荐 SHA',
@@ -496,7 +496,7 @@ function TriggerRecordDetail({ id, onClose }: { id: number; onClose: () => void 
       )}
       {record && (
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
+          <Descriptions size="small" column={{ xs: 1, sm: 2 }} contentStyle={{ fontVariantNumeric: 'tabular-nums' }} items={[
             { key: 'time', label: '触发时间', children: formatTimezone(record.triggered_at) },
             { key: 'user', label: '触发人', children: record.username },
             { key: 'task', label: '任务 ID', children: record.task_id },
@@ -538,7 +538,16 @@ function TriggerRecordDetail({ id, onClose }: { id: number; onClose: () => void 
           ]} />
           <Typography.Text strong>Workflow 参数</Typography.Text>
           {snapshot
-            ? <pre style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            ? <pre style={{
+                margin: 0,
+                padding: '12px 14px',
+                borderRadius: 8,
+                background: 'var(--surface-subtle)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-primary)',
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'anywhere',
+              }}>
                 {JSON.stringify(snapshot.inputs, null, 2)}
               </pre>
             : <Typography.Text type="secondary">该记录未保存参数快照</Typography.Text>}
@@ -679,7 +688,7 @@ function BuildTriggerTasks() {
       title: '更新时间',
       key: 'update_at',
       width: 175,
-      render: (_, task) => formatTimezone(task.update_at),
+      render: (_, task) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatTimezone(task.update_at)}</span>,
     },
   ]
   if (canManage) {
@@ -786,7 +795,7 @@ function BuildTriggerTasks() {
         </>
       ) : (
         <>
-          <Flex className="daily-cases-actions" align="center" gap={8} wrap>
+          <Flex className="daily-cases-actions" align="center" justify="space-between" gap={12} wrap>
             {canManage && (
               <Space size={8} wrap>
                 <Button color="primary" variant="outlined" icon={<PlusOutlined />} onClick={() => setEditor({})}>新增</Button>
@@ -844,6 +853,7 @@ function BuildTriggerTasks() {
               () => Promise.all([tasksQuery.refetch(), workflowsQuery.refetch()]),
               tasksQuery.isFetching || workflowsQuery.isFetching || removeTask.isPending,
               false,
+              tasksQuery,
             )}
             scroll={{ x: 'max-content' }}
             rowSelection={canManage ? {

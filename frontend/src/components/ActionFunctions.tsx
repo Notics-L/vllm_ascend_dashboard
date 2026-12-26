@@ -94,10 +94,10 @@ export function WorkflowCreatePage() {
       <Button aria-label="返回函数列表" title="返回函数列表" icon={<ArrowLeftOutlined />} onClick={back} disabled={save.isPending} />
       <h1>{id ? '编辑函数' : '新建'}</h1>
     </header>
-    {permission.isPending ? <Spin /> : permission.isError || !permission.data ?
+    {permission.isPending ? <div className="quick-action-state"><Spin /></div> : permission.isError || !permission.data ?
       <Alert type="warning" showIcon message={permission.isError ? '权限加载失败' : '需要 Actions 模块操作权限'} /> :
       existing.isError ? <Alert type="error" showIcon message={getWorkflowActionError(existing.error)} /> :
-      id && !existing.data ? <Spin /> :
+      id && !existing.data ? <div className="quick-action-state"><Spin /></div> :
       <Form id="action-function-editor" className="function-form-panel" form={form} key={id ?? 'new'}
         layout="vertical"
         initialValues={
@@ -139,7 +139,7 @@ export function WorkflowCreatePage() {
             </div>
             <div className="function-editor-surface">
               <div className="function-editor-file"><CodeOutlined />function.py</div>
-              <Suspense fallback={<Spin />}>
+              <Suspense fallback={<div className="quick-action-state"><Spin /></div>}>
                 <Form.Item name="source" rules={[
                   { required: true, whitespace: true, message: '请输入函数代码' },
                   { max: 16000, message: '函数代码最多 16000 个字符' },
@@ -334,10 +334,10 @@ export default function ActionFunctions() {
         message={getWorkflowActionError(functions.error ?? permission.error ?? remove.error)} />}
       <ProTable<FunctionRow> className="daily-collection-table" size="small" rowKey="id" search={false}
         cardProps={false} toolBarRender={false} tableAlertRender={false} dataSource={functions.data ?? []}
-        loading={functions.isLoading} scroll={{ x: 760, y: 'var(--daily-collection-body-height)' }}
+        scroll={{ x: 760, y: 'var(--daily-collection-body-height)' }}
         rowSelection={allowed ? { selectedRowKeys: selected.map(row => row.id), preserveSelectedRowKeys: true,
           onChange: keys => setIds(keys.map(Number)) } : undefined}
-        {...dailyTableRefresh(functions.refetch, functions.isFetching, { defaultPageSize: 10, showSizeChanger: true })}
+        {...dailyTableRefresh(functions.refetch, functions.isFetching, { defaultPageSize: 10, showSizeChanger: true }, functions)}
         columns={[
           { title: '名称', dataIndex: 'name' },
           { title: '快捷执行', dataIndex: 'quick', width: 96, render: (_, row) => (

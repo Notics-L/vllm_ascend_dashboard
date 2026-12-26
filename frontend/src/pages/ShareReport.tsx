@@ -1,7 +1,8 @@
 import { errorText } from '../utils/requestError'
 import { useEffect, useState, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
-import { Spin, Alert, Typography, Button, Space, Tag, Divider, Descriptions } from 'antd'
+import { Alert, Typography, Button, Space, Tag, Divider, Descriptions } from 'antd'
+import { LoadingState } from '../components/LoadingFeedback'
 import { DownloadOutlined, ShareAltOutlined } from '@ant-design/icons'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -40,7 +41,7 @@ export default function ShareReport() {
   useEffect(() => { load() }, [load])
 
 
-  if (loading) return <div style={{ textAlign: 'center', padding: 100 }}><Spin size="large" tip="加载中..." /></div>
+  if (loading) return <LoadingState layout="page" label="正在加载报告…" />
   if (error) return <Alert message="错误" description={error} type="error" showIcon style={{ margin: 40 }} />
 
   return (

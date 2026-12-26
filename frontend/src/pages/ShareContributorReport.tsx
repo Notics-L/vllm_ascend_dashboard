@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Button, Card, Col, Descriptions, Divider, Progress, Row, Space, Spin, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Col, Descriptions, Divider, Progress, Row, Space, Table, Tag, Typography } from 'antd'
+import { LoadingState } from '../components/LoadingFeedback'
 import { DownloadOutlined, ShareAltOutlined } from '@ant-design/icons'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -38,7 +39,7 @@ export default function ShareContributorReport() {
 
   useEffect(() => { void load() }, [load])
 
-  if (loading) return <div style={{ textAlign: 'center', padding: 100 }}><Spin size="large" /></div>
+  if (loading) return <LoadingState layout="page" label="正在加载报告…" />
   if (error) return <Alert message="无法查看报告" description={error} type="error" showIcon style={{ margin: 40 }} />
   if (!report) return null
 

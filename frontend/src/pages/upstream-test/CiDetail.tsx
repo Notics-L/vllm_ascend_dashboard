@@ -5,6 +5,7 @@ import {
   Alert,
   Button,
   Card,
+  Empty,
   Input,
   Select,
   Space,
@@ -53,110 +54,135 @@ export default function UpstreamCiDetail() {
   const latest = ci?.latest
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Card size="small">
-        <Space direction="vertical" size={10} style={{ width: '100%' }}>
-          <Space>
-            <Button type="text" size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/upstream-test')}>
-              返回
-            </Button>
-            <Title level={5} style={{ margin: 0 }}>
-              本周 CI 执行情况详情
-            </Title>
-            {ci?.workflow_url && (
-              <a href={ci.workflow_url} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>
-                <LinkOutlined /> workflow
-              </a>
-            )}
-          </Space>
-          {ci?.available ? (
-            latest ? (
-              <Space size={10} wrap>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  最近一次
-                </Text>
-                <a href={latest.html_url || '#'} target="_blank" rel="noreferrer">
-                  #{latest.run_number} {ci.workflow_name || 'E2E-upstream'}
-                </a>
-                <Tag color={CONCLUSION_META[latest.conclusion || '']?.color || 'default'}>
-                  {CONCLUSION_META[latest.conclusion || '']?.label || latest.conclusion || '运行中'}
-                </Tag>
-                <Tag>{latest.event || '-'}</Tag>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  {latest.created_at ? dayjs(latest.created_at).format('YYYY-MM-DD HH:mm') : '-'}
-                </Text>
-              </Space>
+    <div className="up-page">
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <Card size="small">
+          <Space direction="vertical" size={10} style={{ width: '100%' }}>
+            <div className="up-header-row">
+              <div className="up-header-title-line">
+                <Button type="text" size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/upstream-test')}>
+                  返回
+                </Button>
+                <Title level={5} style={{ margin: 0 }}>
+                  本周 CI 执行情况详情
+                </Title>
+                {ci?.workflow_url && (
+                  <a href={ci.workflow_url} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>
+                    <LinkOutlined /> workflow
+                  </a>
+                )}
+              </div>
+            </div>
+            {ci?.available ? (
+              latest ? (
+                <Space size={10} wrap>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    最近一次
+                  </Text>
+                  <a href={latest.html_url || '#'} target="_blank" rel="noreferrer">
+                    #{latest.run_number} {ci.workflow_name || 'E2E-upstream'}
+                  </a>
+                  <Tag color={CONCLUSION_META[latest.conclusion || '']?.color || 'default'}>
+                    {CONCLUSION_META[latest.conclusion || '']?.label || latest.conclusion || '运行中'}
+                  </Tag>
+                  <Tag>{latest.event || '-'}</Tag>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {latest.created_at ? dayjs(latest.created_at).format('YYYY-MM-DD HH:mm') : '-'}
+                  </Text>
+                </Space>
+              ) : (
+                <Text type="secondary">暂无运行记录</Text>
+              )
             ) : (
-              <Text type="secondary">暂无运行记录</Text>
-            )
-          ) : (
-            <Alert type="info" showIcon message="CI 数据暂不可用" description={ci?.reason || undefined} />
-          )}
-          <StatusBar summary={detail?.weekly?.summary} />
-          <FailureReasonList reasons={detail?.weekly?.failure_reasons} />
-        </Space>
-      </Card>
-
-      <Card title="CI 用例明细" size="small">
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          <Space wrap>
-            <Select
-              allowClear
-              placeholder="状态"
-              style={{ width: 120 }}
-              value={status}
-              onChange={(value) => {
-                setStatus(value)
-                setPage(1)
-              }}
-              options={STATUS_OPTIONS}
-            />
-            <Input.Search
-              allowClear
-              placeholder="按用例路径搜索"
-              style={{ width: 320 }}
-              onSearch={(value) => {
-                setKeyword(value)
-                setPage(1)
-              }}
-            />
-            <Button icon={<ReloadOutlined />} onClick={() => detailQuery.refetch()}>
-              刷新
-            </Button>
+              <Alert type="info" showIcon message="CI 数据暂不可用" description={ci?.reason || undefined} />
+            )}
+            <StatusBar summary={detail?.weekly?.summary} />
+            <FailureReasonList reasons={detail?.weekly?.failure_reasons} />
           </Space>
+        </Card>
+
+        <Card title="CI 用例明细" size="small">
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <div className="up-toolbar">
+              <div className="up-toolbar-filters">
+                <Select
+                  allowClear
+                  placeholder="状态"
+                  style={{ width: 120 }}
+                  value={status}
+                  onChange={(value) => {
+                    setStatus(value)
+                    setPage(1)
+                  }}
+                  options={STATUS_OPTIONS}
+                />
+                <Input.Search
+                  allowClear
+                  placeholder="按用例路径搜索"
+                  style={{ width: 320, maxWidth: '100%' }}
+                  onSearch={(value) => {
+                    setKeyword(value)
+                    setPage(1)
+                  }}
+                />
+              </div>
+              <div className="up-toolbar-actions">
+                <Button icon={<ReloadOutlined />} loading={detailQuery.isRefetching} disabled={detailQuery.isLoading} onClick={() => detailQuery.refetch()}>
+                  刷新
+                </Button>
+              </div>
+            </div>
+            <Table
+              size="small"
+              rowKey="id"
+              loading={detailQuery.isLoading}
+              dataSource={detail?.cases.items || []}
+              columns={caseColumns()}
+              scroll={{ x: CASE_TABLE_WIDTH }}
+              locale={{
+                emptyText: (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="暂无数据"
+                    className="up-empty-compact"
+                  />
+                ),
+              }}
+              pagination={{
+                current: page,
+                pageSize: 20,
+                total: detail?.cases.total || 0,
+                showSizeChanger: false,
+                onChange: setPage,
+                showTotal: (total) => `共 ${total} 条`,
+              }}
+            />
+          </Space>
+        </Card>
+
+        <Card
+          title={`当前 CI 失败用例关联的 issue（${new Set((detail?.issues || []).map((item) => item.issue_number)).size} 个 / ${detail?.issues.length || 0} 条）`}
+          size="small"
+        >
           <Table
             size="small"
             rowKey="id"
-            loading={detailQuery.isFetching}
-            dataSource={detail?.cases.items || []}
-            columns={caseColumns()}
-            scroll={{ x: CASE_TABLE_WIDTH }}
-            pagination={{
-              current: page,
-              pageSize: 20,
-              total: detail?.cases.total || 0,
-              showSizeChanger: false,
-              onChange: setPage,
-              showTotal: (total) => `共 ${total} 条`,
+            dataSource={detail?.issues || []}
+            columns={issueColumns()}
+            scroll={{ x: ISSUE_TABLE_WIDTH }}
+            pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (total) => `共 ${total} 条` }}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="失败用例暂未关联 issue"
+                  className="up-empty-compact"
+                />
+              ),
             }}
           />
-        </Space>
-      </Card>
-
-      <Card
-        title={`当前 CI 失败用例关联的 issue（${new Set((detail?.issues || []).map((item) => item.issue_number)).size} 个 / ${detail?.issues.length || 0} 条）`}
-        size="small"
-      >
-        <Table
-          size="small"
-          rowKey="id"
-          dataSource={detail?.issues || []}
-          columns={issueColumns()}
-          scroll={{ x: ISSUE_TABLE_WIDTH }}
-          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (total) => `共 ${total} 条` }}
-          locale={{ emptyText: '失败用例暂未关联 issue' }}
-        />
-      </Card>
-    </Space>
+        </Card>
+      </Space>
+    </div>
   )
 }

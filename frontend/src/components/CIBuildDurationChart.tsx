@@ -16,6 +16,7 @@ import {
 } from 'recharts'
 
 import type { CIResult } from '../services/ci'
+import { chartTooltipStyle, useChartPalette, type ChartPalette } from '../utils/chartPalette'
 import {
   buildDailyDurationOverview,
   buildDurationAxis,
@@ -54,29 +55,31 @@ function BuildRunTooltip({
   active,
   payload,
   runById,
+  palette,
 }: {
   active?: boolean
   payload?: ReadonlyArray<{ payload?: BuildRunDurationPoint }>
   runById?: Map<number, CIResult>
+  palette: ChartPalette
 }) {
   const point = payload?.[0]?.payload
   if (!active || !point) return null
 
   const status = point.failed ? 'Failed' : 'Passed'
-  const statusColor = point.failed ? '#ff4d4f' : '#00a76f'
+  const statusColor = point.failed ? 'var(--status-danger)' : 'var(--status-success)'
   const rawRun = runById?.get(point.id)
 
   return (
-    <div style={{ minWidth: 260, background: '#fff', border: '1px solid #d9d9d9', borderRadius: 10, padding: '14px 16px', boxShadow: '0 6px 18px rgba(0, 0, 0, 0.12)' }}>
+    <div style={{ ...chartTooltipStyle(palette), minWidth: 260, padding: '14px 16px' }}>
       <div style={{ color: statusColor, fontWeight: 600, marginBottom: 8 }}>{status}</div>
       {rawRun?.workflow_name && (
-        <div style={{ color: '#101828', fontWeight: 500, marginBottom: 6 }}>
+        <div style={{ color: 'var(--text-primary)', fontWeight: 500, marginBottom: 6 }}>
           {rawRun.workflow_name}
           {rawRun.branch ? ` · ${rawRun.branch}` : ''}
         </div>
       )}
-      <div style={{ color: '#344054', marginBottom: 6 }}>{point.tooltipLabel}</div>
-      <div style={{ color: '#344054' }}>Workflow duration：{formatDuration(point.durationMinutes)}</div>
+      <div style={{ color: 'var(--text-secondary)', marginBottom: 6, fontVariantNumeric: 'tabular-nums' }}>{point.tooltipLabel}</div>
+      <div style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>Workflow duration：{formatDuration(point.durationMinutes)}</div>
     </div>
   )
 }
@@ -84,9 +87,11 @@ function BuildRunTooltip({
 function BuildOverviewTooltip({
   active,
   payload,
+  palette,
 }: {
   active?: boolean
   payload?: ReadonlyArray<{ payload?: BuildDailyDurationPoint }>
+  palette: ChartPalette
 }) {
   const point = payload?.[0]?.payload
   if (!active || !point) return null
@@ -99,20 +104,20 @@ function BuildOverviewTooltip({
   })
 
   return (
-    <div style={{ minWidth: 260, background: '#fff', border: '1px solid #d9d9d9', borderRadius: 10, padding: '14px 16px', boxShadow: '0 6px 18px rgba(0, 0, 0, 0.12)' }}>
-      <div style={{ color: '#101828', fontWeight: 600, marginBottom: 12 }}>{dateLabel}</div>
+    <div style={{ ...chartTooltipStyle(palette), minWidth: 260, padding: '14px 16px', fontVariantNumeric: 'tabular-nums' }}>
+      <div style={{ color: 'var(--text-primary)', fontWeight: 600, marginBottom: 12 }}>{dateLabel}</div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px 20px' }}>
-        <span style={{ color: '#667085' }}>Typical (P50)</span>
-        <strong style={{ color: '#1677ff' }}>{formatDuration(point.p50)}</strong>
-        <span style={{ color: '#667085' }}>High (P90)</span>
-        <strong style={{ color: '#fa8c16' }}>{formatDuration(point.p90)}</strong>
-        <span style={{ color: '#667085' }}>Peak</span>
-        <strong style={{ color: '#722ed1' }}>{formatDuration(point.peak)}</strong>
+        <span style={{ color: 'var(--text-tertiary)' }}>Typical (P50)</span>
+        <strong style={{ color: palette.brand }}>{formatDuration(point.p50)}</strong>
+        <span style={{ color: 'var(--text-tertiary)' }}>High (P90)</span>
+        <strong style={{ color: palette.warning }}>{formatDuration(point.p90)}</strong>
+        <span style={{ color: 'var(--text-tertiary)' }}>Peak</span>
+        <strong style={{ color: palette.series[2] }}>{formatDuration(point.peak)}</strong>
       </div>
-      <div style={{ borderTop: '1px solid #eaecf0', marginTop: 12, paddingTop: 10, display: 'flex', gap: 16 }}>
-        <strong style={{ color: '#00a76f' }}>{point.passed} passed</strong>
-        <strong style={{ color: '#ff4d4f' }}>{point.failed} failed</strong>
-        <strong style={{ color: '#475467', marginLeft: 'auto' }}>{Math.round(point.passRate)}%</strong>
+      <div style={{ borderTop: '1px solid var(--border-subtle)', marginTop: 12, paddingTop: 10, display: 'flex', gap: 16 }}>
+        <strong style={{ color: 'var(--status-success)' }}>{point.passed} passed</strong>
+        <strong style={{ color: 'var(--status-danger)' }}>{point.failed} failed</strong>
+        <strong style={{ color: 'var(--text-secondary)', marginLeft: 'auto' }}>{Math.round(point.passRate)}%</strong>
       </div>
     </div>
   )
@@ -126,6 +131,7 @@ function CIBuildDurationChart({
   toolbarRightExtra,
   modeStorageKey,
 }: CIBuildDurationChartProps) {
+  const p = useChartPalette()
   const [mode, setMode] = useState<ChartMode>(() => {
     if (!modeStorageKey || typeof window === 'undefined') return 'runs'
     return window.localStorage.getItem(modeStorageKey) === 'overview' ? 'overview' : 'runs'
@@ -157,35 +163,35 @@ function CIBuildDurationChart({
     <Empty
       description="暂无 Workflow 时长数据"
       image={Empty.PRESENTED_IMAGE_SIMPLE}
-      style={embedded ? { margin: '56px 0' } : undefined}
+      style={{ padding: '48px 0', margin: 0 }}
     />
   ) : (
     <ResponsiveContainer width="100%" height={embedded ? 252 : 360}>
       {mode === 'runs' ? (
         <BarChart data={runPoints} barCategoryGap={0}>
-          <CartesianGrid strokeDasharray="4 4" vertical={false} />
-          <XAxis dataKey="timestamp" minTickGap={55} tick={{ fontSize: 12 }} />
-          <YAxis domain={[0, runAxis.maxMinutes]} ticks={runAxis.ticks} tickFormatter={formatDurationAxis} width={52} allowDataOverflow />
-          <Tooltip content={<BuildRunTooltip runById={runById} />} />
+          <CartesianGrid stroke={p.grid} strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="timestamp" minTickGap={55} tick={{ fontSize: 12, fill: p.textTertiary }} axisLine={{ stroke: p.axis }} tickLine={false} />
+          <YAxis domain={[0, runAxis.maxMinutes]} ticks={runAxis.ticks} tickFormatter={formatDurationAxis} width={52} allowDataOverflow tick={{ fill: p.textTertiary }} axisLine={false} tickLine={false} />
+          <Tooltip cursor={{ fill: p.brandSoft }} content={<BuildRunTooltip runById={runById} palette={p} />} />
           <Bar dataKey="durationMinutes" name="Workflow duration" minPointSize={2}>
             {runPoints.map((point) => (
-              <Cell key={point.id} fill={point.failed ? '#ff4d4f' : '#00b96b'} />
+              <Cell key={point.id} fill={point.failed ? p.danger : p.success} />
             ))}
           </Bar>
         </BarChart>
       ) : (
         <ComposedChart data={overviewPoints}>
-          <CartesianGrid strokeDasharray="4 4" vertical={false} />
-          <XAxis dataKey="dateLabel" minTickGap={30} tick={{ fontSize: 12 }} />
-          <YAxis yAxisId="duration" domain={[0, overviewAxis.maxMinutes]} ticks={overviewAxis.ticks} tickFormatter={formatDurationAxis} width={52} allowDataOverflow />
-          <YAxis yAxisId="rate" orientation="right" domain={[0, 100]} tickFormatter={(value: number) => `${value}%`} width={50} />
-          <Tooltip content={<BuildOverviewTooltip />} />
-          <Legend />
+          <CartesianGrid stroke={p.grid} strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="dateLabel" minTickGap={30} tick={{ fontSize: 12, fill: p.textTertiary }} axisLine={{ stroke: p.axis }} tickLine={false} />
+          <YAxis yAxisId="duration" domain={[0, overviewAxis.maxMinutes]} ticks={overviewAxis.ticks} tickFormatter={formatDurationAxis} width={52} allowDataOverflow tick={{ fill: p.textTertiary }} axisLine={false} tickLine={false} />
+          <YAxis yAxisId="rate" orientation="right" domain={[0, 100]} tickFormatter={(value: number) => `${value}%`} width={50} tick={{ fill: p.textTertiary }} axisLine={false} tickLine={false} />
+          <Tooltip content={<BuildOverviewTooltip palette={p} />} />
+          <Legend wrapperStyle={{ color: p.textSecondary }} />
           <Area type="monotone" yAxisId="duration" dataKey="p50" stackId="duration-range" name="Typical (P50)" stroke="none" fill="transparent" legendType="none" />
-          <Area type="monotone" yAxisId="duration" dataKey="p50ToP90" stackId="duration-range" name="P50–P90 range" stroke="none" fill="#1677ff" fillOpacity={0.14} />
-          <Line type="monotone" yAxisId="duration" dataKey="p50" name="Typical (P50)" stroke="#1677ff" strokeWidth={3} dot={false} activeDot={{ r: 4, fill: '#1677ff', stroke: '#fff', strokeWidth: 2 }} />
-          <Line type="monotone" yAxisId="duration" dataKey="p90" name="High (P90)" stroke="#fa8c16" strokeWidth={2} dot={false} activeDot={{ r: 4, fill: '#fa8c16', stroke: '#fff', strokeWidth: 2 }} />
-          <Line type="monotone" yAxisId="rate" dataKey="passRate" name="Pass rate" stroke="#00b96b" strokeWidth={2} strokeDasharray="6 5" dot={false} activeDot={{ r: 4, fill: '#00b96b', stroke: '#fff', strokeWidth: 2 }} />
+          <Area type="monotone" yAxisId="duration" dataKey="p50ToP90" stackId="duration-range" name="P50–P90 range" stroke="none" fill={p.brand} fillOpacity={p.isDark ? 0.22 : 0.14} />
+          <Line type="monotone" yAxisId="duration" dataKey="p50" name="Typical (P50)" stroke={p.brand} strokeWidth={3} dot={false} activeDot={{ r: 4, fill: p.brand, stroke: p.surface, strokeWidth: 2 }} />
+          <Line type="monotone" yAxisId="duration" dataKey="p90" name="High (P90)" stroke={p.warning} strokeWidth={2} dot={false} activeDot={{ r: 4, fill: p.warning, stroke: p.surface, strokeWidth: 2 }} />
+          <Line type="monotone" yAxisId="rate" dataKey="passRate" name="Pass rate" stroke={p.success} strokeWidth={2} strokeDasharray="6 5" dot={false} activeDot={{ r: 4, fill: p.success, stroke: p.surface, strokeWidth: 2 }} />
         </ComposedChart>
       )}
     </ResponsiveContainer>

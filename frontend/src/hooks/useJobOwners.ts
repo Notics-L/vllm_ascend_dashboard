@@ -1,5 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { message } from 'antd'
 import * as jobOwnersApi from '../services/jobOwners'
+import { responseErrorText } from '../utils/requestError'
 
 /**
  * 获取 Job 责任人列表
@@ -47,6 +49,9 @@ export const useCreateJobOwner = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['job-owners'] })
     },
+    onError: (err) => {
+      message.error(responseErrorText(err) || '创建 Job 责任人失败')
+    },
   })
 }
 
@@ -62,6 +67,9 @@ export const useUpdateJobOwner = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['job-owners'] })
     },
+    onError: (err) => {
+      message.error(responseErrorText(err) || '更新 Job 责任人失败')
+    },
   })
 }
 
@@ -75,6 +83,9 @@ export const useDeleteJobOwner = () => {
     mutationFn: jobOwnersApi.deleteJobOwner,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['job-owners'] })
+    },
+    onError: (err) => {
+      message.error(responseErrorText(err) || '删除 Job 责任人失败')
     },
   })
 }
@@ -90,6 +101,9 @@ export const useToggleJobHidden = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['job-owners'] })
       queryClient.invalidateQueries({ queryKey: ['hidden-jobs-list'] })
+    },
+    onError: (err) => {
+      message.error(responseErrorText(err) || '切换 Job 隐藏状态失败')
     },
   })
 }

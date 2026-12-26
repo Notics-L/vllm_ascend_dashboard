@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react'
 import {
   Button,
   Card,
+  Col,
   Collapse,
+  Divider,
   Form,
   Input,
   InputNumber,
   Modal,
   Popconfirm,
+  Row,
   Space,
   Switch,
   Table,
@@ -15,7 +18,7 @@ import {
   Typography,
   message,
 } from 'antd'
-import { DeleteOutlined, EditOutlined, ExperimentOutlined, PlusOutlined } from '@ant-design/icons'
+import { CloudServerOutlined, DeleteOutlined, EditOutlined, ExperimentOutlined, PlusOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
 import {
@@ -29,6 +32,7 @@ import {
   updateResourceCluster,
 } from '../services/resourceDashboard'
 import { useResourceMetricsConfig, useUpdateResourceMetricsConfig } from '../hooks/useResourceMetrics'
+import './ResourceDashboardConfig.css'
 
 const { TextArea } = Input
 const { Title, Text } = Typography
@@ -170,7 +174,11 @@ function ResourceDashboardConfig() {
       title: '台账集群',
       dataIndex: 'inventory_cluster_names',
       render: value => value
-        ? value.split(',').map((item: string) => item.trim()).filter(Boolean).map((item: string) => <Tag key={item}>{item}</Tag>)
+        ? (
+          <Space size={[4, 4]} wrap className="rc-tag-group">
+            {value.split(',').map((item: string) => item.trim()).filter(Boolean).map((item: string) => <Tag key={item}>{item}</Tag>)}
+          </Space>
+        )
         : '-',
     },
     {
@@ -182,11 +190,17 @@ function ResourceDashboardConfig() {
     {
       title: '命名空间',
       dataIndex: 'namespaces',
-      render: value => value ? value.split(',').map((namespace: string) => namespace.trim()).filter(Boolean).map((namespace: string) => <Tag key={namespace}>{namespace}</Tag>) : '-',
+      render: value => value
+        ? (
+          <Space size={[4, 4]} wrap className="rc-tag-group">
+            {value.split(',').map((namespace: string) => namespace.trim()).filter(Boolean).map((namespace: string) => <Tag key={namespace}>{namespace}</Tag>)}
+          </Space>
+        )
+        : '-',
     },
     { title: 'Label Selector', dataIndex: 'default_label_selector', render: value => value || '-' },
     { title: 'NPU 资源名', dataIndex: 'npu_resource_name', width: 180 },
-    { title: '排序', dataIndex: 'display_order', width: 80 },
+    { title: '排序', dataIndex: 'display_order', width: 80, className: 'rc-num-cell' },
     {
       title: 'Kubeconfig',
       dataIndex: 'kubeconfig_configured',
@@ -195,9 +209,10 @@ function ResourceDashboardConfig() {
     },
     {
       title: '操作',
-      width: 260,
+      width: 240,
+      fixed: 'right',
       render: (_, record) => (
-        <Space>
+        <Space size="small">
           <Button size="small" icon={<EditOutlined />} onClick={() => openEditModal(record)}>编辑</Button>
           <Button size="small" icon={<ExperimentOutlined />} loading={testMutation.isPending} onClick={() => testMutation.mutate(record.id)}>测试</Button>
           <Popconfirm title="确认删除该集群配置？" onConfirm={() => deleteMutation.mutate(record.id)}>
@@ -209,17 +224,23 @@ function ResourceDashboardConfig() {
   ]
 
   return (
-    <div>
-      <Card>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div>
-            <Title level={4}>资源看板配置</Title>
-            <Text type="secondary">配置 Kubernetes 集群、命名空间、Label 过滤和 NPU 资源名</Text>
+    <div className="stripe-page-container resource-config-page">
+      <div className="rc-page-header">
+        <div className="rc-page-heading-row">
+          <span className="rc-page-icon" aria-hidden="true">
+            <CloudServerOutlined />
+          </span>
+          <div className="rc-page-heading">
+            <Title level={4} className="rc-page-title">资源看板配置</Title>
+            <Text type="secondary" className="rc-page-subtitle">配置 Kubernetes 集群、命名空间、Label 过滤和 NPU 资源名</Text>
           </div>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>新增集群</Button>
         </div>
+        <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>新增集群</Button>
+      </div>
 
+      <Card className="rc-card">
         <Table<KubernetesCluster>
+          className="rc-table"
           rowKey="id"
           loading={isLoading}
           dataSource={data}
@@ -228,24 +249,38 @@ function ResourceDashboardConfig() {
         />
       </Card>
 
-      <Card style={{ marginTop: 16 }}>
+      <Card className="rc-card rc-metrics-card">
         <Collapse
+          ghost
+          className="rc-collapse"
           items={[
             {
               key: 'metrics',
               label: '数据采集配置',
               children: (
-                <Form form={metricsForm} layout="vertical" initialValues={{
-                  interval_minutes: metricsConfig?.interval_minutes ?? 1,
-                  retention_days: metricsConfig?.retention_days ?? 30,
-                }}>
-                  <Form.Item name="interval_minutes" label="采集间隔（分钟）" rules={[{ required: true }]} extra="NPU 指标采集频率，1-60 分钟">
-                    <InputNumber min={1} max={60} style={{ width: '100%' }} />
-                  </Form.Item>
-                  <Form.Item name="retention_days" label="数据保留天数" rules={[{ required: true }]} extra="超过保留期的历史数据将自动清理，1-365 天">
-                    <InputNumber min={1} max={365} style={{ width: '100%' }} />
-                  </Form.Item>
-                  <Form.Item>
+                <Form
+                  form={metricsForm}
+                  layout="vertical"
+                  className="rc-metrics-form"
+                  initialValues={{
+                    interval_minutes: metricsConfig?.interval_minutes ?? 1,
+                    retention_days: metricsConfig?.retention_days ?? 30,
+                  }}
+                >
+                  <Row gutter={[20, 0]}>
+                    <Col xs={24} sm={12}>
+                      <Form.Item name="interval_minutes" label="采集间隔（分钟）" rules={[{ required: true }]} extra="NPU 指标采集频率，1-60 分钟">
+                        <InputNumber min={1} max={60} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} sm={12}>
+                      <Form.Item name="retention_days" label="数据保留天数" rules={[{ required: true }]} extra="超过保留期的历史数据将自动清理，1-365 天">
+                        <InputNumber min={1} max={365} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  <Divider className="rc-divider" />
+                  <Form.Item className="rc-form-submit">
                     <Button type="primary" onClick={saveMetricsConfig} loading={updateMetricsMutation.isPending}>保存配置</Button>
                   </Form.Item>
                 </Form>
@@ -256,6 +291,7 @@ function ResourceDashboardConfig() {
       </Card>
 
       <Modal
+        className="rc-cluster-modal"
         title={editingCluster ? '编辑 Kubernetes 集群' : '新增 Kubernetes 集群'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
@@ -265,15 +301,24 @@ function ResourceDashboardConfig() {
         destroyOnClose
       >
         <Form form={form} layout="vertical">
-          <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            硬件资源池名称建议包含型号：{HARDWARE_CLUSTER_NAME_HINT}。看板会自动按型号排序并显示硬件标签，A3-560T 会汇总到 A3 卡片中。
-          </Text>
-          <Form.Item name="name" label="集群名称" rules={[{ required: true, message: '请输入集群名称' }]}>
-            <Input placeholder="例如：A2 资源池、A3 资源池、A5 资源池、A3-560T 资源池" />
-          </Form.Item>
-          <Form.Item name="description" label="描述">
-            <Input placeholder="集群用途或备注" />
-          </Form.Item>
+          <div className="rc-modal-hint">
+            <Text type="secondary">
+              硬件资源池名称建议包含型号：{HARDWARE_CLUSTER_NAME_HINT}。看板会自动按型号排序并显示硬件标签，A3-560T 会汇总到 A3 卡片中。
+            </Text>
+          </div>
+          <Divider orientation="left" plain className="rc-form-divider">基础信息</Divider>
+          <Row gutter={[16, 0]}>
+            <Col xs={24} md={12}>
+              <Form.Item name="name" label="集群名称" rules={[{ required: true, message: '请输入集群名称' }]}>
+                <Input placeholder="例如：A2 资源池、A3 资源池、A5 资源池、A3-560T 资源池" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="description" label="描述">
+                <Input placeholder="集群用途或备注" />
+              </Form.Item>
+            </Col>
+          </Row>
           <Form.Item
             name="inventory_cluster_names"
             label="台账集群名/别名"
@@ -281,6 +326,8 @@ function ResourceDashboardConfig() {
           >
             <Input placeholder="cn12-001,gy-001" />
           </Form.Item>
+
+          <Divider orientation="left" plain className="rc-form-divider">集群连接</Divider>
           <Form.Item
             name="kubeconfig"
             label="Kubeconfig"
@@ -289,29 +336,47 @@ function ResourceDashboardConfig() {
           >
             <TextArea rows={8} placeholder="粘贴 kubeconfig YAML 内容" />
           </Form.Item>
-          <Form.Item name="context" label="Context">
-            <Input placeholder="留空使用 kubeconfig 当前 context" />
-          </Form.Item>
-          <Form.Item name="default_label_selector" label="默认 Label Selector">
-            <Input placeholder="app=vllm,team=infra" />
-          </Form.Item>
-          <Form.Item
-            name="namespaces"
-            label="命名空间"
-            rules={[{ required: true, message: '请输入命名空间' }]}
-            extra="多个命名空间请用英文逗号分隔"
-          >
-            <Input placeholder="vllm-project, another-namespace" />
-          </Form.Item>
-          <Form.Item name="npu_resource_name" label="NPU 资源名" rules={[{ required: true, message: '请输入 NPU 资源名' }]}>
-            <Input placeholder="huawei.com/Ascend910" />
-          </Form.Item>
-          <Form.Item name="display_order" label="排序">
-            <InputNumber style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item name="enabled" label="启用" valuePropName="checked">
-            <Switch />
-          </Form.Item>
+          <Row gutter={[16, 0]}>
+            <Col xs={24} md={12}>
+              <Form.Item name="context" label="Context">
+                <Input placeholder="留空使用 kubeconfig 当前 context" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="default_label_selector" label="默认 Label Selector">
+                <Input placeholder="app=vllm,team=infra" />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Divider orientation="left" plain className="rc-form-divider">采集与展示</Divider>
+          <Row gutter={[16, 0]}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                name="namespaces"
+                label="命名空间"
+                rules={[{ required: true, message: '请输入命名空间' }]}
+                extra="多个命名空间请用英文逗号分隔"
+              >
+                <Input placeholder="vllm-project, another-namespace" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="npu_resource_name" label="NPU 资源名" rules={[{ required: true, message: '请输入 NPU 资源名' }]}>
+                <Input placeholder="huawei.com/Ascend910" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item name="display_order" label="排序">
+                <InputNumber style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item name="enabled" label="启用" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            </Col>
+          </Row>
         </Form>
       </Modal>
     </div>

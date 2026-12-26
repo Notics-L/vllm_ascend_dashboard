@@ -224,9 +224,18 @@ export const ERROR_CATEGORY_MAP: Record<string, { color: string; label: string }
 
 export const ANALYSIS_STATUS_MAP: Record<string, { color: string; label: string }> = {
   pending: { color: '#64748b', label: '待分析' },
+  queued: { color: '#64748b', label: '排队中' },
   analyzing: { color: '#1890ff', label: '分析中' },
   completed: { color: '#15be53', label: '已完成' },
   reused: { color: '#8c8c8c', label: '复用分析' },
   failed: { color: '#ff4d4f', label: '分析失败' },
   cancelled: { color: '#faad14', label: '已取消' },
+}
+
+/** Queued work is reported as analyzing until a worker claims it.
+ * A terminal status always takes precedence over a retained phase. */
+export function getAnalysisStatusInfo(analysis: Pick<FailureAnalysis, 'analysis_status' | 'analysis_phase'>) {
+  const { analysis_status: status, analysis_phase: phase } = analysis
+  if (phase === 'queued' && (status === 'analyzing' || status === 'pending')) return ANALYSIS_STATUS_MAP.queued
+  return ANALYSIS_STATUS_MAP[status] ?? { color: 'default', label: status }
 }

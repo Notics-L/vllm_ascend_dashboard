@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { QueryFailure } from '../components/QueryFailure'
 import {
   Card, Form, Input, Switch, Button, Space, Tag, Table,
   Alert, Descriptions, Modal, Typography, Divider, Spin, Empty, Row, Col,
@@ -35,12 +37,15 @@ function DailyReportConfigPage() {
   const { data: currentUser } = useCurrentUser()
   const isSuperAdmin = currentUser?.role === 'super_admin'
 
-  const { data: config, isLoading: configLoading } = useReportConfig()
+  const configQuery = useReportConfig()
+  const { data: config, isLoading: configLoading } = configQuery
   const updateConfig = useUpdateReportConfig()
   const generateDraft = useGenerateReportDraft()
   const sendDraft = useSendReportDraft()
-  const { data: historyData, isLoading: historyLoading } = useReportHistory(20, 0)
-  const { data: latestData, isLoading: latestLoading } = useLatestReport()
+  const historyQuery = useReportHistory(20, 0)
+  const { data: historyData, isLoading: historyLoading } = historyQuery
+  const latestQuery = useLatestReport()
+  const { data: latestData, isLoading: latestLoading } = latestQuery
 
   const [configForm] = Form.useForm()
   const [saving, setSaving] = useState(false)
@@ -125,16 +130,33 @@ function DailyReportConfigPage() {
   )
 
   const renderLatestReport = () => {
-    if (latestLoading) return <Spin />
-    if (!latestData || ('message' in latestData && latestData.message)) return <Empty description="暂无报告记录" />
+    if (latestLoading) {
+      return (
+        <Card className="stripe-card report-latest-card" title={<Space><HistoryOutlined />最新报告详情</Space>} size="small">
+          <div className="report-state-box">
+            <Spin />
+          </div>
+        </Card>
+      )
+    }
+    if (latestQuery.isError && !latestData) return null
+    if (!latestData || ('message' in latestData && latestData.message)) {
+      return (
+        <Card className="stripe-card report-latest-card" title={<Space><HistoryOutlined />最新报告详情</Space>} size="small">
+          <div className="report-state-box">
+            <Empty description="暂无报告记录" />
+          </div>
+        </Card>
+      )
+    }
     const report = latestData as Exclude<typeof latestData, { message: string; data: null }>
     const ci = report.ci_summary as Record<string, unknown> || {}
     const model = report.model_summary as Record<string, unknown> || {}
     const gh = report.github_summary as Record<string, unknown> || {}
 
     return (
-      <Card className="stripe-card" title={<Space><HistoryOutlined />最新报告详情</Space>} size="small">
-        <Descriptions column={2} size="small" bordered>
+      <Card className="stripe-card report-latest-card" title={<Space><HistoryOutlined />最新报告详情</Space>} size="small">
+        <Descriptions column={{ xs: 1, sm: 2 }} size="small" bordered className="report-detail-descriptions">
           <Descriptions.Item label="报告日期">{report.report_date}</Descriptions.Item>
           <Descriptions.Item label="状态">
             <Tag color={report.status === 'sent' ? 'green' : report.status === 'failed' ? 'red' : 'orange'}>
@@ -166,45 +188,12 @@ function DailyReportConfigPage() {
           {renderSummaryCard('AI 概要', (gh.ai_summary_snippet || report.ai_report_content) ? '有' : '无', (gh.ai_summary_snippet || report.ai_report_content) ? 'success' : '')}
         </div>
         {report.ai_report_content && (
-          <div style={{ marginTop: 16 }}>
-            <div style={{ 
-              fontSize: 14, 
-              fontWeight: 600, 
-              color: '#1e293b', 
-              marginBottom: 8,
-              paddingBottom: 8,
-              borderBottom: '2px solid #f1f5f9'
-            }}>
+          <div className="report-markdown-section">
+            <div className="report-markdown-header">
               📊 LLM 运行报告
             </div>
-            <div style={{ 
-              maxHeight: 600, 
-              overflowY: 'auto',
-              padding: 16,
-              background: '#f8fafc',
-              borderRadius: 8,
-              border: '1px solid #e2e8f0'
-            }}>
-              <ReactMarkdown 
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  h1: ({node: _node, ...props}) => <h1 style={{fontSize: 20, fontWeight: 700, color: '#1e293b', margin: '20px 0 12px', paddingBottom: 8, borderBottom: '2px solid #e5e7eb'}} {...props} />,
-                  h2: ({node: _node, ...props}) => <h2 style={{fontSize: 17, fontWeight: 600, color: '#1e293b', margin: '18px 0 10px'}} {...props} />,
-                  h3: ({node: _node, ...props}) => <h3 style={{fontSize: 15, fontWeight: 600, color: '#334155', margin: '14px 0 8px'}} {...props} />,
-                  p: ({node: _node, ...props}) => <p style={{margin: '8px 0', lineHeight: 1.7}} {...props} />,
-                  ul: ({node: _node, ...props}) => <ul style={{margin: '8px 0', paddingLeft: 24}} {...props} />,
-                  ol: ({node: _node, ...props}) => <ol style={{margin: '8px 0', paddingLeft: 24}} {...props} />,
-                  li: ({node: _node, ...props}) => <li style={{margin: '4px 0'}} {...props} />,
-                  table: ({node: _node, ...props}) => <table style={{width: '100%', borderCollapse: 'collapse', margin: '12px 0', fontSize: 13}} {...props} />,
-                  th: ({node: _node, ...props}) => <th style={{background: '#f1f5f9', padding: '8px 12px', textAlign: 'left', border: '1px solid #e2e8f0', fontWeight: 600, color: '#1e293b'}} {...props} />,
-                  td: ({node: _node, ...props}) => <td style={{padding: '8px 12px', border: '1px solid #e2e8f0'}} {...props} />,
-                  code: ({node: _node, ...props}) => <code style={{background: '#f1f5f9', padding: '2px 6px', borderRadius: 3, fontSize: 13, color: '#d97706'}} {...props} />,
-                  pre: ({node: _node, ...props}) => <pre style={{background: '#1e293b', color: '#e2e8f0', padding: 14, borderRadius: 6, overflowX: 'auto', margin: '12px 0'}} {...props} />,
-                  blockquote: ({node: _node, ...props}) => <blockquote style={{borderLeft: '4px solid #635bff', padding: '8px 16px', margin: '12px 0', background: '#f8fafc', color: '#475569'}} {...props} />,
-                  strong: ({node: _node, ...props}) => <strong style={{fontWeight: 700, color: '#1e293b'}} {...props} />,
-                  a: ({node: _node, ...props}) => <a style={{color: '#635bff', textDecoration: 'none'}} {...props} />,
-                }}
-              >
+            <div className="report-markdown-body">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {report.ai_report_content}
               </ReactMarkdown>
             </div>
@@ -235,7 +224,7 @@ function DailyReportConfigPage() {
       key: 'status',
       width: 100,
       render: (status: string) => (
-        <Space size={4}>
+        <Space size={6} className="report-status-cell">
           <span className={`report-status-dot ${status}`} />
           <Tag color={status === 'sent' ? 'green' : status === 'failed' ? 'red' : 'orange'}>
             {reportStatusLabel(status)}
@@ -277,9 +266,8 @@ function DailyReportConfigPage() {
     <div className="stripe-page-container daily-report-page">
       <div className="stripe-page-header">
         <div className="report-page-heading">
-          <span className="report-page-kicker">REPORTING OPERATIONS</span>
           <Title level={3} className="stripe-page-title">每日运行报告</Title>
-          <Text>把分散的工程信号整理成可审核、可行动、可追踪的社区日报。</Text>
+          <Text>查看 CI、模型测试和项目动态，管理日报发送计划。</Text>
         </div>
         {isSuperAdmin && (
           <Space>
@@ -298,30 +286,41 @@ function DailyReportConfigPage() {
         )}
       </div>
 
-      <section className="report-overview" aria-label="日报运行状态">
+      {configQuery.isError && (
+        <QueryFailure subject="日报配置" hasData={!!config} retrying={configQuery.isFetching} onRetry={configQuery.refetch} />
+      )}
+      {latestQuery.isError && (
+        <QueryFailure subject="最新报告" hasData={!!latestData} retrying={latestQuery.isFetching} onRetry={latestQuery.refetch} />
+      )}
+
+      <section className="report-overview" aria-label="日报运行状态" aria-busy={configLoading || latestLoading}>
         <div className="report-overview-item">
           <span className="report-overview-icon"><ClockCircleOutlined /></span>
-          <div><small>计划发送</small><strong>{config?.report_enabled ? `${String(config.report_schedule_hour).padStart(2, '0')}:${String(config.report_schedule_minute).padStart(2, '0')}` : '未启用'}</strong><em>Asia / Shanghai</em></div>
+          <div>
+            <small>计划发送</small>
+            <strong>{!config ? '—' : config.report_enabled
+              ? `${String(config.report_schedule_hour).padStart(2, '0')}:${String(config.report_schedule_minute).padStart(2, '0')}`
+              : '未启用'}</strong>
+            {config?.report_enabled && <em>每天 · 北京时间</em>}
+          </div>
         </div>
         <div className="report-overview-item">
           <span className="report-overview-icon"><MailOutlined /></span>
-          <div><small>收件范围</small><strong>{config?.report_recipients ? config.report_recipients.split(',').filter(Boolean).length : 0} 人</strong><em>{config?.report_cc_recipients ? '包含抄送人' : '无抄送'}</em></div>
+          <div>
+            <small>收件范围</small>
+            <strong>{config ? `${config.report_recipients?.split(',').filter(address => address.trim()).length ?? 0} 人` : '—'}</strong>
+            {config && <em>{config.report_cc_recipients ? '包含抄送人' : '无抄送'}</em>}
+          </div>
         </div>
         <div className="report-overview-item">
           <span className="report-overview-icon"><HistoryOutlined /></span>
-          <div><small>最新报告</small><strong>{latestData && !('message' in latestData) ? reportStatusLabel(latestData.status) : '暂无记录'}</strong><em>{latestData && !('message' in latestData) ? latestData.report_date : '等待首次生成'}</em></div>
+          <div>
+            <small>最新报告</small>
+            <strong>{!latestData ? '—' : 'message' in latestData ? '暂无记录' : reportStatusLabel(latestData.status)}</strong>
+            {latestData && !('message' in latestData) && <em>{latestData.report_date}</em>}
+          </div>
         </div>
       </section>
-
-      {config?.report_enabled && (
-        <Alert
-          type="info"
-          showIcon
-          icon={<ClockCircleOutlined />}
-          message={`定时推送已启用：每天 ${config.report_schedule_hour}:${String(config.report_schedule_minute).padStart(2, '0')} (Asia/Shanghai) 自动发送`}
-          style={{ marginBottom: 16 }}
-        />
-      )}
 
       {triggerResult && (
         <Alert
@@ -335,7 +334,7 @@ function DailyReportConfigPage() {
         />
       )}
 
-      {isSuperAdmin && (
+      {isSuperAdmin && (configLoading || !!config) && (
         <Card
           className="stripe-card report-config-section"
           title={<Space><SettingOutlined />邮件推送配置</Space>}
@@ -346,6 +345,7 @@ function DailyReportConfigPage() {
             layout="vertical"
             initialValues={config || {}}
             onFinish={handleSaveConfig}
+            className="report-config-form"
           >
             <Alert
               type="info"
@@ -354,47 +354,61 @@ function DailyReportConfigPage() {
               message={
                 <span>
                   通知服务配置已提取至独立页面，邮件通道供每日报告和告警规则共用。
-                  <a href="/admin/notifications" style={{ marginLeft: 8 }}>前往配置 →</a>
+                  <Link to="/admin/notifications" className="report-inline-link">前往配置</Link>
                 </span>
               }
-              style={{ marginBottom: 16 }}
+              className="report-config-callout"
             />
 
             <Divider orientation="left" plain>发送时间</Divider>
-            <Form.Item label="定时发送" help="每天定时发送日报的时间">
-              <Space>
-                <Form.Item name="report_schedule_hour" noStyle>
-                  <Select style={{ width: 80 }}
-                    options={Array.from({length:24},(_,i)=>({value:i, label:String(i).padStart(2,'0')}))}
-                  />
+            <Row gutter={[20, 0]}>
+              <Col xs={24} sm={12} md={8}>
+                <Form.Item label="定时发送" help="每天定时发送日报的时间">
+                  <Space align="center">
+                    <Form.Item name="report_schedule_hour" noStyle>
+                      <Select style={{ width: 84 }}
+                        options={Array.from({length:24},(_,i)=>({value:i, label:String(i).padStart(2,'0')}))}
+                      />
+                    </Form.Item>
+                    <span className="report-time-sep">:</span>
+                    <Form.Item name="report_schedule_minute" noStyle>
+                      <Select style={{ width: 84 }}
+                        options={Array.from({length:12},(_,i)=>({value:i*5, label:String(i*5).padStart(2,'0')}))}
+                      />
+                    </Form.Item>
+                  </Space>
                 </Form.Item>
-                <span>:</span>
-                <Form.Item name="report_schedule_minute" noStyle>
-                  <Select style={{ width: 80 }}
-                    options={Array.from({length:12},(_,i)=>({value:i*5, label:String(i*5).padStart(2,'0')}))}
-                  />
+              </Col>
+              <Col xs={24} sm={12} md={8}>
+                <Form.Item label="启用状态" name="report_enabled" valuePropName="checked">
+                  <Switch checkedChildren="开" unCheckedChildren="关" />
                 </Form.Item>
-              </Space>
-            </Form.Item>
-            <Form.Item label="启用状态" name="report_enabled" valuePropName="checked">
-              <Switch checkedChildren="开" unCheckedChildren="关" />
-            </Form.Item>
+              </Col>
+            </Row>
 
             <Divider orientation="left" plain>邮件内容</Divider>
-<Form.Item label="收件人" name="report_recipients" rules={[{ required: true, message: '请输入收件人' }]}>
+            <Row gutter={[20, 0]}>
+              <Col xs={24} md={12}>
+                <Form.Item label="收件人" name="report_recipients" rules={[{ required: true, message: '请输入收件人' }]}>
                   <Input placeholder="admin1@example.com, admin2@example.com" />
                 </Form.Item>
-                <div className="smtp-password-hint"><InfoCircleOutlined /> 多个收件人用逗号分隔</div>
+                <div className="smtp-password-hint report-field-hint"><InfoCircleOutlined /> 多个收件人用逗号分隔</div>
+              </Col>
+              <Col xs={24} md={12}>
                 <Form.Item label="抄送" name="report_cc_recipients">
                   <Input placeholder="cc1@example.com, cc2@example.com" />
                 </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
                 <Form.Item label="邮件主题模板" name="report_subject_template">
                   <Input placeholder="vLLM Ascend 运行报告 - {date}" />
                 </Form.Item>
-                <div className="smtp-password-hint"><InfoCircleOutlined /> {'{date}'} 会替换为报告日期</div>
+                <div className="smtp-password-hint report-field-hint"><InfoCircleOutlined /> {'{date}'} 会替换为报告日期</div>
+              </Col>
+            </Row>
 
-            <Divider />
-            <Space>
+            <Divider className="report-form-actions-divider" />
+            <Space className="report-form-actions">
               <Button type="primary" htmlType="submit" loading={saving} icon={<SettingOutlined />}>
                 保存配置
               </Button>
@@ -409,34 +423,38 @@ function DailyReportConfigPage() {
       <Row gutter={[20, 20]} className="report-workspace">
         <Col xs={24} xl={isSuperAdmin ? 14 : 24}>
           <Card
-            className="stripe-card"
+            className="stripe-card report-history-card"
             title={<Space><HistoryOutlined />发送历史</Space>}
-            extra={<Badge count={historyData?.total || 0} style={{ backgroundColor: '#635bff' }} />}
+            extra={<Badge count={historyData?.total || 0} className="report-history-badge" />}
           >
-            <Table
+            {historyQuery.isError && (
+              <QueryFailure subject="发送历史" hasData={!!historyData} onRetry={historyQuery.refetch} retrying={historyQuery.isFetching} />
+            )}
+            {(!historyQuery.isError || historyData) && <Table
               className="report-history-table"
+              scroll={{ x: 1120 }}
               dataSource={historyData?.items || []}
               columns={historyColumns}
               rowKey="id"
               loading={historyLoading}
               size="small"
               pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 条` }}
-            />
+            />}
           </Card>
         </Col>
         {isSuperAdmin && (
           <Col xs={24} xl={10}>
             <Space direction="vertical" style={{ width: '100%' }} size={16}>
-              <Card className="stripe-card" title={<Space><SendOutlined />手动触发</Space>} size="small">
-                <Form layout="inline">
-                  <Form.Item label="报告日期" style={{ flex: 1 }}>
+              <Card className="stripe-card report-trigger-card" title={<Space><SendOutlined />手动触发</Space>} size="small">
+                <Form layout="inline" className="report-trigger-form">
+                  <Form.Item label="报告日期" className="report-trigger-date-item">
                     <Input
                       placeholder="留空则默认昨天，格式 YYYY-MM-DD"
                       value={triggerDate}
                       onChange={(e) => setTriggerDate(e.target.value)}
                     />
                   </Form.Item>
-                  <Form.Item>
+                  <Form.Item className="report-trigger-action-item">
                     <Button
                       type="primary"
                       icon={<SendOutlined />}
@@ -447,7 +465,7 @@ function DailyReportConfigPage() {
                     </Button>
                   </Form.Item>
                 </Form>
-                <div className="smtp-password-hint" style={{ marginTop: 8 }}>
+                <div className="smtp-password-hint report-trigger-hint">
                   <InfoCircleOutlined /> 先生成草稿并检查内容，确认后才会发送邮件
                 </div>
               </Card>
@@ -457,7 +475,7 @@ function DailyReportConfigPage() {
                   showIcon
                   message="草稿等待确认"
                   description="请检查下方数据和 AI 内容。发送时会使用当前预览，不会重新生成正文。"
-                  action={<Space>
+                  action={<Space wrap>
                     <Button loading={emailPreviewLoading} onClick={() => handlePreviewDraft(latestData.id)}>预览最终邮件</Button>
                     <Button type="primary" icon={<SendOutlined />} loading={sendDraft.isPending} onClick={() => handleSendDraft(latestData.id)}>确认并发送</Button>
                   </Space>}
@@ -480,7 +498,7 @@ function DailyReportConfigPage() {
           title="最终邮件预览"
           srcDoc={emailPreviewHtml}
           sandbox=""
-          style={{ width: '100%', height: '72vh', border: 0, background: '#f5f7fa' }}
+          className="report-email-preview-frame"
         />
       </Modal>
     </div>

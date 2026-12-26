@@ -2,6 +2,7 @@ import { Space, Tag, Tooltip, Typography } from 'antd'
 
 import type { FailureReason, StatusSummary } from '../../services/upstreamTest'
 import { SEGMENT_COLOR, STATUS_META } from './constants'
+import './upstream-test.css'
 
 const { Text } = Typography
 
@@ -14,16 +15,9 @@ export function StatusBar({ summary }: { summary?: StatusSummary }) {
   }
   const keys: Array<keyof StatusSummary> = ['passed', 'failed', 'skipped', 'unknown']
   return (
-    <Space direction="vertical" size={6} style={{ width: '100%' }}>
+    <Space direction="vertical" size={8} style={{ width: '100%' }}>
       <div
-        style={{
-          display: 'flex',
-          width: '100%',
-          height: 12,
-          borderRadius: 6,
-          overflow: 'hidden',
-          background: '#eef2f7',
-        }}
+        className="up-status-bar-track"
         role="img"
         aria-label={`共 ${summary.total} 条，通过 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，未知 ${summary.unknown}`}
       >
@@ -47,22 +41,17 @@ export function StatusBar({ summary }: { summary?: StatusSummary }) {
       </div>
       <Space size={14} wrap>
         {keys.map((key) => (
-          <Space key={key} size={4}>
+          <Space key={key} size={5}>
             <span
-              style={{
-                display: 'inline-block',
-                width: 8,
-                height: 8,
-                borderRadius: 2,
-                background: SEGMENT_COLOR[key],
-              }}
+              className="up-status-bar-dot"
+              style={{ background: SEGMENT_COLOR[key] }}
             />
-            <Text style={{ fontSize: 12 }}>
+            <Text className="up-tabular" style={{ fontSize: 12 }}>
               {STATUS_META[key].label} {Number(summary[key])}
             </Text>
           </Space>
         ))}
-        <Text type="secondary" style={{ fontSize: 12 }}>
+        <Text type="secondary" className="up-tabular" style={{ fontSize: 12 }}>
           共 {summary.total}
         </Text>
       </Space>
@@ -78,7 +67,7 @@ export function FailureReasonList({ reasons }: { reasons?: FailureReason[] }) {
         未通过原因：
       </Text>
       {reasons.map((item) => (
-        <Tag key={item.reason} color="volcano" style={{ marginInlineEnd: 0 }}>
+        <Tag key={item.reason} color="warning" style={{ marginInlineEnd: 0 }}>
           {item.reason} · {item.count}
         </Tag>
       ))}

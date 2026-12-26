@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { Dayjs } from 'dayjs'
 import DailyCasePage from './daily-pipeline/cases/DailyCasePage'
 import { dailyTableRefresh } from './daily-pipeline/shared/dailyTableRefresh'
+import './GitHubOperations.css'
 import { getGitHubOperations } from '../services/githubOperations'
 import type { GitHubCredentialSource, GitHubOperation, GitHubOperationFilters } from '../services/githubOperations'
 
@@ -108,7 +109,12 @@ function describeOperation({ method, endpoint }: GitHubOperation) {
 }
 
 const columns: ProColumns<GitHubOperation>[] = [
-  { title: '操作时间（北京时间）', dataIndex: 'occurred_at', width: 175, render: (_, row) => timeFormat.format(new Date(row.occurred_at)) },
+  {
+    title: '操作时间（北京时间）',
+    dataIndex: 'occurred_at',
+    width: 175,
+    render: (_, row) => <span className="github-operation-mono">{timeFormat.format(new Date(row.occurred_at))}</span>,
+  },
   { title: 'Token 来源', dataIndex: 'credential_source', width: 150, render: (_, row) => row.credential_source ? credentialSources[row.credential_source] : '—' },
   { title: '模块', dataIndex: 'source', width: 140, render: (_, row) => sources[row.source] ?? row.source },
   { title: '操作人', dataIndex: 'actor', width: 115, ellipsis: true, render: (_, row) => row.actor ?? (processes[row.process] || row.process) },
@@ -116,7 +122,7 @@ const columns: ProColumns<GitHubOperation>[] = [
   { title: '仓库', dataIndex: 'repository', width: 180, ellipsis: true },
   {
     title: '结果', dataIndex: 'result', width: 122,
-    render: (_, row) => <Tag color={results[row.result].color}>
+    render: (_, row) => <Tag bordered={false} color={results[row.result].color}>
       {results[row.result].label}{row.http_status ? ` · ${row.http_status}` : ''}
     </Tag>,
   },
@@ -125,16 +131,18 @@ const columns: ProColumns<GitHubOperation>[] = [
 type FilterFields = Omit<GitHubOperationFilters, 'start' | 'end'> & { dates?: [Dayjs, Dayjs] }
 
 function OperationDetails({ row }: { row: GitHubOperation }) {
-  return <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }} items={[
-    { key: 'process', label: '服务进程', children: processes[row.process] ?? row.process },
-    { key: 'actor', label: '看板用户', children: row.actor ?? '—' },
-    { key: 'id', label: '记录 ID', children: row.id },
-    { key: 'method', label: '请求方法', children: row.method },
-    { key: 'duration', label: '耗时', children: `${row.duration_ms} ms` },
-    { key: 'requestId', label: 'GitHub 请求 ID', children: row.github_request_id ?? '—' },
-    { key: 'error', label: '错误类型', children: row.error_type ? errors[row.error_type] ?? row.error_type : '—' },
-    { key: 'endpoint', label: '目标', span: { xs: 1, sm: 2, lg: 3 }, children: <code style={{ overflowWrap: 'anywhere' }}>{row.endpoint}</code> },
-  ]} />
+  return <div className="github-operation-details">
+    <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }} items={[
+      { key: 'process', label: '服务进程', children: processes[row.process] ?? row.process },
+      { key: 'actor', label: '看板用户', children: row.actor ?? '—' },
+      { key: 'id', label: '记录 ID', children: <span className="github-operation-mono">{row.id}</span> },
+      { key: 'method', label: '请求方法', children: row.method },
+      { key: 'duration', label: '耗时', children: <span className="github-operation-mono">{row.duration_ms} ms</span> },
+      { key: 'requestId', label: 'GitHub 请求 ID', children: row.github_request_id ?? '—' },
+      { key: 'error', label: '错误类型', children: row.error_type ? errors[row.error_type] ?? row.error_type : '—' },
+      { key: 'endpoint', label: '目标', span: { xs: 1, sm: 2, lg: 3 }, children: <code className="github-operation-endpoint">{row.endpoint}</code> },
+    ]} />
+  </div>
 }
 
 export default function GitHubOperations() {
@@ -162,44 +170,44 @@ export default function GitHubOperations() {
 
   return <DailyCasePage title="GitHub 操作记录">
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Form form={form} layout="inline" onFinish={applyFilters} style={{ rowGap: 8 }}>
+      <Form form={form} className="github-operation-filters" layout="vertical" onFinish={applyFilters}>
         <Form.Item name="credential_source" label="Token 来源">
-          <Select options={credentialOptions} placeholder="全部" style={{ width: 156 }} allowClear />
+          <Select options={credentialOptions} placeholder="全部" allowClear />
         </Form.Item>
         <Form.Item name="source" label="模块">
           <AutoComplete
             options={sourceOptions}
             filterOption={(value, option) => Boolean(option && (option.label.includes(value) || option.value.includes(value.toLowerCase())))}
             placeholder="全部"
-            style={{ width: 136 }}
             maxLength={40}
             allowClear
           />
         </Form.Item>
         <Form.Item name="actor" label="操作人">
-          <Input placeholder="看板用户名" maxLength={50} style={{ width: 130 }} allowClear />
+          <Input placeholder="看板用户名" maxLength={50} allowClear />
         </Form.Item>
         <Form.Item name="repository" label="仓库">
           <Input placeholder="owner/repo" maxLength={140} allowClear />
         </Form.Item>
         <Form.Item name="operation_type" label="类型">
-          <Select options={operationOptions} placeholder="全部" style={{ width: 90 }} allowClear />
+          <Select options={operationOptions} placeholder="全部" allowClear />
         </Form.Item>
         <Form.Item name="result" label="结果">
           <Select
             options={Object.entries(results).map(([value, { label }]) => ({ value, label }))}
-            placeholder="全部" style={{ width: 105 }} allowClear
+            placeholder="全部" allowClear
           />
         </Form.Item>
-        <Form.Item name="dates" label="操作日期">
-          <DatePicker.RangePicker />
+        <Form.Item name="dates" label="操作日期（北京时间）" className="github-operation-dates">
+          <DatePicker.RangePicker style={{ width: '100%' }} />
         </Form.Item>
         <Space>
           <Button type="primary" htmlType="submit">查询</Button>
           <Button onClick={() => { form.resetFields(); applyFilters({}) }}>重置</Button>
         </Space>
       </Form>
-      {history.isError && <Alert type="error" showIcon message="GitHub 操作记录加载失败，请刷新重试" />}
+      {history.isError && <Alert type="error" showIcon message="GitHub 操作记录加载失败"
+        action={<Button size="small" onClick={() => history.refetch()} loading={history.isFetching}>重试</Button>} />}
       <ProTable<GitHubOperation>
         rowKey="id"
         size="small"
@@ -215,7 +223,7 @@ export default function GitHubOperations() {
           current: page, pageSize, total: history.data?.total ?? 0, showSizeChanger: true,
           pageSizeOptions: [10, 20, 50, 100],
           onChange: (current, size) => { setPage(size === pageSize ? current : 1); setPageSize(size) },
-        })}
+        }, history)}
       />
     </Space>
   </DailyCasePage>

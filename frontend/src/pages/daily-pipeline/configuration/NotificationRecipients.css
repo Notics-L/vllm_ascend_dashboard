@@ -2,7 +2,7 @@
   width: 900px;
   max-width: 100%;
   margin-top: 24px;
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
 }
 

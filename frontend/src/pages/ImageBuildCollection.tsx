@@ -108,7 +108,7 @@ function shortValue(value: string, length: number) {
 function stageResult(stage: ImageBuildStageResult) {
   if (stage.total === 0) return '—'
   return <Space size={6}>
-    <span>{stage.succeeded}/{stage.total}</span>
+    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{stage.succeeded}/{stage.total}</span>
     {executionResult(stage.result)}
   </Space>
 }
@@ -139,16 +139,26 @@ export function ImageBuildCollection() {
   })
 
   const columns: ColumnsType<ImageBuildCollectionRun> = [
-    { title: 'Run ID', dataIndex: 'runId', width: 135 },
+    {
+      title: 'Run ID',
+      dataIndex: 'runId',
+      width: 135,
+      render: (runId: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{runId}</span>,
+    },
     { title: 'Workflow 分支', dataIndex: 'workflowBranch', width: 128 },
     { title: '芯片', key: 'chips', width: 160, render: (_, run) => run.chips.join(' / ') || '—' },
     { title: '构建结果', dataIndex: 'result', width: 94, render: executionResult },
     { title: '发布汇总', key: 'publication', width: 94, render: (_, run) => (
-      <Tag color={run.publicationStatus === 'published' ? 'green' : 'default'}>
+      <Tag color={run.publicationStatus === 'published' ? 'success' : 'default'}>
         {publicationLabels[run.publicationStatus]}
       </Tag>
     ) },
-    { title: '开始时间', dataIndex: 'startedAt', width: 155, render: formatCollectionTime },
+    {
+      title: '开始时间',
+      dataIndex: 'startedAt',
+      width: 155,
+      render: (value: string | null) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCollectionTime(value)}</span>,
+    },
     { title: '耗时', key: 'duration', width: 98, render: (_, run) => <CollectionDuration run={run} /> },
     { title: '链接', dataIndex: 'githubUrl', width: 76, render: collectionGithubLink },
     { title: '查看', key: 'details', width: 85, render: (_, run) => (
@@ -280,7 +290,7 @@ export function ImageBuildCollectionDetail() {
       {notificationHolder}
       {rerunDialog}
       <section className="daily-collection-detail">
-        <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
+        <Descriptions size="small" column={{ xs: 1, sm: 2 }} contentStyle={{ fontVariantNumeric: 'tabular-nums' }} items={[
           { key: 'run', label: 'Run ID', children: run.runId },
           { key: 'workflow', label: 'Workflow', children: run.workflow },
           { key: 'branch', label: 'Workflow 分支', children: run.workflowBranch },

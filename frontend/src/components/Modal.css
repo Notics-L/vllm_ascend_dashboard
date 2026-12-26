@@ -5,15 +5,18 @@
 /* Modal Container */
 .stripe-modal .ant-modal-content {
   border-radius: var(--radius-large);
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 30px 45px -30px,
-    rgba(0, 0, 0, 0.1) 0px 18px 36px -18px;
+  background-color: var(--surface-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-overlay);
 }
 
 /* Modal Header */
 .stripe-modal .ant-modal-header {
-  border-bottom: 1px solid var(--border-default);
-  padding: var(--space-24);
+  background: transparent;
+  border-bottom: 1px solid var(--border-divider);
+  padding: 0 0 var(--space-12) 0;
+  margin-bottom: var(--space-16);
   border-radius: var(--radius-large) var(--radius-large) 0 0;
 }
 
@@ -21,20 +24,21 @@
   font-family: var(--font-primary);
   font-size: var(--text-sub-heading-lg);
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
   font-feature-settings: "ss01" on;
   letter-spacing: var(--tracking-sub-lg);
 }
 
-/* Modal Body */
+/* Modal Body (AntD v5 .ant-modal-content already provides outer padding) */
 .stripe-modal .ant-modal-body {
-  padding: var(--space-24);
+  color: var(--text-primary);
 }
 
 /* Modal Footer */
 .stripe-modal .ant-modal-footer {
-  border-top: 1px solid var(--border-default);
-  padding: var(--space-16) var(--space-24);
+  border-top: 1px solid var(--border-divider);
+  padding: var(--space-12) 0 0 0;
+  margin-top: var(--space-16);
   border-radius: 0 0 var(--radius-large) var(--radius-large);
 }
 
@@ -42,15 +46,18 @@
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
   font-feature-settings: "ss01" on;
-  border-radius: var(--radius-standard);
+  border-radius: var(--radius-comfortable);
 }
 
 .stripe-modal .ant-modal-footer .ant-btn-primary {
-  background-color: var(--stripe-purple);
+  background: var(--action-blue);
+  border-color: transparent;
+  box-shadow: var(--action-shadow);
 }
 
 .stripe-modal .ant-modal-footer .ant-btn-primary:hover {
-  background-color: var(--stripe-purple-hover);
+  background: var(--action-blue);
+  filter: brightness(1.07);
 }
 
 /* Form Labels in Modal */
@@ -58,7 +65,7 @@
   font-family: var(--font-primary);
   font-size: var(--text-button-sm);
   font-weight: var(--weight-regular);
-  color: var(--color-label);
+  color: var(--text-secondary);
   font-feature-settings: "ss01" on;
 }
 
@@ -66,30 +73,30 @@
 .stripe-modal .ant-input {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
   font-feature-settings: "ss01" on;
-  border-radius: var(--radius-standard);
-  border: 1px solid var(--border-default);
+  border-radius: var(--radius-comfortable);
+  border: 1px solid var(--border-subtle);
 }
 
 .stripe-modal .ant-input:hover {
-  border-color: var(--border-purple);
+  border-color: var(--border-strong);
 }
 
 .stripe-modal .ant-input:focus {
-  border-color: var(--stripe-purple);
-  box-shadow: 0 0 0 3px rgba(83, 58, 253, 0.1);
+  border-color: var(--brand-500);
+  box-shadow: 0 0 0 3px var(--border-focus);
 }
 
 .stripe-modal .ant-input::placeholder {
-  color: var(--color-body);
+  color: var(--text-tertiary);
 }
 
 /* Input Password */
 .stripe-modal .ant-input-password {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
   font-feature-settings: "ss01" on;
 }
 
@@ -100,38 +107,38 @@
 }
 
 .stripe-modal .ant-table-thead > tr > th {
-  background-color: #fafafa;
+  background-color: var(--surface-subtle);
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
   font-feature-settings: "ss01" on;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .stripe-modal .ant-table-tbody > tr > td {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
   font-feature-settings: "ss01" on;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-divider);
 }
 
-.stripe-modal .ant-table-tbody > tr:hover {
-  background-color: rgba(83, 58, 253, 0.02);
+.stripe-modal .ant-table-tbody > tr:hover > td {
+  background-color: var(--surface-hover);
 }
 
 /* Collapse in Modal */
 .stripe-modal .ant-collapse-header {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
   font-feature-settings: "ss01" on;
 }
 
 .stripe-modal .ant-collapse-content {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--color-body);
+  color: var(--text-secondary);
   font-feature-settings: "ss01" on;
 }
 
@@ -139,14 +146,14 @@
 .stripe-modal .ant-descriptions-item-label {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--color-label);
+  color: var(--text-secondary);
   font-feature-settings: "ss01" on;
 }
 
 .stripe-modal .ant-descriptions-item-content {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
   font-feature-settings: "ss01" on;
 }
 
@@ -160,24 +167,23 @@
 
 /* Card in Modal */
 .stripe-modal .ant-card {
-  border-radius: var(--radius-comfortable);
-  border: 1px solid var(--border-default);
-  box-shadow: 
-    rgba(50, 50, 93, 0.25) 0px 15px 25px -15px,
-    rgba(0, 0, 0, 0.1) 0px 10px 20px -10px;
+  background-color: var(--surface-subtle);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  box-shadow: none;
 }
 
 /* Text in Modal */
 .stripe-modal .ant-typography {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
-  color: var(--color-body);
+  color: var(--text-secondary);
   font-feature-settings: "ss01" on;
 }
 
 .stripe-modal .ant-typography strong {
   font-weight: var(--weight-regular);
-  color: var(--deep-navy);
+  color: var(--text-primary);
 }
 
 /* Responsive */
@@ -185,18 +191,6 @@
   .stripe-modal .ant-modal-content {
     max-width: 100%;
     margin: 0;
-  }
-
-  .stripe-modal .ant-modal-header {
-    padding: var(--space-16);
-  }
-
-  .stripe-modal .ant-modal-body {
-    padding: var(--space-16);
-  }
-
-  .stripe-modal .ant-modal-footer {
-    padding: var(--space-12) var(--space-16);
   }
 
   .stripe-modal .ant-modal-title {

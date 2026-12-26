@@ -3,7 +3,8 @@ import { errorText, responseErrorText } from '../utils/requestError'
  * AI 总结 Tab 组件
  */
 import React, { useEffect } from 'react'
-import { Empty, Button, Spin, Alert, Space, Tag, message } from 'antd'
+import { Empty, Button, Alert, Space, Tag, message } from 'antd'
+import { LoadingState } from './LoadingFeedback'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { RobotOutlined, ReloadOutlined, DownloadOutlined } from '@ant-design/icons'
@@ -95,20 +96,12 @@ ${data.summary_markdown}
   // 显示加载状态
   if (regenerateMutation.isPending) {
     return (
-      <div style={{ textAlign: 'center', padding: '60px 20px' }}>
-        <Spin size="large" tip="正在调用 AI 生成总结，预计需要 30-60 秒..." />
-        <div style={{ marginTop: 16, color: '#8c8c8c' }}>
-          <p>AI 正在分析项目数据并生成报告，请耐心等待...</p>
-          <p style={{ fontSize: 12, marginTop: 8 }}>
-            提示：生成过程需要调用大模型 API，耗时较长，请勿关闭页面
-          </p>
-        </div>
-      </div>
+      <LoadingState label="AI 正在生成项目总结…" detail="通常需要 30–60 秒，请保持页面打开。" />
     )
   }
 
   if (isLoading) {
-    return <Spin tip="加载中..." />
+    return <LoadingState label="正在加载项目总结…" />
   }
 
   if (error) {

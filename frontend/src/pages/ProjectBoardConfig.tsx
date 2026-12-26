@@ -1,5 +1,5 @@
 import { errorText, responseErrorText } from '../utils/requestError'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Card,
   Tabs,
@@ -20,7 +20,8 @@ import {
   Select,
   Row,
   Col,
-  Popconfirm
+  Popconfirm,
+  Spin,
 } from 'antd'
 import {
   SettingOutlined,
@@ -32,9 +33,9 @@ import {
   PlusOutlined
 } from '@ant-design/icons'
 import { getDashboardConfig, updateModelSupportMatrix, getForceMergeRecords, type ModelSupportEntry, type ProjectDashboardConfig } from '../services/projectDashboard'
-import { getGitCacheStatus, type GitCacheStatus } from '../services/systemConfig'
 import dayjs from 'dayjs'
 import type { ColumnsType } from 'antd/es/table'
+import './ProjectBoardConfig.css'
 
 const { Text, Title } = Typography
 
@@ -73,10 +74,10 @@ const DEFAULT_FEATURE_COLUMNS: FeatureColumn[] = [
 
 // 支持状态选项
 const SUPPORT_OPTIONS = [
-  { value: 'supported', label: '✅ 支持', color: '#52c41a' },
-  { value: 'experimental', label: '🔵 实验', color: '#faad14' },
-  { value: 'not_supported', label: '❌ 不支持', color: '#ff4d4f' },
-  { value: 'untested', label: '🟡 未测试', color: '#d9d9d9' },
+  { value: 'supported', label: '✅ 支持', color: 'var(--status-success)' },
+  { value: 'experimental', label: '🔵 实验', color: 'var(--status-warning)' },
+  { value: 'not_supported', label: '❌ 不支持', color: 'var(--status-danger)' },
+  { value: 'untested', label: '🟡 未测试', color: 'var(--border-strong)' },
 ]
 
 interface ForceMergeRecord {
@@ -91,7 +92,7 @@ interface ForceMergeRecord {
 function ProjectBoardConfig() {
 
   const [configs, setConfigs] = useState<ProjectDashboardConfig[]>([])
-  const [, setConfigsLoading] = useState(false)
+  const [configsLoading, setConfigsLoading] = useState(false)
 
 
   const [modelEntries, setModelEntries] = useState<ModelSupportEntryWithKey[]>([])
@@ -101,7 +102,6 @@ function ProjectBoardConfig() {
   const [editingFeature, setEditingFeature] = useState<FeatureColumn | null>(null)
   const [featureFormType, setFeatureFormType] = useState<string>('toggle')
   const [featureForm] = Form.useForm()
-  const [hasChanges, setHasChanges] = useState(false)
   const [originalModelEntries, setOriginalModelEntries] = useState<ModelSupportEntryWithKey[]>([])
   const [originalFeatureColumns, setOriginalFeatureColumns] = useState<FeatureColumn[]>(DEFAULT_FEATURE_COLUMNS)
 
@@ -109,20 +109,26 @@ function ProjectBoardConfig() {
   const [forceMergeRecordsLoading, setForceMergeRecordsLoading] = useState(false)
 
   const [activeTabKey, setActiveTabKey] = useState('model')
-  const [cacheDirForm] = Form.useForm()
-  const [isCacheDirModalOpen, setIsCacheDirModalOpen] = useState(false)
-  const [, setGithubCacheDir] = useState<string>('')
-  const [, setProjectDashboardCacheInterval] = useState<number>(60)
-  const [, setModelMatrixLoaded] = useState(false)
-  const [, setGitCacheStatus] = useState<GitCacheStatus | null>(null)
-  const [, setGitCacheStatusLoading] = useState(false)
+
+  // 检测数据变化
+  const hasChanges = useMemo(() => {
+    const modelChanged = JSON.stringify(modelEntries) !== JSON.stringify(originalModelEntries)
+    const featuresChanged = JSON.stringify(featureColumns) !== JSON.stringify(originalFeatureColumns)
+    return modelChanged || featuresChanged
+  }, [modelEntries, featureColumns, originalModelEntries, originalFeatureColumns])
+
+  const hasChangesRef = useRef(false)
+  hasChangesRef.current = hasChanges
+
+  const existingSeries = useMemo(
+    () => Array.from(new Set(modelEntries.map((e) => e.series))).filter(Boolean),
+    [modelEntries],
+  )
 
   // 加载配置
   useEffect(() => {
     loadConfigs()
     loadForceMergeRecords()
-    loadGitHubCacheDir()
-    loadGitCacheStatus()
   }, [])
 
   const loadConfigs = async () => {
@@ -149,35 +155,10 @@ function ProjectBoardConfig() {
     }
   }
 
-  const loadGitHubCacheDir = async () => {
-    try {
-      const { getSystemConfig } = await import('../services/systemConfig')
-      const data = await getSystemConfig()
-      setGithubCacheDir(data.sync_config.github_cache_dir || '')
-      setProjectDashboardCacheInterval(data.sync_config.project_dashboard_cache_interval_minutes || 1440)
-    } catch (error) {
-      console.error('Failed to load GitHub cache dir:', error)
-    }
-  }
-
-  // 加载 Git 缓存状态
-  const loadGitCacheStatus = async () => {
-    setGitCacheStatusLoading(true)
-    try {
-      const data = await getGitCacheStatus()
-      setGitCacheStatus(data)
-    } catch (error) {
-      console.error('Failed to load git cache status:', error)
-    } finally {
-      setGitCacheStatusLoading(false)
-    }
-  }
-
-  // 加载模型矩阵
-
-  // 当切换到模型 tab 或配置更新时加载模型矩阵
+  // 当切换到模型 tab 或配置更新时加载模型矩阵（存在未保存修改时不覆盖）
   useEffect(() => {
     if (activeTabKey !== 'model' || !configs.length) return
+    if (hasChangesRef.current) return
     const matrixConfig = configs.find(c => c.config_key === 'model_support_matrix')
     if (matrixConfig && matrixConfig.config_value) {
       // 从数据库配置加载特性列
@@ -194,63 +175,12 @@ function ProjectBoardConfig() {
         setModelEntries(entries)
         setOriginalModelEntries(entries)
       }
-      setModelMatrixLoaded(true)
     } else {
       // 数据库没有配置时，使用空列表
       setModelEntries([])
       setOriginalModelEntries([])
-      setModelMatrixLoaded(true)
     }
   }, [activeTabKey, configs])
-
-  // 检测数据变化
-  useEffect(() => {
-    // 比较模型数据
-    const modelChanged = JSON.stringify(modelEntries) !== JSON.stringify(originalModelEntries)
-    // 比较特性列
-    const featuresChanged = JSON.stringify(featureColumns) !== JSON.stringify(originalFeatureColumns)
-    setHasChanges(modelChanged || featuresChanged)
-  }, [modelEntries, featureColumns, originalModelEntries, originalFeatureColumns])
-
-  // 更新缓存
-
-  // 重建缓存
-
-  // 修复缓存
-
-  // 打开缓存配置编辑
-
-  // 同步 Git 缓存（支持多仓库）
-
-  // 更新缓存目录
-  const handleUpdateCacheDir = async (values: Record<string, string | null | undefined>) => {
-    try {
-      const { updateSyncConfig } = await import('../services/systemConfig')
-      await updateSyncConfig({
-        github_cache_dir: values.github_cache_dir || '',
-      })
-      message.success('缓存目录已更新')
-      setIsCacheDirModalOpen(false)
-      loadGitHubCacheDir()
-    } catch (error) {
-      message.error('更新失败：' + (responseErrorText(error) || errorText(error)))
-    }
-  }
-
-  // 更新缓存更新间隔
-  const handleUpdateCacheInterval = async (values: Record<string, number | null | undefined>) => {
-    try {
-      const { updateSyncConfig } = await import('../services/systemConfig')
-      const updateData: Record<string, number> = {}
-      if (values.project_dashboard_cache_interval_minutes !== undefined && values.project_dashboard_cache_interval_minutes !== null) {
-        updateData.project_dashboard_cache_interval_minutes = values.project_dashboard_cache_interval_minutes
-      }
-      await updateSyncConfig(updateData)
-      message.success('缓存更新间隔已更新')
-    } catch (error) {
-      message.error('更新失败：' + (responseErrorText(error) || errorText(error)))
-    }
-  }
 
   // 保存模型矩阵
   const handleSaveModelMatrix = async () => {
@@ -263,9 +193,7 @@ function ProjectBoardConfig() {
       // 更新原始数据状态
       setOriginalModelEntries(modelEntries)
       setOriginalFeatureColumns(featureColumns)
-      setHasChanges(false)
-      // 重置加载标志
-      setModelMatrixLoaded(false)
+      hasChangesRef.current = false
       // 重新加载配置
       await loadConfigs()
     } catch (error) {
@@ -332,7 +260,12 @@ function ProjectBoardConfig() {
   // 编辑特性列
   const handleEditFeature = (feature: FeatureColumn) => {
     setEditingFeature(feature)
-    featureForm.setFieldsValue(feature)
+    featureForm.setFieldsValue({
+      ...feature,
+      options: Array.isArray(feature.options)
+        ? feature.options.join(', ')
+        : feature.options ?? '',
+    })
     setFeatureFormType(feature.type)
     setIsFeatureEditModalOpen(true)
   }
@@ -360,11 +293,16 @@ function ProjectBoardConfig() {
   }
 
   // 保存特性列
-  const handleSaveFeature = (values: Omit<FeatureColumn, 'options'> & { options?: string }) => {
-    // 处理选项字段：将逗号分隔的字符串转换为数组
+  const handleSaveFeature = (values: Omit<FeatureColumn, 'options'> & { options?: string | string[] }) => {
+    // 处理选项字段：兼容逗号分隔的字符串和字符串数组
     let options: string[] | undefined
-    if (values.options && typeof values.options === 'string') {
-      options = values.options.split(',').map((s: string) => s.trim()).filter(Boolean)
+    if (Array.isArray(values.options)) {
+      options = values.options.map((s) => String(s).trim()).filter(Boolean)
+    } else if (typeof values.options === 'string') {
+      options = values.options.split(',').map((s) => s.trim()).filter(Boolean)
+    }
+    if (options && options.length === 0) {
+      options = undefined
     }
 
     const featureData: FeatureColumn = {
@@ -372,7 +310,7 @@ function ProjectBoardConfig() {
       title: values.title,
       width: values.width,
       type: values.type,
-      options: options,
+      options: values.type === 'multiSelect' ? options : undefined,
     }
 
     if (editingFeature) {
@@ -441,36 +379,13 @@ function ProjectBoardConfig() {
       dataIndex: 'series',
       key: 'series',
       width: 130,
-      render: (series: string, record: ModelSupportEntryWithKey) => {
-        // 动态获取表格中已有的系列选项
-        const existingSeries = Array.from(new Set(modelEntries.map(e => e.series))).filter(Boolean)
-        return (
-          <Select
-            value={series}
-            onChange={(value) => handleUpdateEntryField(record.key, 'series', value)}
-            options={existingSeries.map(s => ({ label: s, value: s }))}
-            showSearch
-            allowClear
-            placeholder="输入或选择系列"
-            style={{ width: '100%' }}
-            size="small"
-            filterOption={(input, option) =>
-              (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-            }
-            onSearch={(value) => {
-              if (value) {
-                handleUpdateEntryField(record.key, 'series', value)
-              }
-            }}
-            onBlur={(e) => {
-              const inputValue = (e.target as HTMLInputElement).value
-              if (inputValue) {
-                handleUpdateEntryField(record.key, 'series', inputValue)
-              }
-            }}
-          />
-        )
-      },
+      render: (series: string, record: ModelSupportEntryWithKey) => (
+        <SeriesSelect
+          value={series}
+          options={existingSeries}
+          onChange={(value) => handleUpdateEntryField(record.key, 'series', value)}
+        />
+      ),
     },
     {
       title: '支持状态',
@@ -696,9 +611,10 @@ function ProjectBoardConfig() {
   const modelTabContent = (
     <div>
       <Card
+        className="pbc-card"
         title="模型支持矩阵"
         extra={
-          <Space>
+          <Space wrap align="center">
             <Button
               icon={<SettingOutlined />}
               onClick={handleOpenFeatureManage}
@@ -717,20 +633,33 @@ function ProjectBoardConfig() {
               onClick={handleSaveModelMatrix}
               type={hasChanges ? 'primary' : 'default'}
             >
-              保存所有更改 {hasChanges && <span style={{ marginLeft: 4 }}>●</span>}
+              保存所有更改 {hasChanges && <span className="pbc-unsaved-dot">●</span>}
             </Button>
           </Space>
         }
       >
-        <Text type="secondary" style={{ marginBottom: 12, display: 'block' }}>
-          提示：所有字段都支持直接编辑，点击特性列可快速切换状态。可点击"管理特性列"自定义特性
-        </Text>
-        {modelEntries.length === 0 ? (
-          <Empty description="暂无模型配置，请点击右上角'添加模型'按钮开始配置" />
+        <div className="pbc-hint-bar">
+          <Text type="secondary">
+            提示：所有字段都支持直接编辑，点击特性列可快速切换状态。可点击"管理特性列"自定义特性
+          </Text>
+          <div className="pbc-hint-meta">
+            <Tag className="pbc-tag pbc-tag--neutral">{modelEntries.length} 个模型</Tag>
+            <Tag className="pbc-tag pbc-tag--brand">{featureColumns.length} 个特性列</Tag>
+          </div>
+        </div>
+        {configsLoading && modelEntries.length === 0 ? (
+          <div className="pbc-loading-state">
+            <Spin />
+          </div>
+        ) : modelEntries.length === 0 ? (
+          <div className="pbc-empty-state">
+            <Empty description="暂无模型配置，请点击右上角'添加模型'按钮开始配置" />
+          </div>
         ) : (
           <Table
             columns={modelColumns}
             dataSource={modelEntries}
+            loading={configsLoading}
             rowKey="key"
             pagination={{ pageSize: 15 }}
             scroll={{ x: 1600 }}
@@ -742,38 +671,48 @@ function ProjectBoardConfig() {
   )
 
   const forceMergeTabContent = (
-    <Card title="强行合入 PR 记录">
+    <Card className="pbc-card" title="强行合入 PR 记录">
       {forceMergeRecordsLoading ? (
-        <Text>加载中...</Text>
+        <div className="pbc-loading-state">
+          <Spin />
+        </div>
       ) : forceMergeRecords.length === 0 ? (
-        <Empty description="暂无强行合入记录" />
+        <div className="pbc-empty-state">
+          <Empty description="暂无强行合入记录" />
+        </div>
       ) : (
         <Timeline
+          className="pbc-timeline"
           items={forceMergeRecords.map(record => ({
             key: `${record.pr_number}-${record.merged_at}`,
-            color: 'red',
+            color: 'var(--status-danger)',
             children: (
-              <Card size="small" style={{ marginTop: 8 }}>
+              <Card size="small" className="pbc-merge-card">
                 <Descriptions column={2} bordered size="small">
                   <Descriptions.Item label="PR" span={2}>
                     <a
                       href={`https://github.com/vllm-project/vllm-ascend/pull/${record.pr_number}`}
                       target="_blank"
                       rel="noopener noreferrer"
+                      className="pbc-merge-link"
                     >
                       #{record.pr_number} - {record.pr_title}
                     </a>
                   </Descriptions.Item>
                   <Descriptions.Item label="合入时间">
-                    <ClockCircleOutlined style={{ marginRight: 4 }} />
-                    {dayjs(record.merged_at).format('YYYY-MM-DD HH:mm:ss')}
+                    <ClockCircleOutlined className="pbc-merge-meta-icon" />
+                    <span className="pbc-tabular">
+                      {dayjs(record.merged_at).format('YYYY-MM-DD HH:mm:ss')}
+                    </span>
                   </Descriptions.Item>
                   <Descriptions.Item label="操作人">
-                    <UserOutlined style={{ marginRight: 4 }} />
-                    {record.merged_by_username} (ID: {record.merged_by_user_id})
+                    <UserOutlined className="pbc-merge-meta-icon" />
+                    <span className="pbc-tabular">
+                      {record.merged_by_username} (ID: {record.merged_by_user_id})
+                    </span>
                   </Descriptions.Item>
                   <Descriptions.Item label="Merge SHA" span={2}>
-                    <Tag color="purple">{record.merge_sha?.slice(0, 7) || 'N/A'}</Tag>
+                    <Tag className="pbc-tag pbc-tag--brand pbc-tabular">{record.merge_sha?.slice(0, 7) || 'N/A'}</Tag>
                   </Descriptions.Item>
                 </Descriptions>
               </Card>
@@ -808,11 +747,11 @@ function ProjectBoardConfig() {
   ]
 
   return (
-    <div className="stripe-page-container">
+    <div className="stripe-page-container pbc-page">
       {/* 页面标题 */}
-      <div style={{ marginBottom: 24 }}>
-        <Title level={3} style={{ margin: 0, display: 'inline-block', marginRight: 16 }}>
-          <SettingOutlined style={{ marginRight: 8 }} />
+      <div className="pbc-page-header">
+        <Title level={3}>
+          <SettingOutlined className="pbc-header-icon" />
           项目看板配置
         </Title>
         <Text type="secondary">配置项目看板设置和数据</Text>
@@ -825,62 +764,6 @@ function ProjectBoardConfig() {
         className="stripe-page-tabs"
         items={tabItems}
       />
-
-      {/* Git 缓存配置编辑弹窗 */}
-      <Modal
-        title="编辑 Git 缓存配置"
-        open={isCacheDirModalOpen}
-        onCancel={() => {
-          setIsCacheDirModalOpen(false)
-          cacheDirForm.resetFields()
-        }}
-        footer={null}
-        width={600}
-      >
-        <Form
-          form={cacheDirForm}
-          layout="vertical"
-          onFinish={(values) => {
-            if (values.github_cache_dir !== undefined) {
-              handleUpdateCacheDir(values)
-            }
-            if (values.project_dashboard_cache_interval_minutes !== undefined) {
-              handleUpdateCacheInterval(values)
-            }
-          }}
-        >
-          <Form.Item
-            name="github_cache_dir"
-            label="GitHub 缓存目录"
-            extra="GitHub 本地缓存目录路径，留空使用默认值 (data/repos/)，例如：/mnt/data/github-cache"
-          >
-            <Input placeholder="留空使用默认值，例如：/mnt/data/github-cache" />
-          </Form.Item>
-
-          <Form.Item
-            name="project_dashboard_cache_interval_minutes"
-            label="缓存更新间隔（分钟）"
-            rules={[{ required: true, message: '请输入缓存更新间隔' }]}
-            extra="Git 仓库缓存固定每天更新一次；失败分析直接使用本地快照"
-          >
-            <InputNumber min={1440} max={1440} disabled style={{ width: '100%' }} />
-          </Form.Item>
-
-          <Form.Item style={{ marginBottom: 0, marginTop: 24 }}>
-            <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
-              <Button onClick={() => {
-                setIsCacheDirModalOpen(false)
-                cacheDirForm.resetFields()
-              }}>
-                取消
-              </Button>
-              <Button type="primary" htmlType="submit">
-                保存
-              </Button>
-            </Space>
-          </Form.Item>
-        </Form>
-      </Modal>
 
       {/* 特性列管理弹窗 */}
       <Modal
@@ -902,10 +785,13 @@ function ProjectBoardConfig() {
           description="您可以添加、编辑或删除特性列。自定义的特性列会立即应用到表格中。点击'添加特性列'按钮开始添加。"
           type="info"
           showIcon
-          style={{ marginBottom: 16 }}
+          className="pbc-modal-alert"
         />
-        
-        <div style={{ marginBottom: 16 }}>
+
+        <div className="pbc-modal-toolbar">
+          <Text type="secondary" className="pbc-tabular">
+            当前共 {featureColumns.length} 个特性列
+          </Text>
           <Button type="primary" icon={<PlusOutlined />} onClick={handleAddFeature}>
             添加特性列
           </Button>
@@ -914,21 +800,26 @@ function ProjectBoardConfig() {
         <Table
           columns={[
             { title: '列名', dataIndex: 'title', key: 'title' },
-            { title: '字段 Key', dataIndex: 'key', key: 'key' },
-            { 
-              title: '类型', 
-              dataIndex: 'type', 
+            { title: '字段 Key', dataIndex: 'key', key: 'key', render: (k: string) => <Text code>{k}</Text> },
+            {
+              title: '类型',
+              dataIndex: 'type',
               key: 'type',
               render: (type: string) => {
-                const typeMap: Record<string, string> = {
-                  toggle: '切换',
-                  multiSelect: '多选',
-                  input: '输入',
+                const typeMap: Record<string, { label: string; cls: string }> = {
+                  toggle: { label: '切换', cls: 'pbc-tag--success' },
+                  multiSelect: { label: '多选', cls: 'pbc-tag--brand' },
+                  input: { label: '输入', cls: 'pbc-tag--neutral' },
                 }
-                return typeMap[type] || type
-              }
+                const item = typeMap[type]
+                return (
+                  <Tag className={`pbc-tag ${item?.cls || 'pbc-tag--neutral'}`}>
+                    {item?.label || type}
+                  </Tag>
+                )
+              },
             },
-            { title: '宽度', dataIndex: 'width', key: 'width', render: (w: number) => `${w}px` },
+            { title: '宽度', dataIndex: 'width', key: 'width', render: (w: number) => <span className="pbc-tabular">{`${w}px`}</span> },
             {
               title: '操作',
               key: 'action',
@@ -1026,20 +917,18 @@ function ProjectBoardConfig() {
               disabled={featureFormType !== 'multiSelect'}
             />
           </Form.Item>
-          <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
-            <Space>
-              <Button onClick={() => {
-                setIsFeatureEditModalOpen(false)
-                featureForm.resetFields()
-                setEditingFeature(null)
-              }}>
-                取消
-              </Button>
-              <Button type="primary" htmlType="submit">
-                保存
-              </Button>
-            </Space>
-          </Form.Item>
+          <div className="pbc-modal-footer">
+            <Button onClick={() => {
+              setIsFeatureEditModalOpen(false)
+              featureForm.resetFields()
+              setEditingFeature(null)
+            }}>
+              取消
+            </Button>
+            <Button type="primary" htmlType="submit">
+              保存
+            </Button>
+          </div>
         </Form>
       </Modal>
     </div>
@@ -1047,6 +936,47 @@ function ProjectBoardConfig() {
 }
 
 export default ProjectBoardConfig
+
+// 系列选择组件：搜索输入仅更新局部选项，确认选择时才写入行数据
+function SeriesSelect({
+  value,
+  options,
+  onChange,
+}: {
+  value: string
+  options: string[]
+  onChange: (val: string) => void
+}) {
+  const [searchText, setSearchText] = useState('')
+  const mergedOptions = useMemo(() => {
+    const trimmed = searchText.trim()
+    const set = new Set(options)
+    if (value) set.add(value)
+    if (trimmed) set.add(trimmed)
+    return Array.from(set).map((s) => ({ label: s, value: s }))
+  }, [options, value, searchText])
+
+  return (
+    <Select
+      value={value || undefined}
+      showSearch
+      allowClear
+      placeholder="输入或选择系列"
+      style={{ width: '100%' }}
+      size="small"
+      options={mergedOptions}
+      filterOption={(input, option) =>
+        (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+      }
+      onSearch={(val) => setSearchText(val)}
+      onChange={(val) => {
+        onChange(val ?? '')
+        setSearchText('')
+      }}
+      onBlur={() => setSearchText('')}
+    />
+  )
+}
 
 // 特性切换按钮组件
 function FeatureToggle({ value, onChange }: { value: boolean | null | undefined; onChange: (val: boolean | null) => void }) {
@@ -1063,13 +993,7 @@ function FeatureToggle({ value, onChange }: { value: boolean | null | undefined;
       block
       size="small"
       onClick={handleClick}
-      style={{
-        backgroundColor: 'transparent',
-        border: 'none',
-        boxShadow: 'none',
-        color: value === null ? '#d9d9d9' : undefined,
-        cursor: 'pointer',
-      }}
+      className={`pbc-feature-toggle${value === null ? ' pbc-feature-toggle--unset' : ''}`}
     >
       {display}
     </Button>

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Card, Col, Empty, InputNumber, Row, Select, Space, Statistic, Table, Tooltip, Button, message } from 'antd'
 import { DownloadOutlined, FieldTimeOutlined, SearchOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
@@ -19,30 +19,30 @@ const HARDWARE_TO_WORKFLOW: Record<string, string> = {
   a5: 'Nightly-A5',
 }
 const STATUS_META: Record<string, { color: string; text: string }> = {
-  ok: { color: '#059669', text: '成功' },
-  err: { color: '#dc2626', text: '失败' },
-  cancelled: { color: '#d97706', text: '取消' },
+  ok: { color: 'var(--status-success)', text: '成功' },
+  err: { color: 'var(--status-danger)', text: '失败' },
+  cancelled: { color: 'var(--status-warning)', text: '取消' },
 }
 
 const tableColumns: ColumnsType<NightlyGanttItem> = [
   { title: '用例名称', dataIndex: 'name', key: 'name', ellipsis: true },
-  { title: '创建', dataIndex: 'created_bj', key: 'created_bj', width: 90, render: (v: string) => <span style={{ fontFamily: 'monospace' }}>{v}</span> },
-  { title: '开始', dataIndex: 'start_bj', key: 'start_bj', width: 90, render: (v: string) => <span style={{ fontFamily: 'monospace' }}>{v}</span> },
-  { title: '结束', dataIndex: 'end_bj', key: 'end_bj', width: 90, render: (v: string) => <span style={{ fontFamily: 'monospace' }}>{v}</span> },
+  { title: '创建', dataIndex: 'created_bj', key: 'created_bj', width: 90, render: (v: string) => <span style={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
+  { title: '开始', dataIndex: 'start_bj', key: 'start_bj', width: 90, render: (v: string) => <span style={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
+  { title: '结束', dataIndex: 'end_bj', key: 'end_bj', width: 90, render: (v: string) => <span style={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
   {
     title: '排队', dataIndex: 'queued_ms', key: 'queued_ms', width: 80, align: 'right',
-    render: (v: number) => <span style={{ fontFamily: 'monospace', color: '#9ca0b3' }}>{fmtSpan(v)}</span>,
+    render: (v: number) => <span style={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', color: 'var(--text-tertiary)' }}>{fmtSpan(v)}</span>,
   },
   {
     title: '耗时', dataIndex: 'duration', key: 'duration', width: 90, align: 'right',
     render: (v: string, r: NightlyGanttItem) => (
-      <span style={{ fontFamily: 'monospace', color: STATUS_META[r.status]?.color ?? '#999', fontWeight: 600 }}>{v}</span>
+      <span style={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', color: STATUS_META[r.status]?.color ?? 'var(--text-tertiary)', fontWeight: 600 }}>{v}</span>
     ),
   },
   {
     title: '状态', dataIndex: 'status', key: 'status', width: 70, align: 'center',
     render: (v: string) => {
-      const m = STATUS_META[v] || { color: '#999', text: v }
+      const m = STATUS_META[v] || { color: 'var(--text-tertiary)', text: v }
       return <span style={{ color: m.color, fontWeight: 600 }}>{m.text}</span>
     },
   },
@@ -55,6 +55,8 @@ interface GanttViewProps {
 
 function GanttView({ rows, phases }: GanttViewProps) {
   const tipRef = useRef<HTMLDivElement>(null)
+  const tipCoordsRef = useRef<{ x: number; y: number } | null>(null)
+  const [hoveredItem, setHoveredItem] = useState<NightlyGanttItem | null>(null)
 
   const { gStart, gHours, gTotal } = useMemo(() => {
     if (!rows.length) return { gStart: 0, gHours: 0, gTotal: 0 }
@@ -69,8 +71,31 @@ function GanttView({ rows, phases }: GanttViewProps) {
     }
   }, [rows])
 
+  const positionTip = useCallback((clientX: number, clientY: number) => {
+    const el = tipRef.current
+    if (!el) return
+    let x = clientX + 14
+    let y = clientY + 14
+    const w = el.offsetWidth
+    const h = el.offsetHeight
+    if (x + w > window.innerWidth - 8) x = clientX - w - 14
+    if (y + h > window.innerHeight - 8) y = clientY - h - 14
+    el.style.left = `${x}px`
+    el.style.top = `${y}px`
+  }, [])
+
+  useLayoutEffect(() => {
+    if (hoveredItem && tipCoordsRef.current) {
+      positionTip(tipCoordsRef.current.x, tipCoordsRef.current.y)
+    }
+  }, [hoveredItem, positionTip])
+
   if (!rows.length) {
-    return <Empty description="该 run 无可用例数据" />
+    return (
+      <Card style={{ marginBottom: 16 }}>
+        <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="该 run 无可用例数据" />
+      </Card>
+    )
   }
 
   const hours: number[] = []
@@ -78,40 +103,63 @@ function GanttView({ rows, phases }: GanttViewProps) {
   const pct = (ms: number) => (gTotal > 0 ? ((ms - gStart) / gTotal) * 100 : 0)
 
   const moveTip = (e: React.MouseEvent) => {
-    const el = tipRef.current
-    if (!el) return
-    let x = e.clientX + 14
-    let y = e.clientY + 14
-    const w = el.offsetWidth
-    const h = el.offsetHeight
-    if (x + w > window.innerWidth - 8) x = e.clientX - w - 14
-    if (y + h > window.innerHeight - 8) y = e.clientY - h - 14
-    el.style.left = `${x}px`
-    el.style.top = `${y}px`
+    tipCoordsRef.current = { x: e.clientX, y: e.clientY }
+    positionTip(e.clientX, e.clientY)
   }
   const showTip = (e: React.MouseEvent, r: NightlyGanttItem) => {
-    const el = tipRef.current
-    if (!el) return
-    const m = STATUS_META[r.status] || { color: '#999', text: r.status }
-    el.innerHTML =
-      `<div class="tt-name">${r.name}</div>` +
-      `<div class="tt-row"><span class="tt-label">状态</span><span class="tt-status ${r.status}">${m.text}</span></div>` +
-      `<div class="tt-row"><span class="tt-label">创建</span><span class="tt-val">${fmtTime(r.created_ms)}</span></div>` +
-      `<div class="tt-row"><span class="tt-label">开始</span><span class="tt-val">${fmtTime(r.start_ms)}</span></div>` +
-      `<div class="tt-row"><span class="tt-label">结束</span><span class="tt-val">${fmtTime(r.end_ms)}</span></div>` +
-      `<div class="tt-row"><span class="tt-label">排队</span><span class="tt-val">${fmtSpan(r.queued_ms)}</span></div>` +
-      `<div class="tt-row"><span class="tt-label">执行</span><span class="tt-val">${r.duration}</span></div>`
-    el.style.display = 'block'
-    moveTip(e)
+    tipCoordsRef.current = { x: e.clientX, y: e.clientY }
+    setHoveredItem(r)
+    positionTip(e.clientX, e.clientY)
   }
   const hideTip = () => {
-    const el = tipRef.current
-    if (el) el.style.display = 'none'
+    tipCoordsRef.current = null
+    setHoveredItem(null)
   }
+
+  const hoveredStatusMeta = hoveredItem
+    ? STATUS_META[hoveredItem.status] || { color: 'var(--text-tertiary)', text: hoveredItem.status }
+    : null
+  const hoveredStatusClass = hoveredItem && Object.prototype.hasOwnProperty.call(STATUS_META, hoveredItem.status)
+    ? hoveredItem.status
+    : ''
 
   return (
     <div className="gantt-wrap">
-      <div className="gantt-tooltip" ref={tipRef} style={{ display: 'none' }} />
+      <div
+        className="gantt-tooltip"
+        ref={tipRef}
+        style={{ display: hoveredItem ? 'block' : 'none' }}
+      >
+        {hoveredItem && hoveredStatusMeta && (
+          <>
+            <div className="tt-name">{hoveredItem.name}</div>
+            <div className="tt-row">
+              <span className="tt-label">状态</span>
+              <span className={`tt-status ${hoveredStatusClass}`}>{hoveredStatusMeta.text}</span>
+            </div>
+            <div className="tt-row">
+              <span className="tt-label">创建</span>
+              <span className="tt-val">{fmtTime(hoveredItem.created_ms)}</span>
+            </div>
+            <div className="tt-row">
+              <span className="tt-label">开始</span>
+              <span className="tt-val">{fmtTime(hoveredItem.start_ms)}</span>
+            </div>
+            <div className="tt-row">
+              <span className="tt-label">结束</span>
+              <span className="tt-val">{fmtTime(hoveredItem.end_ms)}</span>
+            </div>
+            <div className="tt-row">
+              <span className="tt-label">排队</span>
+              <span className="tt-val">{fmtSpan(hoveredItem.queued_ms)}</span>
+            </div>
+            <div className="tt-row">
+              <span className="tt-label">执行</span>
+              <span className="tt-val">{hoveredItem.duration}</span>
+            </div>
+          </>
+        )}
+      </div>
       <div className="gantt">
         {PHASE_ORDER.map((phase) => {
           const items = phases[phase] || []
@@ -222,25 +270,25 @@ function NightlyGanttTab() {
   const renderKpi = () => {
     if (!kpi) return null
     return (
-      <Row gutter={16} style={{ marginBottom: 16 }}>
-        <Col span={4}><Card><Statistic title="用例总数" value={kpi.total} /></Card></Col>
-        <Col span={4}>
-          <Card><Statistic title="成功" value={kpi.ok} valueStyle={{ color: '#059669' }} suffix={kpi.total ? `(${Math.round(kpi.ok_rate * 100)}%)` : ''} /></Card>
+      <Row gutter={[16, 16]} className="nightly-gantt-kpi-row">
+        <Col xs={12} sm={8} xl={4}><Card><Statistic title="用例总数" value={kpi.total} /></Card></Col>
+        <Col xs={12} sm={8} xl={4}>
+          <Card><Statistic title="成功" value={kpi.ok} valueStyle={{ color: 'var(--status-success)' }} suffix={kpi.total ? `(${Math.round(kpi.ok_rate * 100)}%)` : ''} /></Card>
         </Col>
-        <Col span={4}>
-          <Card><Statistic title="失败" value={kpi.err} valueStyle={{ color: '#dc2626' }} suffix={kpi.total ? `(${Math.round(kpi.err_rate * 100)}%)` : ''} /></Card>
+        <Col xs={12} sm={8} xl={4}>
+          <Card><Statistic title="失败" value={kpi.err} valueStyle={{ color: 'var(--status-danger)' }} suffix={kpi.total ? `(${Math.round(kpi.err_rate * 100)}%)` : ''} /></Card>
         </Col>
-        <Col span={4}>
-          <Card><Statistic title="取消" value={kpi.cancelled} valueStyle={{ color: '#d97706' }} suffix={kpi.total ? `(${Math.round(kpi.cancel_rate * 100)}%)` : ''} /></Card>
+        <Col xs={12} sm={8} xl={4}>
+          <Card><Statistic title="取消" value={kpi.cancelled} valueStyle={{ color: 'var(--status-warning)' }} suffix={kpi.total ? `(${Math.round(kpi.cancel_rate * 100)}%)` : ''} /></Card>
         </Col>
-        <Col span={4}>
+        <Col xs={12} sm={8} xl={4}>
           <Card><Statistic title="时间跨度" value={kpi.span_ms ? fmtSpan(kpi.span_ms) : '—'} /></Card>
         </Col>
-        <Col span={4}>
+        <Col xs={12} sm={8} xl={4}>
           <Card title="阶段分布" size="small">
-            <Space size={8} wrap>
+            <Space size={6} wrap>
               {PHASE_ORDER.map((p) => (
-                <span key={p} className={`badge ${PHASE_BADGE[p]}`} style={{ fontSize: 11, fontWeight: 600, padding: '2px 7px', borderRadius: 3 }}>
+                <span key={p} className={`badge ${PHASE_BADGE[p]}`} style={{ fontSize: 11, fontWeight: 600, padding: '2px 7px', borderRadius: 4 }}>
                   {p}: {kpi.phase_counts[p] || 0}
                 </span>
               ))}
@@ -253,67 +301,81 @@ function NightlyGanttTab() {
 
   return (
     <div className="nightly-gantt-page">
-      <Card style={{ marginBottom: 16 }}>
-        <Space size={12} wrap>
-          <span style={{ fontWeight: 600, fontSize: 15 }}>
-            <FieldTimeOutlined style={{ marginRight: 6 }} />
-            Nightly 执行甘特图
-          </span>
-          <InputNumber
-            placeholder="Run #"
-            min={1}
-            style={{ width: 140 }}
-            value={runInput ?? undefined}
-            onChange={(v) => setRunInput(v as number | null)}
-            onPressEnter={onSearch}
-          />
-          <Select
-            showSearch
-            placeholder="或选择最近 Run"
-            style={{ width: 280 }}
-            optionFilterProp="label"
-            value={runNumber ?? undefined}
-            onChange={(v) => {
-              setRunInput(v)
-              setRunNumber(v)
-            }}
-            options={(recentRuns || []).map((r: CIResult) => ({
-              label: `#${r.run_number ?? '-'} · ${r.conclusion || r.status || '-'} · ${r.started_at ? new Date(r.started_at).toLocaleString('zh-CN') : ''}`,
-              value: r.run_number ?? 0,
-              disabled: !r.run_number,
-            }))}
-          />
-          <Select
-            style={{ width: 100 }}
-            value={hardware}
-            onChange={setHardware}
-            options={[
-              { label: 'A3', value: 'a3' },
-              { label: 'A2', value: 'a2' },
-              { label: 'A5', value: 'a5' },
-            ]}
-          />
-          <Button type="primary" icon={<SearchOutlined />} onClick={onSearch} loading={isFetching}>
-            查询
-          </Button>
-          <Button icon={<DownloadOutlined />} onClick={onExportCsv} disabled={!data || !data.rows.length}>
-            导出 CSV
-          </Button>
-          {data?.run_meta?.html_url && (
-            <a href={data.run_meta.html_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, color: '#1890ff' }}>
-              GitHub Actions Run #{data.run_number}
-            </a>
-          )}
-        </Space>
+      <Card size="small" className="nightly-gantt-toolbar-card">
+        <div className="nightly-gantt-toolbar">
+          <Space size={10} wrap align="center">
+            <span style={{ fontWeight: 600, fontSize: 15 }}>
+              <FieldTimeOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />
+              Nightly 执行甘特图
+            </span>
+            <InputNumber
+              placeholder="Run #"
+              min={1}
+              style={{ width: 140 }}
+              value={runInput ?? undefined}
+              onChange={(v) => setRunInput(v as number | null)}
+              onPressEnter={onSearch}
+            />
+            <Select
+              showSearch
+              placeholder="或选择最近 Run"
+              style={{ width: 280 }}
+              optionFilterProp="label"
+              value={runNumber ?? undefined}
+              onChange={(v) => {
+                setRunInput(v)
+                setRunNumber(v)
+              }}
+              options={(recentRuns || []).map((r: CIResult) => ({
+                label: `#${r.run_number ?? '-'} · ${r.conclusion || r.status || '-'} · ${r.started_at ? new Date(r.started_at).toLocaleString('zh-CN') : ''}`,
+                value: r.run_number ?? 0,
+                disabled: !r.run_number,
+              }))}
+            />
+            <Select
+              style={{ width: 100 }}
+              value={hardware}
+              onChange={(nextHardware) => {
+                setHardware(nextHardware)
+                setRunInput(null)
+                setRunNumber(null)
+              }}
+              options={[
+                { label: 'A3', value: 'a3' },
+                { label: 'A2', value: 'a2' },
+                { label: 'A5', value: 'a5' },
+              ]}
+            />
+          </Space>
+          <Space size={10} wrap align="center">
+            <Button type="primary" icon={<SearchOutlined />} onClick={onSearch} loading={isFetching}>
+              查询
+            </Button>
+            <Button icon={<DownloadOutlined />} onClick={onExportCsv} disabled={!data || !data.rows.length}>
+              导出 CSV
+            </Button>
+            {data?.run_meta?.html_url && (
+              <a href={data.run_meta.html_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>
+                GitHub Actions Run #{data.run_number}
+              </a>
+            )}
+          </Space>
+        </div>
       </Card>
 
       {error && (
         <Card style={{ marginBottom: 16 }}>
-          <Empty description={error instanceof Error ? error.message : '查询失败'} />
+          <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description={error instanceof Error ? error.message : '查询失败'} />
         </Card>
       )}
 
       {isLoading && <Card loading />}
+
+      {!data && !isLoading && !error && (
+        <Card>
+          <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择最近 Run 或输入 Run # 查看执行甘特图" />
+        </Card>
+      )}
 
       {data && !error && (
         <>
@@ -322,10 +384,10 @@ function NightlyGanttTab() {
           {PHASE_ORDER.map((phase) => {
             const items = data.phases[phase] || []
             return (
-              <div key={phase} style={{ marginBottom: 16 }}>
+              <Card key={phase} size="small" className="nightly-gantt-phase-card">
                 <h2>
                   <span className={`badge ${PHASE_BADGE[phase]}`}>{phase}</span>
-                  <span style={{ fontSize: 12, color: '#999', fontWeight: 400 }}>（{items.length} 条）</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontWeight: 400 }}>（{items.length} 条）</span>
                 </h2>
                 <Table
                   dataSource={items}
@@ -335,7 +397,7 @@ function NightlyGanttTab() {
                   size="small"
                   scroll={{ x: 560 }}
                 />
-              </div>
+              </Card>
             )
           })}
           <div className="note">仅包含测试用例，不含基础设施 Job。条形分两段：斜纹=排队等待(created→started)，实色=执行(started→completed)。所有时间已转换为北京时间 (UTC+8)。数据来源：GitHub Actions API。</div>

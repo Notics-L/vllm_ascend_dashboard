@@ -1,6 +1,10 @@
 /**
- * Project Board Page - Stripe Design System
+ * Project Board Page - Workspace Design System
  */
+
+.stripe-project-page .stripe-page-header {
+  margin-bottom: 0;
+}
 
 /* Timeline */
 .stripe-project-page .ant-timeline-item-content {
@@ -10,7 +14,124 @@
   font-feature-settings: "ss01" on;
 }
 
-/* Descriptions */
+/* Relative hosts for non-blocking RefreshProgress */
+.stripe-project-page .project-progress-host {
+  position: relative;
+}
+
+/* Descriptions & Commit Tag */
+.stripe-project-page .project-commit-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.stripe-project-page .project-commit {
+  min-width: 0;
+  margin-inline-end: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.stripe-project-page .project-kpi-inline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.stripe-project-page .project-compare-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 0;
+}
+
+.stripe-project-page .project-compare-form .ant-form-item {
+  margin-inline-end: 0;
+  margin-block-end: 0;
+}
+
+.stripe-project-page .project-compare-select {
+  inline-size: min(200px, 100%);
+}
+
+.stripe-project-page .project-filter-search {
+  inline-size: min(260px, 100%);
+}
+
+.stripe-project-page .project-filter-select {
+  min-inline-size: 150px;
+  max-inline-size: 240px;
+}
+
+/* Framed tables inside .ws-section-card--flush (avoid double border/radius) */
+.stripe-project-page .project-table-card {
+  position: relative;
+}
+
+.stripe-project-page .project-table-card .ant-table-wrapper,
+.stripe-project-page .project-table-card .ant-table-container {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.stripe-project-page .project-table-card .ant-table-pagination.ant-pagination {
+  margin: 12px 16px !important;
+}
+
+.stripe-project-page .project-table-card .ant-table:not(.ant-table-scroll-horizontal) .ant-table-placeholder > .ant-table-cell > .ant-empty {
+  position: static;
+  inline-size: auto;
+  max-inline-size: 100%;
+}
+
+.stripe-project-page .project-error-pad {
+  padding: 12px 16px 0;
+}
+
+.stripe-project-page .project-count-meta {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 9-metric Tag comparison band: 9-col wide -> 3x3 medium -> 2-col narrow (avoids orphan gaps) */
+.stripe-project-page .project-compare-band {
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+}
+
+@container ws-scope (max-width: 1180px) {
+  .stripe-project-page .project-compare-band {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container ws-scope (max-width: 520px) {
+  .stripe-project-page .project-compare-band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.stripe-project-page .project-modal-center {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  padding: 24px;
+}
+
+.stripe-project-page .project-num {
+  font-variant-numeric: tabular-nums;
+}
+
 .stripe-project-page .ant-descriptions-item-label {
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
@@ -21,4 +142,16 @@
   font-family: var(--font-primary);
   font-weight: var(--weight-regular);
   color: var(--color-body);
+}
+
+/* Dark theme token parity */
+[data-workspace-theme="realDark"] .stripe-project-page .project-commit {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+[data-workspace-theme="realDark"] .stripe-project-page .project-table-card .ant-table-thead > tr > th {
+  background: var(--surface-subtle);
+  border-bottom-color: var(--border-divider);
 }

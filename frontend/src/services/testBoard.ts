@@ -365,6 +365,7 @@ export const getFlakyCases = async (params?: {
   suite_name?: string
   module_name?: string
   sort?: string
+  order?: string
   page?: number
   per_page?: number
 }): Promise<PaginatedResult<FlakyCaseDetail>> => {
@@ -443,12 +444,12 @@ export const getCoverageSyncStatus = async (): Promise<CoverageSyncStatus> => {
   return response.data
 }
 
-export const triggerCoverageSync = async (source: string = 'all'): Promise<{ success: boolean; task_id: number | null; message: string }> => {
+export const triggerCoverageSync = async (source: string = 'all'): Promise<{ success?: boolean; task_id?: number | null; message?: string; error?: string }> => {
   const response = await api.post('/test-board/coverage/sync', { source })
   return response.data
 }
 
-export const triggerSync = async (params: { days_back: number; force: boolean }): Promise<{ success: boolean; message: string; count: number }> => {
+export const triggerSync = async (params: { days_back: number; force: boolean }): Promise<{ success?: boolean; message?: string; count?: number; error?: string }> => {
   const response = await api.post('/test-board/sync', params)
   return response.data
 }

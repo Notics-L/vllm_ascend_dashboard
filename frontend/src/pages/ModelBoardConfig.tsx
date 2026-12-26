@@ -7,13 +7,11 @@ import {
   Table,
   Space,
   Button,
-  Switch,
   Tag,
   Typography,
   Modal,
   Form,
   Input,
-  InputNumber,
   message,
   Popconfirm,
   Select,
@@ -23,6 +21,9 @@ import {
   Divider,
   Collapse,
   Descriptions,
+  Empty,
+  Row,
+  Col,
 } from 'antd'
 import {
   PlusOutlined,
@@ -35,13 +36,9 @@ import {
   ImportOutlined,
   LinkOutlined,
 } from '@ant-design/icons'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
-import { useSystemConfig } from '../hooks/useSystemConfig'
 import {
-  getSyncConfigs,
-  createSyncConfig,
-  updateSyncConfig,
   getModels,
   deleteModel,
   createModel,
@@ -52,15 +49,14 @@ import {
   deleteReport
 } from '../services/models'
 import type {
-  ModelSyncConfig,
-  ModelSyncConfigCreate,
   ModelConfig,
   ModelReport,
 } from '../types/models'
-import dayjs from 'dayjs'
+import { formatTimezone } from '../utils/timezone'
 import { ReportEditModal } from '../components/ReportEditModal'
 import { ReportDetailModal } from '../components/ReportDetailModal'
 import { StartupCommandDisplay } from '../components/StartupCommandDisplay'
+import './ModelBoardConfig.css'
 
 const { Title, Text } = Typography
 const { TextArea } = Input
@@ -143,10 +139,15 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
       message.error('请输入版本名称')
       return
     }
+    const scenario = (newScenario ?? '').trim()
+    if (!scenario) {
+      message.error('请选择或输入部署场景')
+      return
+    }
     // PD 分离场景需要拼接节点类型
-    const scenarioKey = newScenario.includes('pd-disaggregation')
+    const scenarioKey = scenario.includes('pd-disaggregation')
       ? `pd-disaggregation-${newNodeType}`
-      : newScenario
+      : scenario
 
     const newCommands = {
       ...commands,
@@ -186,13 +187,28 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
   // 保存编辑
   const handleSave = () => {
     if (!editingKey) return
-    const [version, scenario, nodeType, hardware] = editingKey.split(':')
-    
-    // PD 分离场景需要重建 scenario key
-    const scenarioKey = nodeType !== 'undefined' && nodeType 
-      ? `pd-disaggregation-${nodeType}`
-      : scenario
-    
+    const parts = editingKey.split(':')
+    let version: string
+    let scenarioKey: string
+    let hardware: string
+
+    if (parts.length === 4) {
+      const [ver, scenario, nodeType, hw] = parts
+      version = ver
+      scenarioKey = scenario === 'pd-disaggregation'
+        ? `pd-disaggregation-${nodeType}`
+        : `${scenario}-${nodeType}`
+      hardware = hw
+    } else if (parts.length === 3) {
+      const [ver, scenario, hw] = parts
+      version = ver
+      scenarioKey = scenario
+      hardware = hw
+    } else {
+      message.error('无法解析当前命令配置键')
+      return
+    }
+
     const newCommands = {
       ...commands,
       [version]: {
@@ -206,6 +222,7 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
     form.setFieldValue('startup_commands', newCommands)
     setCommands(newCommands)
     setEditingKey(null)
+    setEditingValue('')
     message.success('命令已保存')
   }
 
@@ -229,14 +246,20 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
 
   // 解析并导入 YAML/JSON
   const handleParseAndImport = () => {
+    if (!yamlContent.trim()) {
+      message.error('未能解析出有效启动命令配置，请检查 YAML/JSON 格式')
+      return
+    }
     try {
       const parsed = parseYamlOrJsonContent(yamlContent)
-      if (parsed) {
-        form.setFieldValue('startup_commands', parsed)
-        setCommands(parsed)
-        setIsYamlModalVisible(false)
-        message.success('配置导入成功')
+      if (!parsed || !hasValidStartupCommands(parsed)) {
+        message.error('未能解析出有效启动命令配置，请检查 YAML/JSON 格式')
+        return
       }
+      form.setFieldValue('startup_commands', parsed)
+      setCommands(parsed)
+      setIsYamlModalVisible(false)
+      message.success('配置导入成功')
     } catch (error) {
       message.error('解析失败：' + errorText(error))
     }
@@ -306,54 +329,74 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
             Object.entries(pdNodesData).forEach(([nt, hConfigs]) => {
               Object.entries(hConfigs).forEach(([hardware, command]) => {
                 const key = `${version}:pd-disaggregation:${nt}:${hardware}`
+                const isEditing = editingKey === key
                 pdChildren.push({
                   key,
                   label: (
-                    <Space>
-                      <Tag color="cyan">{PD_NODE_TYPES.find(n => n.value === nt)?.label || nt}</Tag>
-                      <Tag color="orange">{HARDWARE_LABELS[hardware] || hardware}</Tag>
+                    <Space size={6}>
+                      <Tag className="mbc-tag mbc-tag--brand">{PD_NODE_TYPES.find(n => n.value === nt)?.label || nt}</Tag>
+                      <Tag className="mbc-tag mbc-tag--warning">{HARDWARE_LABELS[hardware] || hardware}</Tag>
                     </Space>
                   ),
                   children: (
                     <Space direction="vertical" style={{ width: '100%' }} size="small">
-                      {command ? (
+                      {isEditing ? (
                         <>
-                          <div
-                            style={{
-                              backgroundColor: '#f5f5f5',
-                              padding: 12,
-                              borderRadius: 4,
-                              fontFamily: 'monospace',
-                              fontSize: 12,
-                              whiteSpace: 'pre-wrap',
-                            }}
-                          >
-                            {command}
-                          </div>
+                          <TextArea
+                            value={editingValue}
+                            onChange={(e) => setEditingValue(e.target.value)}
+                            rows={6}
+                            className="mbc-mono-textarea"
+                            placeholder="vllm serve Qwen/Qwen3-8B --tensor-parallel-size 2 ..."
+                          />
+                          <Space>
+                            <Button
+                              type="primary"
+                              size="small"
+                              onClick={handleSave}
+                            >
+                              保存
+                            </Button>
+                            <Button size="small" onClick={handleCancel}>
+                              取消
+                            </Button>
+                          </Space>
+                        </>
+                      ) : (
+                        <>
+                          {command ? (
+                            <div className="mbc-command-preview">
+                              {command}
+                            </div>
+                          ) : (
+                            <Text type="secondary">暂无命令配置</Text>
+                          )}
                           <Space>
                             <Button
                               size="small"
                               onClick={() => {
                                 setEditingKey(key)
-                                setEditingValue(command)
+                                setEditingValue(command || '')
                               }}
                             >
                               编辑
                             </Button>
-                            <Button size="small" icon={<CopyOutlined />} onClick={() => handleCopy(command)}>
+                            <Button size="small" icon={<CopyOutlined />} onClick={() => handleCopy(command || '')}>
                               复制
                             </Button>
-                            <Button
-                              size="small"
-                              danger
-                              onClick={() => handleDelete(version, 'pd-disaggregation', nt, hardware)}
+                            <Popconfirm
+                              title="确定删除该启动命令？"
+                              okText="删除"
+                              cancelText="取消"
+                              okButtonProps={{ danger: true }}
+                              onConfirm={() => handleDelete(version, 'pd-disaggregation', nt, hardware)}
                             >
-                              删除
-                            </Button>
+                              <Button size="small" danger>
+                                删除
+                              </Button>
+                            </Popconfirm>
                           </Space>
                         </>
-                      ) : (
-                        <Text type="secondary">暂无命令配置</Text>
                       )}
                     </Space>
                   ),
@@ -364,9 +407,9 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
             items.push({
               key: pdKeyItem,
               label: (
-                <Space>
-                  <Tag color="blue">{version}</Tag>
-                  <Tag color="green">PD 分离</Tag>
+                <Space size={6}>
+                  <Tag className="mbc-tag mbc-tag--brand">{version}</Tag>
+                  <Tag className="mbc-tag mbc-tag--success">PD 分离</Tag>
                 </Space>
               ),
               children: (
@@ -391,10 +434,10 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
           items.push({
             key,
             label: (
-              <Space>
-                <Tag color="blue">{version}</Tag>
-                <Tag color="green">{scenarioLabel}</Tag>
-                <Tag color="orange">{HARDWARE_LABELS[hardware] || hardware}</Tag>
+              <Space size={6}>
+                <Tag className="mbc-tag mbc-tag--brand">{version}</Tag>
+                <Tag className="mbc-tag mbc-tag--success">{scenarioLabel}</Tag>
+                <Tag className="mbc-tag mbc-tag--warning">{HARDWARE_LABELS[hardware] || hardware}</Tag>
               </Space>
             ),
             children: (
@@ -405,7 +448,7 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
                       value={editingValue}
                       onChange={(e) => setEditingValue(e.target.value)}
                       rows={6}
-                      style={{ fontFamily: 'monospace', fontSize: 12 }}
+                      className="mbc-mono-textarea"
                       placeholder="vllm serve Qwen/Qwen3-8B --tensor-parallel-size 2 ..."
                     />
                     <Space>
@@ -424,16 +467,7 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
                 ) : (
                   <>
                     {command ? (
-                      <div
-                        style={{
-                          backgroundColor: '#f5f5f5',
-                          padding: 12,
-                          borderRadius: 4,
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          whiteSpace: 'pre-wrap',
-                        }}
-                      >
+                      <div className="mbc-command-preview">
                         {command}
                       </div>
                     ) : (
@@ -452,13 +486,17 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
                       <Button size="small" icon={<CopyOutlined />} onClick={() => handleCopy(command)}>
                         复制
                       </Button>
-                      <Button
-                        size="small"
-                        danger
-                        onClick={() => handleDelete(version, scenario, undefined, hardware)}
+                      <Popconfirm
+                        title="确定删除该启动命令？"
+                        okText="删除"
+                        cancelText="取消"
+                        okButtonProps={{ danger: true }}
+                        onConfirm={() => handleDelete(version, scenario, undefined, hardware)}
                       >
-                        删除
-                      </Button>
+                        <Button size="small" danger>
+                          删除
+                        </Button>
+                      </Popconfirm>
                     </Space>
                   </>
                 )}
@@ -472,11 +510,13 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
     return items
   }
 
+  const configItems = renderConfigItems()
+
   return (
     <div>
-      <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Space>
-          <Text>配置不同 vLLM 版本、部署场景、硬件的启动命令</Text>
+      <div className="mbc-editor-toolbar">
+        <Text type="secondary">配置不同 vLLM 版本、部署场景、硬件的启动命令</Text>
+        <div className="mbc-editor-actions">
           <Button
             type="link"
             size="small"
@@ -485,17 +525,26 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
           >
             导入 YAML
           </Button>
-        </Space>
-        <Button
-          type="dashed"
-          size="small"
-          icon={<PlusOutlined />}
-          onClick={handleAdd}
-        >
-          添加配置
-        </Button>
+          <Button
+            type="dashed"
+            size="small"
+            icon={<PlusOutlined />}
+            onClick={handleAdd}
+          >
+            添加配置
+          </Button>
+        </div>
       </div>
-      <Collapse items={renderConfigItems()} expandIconPosition="end" />
+      {configItems.length === 0 ? (
+        <div className="mbc-empty-inline">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="暂无启动命令配置，点击右上角「添加配置」或「导入 YAML」"
+          />
+        </div>
+      ) : (
+        <Collapse items={configItems} expandIconPosition="end" />
+      )}
 
       {/* 添加配置弹窗 */}
       <Modal
@@ -507,23 +556,23 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
         cancelText="取消"
         width={700}
       >
-        <Space direction="vertical" size="middle" style={{ width: '100%', marginTop: 16 }}>
-          <div>
+        <Space direction="vertical" size="middle" className="mbc-modal-stack">
+          <div className="mbc-modal-field">
             <Text strong>vLLM 版本：</Text>
             <Input
               value={newVersion}
               onChange={(e) => setNewVersion(e.target.value)}
-              style={{ marginTop: 8 }}
+              className="mbc-full-control"
               placeholder="例如：default, v0.16.0, v0.17.0, v0.18.0, v0.19.0"
             />
           </div>
-          <div>
+          <div className="mbc-modal-field">
             <Text strong>部署场景：</Text>
             <Select
-              value={newScenario}
-              onChange={setNewScenario}
+              value={newScenario || undefined}
+              onChange={(value) => setNewScenario(value ?? '')}
               showSearch
-              style={{ marginTop: 8 }}
+              className="mbc-full-control"
               options={[
                 ...DEPLOYMENT_SCENARIO_OPTIONS,
                 // 如果当前输入的值不在选项中，动态添加为选项
@@ -535,47 +584,49 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
               filterOption={(input, option) =>
                 (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
               }
-              onSearch={(value) => setNewScenario(value)}
+              onSearch={(value) => {
+                if (value) setNewScenario(value)
+              }}
               allowClear
             />
-            <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>
+            <div className="mbc-field-hint">
               提示：PD 分离场景请选择 <code>pd-disaggregation</code>，然后选择节点类型
             </div>
           </div>
-          {(newScenario.includes('pd-disaggregation') || newScenario === 'pd-disaggregation') && (
-            <div>
+          {(newScenario ?? '').includes('pd-disaggregation') && (
+            <div className="mbc-modal-field">
               <Text strong>节点类型：</Text>
               <Select
                 value={newNodeType}
                 onChange={setNewNodeType}
-                style={{ width: '100%', marginTop: 8 }}
+                className="mbc-full-control"
                 options={PD_NODE_TYPES}
               />
-              <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>
-                <ul style={{ margin: '4px 0', paddingLeft: 16 }}>
+              <div className="mbc-field-hint">
+                <ul>
                   <li>P 节点（Prefill）：负责预填充阶段，处理输入 prompt</li>
                   <li>D 节点（Decode）：负责解码阶段，生成 token</li>
                 </ul>
               </div>
             </div>
           )}
-          <div>
+          <div className="mbc-modal-field">
             <Text strong>部署硬件：</Text>
             <Select
               value={newHardware}
               onChange={setNewHardware}
-              style={{ width: '100%', marginTop: 8 }}
+              className="mbc-full-control"
               options={HARDWARE_OPTIONS}
             />
           </div>
-          <div>
+          <div className="mbc-modal-field">
             <Text strong>启动命令：</Text>
             <TextArea
               placeholder="vllm serve Qwen/Qwen3-8B --tensor-parallel-size 2 ..."
               value={newCommand}
               onChange={(e) => setNewCommand(e.target.value)}
               rows={6}
-              style={{ fontFamily: 'monospace', fontSize: 12, marginTop: 8 }}
+              className="mbc-mono-textarea"
             />
           </div>
         </Space>
@@ -592,14 +643,13 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
       >
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           {/* 上传文件区域 */}
-          <div>
+          <div className="mbc-modal-field">
             <Text strong>上传 YAML/JSON 文件：</Text>
             <Upload.Dragger
               accept=".yaml,.yml,.json"
               multiple={false}
               beforeUpload={handleFileUpload}
               showUploadList={false}
-              style={{ marginTop: 8 }}
             >
               <p className="ant-upload-drag-icon">
                 <UploadOutlined />
@@ -608,24 +658,19 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
               <p className="ant-upload-hint">支持 .yaml、.yml、.json 格式</p>
             </Upload.Dragger>
           </div>
-          <Divider style={{ margin: '12px 0' }}>或直接粘贴配置内容</Divider>
-          <div>
+          <Divider className="mbc-section-divider">或直接粘贴配置内容</Divider>
+          <div className="mbc-modal-field">
             <Text strong>配置内容：</Text>
             <TextArea
               value={yamlContent}
               onChange={(e) => setYamlContent(e.target.value)}
               rows={10}
-              style={{
-                fontFamily: 'monospace',
-                fontSize: 12,
-                marginTop: 8,
-                whiteSpace: 'pre-wrap',
-              }}
+              className="mbc-mono-textarea--spaced"
               placeholder="支持 YAML 或 JSON 格式，例如：&#10;&#10;YAML:&#10;default:&#10;  standard:&#10;    A2:&#10;      model_name: &quot;Qwen/Qwen3-8B&quot;&#10;      tensor_parallel_size: 2&#10;&#10;JSON:&#10;{&#10;  &quot;default&quot;: {&#10;    &quot;standard&quot;: {&#10;      &quot;A2&quot;: {&#10;        &quot;model_name&quot;: &quot;Qwen/Qwen3-8B&quot;,&#10;        &quot;tensor_parallel_size&quot;: 2&#10;      }&#10;    }&#10;  }&#10;}"
             />
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+          <div className="mbc-modal-footer">
             <Button onClick={() => setIsYamlModalVisible(false)}>
               取消
             </Button>
@@ -642,7 +687,7 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
               key: 'help',
               label: <strong>📖 配置说明（点击展开）</strong>,
               children: (
-                <div style={{ fontSize: 12 }}>
+                <div className="mbc-doc-section">
                   <p style={{ marginBottom: 12 }}>
                     支持 <strong>vLLM 版本 × 部署场景 × 硬件</strong> 多维度配置
                     <br />
@@ -656,17 +701,7 @@ function StartupCommandsEditor({ form }: StartupCommandsEditorProps) {
                         key: 'yaml',
                         label: 'YAML 格式',
                         children: (
-                          <pre style={{
-                            backgroundColor: '#f5f5f5',
-                            padding: 12,
-                            borderRadius: 4,
-                            fontFamily: 'monospace',
-                            fontSize: 11,
-                            overflow: 'auto',
-                            maxHeight: '300px',
-                            whiteSpace: 'pre-wrap',
-                            margin: 0,
-                          }}>
+                          <pre className="mbc-code-block">
 {`# 标准部署 - Atlas A2
 default:
   standard:
@@ -727,17 +762,7 @@ v0.18.0:
                         key: 'json',
                         label: 'JSON 格式',
                         children: (
-                          <pre style={{
-                            backgroundColor: '#f5f5f5',
-                            padding: 12,
-                            borderRadius: 4,
-                            fontFamily: 'monospace',
-                            fontSize: 11,
-                            overflow: 'auto',
-                            maxHeight: '300px',
-                            whiteSpace: 'pre-wrap',
-                            margin: 0,
-                          }}>
+                          <pre className="mbc-code-block">
 {`{
   "default": {
     "standard": {
@@ -794,15 +819,15 @@ v0.18.0:
                     ]}
                   />
                   
-                  <div style={{ marginTop: 16 }}>
-                    <p style={{ fontWeight: 500, marginBottom: 8 }}>参数说明：</p>
-                    <ul style={{ margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
+                  <div>
+                    <p className="mbc-doc-heading">参数说明：</p>
+                    <ul className="mbc-doc-list">
                       <li><strong>version</strong>：vLLM 版本，如 <code>default</code>、<code>v0.16.0</code>、<code>v0.17.0</code>、<code>v0.18.0</code>、<code>v0.19.0</code></li>
                       <li><strong>scenario</strong>：部署场景
-                        <ul style={{ margin: '4px 0', paddingLeft: 20 }}>
+                        <ul className="mbc-doc-sublist">
                           <li><code>standard</code> - 标准部署</li>
                           <li><code>pd-disaggregation</code> - PD 分离
-                            <ul style={{ margin: '4px 0', paddingLeft: 20 }}>
+                            <ul className="mbc-doc-sublist">
                               <li><code>p</code> - P 节点（Prefill，负责预填充）</li>
                               <li><code>d</code> - D 节点（Decode，负责解码）</li>
                             </ul>
@@ -810,7 +835,7 @@ v0.18.0:
                         </ul>
                       </li>
                       <li><strong>hardware</strong>：硬件类型
-                        <ul style={{ margin: '4px 0', paddingLeft: 20 }}>
+                        <ul className="mbc-doc-sublist">
                           <li><code>A2</code> - Atlas A2</li>
                           <li><code>A3</code> - Atlas A3</li>
                           <li><code>A5</code> - Atlas A5</li>
@@ -818,7 +843,7 @@ v0.18.0:
                         </ul>
                       </li>
                       <li><strong>config</strong>：vLLM 配置参数
-                        <ul style={{ margin: '4px 0', paddingLeft: 20 }}>
+                        <ul className="mbc-doc-sublist">
                           <li><code>model_name</code>：模型名称（必填）</li>
                           <li><code>tensor_parallel_size</code>：张量并行数</li>
                           <li><code>max_model_len</code>：最大模型长度</li>
@@ -838,6 +863,17 @@ v0.18.0:
         </Space>
       </Modal>
     </div>
+  )
+}
+
+/**
+ * 校验解析结果至少包含一条有效启动命令，避免空对象覆盖已有配置
+ */
+function hasValidStartupCommands(config: StartupCommandConfig): boolean {
+  return Object.values(config).some((scenarios) =>
+    Object.values(scenarios).some((hardwareConfigs) =>
+      Object.values(hardwareConfigs).some((cmd) => typeof cmd === 'string' && cmd.trim().length > 0),
+    ),
   )
 }
 
@@ -985,7 +1021,6 @@ function parseConfigObject(parsed: Record<string, unknown>): StartupCommandConfi
           
           if (hasNodeTypes && scenario === 'pd-disaggregation') {
             // PD 分离场景：version -> scenario -> node_type -> hardware
-            result[version][scenario] = {}
             for (const [nodeType, hardwareConfigs] of Object.entries(nodeTypesOrHardware)) {
               if (typeof hardwareConfigs === 'object' && hardwareConfigs !== null) {
                 const scenarioKey = `pd-disaggregation-${nodeType}`
@@ -1067,24 +1102,19 @@ function ModelBoardConfig() {
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState('models')
 
-  // 模型同步配置状态
-  const [isSyncModalVisible, setIsSyncModalVisible] = useState(false)
-  const [editingSyncConfig, setEditingSyncConfig] = useState<ModelSyncConfig | null>(null)
-  const [syncForm] = Form.useForm()
-
-  // 同步配置状态
-  const [isGlobalSyncConfigModalOpen, setIsGlobalSyncConfigModalOpen] = useState(false)
-  const [globalSyncConfigForm] = Form.useForm()
-  const [, setGlobalSyncConfig] = useState<{
-    sync_interval_minutes: number
-    days_back: number
-  } | null>(null)
-
   // 模型管理状态
   const [isModelModalVisible, setIsModelModalVisible] = useState(false)
   const [editingModel, setEditingModel] = useState<ModelConfig | null>(null)
   const [modelForm] = Form.useForm()
   const [searchText, setSearchText] = useState('')
+  const [debouncedSearchText, setDebouncedSearchText] = useState('')
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchText(searchText.trim())
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchText])
   // 收集已使用的系列选项，用于下拉选择
   const [existingSeries, setExistingSeries] = useState<string[]>([])
   // 用于强制刷新 StartupCommandsEditor 组件
@@ -1097,129 +1127,16 @@ function ModelBoardConfig() {
   const [selectedModelId, setSelectedModelId] = useState<number | null>(null)
   const [isUploadModalVisible, setIsUploadModalVisible] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [, setSyncing] = useState(false)
   const [reportContent, setReportContent] = useState('')
   const [deletingReportId, setDeletingReportId] = useState<number | null>(null)
-
-  // ============ 模型同步配置 ============
-
-  // 获取同步配置列表
-  useQuery({
-    queryKey: ['model-sync-configs'],
-    queryFn: () => getSyncConfigs(),
-  })
-
-  // 获取同步配置（从系统配置中获取）
-  const { data: systemConfig } = useSystemConfig()
-
-  // 当系统配置加载完成后，更新同步配置
-  useEffect(() => {
-    if (systemConfig?.sync_config?.model_sync_config) {
-      setGlobalSyncConfig({
-        sync_interval_minutes: systemConfig.sync_config.model_sync_config.sync_interval_minutes,
-        days_back: systemConfig.sync_config.model_sync_config.days_back,
-      })
-    }
-  }, [systemConfig])
-
-  // 更新同步配置
-  const updateGlobalSyncConfigMutation = useMutation({
-    mutationFn: async (data: {
-      model_sync_interval_minutes?: number
-      model_sync_days_back?: number
-    }) => {
-      const params = new URLSearchParams()
-      Object.entries(data).forEach(([key, value]) => {
-        if (value !== undefined) {
-          params.append(key, value.toString())
-        }
-      })
-      const res = await fetch(`/api/v1/system/sync?${params}`, {
-        method: 'PUT',
-      })
-      if (!res.ok) {
-        const error = await res.json()
-        throw new Error(error.detail || '更新失败')
-      }
-      return res.json()
-    },
-    onSuccess: () => {
-      message.success('同步配置已更新')
-      setIsGlobalSyncConfigModalOpen(false)
-      queryClient.invalidateQueries({ queryKey: ['system-config'] })
-    },
-    onError: (error) => {
-      message.error(error.message || '更新失败')
-    },
-  })
-
-
-  // 创建/更新同步配置
-  const createSyncMutation = useMutation({
-    mutationFn: createSyncConfig,
-    onSuccess: () => {
-      message.success('配置已创建')
-      setIsSyncModalVisible(false)
-      syncForm.resetFields()
-      queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
-    },
-    onError: (error) => {
-      message.error(responseErrorText(error) || '创建失败')
-    },
-  })
-
-  const updateSyncMutation = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: ModelSyncConfigCreate }) =>
-      updateSyncConfig(id, data),
-    onSuccess: () => {
-      message.success('配置已更新')
-      setIsSyncModalVisible(false)
-      syncForm.resetFields()
-      setEditingSyncConfig(null)
-      queryClient.invalidateQueries({ queryKey: ['model-sync-configs'] })
-    },
-    onError: (error) => {
-      message.error(responseErrorText(error) || '更新失败')
-    },
-  })
-
-
-  // 处理同步配置创建/更新
-  const handleSyncFinish = (values: Omit<ModelSyncConfigCreate, 'file_patterns'> & {file_patterns?: string}) => {
-    const data: ModelSyncConfigCreate = {
-      workflow_name: values.workflow_name,
-      workflow_file: values.workflow_file,
-      artifacts_pattern: values.artifacts_pattern,
-      file_patterns: values.file_patterns?.split('\n').filter((l: string) => l.trim()),
-      enabled: values.enabled,
-      branch: values.branch,
-    }
-
-    if (editingSyncConfig) {
-      updateSyncMutation.mutate({ id: editingSyncConfig.id, data })
-    } else {
-      createSyncMutation.mutate(data)
-    }
-  }
-
-  // 打开同步配置弹窗
-
-  // 打开同步配置编辑弹窗
-
-  // 更新同步配置
-  const handleUpdateGlobalSyncConfig = (values: { model_sync_interval_minutes: number; model_sync_days_back: number }) => {
-    updateGlobalSyncConfigMutation.mutate({
-      model_sync_interval_minutes: values.model_sync_interval_minutes,
-      model_sync_days_back: values.model_sync_days_back,
-    })
-  }
 
   // ============ 模型管理 ============
 
   // 获取模型列表
   const { data: models = [], isLoading: modelsLoading } = useQuery({
-    queryKey: ['admin-models', { search: searchText }],
-    queryFn: () => getModels({ search: searchText || undefined }),
+    queryKey: ['admin-models', { search: debouncedSearchText }],
+    queryFn: () => getModels({ search: debouncedSearchText || undefined }),
+    placeholderData: keepPreviousData,
   })
 
   // 当模型列表变化时，更新已有系列选项
@@ -1323,7 +1240,7 @@ function ModelBoardConfig() {
   const [filterFeatures, setFilterFeatures] = useState<string[]>([])
 
   // 获取报告列表
-  const { data: reports = [], refetch: refetchReports } = useQuery({
+  const { data: reports = [], isLoading: reportsLoading, refetch: refetchReports } = useQuery({
     queryKey: ['admin-model-reports', reportListModelId],
     queryFn: () => reportListModelId ? getModelReports(reportListModelId) : Promise.resolve([]),
     enabled: !!reportListModelId,
@@ -1379,9 +1296,6 @@ function ModelBoardConfig() {
   // 同步报告
   const reportSyncMutation = useMutation({
     mutationFn: (modelId: number) => syncReports(modelId),
-    onMutate: () => {
-      setSyncing(true)
-    },
     onSuccess: (data) => {
       message.success(data.message || '同步已触发，请稍后刷新查看结果')
       if (reportListModelId) {
@@ -1390,9 +1304,6 @@ function ModelBoardConfig() {
     },
     onError: (error) => {
       message.error(responseErrorText(error) || '同步失败')
-    },
-    onSettled: () => {
-      setSyncing(false)
     },
   })
 
@@ -1469,10 +1380,10 @@ function ModelBoardConfig() {
       width: 300,
       sorter: (a, b) => a.model_name.localeCompare(b.model_name),
       render: (text: string, record: ModelConfig) => (
-        <Space direction="vertical" size={0}>
+        <Space direction="vertical" size={4}>
           <Text strong>{text}</Text>
           {record.series && (
-            <Tag color="blue">{record.series}</Tag>
+            <Tag className="mbc-tag mbc-tag--brand">{record.series}</Tag>
           )}
         </Space>
       ),
@@ -1483,7 +1394,7 @@ function ModelBoardConfig() {
       key: 'status',
       width: 100,
       render: (status: string) => (
-        <Tag color={status === 'active' ? 'green' : 'default'}>
+        <Tag className={`mbc-tag ${status === 'active' ? 'mbc-tag--success' : 'mbc-tag--muted'}`}>
           {status === 'active' ? '活跃' : '未激活'}
         </Tag>
       ),
@@ -1493,7 +1404,7 @@ function ModelBoardConfig() {
       dataIndex: 'updated_at',
       key: 'updated_at',
       width: 180,
-      render: (date: string) => dayjs(date).add(8, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+      render: (date: string) => <span className="mbc-tabular">{formatTimezone(date)}</span>,
     },
     {
       title: '操作',
@@ -1538,10 +1449,10 @@ function ModelBoardConfig() {
   ]
 
   return (
-    <div className="stripe-page-container">
+    <div className="stripe-page-container mbc-page">
       {/* 页面标题 */}
-      <div style={{ marginBottom: 24 }}>
-        <Title level={3} style={{ margin: 0 }}>
+      <div className="mbc-page-header">
+        <Title level={3}>
           模型看板配置
         </Title>
         <Text type="secondary">
@@ -1565,9 +1476,18 @@ function ModelBoardConfig() {
             ),
             children: (
               <div>
-                {/* 操作栏 */}
-                <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Space>
+                {/* 操作栏：筛选居左，操作居右 */}
+                <div className="mbc-toolbar">
+                  <div className="mbc-toolbar-left">
+                    <Input
+                      placeholder="搜索模型名称"
+                      className="mbc-search-input"
+                      value={searchText}
+                      onChange={(e) => setSearchText(e.target.value)}
+                      allowClear
+                    />
+                  </div>
+                  <div className="mbc-toolbar-right">
                     <Button
                       type="primary"
                       icon={<PlusOutlined />}
@@ -1575,19 +1495,13 @@ function ModelBoardConfig() {
                     >
                       创建模型
                     </Button>
-                  </Space>
-                  <Input
-                    placeholder="搜索模型名称"
-                    style={{ width: 250 }}
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    allowClear
-                  />
+                  </div>
                 </div>
 
                 {/* 模型列表 */}
-                <Card>
+                <Card className="mbc-card">
                   <Table
+                    className="mbc-clickable-table"
                     columns={modelColumns}
                     dataSource={models}
                     loading={modelsLoading}
@@ -1602,7 +1516,6 @@ function ModelBoardConfig() {
                         setViewingModel(record)
                         setIsModelDetailModalVisible(true)
                       },
-                      style: { cursor: 'pointer' },
                     })}
                   />
                 </Card>
@@ -1619,12 +1532,12 @@ function ModelBoardConfig() {
             ),
             children: (
               <div>
-                {/* 操作栏 */}
-                <div style={{ marginBottom: 16 }}>
-                  <Space>
+                {/* 操作栏：模型选择居左，操作居右 */}
+                <div className="mbc-toolbar">
+                  <div className="mbc-toolbar-left">
                     <Select
                       placeholder="选择模型"
-                      style={{ width: 300 }}
+                      className="mbc-model-select"
                       value={reportListModelId}
                       onChange={(value) => {
                         setReportListModelId(value)
@@ -1637,6 +1550,16 @@ function ModelBoardConfig() {
                       showSearch
                       optionFilterProp="label"
                     />
+                  </div>
+                  <div className="mbc-toolbar-right">
+                    <Button
+                      icon={<SyncOutlined />}
+                      onClick={() => selectedModelId && reportSyncMutation.mutate(selectedModelId)}
+                      loading={reportSyncMutation.isPending}
+                      disabled={!selectedModelId}
+                    >
+                      同步报告
+                    </Button>
                     <Button
                       type="primary"
                       icon={<UploadOutlined />}
@@ -1646,52 +1569,48 @@ function ModelBoardConfig() {
                     >
                       上传报告
                     </Button>
-                    <Button
-                      icon={<SyncOutlined />}
-                      onClick={() => selectedModelId && reportSyncMutation.mutate(selectedModelId)}
-                      loading={reportSyncMutation.isPending}
-                      disabled={!selectedModelId}
-                    >
-                      同步报告
-                    </Button>
-                  </Space>
+                  </div>
                 </div>
 
                 {/* 报告列表 */}
                 {reportListModelId && (
-                  <Card>
+                  <Card className="mbc-card">
                     {/* 筛选器 */}
-                    <Space wrap style={{ marginBottom: 16 }}>
-                      <Select
-                        placeholder="权重类型"
-                        allowClear
-                        style={{ width: 120 }}
-                        options={[
-                          { label: 'w8a8', value: 'w8a8' },
-                          { label: 'fp16', value: 'fp16' },
-                          { label: 'bf16', value: 'bf16' },
-                        ]}
-                        onChange={(value) => setFilterDtype(value)}
-                        value={filterDtype || undefined}
-                      />
-                      <Select
-                        placeholder="特性"
-                        allowClear
-                        mode="multiple"
-                        style={{ width: 200 }}
-                        options={uniqueFeatures.map(f => ({ label: f, value: f }))}
-                        onChange={(values) => setFilterFeatures(values)}
-                        value={filterFeatures.length > 0 ? filterFeatures : undefined}
-                      />
+                    <div className="mbc-filter-bar">
+                      <div className="mbc-filter-controls">
+                        <Select
+                          placeholder="权重类型"
+                          allowClear
+                          className="mbc-filter-dtype"
+                          options={[
+                            { label: 'w8a8', value: 'w8a8' },
+                            { label: 'fp16', value: 'fp16' },
+                            { label: 'bf16', value: 'bf16' },
+                          ]}
+                          onChange={(value) => setFilterDtype(value)}
+                          value={filterDtype || undefined}
+                        />
+                        <Select
+                          placeholder="特性"
+                          allowClear
+                          mode="multiple"
+                          maxTagCount="responsive"
+                          className="mbc-filter-features"
+                          options={uniqueFeatures.map(f => ({ label: f, value: f }))}
+                          onChange={(values) => setFilterFeatures(values)}
+                          value={filterFeatures.length > 0 ? filterFeatures : undefined}
+                        />
+                      </div>
                       <Button onClick={() => {
                         setFilterDtype(null)
                         setFilterFeatures([])
                       }}>
                         重置筛选
                       </Button>
-                    </Space>
+                    </div>
 
                     <Table
+                      className="mbc-clickable-table"
                       columns={[
                         {
                           title: '报告时间',
@@ -1700,14 +1619,14 @@ function ModelBoardConfig() {
                           width: 180,
                           sorter: (a: ModelReport, b: ModelReport) =>
                             new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-                          render: (date: string) => dayjs(date).add(8, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+                          render: (date: string) => <span className="mbc-tabular">{formatTimezone(date)}</span>,
                         },
                         {
                           title: '状态',
                           key: 'status',
                           width: 100,
                           render: (_: unknown, record: ModelReport) => (
-                            <Tag color={record.pass_fail === 'pass' ? 'green' : 'red'}>
+                            <Tag className={`mbc-tag ${record.pass_fail === 'pass' ? 'mbc-tag--success' : 'mbc-tag--danger'}`}>
                               {record.pass_fail === 'pass' ? '通过' : '未通过'}
                             </Tag>
                           ),
@@ -1739,7 +1658,7 @@ function ModelBoardConfig() {
                           dataIndex: 'dtype',
                           key: 'dtype',
                           width: 100,
-                          render: (dtype?: string) => dtype ? <Tag color="blue">{dtype}</Tag> : '-',
+                          render: (dtype?: string) => dtype ? <Tag className="mbc-tag mbc-tag--brand">{dtype}</Tag> : '-',
                         },
                         {
                           title: '特性',
@@ -1749,12 +1668,12 @@ function ModelBoardConfig() {
                           render: (features?: string[]) => {
                             if (!features || features.length === 0) return '-'
                             return (
-                              <Space wrap>
+                              <Space size={[6, 6]} wrap>
                                 {features.slice(0, 3).map((f, i) => (
-                                  <Tag key={i} color="cyan">{f}</Tag>
+                                  <Tag key={i} className="mbc-tag mbc-tag--neutral">{f}</Tag>
                                 ))}
                                 {features.length > 3 && (
-                                  <Tag>+{features.length - 3}</Tag>
+                                  <Tag className="mbc-tag mbc-tag--muted">+{features.length - 3}</Tag>
                                 )}
                               </Space>
                             )
@@ -1813,7 +1732,7 @@ function ModelBoardConfig() {
                         },
                       ]}
                       dataSource={filteredReports}
-                      loading={!reports}
+                      loading={reportsLoading}
                       rowKey="id"
                       pagination={{ pageSize: 20 }}
                       scroll={{ x: 1000 }}
@@ -1824,7 +1743,6 @@ function ModelBoardConfig() {
                           setViewingReport(record)
                           setIsDetailModalVisible(true)
                         },
-                        style: { cursor: 'pointer' },
                       })}
                     />
                   </Card>
@@ -1832,20 +1750,16 @@ function ModelBoardConfig() {
 
                 {/* 使用说明 */}
                 {!reportListModelId && (
-                  <Card>
+                  <Card className="mbc-card">
                     <Alert
                       message="使用说明"
                       description={
-                        <div>
-                          <Text type="secondary">
-                            <ol style={{ margin: '8px 0 0 0', paddingLeft: '20px' }}>
-                              <li>从下拉列表选择要管理的模型</li>
-                              <li>点击"上传报告"手动上传 JSON 格式的报告</li>
-                              <li>点击"同步报告"从 GitHub Actions 自动同步最新报告</li>
-                              <li>使用编辑/删除按钮管理已有报告</li>
-                            </ol>
-                          </Text>
-                        </div>
+                        <ol className="mbc-guide-list">
+                          <li>从下拉列表选择要管理的模型</li>
+                          <li>点击"上传报告"手动上传 JSON 格式的报告</li>
+                          <li>点击"同步报告"从 GitHub Actions 自动同步最新报告</li>
+                          <li>使用编辑/删除按钮管理已有报告</li>
+                        </ol>
                       }
                       type="info"
                       showIcon
@@ -1857,161 +1771,6 @@ function ModelBoardConfig() {
           },
         ]}
       />
-
-      {/* 同步配置弹窗 */}
-      <Modal
-        title={editingSyncConfig ? '编辑模型同步配置' : '创建模型同步配置'}
-        open={isSyncModalVisible}
-        onCancel={() => {
-          setIsSyncModalVisible(false)
-          syncForm.resetFields()
-          setEditingSyncConfig(null)
-        }}
-        footer={null}
-        width={700}
-      >
-        <Form
-          form={syncForm}
-          layout="vertical"
-          onFinish={handleSyncFinish}
-        >
-          <Form.Item
-            name="workflow_name"
-            label="Workflow 名称"
-            rules={[{ required: true, message: '请输入 Workflow 名称' }]}
-          >
-            <Input placeholder="例如：Model Validation" />
-          </Form.Item>
-
-          <Form.Item
-            name="workflow_file"
-            label="Workflow 文件名"
-            rules={[{ required: true, message: '请输入 Workflow 文件名' }]}
-            tooltip="GitHub workflow 文件路径，如 .github/workflows/schedule_model_validation.yaml"
-          >
-            <Input placeholder="schedule_model_validation.yaml" />
-          </Form.Item>
-
-          <Form.Item
-            name="artifacts_pattern"
-            label="Artifacts 匹配规则"
-            tooltip="用于匹配 artifacts 的通配符模式，如 model-report-*"
-          >
-            <Input placeholder="model-report-*" />
-          </Form.Item>
-
-          <Form.Item
-            name="file_patterns"
-            label="文件路径模式"
-            tooltip="需要下载的文件路径模式，每行一个，支持通配符"
-          >
-            <TextArea
-              rows={4}
-              placeholder="results/*.yaml&#10;lm_eval_results/*.json"
-              style={{ fontFamily: 'monospace' }}
-            />
-          </Form.Item>
-
-          <Form.Item
-            name="branch"
-            label="分支过滤"
-            initialValue="main"
-            tooltip="只同步指定分支的 workflow runs，默认 main"
-          >
-            <Input placeholder="main, zxy_fix_ci 等" style={{ width: '100%' }} />
-          </Form.Item>
-
-          <Form.Item
-            name="enabled"
-            label="启用状态"
-            initialValue={true}
-            valuePropName="checked"
-          >
-            <Switch />
-          </Form.Item>
-
-          <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
-            <Button
-              style={{ marginRight: 8 }}
-              onClick={() => {
-                setIsSyncModalVisible(false)
-                syncForm.resetFields()
-                setEditingSyncConfig(null)
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              type="primary"
-              htmlType="submit"
-              loading={createSyncMutation.isPending || updateSyncMutation.isPending}
-            >
-              {editingSyncConfig ? '更新' : '创建'}
-            </Button>
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {/* 同步配置弹窗 */}
-      <Modal
-        title="编辑同步配置"
-        open={isGlobalSyncConfigModalOpen}
-        onCancel={() => {
-          setIsGlobalSyncConfigModalOpen(false)
-          globalSyncConfigForm.resetFields()
-        }}
-        footer={null}
-        width={600}
-      >
-        <Alert
-          message="提示"
-          description="模型同步使用全局配置，所有启用的 workflow 将使用相同的同步间隔和策略"
-          type="info"
-          showIcon
-          style={{ marginBottom: 16 }}
-        />
-        <Form
-          form={globalSyncConfigForm}
-          layout="vertical"
-          onFinish={handleUpdateGlobalSyncConfig}
-        >
-          <Form.Item
-            name="model_sync_interval_minutes"
-            label="模型同步间隔（分钟）"
-            rules={[{ required: true, message: '请输入同步间隔' }]}
-            extra="模型报告自动同步的时间间隔，范围 1-10080 分钟"
-          >
-            <InputNumber min={1} max={10080} style={{ width: '100%' }} />
-          </Form.Item>
-
-          <Form.Item
-            name="model_sync_days_back"
-            label="模型同步天数范围（天）"
-            rules={[{ required: true, message: '请输入同步天数' }]}
-            extra="自动同步时采集最近 N 天的数据，范围 1-90 天"
-          >
-            <InputNumber min={1} max={90} style={{ width: '100%' }} />
-          </Form.Item>
-
-          <Form.Item style={{ marginBottom: 0, marginTop: 24 }}>
-            <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
-              <Button onClick={() => {
-                setIsGlobalSyncConfigModalOpen(false)
-                globalSyncConfigForm.resetFields()
-              }}>
-                取消
-              </Button>
-              <Button
-                type="primary"
-                htmlType="submit"
-                loading={updateGlobalSyncConfigMutation.isPending}
-              >
-                保存
-              </Button>
-            </Space>
-          </Form.Item>
-        </Form>
-      </Modal>
 
       {/* 模型管理弹窗 */}
       <Modal
@@ -2030,65 +1789,76 @@ function ModelBoardConfig() {
           layout="vertical"
           onFinish={handleModelFinish}
         >
-          <Form.Item
-            name="model_name"
-            label="模型名称"
-            rules={[{ required: true, message: '请输入模型名称' }]}
-          >
-            <Input placeholder="例如：Qwen/Qwen3-8B" />
-          </Form.Item>
+          <Row gutter={16}>
+            <Col xs={24} sm={14}>
+              <Form.Item
+                name="model_name"
+                label="模型名称"
+                rules={[{ required: true, message: '请输入模型名称' }]}
+              >
+                <Input placeholder="例如：Qwen/Qwen3-8B" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={10}>
+              <Form.Item
+                name="series"
+                label="模型系列"
+              >
+                <Select
+                  placeholder="选择或输入模型系列"
+                  allowClear
+                  showSearch
+                  mode="tags"
+                  maxCount={1}
+                  options={existingSeries.map((s) => ({ label: s, value: s }))}
+                  filterOption={(input, option) =>
+                    (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                  }
+                  onChange={(value: string[]) => {
+                    // 只保留第一个值
+                    if (value.length > 1) {
+                      modelForm.setFieldValue('series', [value[value.length - 1]])
+                    }
+                  }}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
 
-          <Form.Item
-            name="series"
-            label="模型系列"
-          >
-            <Select 
-              placeholder="选择或输入模型系列" 
-              allowClear
-              showSearch
-              mode="tags"
-              maxCount={1}
-              options={existingSeries.map((s) => ({ label: s, value: s }))}
-              filterOption={(input, option) =>
-                (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-              }
-              onChange={(value: string[]) => {
-                // 只保留第一个值
-                if (value.length > 1) {
-                  modelForm.setFieldValue('series', [value[value.length - 1]])
-                }
-              }}
-            />
-          </Form.Item>
+          <Row gutter={16}>
+            <Col xs={24} sm={8}>
+              <Form.Item
+                name="status"
+                label="状态"
+                initialValue="active"
+              >
+                <Select>
+                  <Select.Option value="active">活跃</Select.Option>
+                  <Select.Option value="inactive">未激活</Select.Option>
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={16}>
+              <Form.Item
+                name="official_doc_url"
+                label="官方文档链接"
+              >
+                <Input placeholder="例如：https://huggingface.co/Qwen/Qwen3-8B" />
+              </Form.Item>
+            </Col>
+          </Row>
 
-          <Form.Item
-            name="status"
-            label="状态"
-            initialValue="active"
-          >
-            <Select>
-              <Select.Option value="active">活跃</Select.Option>
-              <Select.Option value="inactive">未激活</Select.Option>
-            </Select>
-          </Form.Item>
-
-          <Form.Item
-            name="official_doc_url"
-            label="官方文档链接"
-          >
-            <Input placeholder="例如：https://huggingface.co/Qwen/Qwen3-8B" />
-          </Form.Item>
+          <Divider className="mbc-section-divider" />
 
           <Form.Item label="启动命令配置">
-            <StartupCommandsEditor 
+            <StartupCommandsEditor
               key={editorKey}
               form={modelForm}
             />
           </Form.Item>
 
-          <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
+          <div className="mbc-modal-footer">
             <Button
-              style={{ marginRight: 8 }}
               onClick={() => {
                 setIsModelModalVisible(false)
                 modelForm.resetFields()
@@ -2104,7 +1874,7 @@ function ModelBoardConfig() {
             >
               {editingModel ? '更新' : '创建'}
             </Button>
-          </Form.Item>
+          </div>
         </Form>
       </Modal>
 
@@ -2119,23 +1889,23 @@ function ModelBoardConfig() {
         footer={null}
         width={800}
       >
-        <div style={{ padding: '20px 0' }}>
+        <div className="mbc-upload-body">
           <Alert
             message="支持格式"
             description="请上传 JSON 格式的模型报告文件，或在下方直接粘贴报告内容。vLLM 版本、硬件类型等信息将从报告内容中自动提取。"
             type="info"
             showIcon
-            style={{ marginBottom: 20 }}
+            className="mbc-upload-alert"
           />
 
           {/* 选择模型 */}
-          <div style={{ marginBottom: 16 }}>
+          <div className="mbc-upload-section mbc-modal-field">
             <Text strong>选择模型：</Text>
             <Select
               placeholder="请选择要上传报告的模型"
               value={selectedModelId}
               onChange={(value) => setSelectedModelId(value)}
-              style={{ width: '100%', marginTop: 8 }}
+              className="mbc-full-control"
               options={models.map((m) => ({
                 label: m.model_name,
                 value: m.id,
@@ -2162,21 +1932,16 @@ function ModelBoardConfig() {
             </p>
           </Upload.Dragger>
 
-          <Divider style={{ margin: '24px 0' }}>或</Divider>
+          <Divider className="mbc-section-divider">或</Divider>
 
           {/* 方式二：手动输入 */}
-          <div style={{ marginBottom: 16 }}>
+          <div className="mbc-upload-section mbc-modal-field">
             <Text strong>手动输入报告内容：</Text>
             <TextArea
               value={reportContent}
               onChange={(e) => setReportContent(e.target.value)}
               rows={12}
-              style={{
-                fontFamily: 'monospace',
-                fontSize: 12,
-                marginTop: 8,
-                whiteSpace: 'pre-wrap',
-              }}
+              className="mbc-mono-textarea--spaced"
               placeholder={`{
   "model_name": "Qwen/Qwen3-8B",
   "hardware": "A2",
@@ -2215,7 +1980,7 @@ function ModelBoardConfig() {
   }
 }`}
             />
-            <div style={{ marginTop: 12, textAlign: 'right' }}>
+            <div className="mbc-upload-submit">
               <Button
                 type="primary"
                 onClick={handleSubmitReportContent}
@@ -2227,26 +1992,16 @@ function ModelBoardConfig() {
             </div>
           </div>
 
-          <Divider>报告示例模版</Divider>
+          <Divider className="mbc-section-divider">报告示例模版</Divider>
 
           <Collapse
             items={[{
               key: 'template',
               label: <strong>📖 查看报告示例模版和字段说明</strong>,
               children: (
-                <div style={{ fontSize: 12 }}>
-                  <p style={{ fontWeight: 500, marginBottom: 8 }}>JSON 格式示例：</p>
-                  <pre style={{
-                    backgroundColor: '#f5f5f5',
-                    padding: 12,
-                    borderRadius: 4,
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    overflow: 'auto',
-                    maxHeight: '400px',
-                    whiteSpace: 'pre-wrap',
-                    margin: 0,
-                  }}>
+                <div className="mbc-doc-section">
+                  <p className="mbc-doc-heading--first">JSON 格式示例：</p>
+                  <pre className="mbc-code-block mbc-code-block--tall">
 {`{
   "model_name": "Qwen/Qwen3-0.6B",
   "hardware": "A2",
@@ -2301,140 +2056,144 @@ function ModelBoardConfig() {
 }`}
                   </pre>
 
-                  <div style={{ marginTop: 16 }}>
-                    <p style={{ fontWeight: 500, marginBottom: 8 }}>字段说明：</p>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
-                      <thead>
-                        <tr style={{ backgroundColor: '#fafafa' }}>
-                          <th style={{ border: '1px solid #d9d9d9', padding: '8px', textAlign: 'left' }}>字段</th>
-                          <th style={{ border: '1px solid #d9d9d9', padding: '8px', textAlign: 'left' }}>类型</th>
-                          <th style={{ border: '1px solid #d9d9d9', padding: '8px', textAlign: 'left' }}>必填</th>
-                          <th style={{ border: '1px solid #d9d9d9', padding: '8px', textAlign: 'left' }}>说明</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>model_name</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>string</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>是</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>模型名称，如 Qwen/Qwen3-32B</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>hardware</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>string</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>是</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>硬件类型：A2, A3, 310P 等</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>dtype</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>string</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>否</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>权重类型：w8a8, fp16, bf16 等</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>feature</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>array</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>否</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>启用的特性列表：["mlp_prefetch", "bbb"]</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>vllm_version</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>string</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>否</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>vLLM 版本：0.18.0, 0.19.0 等</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>vllm_ascend_version</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>string</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>否</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>vLLM Ascend 版本</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>tasks</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>array</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>是</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>测试任务列表</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>serve_cmd</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>object</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>否</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>启动命令：<code>{"{ mix: '...' }"}</code> 或 <code>{"{ pd: {...} }"}</code></td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>environment</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>object</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>否</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>环境变量：<code>{"{ ENV1: 'aaa', ... }"}</code></td>
-                        </tr>
-                      </tbody>
-                    </table>
+                  <div>
+                    <p className="mbc-doc-heading">字段说明：</p>
+                    <div className="mbc-doc-table-wrap">
+                      <table className="mbc-doc-table">
+                        <thead>
+                          <tr>
+                            <th>字段</th>
+                            <th>类型</th>
+                            <th>必填</th>
+                            <th>说明</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td className="mbc-doc-field">model_name</td>
+                            <td>string</td>
+                            <td>是</td>
+                            <td>模型名称，如 Qwen/Qwen3-32B</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">hardware</td>
+                            <td>string</td>
+                            <td>是</td>
+                            <td>硬件类型：A2, A3, 310P 等</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">dtype</td>
+                            <td>string</td>
+                            <td>否</td>
+                            <td>权重类型：w8a8, fp16, bf16 等</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">feature</td>
+                            <td>array</td>
+                            <td>否</td>
+                            <td>启用的特性列表：["mlp_prefetch", "bbb"]</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">vllm_version</td>
+                            <td>string</td>
+                            <td>否</td>
+                            <td>vLLM 版本：0.18.0, 0.19.0 等</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">vllm_ascend_version</td>
+                            <td>string</td>
+                            <td>否</td>
+                            <td>vLLM Ascend 版本</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">tasks</td>
+                            <td>array</td>
+                            <td>是</td>
+                            <td>测试任务列表</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">serve_cmd</td>
+                            <td>object</td>
+                            <td>否</td>
+                            <td>启动命令：<code>{"{ mix: '...' }"}</code> 或 <code>{"{ pd: {...} }"}</code></td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">environment</td>
+                            <td>object</td>
+                            <td>否</td>
+                            <td>环境变量：<code>{"{ ENV1: 'aaa', ... }"}</code></td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
 
-                    <p style={{ fontWeight: 500, margin: '16px 0 8px' }}>Task 结构：</p>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
-                      <thead>
-                        <tr style={{ backgroundColor: '#fafafa' }}>
-                          <th style={{ border: '1px solid #d9d9d9', padding: '8px', textAlign: 'left' }}>字段</th>
-                          <th style={{ border: '1px solid #d9d9d9', padding: '8px', textAlign: 'left' }}>类型</th>
-                          <th style={{ border: '1px solid #d9d9d9', padding: '8px', textAlign: 'left' }}>说明</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>name</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>string</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>任务名称，如 GSM8K-in3500-bs2800</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>metrics</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>object</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>性能指标键值对，如 Throughput、Accuracy 等</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>test_input</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>object</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>测试输入参数：num_prompts, max_out_len, batch_size, request_rate 等</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>target</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>object</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>目标阈值配置</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>target.baseline</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>number</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>基准值，通常为 1</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>target.threshold</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>number</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>阈值，如 0.97 表示达到基准值的 97% 即为 pass</td>
-                        </tr>
-                        <tr>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px', fontFamily: 'monospace' }}>pass_fail</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>string</td>
-                          <td style={{ border: '1px solid #d9d9d9', padding: '8px' }}>单个任务的 pass/fail 结果</td>
-                        </tr>
-                      </tbody>
-                    </table>
+                    <p className="mbc-doc-heading">Task 结构：</p>
+                    <div className="mbc-doc-table-wrap">
+                      <table className="mbc-doc-table">
+                        <thead>
+                          <tr>
+                            <th>字段</th>
+                            <th>类型</th>
+                            <th>说明</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td className="mbc-doc-field">name</td>
+                            <td>string</td>
+                            <td>任务名称，如 GSM8K-in3500-bs2800</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">metrics</td>
+                            <td>object</td>
+                            <td>性能指标键值对，如 Throughput、Accuracy 等</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">test_input</td>
+                            <td>object</td>
+                            <td>测试输入参数：num_prompts, max_out_len, batch_size, request_rate 等</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">target</td>
+                            <td>object</td>
+                            <td>目标阈值配置</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">target.baseline</td>
+                            <td>number</td>
+                            <td>基准值，通常为 1</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">target.threshold</td>
+                            <td>number</td>
+                            <td>阈值，如 0.97 表示达到基准值的 97% 即为 pass</td>
+                          </tr>
+                          <tr>
+                            <td className="mbc-doc-field">pass_fail</td>
+                            <td>string</td>
+                            <td>单个任务的 pass/fail 结果</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
 
-                    <p style={{ fontWeight: 500, margin: '16px 0 8px' }}>Pass/Fail 判定规则：</p>
-                    <ul style={{ margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
+                    <p className="mbc-doc-heading">Pass/Fail 判定规则：</p>
+                    <ul className="mbc-doc-list">
                       <li>每个 task 有自己的 <code>pass_fail</code> 字段，根据 metrics 是否达到 target 阈值自动判定</li>
                       <li><strong>总体 pass_fail</strong> = 所有 task 都 pass 才算 pass，否则为 fail</li>
                       <li>系统会自动计算总体 pass_fail，无需手动指定</li>
                     </ul>
 
-                    <p style={{ fontWeight: 500, margin: '16px 0 8px' }}>serve_cmd 格式说明：</p>
-                    <ul style={{ margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
+                    <p className="mbc-doc-heading">serve_cmd 格式说明：</p>
+                    <ul className="mbc-doc-list">
                       <li><strong>标准部署（mix）模式</strong>：<code>{"{ \"mix\": \"vllm server --model ... --tensor-parallel-size 4\" }"}</code></li>
                       <li><strong>PD 分离（pd）模式</strong>：<code>{"{ \"pd\": { \"prefill-0\": \"...\", \"decode-0\": \"...\" } }"}</code></li>
                       <li><code>mix</code> 和 <code>pd</code> 是互斥的，只能使用其中一种</li>
                       <li>PD 分离模式下，每个节点都需要完整的启动命令</li>
                     </ul>
 
-                    <p style={{ marginTop: 12, color: '#1890ff' }}>
-                      <strong>提示：</strong>完整文档请参阅 <a href="https://github.com/ascend/vllm_ascend_dashboard/blob/main/docs/report_template.md" target="_blank">docs/report_template.md</a>
+                    <p className="mbc-doc-tip">
+                      <strong>提示：</strong>完整文档请参阅 <a href="https://github.com/ascend/vllm_ascend_dashboard/blob/main/docs/report_template.md" target="_blank" rel="noopener noreferrer">docs/report_template.md</a>
                     </p>
                   </div>
                 </div>
@@ -2469,9 +2228,9 @@ function ModelBoardConfig() {
         width={700}
       >
         {viewingModel && (
-          <Space direction="vertical" size="large" style={{ width: '100%' }}>
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             {/* 基本信息 */}
-            <Card size="small" title="基本信息">
+            <Card size="small" title="基本信息" className="mbc-detail-card">
               <Descriptions column={2} size="small">
                 <Descriptions.Item label="模型名称">
                   {viewingModel.model_name}
@@ -2480,28 +2239,29 @@ function ModelBoardConfig() {
                   {viewingModel.series || '-'}
                 </Descriptions.Item>
                 <Descriptions.Item label="状态">
-                  <Tag color={viewingModel.status === 'active' ? 'green' : 'default'}>
+                  <Tag className={`mbc-tag ${viewingModel.status === 'active' ? 'mbc-tag--success' : 'mbc-tag--muted'}`}>
                     {viewingModel.status === 'active' ? '活跃' : '未激活'}
                   </Tag>
                 </Descriptions.Item>
                 <Descriptions.Item label="创建时间">
-                  {dayjs(viewingModel.created_at).format('YYYY-MM-DD HH:mm:ss')}
+                  <span className="mbc-tabular">{formatTimezone(viewingModel.created_at)}</span>
                 </Descriptions.Item>
                 <Descriptions.Item label="更新时间">
-                  {dayjs(viewingModel.updated_at).format('YYYY-MM-DD HH:mm:ss')}
+                  <span className="mbc-tabular">{formatTimezone(viewingModel.updated_at)}</span>
                 </Descriptions.Item>
               </Descriptions>
             </Card>
 
             {/* 官方文档链接 */}
             {viewingModel.official_doc_url && (
-              <Card size="small" title="官方文档">
+              <Card size="small" title="官方文档" className="mbc-detail-card">
                 <Space>
                   <LinkOutlined />
                   <a
                     href={viewingModel.official_doc_url}
                     target="_blank"
                     rel="noopener noreferrer"
+                    className="mbc-detail-link"
                   >
                     {viewingModel.official_doc_url}
                   </a>
@@ -2511,7 +2271,7 @@ function ModelBoardConfig() {
 
             {/* 启动命令配置 */}
             {viewingModel.startup_commands && (
-              <Card size="small" title="启动命令配置">
+              <Card size="small" title="启动命令配置" className="mbc-detail-card">
                 <StartupCommandDisplay
                   modelId={viewingModel.id}
                   commands={viewingModel.startup_commands || {}}
@@ -2521,9 +2281,9 @@ function ModelBoardConfig() {
             )}
 
             {/* 操作按钮 */}
-            <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+            <div className="mbc-modal-footer">
               <Button onClick={() => setIsModelDetailModalVisible(false)}>关闭</Button>
-            </Space>
+            </div>
           </Space>
         )}
       </Modal>

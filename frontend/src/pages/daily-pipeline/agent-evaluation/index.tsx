@@ -14,7 +14,6 @@ import { formatCollectionTime } from '../collection/collectionDisplay'
 import { ClassificationTag } from '../processing-progress/AnalysisAdvice'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
-import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import { Rating, Reason } from './EvaluationControls'
 import EvaluationDrawer from './EvaluationDrawer'
 import { useInlineEvaluation } from './useInlineEvaluation'
@@ -124,10 +123,9 @@ function Results({ isAnalysis }: { isAnalysis: boolean }) {
     }
   }, [query.data, size])
   const active = analyses.data?.items.find(row => row.id === activeId)
-  const opening = useDailyTabOpening(true)
   useDailyQueryError(query, 'Agent 评价数据加载失败')
-  const refresh = () => { void query.refetch() }
-  const busy = opening || query.isFetching || deletion.isPending
+  const refresh = () => query.refetch()
+  const busy = query.isFetching || deletion.isPending
   const confirmDelete = () => {
     const label = isAnalysis ? '失败分析评价' : '推荐用例拦截记录'
     modal.confirm({
@@ -156,7 +154,7 @@ function Results({ isAnalysis }: { isAnalysis: boolean }) {
     ...dailyTableRefresh(refresh, busy, {
       current: page, pageSize: size, total: query.data?.total ?? 0, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'],
       onChange: (next, count) => { setSelected([]); setPage(size === count ? next : 1); setSize(count) },
-    }),
+    }, query),
   }
   return <>
     {contextHolder}

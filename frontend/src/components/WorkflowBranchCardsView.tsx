@@ -186,10 +186,10 @@ function renderCompactCases(run: WorkflowStatusRun) {
     >
       <Space size={2} style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
         <span>{cases.total}</span>
-        <span style={{ color: '#00a76f' }}>/✓{cases.success}</span>
-        {cases.failure > 0 && <span style={{ color: '#ff4d4f' }}>/✗{cases.failure}</span>}
-        {cases.in_progress > 0 && <span style={{ color: '#fa8c16' }}>/↻{cases.in_progress}</span>}
-        {cases.skipped > 0 && <span style={{ color: '#8c8c8c' }}>/⊘{cases.skipped}</span>}
+        <span style={{ color: 'var(--status-success)' }}>/✓{cases.success}</span>
+        {cases.failure > 0 && <span style={{ color: 'var(--status-danger)' }}>/✗{cases.failure}</span>}
+        {cases.in_progress > 0 && <span style={{ color: 'var(--status-warning)' }}>/↻{cases.in_progress}</span>}
+        {cases.skipped > 0 && <span style={{ color: 'var(--text-tertiary)' }}>/⊘{cases.skipped}</span>}
       </Space>
     </Tooltip>
   )
@@ -683,37 +683,47 @@ export default function WorkflowBranchCardsView({
 
   if (loading && !data) {
     return (
-      <div style={{ padding: '48px 0', textAlign: 'center' }}>
-        <Spin />
-      </div>
+      <section className="ws-section-card">
+        <div className="ws-empty-state">
+          <Spin />
+        </div>
+      </section>
     )
   }
 
   if (aggRuleCount === 0) {
     return (
-      <Empty
-        description="尚未在「Workflow 规则」中开启任何「参与聚合」开关"
-        style={{ padding: '32px 0' }}
-      >
-        <Link to="/ci/config?tab=rules">
-          <Button type="primary" icon={<SettingOutlined />}>
-            前往配置规则
-          </Button>
-        </Link>
-      </Empty>
+      <section className="ws-section-card">
+        <div className="ws-empty-state">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="尚未在「Workflow 规则」中开启任何「参与聚合」开关"
+          >
+            <Link to="/ci/config?tab=rules">
+              <Button type="primary" icon={<SettingOutlined />}>
+                前往配置规则
+              </Button>
+            </Link>
+          </Empty>
+        </div>
+      </section>
     )
   }
 
   if (resolvedCards.length === 0) {
     return (
-      <Empty
-        description="当前时间范围内暂无符合聚合规则的运行记录"
-        style={{ padding: '32px 0' }}
-      >
-        {hasDateFilter && (
-          <Button onClick={onClearDateFilter}>查看全部时间</Button>
-        )}
-      </Empty>
+      <section className="ws-section-card">
+        <div className="ws-empty-state">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="当前时间范围内暂无符合聚合规则的运行记录"
+          >
+            {hasDateFilter && (
+              <Button onClick={onClearDateFilter}>查看全部时间</Button>
+            )}
+          </Empty>
+        </div>
+      </section>
     )
   }
 
@@ -725,7 +735,7 @@ export default function WorkflowBranchCardsView({
           return (
             <Card
               key={card.branch}
-              bordered={false}
+              variant="borderless"
               className={`ci-branch-card ${getCardAccentClass(counts)}`}
               styles={{ body: { padding: 0 } }}
             >
@@ -849,7 +859,7 @@ export default function WorkflowBranchCardsView({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <Space size={6}>
-                <BranchesOutlined style={{ color: '#1677ff' }} />
+                <BranchesOutlined style={{ color: 'var(--brand-600)' }} />
                 <Text strong>{archivingCard.branch}</Text>
                 {archivingCard.isCustomBranch && <Tag color="cyan" style={{ marginInlineEnd: 0 }}>自定义分支</Tag>}
               </Space>

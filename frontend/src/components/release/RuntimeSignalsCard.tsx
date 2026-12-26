@@ -144,11 +144,12 @@ export default function RuntimeSignalsCard({ runId }: { runId?: number }) {
     >
       <Spin spinning={loading}>
         {!runId ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择构建执行" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择构建执行" style={{ padding: '48px 0' }} />
         ) : rows.length === 0 ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description="暂无运行期信号（采集日志后自动检测）"
+            style={{ padding: '48px 0' }}
           />
         ) : (
           <>

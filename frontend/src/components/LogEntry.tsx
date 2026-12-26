@@ -45,30 +45,43 @@ function LogEntryRow({ entry }: Props) {
     })
   }
 
+  const handleToggleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      setExpanded((prev) => !prev)
+    }
+  }
+
   return (
     <div
       style={{
-        borderBottom: '1px solid #f0f0f0',
-        cursor: 'pointer',
-        transition: 'background 0.15s',
-      }}
-      onClick={() => setExpanded(!expanded)}
-      onMouseEnter={(e) => {
-        const target = e.currentTarget as HTMLElement
-        target.style.background = '#fafafa'
-      }}
-      onMouseLeave={(e) => {
-        const target = e.currentTarget as HTMLElement
-        target.style.background = 'transparent'
+        borderBottom: '1px solid var(--border-subtle)',
+        transition: 'background-color 0.15s ease',
       }}
     >
       {/* Collapsed row */}
       <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        onKeyDown={handleToggleKeyDown}
+        onMouseEnter={(e) => {
+          const target = e.currentTarget as HTMLElement
+          target.style.background = 'var(--surface-subtle)'
+        }}
+        onMouseLeave={(e) => {
+          const target = e.currentTarget as HTMLElement
+          target.style.background = 'transparent'
+        }}
         style={{
           display: 'flex',
-          alignItems: 'flex-start',
+          alignItems: 'center',
           padding: '8px 16px',
           gap: 12,
+          cursor: 'pointer',
+          transition: 'background-color 0.15s ease',
           fontFamily: "'Consolas', 'Monaco', 'Courier New', monospace",
           fontSize: 13,
           lineHeight: '20px',
@@ -81,11 +94,13 @@ function LogEntryRow({ entry }: Props) {
             minWidth: 75,
             fontSize: 12,
             fontFamily: 'inherit',
+            fontVariantNumeric: 'tabular-nums',
           }}
         >
           {dayjs(entry.timestamp).format('MM-DD HH:mm:ss')}
         </Text>
         <Tag
+          bordered={false}
           color={LEVEL_COLORS[entry.level] || 'default'}
           style={{
             margin: 0,
@@ -96,6 +111,7 @@ function LogEntryRow({ entry }: Props) {
           {entry.level}
         </Tag>
         <Tag
+          bordered={false}
           color={SOURCE_COLORS[entry.source] || 'default'}
           style={{ margin: 0, fontSize: 11 }}
         >
@@ -116,13 +132,14 @@ function LogEntryRow({ entry }: Props) {
             type="text"
             size="small"
             icon={<CopyOutlined />}
+            aria-label="复制日志内容"
             onClick={handleCopy}
-            style={{ opacity: 0.5 }}
+            style={{ opacity: 0.65 }}
           />
           {expanded ? (
-            <DownOutlined style={{ fontSize: 10, opacity: 0.4 }} />
+            <DownOutlined style={{ fontSize: 10, opacity: 0.55 }} />
           ) : (
-            <RightOutlined style={{ fontSize: 10, opacity: 0.4 }} />
+            <RightOutlined style={{ fontSize: 10, opacity: 0.55 }} />
           )}
         </Space>
       </div>
@@ -132,8 +149,8 @@ function LogEntryRow({ entry }: Props) {
         <div
           style={{
             padding: '12px 16px 16px',
-            background: '#f9f9f9',
-            borderTop: '1px solid #eee',
+            background: 'var(--surface-subtle)',
+            borderTop: '1px solid var(--border-subtle)',
           }}
         >
           {/* Metadata tags */}
@@ -148,26 +165,26 @@ function LogEntryRow({ entry }: Props) {
                 }}
               >
                 {entry.metadata.provider && (
-                  <Tag color="blue">{entry.metadata.provider}</Tag>
+                  <Tag bordered={false} color="blue" style={{ marginInlineEnd: 0 }}>{entry.metadata.provider}</Tag>
                 )}
                 {entry.metadata.model && (
-                  <Tag color="geekblue">{entry.metadata.model}</Tag>
+                  <Tag bordered={false} color="geekblue" style={{ marginInlineEnd: 0 }}>{entry.metadata.model}</Tag>
                 )}
                 {entry.metadata.workflow_name && (
-                  <Tag color="green">{entry.metadata.workflow_name}</Tag>
+                  <Tag bordered={false} color="green" style={{ marginInlineEnd: 0 }}>{entry.metadata.workflow_name}</Tag>
                 )}
                 {entry.metadata.job_name && (
-                  <Tag color="lime">{entry.metadata.job_name}</Tag>
+                  <Tag bordered={false} color="lime" style={{ marginInlineEnd: 0 }}>{entry.metadata.job_name}</Tag>
                 )}
                 {entry.metadata.module && (
-                  <Tag color="cyan">{entry.metadata.module}</Tag>
+                  <Tag bordered={false} color="cyan" style={{ marginInlineEnd: 0 }}>{entry.metadata.module}</Tag>
                 )}
                 {entry.metadata.duration_seconds != null && (
-                  <Tag>{entry.metadata.duration_seconds.toFixed(1)}s</Tag>
+                  <Tag bordered={false} style={{ marginInlineEnd: 0 }}>{entry.metadata.duration_seconds.toFixed(1)}s</Tag>
                 )}
                 {entry.metadata.exit_code != null &&
                   entry.metadata.exit_code !== 0 && (
-                    <Tag color="red">exit={entry.metadata.exit_code}</Tag>
+                    <Tag bordered={false} color="red" style={{ marginInlineEnd: 0 }}>exit={entry.metadata.exit_code}</Tag>
                   )}
               </div>
             )}
@@ -177,9 +194,10 @@ function LogEntryRow({ entry }: Props) {
             style={{
               margin: 0,
               padding: 12,
-              background: '#1e1e1e',
-              color: '#d4d4d4',
-              borderRadius: 6,
+              background: 'var(--surface-canvas)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-standard)',
               fontFamily:
                 "'Consolas', 'Monaco', 'Courier New', monospace",
               fontSize: 12,

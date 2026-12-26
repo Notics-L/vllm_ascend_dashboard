@@ -134,7 +134,7 @@ export function caseColumns(): TableColumnsType<{
       dataIndex: 'category',
       width: 160,
       render: (value: string | null) =>
-        value ? <Tag color="volcano">{value}</Tag> : <Text type="secondary">-</Text>,
+        value ? <Tag color="warning">{value}</Tag> : <Text type="secondary">-</Text>,
     },
     {
       title: '分析',

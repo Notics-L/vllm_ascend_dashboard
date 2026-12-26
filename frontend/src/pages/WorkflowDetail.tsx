@@ -1,8 +1,8 @@
 import type { FailureAnalysis } from '../services/failureAnalysis'
 import type { CIJob } from '../services/ci'
 import { responseErrorText } from '../utils/requestError'
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
-import { Card, Table, Tag, Button, Space, Typography, Descriptions, Divider, Alert, Tooltip, Switch, message } from 'antd'
+import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
+import { Card, Table, Tag, Button, Space, Typography, Descriptions, Divider, Alert, Tooltip, Switch, Result, message } from 'antd'
 import { useState } from 'react'
 import {
   CheckCircleOutlined,
@@ -15,7 +15,7 @@ import {
   RobotOutlined,
   HistoryOutlined,
 } from '@ant-design/icons'
-import { useJobsByRun, useRuns } from '../hooks/useCI'
+import { useJobsByRun, useRunDetail } from '../hooks/useCI'
 import { useJobOwners } from '../hooks/useJobOwners'
 import { useFailureAnalysisList, useAnalyzeFailedJob } from '../hooks/useFailureAnalysis'
 import { useCurrentUser } from '../hooks/useCurrentUser'
@@ -35,11 +35,32 @@ dayjs.locale('zh-cn')
 
 const { Title, Text } = Typography
 
+const HEX_TO_PRESET_TAG: Record<string, string> = {
+  '#15be53': 'success',
+  '#52c41a': 'success',
+  '#1890ff': 'processing',
+  '#ff4d4f': 'error',
+  '#faad14': 'warning',
+  '#64748b': 'default',
+  '#64748d': 'default',
+  '#8c8c8c': 'default',
+}
+const toPresetTagColor = (color: string) => HEX_TO_PRESET_TAG[color.toLowerCase()] ?? color
+
 function WorkflowDetail() {
   const { runId } = useParams<{ runId: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const runIdNum = runId ? parseInt(runId) : null
+  const trimmedRunId = runId?.trim() ?? ''
+  const parsedRunId = /^\d+$/.test(trimmedRunId) ? Number(trimmedRunId) : Number.NaN
+  const isValidRunId = Number.isSafeInteger(parsedRunId) && parsedRunId > 0
+  const runIdNum = isValidRunId ? parsedRunId : null
+  const requestedReturn = (location.state as { returnTo?: unknown } | null)?.returnTo
+  const returnTo = typeof requestedReturn === 'string' && requestedReturn.startsWith('/')
+    ? requestedReturn
+    : '/ci/workflow-status'
+  const hasCustomReturn = typeof requestedReturn === 'string' && requestedReturn.startsWith('/')
 
   const [conclusionFilter, setConclusionFilter] = useState<string[]>([])
   const [showSkipped, setShowSkipped] = useState(false)
@@ -66,19 +87,28 @@ function WorkflowDetail() {
   }
 
   const { data: jobs, isLoading: jobsLoading } = useJobsByRun(runIdNum)
-  const { data: runs } = useRuns({ limit: 100 })
+  const { data: currentRun, isLoading: runLoading } = useRunDetail(runIdNum)
   const { data: jobOwners } = useJobOwners()
   const analyzeMutation = useAnalyzeFailedJob()
   const { data: currentUser } = useCurrentUser()
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
 
-  const currentRun = runs?.find(r => r.run_id === runIdNum)
+  const resolvedWorkflowName = currentRun?.workflow_name ?? jobs?.[0]?.workflow_name
+  const allJobsCompletedSuccess = Boolean(
+    jobs && jobs.length > 0 && jobs.every(
+      job =>
+        job.status === 'completed'
+        && (job.conclusion === 'success' || job.conclusion === 'skipped'),
+    ),
+  )
+  const shouldPollAnalysis = isValidRunId && !jobsLoading && !allJobsCompletedSuccess
   const { data: analysisData } = useFailureAnalysisList(
-    { days_back: 30, workflow_name: currentRun?.workflow_name },
-    true,
+    { days_back: 30, workflow_name: resolvedWorkflowName },
+    shouldPollAnalysis,
     // Keep this page in sync with both manual and scheduler-triggered
     // analyses. Scheduler work can be queued before its analysis row exists.
-    { pollIntervalMs: 5000 },
+    // Stop polling once all jobs in this run have completed successfully.
+    { pollIntervalMs: shouldPollAnalysis ? 5000 : undefined },
   )
 
   const ownerMap = new Map<string, { owner: string; display_name?: string | null }>()
@@ -250,7 +280,14 @@ function WorkflowDetail() {
         const isFailed = record.conclusion === 'failure' || record.conclusion === 'cancelled'
         return (
           <Space>
-            <Button type="link" icon={<EyeOutlined />} onClick={() => navigate(`/ci/jobs/${record.job_id}`)} style={{ padding: 0 }}>
+            <Button
+              type="link"
+              icon={<EyeOutlined />}
+              onClick={() => navigate(`/ci/jobs/${record.job_id}`, {
+                state: { returnTo: `${location.pathname}${location.search}` },
+              })}
+              style={{ padding: 0 }}
+            >
               详情
             </Button>
             <Button
@@ -295,17 +332,29 @@ function WorkflowDetail() {
                         : '分析报告'}
                   </Button>
                 </Tooltip>
-              ) : (
+              ) : isAdmin ? (
                 <Button
                   type="link"
                   icon={<RobotOutlined />}
                   loading={analyzeMutation.isPending && analyzeMutation.variables?.jobId === record.job_id}
                   onClick={() => handleQuickAnalyze(record.job_id)}
                   style={{ padding: 0 }}
-                  disabled={!isAdmin}
                 >
                   分析
                 </Button>
+              ) : (
+                <Tooltip title="仅管理员可触发 AI 分析">
+                  <span>
+                    <Button
+                      type="link"
+                      icon={<RobotOutlined />}
+                      style={{ padding: 0 }}
+                      disabled
+                    >
+                      分析
+                    </Button>
+                  </span>
+                </Tooltip>
               )
             )}
           </Space>
@@ -319,8 +368,8 @@ function WorkflowDetail() {
       render: (_: unknown, record: CIJob) => {
         const analysis = analysisMap.get(record.job_id)
         if (!analysis || !analysis.problem_category) return '-'
-        const catInfo = PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: '#64748d', label: analysis.problem_category }
-        return <Tag color={catInfo.color}>{catInfo.label}</Tag>
+        const catInfo = PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: 'default', label: analysis.problem_category }
+        return <Tag color={toPresetTagColor(catInfo.color)}>{catInfo.label}</Tag>
       },
     },
     {
@@ -384,11 +433,28 @@ function WorkflowDetail() {
     ? jobs || []
     : (jobs || []).filter(job => job.conclusion !== 'skipped')
 
+  if (!isValidRunId) {
+    return (
+      <div className="stripe-page-container" style={{ padding: '48px 24px' }}>
+        <Result
+          status="warning"
+          title="无效的 Run ID"
+          subTitle={`参数 "${runId ?? ''}" 不是有效的 Workflow Run ID，请检查链接或返回列表。`}
+          extra={
+            <Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => navigate(returnTo)}>
+              {hasCustomReturn ? '返回' : '返回 Workflow 状态'}
+            </Button>
+          }
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="stripe-page-container">
       <Space style={{ marginBottom: 16 }}>
-        <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/ci')}>
-          返回 CI 看板
+        <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(returnTo)}>
+          {hasCustomReturn ? '返回' : '返回 Workflow 状态'}
         </Button>
         {currentRun?.github_html_url && (
           <Button
@@ -406,7 +472,7 @@ function WorkflowDetail() {
         Workflow 运行详情 {runIdNum ? `(#${runIdNum})` : ''}
       </Title>
 
-      {!currentRun && !jobsLoading && (
+      {!currentRun && !runLoading && !jobsLoading && (
         <Alert
           message="未找到 Workflow 运行记录"
           description={`数据库中找不到 run_id: ${runIdNum} 的记录，请确认 ID 是否正确，或先同步数据。`}
@@ -414,8 +480,8 @@ function WorkflowDetail() {
           showIcon
           style={{ marginBottom: 24 }}
           action={
-            <Button size="small" onClick={() => navigate('/ci')}>
-              返回 CI 看板
+            <Button size="small" onClick={() => navigate(returnTo)}>
+              {hasCustomReturn ? '返回' : '返回 Workflow 状态'}
             </Button>
           }
         />
@@ -470,7 +536,7 @@ function WorkflowDetail() {
             </Descriptions.Item>
             <Descriptions.Item label="硬件">
               {currentRun.hardware ? (
-                <Tag color={currentRun.hardware === 'A2' ? 'green' : 'purple'}>
+                <Tag color={currentRun.hardware === 'A2' ? 'success' : 'processing'}>
                   {currentRun.hardware}
                 </Tag>
               ) : '-'}
@@ -483,42 +549,42 @@ function WorkflowDetail() {
       )}
 
       <Card style={{ marginBottom: 24 }}>
-        <Space size="large" style={{ justifyContent: 'space-around', width: '100%' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-around', gap: 16, width: '100%' }}>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold' }}>{stats.total}</div>
-            <div style={{ color: '#999' }}>总 Jobs（含跳过）</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>{stats.total}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>总 Jobs（含跳过）</div>
           </div>
           <Divider type="vertical" style={{ height: 40 }} />
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#1890ff' }}>{stats.executed}</div>
-            <div style={{ color: '#999' }}>实际执行</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--brand-600)' }}>{stats.executed}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>实际执行</div>
           </div>
           <Divider type="vertical" style={{ height: 40 }} />
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#8c8c8c' }}>{stats.skipped}</div>
-            <div style={{ color: '#999' }}>已跳过</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--text-tertiary)' }}>{stats.skipped}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>已跳过</div>
           </div>
           <Divider type="vertical" style={{ height: 40 }} />
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#52c41a' }}>{stats.success}</div>
-            <div style={{ color: '#999' }}>成功</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--status-success)' }}>{stats.success}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>成功</div>
           </div>
           <Divider type="vertical" style={{ height: 40 }} />
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#ff4d4f' }}>{stats.failure}</div>
-            <div style={{ color: '#999' }}>失败</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--status-danger)' }}>{stats.failure}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>失败</div>
           </div>
           <Divider type="vertical" style={{ height: 40 }} />
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#1890ff' }}>{stats.inProgress}</div>
-            <div style={{ color: '#999' }}>进行中</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--brand-600)' }}>{stats.inProgress}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>进行中</div>
           </div>
           <Divider type="vertical" style={{ height: 40 }} />
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 24, fontWeight: 'bold', color: '#faad14' }}>{stats.cancelled}</div>
-            <div style={{ color: '#999' }}>已取消</div>
+            <div style={{ fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: 'var(--status-warning)' }}>{stats.cancelled}</div>
+            <div style={{ color: 'var(--text-tertiary)' }}>已取消</div>
           </div>
-        </Space>
+        </div>
       </Card>
 
       <Card
@@ -543,7 +609,7 @@ function WorkflowDetail() {
           expandable={{
             expandedRowKeys: historyJobIds,
             expandedRowRender: (record) => (
-              <JobHistoryWorkspace job={record} workflowName={currentRun?.workflow_name} />
+              <JobHistoryWorkspace job={record} workflowName={resolvedWorkflowName} />
             ),
             rowExpandable: (record) => historyJobIds.includes(record.job_id),
             showExpandColumn: false,

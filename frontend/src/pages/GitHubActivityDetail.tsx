@@ -1,5 +1,6 @@
 import { responseErrorText } from '../utils/requestError'
 import { useState } from 'react'
+import { LoadingState } from '../components/LoadingFeedback'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Card, Table, Space, Tag, Typography, Button, Tooltip, Alert, message, Tabs, Empty, DatePicker, Modal, Segmented } from 'antd'
 import {
@@ -23,6 +24,7 @@ import { AISummaryTab } from '../components/AISummaryTab'
 import { DailyDataItem, DailyCommitItem, GitHubActor } from '../services/dailySummary'
 import { ANALYSIS_STATUSES, CHANGE_TYPES, CommitAnalysisBatchItem, CommitAnalysisStatus, CommitChangeType } from '../services/commitAnalysis'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer } from 'recharts'
+import { useChartPalette, chartTooltipStyle } from '../utils/chartPalette'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
 import utc from 'dayjs/plugin/utc'
@@ -73,13 +75,13 @@ function GitHubActivityDetail() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { data: currentUser } = useCurrentUser()
+  const p = useChartPalette()
 
   // 判断是否是超级管理员
   const isSuperAdmin = currentUser?.role === 'super_admin'
 
   // 默认显示前一天
   const [selectedDate, setSelectedDate] = useState<string>(dayjs().subtract(1, 'day').format('YYYY-MM-DD'))
-  const [isFetching, setIsFetching] = useState(false)
   const [isConfirmVisible, setIsConfirmVisible] = useState(false)
   const [trendDays, setTrendDays] = useState<number>(7)
 
@@ -112,7 +114,6 @@ function GitHubActivityDetail() {
 
   // 处理手动采集/重新采集数据
   const handleFetchData = async () => {
-    setIsFetching(true)
     try {
       await fetchDailyDataMutation.mutateAsync({
         project: project as string,
@@ -127,14 +128,12 @@ function GitHubActivityDetail() {
     } catch (error) {
       message.error(responseErrorText(error) || '采集失败')
     } finally {
-      setIsFetching(false)
       setIsConfirmVisible(false)
     }
   }
 
   // 处理刷新数据（仅更新 PR 和 Issue 状态）
   const handleRefresh = async () => {
-    setIsFetching(true)
     try {
       await refreshStatusMutation.mutateAsync({
         project: project as string,
@@ -146,13 +145,11 @@ function GitHubActivityDetail() {
       queryClient.invalidateQueries({ queryKey: ['daily-data', project, selectedDate] })
     } catch (error) {
       message.error(responseErrorText(error) || '刷新失败')
-    } finally {
-      setIsFetching(false)
     }
   }
 
   const projectTitle = project === 'vllm' ? 'vLLM' : 'vLLM Ascend'
-  const projectColor = project === 'vllm' ? '#722ed1' : '#1890ff'
+  const projectColor = project === 'vllm' ? 'var(--brand-500)' : 'var(--brand-600)'
 
   // PR 表格列
   const prColumns = [
@@ -167,7 +164,7 @@ function GitHubActivityDetail() {
           href={record.html_url}
           target="_blank"
           rel="noopener noreferrer"
-          style={{ color: '#1890ff', whiteSpace: 'nowrap' }}
+          style={{ color: 'var(--brand-600)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
         >
           #{num}
         </a>
@@ -238,7 +235,7 @@ function GitHubActivityDetail() {
           href={record.html_url}
           target="_blank"
           rel="noopener noreferrer"
-          style={{ color: '#fa8c16', whiteSpace: 'nowrap' }}
+          style={{ color: 'var(--status-warning)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
         >
           #{num}
         </a>
@@ -318,7 +315,7 @@ function GitHubActivityDetail() {
           target="_blank"
           rel="noopener noreferrer"
           onClick={(event) => event.stopPropagation()}
-          style={{ fontFamily: 'monospace', color: '#52c41a' }}
+          style={{ fontFamily: 'monospace', color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }}
         >
           {sha.slice(0, 7)}
         </a>
@@ -416,7 +413,7 @@ function GitHubActivityDetail() {
         <Space style={{ marginLeft: 'auto' }}>
           {/* 日期选择器 */}
           <Space>
-            <CalendarOutlined style={{ color: '#8c8c8c' }} />
+            <CalendarOutlined style={{ color: 'var(--text-tertiary)' }} />
             <DatePicker
               value={dayjs(selectedDate)}
               onChange={handleDateChange}
@@ -432,7 +429,7 @@ function GitHubActivityDetail() {
               <Button
                 icon={<ThunderboltOutlined />}
                 onClick={showConfirm}
-                loading={isFetching}
+                disabled={refreshStatusMutation.isPending || fetchDailyDataMutation.isPending}
               >
                 {isRefresh ? '重新采集' : '采集数据'}
               </Button>
@@ -440,9 +437,10 @@ function GitHubActivityDetail() {
           )}
           <Tooltip title="刷新PR/ISSUE状态">
             <Button
-              icon={<SyncOutlined spin={isFetching} />}
+              icon={<SyncOutlined />}
               onClick={handleRefresh}
-              loading={isFetching}
+              disabled={fetchDailyDataMutation.isPending}
+              loading={refreshStatusMutation.isPending}
             >
               刷新
             </Button>
@@ -469,9 +467,9 @@ function GitHubActivityDetail() {
               key: 'pr',
               label: (
                 <Space>
-                  <PullRequestOutlined style={{ color: '#1890ff' }} />
+                  <PullRequestOutlined style={{ color: 'var(--brand-600)' }} />
                   <span>新增 PR</span>
-                  <Tag color="blue">{counts.prs}</Tag>
+                  <Tag color="blue" style={{ fontVariantNumeric: 'tabular-nums' }}>{counts.prs}</Tag>
                 </Space>
               ),
               children: pullRequests.length > 0 ? (
@@ -484,16 +482,16 @@ function GitHubActivityDetail() {
                   scroll={{ x: 800 }}
                 />
               ) : (
-                <Empty description="当日无新增 PR" />
+                <Empty description="当日无新增 PR" style={{ padding: '48px 0' }} />
               ),
             },
             {
               key: 'issue',
               label: (
                 <Space>
-                  <IssuesCloseOutlined style={{ color: '#fa8c16' }} />
+                  <IssuesCloseOutlined style={{ color: 'var(--status-warning)' }} />
                   <span>新增 Issue</span>
-                  <Tag color="orange">{counts.issues}</Tag>
+                  <Tag color="orange" style={{ fontVariantNumeric: 'tabular-nums' }}>{counts.issues}</Tag>
                 </Space>
               ),
               children: issues.length > 0 ? (
@@ -506,16 +504,16 @@ function GitHubActivityDetail() {
                   scroll={{ x: 800 }}
                 />
               ) : (
-                <Empty description="当日无新增 Issue" />
+                <Empty description="当日无新增 Issue" style={{ padding: '48px 0' }} />
               ),
             },
             {
               key: 'commit',
               label: (
                 <Space>
-                  <CheckCircleOutlined style={{ color: '#52c41a' }} />
+                  <CheckCircleOutlined style={{ color: 'var(--status-success)' }} />
                   <span>Commit</span>
-                  <Tag color="green">{counts.commits}</Tag>
+                  <Tag color="green" style={{ fontVariantNumeric: 'tabular-nums' }}>{counts.commits}</Tag>
                 </Space>
               ),
               children: commits.length > 0 ? (
@@ -532,20 +530,20 @@ function GitHubActivityDetail() {
                   })}
                 />
               ) : (
-                <Empty description="当日无 Commit" />
+                <Empty description="当日无 Commit" style={{ padding: '48px 0' }} />
               ),
             },
             {
               key: 'trend',
               label: (
                 <Space>
-                  <LineChartOutlined style={{ color: '#13c2c2' }} />
+                  <LineChartOutlined style={{ color: 'var(--brand-600)' }} />
                   <span>趋势图</span>
                 </Space>
               ),
               children: (
                 <div style={{ padding: '16px 0' }}>
-                  <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
                     <Text type="secondary">近 {trendDays} 天 PR/Issue/Commit 数量趋势（点击下方标签可切换线条显示/隐藏）</Text>
                     <Segmented
                       options={[
@@ -558,20 +556,26 @@ function GitHubActivityDetail() {
                     />
                   </div>
                   {isTrendLoading ? (
-                    <div style={{ textAlign: 'center', padding: 40 }}>
-                      <SyncOutlined spin style={{ fontSize: 24, color: '#1890ff' }} />
-                      <Text style={{ marginLeft: 8 }}>加载趋势数据...</Text>
-                    </div>
+                    <LoadingState label="正在加载趋势数据…" />
                   ) : trendData?.data && trendData.data.length > 0 ? (
                     <ResponsiveContainer width="100%" height={400}>
                       <LineChart data={trendData.data} margin={{ top: 20, right: 30, left: 20, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" />
+                        <CartesianGrid stroke={p.grid} strokeDasharray="3 3" vertical={false} />
                         <XAxis
                           dataKey="date"
                           tickFormatter={(v: string) => dayjs(v).format('MM-DD')}
+                          tick={{ fill: p.textTertiary }}
+                          axisLine={{ stroke: p.axis }}
+                          tickLine={false}
                         />
-                        <YAxis allowDecimals={false} />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fill: p.textTertiary }}
+                          axisLine={{ stroke: p.axis }}
+                          tickLine={false}
+                        />
                         <RechartsTooltip
+                          contentStyle={chartTooltipStyle(p)}
                           labelFormatter={(label: string) => dayjs(label).format('YYYY-MM-DD')}
                           formatter={(value: number, name: string) => {
                             const labels: Record<string, string> = { pr_count: 'PR', issue_count: 'Issue', commit_count: 'Commit' }
@@ -579,24 +583,25 @@ function GitHubActivityDetail() {
                           }}
                         />
                         <Legend
+                          wrapperStyle={{ color: p.textSecondary }}
                           formatter={(value: string) => {
                             const labels: Record<string, string> = { pr_count: 'PR', issue_count: 'Issue', commit_count: 'Commit' }
                             return labels[value] || value
                           }}
                         />
-                        <Line type="monotone" dataKey="pr_count" stroke="#1890ff" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
-                          label={({ x, y, value, index }) => value > 0 ? <text key={`pr-${index}`} x={x} y={y - 12} fill="#1890ff" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`pr-empty-${index}`} />}
+                        <Line type="monotone" dataKey="pr_count" stroke={p.brand} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
+                          label={({ x, y, value, index }) => value > 0 ? <text key={`pr-${index}`} x={x} y={y - 12} fill={p.brand} fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`pr-empty-${index}`} />}
                         />
-                        <Line type="monotone" dataKey="issue_count" stroke="#fa8c16" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
-                          label={({ x, y, value, index }) => value > 0 ? <text key={`issue-${index}`} x={x} y={y - 12} fill="#fa8c16" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`issue-empty-${index}`} />}
+                        <Line type="monotone" dataKey="issue_count" stroke={p.warning} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
+                          label={({ x, y, value, index }) => value > 0 ? <text key={`issue-${index}`} x={x} y={y - 12} fill={p.warning} fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`issue-empty-${index}`} />}
                         />
-                        <Line type="monotone" dataKey="commit_count" stroke="#52c41a" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
-                          label={({ x, y, value, index }) => value > 0 ? <text key={`commit-${index}`} x={x} y={y - 12} fill="#52c41a" fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`commit-empty-${index}`} />}
+                        <Line type="monotone" dataKey="commit_count" stroke={p.success} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }}
+                          label={({ x, y, value, index }) => value > 0 ? <text key={`commit-${index}`} x={x} y={y - 12} fill={p.success} fontSize={11} textAnchor="middle" fontWeight={500}>{value}</text> : <g key={`commit-empty-${index}`} />}
                         />
                       </LineChart>
                     </ResponsiveContainer>
                   ) : (
-                    <Empty description="暂无趋势数据" />
+                    <Empty description="暂无趋势数据" style={{ padding: '48px 0' }} />
                   )}
                 </div>
               ),
@@ -605,7 +610,7 @@ function GitHubActivityDetail() {
               key: 'summary',
               label: (
                 <Space>
-                  <RobotOutlined style={{ color: '#722ed1' }} />
+                  <RobotOutlined style={{ color: 'var(--brand-600)' }} />
                   <span>AI 总结</span>
                 </Space>
               ),
@@ -621,7 +626,7 @@ function GitHubActivityDetail() {
       <Modal
         title={
           <Space>
-            <ExclamationCircleOutlined style={{ color: '#faad14' }} />
+            <ExclamationCircleOutlined style={{ color: 'var(--status-warning)' }} />
             <span>确认采集数据</span>
           </Space>
         }
@@ -635,9 +640,9 @@ function GitHubActivityDetail() {
             key="confirm"
             type="primary"
             onClick={handleFetchData}
-            loading={isFetching}
+            loading={fetchDailyDataMutation.isPending}
           >
-            {isFetching ? '采集中...' : '确认'}
+            {fetchDailyDataMutation.isPending ? '采集中…' : '确认'}
           </Button>,
         ]}
       >
@@ -647,7 +652,7 @@ function GitHubActivityDetail() {
               <>
                 确定要重新采集 <strong>{selectedDate}</strong> 的 GitHub 数据吗？
                 <br />
-                <span style={{ color: '#faad14' }}>
+                <span style={{ color: 'var(--status-warning)' }}>
                   这将删除并重新采集当天的所有 PR、Issue 和 Commit 数据。
                 </span>
               </>
@@ -655,7 +660,7 @@ function GitHubActivityDetail() {
               <>
                 确定要采集 <strong>{selectedDate}</strong> 的 GitHub 数据吗？
                 <br />
-                <span style={{ color: '#8c8c8c' }}>
+                <span style={{ color: 'var(--text-tertiary)' }}>
                   将采集当天的所有 PR、Issue 和 Commit 数据。
                 </span>
               </>

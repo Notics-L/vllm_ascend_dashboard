@@ -1,16 +1,24 @@
 import { responseErrorText } from '../utils/requestError'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Checkbox, Collapse, Empty, Modal, Segmented, Space, Spin, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Collapse, Empty, Modal, Segmented, Space, Table, Tag, Typography, message } from 'antd'
+import { LoadingState } from './LoadingFeedback'
 import { CopyOutlined, GithubOutlined, RobotOutlined } from '@ant-design/icons'
 import api from '../services/api'
 import { createJobLogRootCause, getJobComparison, getJobLogRootCause, getJobPerformanceTrends, refreshRunVersionSnapshot } from '../services/ci'
 import type { CIJob, CIJobPerformanceMetric } from '../services/ci'
 import { formatDuration } from '../utils/ciRenderers'
+import { chartTooltipStyle, useChartPalette } from '../utils/chartPalette'
 import { formatTimezone } from '../utils/timezone'
-import { Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
 const { Text, Link } = Typography
+
+function withAlpha(color: string, alpha: number): string {
+  const m = /^rgb\(\s*(\d+),\s*(\d+),\s*(\d+)\s*\)$/.exec(color)
+  if (m) return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${alpha})`
+  return color
+}
 
 function TimelineNode({
   record, currentJobId, selectedAsStart, selectedAsEnd, onStart, onEnd, onOpenSummary,
@@ -26,7 +34,7 @@ function TimelineNode({
   const [hovered, setHovered] = useState(false)
   const [linkHovered, setLinkHovered] = useState(false)
   const failedStep = record.steps_summary?.find(step => ['failure', 'timed_out', 'cancelled'].includes(step.conclusion || ''))?.name
-  const nodeColor = record.conclusion === 'success' ? '#237a45' : record.conclusion === 'failure' ? '#b8323c' : '#595959'
+  const nodeColor = record.conclusion === 'success' ? 'var(--status-success)' : record.conclusion === 'failure' ? 'var(--status-danger)' : 'var(--text-tertiary)'
   const statusText = record.conclusion === 'success' ? '成功' : record.conclusion === 'failure' ? '失败' : record.conclusion || '未知'
 
   return (
@@ -41,7 +49,7 @@ function TimelineNode({
         zIndex: 2,
       }}
     >
-      <div style={{ height: 28, color: '#595959', fontSize: 12 }}>{record.started_at ? formatTimezone(record.started_at, 'MM-DD') : '时间未知'}</div>
+      <div style={{ height: 28, color: 'var(--text-secondary)', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{record.started_at ? formatTimezone(record.started_at, 'MM-DD') : '时间未知'}</div>
       <div style={{ height: 50, display: 'flex', justifyContent: 'center' }}>
         <a
           href={record.github_job_url}
@@ -54,10 +62,10 @@ function TimelineNode({
             width: 76,
             height: 36,
             lineHeight: '32px',
-            background: nodeColor,
-            color: '#fff',
-            border: `2px solid ${nodeColor}`,
-            borderRadius: 2,
+            background: `color-mix(in srgb, ${nodeColor} 14%, var(--surface-raised))`,
+            color: nodeColor,
+            border: `1.5px solid color-mix(in srgb, ${nodeColor} 45%, transparent)`,
+            borderRadius: 6,
             fontWeight: 700,
             fontSize: 13,
             zIndex: 1,
@@ -66,21 +74,20 @@ function TimelineNode({
             alignItems: 'center',
             justifyContent: 'center',
             gap: linkHovered ? 5 : 0,
-            transition: 'gap 160ms ease, transform 160ms ease, filter 160ms ease',
+            transition: 'transform 160ms ease, border-color 160ms ease, background-color 160ms ease',
             transform: linkHovered ? 'translateY(-2px)' : 'none',
-            filter: linkHovered ? 'brightness(1.08)' : 'none',
           }}
         >
-          <GithubOutlined style={{ width: linkHovered ? 15 : 0, opacity: linkHovered ? 1 : 0, overflow: 'hidden', transition: 'width 160ms ease, opacity 120ms ease' }} />
+          {linkHovered && <GithubOutlined />}
           <span>{statusText}</span>
         </a>
       </div>
-      <div style={{ fontSize: 12, fontWeight: 600 }}>{record.started_at ? formatTimezone(record.started_at, 'HH:mm') : '--:--'}</div>
-      <div style={{ color: '#595959', fontSize: 12, marginTop: 2 }}>{formatDuration(record.duration_seconds)}</div>
-      <div style={{ height: 17, marginTop: 2, color: '#595959', fontSize: 10 }}>
+      <div style={{ fontSize: 12, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{record.started_at ? formatTimezone(record.started_at, 'HH:mm') : '--:--'}</div>
+      <div style={{ color: 'var(--text-secondary)', fontSize: 12, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{formatDuration(record.duration_seconds)}</div>
+      <div style={{ height: 17, marginTop: 2, color: 'var(--text-tertiary)', fontSize: 10, fontVariantNumeric: 'tabular-nums' }}>
         {record.vllm_ascend_commit_date ? `版本 ${formatTimezone(record.vllm_ascend_commit_date, 'MM-DD HH:mm')}` : '版本时间未知'}
       </div>
-      <div title={failedStep || undefined} style={{ height: 36, marginTop: 3, padding: '0 5px', color: record.conclusion === 'success' ? '#8c8c8c' : '#a61d24', fontSize: 11, lineHeight: '17px', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+      <div title={failedStep || undefined} style={{ height: 36, marginTop: 3, padding: '0 5px', color: record.conclusion === 'success' ? 'var(--text-tertiary)' : 'var(--status-danger)', fontSize: 11, lineHeight: '17px', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
         {record.conclusion === 'success' ? '—' : `失败阶段：${failedStep || '未识别'}`}
       </div>
       <div style={{ height: 24 }}>
@@ -93,7 +100,7 @@ function TimelineNode({
       {record.job_id === currentJobId && <Tag style={{ margin: '4px 0 0' }}>当前</Tag>}
       <div style={{ height: 30, marginTop: 6, overflow: 'hidden', position: 'relative' }}>
         {(selectedAsStart || selectedAsEnd) && (
-          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#17133f', fontSize: 13, fontWeight: 700, opacity: hovered ? 0 : 1, transform: hovered ? 'scale(0.88)' : 'scale(1)', transition: hovered ? 'opacity 120ms ease, transform 180ms ease' : 'opacity 360ms ease, transform 460ms cubic-bezier(0.22, 1, 0.36, 1)' }}>
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--brand-600)', fontSize: 13, fontWeight: 700, opacity: hovered ? 0 : 1, transform: hovered ? 'scale(0.88)' : 'scale(1)', transition: hovered ? 'opacity 120ms ease, transform 180ms ease' : 'opacity 360ms ease, transform 460ms cubic-bezier(0.22, 1, 0.36, 1)' }}>
             {selectedAsStart ? 'Start' : 'End'}
           </div>
         )}
@@ -113,6 +120,7 @@ function displayValue(value: unknown) {
 }
 
 function PerformanceAccuracyView({ timeline, loading }: { timeline: CIJob[]; loading: boolean }) {
+  const p = useChartPalette()
   const recentJobIds = timeline.slice(-30).map(item => item.job_id)
   const [visibleMetrics, setVisibleMetrics] = useState<Array<CIJobPerformanceMetric['metric_type']>>(['ott', 'accuracy'])
   const trends = useQuery({
@@ -230,17 +238,23 @@ function PerformanceAccuracyView({ timeline, loading }: { timeline: CIJob[]; loa
     accuracyChartThresholdLower: scaleAccuracy(point.accuracyThresholdLower),
     accuracyChartThresholdUpper: scaleAccuracy(point.accuracyThresholdUpper),
   }))
+  const ottActualColor = p.brand
+  const ottBaselineColor = withAlpha(p.brand, 0.58)
+  const ottGateColor = withAlpha(p.brand, 0.38)
+  const accActualColor = p.series[2]
+  const accBaselineColor = withAlpha(p.series[2], 0.58)
+  const accGateColor = withAlpha(p.series[2], 0.38)
   const legendPayload = [
     ...(visibleMetrics.includes('ott') ? [
-      { value: 'OTT Actual', type: 'line' as const, color: '#1677ff' },
-      { value: 'OTT Baseline', type: 'line' as const, color: '#91caff' },
-      { value: 'OTT Gate', type: 'line' as const, color: '#bae0ff' },
+      { value: 'OTT Actual', type: 'line' as const, color: ottActualColor },
+      { value: 'OTT Baseline', type: 'line' as const, color: ottBaselineColor },
+      { value: 'OTT Gate', type: 'line' as const, color: ottGateColor },
     ] : []),
     ...(visibleMetrics.includes('accuracy') ? [
-      { value: 'Accuracy Actual', type: 'line' as const, color: '#722ed1' },
-      { value: 'Accuracy Baseline', type: 'line' as const, color: '#d3adf7' },
-      { value: 'Accuracy Gate Lower', type: 'line' as const, color: '#efdbff' },
-      { value: 'Accuracy Gate Upper', type: 'line' as const, color: '#efdbff' },
+      { value: 'Accuracy Actual', type: 'line' as const, color: accActualColor },
+      { value: 'Accuracy Baseline', type: 'line' as const, color: accBaselineColor },
+      { value: 'Accuracy Gate Lower', type: 'line' as const, color: accGateColor },
+      { value: 'Accuracy Gate Upper', type: 'line' as const, color: accGateColor },
     ] : []),
   ]
   const formatValue = (value: number, unit: string) => `${Number(value.toFixed(2))}${unit ? ` ${unit}` : ''}`
@@ -254,12 +268,12 @@ function PerformanceAccuracyView({ timeline, loading }: { timeline: CIJob[]; loa
         : item.conclusion === 'success'
     return <div style={{ marginTop: 10 }}>
       <Text strong>{title}</Text>
-      <div style={{ display: 'grid', gridTemplateColumns: '92px 1fr', columnGap: 10, rowGap: 3, marginTop: 4 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '92px 1fr', columnGap: 10, rowGap: 3, marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
         <span>Actual</span><span>{formatValue(item.value, item.unit)}</span>
         <span>Baseline</span><span>{item.baseline === null ? 'N/A' : formatValue(item.baseline, item.unit)}</span>
         {ratio !== null && ratio !== undefined && <><span>Threshold</span><span>{ratio * 100}%{effectiveThreshold !== null && item.baseline !== null ? ` · ${ratio} × ${item.baseline} = ${formatValue(effectiveThreshold, item.unit)}` : ''}</span></>}
         {tolerance !== null && tolerance !== undefined && <><span>Threshold</span><span>±{tolerance}{item.baseline !== null ? ` · ${formatValue(item.baseline - tolerance, item.unit)} – ${formatValue(item.baseline + tolerance, item.unit)}` : ''}</span></>}
-        <span>Result</span><span style={{ color: passed ? '#389e0d' : '#cf1322' }}>{passed ? 'Passed' : 'Failed'}</span>
+        <span>Result</span><span style={{ color: passed ? 'var(--status-success)' : 'var(--status-danger)' }}>{passed ? 'Passed' : 'Failed'}</span>
       </div>
     </div>
   }
@@ -269,11 +283,11 @@ function PerformanceAccuracyView({ timeline, loading }: { timeline: CIJob[]; loa
       : current.filter(value => value !== metricType))
   }
 
-  if (loading || trends.isLoading) return <div className="job-history-view-enter" style={{ padding: 40, textAlign: 'center' }}><Spin tip="正在读取 Run Pytest 与 Stream logs" /></div>
+  if (loading || trends.isLoading) return <LoadingState label="正在读取 Run Pytest 与 Stream logs…" />
   if (trends.isError) return <Alert className="job-history-view-enter" type="error" showIcon message="性能精度数据加载失败" description="请检查 GitHub Token 或稍后重试。" />
   return <div className="job-history-view-enter" style={{ marginTop: 12 }}>
-    {chartPoints.length === 0 ? <Empty description="最近 30 次运行中未识别到 OTT 或 Accuracy" /> : <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '4px 0 8px' }}>
+    {chartPoints.length === 0 ? <Empty description="最近 30 次运行中未识别到 OTT 或 Accuracy" style={{ padding: '48px 0', margin: 0 }} /> : <div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, margin: '4px 0 8px' }}>
         <Text strong style={{ fontSize: 16 }}>性能精度趋势</Text>
         <Space size={12}>
           <Checkbox checked={allMetricsVisible} onChange={event => setVisibleMetrics(event.target.checked ? ['ott', 'accuracy'] : [])}>全部</Checkbox>
@@ -284,35 +298,36 @@ function PerformanceAccuracyView({ timeline, loading }: { timeline: CIJob[]; loa
       <div style={{ width: '100%', height: 460, padding: '4px 18px 0 10px', boxSizing: 'border-box' }}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData} margin={{ top: 24, right: 68, left: 56, bottom: 72 }}>
-            <XAxis dataKey="timestamp" interval={xAxisInterval} angle={-30} textAnchor="end" height={62} tickMargin={12} />
-            <YAxis yAxisId="ott" width={84} label={{ value: 'token/s', angle: -90, position: 'insideLeft', offset: -22 }} />
-            <YAxis yAxisId="accuracy" orientation="right" width={68} domain={[0, accuracyAxisMax]} ticks={accuracyAxisTicks} tickFormatter={formatAccuracyTick} tickCount={6} label={{ value: '%', angle: 90, position: 'insideRight', offset: -18 }} />
+            <CartesianGrid stroke={p.grid} strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="timestamp" interval={xAxisInterval} angle={-30} textAnchor="end" height={62} tickMargin={12} tick={{ fill: p.textTertiary }} axisLine={{ stroke: p.axis }} tickLine={false} />
+            <YAxis yAxisId="ott" width={84} tick={{ fill: p.textTertiary }} axisLine={{ stroke: p.axis }} tickLine={false} label={{ value: 'token/s', angle: -90, position: 'insideLeft', offset: -22, fill: p.textSecondary }} />
+            <YAxis yAxisId="accuracy" orientation="right" width={68} domain={[0, accuracyAxisMax]} ticks={accuracyAxisTicks} tickFormatter={formatAccuracyTick} tickCount={6} tick={{ fill: p.textTertiary }} axisLine={{ stroke: p.axis }} tickLine={false} label={{ value: '%', angle: 90, position: 'insideRight', offset: -18, fill: p.textSecondary }} />
             <Tooltip content={({ active, payload }) => {
               const point = payload?.[0]?.payload as (typeof chartPoints)[number] | undefined
               if (!active || !point) return null
-              return <div style={{ width: 400, maxWidth: 'calc(100vw - 32px)', padding: '12px 14px', background: '#fff', border: '1px solid #d9d9d9', borderRadius: 6, boxShadow: '0 3px 10px rgba(0,0,0,.12)' }}>
+              return <div style={{ ...chartTooltipStyle(p), width: 400, maxWidth: 'calc(100vw - 32px)', padding: '12px 14px' }}>
                 <Text strong>{point.fullTimestamp}</Text>
                 {metricDetails('Output Token Throughput', point.ott)}
                 {metricDetails('Accuracy', point.accuracy)}
               </div>
             }} />
-            <Legend payload={legendPayload} />
+            <Legend payload={legendPayload} wrapperStyle={{ color: p.textSecondary }} />
             {visibleMetrics.includes('ott') && <>
-              <Line yAxisId="ott" type="monotone" dataKey="ottValue" name="OTT Actual" stroke="#1677ff" strokeWidth={2.5} connectNulls dot={{ r: 4 }} activeDot={{ r: 5 }} />
-              <Line yAxisId="ott" type="monotone" dataKey="ottBaseline" name="OTT Baseline" stroke="#91caff" strokeDasharray="7 5" strokeWidth={1.5} connectNulls dot={false} />
+              <Line yAxisId="ott" type="monotone" dataKey="ottValue" name="OTT Actual" stroke={ottActualColor} strokeWidth={2.5} connectNulls dot={{ r: 4 }} activeDot={{ r: 5 }} />
+              <Line yAxisId="ott" type="monotone" dataKey="ottBaseline" name="OTT Baseline" stroke={ottBaselineColor} strokeDasharray="7 5" strokeWidth={1.5} connectNulls dot={false} />
               {ottThreshold !== null && ottBaselineExtent
-                ? <ReferenceLine yAxisId="ott" segment={[{ x: ottBaselineExtent.start, y: ottThreshold }, { x: ottBaselineExtent.end, y: ottThreshold }]} stroke="#bae0ff" strokeDasharray="2 5" strokeWidth={1.25} />
-                : <Line yAxisId="ott" type="monotone" dataKey="ottThreshold" name="OTT Threshold" stroke="#bae0ff" strokeDasharray="2 5" strokeWidth={1.25} connectNulls dot={false} />}
+                ? <ReferenceLine yAxisId="ott" segment={[{ x: ottBaselineExtent.start, y: ottThreshold }, { x: ottBaselineExtent.end, y: ottThreshold }]} stroke={ottGateColor} strokeDasharray="2 5" strokeWidth={1.25} />
+                : <Line yAxisId="ott" type="monotone" dataKey="ottThreshold" name="OTT Threshold" stroke={ottGateColor} strokeDasharray="2 5" strokeWidth={1.25} connectNulls dot={false} />}
             </>}
             {visibleMetrics.includes('accuracy') && <>
-              <Line yAxisId="accuracy" type="monotone" dataKey="accuracyChartValue" name="Accuracy Actual" stroke="#722ed1" strokeWidth={2.5} connectNulls={false} dot={{ r: 4 }} activeDot={{ r: 5 }} />
-              <Line yAxisId="accuracy" type="monotone" dataKey="accuracyChartBaseline" name="Accuracy Baseline" stroke="#d3adf7" strokeDasharray="7 5" strokeWidth={1.5} connectNulls dot={false} />
+              <Line yAxisId="accuracy" type="monotone" dataKey="accuracyChartValue" name="Accuracy Actual" stroke={accActualColor} strokeWidth={2.5} connectNulls={false} dot={{ r: 4 }} activeDot={{ r: 5 }} />
+              <Line yAxisId="accuracy" type="monotone" dataKey="accuracyChartBaseline" name="Accuracy Baseline" stroke={accBaselineColor} strokeDasharray="7 5" strokeWidth={1.5} connectNulls dot={false} />
               {accuracyThresholdLower !== null && accuracyBaselineExtent
-                ? <ReferenceLine yAxisId="accuracy" segment={[{ x: accuracyBaselineExtent.start, y: scaleAccuracy(accuracyThresholdLower)! }, { x: accuracyBaselineExtent.end, y: scaleAccuracy(accuracyThresholdLower)! }]} stroke="#efdbff" strokeDasharray="2 5" strokeWidth={1.25} />
-                : <Line yAxisId="accuracy" type="monotone" dataKey="accuracyChartThresholdLower" name="Accuracy Threshold" stroke="#efdbff" strokeDasharray="2 5" strokeWidth={1.25} connectNulls dot={false} />}
+                ? <ReferenceLine yAxisId="accuracy" segment={[{ x: accuracyBaselineExtent.start, y: scaleAccuracy(accuracyThresholdLower)! }, { x: accuracyBaselineExtent.end, y: scaleAccuracy(accuracyThresholdLower)! }]} stroke={accGateColor} strokeDasharray="2 5" strokeWidth={1.25} />
+                : <Line yAxisId="accuracy" type="monotone" dataKey="accuracyChartThresholdLower" name="Accuracy Threshold" stroke={accGateColor} strokeDasharray="2 5" strokeWidth={1.25} connectNulls dot={false} />}
               {accuracyThresholdUpper !== null && accuracyBaselineExtent
-                ? <ReferenceLine yAxisId="accuracy" segment={[{ x: accuracyBaselineExtent.start, y: scaleAccuracy(accuracyThresholdUpper)! }, { x: accuracyBaselineExtent.end, y: scaleAccuracy(accuracyThresholdUpper)! }]} stroke="#efdbff" strokeDasharray="2 5" strokeWidth={1.25} />
-                : <Line yAxisId="accuracy" type="monotone" dataKey="accuracyChartThresholdUpper" name="Accuracy Threshold Upper" stroke="#efdbff" strokeDasharray="2 5" strokeWidth={1.25} connectNulls dot={false} />}
+                ? <ReferenceLine yAxisId="accuracy" segment={[{ x: accuracyBaselineExtent.start, y: scaleAccuracy(accuracyThresholdUpper)! }, { x: accuracyBaselineExtent.end, y: scaleAccuracy(accuracyThresholdUpper)! }]} stroke={accGateColor} strokeDasharray="2 5" strokeWidth={1.25} />
+                : <Line yAxisId="accuracy" type="monotone" dataKey="accuracyChartThresholdUpper" name="Accuracy Threshold Upper" stroke={accGateColor} strokeDasharray="2 5" strokeWidth={1.25} connectNulls dot={false} />}
             </>}
           </LineChart>
         </ResponsiveContainer>
@@ -529,20 +544,20 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
         />
       </div>
 
-      {historyView === 'overview' && (isLoading ? <div className="job-history-view-enter" style={{ padding: 40, textAlign: 'center' }}><Spin /></div> : timeline.length === 0 ? (
-        <Empty description="暂无同名 Job 历史记录" />
+      {historyView === 'overview' && (isLoading ? <LoadingState /> : timeline.length === 0 ? (
+        <Empty description="暂无同名 Job 历史记录" style={{ padding: '48px 0', margin: 0 }} />
       ) : (
         <div className="job-history-view-enter"
           style={{
             marginTop: 12,
-            border: '1px solid #d9d9d9',
-            borderRadius: 2,
-            background: '#fafafa',
-            padding: '8px 10px 4px',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 8,
+            background: 'var(--surface-subtle)',
+            padding: '10px 12px 6px',
             overflow: 'hidden',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 2 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 2 }}>
             <Text strong>运行时间链</Text>
             <Text type="secondary" style={{ fontSize: 12 }}>
               共 {timeline.length} 个节点，默认定位最新 10 个，可左右滚动查看
@@ -553,7 +568,7 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
             style={{ width: '100%', maxWidth: 1980, overflowX: 'auto', overflowY: 'hidden', padding: '12px 4px 10px' }}
           >
             <div style={{ display: 'flex', width: 'max-content', position: 'relative', gap: 8 }}>
-            <div style={{ position: 'absolute', left: 48, right: 48, top: 53, height: 1, background: '#8c8c8c', zIndex: 1 }} />
+            <div style={{ position: 'absolute', left: 48, right: 48, top: 53, height: 1, background: 'var(--border-strong)', zIndex: 1 }} />
             {hasSelectedRange && rangeEndIndex > rangeStartIndex && (
               <div
                 style={{
@@ -563,8 +578,8 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
                   top: 52,
                   height: 3,
                   borderRadius: 2,
-                  background: '#17133f',
-                  boxShadow: '0 3px 7px rgba(23, 19, 63, 0.28)',
+                  background: 'var(--brand-600)',
+                  boxShadow: '0 2px 6px color-mix(in srgb, var(--brand-600) 32%, transparent)',
                   zIndex: 1,
                 }}
               />
@@ -593,10 +608,7 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
       {historyView === 'performance' && <PerformanceAccuracyView timeline={timeline} loading={isLoading} />}
 
       {historyView === 'overview' && canCompare && comparison.isLoading && (
-        <div style={{ padding: 24, textAlign: 'center' }}>
-          <Spin tip="正在获取 PR 证据链，请稍候…" size="large" />
-          <div style={{ marginTop: 34 }}><Text type="secondary">PR 较多时需要从 GitHub 分批获取合入时间和详情，请不要重复点击 Start / End。</Text></div>
-        </div>
+        <LoadingState label="正在获取 PR 证据链…" detail="PR 较多时会分批获取合入时间和详情，无需重复点击 Start / End。" />
       )}
       {historyView === 'overview' && canCompare && comparison.isError && <Alert type="error" showIcon message="差异证据加载失败，请检查后端日志。" />}
       {historyView === 'overview' && comparison.data && (
@@ -610,12 +622,12 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
               return <div key={side}>
                 {index > 0 && (
                   <div style={{ width: 132, height: 22, position: 'relative', margin: '4px 0' }} aria-hidden="true">
-                    <span style={{ position: 'absolute', left: 0, right: 2, top: 10, borderTop: '1px solid #a6a6a6' }} />
-                    <span style={{ position: 'absolute', right: 2, top: 7, width: 7, height: 7, borderTop: '1px solid #a6a6a6', borderRight: '1px solid #a6a6a6', transform: 'rotate(45deg)' }} />
+                    <span style={{ position: 'absolute', left: 0, right: 2, top: 10, borderTop: '1px solid var(--border-strong)' }} />
+                    <span style={{ position: 'absolute', right: 2, top: 7, width: 7, height: 7, borderTop: '1px solid var(--border-strong)', borderRight: '1px solid var(--border-strong)', transform: 'rotate(45deg)' }} />
                   </div>
                 )}
                 <div style={{ fontSize: 12, lineHeight: '20px', textAlign: 'left' }}>
-                  <div style={{ color: '#595959' }}>{side === 'start' ? 'Start' : 'End'}</div>
+                  <div style={{ color: 'var(--text-secondary)' }}>{side === 'start' ? 'Start' : 'End'}</div>
                   <div>
                     {sha ? (
                       <Link href={`https://github.com/vllm-project/vllm-ascend/commit/${sha}`} target="_blank" title={sha}>
@@ -632,10 +644,10 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
             { key: 'pr', label: `PR / 提交修改（${comparison.data.pr_changes.items.length} 个）`, children: <>
               {comparison.data.pr_changes.compare_url && <div style={{ marginBottom: 8 }}><Link href={comparison.data.pr_changes.compare_url} target="_blank">打开 GitHub commit 对比</Link></div>}
               {comparison.data.pr_changes.error && <Alert type="warning" showIcon message={`GitHub compare 获取失败：${comparison.data.pr_changes.error}`} style={{ marginBottom: 8 }} />}
-              {comparison.data.pr_changes.items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Start / End 的 commit 范围内没有提交，或 compare 暂不可用" /> :
+              {comparison.data.pr_changes.items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Start / End 的 commit 范围内没有提交，或 compare 暂不可用" style={{ padding: '48px 0', margin: 0 }} /> :
                 <div style={{ width: '100%', maxWidth: 980, minWidth: 0, overflowX: 'auto' }}>
                   <Table scroll={{ x: 910 }} size="small" pagination={false} tableLayout="fixed" rowKey={row => row.sha || String(row.number)} dataSource={[...comparison.data.pr_changes.items].sort((a, b) => new Date(a.merged_at || 0).getTime() - new Date(b.merged_at || 0).getTime())} columns={[
-                    { title: '', width: 34, render: () => <div style={{ position: 'relative', height: 36, borderLeft: '2px solid #64748b', marginLeft: 8 }}><span style={{ position: 'absolute', top: 12, left: -6, width: 10, height: 10, background: '#334155', border: '2px solid #fff', boxShadow: '0 0 0 1px #334155' }} /></div> },
+                    { title: '', width: 34, render: () => <div style={{ position: 'relative', height: 36, borderLeft: '2px solid var(--border-strong)', marginLeft: 8 }}><span style={{ position: 'absolute', top: 12, left: -6, width: 10, height: 10, borderRadius: '50%', background: 'var(--brand-600)', border: '2px solid var(--surface-raised)', boxShadow: '0 0 0 1px var(--brand-600)' }} /></div> },
                     { title: 'PR', width: 66, render: (_, row) => row.url ? <Link href={row.url} target="_blank">{row.number ? `#${row.number}` : row.sha?.slice(0, 7)}</Link> : row.number ? `#${row.number}` : row.sha?.slice(0, 7) },
                     { title: '合入时间', dataIndex: 'merged_at', width: 112, render: value => value ? <span title={formatTimezone(value)}>{formatTimezone(value, 'MM-DD HH:mm')}</span> : '未知' },
                     { title: '标题', dataIndex: 'title', width: 520, ellipsis: true },
@@ -657,7 +669,7 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
                           {' 回退 '}
                           <Link href={`https://github.com/vllm-project/vllm-ascend/pull/${item.reverted_pr}`} target="_blank">#{item.reverted_pr}</Link>
                           {item.url && <>（<Link href={item.url} target="_blank">Commit</Link>）</>}
-                          <Tag color={item.cancellation_status === 'cancelled' ? 'green' : 'gold'} style={{ marginLeft: 8 }}>
+                          <Tag color={item.cancellation_status === 'cancelled' ? 'success' : 'warning'} style={{ marginLeft: 8 }}>
                             {item.cancellation_status === 'cancelled' ? '双方在区间，已抵消' : '单方在区间，不抵消'}
                           </Tag>
                         </span>
@@ -672,10 +684,10 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
               key: 'logs',
               label: `区间日志汇总（${intervalRecords.length} 个节点）`,
               children: intervalLogSummaries.isLoading
-                ? <div style={{ padding: 20, textAlign: 'center' }}><Spin tip="正在汇总区间日志" /></div>
+                ? <LoadingState label="正在汇总区间日志…" />
                 : <Space direction="vertical" size={8} style={{ width: '100%' }}>
                     {(intervalLogSummaries.data || []).map(({ record, summary, source }) => (
-                      <div key={record.job_id} style={{ borderLeft: `3px solid ${record.conclusion === 'success' ? '#237b4b' : '#b72f3a'}`, padding: '6px 10px', background: '#fafafa' }}>
+                      <div key={record.job_id} style={{ borderLeft: `3px solid ${record.conclusion === 'success' ? 'var(--status-success)' : 'var(--status-danger)'}`, padding: '8px 12px', background: 'var(--surface-subtle)', borderRadius: '0 6px 6px 0' }}>
                         <Space size={8} wrap>
                           <Text strong>{formatTimezone(record.started_at)}</Text>
                           <Tag color={record.conclusion === 'success' ? 'success' : 'error'}>{record.conclusion === 'success' ? '成功' : '失败'}</Tag>
@@ -696,7 +708,7 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
         width={760}
         footer={<Button onClick={() => setSummaryJobId(null)}>关闭</Button>}
       >
-        {storedSummary.isLoading ? <div style={{ padding: 30, textAlign: 'center' }}><Spin /></div> : storedSummary.data?.status === 'completed' ? (
+        {storedSummary.isLoading ? <LoadingState /> : storedSummary.data?.status === 'completed' ? (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <Alert
               type="error"

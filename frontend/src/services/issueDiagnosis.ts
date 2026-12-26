@@ -1,8 +1,68 @@
 import api from './api'
+import { appUrl } from '../utils/basePath'
 import { SSEParser, type SSEEvent } from './sseParser'
 
 const API_BASE_URL = (typeof import.meta !== 'undefined' &&
   import.meta.env?.VITE_API_BASE_URL) || '/api/v1'
+
+function getApiBaseUrl(): string {
+  const configured = api.defaults.baseURL || API_BASE_URL || '/api/v1'
+  return configured.replace(/\/+$/, '')
+}
+
+function buildAuthHeaders(token: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  return headers
+}
+
+async function tryRefreshStreamToken(
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<{ token: string | null; expired: boolean }> {
+  if (typeof localStorage === 'undefined') return { token: null, expired: true }
+  const refreshToken = localStorage.getItem('refresh_token')
+  if (!refreshToken) return { token: null, expired: true }
+
+  const refreshResponse = await fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: buildAuthHeaders(refreshToken),
+    body: JSON.stringify({}),
+    signal,
+  })
+
+  if (refreshResponse.status === 401 || refreshResponse.status === 403) {
+    localStorage.removeItem('access_token')
+    localStorage.removeItem('refresh_token')
+    if (typeof window !== 'undefined' && !window.location.pathname.endsWith('/login')) {
+      window.location.href = appUrl('/login')
+    }
+    return { token: null, expired: true }
+  }
+
+  if (!refreshResponse.ok) {
+    return { token: null, expired: false }
+  }
+
+  const data = await refreshResponse.json().catch(() => null) as {
+    access_token?: string
+    refresh_token?: string
+  } | null
+
+  if (!data?.access_token) {
+    return { token: null, expired: false }
+  }
+
+  localStorage.setItem('access_token', data.access_token)
+  if (data.refresh_token) {
+    localStorage.setItem('refresh_token', data.refresh_token)
+  }
+  return { token: data.access_token, expired: false }
+}
 
 export interface IssueDiagnosisRequest {
   data_source_type: 'pr_pipeline' | 'ci_job' | 'commit' | 'manual'
@@ -51,37 +111,17 @@ export interface CommitOption {
 }
 
 export const getFailedCIJobs = async (daysBack: number = 7): Promise<CIJobOption[]> => {
-  const token = localStorage.getItem('access_token')
-  const response = await fetch(
-    `${API_BASE_URL}/issue-diagnosis/data-sources/ci-jobs?days_back=${daysBack}`,
-    {
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-    }
-  )
-  if (!response.ok) {
-    throw new Error(`Failed to fetch CI jobs: ${response.statusText}`)
-  }
-  return response.json()
+  const { data } = await api.get<CIJobOption[]>('/issue-diagnosis/data-sources/ci-jobs', {
+    params: { days_back: daysBack },
+  })
+  return data
 }
 
 export const getRecentCommits = async (daysBack: number = 7): Promise<CommitOption[]> => {
-  const token = localStorage.getItem('access_token')
-  const response = await fetch(
-    `${API_BASE_URL}/issue-diagnosis/data-sources/commits?days_back=${daysBack}`,
-    {
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-    }
-  )
-  if (!response.ok) {
-    throw new Error(`Failed to fetch commits: ${response.statusText}`)
-  }
-  return response.json()
+  const { data } = await api.get<CommitOption[]>('/issue-diagnosis/data-sources/commits', {
+    params: { days_back: daysBack },
+  })
+  return data
 }
 
 export const streamDiagnosis = async (
@@ -92,20 +132,33 @@ export const streamDiagnosis = async (
   onError: (message: string) => void,
   signal?: AbortSignal,
 ): Promise<void> => {
-  const token = localStorage.getItem('access_token')
+  const baseUrl = getApiBaseUrl()
+  const endpoint = `${baseUrl}/issue-diagnosis/diagnose`
+  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('access_token') : null
 
-  const response = await fetch(
-    `${API_BASE_URL}/issue-diagnosis/diagnose`,
-    {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-      signal,
+  const openStream = (accessToken: string | null) => fetch(endpoint, {
+    method: 'POST',
+    headers: buildAuthHeaders(accessToken),
+    body: JSON.stringify(request),
+    signal,
+  })
+
+  let response = await openStream(token)
+
+  if (response.status === 401) {
+    const refreshed = await tryRefreshStreamToken(baseUrl, signal)
+    if (refreshed.token) {
+      response = await openStream(refreshed.token)
+    } else {
+      onError(refreshed.expired ? '登录已过期，请重新登录后重试' : '登录状态刷新失败，请稍后重试')
+      return
     }
-  )
+  }
+
+  if (response.status === 401) {
+    onError('登录已过期，请重新登录后重试')
+    return
+  }
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ detail: response.statusText }))
@@ -157,7 +210,7 @@ export const streamDiagnosis = async (
   }
 
   parser.finish(decoder.decode()).forEach(handleEvent)
-  if (!terminated) onError('AI 流式响应意外中断，请重试')
+  if (!terminated && !signal?.aborted) onError('AI 流式响应意外中断，请重试')
 }
 
 export interface DiagnosisHistoryItem {

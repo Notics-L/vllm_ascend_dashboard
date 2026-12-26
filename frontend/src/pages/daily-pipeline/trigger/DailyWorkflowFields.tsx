@@ -7,15 +7,16 @@ const labels: Record<string, string> = {
   update_est_times: '更新预估耗时',
 }
 
-export default function DailyWorkflowFields({ workflow, canEdit, onSync }: {
+export default function DailyWorkflowFields({ workflow, canEdit, onSync, syncing }: {
   workflow?: DailyTriggerWorkflow | null
   canEdit: boolean
   onSync: () => void
+  syncing: boolean
 }) {
   return <section className="daily-trigger-workflow">
     <Space wrap className="daily-trigger-workflow-heading">
       <Typography.Text strong>Workflow 参数</Typography.Text>
-      {canEdit && <Button type="link" size="small" icon={<SyncOutlined />} onClick={onSync}>同步 Workflow</Button>}
+      {canEdit && <Button type="link" size="small" icon={<SyncOutlined />} loading={syncing} onClick={onSync}>同步 Workflow</Button>}
     </Space>
     {workflow ? workflow.inputs.map((field) => (
       <Form.Item key={field.name} name={['workflowInputs', field.name]} label={labels[field.name] ?? field.name}

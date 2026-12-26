@@ -17,7 +17,7 @@
 
 .ci-eval-meta {
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-tertiary);
   overflow-wrap: anywhere;
   line-height: 1.45;
 }
@@ -26,7 +26,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: #1677ff;
+  color: var(--brand-600);
   font: inherit;
   font-weight: 500;
   text-align: left;
@@ -35,7 +35,7 @@
 }
 
 .ci-eval-case-link:hover {
-  color: #4096ff;
+  color: var(--brand-500);
   text-decoration: underline;
 }
 
@@ -69,7 +69,7 @@
 
 .ci-eval-reason .anticon {
   visibility: hidden;
-  color: #1677ff;
+  color: var(--brand-600);
   flex-shrink: 0;
 }
 
@@ -101,5 +101,5 @@
 }
 
 .ci-eval-rating:is(:hover, :focus-visible) .ant-tag {
-  border-color: #1677ff;
+  border-color: var(--brand-600);
 }

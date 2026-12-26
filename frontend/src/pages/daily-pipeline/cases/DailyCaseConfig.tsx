@@ -106,7 +106,7 @@ function DailyCaseConfig() {
   }
 
   return (
-    <Spin spinning={loading} wrapperClassName="daily-case-config-loading">
+    <Spin spinning={isLoading} wrapperClassName="daily-case-config-loading">
       <DailyCasePage title="Daily 用例配置" saving={loading || saveSelection.isPending} onBack={returnToCases}>
         <Form<DailyCaseConfigValues>
           form={form}
@@ -198,7 +198,7 @@ function DailyCaseConfig() {
           <Form.Item>
             <Space className="daily-cases-actions" size={8}>
               <Button type="primary" htmlType="submit" loading={saveSelection.isPending} disabled={loading || isLoading || isError || invalidMinutes || quotaRows.some((row) => row.invalid)}>保存</Button>
-              <Button icon={<ReloadOutlined />} onClick={handleRefresh} loading={loading} disabled={loading || saveSelection.isPending}>刷新</Button>
+              <Button icon={<ReloadOutlined />} onClick={handleRefresh} loading={refreshPending} disabled={loading || saveSelection.isPending}>刷新</Button>
             </Space>
           </Form.Item>
         </Form>

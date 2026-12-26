@@ -1,6 +1,7 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Spin, message } from 'antd'
+import { Alert, Button, message } from 'antd'
+import { LoadingState } from '../../../components/LoadingFeedback'
 import { CheckCircleOutlined, ReloadOutlined } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
 import { useDailyIssues, useDailyIssueMutations } from '../../../hooks/useDailyPipeline'
@@ -32,17 +33,17 @@ function IssueProgressPage() {
     }
   }
   return <DailyCasePage title="处理进展" onBack={() => navigate('/daily-pipeline/issue-tracking?tab=issues', { replace: true })}>
-    {!validNumber ? <Alert type="error" showIcon message="Issue 不存在" /> : isLoading ? <Spin size="small" /> : isError ?
+    {!validNumber ? <Alert type="error" showIcon message="Issue 不存在" /> : isLoading ? <LoadingState label="正在加载处理进展…" /> : isError ?
       <Alert type="error" showIcon message="Issue 信息加载失败" action={<Button size="small" loading={isFetching} onClick={() => void refetch()}>重试</Button>} /> :
       !issue ? <Alert type="error" showIcon message="Issue 不存在" /> : <>
         <IssueInformation issue={issue} actions={<Button color="danger" variant="solid" icon={<CheckCircleOutlined />}
           loading={closeIssues.isPending} disabled={issue.state === 'closed'} onClick={() => void handleClose()}>关闭</Button>} />
         <IssueDependencyGraph issue={issue} />
       </>}
-    <div className="daily-cases-actions" style={{ marginTop: 16 }}>
-      <Button type="primary" icon={<ReloadOutlined />} loading={isFetching || dependenciesFetching}
-        disabled={closeIssues.isPending || !validNumber} onClick={() => void refresh()}>刷新</Button>
-    </div>
+    {validNumber && !isError && <div className="daily-cases-actions" style={{ marginTop: 16 }}>
+      <Button type="primary" icon={<ReloadOutlined />} loading={!isLoading && !closeIssues.isPending && (isFetching || dependenciesFetching)}
+        disabled={isLoading || closeIssues.isPending} onClick={() => void refresh()}>刷新</Button>
+    </div>}
   </DailyCasePage>
 }
 

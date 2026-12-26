@@ -5,6 +5,7 @@ import { Button, Input, Select, Space, Tag, Typography, Upload, message } from '
 import { DownloadOutlined, SyncOutlined, UploadOutlined } from '@ant-design/icons'
 import { ProTable, type ProColumns } from '@ant-design/pro-components'
 import DailyCasePage from '../pages/daily-pipeline/cases/DailyCasePage'
+import { QueryFailure } from './QueryFailure'
 import { dailyTableRefresh } from '../pages/daily-pipeline/shared/dailyTableRefresh'
 import { formatTimezone } from '../utils/timezone'
 import {
@@ -71,12 +72,15 @@ function InlineEditableCell({ value, placeholder, saving, onSave }: InlineEditab
       <Input
         size="small"
         autoFocus
+        aria-label={placeholder}
         maxLength={100}
         value={draft}
         disabled={saving}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
-        onPressEnter={commit}
+        onPressEnter={(event) => {
+          if (!event.nativeEvent.isComposing) commit()
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             cancelledRef.current = true
@@ -93,14 +97,17 @@ function InlineEditableCell({ value, placeholder, saving, onSave }: InlineEditab
   return (
     <div
       role="button"
-      tabIndex={0}
+      aria-label={`${placeholder}，${value || '未填写'}`}
+      aria-disabled={saving}
+      tabIndex={saving ? -1 : 0}
       onClick={() => {
+        if (saving) return
         cancelledRef.current = false
         setDraft(value)
         setEditing(true)
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (!saving && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault()
           cancelledRef.current = false
           setDraft(value)
@@ -116,13 +123,13 @@ function InlineEditableCell({ value, placeholder, saving, onSave }: InlineEditab
         padding: '1px 6px',
         margin: '-1px -6px',
         borderRadius: 4,
-        cursor: 'pointer',
+        cursor: saving ? 'progress' : 'pointer',
       }}
       className="nightly-fo-cell"
     >
       <Typography.Text
         ellipsis={{ tooltip: value || undefined }}
-        style={{ color: value ? undefined : '#94a3b8' }}
+        style={{ color: value ? undefined : 'var(--text-tertiary)' }}
       >
         {value || '—'}
       </Typography.Text>
@@ -136,6 +143,7 @@ export default function NightlyCasesPanel() {
   const [branch, setBranch] = useState('')
   const [coverageFilter, setCoverageFilter] = useState<string | undefined>(undefined)
   const [keywordInput, setKeywordInput] = useState('')
+  const [composing, setComposing] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
@@ -143,15 +151,14 @@ export default function NightlyCasesPanel() {
   const lastLocationKeyRef = useRef(location.key)
 
   useEffect(() => {
+    const next = keywordInput.trim()
+    if (composing || next === keyword) return
     const timer = window.setTimeout(() => {
-      const next = keywordInput.trim()
-      setKeyword((prev) => {
-        if (prev !== next) setPage(1)
-        return next
-      })
+      setKeyword(next)
+      setPage(1)
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [keywordInput])
+  }, [composing, keyword, keywordInput])
 
   const queryKey = useMemo(
     () => ['ci-nightly-config-cases', branch, coverageFilter || '', keyword, page, pageSize] as const,
@@ -434,8 +441,12 @@ export default function NightlyCasesPanel() {
     },
   ]
 
+  const loadError = query.isError && (
+    <QueryFailure subject="Nightly 用例" error={query.error} hasData={!!data} retrying={query.isFetching} onRetry={refetch} />
+  )
   return (
     <div className="ci-board-section ci-viewport-section">
+      {data && loadError}
       <DailyCasePage>
       <ProTable<NightlyConfigCaseItem>
         className="daily-cases-pro-table"
@@ -444,7 +455,7 @@ export default function NightlyCasesPanel() {
         rowKey="key"
         columns={columns}
         dataSource={items}
-        loading={query.isLoading}
+        tableRender={loadError && !data ? (_, __, { toolbar }) => <>{toolbar}{loadError}</> : undefined}
         search={false}
         cardProps={false}
         tableAlertRender={false}
@@ -454,6 +465,7 @@ export default function NightlyCasesPanel() {
               size="small"
               value={activeBranch || undefined}
               placeholder="选择分支"
+              aria-label="选择 Nightly 分支"
               onChange={(nextBranch) => {
                 if (nextBranch === activeBranch) return
                 setBranch(nextBranch)
@@ -469,6 +481,7 @@ export default function NightlyCasesPanel() {
               allowClear
               showSearch
               placeholder="覆盖机型"
+              aria-label="筛选覆盖机型"
               value={coverageFilter}
               onChange={(nextCoverage) => {
                 setCoverageFilter(nextCoverage)
@@ -477,11 +490,14 @@ export default function NightlyCasesPanel() {
               style={{ width: 140 }}
               options={coverageOptions}
             />
-            <Input
+            <Input.Search
               size="small"
               allowClear
+              aria-label="搜索 Nightly 用例、配置、FO 或 PL"
               placeholder="搜索用例 / 配置 / FO / PL"
               value={keywordInput}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={() => setComposing(false)}
               onChange={(e) => {
                 const val = e.target.value
                 setKeywordInput(val)
@@ -490,8 +506,9 @@ export default function NightlyCasesPanel() {
                   setPage(1)
                 }
               }}
-              onPressEnter={() => {
-                const next = keywordInput.trim()
+              onSearch={(value, _, info) => {
+                if (composing || info?.source === 'clear') return
+                const next = value.trim()
                 const unchanged = next === keyword && page === 1
                 setKeyword(next)
                 setPage(1)
@@ -499,7 +516,7 @@ export default function NightlyCasesPanel() {
                   void refetch()
                 }
               }}
-              style={{ width: 220 }}
+              style={{ width: 'min(244px, 100%)' }}
             />
           </Space>
         )}
@@ -535,6 +552,7 @@ export default function NightlyCasesPanel() {
             key="export"
             size="small"
             icon={<DownloadOutlined />}
+            disabled={!data || query.isPlaceholderData || composing || keywordInput.trim() !== keyword}
             loading={exportMutation.isPending}
             onClick={() => exportMutation.mutate()}
           >
@@ -567,6 +585,7 @@ export default function NightlyCasesPanel() {
               setPageSize(nextPageSize)
             },
           },
+          query,
         )}
         scroll={{ x: 1248 }}
       />

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Button, Descriptions, Drawer, Spin, Tabs } from 'antd'
+import { Button, Descriptions, Drawer, Tabs } from 'antd'
+import { LoadingState } from '../../../components/LoadingFeedback'
 import { ProTable } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
@@ -55,36 +56,35 @@ function CollectionDetail({ id }: { id: string | null }) {
   const detail = useDailyCollectionDetail(id)
   useDailyQueryError(detail, '采集详情加载失败', Boolean(id))
   const { data, isLoading, isFetching, refetch } = detail
+  if (isLoading) return <LoadingState label="正在加载采集详情…" />
   return <section className="daily-collection-detail">
-    <Spin spinning={isLoading}>
-      <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
-        { key: 'workflow', label: '主流水线', children: data?.workflowRuns?.[0]?.workflow ?? '—' },
-        { key: 'result', label: '流水线结果', children: data ? executionResult(data.result) : '—' },
-        { key: 'started', label: '开始时间', children: formatCollectionTime(data?.startedAt ?? null) },
-        { key: 'ended', label: '结束时间', children: formatCollectionTime(data?.endedAt ?? null) },
-        { key: 'duration', label: '耗时', children: data ? <CollectionDuration run={data} /> : '—' },
-        { key: 'updated', label: '最近采集', children: formatCollectionTime(data?.lastCollectedAt ?? null) },
-        { key: 'github', label: '链接', children: collectionGithubLink(data?.githubUrl) },
-        { key: 'issue', label: '社区 Issue', children: <CollectionIssueLink issue={data?.issue ?? null} /> },
-        { key: 'trigger-log', children: <Button type="link" className="daily-collection-link daily-collection-history-link" disabled={!data?.triggerHistoryId} onClick={() => setTriggerLogOpen(true)}>触发日志</Button> },
-      ]} />
-      {data && !!data.workflowRuns?.length && <CollectionWorkflowRuns runId={data.id} runs={data.workflowRuns} />}
-      <div className="daily-collection-execution-title">执行结果：</div>
-      <Tabs size="small" animated={false} items={[
-        { key: 'daily', label: 'Daily 用例', children: <ProTable<CollectedCase> search={false} headerTitle={false} toolBarRender={false} cardProps={false} {...dailyTableRefresh(refetch, isFetching, { pageSize: 5, hideOnSinglePage: true, showSizeChanger: false })} size="small" loading={isFetching} rowKey="id" columns={caseColumns.filter((column) => column.key !== 'group')} dataSource={data?.cases.filter((item) => item.group === 'Daily') ?? []}
-           scroll={{ x: 680 }} /> },
-        { key: 'ut-e2e', label: 'run-all-tests', children: <ProTable<RunAllResultRow> search={false} headerTitle={false} toolBarRender={false} cardProps={false} {...dailyTableRefresh(refetch, isFetching, { pageSize: 5, hideOnSinglePage: true, showSizeChanger: false })} size="small" loading={isFetching} rowKey="id" columns={runAllColumns} dataSource={runAllResultRows(data)}
-           scroll={{ x: 680 }} /> },
-        { key: 'other', label: '其他', children: <ProTable<CollectedJob>
-          search={false} headerTitle={false} toolBarRender={false} cardProps={false}
-          {...dailyTableRefresh(refetch, isFetching, { pageSize: 10, hideOnSinglePage: true, showSizeChanger: false })}
-          size="small" loading={isFetching} rowKey="id" columns={jobColumns} dataSource={data?.jobs ?? []}
-          scroll={{ x: 680 }} /> },
-      ]} />
-      <Drawer rootClassName="daily-trigger-history" title="触发日志" placement="right" open={triggerLogOpen} onClose={() => setTriggerLogOpen(false)} width={760} styles={{ wrapper: { maxWidth: '100vw' } }} destroyOnHidden>
-        {triggerLogOpen && data?.triggerHistoryId && <TriggerHistoryDetail key={data.triggerHistoryId} id={data.triggerHistoryId} />}
-      </Drawer>
-    </Spin>
+    <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
+      { key: 'workflow', label: '主流水线', children: data?.workflowRuns?.[0]?.workflow ?? '—' },
+      { key: 'result', label: '流水线结果', children: data ? executionResult(data.result) : '—' },
+      { key: 'started', label: '开始时间', children: formatCollectionTime(data?.startedAt ?? null) },
+      { key: 'ended', label: '结束时间', children: formatCollectionTime(data?.endedAt ?? null) },
+      { key: 'duration', label: '耗时', children: data ? <CollectionDuration run={data} /> : '—' },
+      { key: 'updated', label: '最近采集', children: formatCollectionTime(data?.lastCollectedAt ?? null) },
+      { key: 'github', label: '链接', children: collectionGithubLink(data?.githubUrl) },
+      { key: 'issue', label: '社区 Issue', children: <CollectionIssueLink issue={data?.issue ?? null} /> },
+      { key: 'trigger-log', children: <Button type="link" className="daily-collection-link daily-collection-history-link" disabled={!data?.triggerHistoryId} onClick={() => setTriggerLogOpen(true)}>触发日志</Button> },
+    ]} />
+    {data && !!data.workflowRuns?.length && <CollectionWorkflowRuns runId={data.id} runs={data.workflowRuns} />}
+    <div className="daily-collection-execution-title">执行结果：</div>
+    <Tabs size="small" animated={false} items={[
+      { key: 'daily', label: 'Daily 用例', children: <ProTable<CollectedCase> search={false} headerTitle={false} toolBarRender={false} cardProps={false} {...dailyTableRefresh(refetch, isFetching, { pageSize: 5, hideOnSinglePage: true, showSizeChanger: false }, detail)} size="small" rowKey="id" columns={caseColumns.filter((column) => column.key !== 'group')} dataSource={data?.cases.filter((item) => item.group === 'Daily') ?? []}
+         scroll={{ x: 680 }} /> },
+      { key: 'ut-e2e', label: 'run-all-tests', children: <ProTable<RunAllResultRow> search={false} headerTitle={false} toolBarRender={false} cardProps={false} {...dailyTableRefresh(refetch, isFetching, { pageSize: 5, hideOnSinglePage: true, showSizeChanger: false }, detail)} size="small" rowKey="id" columns={runAllColumns} dataSource={runAllResultRows(data)}
+         scroll={{ x: 680 }} /> },
+      { key: 'other', label: '其他', children: <ProTable<CollectedJob>
+        search={false} headerTitle={false} toolBarRender={false} cardProps={false}
+        {...dailyTableRefresh(refetch, isFetching, { pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }, detail)}
+        size="small" rowKey="id" columns={jobColumns} dataSource={data?.jobs ?? []}
+        scroll={{ x: 680 }} /> },
+    ]} />
+    <Drawer rootClassName="daily-trigger-history" title="触发日志" placement="right" open={triggerLogOpen} onClose={() => setTriggerLogOpen(false)} width={760} styles={{ wrapper: { maxWidth: '100vw' } }} destroyOnHidden>
+      {triggerLogOpen && data?.triggerHistoryId && <TriggerHistoryDetail key={data.triggerHistoryId} id={data.triggerHistoryId} />}
+    </Drawer>
   </section>
 }
 

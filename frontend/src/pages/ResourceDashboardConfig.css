@@ -1,0 +1,149 @@
+/* Resource Dashboard Config (/admin/resource-dashboard-config) */
+
+.resource-config-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rc-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  padding: 18px 22px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--brand-500) 5%, transparent) 0%, transparent 60%),
+    var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.rc-page-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rc-page-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  color: var(--brand-600);
+  background: var(--brand-100);
+  flex: none;
+}
+
+.rc-page-heading {
+  min-width: 0;
+}
+
+.rc-page-title.ant-typography {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.rc-page-subtitle {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-tertiary);
+}
+
+.rc-card.ant-card {
+  border-color: var(--border-subtle);
+}
+
+.rc-table .ant-table-thead > tr > th {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+
+.rc-table .ant-table-tbody > tr > td {
+  vertical-align: middle;
+}
+
+.rc-table .ant-empty {
+  padding: 32px 0;
+}
+
+.rc-tag-group .ant-tag {
+  margin-inline-end: 0;
+}
+
+.rc-num-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-collapse.ant-collapse-ghost > .ant-collapse-item > .ant-collapse-header {
+  align-items: center;
+  padding: 4px 0;
+  color: var(--text-primary);
+}
+
+.rc-collapse.ant-collapse-ghost > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box {
+  padding: 16px 0 0;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 12px;
+}
+
+.rc-metrics-form {
+  max-width: 720px;
+}
+
+.rc-divider.ant-divider {
+  margin: 8px 0 16px;
+  border-block-start-color: var(--border-subtle);
+}
+
+.rc-form-submit {
+  margin-bottom: 0;
+}
+
+.rc-modal-hint {
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--brand-500) 8%, var(--surface-subtle));
+  border: 1px solid color-mix(in srgb, var(--brand-500) 18%, var(--border-subtle));
+}
+
+.rc-modal-hint .ant-typography {
+  display: block;
+}
+
+.rc-form-divider.ant-divider {
+  margin: 8px 0 16px;
+  color: var(--text-secondary);
+}
+
+.rc-form-divider.ant-divider::before,
+.rc-form-divider.ant-divider::after {
+  border-block-start-color: var(--border-subtle);
+}
+
+[data-workspace-theme="realDark"] .rc-page-header {
+  background: var(--panel-surface);
+  box-shadow: var(--glass-shadow);
+}
+
+[data-workspace-theme="realDark"] .rc-page-icon {
+  color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .resource-config-page .ant-tag-default {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 760px) {
+  .rc-page-header {
+    padding: 16px;
+  }
+}

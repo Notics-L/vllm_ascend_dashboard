@@ -1,16 +1,18 @@
 import { Suspense, lazy, useEffect } from 'react'
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Button, ConfigProvider, Spin } from 'antd'
+import { Button, ConfigProvider, Result } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 
-import Layout from './components/Layout'
-import Login from './pages/Login'
 import { useCurrentUser } from './hooks/useCurrentUser'
+import { loadingTheme } from './components/appearance'
+import { LoadingRing, LoadingState } from './components/LoadingFeedback'
 import { credentialsRejected, serviceUnavailable } from './services/api'
 import { appBasePath } from './utils/basePath'
 
 // Route-level code splitting: keeps the initial JS payload lean while preserving every route.
+const Layout = lazy(() => import('./components/Layout'))
+const Login = lazy(() => import('./pages/Login'))
 const Register = lazy(() => import('./pages/Register'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const CIBoard = lazy(() => import('./pages/CIBoard'))
@@ -83,16 +85,12 @@ const queryClient = new QueryClient({
   },
 })
 
-function RouteSuspenseFallback() {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 260 }}>
-      <Spin size="large" />
-    </div>
-  )
-}
-
 function UserCheckFailure({ error, retry }: { error: unknown; retry: () => void }) {
+  const location = useLocation()
+  const navigate = useNavigate()
   const unavailable = serviceUnavailable(error)
+  const rejected = !unavailable && credentialsRejected(error)
+  const from = `${location.pathname}${location.search}${location.hash}`
 
   // 服务端暂时不可用（数据库重启、网关 503、网络中断）不能当成登录失败：
   // 保留 token，稍后自动重试，避免用户被永久钉在错误页上。
@@ -102,16 +100,61 @@ function UserCheckFailure({ error, retry }: { error: unknown; retry: () => void 
     return () => window.clearTimeout(timer)
   }, [unavailable, retry, error])
 
-  if (!unavailable && credentialsRejected(error)) {
+  useEffect(() => {
+    if (!rejected) return
     localStorage.removeItem('access_token')
     localStorage.removeItem('refresh_token')
-    return <Navigate to="/login" replace />
+    navigate('/login', { replace: true, state: { from } })
+  }, [rejected, navigate, from])
+
+  if (rejected) {
+    return <LoadingState layout="page" label="登录已过期，正在跳转到登录页…" />
   }
 
   return (
     <div className="route-loading-state">
       <span>{unavailable ? '服务暂时不可用，正在自动重试…' : '暂时无法获取用户信息'}</span>
       <Button onClick={retry}>重试</Button>
+    </div>
+  )
+}
+
+function ForbiddenPage({ requiredRole }: { requiredRole: 'admin' | 'super_admin' }) {
+  const navigate = useNavigate()
+  return (
+    <div style={{ padding: '48px 24px' }}>
+      <Result
+        status="403"
+        title="无访问权限"
+        subTitle={
+          requiredRole === 'super_admin'
+            ? '当前页面仅限超级管理员访问，如需开通权限请联系平台管理员。'
+            : '当前页面仅限管理员访问，如需开通权限请联系平台管理员。'
+        }
+        extra={
+          <Button type="primary" onClick={() => navigate('/')}>
+            返回首页
+          </Button>
+        }
+      />
+    </div>
+  )
+}
+
+function NotFoundPage() {
+  const navigate = useNavigate()
+  return (
+    <div style={{ padding: '48px 24px' }}>
+      <Result
+        status="404"
+        title="页面不存在"
+        subTitle="您访问的页面不存在或已被移除，请检查访问地址。"
+        extra={
+          <Button type="primary" onClick={() => navigate('/')}>
+            返回首页
+          </Button>
+        }
+      />
     </div>
   )
 }
@@ -131,12 +174,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   // 使用 React Query 获取最新用户信息
   // 加载中，显示加载状态
   if (isLoading) {
-    return (
-      <div className="route-loading-state">
-        <Spin size="large" />
-        <span>正在进入社区工作台…</span>
-      </div>
-    )
+    return <LoadingState layout="page" label="正在进入工作台…" />
   }
 
   if (error || !currentUser) {
@@ -149,22 +187,19 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 // 仅管理员路由需要登录和权限
 function AdminRoute({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem('access_token')
+  const location = useLocation()
   const { data: currentUser, isLoading, error, refetch } = useCurrentUser()
 
   // 首先检查 token 是否存在
   if (!token) {
-    return <Navigate to="/login" replace />
+    const target = `${location.pathname}${location.search}${location.hash}`
+    return <Navigate to="/login" replace state={{ from: target }} />
   }
 
   // 使用 React Query 获取最新用户信息
   // 加载中，显示加载状态
   if (isLoading) {
-    return (
-      <div className="route-loading-state">
-        <Spin size="large" />
-        <span>正在验证管理权限…</span>
-      </div>
-    )
+    return <LoadingState layout="page" label="正在验证权限…" />
   }
 
   if (error || !currentUser) {
@@ -173,7 +208,7 @@ function AdminRoute({ children }: { children: React.ReactNode }) {
 
   // 检查用户是否为管理员
   if (currentUser.role !== 'admin' && currentUser.role !== 'super_admin') {
-    return <Navigate to="/" replace />
+    return <ForbiddenPage requiredRole="admin" />
   }
 
   return <>{children}</>
@@ -182,24 +217,25 @@ function AdminRoute({ children }: { children: React.ReactNode }) {
 // 仅超级管理员可访问的路由
 function SuperAdminRoute({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem('access_token')
+  const location = useLocation()
   const { data: currentUser, isLoading, error, refetch } = useCurrentUser()
 
-  if (!token) return <Navigate to="/login" replace />
+  if (!token) {
+    const target = `${location.pathname}${location.search}${location.hash}`
+    return <Navigate to="/login" replace state={{ from: target }} />
+  }
 
   if (isLoading) {
-    return (
-      <div className="route-loading-state">
-        <Spin size="large" />
-        <span>正在验证权限…</span>
-      </div>
-    )
+    return <LoadingState layout="page" label="正在验证权限…" />
   }
 
   if (error || !currentUser) {
     return <UserCheckFailure error={error} retry={() => void refetch()} />
   }
 
-  if (currentUser.role !== 'super_admin') return <Navigate to="/" replace />
+  if (currentUser.role !== 'super_admin') {
+    return <ForbiddenPage requiredRole="super_admin" />
+  }
 
   return <>{children}</>
 }
@@ -209,61 +245,114 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <ConfigProvider
         locale={zhCN}
+        spin={{ indicator: <LoadingRing /> }}
         theme={{
           token: {
             colorPrimary: '#1163d8',
             colorInfo: '#1163d8',
             colorLink: '#105fcf',
-            colorSuccess: '#138258',
-            colorWarning: '#c2730a',
-            colorError: '#d63444',
+            colorSuccess: '#107451',
+            colorWarning: '#b8680a',
+            colorError: '#c93445',
             colorText: '#12233f',
             colorTextSecondary: '#415575',
             colorTextTertiary: '#5f718b',
-            colorTextPlaceholder: '#73829a',
-            colorTextDisabled: '#75849a',
-            colorBorder: '#d3deeb',
-            colorBorderSecondary: '#e4ebf4',
-            colorBgLayout: '#f5f8fc',
+            colorTextPlaceholder: '#7b8ba3',
+            colorTextDisabled: '#8d9cb2',
+            colorBorder: '#d2ddea',
+            colorBorderSecondary: '#e3eaf3',
+            colorBgLayout: '#f4f7fb',
+            colorBgContainer: '#ffffff',
+            colorBgElevated: '#ffffff',
+            colorFillAlter: '#f7f9fc',
+            colorFillTertiary: '#eff4fa',
+            colorFillQuaternary: '#f5f8fc',
             borderRadius: 10,
+            borderRadiusSM: 8,
             borderRadiusLG: 16,
+            borderRadiusXS: 6,
             controlHeight: 38,
             fontFamily: 'var(--font-primary)',
             fontSizeHeading3: 24,
             fontWeightStrong: 600,
-            controlOutline: 'rgba(17, 99, 216, .12)',
+            controlOutline: 'rgba(17, 99, 216, 0.14)',
+            boxShadowSecondary:
+              '0 0 0 1px rgba(36, 69, 114, 0.08), 0 8px 24px -4px rgba(18, 35, 63, 0.10), 0 2px 6px rgba(18, 35, 63, 0.05)',
           },
           components: {
+            Spin: loadingTheme.Spin,
             Button: {
-              fontWeight: 600, primaryShadow: 'var(--action-shadow)',
-              defaultShadow: 'inset 0 1px 1px white, 0 2px 4px #1b47700a',
-              defaultBorderColor: '#cfdbeb', defaultColor: '#283f5f', defaultHoverBg: '#f6faff',
-              borderRadius: 11, borderRadiusSM: 8,
+              ...loadingTheme.Button,
+              fontWeight: 600,
+              primaryShadow: 'var(--action-shadow)',
+              defaultShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(18, 35, 63, 0.05)',
+              defaultBorderColor: '#cedae9',
+              defaultColor: '#243a58',
+              defaultHoverBg: '#f4f8fe',
+              defaultHoverBorderColor: '#a8c2e3',
+              borderRadius: 10,
+              borderRadiusSM: 8,
             },
-            Select: { optionSelectedBg: '#e8f2ff', optionSelectedColor: '#0b53bd', optionActiveBg: '#f4f8ff' },
+            Input: {
+              hoverBorderColor: '#8eb5eb',
+              activeShadow: '0 0 0 3px rgba(17, 99, 216, 0.12)',
+            },
+            Select: {
+              optionSelectedBg: '#e8f2ff',
+              optionSelectedColor: '#0b53bd',
+              optionActiveBg: '#f3f7fe',
+              optionPadding: '7px 12px',
+            },
             DatePicker: { cellHoverBg: '#edf5ff' },
             Statistic: { titleFontSize: 14, contentFontSize: 26 },
-            Tag: { defaultBg: '#f1f5fa', defaultColor: '#435675' },
-            Card: { headerBg: 'transparent', headerFontSize: 15 },
+            Tag: { defaultBg: '#f1f5fb', defaultColor: '#3f5372', borderRadiusSM: 7 },
+            Card: {
+              headerBg: 'transparent',
+              headerFontSize: 15,
+              headerHeight: 54,
+              headerHeightSM: 44,
+              bodyPadding: 20,
+              bodyPaddingSM: 14,
+              actionsBg: 'transparent',
+            },
             Table: {
-              headerBg: '#f3f7fc', headerColor: '#354b69', rowHoverBg: '#f4f8ff',
-              rowSelectedBg: '#edf5ff', rowSelectedHoverBg: '#e1efff',
-              cellPaddingBlock: 13, headerSplitColor: '#e1e9f3',
+              headerBg: '#f6f9fd',
+              headerColor: '#415575',
+              rowHoverBg: '#f3f7fe',
+              rowSelectedBg: '#edf4ff',
+              rowSelectedHoverBg: '#e1eeff',
+              cellPaddingBlock: 13,
+              cellPaddingBlockSM: 9,
+              headerSplitColor: 'transparent',
+              borderColor: '#e8eef6',
+              footerBg: '#f8fafd',
             },
             Menu: {
-              itemBorderRadius: 11, itemHeight: 40, itemMarginInline: 0, itemMarginBlock: 3,
-              itemColor: '#3d506b', itemHoverBg: '#eff5fc', itemHoverColor: '#124da8',
-              itemSelectedColor: '#075acf', itemSelectedBg: '#e5f0ff',
-              subMenuItemBg: 'transparent', iconSize: 17,
+              itemBorderRadius: 10,
+              itemHeight: 38,
+              itemMarginInline: 0,
+              itemMarginBlock: 2,
+              itemColor: '#3d506b',
+              itemHoverBg: '#eff5fc',
+              itemHoverColor: '#124da8',
+              itemSelectedColor: '#075acf',
+              itemSelectedBg: '#e5f0ff',
+              subMenuItemBg: 'transparent',
+              iconSize: 17,
             },
-            Segmented: { trackBg: '#eaf0f8', itemSelectedColor: '#105fcf', trackPadding: 4 },
-            Tabs: { horizontalItemGutter: 24 },
+            Segmented: { trackBg: '#eaeff7', itemSelectedColor: '#105fcf', trackPadding: 4 },
+            Tabs: { horizontalItemGutter: 24, cardBg: '#f5f8fc' },
             Pagination: { itemActiveBg: '#edf5ff' },
+            Modal: { borderRadiusLG: 16, headerBg: 'transparent', footerBg: 'transparent' },
+            Drawer: { footerPaddingBlock: 14, footerPaddingInline: 24 },
+            Tooltip: { colorBgSpotlight: '#16253d', borderRadius: 8 },
+            Alert: { borderRadiusLG: 12, defaultPadding: '10px 14px' },
+            Descriptions: { labelBg: '#f6f9fd' },
           },
         }}
       >
         <BrowserRouter basename={appBasePath}>
-          <Suspense fallback={<RouteSuspenseFallback />}>
+          <Suspense fallback={<LoadingState layout="page" />}>
             <Routes>
               {/* 公开分享页面 */}
               <Route path="/share/contributor/:token" element={<ShareContributorReport />} />
@@ -318,7 +407,7 @@ function App() {
                   <Route path="agent-evaluation" element={<DailyAgentEvaluation />} />
                   <Route path="issue-tracking/issues/:issueNumber/progress" element={<IssueProgressPage />} />
                   <Route path="issue-tracking/cases/:failureId/progress" element={<DailyPipelineProcessingProgress />} />
-                  <Route path="processing-progress" element={<DailyPipelineProcessingProgress />} />
+                  <Route path="processing-progress" element={<Navigate to="/daily-pipeline/issue-tracking" replace />} />
                   <Route path="collection/runs/:runId" element={<CollectionDetailPage />} />
                   <Route path="cases" element={<DailyPipelineCases />} />
                   <Route path="cases/new" element={<DailyCaseConfig />} />
@@ -437,10 +526,9 @@ function App() {
                     </AdminRoute>
                   }
                 />
+                {/* 404 兜底页面（保留工作台导航与深浅色主题） */}
+                <Route path="*" element={<NotFoundPage />} />
               </Route>
-
-              {/* 404 重定向 */}
-              <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>
         </BrowserRouter>

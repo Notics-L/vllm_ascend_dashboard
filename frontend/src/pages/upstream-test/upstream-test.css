@@ -1,0 +1,232 @@
+/* Upstream Test pages — local layout & theme-aware tokens (Light + realDark) */
+
+.up-page {
+  --up-success: var(--status-success);
+  --up-warning: var(--status-warning);
+  --up-danger: var(--status-danger);
+  --up-seg-passed: var(--status-success);
+  --up-seg-failed: var(--status-danger);
+  --up-seg-skipped: color-mix(in srgb, var(--text-tertiary) 68%, var(--border-strong));
+  --up-seg-unknown: var(--status-warning);
+  min-width: 0;
+  width: 100%;
+}
+
+[data-workspace-theme="realDark"] .up-page {
+  --up-success: color-mix(in srgb, var(--status-success) 62%, var(--text-primary));
+  --up-warning: color-mix(in srgb, var(--status-warning) 62%, var(--text-primary));
+  --up-danger: color-mix(in srgb, var(--status-danger) 64%, var(--text-primary));
+  --up-seg-passed: color-mix(in srgb, var(--status-success) 68%, var(--text-primary));
+  --up-seg-failed: color-mix(in srgb, var(--status-danger) 70%, var(--text-primary));
+  --up-seg-skipped: color-mix(in srgb, var(--text-tertiary) 75%, var(--surface-raised));
+  --up-seg-unknown: color-mix(in srgb, var(--status-warning) 68%, var(--text-primary));
+}
+
+/* Header row: title/meta on left, primary actions on right, vertically centered */
+.up-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.up-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.up-header-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.up-header-icon {
+  color: var(--brand-600);
+}
+
+[data-workspace-theme="realDark"] .up-header-icon {
+  color: var(--brand-500);
+}
+
+.up-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+/* Toolbar: filters left, actions right, vertically centered */
+.up-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-comfortable, 10px);
+  background: var(--surface-subtle);
+}
+
+.up-toolbar-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.up-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+/* Equal-height KPI tiles & cards */
+.up-kpi-row > .ant-col {
+  display: flex;
+}
+
+.up-kpi-tile {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-comfortable, 10px);
+  background: var(--surface-subtle);
+}
+
+.up-kpi-tile .ant-statistic-content,
+.up-kpi-cards .ant-statistic-content,
+.up-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.up-kpi-cards > .ant-col,
+.up-equal-cards > .ant-col {
+  display: flex;
+}
+
+.up-kpi-cards > .ant-col > .ant-card,
+.up-equal-cards > .ant-col > .ant-card {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Methodology / footnote divider strip */
+.up-caption-strip {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Segmented status bar */
+.up-status-bar-track {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.up-status-bar-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+/* Sub-area compact summary bar */
+.up-sub-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-standard, 8px);
+  background: var(--surface-subtle);
+}
+
+/* Feature review problem & gap items */
+.up-review-item {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-standard, 8px);
+  background: var(--surface-subtle);
+}
+
+.up-review-search {
+  width: min(420px, 100%);
+}
+
+/* Centered empty & loading states */
+.up-center-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 16px;
+  gap: 14px;
+  text-align: center;
+}
+
+.up-empty-compact {
+  margin: 0;
+  padding: 24px 0;
+}
+
+/* Semantic text helpers */
+.up-tone-success {
+  color: var(--up-success);
+}
+
+.up-tone-danger {
+  color: var(--up-danger);
+}
+
+.up-tone-warning {
+  color: var(--up-warning);
+}
+
+.up-tone-muted {
+  color: var(--text-tertiary);
+}
+
+/* Embedded flush KPI bands and inline tab strips inside .ws-section-card--flush */
+.up-embedded-kpi-band {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.up-inline-tabs-bar {
+  padding: 4px 20px 0;
+  border-block-start: 1px solid var(--border-divider);
+}
+
+.up-inline-tabs-bar .ant-tabs-nav {
+  margin-block-end: 0;
+}
+
+.up-page .ws-kpi-band .ant-statistic-content {
+  font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 600px) {
+  .up-inline-tabs-bar {
+    padding: 4px 14px 0;
+  }
+}

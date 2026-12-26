@@ -34,14 +34,48 @@ export default defineConfig(({ mode }) => {
       minify: "esbuild",
       rollupOptions: {
         output: {
-          manualChunks: {
-            "react-vendor": ["react", "react-dom", "react-router-dom"],
-            "antd-vendor": ["antd", "@ant-design/icons"],
-            "pro-vendor": ["@ant-design/pro-components"],
-            "charts-vendor": ["recharts"],
-            "echarts-vendor": ["echarts"],
-            "flow-vendor": ["@xyflow/react"],
-            "utils-vendor": ["axios", "dayjs"],
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, "/");
+            const nodeModulesIdx = normalized.lastIndexOf("/node_modules/");
+            if (nodeModulesIdx === -1) return undefined;
+            const pkgPath = normalized.slice(nodeModulesIdx + "/node_modules/".length);
+
+            if (
+              pkgPath.startsWith("react/") ||
+              pkgPath.startsWith("react-dom/") ||
+              pkgPath.startsWith("scheduler/") ||
+              pkgPath.startsWith("react-router/") ||
+              pkgPath.startsWith("react-router-dom/")
+            ) {
+              return "react-vendor";
+            }
+            if (pkgPath.startsWith("@ant-design/pro-")) {
+              return "pro-vendor";
+            }
+            if (
+              pkgPath.startsWith("antd/") ||
+              pkgPath.startsWith("@ant-design/icons/") ||
+              pkgPath.startsWith("@ant-design/icons-svg/") ||
+              pkgPath.startsWith("@ant-design/cssinjs/") ||
+              pkgPath.startsWith("@ant-design/cssinjs-utils/") ||
+              pkgPath.startsWith("@ant-design/colors/") ||
+              pkgPath.startsWith("@ant-design/fast-color/")
+            ) {
+              return "antd-vendor";
+            }
+            if (pkgPath.startsWith("recharts/")) {
+              return "charts-vendor";
+            }
+            if (pkgPath.startsWith("echarts/") || pkgPath.startsWith("zrender/")) {
+              return "echarts-vendor";
+            }
+            if (pkgPath.startsWith("@xyflow/")) {
+              return "flow-vendor";
+            }
+            if (pkgPath.startsWith("axios/") || pkgPath.startsWith("dayjs/")) {
+              return "utils-vendor";
+            }
+            return undefined;
           },
         },
       },

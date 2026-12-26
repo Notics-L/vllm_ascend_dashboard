@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { memo, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import {
+  App as AntdApp,
   Avatar,
   Breadcrumb,
   Button,
@@ -10,9 +11,7 @@ import {
   Dropdown,
   Menu,
   Space,
-  Spin,
   Tooltip,
-  message,
 } from 'antd'
 import {
   AlertOutlined,
@@ -23,8 +22,10 @@ import {
   MenuOutlined,
   MenuUnfoldOutlined,
   RightOutlined,
+  SearchOutlined,
 } from '@ant-design/icons'
 import { ProLayout } from '@ant-design/pro-components'
+import { LoadingState } from './LoadingFeedback'
 import {
   getDrawerItems,
   getFirstLeafPath,
@@ -36,14 +37,170 @@ import {
 import type { MenuProps } from 'antd'
 import { logout } from '../services/auth'
 import { useCurrentUser } from '../hooks/useCurrentUser'
+import { preloadRoute } from '../utils/routePreload'
+import { appUrl } from '../utils/basePath'
 import BrandMark from './BrandMark'
 import ChangePasswordModal from './ChangePasswordModal'
 import AppearanceSettings from './AppearanceSettings'
+import CommandPalette from './CommandPalette'
+import ErrorBoundary from './ErrorBoundary'
+import {
+  flattenNavigationCommands,
+  isApplePlatform,
+  normalizeCommandPath,
+  openAppearanceSettings,
+  openCommandPalette,
+  recordRecentPath,
+} from './commandShortcuts'
 import { useAppearance, workspaceTheme } from './appearance'
 import './Layout.css'
 
 const submenuChevron = <RightOutlined className="app-submenu-chevron" aria-hidden />
 const HEADER_HEIGHT = 60
+const layoutToken = {
+  bgLayout: 'transparent',
+  header: { heightLayoutHeader: HEADER_HEIGHT, colorBgHeader: 'transparent' },
+  sider: { colorMenuBackground: 'transparent', paddingInlineLayoutMenu: 0, paddingBlockLayoutMenu: 0 },
+}
+const CONTENT_STYLE = { padding: 0 }
+const MENU_CONFIG = { type: 'sub' as const, locale: false as const }
+const HEADER_TOOLTIP_STYLES = { root: { pointerEvents: 'none' as const } }
+
+const ROLE_LABEL: Record<string, string> = {
+  super_admin: '超级管理员',
+  admin: '管理员',
+  user: '社区成员',
+}
+
+function attachMenuPreload(items: NonNullable<MenuProps['items']>): NonNullable<MenuProps['items']> {
+  return items.map(entry => {
+    if (!entry || typeof entry !== 'object') return entry
+    if ('children' in entry && Array.isArray(entry.children)) {
+      return { ...entry, children: attachMenuPreload(entry.children) }
+    }
+    if ('key' in entry && typeof entry.key === 'string' && entry.key.startsWith('/')) {
+      const targetPath = entry.key
+      return {
+        ...entry,
+        onMouseEnter: () => preloadRoute(targetPath),
+      }
+    }
+    return entry
+  })
+}
+
+function findNavItemByKey(items: NavItem[], targetKey: string): NavItem | undefined {
+  for (const item of items) {
+    if (item.key === targetKey) return item
+    if (item.children) {
+      const found = findNavItemByKey(item.children, targetKey)
+      if (found) return found
+    }
+  }
+  return undefined
+}
+
+// Shell controls (drawer, account, sidebar) don't change the current route.
+const PageContent = memo(function PageContent({
+  page,
+  pathname,
+  navigation,
+  onNavigate,
+}: {
+  page: ReturnType<typeof getPageContext>
+  pathname: string
+  navigation: NavItem[]
+  onNavigate: (target: string) => void
+}) {
+  const breadcrumbItems = useMemo(() => {
+    const ancestorKeys = [page.sectionKey, ...page.parents]
+    const normalizedCurrent = pathname.replace(/\/+$/, '') || '/'
+    return page.titles.map((title, index) => {
+      const isLast = index === page.titles.length - 1
+      if (isLast) {
+        return { title: <span aria-current="page">{title}</span> }
+      }
+      const ancestorKey = ancestorKeys[index]
+      const node = ancestorKey ? findNavItemByKey(navigation, ancestorKey) : undefined
+      const targetPath = node ? getFirstLeafPath(node) : undefined
+      if (!targetPath) return { title }
+      const normalizedTarget = targetPath.replace(/\/+$/, '') || '/'
+      if (normalizedTarget === normalizedCurrent) return { title }
+      return {
+        title: (
+          <a
+            href={appUrl(targetPath)}
+            className="page-context-link"
+            onMouseEnter={() => preloadRoute(targetPath)}
+            onFocus={() => preloadRoute(targetPath)}
+            onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+                return
+              }
+              event.preventDefault()
+              onNavigate(targetPath)
+            }}
+          >
+            {title}
+          </a>
+        ),
+      }
+    })
+  }, [navigation, onNavigate, page.parents, page.sectionKey, page.titles, pathname])
+
+  const handleGoHome = useCallback(() => onNavigate('/'), [onNavigate])
+
+  return (
+    <div id="main-content" className="app-content" tabIndex={-1}>
+      {page.key !== '/' && (
+        <div className="page-context">
+          <Breadcrumb items={breadcrumbItems} />
+        </div>
+      )}
+      <ErrorBoundary key={page.key} resetKey={pathname} compact onGoHome={handleGoHome}>
+        <Suspense fallback={<LoadingState layout="page" />}>
+          <Outlet />
+        </Suspense>
+      </ErrorBoundary>
+    </div>
+  )
+})
+
+// Opening a submenu should update the menu, not the entire ProLayout and outlet.
+const SectionMenu = memo(function SectionMenu({ items, selectedKey, parentsKey, parents, collapsed, ...props }: {
+  items: NavItem[]
+  selectedKey: string
+  parentsKey: string
+  parents: string[]
+  collapsed: boolean
+} & Pick<MenuProps, 'theme' | 'onClick'>) {
+  const [openKeys, setOpenKeys] = useState(parents)
+  const menuItems = useMemo(() => attachMenuPreload(getDrawerItems(items, false)), [items])
+  const selectedKeys = useMemo(() => [selectedKey], [selectedKey])
+
+  useEffect(() => {
+    if (!parents.length) return
+    setOpenKeys(prev => {
+      const next = new Set([...prev, ...parents])
+      return next.size === prev.length ? prev : [...next]
+    })
+    // Depend on serialized parent keys rather than fresh array identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parentsKey])
+
+  return (
+    <Menu
+      {...props}
+      mode="inline"
+      inlineCollapsed={collapsed}
+      items={menuItems}
+      selectedKeys={selectedKeys}
+      expandIcon={submenuChevron}
+      openKeys={collapsed ? undefined : openKeys}
+      onOpenChange={collapsed ? undefined : setOpenKeys}
+    />
+  )
+})
 
 // Refetch only the active data queries for a reselected Daily submenu.
 const dailyMenuQueries: Record<string, readonly string[]> = {
@@ -57,20 +214,58 @@ const dailyMenuQueries: Record<string, readonly string[]> = {
 function Layout() {
   const [settings, setSettings] = useAppearance()
   const theme = useMemo(() => workspaceTheme(settings), [settings])
+  const handleToggleTheme = useCallback(() => {
+    setSettings(prev => ({
+      ...prev,
+      navTheme: prev.navTheme === 'realDark' ? 'light' : 'realDark',
+    }))
+  }, [setSettings])
   return (
     <ConfigProvider theme={theme}>
-      <Workspace settings={settings} onChange={setSettings} />
+      <AntdApp component={false}>
+        <Workspace settings={settings} onChange={setSettings} onToggleTheme={handleToggleTheme} />
+      </AntdApp>
     </ConfigProvider>
   )
 }
 
-function Workspace({ settings, onChange }: React.ComponentProps<typeof AppearanceSettings>) {
+function Workspace({
+  settings,
+  onChange,
+  onToggleTheme,
+}: React.ComponentProps<typeof AppearanceSettings> & { onToggleTheme: () => void }) {
+  const { message: appMessage } = AntdApp.useApp()
   const [changePasswordModalOpen, setChangePasswordModalOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [drawerOpenedOnce, setDrawerOpenedOnce] = useState(false)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('navigation_collapsed') === 'true')
+  const [pendingPath, setPendingPath] = useState<string | null>(null)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const location = useLocation()
+  const navigationType = useNavigationType()
+  const previousPath = useRef(location.pathname)
+  const previousLocationKey = useRef(location.key)
+
+  useLayoutEffect(() => {
+    const changedPage = previousPath.current !== location.pathname
+    const changedLocation = previousLocationKey.current !== location.key
+    previousPath.current = location.pathname
+    previousLocationKey.current = location.key
+    if (changedPage || changedLocation) {
+      setPendingPath(null)
+    }
+    if (changedPage && navigationType !== 'POP' && !location.hash) {
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
+  }, [location.pathname, location.key, location.hash, navigationType])
+
+  useEffect(() => {
+    if (!pendingPath) return
+    const timer = window.setTimeout(() => setPendingPath(null), 2000)
+    return () => window.clearTimeout(timer)
+  }, [pendingPath])
+
   const { data: currentUser } = useCurrentUser()
 
   useEffect(() => {
@@ -79,16 +274,26 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
 
   const role = currentUser?.role
   const navigation = useMemo(() => getNavigation(role), [role])
+  const navigableCommandPaths = useMemo(
+    () => new Set(flattenNavigationCommands(navigation).map(entry => entry.path)),
+    [navigation],
+  )
   const page = useMemo(() => getPageContext(navigation, location.pathname), [navigation, location.pathname])
+  // Reflect the clicked destination immediately in the top nav and sidebar while the route transition commits.
+  const navPage = useMemo(
+    () => (pendingPath ? getPageContext(navigation, pendingPath) : page),
+    [navigation, page, pendingPath],
+  )
   const activeSection = useMemo(
-    () => navigation.find(item => item.key === page.sectionKey),
-    [navigation, page.sectionKey],
+    () => navigation.find(item => item.key === navPage.sectionKey),
+    [navigation, navPage.sectionKey],
   )
   const sectionMenu = useMemo(
-    () => getSectionMenu(navigation, page.sectionKey),
-    [navigation, page.sectionKey],
+    () => getSectionMenu(navigation, navPage.sectionKey),
+    [navigation, navPage.sectionKey],
   )
   const hasSider = sectionMenu.length > 0
+  const navParentsKey = navPage.parents.join('|')
 
   // Remember the last visited route inside each top-level domain during the session.
   const lastPathBySection = useRef<Record<string, string>>({})
@@ -96,26 +301,39 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
     lastPathBySection.current[page.sectionKey] = `${location.pathname}${location.search}`
   }, [page.sectionKey, location.pathname, location.search])
 
-  // Keep active submenus expanded when navigating across sections or deep routes.
-  const [openKeys, setOpenKeys] = useState<string[]>(() => page.parents)
-  const prevSectionRef = useRef(page.sectionKey)
+  // Sync document title with the current page breadcrumb.
   useEffect(() => {
-    if (prevSectionRef.current !== page.sectionKey) {
-      prevSectionRef.current = page.sectionKey
-      setOpenKeys(page.parents)
-      return
-    }
-    if (page.parents.length > 0) {
-      setOpenKeys(prev => {
-        const merged = Array.from(new Set([...prev, ...page.parents]))
-        return merged.length === prev.length ? prev : merged
-      })
-    }
-  }, [page.sectionKey, page.parents])
+    const leafTitle = page.titles[page.titles.length - 1]
+    document.title = leafTitle ? `${leafTitle} - vLLM Ascend` : 'vLLM Ascend Dashboard'
+  }, [page.titles])
 
-  const breadcrumbItems = page.titles.map(title => ({ title }))
+  // Record recently visited leaf pages for quick switching on `/` and Ctrl+K.
+  useEffect(() => {
+    const normalizedKey = normalizeCommandPath(page.key)
+    if (normalizedKey !== '/' && navigableCommandPaths.has(normalizedKey)) {
+      recordRecentPath(normalizedKey)
+    }
+  }, [navigableCommandPaths, page.key])
 
-  const handleLogout = async () => {
+  const shortcutHint = useMemo(() => (isApplePlatform() ? '⌘K' : 'Ctrl K'), [])
+
+  const isShortcutsHome = useMemo(
+    () => location.pathname === '/' && new URLSearchParams(location.search).get('view') === 'shortcuts',
+    [location.pathname, location.search],
+  )
+
+  const navigateSmooth = useCallback((target: string) => {
+    const normalizedTargetPath = target.split(/[?#]/)[0] || '/'
+    preloadRoute(normalizedTargetPath)
+    if (normalizedTargetPath !== location.pathname) {
+      setPendingPath(normalizedTargetPath)
+    }
+    startTransition(() => {
+      navigate(target)
+    })
+  }, [location.pathname, navigate])
+
+  const handleLogout = useCallback(async () => {
     try {
       await logout()
     } catch (error) {
@@ -124,12 +342,13 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
       localStorage.removeItem('access_token')
       localStorage.removeItem('refresh_token')
       localStorage.removeItem('user_info')
-      message.success('已安全退出')
+      queryClient.clear()
+      appMessage.success('已安全退出')
       navigate('/login')
     }
-  }
+  }, [appMessage, navigate, queryClient])
 
-  const userMenuItems: MenuProps['items'] = [
+  const userMenuItems: MenuProps['items'] = useMemo(() => [
     {
       key: 'change-password',
       icon: <LockOutlined />,
@@ -137,100 +356,104 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
       onClick: () => setChangePasswordModalOpen(true),
     },
     { type: 'divider' },
-    { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: handleLogout },
-  ]
+    { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => void handleLogout() },
+  ], [handleLogout])
 
-  const roleLabel: Record<string, string> = {
-    super_admin: '超级管理员',
-    admin: '管理员',
-    user: '社区成员',
-  }
+  const drawerItems = useMemo(
+    () => (drawerOpenedOnce ? getDrawerItems(navigation) : undefined),
+    [drawerOpenedOnce, navigation],
+  )
 
-  const handleNavigate: MenuProps['onClick'] = ({ key }) => {
+  const handleOpenMobileMenu = useCallback(() => {
+    setDrawerOpenedOnce(true)
+    setMobileMenuOpen(true)
+  }, [])
+
+  const handleNavigate = useCallback<NonNullable<MenuProps['onClick']>>(({ key }) => {
     setMobileMenuOpen(false)
+    const normalizedCurrent = location.pathname.replace(/\/+$/, '') || '/'
     const queryNames = dailyMenuQueries[key]
-    if (queryNames && key === location.pathname.replace(/\/+$/, '')) {
+    if (queryNames && key === normalizedCurrent) {
       for (const name of queryNames) {
         void queryClient.refetchQueries({ queryKey: ['daily-pipeline', name], type: 'active' })
       }
       return
     }
-    navigate(key)
-  }
+    if (key === normalizedCurrent) return
+    navigateSmooth(key)
+  }, [location.pathname, navigateSmooth, queryClient])
 
-  const handleSectionClick = (section: NavItem) => {
+  const resolveSectionTarget = useCallback((section: NavItem) => {
     const sectionKey = section.key!
-    if (sectionKey === page.sectionKey) return
-    const remembered = lastPathBySection.current[sectionKey]
-    const target = remembered || getFirstLeafPath(section)
-    if (target) navigate(target)
-  }
+    return lastPathBySection.current[sectionKey] || getFirstLeafPath(section)
+  }, [])
 
-  return (
+  const handleSectionClick = useCallback((section: NavItem) => {
+    const sectionKey = section.key!
+    if (sectionKey === navPage.sectionKey) return
+    const target = resolveSectionTarget(section)
+    if (target) navigateSmooth(target)
+  }, [navPage.sectionKey, navigateSmooth, resolveSectionTarget])
+
+  const proLocation = useMemo(() => ({ pathname: location.pathname }), [location.pathname])
+  const menuDataRender = useCallback(() => sectionMenu, [sectionMenu])
+  const menuTheme = settings.navTheme === 'realDark' ? 'dark' : 'light'
+
+  const workspace = (
     <ProLayout
       className={hasSider ? 'app-shell app-shell-mix' : 'app-shell app-shell-mix app-shell-no-sider'}
       layout="mix"
       navTheme={settings.navTheme}
-      colorPrimary={settings.colorPrimary}
       fixedHeader
       fixSiderbar={false}
+      ErrorBoundary={false}
       title="vLLM Ascend"
       pageTitleRender={false}
-      location={{ pathname: location.pathname }}
+      location={proLocation}
       disableMobile
       breakpoint={false}
       siderWidth={settings.siderWidth}
       collapsed={collapsed}
       onCollapse={setCollapsed}
       collapsedButtonRender={false}
-      token={{
-        bgLayout: 'transparent',
-        header: {
-          heightLayoutHeader: HEADER_HEIGHT,
-          colorBgHeader: 'transparent',
-        },
-        sider: {
-          colorMenuBackground: 'transparent',
-          paddingInlineLayoutMenu: 0,
-          paddingBlockLayoutMenu: 0,
-        },
-      }}
-      contentStyle={{ padding: 0 }}
-      menu={{ type: 'sub', locale: false }}
-      menuDataRender={() => sectionMenu}
+      token={layoutToken}
+      contentStyle={CONTENT_STYLE}
+      menu={MENU_CONFIG}
+      menuDataRender={menuDataRender}
       menuRender={hasSider ? undefined : false}
       menuExtraRender={() =>
-        !collapsed && activeSection ? (
-          <div className="app-sider-section-header">
+        activeSection ? (
+          <div className="app-sider-section-header" title={collapsed ? activeSection.name : undefined}>
             {activeSection.icon && (
               <span className="app-sider-section-icon" aria-hidden>
                 {activeSection.icon}
               </span>
             )}
-            <span className="app-sider-section-name">{activeSection.name}</span>
+            {!collapsed && <span className="app-sider-section-name">{activeSection.name}</span>}
           </div>
         ) : null
       }
-      menuContentRender={(_, menu) => (
+      menuContentRender={() => (
         <nav className="app-nav" aria-label={activeSection?.name || '子导航'}>
-          {menu}
+          <SectionMenu
+            key={navPage.sectionKey}
+            items={sectionMenu}
+            selectedKey={navPage.key}
+            parentsKey={navParentsKey}
+            parents={navPage.parents}
+            collapsed={collapsed}
+            theme={menuTheme}
+            onClick={handleNavigate}
+          />
         </nav>
       )}
-      menuProps={{
-        theme: settings.navTheme === 'realDark' ? 'dark' : 'light',
-        onClick: handleNavigate,
-        selectedKeys: [page.key],
-        openKeys: collapsed ? undefined : openKeys,
-        onOpenChange: keys => setOpenKeys(keys as string[]),
-        expandIcon: submenuChevron,
-      }}
       menuFooterRender={() => (
         <div className="app-sider-footer">
           <Tooltip title={collapsed ? '展开导航' : null} placement="right">
             <Button
               type="text"
               icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-              onClick={() => setCollapsed((value) => !value)}
+              onClick={() => startTransition(() => setCollapsed(value => !value))}
               className="sider-collapse-button"
               aria-label={collapsed ? '展开导航' : '收起导航'}
               aria-expanded={!collapsed}
@@ -242,19 +465,22 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
       )}
       headerRender={() => (
         <div className="app-header">
-          <a className="skip-link" href="#main-content">跳到主要内容</a>
           <div className="app-header-left">
             <Button
               type="text"
               icon={<MenuOutlined />}
-              onClick={() => setMobileMenuOpen(true)}
+              onClick={handleOpenMobileMenu}
               className="mobile-menu-toggle"
               aria-label="打开导航菜单"
+              aria-haspopup="dialog"
+              aria-expanded={mobileMenuOpen}
             />
             <button
               type="button"
               className="app-header-brand"
-              onClick={() => navigate('/')}
+              onMouseEnter={() => preloadRoute('/')}
+              onFocus={() => preloadRoute('/')}
+              onClick={() => navigateSmooth('/')}
               aria-label="返回运营总览"
             >
               <BrandMark title="vLLM Ascend" />
@@ -262,13 +488,15 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
             <span className="app-header-divider" aria-hidden />
             <nav className="app-top-nav" aria-label="一级模块导航">
               {navigation.map(section => {
-                const active = section.key === page.sectionKey
+                const active = section.key === navPage.sectionKey
                 return (
                   <button
                     key={section.key}
                     type="button"
                     className={active ? 'app-top-nav-item is-active' : 'app-top-nav-item'}
                     aria-current={active ? 'page' : undefined}
+                    onMouseEnter={() => preloadRoute(resolveSectionTarget(section))}
+                    onFocus={() => preloadRoute(resolveSectionTarget(section))}
                     onClick={() => handleSectionClick(section)}
                   >
                     {section.icon && (
@@ -284,10 +512,31 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
           </div>
 
           <Space className="app-header-actions" size={8}>
-            <Tooltip title="进入 AI 问题定位">
+            <Tooltip
+              title={`全局搜索与快捷跳转 (${shortcutHint})`}
+              placement="bottom"
+              styles={HEADER_TOOLTIP_STYLES}
+            >
+              <Button
+                icon={<SearchOutlined />}
+                onClick={() => openCommandPalette()}
+                className="header-search-button"
+                aria-label={`打开全局快捷搜索 (${shortcutHint})`}
+              >
+                <span className="header-search-label">搜索</span>
+                <kbd className="header-search-kbd">{shortcutHint}</kbd>
+              </Button>
+            </Tooltip>
+            <Tooltip
+              title="进入 AI 问题定位"
+              placement="bottom"
+              styles={HEADER_TOOLTIP_STYLES}
+            >
               <Button
                 icon={<AlertOutlined />}
-                onClick={() => navigate('/issue-diagnosis')}
+                onMouseEnter={() => preloadRoute('/issue-diagnosis')}
+                onFocus={() => preloadRoute('/issue-diagnosis')}
+                onClick={() => navigateSmooth('/issue-diagnosis')}
                 className="header-action-button"
                 aria-label="进入 AI 问题定位"
               >
@@ -295,14 +544,14 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
               </Button>
             </Tooltip>
             <AppearanceSettings settings={settings} onChange={onChange} />
-            <Dropdown menu={{ items: userMenuItems }} placement="bottomRight" arrow>
-              <Button type="text" className="user-menu-trigger" aria-label="打开用户菜单">
+            <Dropdown menu={{ items: userMenuItems }} placement="bottomRight" arrow trigger={['click']} autoFocus>
+              <Button type="text" className="user-menu-trigger" aria-label="打开用户菜单" aria-haspopup="menu">
                 <Avatar size={28} className="user-avatar">
                   {(currentUser?.username || 'U').charAt(0).toUpperCase()}
                 </Avatar>
                 <span className="user-copy">
                   <strong>{currentUser?.username || '用户'}</strong>
-                  <span>{roleLabel[currentUser?.role || 'user'] || currentUser?.role}</span>
+                  <span>{ROLE_LABEL[currentUser?.role || 'user'] || currentUser?.role}</span>
                 </span>
                 <DownOutlined className="user-menu-chevron" />
               </Button>
@@ -311,22 +560,12 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
         </div>
       )}
     >
-      <div id="main-content" className={page.wide ? 'app-content app-content-wide' : 'app-content'}>
-        {page.key !== '/' && (
-          <div className="page-context">
-            <Breadcrumb items={breadcrumbItems} />
-          </div>
-        )}
-        <Suspense
-          fallback={
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 260 }}>
-              <Spin size="large" />
-            </div>
-          }
-        >
-          <Outlet />
-        </Suspense>
-      </div>
+      <PageContent
+        page={page}
+        pathname={location.pathname}
+        navigation={navigation}
+        onNavigate={navigateSmooth}
+      />
 
       <Drawer
         title={<span className="drawer-title">vLLM Ascend · 导航</span>}
@@ -334,20 +573,33 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
         width={304}
         onClose={() => setMobileMenuOpen(false)}
         open={mobileMenuOpen}
+        destroyOnHidden
         rootClassName="app-mobile-drawer"
       >
-        <Menu
-          className="app-menu"
-          theme={settings.navTheme === 'realDark' ? 'dark' : 'light'}
-          mode="inline"
-          key={page.key}
-          defaultOpenKeys={page.parents}
-          expandIcon={submenuChevron}
-          selectedKeys={[page.key]}
-          items={getDrawerItems(navigation)}
-          onClick={handleNavigate}
-        />
+        {drawerItems && (
+          <Menu
+            className="app-menu"
+            theme={menuTheme}
+            mode="inline"
+            key={page.key}
+            defaultOpenKeys={page.parents}
+            expandIcon={submenuChevron}
+            selectedKeys={[page.key]}
+            items={drawerItems}
+            onClick={handleNavigate}
+          />
+        )}
       </Drawer>
+
+      <CommandPalette
+        navigation={navigation}
+        currentPath={navPage.key}
+        navTheme={settings.navTheme}
+        isShortcutsHome={isShortcutsHome}
+        onNavigate={navigateSmooth}
+        onToggleTheme={onToggleTheme}
+        onOpenAppearance={openAppearanceSettings}
+      />
 
       <ChangePasswordModal
         open={changePasswordModalOpen}
@@ -355,6 +607,14 @@ function Workspace({ settings, onChange }: React.ComponentProps<typeof Appearanc
         onSuccess={() => {}}
       />
     </ProLayout>
+  )
+
+  // ProLayout renders the sidebar before the header in the desktop DOM.
+  return (
+    <>
+      <a className="skip-link" href="#main-content">跳到主要内容</a>
+      {workspace}
+    </>
   )
 }
 

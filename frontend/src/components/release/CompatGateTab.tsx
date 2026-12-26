@@ -11,6 +11,7 @@ import {
   InputNumber,
   message,
   Modal,
+  Popconfirm,
   Row,
   Select,
   Space,
@@ -35,6 +36,7 @@ import {
   type PreflightResult,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
+import { responseErrorText } from '@/utils/requestError'
 
 const { Text, Paragraph } = Typography
 
@@ -71,6 +73,7 @@ export default function CompatGateTab() {
   const [filterWorkflow, setFilterWorkflow] = useState<number | undefined>()
   const [editing, setEditing] = useState<GateConfig | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [form] = Form.useForm()
 
   const [preflights, setPreflights] = useState<PreflightResult[]>([])
@@ -78,6 +81,7 @@ export default function CompatGateTab() {
   const [preflightId, setPreflightId] = useState<number | undefined>()
   const [runLabels, setRunLabels] = useState<string[]>([])
   const [evaluating, setEvaluating] = useState(false)
+  const [applying, setApplying] = useState(false)
   const [evalResult, setEvalResult] = useState<GateEvaluateResult | null>(null)
   const [appliedDecision, setAppliedDecision] = useState<GateDecision | null>(null)
 
@@ -85,8 +89,8 @@ export default function CompatGateTab() {
     setLoading(true)
     try {
       setConfigs(await getGateConfigs(filterWorkflow))
-    } catch {
-      message.error('加载门禁配置失败')
+    } catch (err) {
+      message.error(responseErrorText(err) || '加载门禁配置失败')
     } finally {
       setLoading(false)
     }
@@ -96,8 +100,8 @@ export default function CompatGateTab() {
     setDecisionLoading(true)
     try {
       setDecisions(await listGateDecisions({ workflow_id: filterWorkflow, limit: 20 }))
-    } catch {
-      message.error('加载门禁决策失败')
+    } catch (err) {
+      message.error(responseErrorText(err) || '加载门禁决策失败')
     } finally {
       setDecisionLoading(false)
     }
@@ -107,8 +111,8 @@ export default function CompatGateTab() {
     setPreflightLoading(true)
     try {
       setPreflights(await listPreflights({ workflow_id: filterWorkflow, limit: 30 }))
-    } catch {
-      message.error('加载预检结果失败')
+    } catch (err) {
+      message.error(responseErrorText(err) || '加载预检结果失败')
     } finally {
       setPreflightLoading(false)
     }
@@ -167,7 +171,13 @@ export default function CompatGateTab() {
   }
 
   const handleSave = async () => {
-    const values = await form.validateFields()
+    let values
+    try {
+      values = await form.validateFields()
+    } catch {
+      return
+    }
+    setSaving(true)
     try {
       await upsertGateConfig({
         repo_owner: (values.repo_owner || '').trim() || null,
@@ -183,8 +193,10 @@ export default function CompatGateTab() {
       message.success('门禁配置已保存')
       setModalOpen(false)
       await loadConfigs()
-    } catch {
-      message.error('保存失败')
+    } catch (err) {
+      message.error(responseErrorText(err) || '保存失败')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -193,7 +205,11 @@ export default function CompatGateTab() {
       message.warning('请选择预检结果')
       return
     }
-    setEvaluating(true)
+    if (writeback) {
+      setApplying(true)
+    } else {
+      setEvaluating(true)
+    }
     try {
       if (writeback) {
         const decision = await applyGate({ preflight_id: preflightId, writeback: true, labels: runLabels })
@@ -204,10 +220,14 @@ export default function CompatGateTab() {
         setEvalResult(await evaluateGate({ preflight_id: preflightId, labels: runLabels }))
         setAppliedDecision(null)
       }
-    } catch {
-      message.error('门禁评估失败')
+    } catch (err) {
+      message.error(responseErrorText(err) || (writeback ? '门禁评估并回写失败' : '门禁评估失败'))
     } finally {
-      setEvaluating(false)
+      if (writeback) {
+        setApplying(false)
+      } else {
+        setEvaluating(false)
+      }
     }
   }
 
@@ -252,6 +272,8 @@ export default function CompatGateTab() {
       dataIndex: 'min_confidence',
       key: 'min_confidence',
       width: 110,
+      align: 'right',
+      render: (value: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value}</span>,
     },
     {
       title: '豁免标签',
@@ -314,7 +336,10 @@ export default function CompatGateTab() {
       dataIndex: 'pr_number',
       key: 'pr_number',
       width: 80,
-      render: (value: number | null) => (value ? `#${value}` : '—'),
+      align: 'right',
+      render: (value: number | null) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value ? `#${value}` : '—'}</span>
+      ),
     },
     {
       title: '原因',
@@ -401,8 +426,8 @@ export default function CompatGateTab() {
           </Space>
         }
       >
-        <Row gutter={[12, 12]} align="middle" style={{ marginBottom: 12 }}>
-          <Col>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
+          <Space wrap size={12}>
             <Select
               showSearch
               optionFilterProp="label"
@@ -418,8 +443,6 @@ export default function CompatGateTab() {
                 }`,
               }))}
             />
-          </Col>
-          <Col>
             <Select
               mode="tags"
               placeholder="PR labels（可选）"
@@ -428,29 +451,42 @@ export default function CompatGateTab() {
               style={{ minWidth: 240 }}
               tokenSeparators={[',']}
             />
-          </Col>
-          <Col>
-            <Space>
-              <Button
-                size="small"
-                icon={<PlayCircleOutlined />}
-                loading={evaluating}
-                onClick={() => runEvaluate(false)}
-              >
-                评估
-              </Button>
+          </Space>
+          <Space>
+            <Button
+              size="small"
+              icon={<PlayCircleOutlined />}
+              loading={evaluating}
+              disabled={applying}
+              onClick={() => runEvaluate(false)}
+            >
+              评估
+            </Button>
+            <Popconfirm
+              title="将直接向 GitHub PR 写入 Check Run 和评论，确定继续？"
+              okText="确认回写"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => runEvaluate(true)}
+              disabled={!preflightId || applying || evaluating}
+            >
               <Button
                 size="small"
                 type="primary"
                 icon={<PlayCircleOutlined />}
-                loading={evaluating}
-                onClick={() => runEvaluate(true)}
+                loading={applying}
+                disabled={evaluating}
+                onClick={() => {
+                  if (!preflightId) {
+                    message.warning('请选择预检结果')
+                  }
+                }}
               >
                 评估并回写
               </Button>
-            </Space>
-          </Col>
-        </Row>
+            </Popconfirm>
+          </Space>
+        </div>
 
         {evalResult && (
           <Alert
@@ -508,7 +544,7 @@ export default function CompatGateTab() {
         }
       >
         {decisions.length === 0 && !decisionLoading ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无门禁决策记录" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无门禁决策记录" style={{ padding: '48px 0' }} />
         ) : (
           <Table
             rowKey="id"
@@ -521,7 +557,18 @@ export default function CompatGateTab() {
             expandable={{
               expandedRowRender: (row) => (
                 <Paragraph style={{ margin: 0 }}>
-                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: '8px 12px',
+                      borderRadius: 6,
+                      background: 'var(--surface-subtle)',
+                      border: '1px solid var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-all',
+                    }}
+                  >
                     {JSON.stringify(row.details || {}, null, 2)}
                   </pre>
                 </Paragraph>
@@ -535,7 +582,11 @@ export default function CompatGateTab() {
         title={editing ? '编辑门禁配置' : '新增门禁配置'}
         open={modalOpen}
         onOk={handleSave}
-        onCancel={() => setModalOpen(false)}
+        confirmLoading={saving}
+        onCancel={() => {
+          if (!saving) setModalOpen(false)
+        }}
+        cancelButtonProps={{ disabled: saving }}
         okText="保存"
         cancelText="取消"
         destroyOnClose

@@ -47,9 +47,9 @@ const { Text } = Typography
 const { TextArea } = Input
 
 export const STATUS_CONFIG: Record<string, { color: string; icon: React.ReactNode; label: string }> = {
-  '未处理': { color: '#ff4d4f', icon: <ExclamationCircleOutlined />, label: '未处理' },
-  '处理中': { color: '#fa8c16', icon: <SyncOutlined spin />, label: '处理中' },
-  '已关闭': { color: '#8c8c8c', icon: <CloseCircleOutlined />, label: '已关闭' },
+  '未处理': { color: 'error', icon: <ExclamationCircleOutlined />, label: '未处理' },
+  '处理中': { color: 'warning', icon: <SyncOutlined spin />, label: '处理中' },
+  '已关闭': { color: 'default', icon: <CloseCircleOutlined />, label: '已关闭' },
 }
 
 export function renderPrLink(value: string | null | undefined) {
@@ -336,6 +336,7 @@ export function buildJobColumns(
   onDeleteRow: (record: DailyFailureRow) => void,
   onUpdateProgress: (record: DailyFailureRow, progress: string) => void,
   onUpdateField: (record: DailyFailureRow, patch: InlineRowUpdates) => void,
+  isAdmin = false,
 ) {
   const groupCellProps = (
     span: number,
@@ -669,7 +670,7 @@ export function buildJobColumns(
         if (!owner) return <Text type="secondary">-</Text>
         return (
           <Space size={4}>
-            <UserOutlined style={{ color: '#1677ff' }} />
+            <UserOutlined style={{ color: 'var(--brand-600)' }} />
             <Text>{owner}</Text>
           </Space>
         )
@@ -701,37 +702,15 @@ export function buildJobColumns(
         const isCancelling = Boolean(record.job_id && cancellingJobIds.has(record.job_id))
         return (
           <Space size={4}>
-            <Popconfirm
-              title="确认删除这条失败记录？"
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={(e) => {
-                e?.stopPropagation()
-                onDeleteRow(record)
-              }}
-              onCancel={(e) => e?.stopPropagation()}
-            >
-              <Button
-                type="link"
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-                style={{ paddingInline: 4 }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                删除
-              </Button>
-            </Popconfirm>
-            {isAnalyzing ? (
+            {isAdmin ? (
               <Popconfirm
-                title="确认取消当前分析任务？"
-                okText="取消分析"
-                cancelText="继续"
+                title="确认删除这条失败记录？"
+                okText="删除"
+                cancelText="取消"
                 okButtonProps={{ danger: true }}
                 onConfirm={(e) => {
                   e?.stopPropagation()
-                  onCancelRow(record)
+                  onDeleteRow(record)
                 }}
                 onCancel={(e) => e?.stopPropagation()}
               >
@@ -739,16 +718,72 @@ export function buildJobColumns(
                   type="link"
                   size="small"
                   danger
-                  icon={<CloseCircleOutlined />}
-                  loading={isCancelling}
-                  disabled={!record.job_id || isCancelling}
+                  icon={<DeleteOutlined />}
                   style={{ paddingInline: 4 }}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  取消分析
+                  删除
                 </Button>
               </Popconfirm>
             ) : (
+              <Tooltip title="仅管理员可删除">
+                <span onClick={(e) => e.stopPropagation()}>
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    disabled
+                    style={{ paddingInline: 4 }}
+                  >
+                    删除
+                  </Button>
+                </span>
+              </Tooltip>
+            )}
+            {isAnalyzing ? (
+              isAdmin ? (
+                <Popconfirm
+                  title="确认取消当前分析任务？"
+                  okText="取消分析"
+                  cancelText="继续"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={(e) => {
+                    e?.stopPropagation()
+                    onCancelRow(record)
+                  }}
+                  onCancel={(e) => e?.stopPropagation()}
+                >
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    icon={<CloseCircleOutlined />}
+                    loading={isCancelling}
+                    disabled={!record.job_id || isCancelling}
+                    style={{ paddingInline: 4 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    取消分析
+                  </Button>
+                </Popconfirm>
+              ) : (
+                <Tooltip title="仅管理员可取消 AI 分析">
+                  <span onClick={(e) => e.stopPropagation()}>
+                    <Button
+                      type="link"
+                      size="small"
+                      danger
+                      icon={<CloseCircleOutlined />}
+                      disabled
+                      style={{ paddingInline: 4 }}
+                    >
+                      取消分析
+                    </Button>
+                  </span>
+                </Tooltip>
+              )
+            ) : isAdmin ? (
               <Button
                 type="link"
                 size="small"
@@ -762,6 +797,20 @@ export function buildJobColumns(
               >
                 分析
               </Button>
+            ) : (
+              <Tooltip title="仅管理员可触发 AI 分析">
+                <span onClick={(e) => e.stopPropagation()}>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<RobotOutlined />}
+                    disabled
+                    style={{ paddingInline: 4 }}
+                  >
+                    分析
+                  </Button>
+                </span>
+              </Tooltip>
             )}
           </Space>
         )

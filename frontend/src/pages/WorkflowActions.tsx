@@ -41,7 +41,7 @@ export function WorkflowActionLogs() {
           title: '触发时间',
           dataIndex: 'created_at',
           width: 184,
-          render: (value: string) => formatTimezone(value),
+          render: (value: string) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatTimezone(value)}</span>,
         },
         {
           title: '触发事件', key: 'event', width: 120,

@@ -2,10 +2,12 @@ import { useEffect, useMemo } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  Alert,
   AutoComplete,
   Button,
   Form,
   Input,
+  Result,
   Segmented,
   Select,
   Space,
@@ -91,6 +93,7 @@ export default function WorkflowRuleEditorPage() {
     [config, ruleId],
   )
   const isEdit = Boolean(ruleId && editingRule)
+  const isRuleNotFound = Boolean(ruleId && configQuery.isSuccess && !editingRule)
 
   useEffect(() => {
     if (!config) return
@@ -114,7 +117,7 @@ export default function WorkflowRuleEditorPage() {
         participateAggregation: Boolean(editingRule.participateAggregation),
         enabled: editingRule.enabled,
       })
-    } else {
+    } else if (!ruleId) {
       form.setFieldsValue({
         workflowFile: '',
         workflowBranch: 'main',
@@ -128,7 +131,7 @@ export default function WorkflowRuleEditorPage() {
         enabled: true,
       })
     }
-  }, [config, editingRule, form])
+  }, [config, editingRule, form, ruleId])
 
   const saveMutation = useMutation({
     mutationFn: updateWorkflowWatchConfig,
@@ -157,7 +160,7 @@ export default function WorkflowRuleEditorPage() {
   )
 
   const handleFinish = (values: RuleFormValues) => {
-    if (!config) return
+    if (!config || configQuery.isError || (ruleId && !editingRule)) return
     const cleanedGroups: WorkflowRuleGroup[] = (values.ruleGroups || [])
       .map((group, idx) => {
         const cleanedConds: WorkflowRuleItem[] = (group?.conditions || [])
@@ -241,15 +244,46 @@ export default function WorkflowRuleEditorPage() {
   })
 
   const editorBusy = configQuery.isFetching || refreshFeedback.pending || saveMutation.isPending
+  const saveDisabled = configQuery.isError || !config || (Boolean(ruleId) && !editingRule)
 
   return (
     <div className="ci-board-page">
       <DailyCasePage
-        title={isEdit ? '编辑 Workflow 规则' : '新增 Workflow 规则'}
+        title={ruleId ? '编辑 Workflow 规则' : '新增 Workflow 规则'}
         saving={saveMutation.isPending}
         onBack={() => navigate('/ci/config?tab=rules')}
       >
+        {isRuleNotFound ? (
+          <Result
+            status="404"
+            title="规则不存在或已被删除"
+            subTitle={`未找到 ID 为 "${ruleId}" 的 Workflow 规则，可能已被删除或链接有误。`}
+            extra={
+              <Button type="primary" onClick={() => navigate('/ci/config?tab=rules')}>
+                返回规则列表
+              </Button>
+            }
+          />
+        ) : (
         <div className="daily-trigger-settings" aria-busy={editorBusy}>
+          {configQuery.isError && (
+            <Alert
+              type="error"
+              showIcon
+              message="加载 Workflow 规则配置失败"
+              description={responseErrorText(configQuery.error) || '请检查网络连接或稍后重试'}
+              style={{ marginBottom: 16 }}
+              action={
+                <Button
+                  size="small"
+                  loading={configQuery.isFetching}
+                  onClick={() => void configQuery.refetch()}
+                >
+                  重试
+                </Button>
+              }
+            />
+          )}
           <Form
             form={form}
             layout="horizontal"
@@ -259,6 +293,7 @@ export default function WorkflowRuleEditorPage() {
             requiredMark={false}
             colon
             size="small"
+            disabled={saveDisabled || editorBusy}
             onFinish={handleFinish}
             className="daily-case-config-form"
           >
@@ -315,23 +350,23 @@ export default function WorkflowRuleEditorPage() {
                       <div key={groupField.key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                         {groupIndex > 0 && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <div style={{ flex: 1, height: 1, background: '#e2e8f0' }} />
+                            <div style={{ flex: 1, height: 1, background: 'var(--border-subtle)' }} />
                             <Tag
-                              color={watchedGroupLogic === 'OR' ? 'purple' : 'geekblue'}
+                              color={watchedGroupLogic === 'OR' ? 'cyan' : 'blue'}
                               style={{ marginInlineEnd: 0, fontWeight: 600 }}
                             >
                               {watchedGroupLogic}
                             </Tag>
-                            <div style={{ flex: 1, height: 1, background: '#e2e8f0' }} />
+                            <div style={{ flex: 1, height: 1, background: 'var(--border-subtle)' }} />
                           </div>
                         )}
 
                         <div
                           style={{
-                            border: '1px solid #e2e8f0',
+                            border: '1px solid var(--border-subtle)',
                             borderRadius: 8,
                             padding: '10px 12px',
-                            background: '#f8fafc',
+                            background: 'var(--surface-subtle)',
                           }}
                         >
                           <div
@@ -343,7 +378,7 @@ export default function WorkflowRuleEditorPage() {
                             }}
                           >
                             <Space size={8}>
-                              <Typography.Text strong style={{ fontSize: 12, color: '#334155' }}>
+                              <Typography.Text strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                                 组 {groupIndex + 1}
                               </Typography.Text>
                               <Form.Item name={[groupField.name, 'logic']} noStyle>
@@ -566,12 +601,20 @@ export default function WorkflowRuleEditorPage() {
             </Form.Item>
             <Form.Item wrapperCol={{ offset: 0 }} style={{ marginTop: 16 }}>
               <Space className="daily-cases-actions" size={8}>
-                <Button type="primary" icon={<SaveOutlined />} htmlType="submit" loading={saveMutation.isPending}>
+                <Button
+                  type="primary"
+                  icon={<SaveOutlined />}
+                  htmlType="submit"
+                  loading={saveMutation.isPending}
+                  disabled={saveDisabled || editorBusy}
+                >
                   保存
                 </Button>
                 <Button
                   className="daily-trigger-refresh"
                   icon={<ReloadOutlined />}
+                  disabled={editorBusy}
+                  loading={refreshFeedback.pending}
                   onClick={() => void refreshFeedback.run()}
                 >
                   刷新
@@ -579,12 +622,13 @@ export default function WorkflowRuleEditorPage() {
               </Space>
             </Form.Item>
           </Form>
-          {editorBusy && (
+          {configQuery.isLoading && (
             <div className="daily-trigger-settings-mask" role="status" aria-label="正在加载规则">
               <Spin />
             </div>
           )}
         </div>
+        )}
       </DailyCasePage>
     </div>
   )

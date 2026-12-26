@@ -17,10 +17,34 @@ import {
   type DerivedMetrics, type CodeMetricsAlert, type CICorrelationItem,
   type FileAggItem, type FunctionDetailItem, type DrilldownResult,
 } from '../services/codeMetrics'
+import {
+  rechartsAxisProps,
+  rechartsGridProps,
+  rechartsTooltipProps,
+  useChartTheme,
+} from '../components/charts/chartTheme'
+import './CodeMetricsBoard.css'
 
 const { Title, Text, Paragraph } = Typography
 
-const PIE_COLORS = ['#1677ff', '#52c41a', '#faad14', '#ff4d4f', '#722ed1', '#13c2c2', '#eb2f96', '#a0d911']
+const COMPARE_METRIC_LABELS: Record<string, string> = {
+  total_loc: '代码行数',
+  total_functions: '函数总数',
+  total_files: '文件总数',
+  cc_per_method: '平均圈复杂度',
+  cc_maximum: '最大圈复杂度',
+  cc_huge_count: '超大复杂度函数数',
+  dup_ratio: '代码重复率 (%)',
+  dup_blocks: '重复代码块数',
+  health_score: '健康度评分',
+  lint_errors: 'Lint 错误数',
+  unsafe_functions_count: '不安全函数数',
+  todo_count: 'TODO / FIXME / HACK 数',
+  fixme_count: 'FIXME 数',
+  hack_count: 'HACK 数',
+}
+
+const HIGHER_IS_BETTER_METRICS = new Set(['health_score'])
 
 // vllm-ascend 仓库 GitHub 配置
 const GITHUB_REPO_URL = 'https://github.com/vllm-project/vllm-ascend'
@@ -145,7 +169,7 @@ function FileLinkPopover({
     </div>
   )
   return (
-    <Popover content={content} trigger="click" placement="leftTop" destroyTooltipOnHide>
+    <Popover content={content} trigger="click" placement="leftTop" destroyOnHidden>
       {children}
     </Popover>
   )
@@ -214,6 +238,8 @@ function LocBreakdownView({
   onDrillLanguage: (lang: string) => void
   onDrillModule: (mod: string) => void
 }) {
+  const ct = useChartTheme()
+  const axisProps = rechartsAxisProps(ct)
   const groupedLang = groupLanguageLoc(languageLoc)
   const totalLang = Object.values(groupedLang).reduce((a, b) => a + b, 0) || 1
   const totalMod = Object.values(moduleLoc).reduce((a, b) => a + b, 0) || 1
@@ -225,64 +251,90 @@ function LocBreakdownView({
     .sort((a, b) => b.value - a.value)
 
   return (
-    <Row gutter={16}>
-      <Col span={12}>
-        <Card title="语言分布（按代码行数）" size="small" extra={<FileTextOutlined />}>
-          <div style={{ height: 200, marginBottom: 12 }}>
+    <div className="ws-bento-2col">
+      <section className="ws-section-card">
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <div className="ws-section-title">语言分布（按代码行数）</div>
+          </div>
+          <div className="ws-section-actions">
+            <FileTextOutlined aria-hidden="true" />
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <div style={{ height: 220, marginBottom: 12 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={langRows} layout="vertical" margin={{ left: 20, right: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis type="number" />
-                <YAxis type="category" dataKey="name" width={70} />
-                <RechartsTooltip formatter={(v) => `${Number(v).toLocaleString()} 行`} />
-                <Bar dataKey="value" name="代码行数" fill="#1677ff" />
+                <CartesianGrid {...rechartsGridProps(ct)} horizontal={false} vertical />
+                <XAxis type="number" {...axisProps} />
+                <YAxis type="category" dataKey="name" width={80} {...axisProps} />
+                <RechartsTooltip
+                  {...rechartsTooltipProps(ct)}
+                  formatter={(v) => `${Number(v).toLocaleString()} 行`}
+                />
+                <Bar dataKey="value" name="代码行数" fill={ct.primary} radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-          <Table
-            dataSource={langRows}
-            rowKey="name"
-            size="small"
-            pagination={false}
-            onRow={(r) => ({ onClick: () => onDrillLanguage(r.name), style: { cursor: 'pointer' } })}
-            columns={[
-              { title: '语言', dataIndex: 'name', width: 100, render: (v: string) => <Tag color="blue">{v}</Tag> },
-              { title: '代码行数', dataIndex: 'value', width: 120, render: (v: number) => v.toLocaleString() },
-              { title: '占比', dataIndex: 'pct', width: 80, render: (v: number) => `${v.toFixed(1)}%` },
-              { title: '操作', width: 80, render: () => <a>下钻 →</a> },
-            ]}
-          />
-        </Card>
-      </Col>
-      <Col span={12}>
-        <Card title="模块分布（按代码行数）" size="small" extra={<BarsOutlined />}>
-          <div style={{ height: 200, marginBottom: 12 }}>
+          <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="语言代码行数分布表">
+            <Table
+              dataSource={langRows}
+              rowKey="name"
+              size="small"
+              pagination={false}
+              onRow={(r) => ({ onClick: () => onDrillLanguage(r.name), style: { cursor: 'pointer' } })}
+              columns={[
+                { title: '语言', dataIndex: 'name', width: 100, render: (v: string) => <Tag color="processing">{v}</Tag> },
+                { title: '代码行数', dataIndex: 'value', width: 120, render: (v: number) => <span className="cm-tabular">{v.toLocaleString()}</span> },
+                { title: '占比', dataIndex: 'pct', width: 80, render: (v: number) => <span className="cm-tabular">{v.toFixed(1)}%</span> },
+                { title: '操作', width: 80, render: () => <a>下钻 →</a> },
+              ]}
+            />
+          </div>
+        </div>
+      </section>
+      <section className="ws-section-card">
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <div className="ws-section-title">模块分布（按代码行数）</div>
+          </div>
+          <div className="ws-section-actions">
+            <BarsOutlined aria-hidden="true" />
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <div style={{ height: 220, marginBottom: 12 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={modRows} layout="vertical" margin={{ left: 20, right: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis type="number" />
-                <YAxis type="category" dataKey="name" width={90} />
-                <RechartsTooltip formatter={(v) => `${Number(v).toLocaleString()} 行`} />
-                <Bar dataKey="value" name="代码行数" fill="#52c41a" />
+                <CartesianGrid {...rechartsGridProps(ct)} horizontal={false} vertical />
+                <XAxis type="number" {...axisProps} />
+                <YAxis type="category" dataKey="name" width={90} {...axisProps} />
+                <RechartsTooltip
+                  {...rechartsTooltipProps(ct)}
+                  formatter={(v) => `${Number(v).toLocaleString()} 行`}
+                />
+                <Bar dataKey="value" name="代码行数" fill={ct.success} radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-          <Table
-            dataSource={modRows}
-            rowKey="name"
-            size="small"
-            pagination={false}
-            onRow={(r) => ({ onClick: () => onDrillModule(r.name), style: { cursor: 'pointer' } })}
-            columns={[
-              { title: '模块', dataIndex: 'name', width: 120, render: (v: string) => <Tag color="green">{v}</Tag> },
-              { title: '代码行数', dataIndex: 'value', width: 120, render: (v: number) => v.toLocaleString() },
-              { title: '占比', dataIndex: 'pct', width: 80, render: (v: number) => `${v.toFixed(1)}%` },
-              { title: '操作', width: 80, render: () => <a>下钻 →</a> },
-            ]}
-          />
-        </Card>
-      </Col>
-    </Row>
+          <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="模块代码行数分布表">
+            <Table
+              dataSource={modRows}
+              rowKey="name"
+              size="small"
+              pagination={false}
+              onRow={(r) => ({ onClick: () => onDrillModule(r.name), style: { cursor: 'pointer' } })}
+              columns={[
+                { title: '模块', dataIndex: 'name', width: 120, render: (v: string) => <Tag color="success">{v}</Tag> },
+                { title: '代码行数', dataIndex: 'value', width: 120, render: (v: number) => <span className="cm-tabular">{v.toLocaleString()}</span> },
+                { title: '占比', dataIndex: 'pct', width: 80, render: (v: number) => <span className="cm-tabular">{v.toFixed(1)}%</span> },
+                { title: '操作', width: 80, render: () => <a>下钻 →</a> },
+              ]}
+            />
+          </div>
+        </div>
+      </section>
+    </div>
   )
 }
 
@@ -330,82 +382,96 @@ function FilesListView({
   }, [page, pageSize, language, module])
 
   return (
-    <div>
-      <Space style={{ marginBottom: 12 }}>
-        <Input.Search
-          placeholder="搜索文件路径"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onSearch={(v) => {
-            setPage(1)
-            fetchData(1, pageSize, v)
+    <div className="ws-stack ws-stack--sm">
+      <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="文件列表搜索">
+        <div className="ws-command-bar__start">
+          <Input.Search
+            placeholder="搜索文件路径"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onSearch={(v) => {
+              setPage(1)
+              fetchData(1, pageSize, v)
+            }}
+            style={{ width: 320, maxWidth: '100%' }}
+            allowClear
+          />
+          {(language || module) && (
+            <Tag color="processing" closable={false} style={{ margin: 0 }}>
+              {language ? `语言: ${language}` : `模块: ${module}`}
+            </Tag>
+          )}
+        </div>
+        <div className="ws-command-bar__end">
+          <Text type="secondary" className="cm-tabular">共 {total} 个文件</Text>
+        </div>
+      </div>
+      <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="文件列表表格">
+        <Table
+          dataSource={data}
+          rowKey="file_path"
+          loading={loading}
+          size="small"
+          scroll={data.length > 0 ? { x: 760 } : undefined}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            showTotal: (t) => `共 ${t} 个文件`,
+            onChange: (p, ps) => {
+              setPage(p)
+              setPageSize(ps)
+            },
           }}
-          style={{ width: 320 }}
-          allowClear
+          columns={[
+            {
+              title: '文件路径',
+              dataIndex: 'file_path',
+              ellipsis: true,
+              render: (v: string, r: FileAggItem) => (
+                <FileLinkPopover filePath={v} onViewFunctions={() => onOpenFile(r.file_path)}>
+                  <a onClick={(e) => e.preventDefault()} style={{ cursor: 'pointer' }}>{v}</a>
+                </FileLinkPopover>
+              ),
+            },
+            { title: '语言', dataIndex: 'language', width: 90, render: (v: string) => <Tag color="processing">{v}</Tag> },
+            { title: '模块', dataIndex: 'module', width: 110, render: (v: string) => <Tag color="success">{v}</Tag> },
+            { title: '函数数', dataIndex: 'function_count', width: 80, sorter: (a: FileAggItem, b: FileAggItem) => a.function_count - b.function_count },
+            { title: '总复杂度', dataIndex: 'total_complexity', width: 90, sorter: (a: FileAggItem, b: FileAggItem) => a.total_complexity - b.total_complexity },
+            { title: '最大复杂度', dataIndex: 'max_complexity', width: 90, render: (v: number) => <Tag color={(v || 0) > 20 ? 'error' : (v || 0) > 15 ? 'warning' : 'success'}>{v}</Tag> },
+            { title: '函数行数', dataIndex: 'total_function_lines', width: 90 },
+            {
+              title: '操作',
+              width: 140,
+              render: (_: unknown, r: FileAggItem) => (
+                <Space size={0} onClick={(e) => e.stopPropagation()}>
+                  <Tooltip title="查看函数列表">
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<FunctionOutlined />}
+                      aria-label={`查看 ${r.file_path} 的函数列表`}
+                      onClick={() => onOpenFile(r.file_path)}
+                    />
+                  </Tooltip>
+                  <Tooltip title="在 GitHub 查看（main 分支）">
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<GithubOutlined />}
+                      aria-label={`在 GitHub 查看 ${r.file_path}`}
+                      href={githubFileUrl(r.file_path)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    />
+                  </Tooltip>
+                </Space>
+              ),
+            },
+          ]}
         />
-        {(language || module) && (
-          <Tag color="blue" closable={false}>
-            {language ? `语言: ${language}` : `模块: ${module}`}
-          </Tag>
-        )}
-        <Text type="secondary">共 {total} 个文件</Text>
-      </Space>
-      <Table
-        dataSource={data}
-        rowKey="file_path"
-        loading={loading}
-        size="small"
-        pagination={{
-          current: page,
-          pageSize,
-          total,
-          showSizeChanger: true,
-          showTotal: (t) => `共 ${t} 个文件`,
-          onChange: (p, ps) => {
-            setPage(p)
-            setPageSize(ps)
-          },
-        }}
-        columns={[
-          {
-            title: '文件路径',
-            dataIndex: 'file_path',
-            ellipsis: true,
-            render: (v: string, r: FileAggItem) => (
-              <FileLinkPopover filePath={v} onViewFunctions={() => onOpenFile(r.file_path)}>
-                <a onClick={(e) => e.preventDefault()} style={{ cursor: 'pointer' }}>{v}</a>
-              </FileLinkPopover>
-            ),
-          },
-          { title: '语言', dataIndex: 'language', width: 90, render: (v: string) => <Tag color="blue">{v}</Tag> },
-          { title: '模块', dataIndex: 'module', width: 110, render: (v: string) => <Tag color="green">{v}</Tag> },
-          { title: '函数数', dataIndex: 'function_count', width: 80, sorter: (a: FileAggItem, b: FileAggItem) => a.function_count - b.function_count },
-          { title: '总复杂度', dataIndex: 'total_complexity', width: 90, sorter: (a: FileAggItem, b: FileAggItem) => a.total_complexity - b.total_complexity },
-          { title: '最大复杂度', dataIndex: 'max_complexity', width: 90, render: (v: number) => <Tag color={(v || 0) > 20 ? 'red' : (v || 0) > 15 ? 'orange' : 'green'}>{v}</Tag> },
-          { title: '函数行数', dataIndex: 'total_function_lines', width: 90 },
-          {
-            title: '操作',
-            width: 140,
-            render: (_: unknown, r: FileAggItem) => (
-              <Space size={0} onClick={(e) => e.stopPropagation()}>
-                <Tooltip title="查看函数列表">
-                  <Button type="link" size="small" icon={<FunctionOutlined />} onClick={() => onOpenFile(r.file_path)} />
-                </Tooltip>
-                <Tooltip title="在 GitHub 查看（main 分支）">
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<GithubOutlined />}
-                    href={githubFileUrl(r.file_path)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  />
-                </Tooltip>
-              </Space>
-            ),
-          },
-        ]}
-      />
+      </div>
     </div>
   )
 }
@@ -458,30 +524,34 @@ function FunctionsListView({
   }, [page, pageSize, language, module, file_path, min_complexity])
 
   return (
-    <div>
-      <Space style={{ marginBottom: 12, flexWrap: 'wrap' }}>
-        <Input.Search
-          placeholder="搜索函数名或文件路径"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onSearch={(v) => {
-            setPage(1)
-            fetchData(1, pageSize, v)
-          }}
-          style={{ width: 320 }}
-          allowClear
-        />
-        {(language || module || file_path) && (
-          <Tag color="blue">
-            {file_path ? `文件: ${file_path.split('/').pop()}` : language ? `语言: ${language}` : `模块: ${module}`}
-          </Tag>
-        )}
-        {min_complexity !== undefined && <Tag color="orange">复杂度 ≥ {min_complexity}</Tag>}
-        <Text type="secondary">共 {total} 个函数</Text>
-      </Space>
+    <div className="ws-stack ws-stack--sm">
+      <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="函数列表搜索">
+        <div className="ws-command-bar__start">
+          <Input.Search
+            placeholder="搜索函数名或文件路径"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onSearch={(v) => {
+              setPage(1)
+              fetchData(1, pageSize, v)
+            }}
+            style={{ width: 320, maxWidth: '100%' }}
+            allowClear
+          />
+          {(language || module || file_path) && (
+            <Tag color="processing" style={{ margin: 0 }}>
+              {file_path ? `文件: ${file_path.split('/').pop()}` : language ? `语言: ${language}` : `模块: ${module}`}
+            </Tag>
+          )}
+          {min_complexity !== undefined && <Tag color="warning" style={{ margin: 0 }}>复杂度 ≥ {min_complexity}</Tag>}
+        </div>
+        <div className="ws-command-bar__end">
+          <Text type="secondary" className="cm-tabular">共 {total} 个函数</Text>
+        </div>
+      </div>
       {file_path && (
-        <Card size="small" style={{ marginBottom: 12, background: '#fafafa' }}>
-          <Space>
+        <Card size="small" style={{ background: 'var(--surface-subtle)' }}>
+          <Space wrap>
             <GithubOutlined />
             <Text strong>当前文件：</Text>
             <Text code style={{ wordBreak: 'break-all' }}>{toRepoRelativePath(file_path)}</Text>
@@ -510,65 +580,68 @@ function FunctionsListView({
           </Space>
         </Card>
       )}
-      <Table
-        dataSource={data}
-        rowKey={(r) => `${r.file_path}:${r.function_name}:${r.start_line ?? ''}`}
-        loading={loading}
-        size="small"
-        pagination={{
-          current: page,
-          pageSize,
-          total,
-          showSizeChanger: true,
-          showTotal: (t) => `共 ${t} 个函数`,
-          onChange: (p, ps) => {
-            setPage(p)
-            setPageSize(ps)
-          },
-        }}
-        columns={[
-          { title: '函数', dataIndex: 'function_name', width: 220, ellipsis: true },
-          {
-            title: '文件路径',
-            dataIndex: 'file_path',
-            ellipsis: true,
-            render: (v: string) => (
-              <Tooltip title="点击在 GitHub 查看文件">
-                <a
-                  href={githubFileUrl(v)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {v}
-                </a>
-              </Tooltip>
-            ),
-          },
-          { title: '语言', dataIndex: 'language', width: 80, render: (v: string) => <Tag color="blue">{v}</Tag> },
-          { title: '模块', dataIndex: 'module', width: 100, render: (v: string) => <Tag color="green">{v}</Tag> },
-          { title: '圈复杂度', dataIndex: 'cyclomatic_complexity', width: 90, sorter: (a: FunctionDetailItem, b: FunctionDetailItem) => (a.cyclomatic_complexity || 0) - (b.cyclomatic_complexity || 0), render: (v: number) => <Tag color={(v || 0) > 20 ? 'red' : (v || 0) > 15 ? 'orange' : 'green'}>{v}</Tag> },
-          { title: '嵌套深度', dataIndex: 'max_nesting_depth', width: 90 },
-          { title: '函数行数', dataIndex: 'function_lines', width: 90 },
-          {
-            title: '起始行',
-            dataIndex: 'start_line',
-            width: 100,
-            render: (v: number | null, r: FunctionDetailItem) => v && v > 0 ? (
-              <Tooltip title="在 GitHub 查看此函数位置">
-                <a
-                  href={githubFileUrl(r.file_path, v)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <GithubOutlined /> L{v}
-                </a>
-              </Tooltip>
-            ) : '-',
-          },
-        ]}
-      />
+      <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="函数明细表格">
+        <Table
+          dataSource={data}
+          rowKey={(r) => `${r.file_path}:${r.function_name}:${r.start_line ?? ''}`}
+          loading={loading}
+          size="small"
+          scroll={data.length > 0 ? { x: 840 } : undefined}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            showTotal: (t) => `共 ${t} 个函数`,
+            onChange: (p, ps) => {
+              setPage(p)
+              setPageSize(ps)
+            },
+          }}
+          columns={[
+            { title: '函数', dataIndex: 'function_name', width: 220, ellipsis: true },
+            {
+              title: '文件路径',
+              dataIndex: 'file_path',
+              ellipsis: true,
+              render: (v: string) => (
+                <Tooltip title="点击在 GitHub 查看文件">
+                  <a
+                    href={githubFileUrl(v)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {v}
+                  </a>
+                </Tooltip>
+              ),
+            },
+            { title: '语言', dataIndex: 'language', width: 80, render: (v: string) => <Tag color="processing">{v}</Tag> },
+            { title: '模块', dataIndex: 'module', width: 100, render: (v: string) => <Tag color="success">{v}</Tag> },
+            { title: '圈复杂度', dataIndex: 'cyclomatic_complexity', width: 90, sorter: (a: FunctionDetailItem, b: FunctionDetailItem) => (a.cyclomatic_complexity || 0) - (b.cyclomatic_complexity || 0), render: (v: number) => <Tag color={(v || 0) > 20 ? 'error' : (v || 0) > 15 ? 'warning' : 'success'}>{v}</Tag> },
+            { title: '嵌套深度', dataIndex: 'max_nesting_depth', width: 90 },
+            { title: '函数行数', dataIndex: 'function_lines', width: 90 },
+            {
+              title: '起始行',
+              dataIndex: 'start_line',
+              width: 100,
+              render: (v: number | null, r: FunctionDetailItem) => v && v > 0 ? (
+                <Tooltip title="在 GitHub 查看此函数位置">
+                  <a
+                    href={githubFileUrl(r.file_path, v)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <GithubOutlined /> L{v}
+                  </a>
+                </Tooltip>
+              ) : '-',
+            },
+          ]}
+        />
+      </div>
     </div>
   )
 }
@@ -600,8 +673,20 @@ function DrilldownView({
       .finally(() => setLoading(false))
   }, [language, module])
 
-  if (loading) return <Spin />
-  if (!data || !data.has_data) return <Empty description="暂无数据" />
+  if (loading) {
+    return (
+      <div className="cm-center-state">
+        <Spin />
+      </div>
+    )
+  }
+  if (!data || !data.has_data) {
+    return (
+      <div className="cm-center-state">
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
+      </div>
+    )
+  }
 
   const dim = language ? `语言: ${language}` : module ? `模块: ${module}` : '全量'
   return (
@@ -611,14 +696,14 @@ function DrilldownView({
         showIcon
         style={{ marginBottom: 12 }}
         message={
-          <Space split={<span>·</span>}>
+          <Space split={<span>·</span>} wrap>
             <Text strong>{dim}</Text>
-            <span>代码行数: <b>{data.loc.toLocaleString()}</b></span>
-            <span>文件数: <b>{data.file_count}</b></span>
-            <span>函数数: <b>{data.function_count}</b></span>
-            <span>函数总行数: <b>{data.total_function_lines.toLocaleString()}</b></span>
-            <span>平均复杂度: <b>{data.avg_complexity}</b></span>
-            <span>最大复杂度: <b>{data.max_complexity}</b></span>
+            <span>代码行数: <b className="cm-tabular">{data.loc.toLocaleString()}</b></span>
+            <span>文件数: <b className="cm-tabular">{data.file_count}</b></span>
+            <span>函数数: <b className="cm-tabular">{data.function_count}</b></span>
+            <span>函数总行数: <b className="cm-tabular">{data.total_function_lines.toLocaleString()}</b></span>
+            <span>平均复杂度: <b className="cm-tabular">{data.avg_complexity}</b></span>
+            <span>最大复杂度: <b className="cm-tabular">{data.max_complexity}</b></span>
           </Space>
         }
       />
@@ -626,74 +711,96 @@ function DrilldownView({
         <Button icon={<FileTextOutlined />} onClick={onViewFiles}>查看文件列表</Button>
         <Button icon={<FunctionOutlined />} onClick={onViewFunctions}>查看函数列表</Button>
       </Space>
-      <Row gutter={16}>
-        <Col span={12}>
-          <Card title="Top 复杂度文件" size="small" extra={<Text type="secondary" style={{ fontSize: 12 }}>点击查看函数 / GitHub</Text>}>
-            <Table
-              dataSource={data.top_files}
-              rowKey="file_path"
-              size="small"
-              pagination={false}
-              onRow={(r) => ({ onClick: () => onOpenFile(r.file_path), style: { cursor: 'pointer' } })}
-              columns={[
-                { title: '文件', dataIndex: 'file_path', ellipsis: true },
-                { title: '函数数', dataIndex: 'function_count', width: 70 },
-                { title: '总复杂度', dataIndex: 'total_complexity', width: 80 },
-                {
-                  title: 'GitHub',
-                  width: 70,
-                  render: (_: unknown, r: FileAggItem) => (
-                    <Tooltip title="在 GitHub 查看（main 分支）">
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<GithubOutlined />}
-                        href={githubFileUrl(r.file_path)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                    </Tooltip>
-                  ),
-                },
-              ]}
-            />
-          </Card>
-        </Col>
-        <Col span={12}>
-          <Card title="Top 复杂度函数" size="small" extra={<Text type="secondary" style={{ fontSize: 12 }}>点击查看文件函数</Text>}>
-            <Table
-              dataSource={data.top_functions}
-              rowKey={(r) => `${r.file_path}:${r.function_name}:${r.start_line ?? ''}`}
-              size="small"
-              pagination={false}
-              onRow={(r) => ({ onClick: () => onOpenFile(r.file_path), style: { cursor: 'pointer' } })}
-              columns={[
-                { title: '函数', dataIndex: 'function_name', ellipsis: true },
-                { title: '文件', dataIndex: 'file_path', ellipsis: true },
-                { title: '复杂度', dataIndex: 'cyclomatic_complexity', width: 70, render: (v: number) => <Tag color={(v || 0) > 20 ? 'red' : 'orange'}>{v}</Tag> },
-                {
-                  title: 'GitHub',
-                  width: 70,
-                  render: (_: unknown, r: FunctionDetailItem) => (
-                    <Tooltip title={r.start_line ? `在 GitHub 查看第 ${r.start_line} 行` : '在 GitHub 查看'}>
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<GithubOutlined />}
-                        href={githubFileUrl(r.file_path, r.start_line)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                    </Tooltip>
-                  ),
-                },
-              ]}
-            />
-          </Card>
-        </Col>
-      </Row>
+      <div className="ws-bento-2col">
+        <section className="ws-section-card ws-section-card--flush">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">Top 复杂度文件</div>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" style={{ fontSize: 12 }}>点击查看函数 / GitHub</Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Top 复杂度文件表">
+              <Table
+                dataSource={data.top_files}
+                rowKey="file_path"
+                size="small"
+                pagination={false}
+                onRow={(r) => ({ onClick: () => onOpenFile(r.file_path), style: { cursor: 'pointer' } })}
+                columns={[
+                  { title: '文件', dataIndex: 'file_path', ellipsis: true },
+                  { title: '函数数', dataIndex: 'function_count', width: 70 },
+                  { title: '总复杂度', dataIndex: 'total_complexity', width: 80 },
+                  {
+                    title: 'GitHub',
+                    width: 70,
+                    render: (_: unknown, r: FileAggItem) => (
+                      <Tooltip title="在 GitHub 查看（main 分支）">
+                        <Button
+                          type="link"
+                          size="small"
+                          icon={<GithubOutlined />}
+                          aria-label={`在 GitHub 查看 ${r.file_path}`}
+                          href={githubFileUrl(r.file_path)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      </Tooltip>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          </div>
+        </section>
+        <section className="ws-section-card ws-section-card--flush">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">Top 复杂度函数</div>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" style={{ fontSize: 12 }}>点击查看文件函数</Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Top 复杂度函数表">
+              <Table
+                dataSource={data.top_functions}
+                rowKey={(r) => `${r.file_path}:${r.function_name}:${r.start_line ?? ''}`}
+                size="small"
+                pagination={false}
+                onRow={(r) => ({ onClick: () => onOpenFile(r.file_path), style: { cursor: 'pointer' } })}
+                columns={[
+                  { title: '函数', dataIndex: 'function_name', ellipsis: true },
+                  { title: '文件', dataIndex: 'file_path', ellipsis: true },
+                  { title: '复杂度', dataIndex: 'cyclomatic_complexity', width: 70, render: (v: number) => <Tag color={(v || 0) > 20 ? 'error' : 'warning'}>{v}</Tag> },
+                  {
+                    title: 'GitHub',
+                    width: 70,
+                    render: (_: unknown, r: FunctionDetailItem) => (
+                      <Tooltip title={r.start_line ? `在 GitHub 查看第 ${r.start_line} 行` : '在 GitHub 查看'}>
+                        <Button
+                          type="link"
+                          size="small"
+                          icon={<GithubOutlined />}
+                          aria-label={r.start_line ? `在 GitHub 查看 ${r.function_name} 第 ${r.start_line} 行` : `在 GitHub 查看 ${r.function_name}`}
+                          href={githubFileUrl(r.file_path, r.start_line)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      </Tooltip>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
   )
 }
@@ -773,7 +880,7 @@ function DrillModal({
       onCancel={onClose}
       footer={null}
       width={1000}
-      destroyOnClose
+      destroyOnHidden
     >
       {stack.length > 1 && <DrillBreadcrumb stack={stack} onJump={jump} />}
       {renderView()}
@@ -782,6 +889,8 @@ function DrillModal({
 }
 
 function CodeMetricsBoard() {
+  const ct = useChartTheme()
+  const axisProps = rechartsAxisProps(ct)
   const [activeTab, setActiveTab] = useState('overview')
   const [period, setPeriod] = useState(30)
   const [loading, setLoading] = useState(false)
@@ -811,17 +920,50 @@ function CodeMetricsBoard() {
 
   const openDrill = (title: string, view: DrillView) => setDrillState({ open: true, title, stack: [view] })
 
+  const openTrendSnapshotModal = (data: TrendItem & { fixme_count?: number; hack_count?: number }) => {
+    const todoTotal = (data.todo_count ?? 0) + (data.fixme_count ?? 0) + (data.hack_count ?? 0)
+    setDetailModal({
+      visible: true,
+      title: `快照详情: ${data.date}`,
+      content: (
+        <Row gutter={[16, 16]} className="cm-kpi-row">
+          <Col xs={12} sm={8} md={6}><div className="cm-kpi-tile"><Statistic title="代码行数" value={data.total_loc} /></div></Col>
+          <Col xs={12} sm={8} md={6}><div className="cm-kpi-tile"><Statistic title="函数总数" value={data.total_functions} /></div></Col>
+          <Col xs={12} sm={8} md={6}><div className="cm-kpi-tile"><Statistic title="健康度" value={data.health_score} /></div></Col>
+          <Col xs={12} sm={8} md={6}><div className="cm-kpi-tile"><Statistic title="超大复杂度" value={data.cc_huge_count} /></div></Col>
+          <Col xs={12} sm={8} md={6}><div className="cm-kpi-tile"><Statistic title="重复率" value={data.dup_ratio} suffix="%" /></div></Col>
+          <Col xs={12} sm={8} md={6}><div className="cm-kpi-tile"><Statistic title="Lint错误" value={data.lint_errors} /></div></Col>
+          <Col xs={12} sm={8} md={6}>
+            <div className="cm-kpi-tile">
+              <Tooltip title="趋势快照中的 TODO / FIXME / HACK 合计总数">
+                <Statistic title="TODO/FIXME（含 HACK）" value={todoTotal} />
+              </Tooltip>
+            </div>
+          </Col>
+        </Row>
+      ),
+    })
+  }
+
   const ensureComplexity = async () => {
-    if (complexity.length === 0) {
-      try { const r = await getComplexity(100); setComplexity(r.items) } catch { /* ignore */ }
+    if (complexity.length > 0) return complexity
+    try {
+      const r = await getComplexity(100)
+      setComplexity(r.items)
+      return r.items
+    } catch {
+      return complexity
     }
-    return complexity
   }
   const ensureDuplication = async () => {
-    if (duplication.length === 0) {
-      try { const r = await getDuplication(100); setDuplication(r.items) } catch { /* ignore */ }
+    if (duplication.length > 0) return duplication
+    try {
+      const r = await getDuplication(100)
+      setDuplication(r.items)
+      return r.items
+    } catch {
+      return duplication
     }
-    return duplication
   }
 
 
@@ -871,11 +1013,15 @@ function CodeMetricsBoard() {
   ] : []
 
   const languagePieData = overview?.language_loc
-    ? Object.entries(groupLanguageLoc(overview.language_loc)).map(([name, value]) => ({ name, value }))
+    ? Object.entries(groupLanguageLoc(overview.language_loc))
+        .filter(([, value]) => value > 0)
+        .map(([name, value]) => ({ name, value }))
     : []
 
   const modulePieData = overview?.module_loc
-    ? Object.entries(overview.module_loc).map(([name, value]) => ({ name, value }))
+    ? Object.entries(overview.module_loc)
+        .filter(([, value]) => value > 0)
+        .map(([name, value]) => ({ name, value }))
     : []
 
   const tabItems = [
@@ -885,209 +1031,337 @@ function CodeMetricsBoard() {
       children: (
         <Spin spinning={loading}>
           {!overview?.has_data ? (
-            <Empty description="暂无代码度量数据，请等待 CI 采集" />
+            <section className="ws-section-card">
+              <div className="ws-empty-state">
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="暂无代码度量数据，请等待 CI 采集"
+                />
+              </div>
+            </section>
           ) : (
-            <>
-              <Row gutter={16} style={{ marginBottom: 16 }}>
-                <Col span={4}><Card><Statistic title="健康度评分" value={overview.health_score || 0} suffix="/100" valueStyle={{ color: (overview.health_score || 0) >= 80 ? '#52c41a' : (overview.health_score || 0) >= 60 ? '#faad14' : '#ff4d4f' }} /></Card></Col>
-                <Col span={4}>
-                  <Card hoverable onClick={() => openDrill('代码行数分布', { kind: 'loc-breakdown' })}>
-                    <Statistic title="代码行数" value={overview.metrics?.total_loc || 0} />
-                    <Text type="secondary" style={{ fontSize: 12 }}>点击查看语言/模块分布</Text>
-                  </Card>
-                </Col>
-                <Col span={4}>
-                  <Card hoverable onClick={() => openDrill('函数总数明细', { kind: 'functions' })}>
-                    <Statistic title="函数总数" value={overview.metrics?.total_functions || 0} />
-                    <Text type="secondary" style={{ fontSize: 12 }}>点击查看函数列表</Text>
-                  </Card>
-                </Col>
-                <Col span={4}>
-                  <Card hoverable onClick={() => openDrill('文件总数明细', { kind: 'files' })}>
-                    <Statistic title="文件总数" value={overview.metrics?.total_files || 0} />
-                    <Text type="secondary" style={{ fontSize: 12 }}>点击查看文件列表</Text>
-                  </Card>
-                </Col>
-                <Col span={4}>
-                  <Card hoverable onClick={async () => {
+            <div className="ws-stack">
+              <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="代码度量核心指标">
+                <div className="ws-kpi-item">
+                  <Statistic
+                    title="健康度评分"
+                    value={overview.health_score || 0}
+                    suffix="/100"
+                    valueStyle={{
+                      color:
+                        (overview.health_score || 0) >= 80
+                          ? 'var(--cm-success)'
+                          : (overview.health_score || 0) >= 60
+                            ? 'var(--cm-warning)'
+                            : 'var(--cm-danger)',
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="ws-kpi-item ws-kpi-item--interactive"
+                  onClick={() => openDrill('代码行数分布', { kind: 'loc-breakdown' })}
+                >
+                  <Statistic title="代码行数" value={overview.metrics?.total_loc || 0} />
+                  <Text type="secondary" style={{ fontSize: 12 }}>点击查看语言/模块分布</Text>
+                </button>
+                <button
+                  type="button"
+                  className="ws-kpi-item ws-kpi-item--interactive"
+                  onClick={() => openDrill('函数总数明细', { kind: 'functions' })}
+                >
+                  <Statistic title="函数总数" value={overview.metrics?.total_functions || 0} />
+                  <Text type="secondary" style={{ fontSize: 12 }}>点击查看函数列表</Text>
+                </button>
+                <button
+                  type="button"
+                  className="ws-kpi-item ws-kpi-item--interactive"
+                  onClick={() => openDrill('文件总数明细', { kind: 'files' })}
+                >
+                  <Statistic title="文件总数" value={overview.metrics?.total_files || 0} />
+                  <Text type="secondary" style={{ fontSize: 12 }}>点击查看文件列表</Text>
+                </button>
+                <button
+                  type="button"
+                  className="ws-kpi-item ws-kpi-item--interactive"
+                  onClick={async () => {
                     const items = await ensureComplexity()
                     setDetailModal({
                       visible: true,
                       title: '超大复杂度函数列表',
                       content: (
-                        <Table
-                          dataSource={items}
-                          rowKey={(r) => `${r.file_path}:${r.function_name}`}
-                          columns={[
-                            { title: '函数', dataIndex: 'function_name', width: 200 },
-                            { title: '文件', dataIndex: 'file_path', ellipsis: true },
-                            { title: '复杂度', dataIndex: 'cyclomatic_complexity', width: 80, render: (v: number) => <Tag color={(v || 0) > 20 ? 'red' : 'orange'}>{v}</Tag> },
-                          ]}
-                          pagination={{ pageSize: 10 }}
-                        />
+                        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="超大复杂度函数列表">
+                          <Table
+                            dataSource={items}
+                            rowKey={(r) => `${r.file_path}:${r.function_name}`}
+                            columns={[
+                              { title: '函数', dataIndex: 'function_name', width: 200 },
+                              { title: '文件', dataIndex: 'file_path', ellipsis: true },
+                              { title: '复杂度', dataIndex: 'cyclomatic_complexity', width: 80, render: (v: number) => <Tag color={(v || 0) > 20 ? 'error' : 'warning'}>{v}</Tag> },
+                            ]}
+                            pagination={{ pageSize: 10 }}
+                          />
+                        </div>
                       ),
                     })
-                  }}>
-                    <Statistic title="超大复杂度函数" value={overview.metrics?.cc_huge_count || 0} valueStyle={{ color: (overview.metrics?.cc_huge_count || 0) > 0 ? '#ff4d4f' : '#52c41a' }} />
-                  </Card>
-                </Col>
-                <Col span={4}>
-                  <Card hoverable onClick={async () => {
+                  }}
+                >
+                  <Statistic
+                    title="超大复杂度函数"
+                    value={overview.metrics?.cc_huge_count || 0}
+                    valueStyle={{ color: (overview.metrics?.cc_huge_count || 0) > 0 ? 'var(--cm-danger)' : 'var(--cm-success)' }}
+                  />
+                </button>
+                <button
+                  type="button"
+                  className="ws-kpi-item ws-kpi-item--interactive"
+                  onClick={async () => {
                     const items = await ensureDuplication()
                     setDetailModal({
                       visible: true,
                       title: '重复代码块列表',
                       content: (
-                        <Table
-                          dataSource={items}
-                          rowKey={(r) => `${r.file_a}:${r.file_b}`}
-                          columns={[
-                            { title: '文件 A', dataIndex: 'file_a', ellipsis: true },
-                            { title: '文件 B', dataIndex: 'file_b', ellipsis: true },
-                            { title: '重复行数', dataIndex: 'lines', width: 100 },
-                            { title: '代码片段', dataIndex: 'fragment', ellipsis: true, width: 300 },
-                          ]}
-                          pagination={{ pageSize: 10 }}
-                        />
+                        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="重复代码块列表">
+                          <Table
+                            dataSource={items}
+                            rowKey={(r) => `${r.file_a}:${r.file_b}`}
+                            columns={[
+                              { title: '文件 A', dataIndex: 'file_a', ellipsis: true },
+                              { title: '文件 B', dataIndex: 'file_b', ellipsis: true },
+                              { title: '重复行数', dataIndex: 'lines', width: 100 },
+                              { title: '代码片段', dataIndex: 'fragment', ellipsis: true, width: 300 },
+                            ]}
+                            pagination={{ pageSize: 10 }}
+                          />
+                        </div>
                       ),
                     })
-                  }}>
-                    <Statistic title="重复率" value={overview.metrics?.dup_ratio || 0} precision={2} suffix="%" valueStyle={{ color: (overview.metrics?.dup_ratio || 0) > 10 ? '#ff4d4f' : '#52c41a' }} />
-                  </Card>
-                </Col>
-              </Row>
+                  }}
+                >
+                  <Statistic
+                    title="重复率"
+                    value={overview.metrics?.dup_ratio || 0}
+                    precision={2}
+                    suffix="%"
+                    valueStyle={{ color: (overview.metrics?.dup_ratio || 0) > 10 ? 'var(--cm-danger)' : 'var(--cm-success)' }}
+                  />
+                </button>
+              </section>
 
-              <Row gutter={16}>
-                <Col span={12}>
-                  <Card title="健康度雷达图" size="small">
-                    <ResponsiveContainer width="100%" height={300}>
-                      <RadarChart data={radarData}>
-                        <PolarGrid />
-                        <PolarAngleAxis dataKey="dimension" />
-                        <PolarRadiusAxis domain={[0, 100]} />
-                        <Radar name="评分" dataKey="score" stroke="#1677ff" fill="#1677ff" fillOpacity={0.6} />
-                      </RadarChart>
-                    </ResponsiveContainer>
-                  </Card>
-                </Col>
-                <Col span={6}>
-                  <Card title="语言分布" size="small" hoverable>
-                    <ResponsiveContainer width="100%" height={300}>
-                      <PieChart>
-                        <Pie
-                          data={languagePieData}
-                          dataKey="value"
-                          nameKey="name"
-                          cx="50%"
-                          cy="50%"
-                          outerRadius={80}
-                          label={(e) => e.name}
-                          onClick={(e) => {
-                            if (e && e.name) openDrill(`语言下钻: ${e.name}`, { kind: 'drilldown', language: e.name })
-                          }}
-                        >
-                          {languagePieData.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
-                        </Pie>
-                        <RechartsTooltip />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </Card>
-                </Col>
-                <Col span={6}>
-                  <Card title="模块分布" size="small" hoverable>
-                    <ResponsiveContainer width="100%" height={300}>
-                      <PieChart>
-                        <Pie
-                          data={modulePieData}
-                          dataKey="value"
-                          nameKey="name"
-                          cx="50%"
-                          cy="50%"
-                          outerRadius={80}
-                          label={(e) => e.name}
-                          onClick={(e) => {
-                            if (e && e.name) openDrill(`模块下钻: ${e.name}`, { kind: 'drilldown', module: e.name })
-                          }}
-                        >
-                          {modulePieData.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
-                        </Pie>
-                        <RechartsTooltip />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </Card>
-                </Col>
-              </Row>
-
-              <Card title="更多指标" size="small" style={{ marginTop: 16 }}>
-                <Row gutter={16}>
-                  <Col span={4}><Statistic title="平均复杂度" value={overview.metrics?.cc_per_method || 0} precision={1} /></Col>
-                  <Col span={4}><Statistic title="最大复杂度" value={overview.metrics?.cc_maximum || 0} /></Col>
-                  <Col span={4}><Statistic title="重复块数" value={overview.metrics?.dup_blocks || 0} /></Col>
-                  <Col span={4}><Statistic title="Lint 错误" value={overview.metrics?.lint_errors || 0} /></Col>
-                  <Col span={4}>
-                    <div style={{ cursor: 'pointer' }} onClick={() => {
-                      setDetailModal({
-                        visible: true,
-                        title: 'TODO / FIXME 统计',
-                        content: (
-                          <Row gutter={16}>
-                            <Col span={12}><Statistic title="TODO" value={overview.metrics?.todo_count || 0} /></Col>
-                            <Col span={12}><Statistic title="FIXME" value={overview.metrics?.fixme_count || 0} /></Col>
-                          </Row>
-                        ),
-                      })
-                    }}>
-                      <Statistic title="TODO/FIXME" value={(overview.metrics?.todo_count || 0) + (overview.metrics?.fixme_count || 0)} />
+              <div className="ws-bento-3col">
+                <section className="ws-section-card">
+                  <div className="ws-section-header">
+                    <div className="ws-section-header__copy">
+                      <div className="ws-section-title">健康度雷达图</div>
                     </div>
-                  </Col>
-                </Row>
-                <Row gutter={16} style={{ marginTop: 16 }}>
-                  <Col span={8}><Statistic title="TODO" value={overview.metrics?.todo_count || 0} /></Col>
-                  <Col span={8}><Statistic title="FIXME" value={overview.metrics?.fixme_count || 0} /></Col>
-                  <Col span={8}><Statistic title="Lint 错误" value={overview.metrics?.lint_errors || 0} /></Col>
-                </Row>
-              </Card>
+                  </div>
+                  <div className="ws-section-body">
+                    {radarData.length > 0 ? (
+                      <div className="ws-chart-stage">
+                        <ResponsiveContainer width="100%" height={300}>
+                          <RadarChart data={radarData}>
+                            <PolarGrid stroke={ct.grid} />
+                            <PolarAngleAxis dataKey="dimension" tick={{ fill: ct.textSecondary }} />
+                            <PolarRadiusAxis domain={[0, 100]} tick={{ fill: ct.textSecondary }} axisLine={false} />
+                            <RechartsTooltip {...rechartsTooltipProps(ct)} />
+                            <Radar
+                              name="评分"
+                              dataKey="score"
+                              stroke={ct.primary}
+                              fill={ct.primary}
+                              fillOpacity={ct.isDark ? 0.35 : 0.25}
+                            />
+                          </RadarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    ) : (
+                      <div className="ws-empty-state">
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无健康度评分数据" />
+                      </div>
+                    )}
+                  </div>
+                </section>
+                <section className="ws-section-card">
+                  <div className="ws-section-header">
+                    <div className="ws-section-header__copy">
+                      <div className="ws-section-title">语言分布</div>
+                    </div>
+                    {languagePieData.length > 0 && (
+                      <div className="ws-section-actions">
+                        <Text type="secondary" style={{ fontSize: 12 }}>点击扇区下钻</Text>
+                      </div>
+                    )}
+                  </div>
+                  <div className="ws-section-body">
+                    {languagePieData.length > 0 ? (
+                      <div className="ws-chart-stage">
+                        <ResponsiveContainer width="100%" height={300}>
+                          <PieChart>
+                            <Pie
+                              data={languagePieData}
+                              dataKey="value"
+                              nameKey="name"
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={48}
+                              outerRadius={82}
+                              paddingAngle={1}
+                              onClick={(e) => {
+                                if (e && e.name) openDrill(`语言下钻: ${e.name}`, { kind: 'drilldown', language: e.name })
+                              }}
+                            >
+                              {languagePieData.map((_, i) => <Cell key={i} fill={ct.series[i % ct.series.length]} />)}
+                            </Pie>
+                            <Legend wrapperStyle={{ color: ct.textSecondary }} />
+                            <RechartsTooltip
+                              {...rechartsTooltipProps(ct)}
+                              formatter={(v) => `${Number(v).toLocaleString()} 行`}
+                            />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                    ) : (
+                      <div className="ws-empty-state">
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无语言分布数据" />
+                      </div>
+                    )}
+                  </div>
+                </section>
+                <section className="ws-section-card">
+                  <div className="ws-section-header">
+                    <div className="ws-section-header__copy">
+                      <div className="ws-section-title">模块分布</div>
+                    </div>
+                    {modulePieData.length > 0 && (
+                      <div className="ws-section-actions">
+                        <Text type="secondary" style={{ fontSize: 12 }}>点击扇区下钻</Text>
+                      </div>
+                    )}
+                  </div>
+                  <div className="ws-section-body">
+                    {modulePieData.length > 0 ? (
+                      <div className="ws-chart-stage">
+                        <ResponsiveContainer width="100%" height={300}>
+                          <PieChart>
+                            <Pie
+                              data={modulePieData}
+                              dataKey="value"
+                              nameKey="name"
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={48}
+                              outerRadius={82}
+                              paddingAngle={1}
+                              onClick={(e) => {
+                                if (e && e.name) openDrill(`模块下钻: ${e.name}`, { kind: 'drilldown', module: e.name })
+                              }}
+                            >
+                              {modulePieData.map((_, i) => <Cell key={i} fill={ct.series[i % ct.series.length]} />)}
+                            </Pie>
+                            <Legend wrapperStyle={{ color: ct.textSecondary }} />
+                            <RechartsTooltip
+                              {...rechartsTooltipProps(ct)}
+                              formatter={(v) => `${Number(v).toLocaleString()} 行`}
+                            />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                    ) : (
+                      <div className="ws-empty-state">
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无模块分布数据" />
+                      </div>
+                    )}
+                  </div>
+                </section>
+              </div>
+
+              <section className="ws-section-card ws-section-card--flush">
+                <div className="ws-section-header">
+                  <div className="ws-section-header__copy">
+                    <div className="ws-section-title">更多指标</div>
+                  </div>
+                </div>
+                <div className="ws-section-body">
+                  <div className="ws-kpi-band ws-kpi-band--cols-5 cm-embedded-kpi-band" aria-label="更多代码质量指标">
+                    <Statistic title="平均复杂度" value={overview.metrics?.cc_per_method || 0} precision={1} />
+                    <Statistic title="最大复杂度" value={overview.metrics?.cc_maximum || 0} />
+                    <Statistic title="重复块数" value={overview.metrics?.dup_blocks || 0} />
+                    <Statistic title="Lint 错误" value={overview.metrics?.lint_errors || 0} />
+                    <button
+                      type="button"
+                      className="ws-kpi-item ws-kpi-item--interactive"
+                      onClick={() => {
+                        const todoCount = overview.metrics?.todo_count || 0
+                        const fixmeCount = overview.metrics?.fixme_count || 0
+                        setDetailModal({
+                          visible: true,
+                          title: 'TODO / FIXME 统计',
+                          content: (
+                            <div className="ws-kpi-band ws-kpi-band--cols-3">
+                              <Statistic title="TODO/FIXME 合计" value={todoCount + fixmeCount} />
+                              <Statistic title="TODO" value={todoCount} />
+                              <Statistic title="FIXME" value={fixmeCount} />
+                            </div>
+                          ),
+                        })
+                      }}
+                    >
+                      <Statistic title="TODO/FIXME" value={(overview.metrics?.todo_count || 0) + (overview.metrics?.fixme_count || 0)} />
+                      <Text type="secondary" style={{ fontSize: 12 }}>点击查看明细</Text>
+                    </button>
+                  </div>
+                </div>
+              </section>
 
               {derived && (
-                <Card title="PR 衍生指标" size="small" style={{ marginTop: 16 }}>
-                  <Row gutter={16}>
-                    <Col span={4}><Statistic title="PR 总数" value={derived.pr_count} /></Col>
-                    <Col span={4}><Statistic title="新增行数" value={derived.total_additions} /></Col>
-                    <Col span={4}><Statistic title="删除行数" value={derived.total_deletions} /></Col>
-                  </Row>
-                  <Row gutter={16} style={{ marginTop: 16 }}>
-                    <Col span={12}>
-                      <Text strong>PR 大小分布</Text>
-                      <div style={{ marginTop: 8 }}>
-                        {Object.entries(derived.size_distribution).map(([k, v]) => (
-                          <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                            <Text>{k}</Text>
-                            <Tag>{v}</Tag>
-                          </div>
-                        ))}
+                <section className="ws-section-card">
+                  <div className="ws-section-header">
+                    <div className="ws-section-header__copy">
+                      <div className="ws-section-title">PR 衍生指标</div>
+                    </div>
+                  </div>
+                  <div className="ws-section-body">
+                    <div className="ws-stack">
+                      <div className="ws-kpi-band ws-kpi-band--cols-3" aria-label="PR 变更规模">
+                        <Statistic title="PR 总数" value={derived.pr_count} />
+                        <Statistic title="新增行数" value={derived.total_additions} />
+                        <Statistic title="删除行数" value={derived.total_deletions} />
                       </div>
-                    </Col>
-                    <Col span={12}>
-                      <Text strong>修改类型分布</Text>
-                      <div style={{ marginTop: 8 }}>
-                        {Object.entries(derived.type_distribution).map(([k, v]) => (
-                          <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                            <Text>{k}</Text>
-                            <Tag>{v}</Tag>
+                      <div className="ws-bento-2col">
+                        <div className="cm-dist-box">
+                          <Text strong>PR 大小分布</Text>
+                          <div className="cm-dist-list">
+                            {Object.entries(derived.size_distribution).map(([k, v]) => (
+                              <div key={k} className="cm-dist-row">
+                                <Text>{k}</Text>
+                                <Tag className="cm-tabular" style={{ marginInlineEnd: 0 }}>{v}</Tag>
+                              </div>
+                            ))}
                           </div>
-                        ))}
+                        </div>
+                        <div className="cm-dist-box">
+                          <Text strong>修改类型分布</Text>
+                          <div className="cm-dist-list">
+                            {Object.entries(derived.type_distribution).map(([k, v]) => (
+                              <div key={k} className="cm-dist-row">
+                                <Text>{k}</Text>
+                                <Tag className="cm-tabular" style={{ marginInlineEnd: 0 }}>{v}</Tag>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
                       </div>
-                    </Col>
-                  </Row>
-                </Card>
+                    </div>
+                  </div>
+                </section>
               )}
 
-              <div style={{ marginTop: 8, textAlign: 'right' }}>
+              <div className="cm-snapshot-footer">
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   快照日期: {overview.snapshot_date} | 状态: {overview.collection_status}
                 </Text>
               </div>
-            </>
+            </div>
           )}
         </Spin>
       ),
@@ -1097,48 +1371,62 @@ function CodeMetricsBoard() {
       label: '复杂度',
       children: (
         <Spin spinning={tabLoading}>
-          <Table
-            dataSource={complexity}
-            rowKey={(r) => `${r.file_path}:${r.function_name}`}
-            expandable={{
-              expandedRowKeys: expandedFile ? [expandedFile] : [],
-              onExpand: async (expanded: boolean, record: ComplexityItem) => {
-                if (expanded) {
-                  setExpandedFile(`${record.file_path}:${record.function_name}`)
-                  try {
-                    const r = await getFileComplexity(record.file_path)
-                    setFileFunctions(r.items)
-                  } catch { setFileFunctions([]) }
-                } else {
-                  setExpandedFile(null)
-                }
-              },
-              expandedRowRender: () => (
-                <Table
-                  dataSource={fileFunctions}
-                  rowKey="function_name"
-                  size="small"
-                  columns={[
-                    { title: '函数', dataIndex: 'function_name', width: 250 },
-                    { title: '复杂度', dataIndex: 'cyclomatic_complexity', width: 80 },
-                    { title: '嵌套深度', dataIndex: 'max_nesting_depth', width: 80 },
-                    { title: '行数', dataIndex: 'function_lines', width: 80 },
-                    { title: '起始行', dataIndex: 'start_line', width: 80 },
-                  ]}
-                  pagination={false}
-                />
-              ),
-            }}
-            columns={[
-              { title: '函数', dataIndex: 'function_name', width: 200 },
-              { title: '文件', dataIndex: 'file_path', width: 300, ellipsis: true },
-              { title: '语言', dataIndex: 'language', width: 80, render: (v: string) => v ? <Tag color={v === 'Python' ? 'blue' : 'orange'}>{v}</Tag> : '-' },
-              { title: '圈复杂度', dataIndex: 'cyclomatic_complexity', width: 100, sorter: (a: ComplexityItem, b: ComplexityItem) => (a.cyclomatic_complexity || 0) - (b.cyclomatic_complexity || 0), render: (v: number) => <Tag color={(v || 0) > 20 ? 'red' : (v || 0) > 15 ? 'orange' : 'green'}>{v}</Tag> },
-              { title: '嵌套深度', dataIndex: 'max_nesting_depth', width: 100 },
-              { title: '函数行数', dataIndex: 'function_lines', width: 100 },
-            ]}
-            pagination={{ pageSize: 20 }}
-          />
+          <section className="ws-section-card ws-section-card--flush">
+            <div className="ws-section-body">
+              {complexity.length === 0 ? (
+                <div className="ws-empty-state">
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无复杂度数据" />
+                </div>
+              ) : (
+                <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="函数圈复杂度列表">
+                  <Table
+                    dataSource={complexity}
+                    rowKey={(r) => `${r.file_path}:${r.function_name}`}
+                    size="small"
+                    scroll={{ x: 880 }}
+                    expandable={{
+                      expandedRowKeys: expandedFile ? [expandedFile] : [],
+                      onExpand: async (expanded: boolean, record: ComplexityItem) => {
+                        if (expanded) {
+                          setExpandedFile(`${record.file_path}:${record.function_name}`)
+                          try {
+                            const r = await getFileComplexity(record.file_path)
+                            setFileFunctions(r.items)
+                          } catch { setFileFunctions([]) }
+                        } else {
+                          setExpandedFile(null)
+                        }
+                      },
+                      expandedRowRender: () => (
+                        <Table
+                          dataSource={fileFunctions}
+                          rowKey="function_name"
+                          size="small"
+                          columns={[
+                            { title: '函数', dataIndex: 'function_name', width: 250 },
+                            { title: '复杂度', dataIndex: 'cyclomatic_complexity', width: 80 },
+                            { title: '嵌套深度', dataIndex: 'max_nesting_depth', width: 80 },
+                            { title: '行数', dataIndex: 'function_lines', width: 80 },
+                            { title: '起始行', dataIndex: 'start_line', width: 80 },
+                          ]}
+                          pagination={false}
+                        />
+                      ),
+                    }}
+                    columns={[
+                      { title: '函数', dataIndex: 'function_name', width: 200 },
+                      { title: '文件', dataIndex: 'file_path', width: 300, ellipsis: true },
+                      { title: '语言', dataIndex: 'language', width: 80, render: (v: string) => v ? <Tag color={v === 'Python' ? 'processing' : 'warning'}>{v}</Tag> : '-' },
+                      { title: '圈复杂度', dataIndex: 'cyclomatic_complexity', width: 100, sorter: (a: ComplexityItem, b: ComplexityItem) => (a.cyclomatic_complexity || 0) - (b.cyclomatic_complexity || 0), render: (v: number) => <Tag color={(v || 0) > 20 ? 'error' : (v || 0) > 15 ? 'warning' : 'success'}>{v}</Tag> },
+                      { title: '嵌套深度', dataIndex: 'max_nesting_depth', width: 100 },
+                      { title: '函数行数', dataIndex: 'function_lines', width: 100 },
+                    ]}
+                    pagination={{ pageSize: 20 }}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
         </Spin>
       ),
     },
@@ -1147,17 +1435,31 @@ function CodeMetricsBoard() {
       label: '重复率',
       children: (
         <Spin spinning={tabLoading}>
-          <Table
-            dataSource={duplication}
-            rowKey={(r) => `${r.file_a}:${r.file_b}`}
-            columns={[
-              { title: '文件 A', dataIndex: 'file_a', ellipsis: true },
-              { title: '文件 B', dataIndex: 'file_b', ellipsis: true },
-              { title: '重复行数', dataIndex: 'lines', width: 100, sorter: (a: DuplicationItem, b: DuplicationItem) => a.lines - b.lines },
-              { title: '代码片段', dataIndex: 'fragment', ellipsis: true, width: 300 },
-            ]}
-            pagination={{ pageSize: 20 }}
-          />
+          <section className="ws-section-card ws-section-card--flush">
+            <div className="ws-section-body">
+              {duplication.length === 0 ? (
+                <div className="ws-empty-state">
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无重复率数据" />
+                </div>
+              ) : (
+                <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="代码重复率列表">
+                  <Table
+                    dataSource={duplication}
+                    rowKey={(r) => `${r.file_a}:${r.file_b}`}
+                    size="small"
+                    scroll={{ x: 760 }}
+                    columns={[
+                      { title: '文件 A', dataIndex: 'file_a', ellipsis: true },
+                      { title: '文件 B', dataIndex: 'file_b', ellipsis: true },
+                      { title: '重复行数', dataIndex: 'lines', width: 100, sorter: (a: DuplicationItem, b: DuplicationItem) => a.lines - b.lines },
+                      { title: '代码片段', dataIndex: 'fragment', ellipsis: true, width: 300 },
+                    ]}
+                    pagination={{ pageSize: 20 }}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
         </Spin>
       ),
     },
@@ -1166,47 +1468,69 @@ function CodeMetricsBoard() {
       label: '热力图',
       children: (
         <Spin spinning={tabLoading}>
-          <Button icon={<SyncOutlined />} loading={syncing} onClick={async () => {
-            setSyncing(true)
-            try {
-              const r = await syncHeatmap(30)
-              message.success(`同步完成: ${r.updated} 个文件`)
-              const h = await getHeatmap(50)
-              setHeatmap(h.items)
-            } catch { message.error('同步失败') }
-            finally { setSyncing(false) }
-          }} style={{ marginBottom: 16 }}>从 PR 数据同步热力图</Button>
-          <Table
-            dataSource={heatmap}
-            rowKey="file_path"
-            columns={[
-              { title: '文件路径', dataIndex: 'file_path', ellipsis: true },
-              { title: '变更次数', dataIndex: 'change_count', width: 100, sorter: (a: HeatmapItem, b: HeatmapItem) => a.change_count - b.change_count, render: (v: number) => <Tag color={v > 20 ? 'red' : v > 10 ? 'orange' : 'blue'}>{v}</Tag> },
-              { title: 'Bug 修复次数', dataIndex: 'bug_fix_count', width: 120 },
-              { title: '最后变更', dataIndex: 'last_changed', width: 180 },
-            ]}
-            onRow={(record: HeatmapItem) => ({
-              onClick: async () => {
-                try {
-                  const detail = await getFileHeatmapDetail(record.file_path)
-                  setDetailModal({
-                    visible: true,
-                    title: `文件变更详情: ${record.file_path}`,
-                    content: (
-                      <div>
-                        <Row gutter={16}>
-                          <Col span={8}><Statistic title="变更次数" value={detail.change_count || 0} /></Col>
-                          <Col span={8}><Statistic title="Bug修复次数" value={detail.bug_fix_count || 0} /></Col>
-                          <Col span={8}><Statistic title="最后变更" value={detail.last_changed || 'N/A'} /></Col>
-                        </Row>
-                      </div>
-                    ),
-                  })
-                } catch { message.error('加载详情失败') }
-              }
-            })}
-            pagination={{ pageSize: 20 }}
-          />
+          <div className="ws-stack">
+            <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="热力图操作栏">
+              <div className="ws-command-bar__start">
+                <Text type="secondary">按近期 PR 变更频次统计热点文件，点击行可查看详情</Text>
+              </div>
+              <div className="ws-command-bar__end">
+                <Button icon={<SyncOutlined />} loading={syncing} onClick={async () => {
+                  setSyncing(true)
+                  try {
+                    const r = await syncHeatmap(30)
+                    message.success(`同步完成: ${r.updated} 个文件`)
+                    const h = await getHeatmap(50)
+                    setHeatmap(h.items)
+                  } catch { message.error('同步失败') }
+                  finally { setSyncing(false) }
+                }}>从 PR 数据同步热力图</Button>
+              </div>
+            </div>
+            <section className="ws-section-card ws-section-card--flush">
+              <div className="ws-section-body">
+                {heatmap.length === 0 ? (
+                  <div className="ws-empty-state">
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无热力图数据" />
+                  </div>
+                ) : (
+                  <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="代码变更热力图表格">
+                    <Table
+                      dataSource={heatmap}
+                      rowKey="file_path"
+                      size="small"
+                      scroll={{ x: 720 }}
+                      columns={[
+                        { title: '文件路径', dataIndex: 'file_path', ellipsis: true },
+                        { title: '变更次数', dataIndex: 'change_count', width: 100, sorter: (a: HeatmapItem, b: HeatmapItem) => a.change_count - b.change_count, render: (v: number) => <Tag color={v > 20 ? 'error' : v > 10 ? 'warning' : 'processing'}>{v}</Tag> },
+                        { title: 'Bug 修复次数', dataIndex: 'bug_fix_count', width: 120 },
+                        { title: '最后变更', dataIndex: 'last_changed', width: 180 },
+                      ]}
+                      onRow={(record: HeatmapItem) => ({
+                        style: { cursor: 'pointer' },
+                        onClick: async () => {
+                          try {
+                            const detail = await getFileHeatmapDetail(record.file_path)
+                            setDetailModal({
+                              visible: true,
+                              title: `文件变更详情: ${record.file_path}`,
+                              content: (
+                                <div className="ws-kpi-band ws-kpi-band--cols-3">
+                                  <Statistic title="变更次数" value={detail.change_count || 0} />
+                                  <Statistic title="Bug修复次数" value={detail.bug_fix_count || 0} />
+                                  <Statistic title="最后变更" value={detail.last_changed || 'N/A'} />
+                                </div>
+                              ),
+                            })
+                          } catch { message.error('加载详情失败') }
+                        },
+                      })}
+                      pagination={{ pageSize: 20 }}
+                    />
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
         </Spin>
       ),
     },
@@ -1215,77 +1539,96 @@ function CodeMetricsBoard() {
       label: '趋势',
       children: (
         <Spin spinning={tabLoading}>
-          <Select value={period} onChange={setPeriod} options={[
-            { label: '近 30 天', value: 30 },
-            { label: '近 90 天', value: 90 },
-            { label: '近 180 天', value: 180 },
-            { label: '近 365 天', value: 365 },
-          ]} style={{ marginBottom: 16 }} />
-          <Card title="代码规模趋势" size="small" style={{ marginBottom: 16 }}>
-            <ResponsiveContainer width="100%" height={250}>
-              <LineChart data={trends} onClick={(e) => {
-                if (e && e.activePayload && e.activePayload[0]) {
-                  const data = e.activePayload[0].payload
-                  setDetailModal({
-                    visible: true,
-                    title: `快照详情: ${data.date}`,
-                    content: (
-                      <Row gutter={16}>
-                        <Col span={6}><Statistic title="代码行数" value={data.total_loc} /></Col>
-                        <Col span={6}><Statistic title="函数总数" value={data.total_functions} /></Col>
-                        <Col span={6}><Statistic title="健康度" value={data.health_score} /></Col>
-                        <Col span={6}><Statistic title="超大复杂度" value={data.cc_huge_count} /></Col>
-                        <Col span={6}><Statistic title="重复率" value={data.dup_ratio} suffix="%" /></Col>
-                        <Col span={6}><Statistic title="Lint错误" value={data.lint_errors} /></Col>
-                        <Col span={6}><Statistic title="TODO/FIXME" value={data.todo_count} /></Col>
-                      </Row>
-                    ),
-                  })
-                }
-              }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="date" />
-                <YAxis />
-                <RechartsTooltip />
-                <Legend />
-                <Line type="monotone" dataKey="total_loc" name="代码行数" stroke="#1677ff" />
-                <Line type="monotone" dataKey="total_functions" name="函数总数" stroke="#52c41a" />
-              </LineChart>
-            </ResponsiveContainer>
-          </Card>
-          <Card title="质量趋势" size="small">
-            <ResponsiveContainer width="100%" height={250}>
-              <LineChart data={trends} onClick={(e) => {
-                if (e && e.activePayload && e.activePayload[0]) {
-                  const data = e.activePayload[0].payload
-                  setDetailModal({
-                    visible: true,
-                    title: `快照详情: ${data.date}`,
-                    content: (
-                      <Row gutter={16}>
-                        <Col span={6}><Statistic title="代码行数" value={data.total_loc} /></Col>
-                        <Col span={6}><Statistic title="函数总数" value={data.total_functions} /></Col>
-                        <Col span={6}><Statistic title="健康度" value={data.health_score} /></Col>
-                        <Col span={6}><Statistic title="超大复杂度" value={data.cc_huge_count} /></Col>
-                        <Col span={6}><Statistic title="重复率" value={data.dup_ratio} suffix="%" /></Col>
-                        <Col span={6}><Statistic title="Lint错误" value={data.lint_errors} /></Col>
-                        <Col span={6}><Statistic title="TODO/FIXME" value={data.todo_count} /></Col>
-                      </Row>
-                    ),
-                  })
-                }
-              }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="date" />
-                <YAxis />
-                <RechartsTooltip />
-                <Legend />
-                <Line type="monotone" dataKey="health_score" name="健康度" stroke="#1677ff" />
-                <Line type="monotone" dataKey="cc_per_method" name="平均复杂度" stroke="#faad14" />
-                <Line type="monotone" dataKey="dup_ratio" name="重复率" stroke="#ff4d4f" />
-              </LineChart>
-            </ResponsiveContainer>
-          </Card>
+          <div className="ws-stack">
+            <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="趋势周期筛选">
+              <div className="ws-command-bar__start">
+                <Select
+                  aria-label="趋势统计周期"
+                  value={period}
+                  onChange={setPeriod}
+                  style={{ width: 130 }}
+                  options={[
+                    { label: '近 30 天', value: 30 },
+                    { label: '近 90 天', value: 90 },
+                    { label: '近 180 天', value: 180 },
+                    { label: '近 365 天', value: 365 },
+                  ]}
+                />
+              </div>
+              <div className="ws-command-bar__end">
+                <Text type="secondary">点击图表数据点查看快照详情</Text>
+              </div>
+            </div>
+            <div className="ws-bento-2col">
+              <section className="ws-section-card">
+                <div className="ws-section-header">
+                  <div className="ws-section-header__copy">
+                    <div className="ws-section-title">代码规模趋势</div>
+                  </div>
+                </div>
+                <div className="ws-section-body">
+                  {trends.length ? (
+                    <div className="ws-chart-stage">
+                      <ResponsiveContainer width="100%" height={280}>
+                        <LineChart data={trends} onClick={(e) => {
+                          if (e && e.activePayload && e.activePayload[0]) {
+                            openTrendSnapshotModal(e.activePayload[0].payload as TrendItem)
+                          }
+                        }}>
+                          <CartesianGrid {...rechartsGridProps(ct)} />
+                          <XAxis dataKey="date" {...axisProps} />
+                          <YAxis yAxisId="left" {...axisProps} tick={{ fill: ct.primary }} axisLine={{ stroke: ct.primary }} />
+                          <YAxis yAxisId="right" orientation="right" {...axisProps} tick={{ fill: ct.success }} axisLine={{ stroke: ct.success }} />
+                          <RechartsTooltip {...rechartsTooltipProps(ct)} />
+                          <Legend wrapperStyle={{ color: ct.textSecondary }} />
+                          <Line yAxisId="left" type="monotone" dataKey="total_loc" name="代码行数" stroke={ct.primary} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                          <Line yAxisId="right" type="monotone" dataKey="total_functions" name="函数总数" stroke={ct.success} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : (
+                    <div className="ws-empty-state">
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无趋势数据" />
+                    </div>
+                  )}
+                </div>
+              </section>
+              <section className="ws-section-card">
+                <div className="ws-section-header">
+                  <div className="ws-section-header__copy">
+                    <div className="ws-section-title">质量趋势</div>
+                  </div>
+                </div>
+                <div className="ws-section-body">
+                  {trends.length ? (
+                    <div className="ws-chart-stage">
+                      <ResponsiveContainer width="100%" height={280}>
+                        <LineChart data={trends} onClick={(e) => {
+                          if (e && e.activePayload && e.activePayload[0]) {
+                            openTrendSnapshotModal(e.activePayload[0].payload as TrendItem)
+                          }
+                        }}>
+                          <CartesianGrid {...rechartsGridProps(ct)} />
+                          <XAxis dataKey="date" {...axisProps} />
+                          <YAxis yAxisId="left" domain={[0, 100]} {...axisProps} tick={{ fill: ct.primary }} axisLine={{ stroke: ct.primary }} />
+                          <YAxis yAxisId="right" orientation="right" {...axisProps} />
+                          <RechartsTooltip {...rechartsTooltipProps(ct)} />
+                          <Legend wrapperStyle={{ color: ct.textSecondary }} />
+                          <Line yAxisId="left" type="monotone" dataKey="health_score" name="健康度" stroke={ct.primary} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                          <Line yAxisId="right" type="monotone" dataKey="cc_per_method" name="平均复杂度" stroke={ct.warning} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                          <Line yAxisId="right" type="monotone" dataKey="dup_ratio" name="重复率(%)" stroke={ct.danger} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : (
+                    <div className="ws-empty-state">
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无趋势数据" />
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          </div>
         </Spin>
       ),
     },
@@ -1293,40 +1636,92 @@ function CodeMetricsBoard() {
       key: 'compare',
       label: '版本对比',
       children: (
-        <>
-          <Space style={{ marginBottom: 16 }}>
-            <Input placeholder="Tag A (如 v0.13.0)" value={tagA} onChange={e => setTagA(e.target.value)} style={{ width: 200 }} />
-            <ArrowRightOutlined />
-            <Input placeholder="Tag B (如 v0.18.0)" value={tagB} onChange={e => setTagB(e.target.value)} style={{ width: 200 }} />
-            <Button type="primary" loading={comparing} disabled={!tagA || !tagB} onClick={async () => {
-              setComparing(true)
-              try {
-                const result = await compareVersions(tagA, tagB)
-                setCompareResult(result)
-                if (result.error) message.warning(result.error)
-              } catch (e) { message.error('对比失败') }
-              finally { setComparing(false) }
-            }}>对比</Button>
-          </Space>
-          {compareResult?.a && compareResult?.b ? (
-            <Table
-              dataSource={Object.keys(compareResult.a).filter(k => k !== 'tag' && k !== 'snapshot_date').map(k => ({
-                key: k, metric: k, a: compareResult.a![k], b: compareResult.b![k], delta: compareResult.deltas[k] || 0
-              }))}
-              columns={[
-                { title: '指标', dataIndex: 'metric', width: 200 },
-                { title: compareResult.a.tag || 'A', dataIndex: 'a', width: 150 },
-                { title: compareResult.b.tag || 'B', dataIndex: 'b', width: 150 },
-                { title: '变化', dataIndex: 'delta', width: 100, render: (v: number) => <Tag color={v > 0 ? 'red' : v < 0 ? 'green' : 'default'}>{v > 0 ? '+' : ''}{v}</Tag> },
-              ]}
-              pagination={false}
-            />
-          ) : compareResult?.error ? (
-            <Empty description={compareResult.error} />
-          ) : (
-            <Empty description="输入两个 tag 进行对比" />
-          )}
-        </>
+        <div className="ws-stack">
+          <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="版本对比筛选">
+            <div className="ws-command-bar__start">
+              <Input aria-label="基准版本 Tag A" placeholder="Tag A (如 v0.13.0)" value={tagA} onChange={e => setTagA(e.target.value)} style={{ width: 200 }} />
+              <ArrowRightOutlined aria-hidden="true" style={{ color: 'var(--text-tertiary)' }} />
+              <Input aria-label="目标版本 Tag B" placeholder="Tag B (如 v0.18.0)" value={tagB} onChange={e => setTagB(e.target.value)} style={{ width: 200 }} />
+            </div>
+            <div className="ws-command-bar__end">
+              <Button type="primary" loading={comparing} disabled={!tagA || !tagB} onClick={async () => {
+                setComparing(true)
+                try {
+                  const result = await compareVersions(tagA, tagB)
+                  setCompareResult(result)
+                  if (result.error) message.warning(result.error)
+                } catch (e) { message.error('对比失败') }
+                finally { setComparing(false) }
+              }}>对比</Button>
+            </div>
+          </div>
+          <section className="ws-section-card ws-section-card--flush">
+            <div className="ws-section-body">
+              {compareResult?.a && compareResult?.b ? (
+                <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="版本指标对比表">
+                  <Table
+                    size="small"
+                    scroll={{ x: 620 }}
+                    dataSource={Object.keys(compareResult.a)
+                      .filter(k => k !== 'tag' && k !== 'snapshot_date')
+                      .map(k => {
+                        const aVal = compareResult.a![k]
+                        const bVal = compareResult.b![k]
+                        const rawDelta = compareResult.deltas[k] ?? (
+                          typeof aVal === 'number' && typeof bVal === 'number' ? bVal - aVal : 0
+                        )
+                        return {
+                          key: k,
+                          metric: COMPARE_METRIC_LABELS[k] || k,
+                          a: aVal,
+                          b: bVal,
+                          delta: Number(Number(rawDelta).toFixed(2)),
+                        }
+                      })}
+                    columns={[
+                      { title: '指标', dataIndex: 'metric', width: 200 },
+                      { title: compareResult.a.tag || 'A', dataIndex: 'a', width: 150, render: (v: unknown) => <span className="cm-tabular">{String(v ?? '-')}</span> },
+                      { title: compareResult.b.tag || 'B', dataIndex: 'b', width: 150, render: (v: unknown) => <span className="cm-tabular">{String(v ?? '-')}</span> },
+                      {
+                        title: '变化',
+                        dataIndex: 'delta',
+                        width: 120,
+                        render: (v: number, record: { key: string }) => {
+                          if (v === 0) return <Tag className="cm-tabular">0</Tag>
+                          const isHigherBetter = HIGHER_IS_BETTER_METRICS.has(record.key)
+                          const isGood = isHigherBetter ? v > 0 : v < 0
+                          const statusColor = isGood ? 'var(--cm-success)' : 'var(--cm-danger)'
+                          const formatted = Number.isInteger(v) ? String(v) : v.toFixed(2)
+                          return (
+                            <Tag
+                              className="cm-tabular"
+                              style={{
+                                color: statusColor,
+                                borderColor: `color-mix(in srgb, ${statusColor} 32%, transparent)`,
+                                background: `color-mix(in srgb, ${statusColor} 12%, transparent)`,
+                              }}
+                            >
+                              {v > 0 ? '+' : ''}{formatted}
+                            </Tag>
+                          )
+                        },
+                      },
+                    ]}
+                    pagination={false}
+                  />
+                </div>
+              ) : compareResult?.error ? (
+                <div className="ws-empty-state">
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={compareResult.error} />
+                </div>
+              ) : (
+                <div className="ws-empty-state">
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="输入两个 tag 进行对比" />
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
       ),
     },
     {
@@ -1335,38 +1730,60 @@ function CodeMetricsBoard() {
       children: (
         <Spin spinning={tabLoading}>
           {ciCorrelation.length === 0 ? (
-            <Empty description="暂无关联数据" />
+            <section className="ws-section-card">
+              <div className="ws-empty-state">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无关联数据" />
+              </div>
+            </section>
           ) : (
-            <>
-              <Card title="代码质量 vs CI 成功率" size="small" style={{ marginBottom: 16 }}>
-                <ResponsiveContainer width="100%" height={300}>
-                  <LineChart data={ciCorrelation}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="date" />
-                    <YAxis yAxisId="left" />
-                    <YAxis yAxisId="right" orientation="right" />
-                    <RechartsTooltip />
-                    <Legend />
-                    <Line yAxisId="left" type="monotone" dataKey="health_score" name="健康度" stroke="#1677ff" />
-                    <Line yAxisId="right" type="monotone" dataKey="ci_success_rate" name="CI 成功率(%)" stroke="#52c41a" />
-                  </LineChart>
-                </ResponsiveContainer>
-              </Card>
-              <Card title="超大复杂度函数 vs CI 成功率" size="small">
-                <ResponsiveContainer width="100%" height={300}>
-                  <LineChart data={ciCorrelation}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="date" />
-                    <YAxis yAxisId="left" />
-                    <YAxis yAxisId="right" orientation="right" />
-                    <RechartsTooltip />
-                    <Legend />
-                    <Line yAxisId="left" type="monotone" dataKey="cc_huge_count" name="超大复杂度函数数" stroke="#ff4d4f" />
-                    <Line yAxisId="right" type="monotone" dataKey="ci_success_rate" name="CI 成功率(%)" stroke="#52c41a" />
-                  </LineChart>
-                </ResponsiveContainer>
-              </Card>
-            </>
+            <div className="ws-bento-2col">
+              <section className="ws-section-card">
+                <div className="ws-section-header">
+                  <div className="ws-section-header__copy">
+                    <div className="ws-section-title">代码质量 vs CI 成功率</div>
+                  </div>
+                </div>
+                <div className="ws-section-body">
+                  <div className="ws-chart-stage">
+                    <ResponsiveContainer width="100%" height={280}>
+                      <LineChart data={ciCorrelation}>
+                        <CartesianGrid {...rechartsGridProps(ct)} />
+                        <XAxis dataKey="date" {...axisProps} />
+                        <YAxis yAxisId="left" {...axisProps} />
+                        <YAxis yAxisId="right" orientation="right" {...axisProps} />
+                        <RechartsTooltip {...rechartsTooltipProps(ct)} />
+                        <Legend wrapperStyle={{ color: ct.textSecondary }} />
+                        <Line yAxisId="left" type="monotone" dataKey="health_score" name="健康度" stroke={ct.primary} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                        <Line yAxisId="right" type="monotone" dataKey="ci_success_rate" name="CI 成功率(%)" stroke={ct.success} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </section>
+              <section className="ws-section-card">
+                <div className="ws-section-header">
+                  <div className="ws-section-header__copy">
+                    <div className="ws-section-title">超大复杂度函数 vs CI 成功率</div>
+                  </div>
+                </div>
+                <div className="ws-section-body">
+                  <div className="ws-chart-stage">
+                    <ResponsiveContainer width="100%" height={280}>
+                      <LineChart data={ciCorrelation}>
+                        <CartesianGrid {...rechartsGridProps(ct)} />
+                        <XAxis dataKey="date" {...axisProps} />
+                        <YAxis yAxisId="left" {...axisProps} />
+                        <YAxis yAxisId="right" orientation="right" {...axisProps} />
+                        <RechartsTooltip {...rechartsTooltipProps(ct)} />
+                        <Legend wrapperStyle={{ color: ct.textSecondary }} />
+                        <Line yAxisId="left" type="monotone" dataKey="cc_huge_count" name="超大复杂度函数数" stroke={ct.danger} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                        <Line yAxisId="right" type="monotone" dataKey="ci_success_rate" name="CI 成功率(%)" stroke={ct.success} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </section>
+            </div>
           )}
         </Spin>
       ),
@@ -1374,16 +1791,16 @@ function CodeMetricsBoard() {
   ]
 
   return (
-    <div>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div>
+    <div className="cm-page ws-container-scope ws-stack">
+      <div className="cm-page-header">
+        <div className="cm-page-header-left">
           <Title level={3} style={{ margin: 0 }}>
-            <CodeOutlined style={{ marginRight: 8 }} />
+            <CodeOutlined className="cm-title-icon" />
             代码度量看板
           </Title>
           <Text type="secondary">vllm-ascend 仓库代码质量量化度量 — 圈复杂度 / 重复率 / 技术债务</Text>
         </div>
-        <Space>
+        <div className="cm-page-header-actions">
           <Button icon={<ThunderboltOutlined />} loading={triggering} onClick={async () => {
             setTriggering(true)
             try {
@@ -1405,16 +1822,16 @@ function CodeMetricsBoard() {
               message.success('导出成功')
             } catch { message.error('导出失败') }
           }}>导出 CSV</Button>
-        </Space>
+        </div>
       </div>
       {alerts.length > 0 && (
         <Alert
           message={`代码度量告警 (${alerts.length})`}
           description={
-            <ul style={{ margin: 0, paddingLeft: 20 }}>
+            <ul className="cm-alert-list">
               {alerts.map((a, i) => (
                 <li key={i}>
-                  <Tag color={a.level === 'error' ? 'red' : a.level === 'warning' ? 'orange' : 'blue'}>{a.level}</Tag>
+                  <Tag color={a.level === 'error' ? 'error' : a.level === 'warning' ? 'warning' : 'processing'}>{a.level}</Tag>
                   {a.message}
                 </li>
               ))}
@@ -1422,7 +1839,6 @@ function CodeMetricsBoard() {
           }
           type="warning"
           showIcon
-          style={{ marginBottom: 16 }}
         />
       )}
       <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />

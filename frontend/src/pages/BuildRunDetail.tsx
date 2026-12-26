@@ -2,8 +2,11 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Button,
   Card,
+  Col,
   Collapse,
   Descriptions,
+  Empty,
+  Row,
   Space,
   Spin,
   Table,
@@ -18,10 +21,18 @@ import {
   BuildRun,
   fmtDuration,
   getRunDetail,
-  getStatusColor,
 } from '../services/releaseManagement'
 
 const { Title, Text } = Typography
+
+function statusTagColor(status: string): string {
+  const s = status.toLowerCase()
+  if (s === 'success' || s === 'completed') return 'success'
+  if (s === 'failure') return 'error'
+  if (s === 'cancelled') return 'warning'
+  if (s === 'skipped') return 'default'
+  return 'processing'
+}
 
 function StatusTag({ status }: { status: string }) {
   const labelMap: Record<string, string> = {
@@ -34,7 +45,7 @@ function StatusTag({ status }: { status: string }) {
     running: '运行中',
   }
   return (
-    <Tag color={getStatusColor(status)}>
+    <Tag color={statusTagColor(status)}>
       {labelMap[status.toLowerCase()] || status}
     </Tag>
   )
@@ -59,6 +70,7 @@ function RunHeader({ run }: { run: BuildRun }) {
         bordered
         size="small"
         style={{ marginBottom: 16 }}
+        contentStyle={{ fontVariantNumeric: 'tabular-nums' }}
       >
         <Descriptions.Item label="状态">
           <StatusTag status={run.status} />
@@ -78,27 +90,29 @@ function RunHeader({ run }: { run: BuildRun }) {
       </Descriptions>
 
       {/* Timing cards */}
-      <Space size="middle" style={{ width: '100%', justifyContent: 'space-around' }}>
+      <Row gutter={[16, 16]}>
         {cards.map((c) => (
-          <Card
-            key={c.label}
-            bordered={false}
-            style={{
-              flex: 1,
-              textAlign: 'center',
-              borderRadius: 8,
-              backgroundColor: '#fafafa',
-            }}
-          >
-            <div style={{ fontSize: 22, fontWeight: 700, color: '#1890ff' }}>
-              {c.value}
-            </div>
-            <div style={{ fontSize: 12, color: '#8c8c8c', marginTop: 4 }}>
-              {c.label}
-            </div>
-          </Card>
+          <Col key={c.label} xs={12} sm={6}>
+            <Card
+              bordered={false}
+              style={{
+                height: '100%',
+                textAlign: 'center',
+                borderRadius: 8,
+                backgroundColor: 'var(--surface-subtle)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }}>
+                {c.value}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>
+                {c.label}
+              </div>
+            </Card>
+          </Col>
         ))}
-      </Space>
+      </Row>
     </Card>
   )
 }
@@ -133,7 +147,7 @@ const stepColumns: import('antd').TableColumnsType<StepData> = [
     dataIndex: 'duration',
     key: 'duration',
     width: 100,
-    render: (v: number) => fmtDuration(v),
+    render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span>,
   },
 ]
 
@@ -176,13 +190,16 @@ export default function BuildRunDetail() {
   /* Invalid ID guard */
   if (!runId) {
     return (
-      <div style={{ padding: 24 }}>
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          <Text type="secondary">无效的 Run ID</Text>
-          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(-1)}>
-            返回
-          </Button>
-        </Space>
+      <div className="stripe-page-container">
+        <Card bordered={false}>
+          <div style={{ padding: '48px 0', textAlign: 'center' }}>
+            <Empty description="无效的 Run ID">
+              <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(-1)}>
+                返回
+              </Button>
+            </Empty>
+          </div>
+        </Card>
       </div>
     )
   }
@@ -195,9 +212,9 @@ export default function BuildRunDetail() {
         <Text strong>{g.group_name}</Text>
         {g.sub_job_name && <Text type="secondary">·</Text>}
         {g.sub_job_name && <Text>{g.sub_job_name}</Text>}
-        <Tag color="blue">{g.phase}</Tag>
+        <Tag color="processing">{g.phase}</Tag>
         <StatusTag status={g.status} />
-        <Text type="secondary">{fmtDuration(g.total_duration)}</Text>
+        <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(g.total_duration)}</Text>
         {g.architecture && (
           <Tag>{g.architecture}</Tag>
         )}
@@ -217,7 +234,7 @@ export default function BuildRunDetail() {
   }))
 
   return (
-    <div style={{ maxWidth: 1200, margin: '0 auto', padding: 24 }}>
+    <div className="stripe-page-container">
       {/* Back + Title */}
       <div style={{ marginBottom: 24 }}>
         <Button
@@ -240,7 +257,7 @@ export default function BuildRunDetail() {
           <Card bordered={false} title="结果汇总" style={{ marginBottom: 24 }}>
             <Space wrap>
               {Object.entries(run.conclusion_summary).map(([key, val]) => (
-                <Tag key={key} color={getStatusColor(key)}>
+                <Tag key={key} color={statusTagColor(key)} style={{ fontVariantNumeric: 'tabular-nums' }}>
                   {key}: {val}
                 </Tag>
               ))}
@@ -259,7 +276,9 @@ export default function BuildRunDetail() {
         ) : (
           !loading && (
             <Card bordered={false}>
-              <Text type="secondary">暂无 Job 数据</Text>
+              <div style={{ padding: '48px 0', textAlign: 'center' }}>
+                <Empty description="暂无 Job 数据" />
+              </div>
             </Card>
           )
         )}

@@ -1,11 +1,10 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  Card,
   Table,
-  Space,
   Button,
   Modal,
+  Tooltip,
   message,
   Segmented,
 } from 'antd'
@@ -30,6 +29,7 @@ import {
   useCancelAnalysis,
   useFailureAnalysisList,
 } from '../hooks/useFailureAnalysis'
+import { useCurrentUser } from '../hooks/useCurrentUser'
 import type { FailureAnalysis } from '../services/failureAnalysis'
 import { CIAnalysisDrawer } from '../components/CIAnalysisDrawer'
 import {
@@ -40,10 +40,13 @@ import {
 } from '../components/workflowDateRanges'
 import type { DailyFailureBatchUpdateRequest, DailyFailureJob } from '../services/ci'
 import { responseErrorText } from '../utils/requestError'
+import { useChartPalette } from '../utils/chartPalette'
 import { RefreshButton, RefreshLayout } from './daily-pipeline/shared/DailyTableRefreshLayout'
 import './daily-pipeline/cases/DailyCases.css'
 import { buildJobColumns } from './DailyFailureColumns'
 import { DailyFailureFilterBar } from './DailyFailureFilterBar'
+import { QueryFailure } from '../components/QueryFailure'
+import { RefreshProgress } from '../components/LoadingFeedback'
 import {
   DailyFailureAnalysisView,
   DailyFailureBatchEditModal,
@@ -82,6 +85,7 @@ import {
 } from './dailyFailureHelpers'
 
 function DailyFailureTracking() {
+  const chartPalette = useChartPalette()
   const [searchParams, setSearchParams] = useSearchParams()
   const [savedPreferences] = useState(readDailyFailurePreferences)
   const initialDateFilterMode = getInitialDateFilterMode(savedPreferences)
@@ -144,14 +148,21 @@ function DailyFailureTracking() {
     if (displayMode !== 'list') return undefined
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      if (document.querySelector('.ant-drawer-open, .ant-modal-wrap:not([style*="display: none"])')) {
+        return
+      }
       const target = event.target as HTMLElement | null
       if (
         target
         && (target.tagName === 'INPUT'
           || target.tagName === 'TEXTAREA'
+          || target.tagName === 'SELECT'
           || target.isContentEditable
-          || target.closest('.ant-select-open')
-          || target.closest('.ant-modal-wrap'))
+          || Boolean(
+            target.closest(
+              'input, textarea, select, [contenteditable="true"], [contenteditable=""], .ant-select, .ant-select-open, .ant-picker, .ant-modal-wrap, .ant-drawer',
+            ),
+          ))
       ) {
         return
       }
@@ -233,14 +244,20 @@ function DailyFailureTracking() {
   const {
     data: pageData,
     isLoading: isPageLoading,
+    isError: isPageError,
+    error: pageError,
+    isPlaceholderData: isPagePlaceholder,
     isFetching: isPageFetching,
     refetch: refetchPage,
   } = useDailyFailuresPage(pageQueryParams, displayMode === 'list')
+  const pageReady = !isPagePlaceholder && !!pageData
 
   const needFullData = displayMode === 'analysis' || exportModalOpen
   const {
     data,
     isFetching: isFullFetching,
+    isError: isFullError,
+    refetch: refetchFull,
   } = useDailyFailures({
     start_date: startDate,
     end_date: endDate,
@@ -269,6 +286,8 @@ function DailyFailureTracking() {
   const {
     data: exportAnalysisListData,
     isFetching: isExportAnalysesFetching,
+    isError: isExportAnalysesError,
+    refetch: refetchExportAnalyses,
   } = useFailureAnalysisList(
     exportJobIds.length <= 150 ? { job_ids: exportJobIds } : { days_back: 0 },
     exportModalOpen && exportJobIds.length > 0,
@@ -278,6 +297,8 @@ function DailyFailureTracking() {
   const cancelMutation = useCancelAnalysis()
   const batchAnalyzeMutation = useBatchAnalyzeDailyFailures()
   const deleteFailuresMutation = useDeleteDailyFailures()
+  const { data: currentUser } = useCurrentUser()
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
   const [submittingJobIds, setSubmittingJobIds] = useState<Set<number>>(() => new Set())
   const [cancellingJobIds, setCancellingJobIds] = useState<Set<number>>(() => new Set())
   const [analysisModalState, setAnalysisModalState] = useState<{
@@ -516,12 +537,12 @@ function DailyFailureTracking() {
       ),
     ).map(([name, value]) => ({ name, value }))
     const status = [
-      { name: '未处理', value: totalStats.unprocessed, color: '#ff4d4f' },
-      { name: '处理中', value: totalStats.processing, color: '#fa8c16' },
-      { name: '已关闭', value: totalStats.closed, color: '#52c41a' },
+      { name: '未处理', value: totalStats.unprocessed, color: chartPalette.danger },
+      { name: '处理中', value: totalStats.processing, color: chartPalette.warning },
+      { name: '已关闭', value: totalStats.closed, color: chartPalette.success },
     ].filter(item => item.value > 0)
     return { trend, breakdown, categories, status }
-  }, [allJobs, breakdownDimension, data, endDate, startDate, totalStats])
+  }, [allJobs, breakdownDimension, chartPalette, data, endDate, startDate, totalStats])
 
   const openChartDetail = (title: string, field?: keyof DailyFailureJob, value?: string, date?: string) => {
     setDetailFilter({ title, field, value, date })
@@ -638,6 +659,7 @@ function DailyFailureTracking() {
   }, [analysisByJobId])
 
   const handleAnalyzeRow = useCallback(async (record: DailyFailureRow) => {
+    if (!isAdmin) return
     if (!record.job_id) {
       message.warning('该记录缺少关联的 Job ID，无法触发分析')
       return
@@ -667,10 +689,10 @@ function DailyFailureTracking() {
         return next
       })
     }
-  }, [analysisByJobId, analyzeMutation, handleOpenAnalysis])
+  }, [analysisByJobId, analyzeMutation, handleOpenAnalysis, isAdmin])
 
   const handleCancelRow = useCallback(async (record: DailyFailureRow) => {
-    if (!record.job_id) return
+    if (!isAdmin || !record.job_id) return
     setCancellingJobIds((prev) => {
       const next = new Set(prev)
       next.add(record.job_id)
@@ -688,9 +710,10 @@ function DailyFailureTracking() {
         return next
       })
     }
-  }, [cancelMutation])
+  }, [cancelMutation, isAdmin])
 
   const handleBatchAnalyze = async () => {
+    if (!isAdmin) return
     const ids = selectedRowKeys.map(Number)
     if (ids.length === 0) return
     try {
@@ -714,7 +737,7 @@ function DailyFailureTracking() {
   }
 
   const handleDeleteRows = async (ids: number[]) => {
-    if (ids.length === 0) return
+    if (!isAdmin || ids.length === 0) return
     try {
       const res = await deleteFailuresMutation.mutateAsync(ids)
       setSelectedRowKeys(prev => prev.filter(key => !ids.includes(Number(key))))
@@ -725,6 +748,7 @@ function DailyFailureTracking() {
   }
 
   const handleBatchDelete = () => {
+    if (!isAdmin) return
     const ids = selectedRowKeys.map(Number)
     if (ids.length === 0) return
     Modal.confirm({
@@ -990,10 +1014,11 @@ function DailyFailureTracking() {
       (record) => { void handleDeleteRows([record.id]) },
       (record, nextText) => { void handleUpdateProgress(record, nextText) },
       (record, patch) => { void handleUpdateInlineField(record, patch) },
+      isAdmin,
     )
     return allCols.filter((col) => visibleColumnKeySet.has(String(col.key)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageRowSpans, groupRowIds, selectedIdSet, analysisByJobId, submittingJobIds, cancellingJobIds, visibleColumnKeySet, handleToggleGroupSelect, handleAnalyzeRow, handleCancelRow, handleOpenAnalysis])
+  }, [pageRowSpans, groupRowIds, selectedIdSet, analysisByJobId, submittingJobIds, cancellingJobIds, visibleColumnKeySet, handleToggleGroupSelect, handleAnalyzeRow, handleCancelRow, handleOpenAnalysis, isAdmin])
 
   const normalizeFilters = useCallback((values: FailureTrackingFilters): FailureTrackingFilters => ({
     branches: values.branches?.length ? values.branches : undefined,
@@ -1049,7 +1074,7 @@ function DailyFailureTracking() {
   }
 
   return (
-    <div className={displayMode === 'list' ? 'ci-board-section daily-cases-pro-table ci-viewport-section' : 'ci-board-section daily-cases-pro-table'}>
+    <div className={displayMode === 'list' ? 'ci-board-section daily-cases-pro-table ci-viewport-section ws-container-scope ws-stack' : 'ci-board-section daily-cases-pro-table ws-container-scope ws-stack'}>
       <DailyFailureFilterBar
         dateRange={dateRange}
         handleDateChange={handleDateChange}
@@ -1064,120 +1089,211 @@ function DailyFailureTracking() {
         applyFilters={applyFilters}
       />
 
-      <DailyFailureAnalysisView
-        displayMode={displayMode}
-        setDisplayMode={setDisplayMode}
-        openExportModal={openExportModal}
-        chartData={chartData}
-        breakdownDimension={breakdownDimension}
-        setBreakdownDimension={setBreakdownDimension}
-        breakdownField={breakdownField}
-        openChartDetail={openChartDetail}
-        openCategoryDetail={openCategoryDetail}
-        detailFilter={detailFilter}
-        setDetailFilter={setDetailFilter}
-        detailJobs={detailJobs}
-      />
+      {displayMode === 'analysis' ? (
+        <div style={{ position: 'relative' }} aria-busy={isFullFetching}>
+          {isFullFetching && Boolean(data) && (
+            <RefreshProgress label="正在刷新失败趋势视图" />
+          )}
+          <DailyFailureAnalysisView
+            loading={isFullFetching && !data}
+            failure={isFullError && (
+              <QueryFailure subject="失败趋势" retrying={isFullFetching} onRetry={refetchFull} />
+            )}
+            displayMode={displayMode}
+            setDisplayMode={setDisplayMode}
+            openExportModal={openExportModal}
+            chartData={chartData}
+            breakdownDimension={breakdownDimension}
+            setBreakdownDimension={setBreakdownDimension}
+            breakdownField={breakdownField}
+            openChartDetail={openChartDetail}
+            openCategoryDetail={openCategoryDetail}
+            detailFilter={detailFilter}
+            setDetailFilter={setDetailFilter}
+            detailJobs={detailJobs}
+          />
+        </div>
+      ) : (
+        <DailyFailureAnalysisView
+          loading={isFullFetching && !data}
+          failure={isFullError && (
+            <QueryFailure subject="失败趋势" retrying={isFullFetching} onRetry={refetchFull} />
+          )}
+          displayMode={displayMode}
+          setDisplayMode={setDisplayMode}
+          openExportModal={openExportModal}
+          chartData={chartData}
+          breakdownDimension={breakdownDimension}
+          setBreakdownDimension={setBreakdownDimension}
+          breakdownField={breakdownField}
+          openChartDetail={openChartDetail}
+          openCategoryDetail={openCategoryDetail}
+          detailFilter={detailFilter}
+          setDetailFilter={setDetailFilter}
+          detailJobs={detailJobs}
+        />
+      )}
 
       {displayMode === 'list' && (
-        <Card bordered={false} className="ci-viewport-table-card">
-          <div style={{ marginBottom: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-            <Space wrap size={8}>
+        <section
+          className="ws-section-card ws-section-card--flush ci-workflow-shell ci-viewport-table-card"
+          aria-label="每日失败追踪工作区"
+        >
+          <div
+            className="ws-command-bar ci-wf-command-bar"
+            style={{ borderBlockEnd: '1px solid var(--border-divider)' }}
+          >
+            <div className="ws-command-bar__start">
               <Button
                 type="primary"
                 size="small"
                 icon={<EditOutlined />}
-                disabled={selectedRowKeys.length === 0}
+                disabled={!pageReady || selectedRowKeys.length === 0}
                 onClick={openBatchUpdate}
               >
                 批量更新
               </Button>
-              <Button
-                danger
-                size="small"
-                icon={<DeleteOutlined />}
-                disabled={selectedRowKeys.length === 0}
-                loading={deleteFailuresMutation.isPending}
-                onClick={handleBatchDelete}
-              >
-                删除
-              </Button>
-              <Button
-                size="small"
-                icon={<RobotOutlined />}
-                disabled={selectedRowKeys.length === 0}
-                loading={batchAnalyzeMutation.isPending}
-                onClick={() => { void handleBatchAnalyze() }}
-              >
-                分析
-              </Button>
-              {selectedRowKeys.length > 0 && (
-                <Button size="small" onClick={() => setSelectedRowKeys([])}>取消选择</Button>
+              {isAdmin ? (
+                <Button
+                  danger
+                  size="small"
+                  icon={<DeleteOutlined />}
+                  disabled={!pageReady || selectedRowKeys.length === 0}
+                  loading={deleteFailuresMutation.isPending}
+                  onClick={handleBatchDelete}
+                >
+                  删除
+                </Button>
+              ) : (
+                <Tooltip title="仅管理员可删除">
+                  <span>
+                    <Button
+                      danger
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      disabled
+                    >
+                      删除
+                    </Button>
+                  </span>
+                </Tooltip>
               )}
-            </Space>
-            <Space size={8}>
+              {isAdmin ? (
+                <Button
+                  size="small"
+                  icon={<RobotOutlined />}
+                  disabled={!pageReady || selectedRowKeys.length === 0}
+                  loading={batchAnalyzeMutation.isPending}
+                  onClick={() => { void handleBatchAnalyze() }}
+                >
+                  分析
+                </Button>
+              ) : (
+                <Tooltip title="仅管理员可触发 AI 分析">
+                  <span>
+                    <Button
+                      size="small"
+                      icon={<RobotOutlined />}
+                      disabled
+                    >
+                      分析
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+              {selectedRowKeys.length > 0 && (
+                <Button size="small" onClick={() => setSelectedRowKeys([])}>
+                  清空已选（{selectedRowKeys.length}）
+                </Button>
+              )}
+            </div>
+            <div className="ws-command-bar__end">
               <Button size="small" icon={<DownloadOutlined />} onClick={openExportModal}>
                 导出 Excel
               </Button>
+              <span className="ws-command-bar__divider" aria-hidden="true" />
               <Segmented
                 size="small"
                 value={displayMode}
                 onChange={(value) => setDisplayMode(value as 'list' | 'analysis')}
                 options={[{ label: '列表', value: 'list' }, { label: '视图', value: 'analysis' }]}
               />
-            </Space>
+            </div>
           </div>
-          <div ref={tableWrapperRef} className="ci-viewport-table-host">
-            <RefreshLayout
-              refresh={() => Promise.all([refetchPage(), refetchAnalyses()])}
-              refreshing={isPageFetching}
-              table={(
-                <Table
-                  className="ci-failure-sheet-table"
-                  bordered
-                  columns={tableColumns}
-                  dataSource={pageJobs}
-                  loading={isPageLoading}
-                  rowKey="id"
-                  rowSelection={{
-                    selectedRowKeys,
-                    preserveSelectedRowKeys: true,
-                    onChange: setSelectedRowKeys,
-                  }}
-                  pagination={{
-                    current: currentPage,
-                    pageSize,
-                    total: totalPageItems,
-                    hideOnSinglePage: false,
-                    showSizeChanger: true,
-                    showQuickJumper: true,
-                    pageSizeOptions: ['10', '20', '30', '50', '100'],
-                    onChange: (page, nextPageSize) => {
-                      setCurrentPage(nextPageSize !== pageSize ? 1 : page)
-                      if (nextPageSize !== pageSize) {
-                        setPageSize(nextPageSize)
-                      }
-                    },
-                    showTotal: (total, range) => (
-                      <span className="daily-table-pagination-total">
-                        <RefreshButton disabled={isPageFetching} />
-                        <span>
-                          {total > 0 ? `第 ${range[0]}-${range[1]} 条 / 共 ${total} 条` : '共 0 条'}
-                        </span>
-                      </span>
-                    ),
-                  }}
-                  scroll={{ x: 'max-content' }}
-                  size="middle"
+
+          <div className="ws-section-body ci-wf-table-body">
+            {isPageError && (
+              <div className="ci-wf-error-pad">
+                <QueryFailure subject="失败追踪列表" error={pageError} hasData={!!pageData} retrying={isPageFetching} onRetry={refetchPage} />
+              </div>
+            )}
+            {(!isPageError || pageData) && (
+              <div
+                ref={tableWrapperRef}
+                className="ws-table-scroll ci-wf-table-scroll ci-viewport-table-host"
+                tabIndex={0}
+                role="region"
+                aria-label="每日失败追踪数据表"
+              >
+                <RefreshLayout
+                  refresh={() => Promise.all([refetchPage(), refetchAnalyses()])}
+                  refreshing={isPageFetching}
+                  initialLoading={isPageLoading}
+                  stale={isPagePlaceholder}
+                  table={(
+                    <Table
+                      className="ci-failure-sheet-table"
+                      bordered
+                      columns={tableColumns}
+                      dataSource={pageJobs}
+                      loading={isPageLoading}
+                      rowKey="id"
+                      rowSelection={{
+                        selectedRowKeys,
+                        preserveSelectedRowKeys: true,
+                        onChange: setSelectedRowKeys,
+                      }}
+                      pagination={{
+                        current: currentPage,
+                        pageSize,
+                        total: totalPageItems,
+                        hideOnSinglePage: false,
+                        showSizeChanger: true,
+                        showQuickJumper: true,
+                        pageSizeOptions: ['10', '20', '30', '50', '100'],
+                        onChange: (page, nextPageSize) => {
+                          setCurrentPage(nextPageSize !== pageSize ? 1 : page)
+                          if (nextPageSize !== pageSize) {
+                            setPageSize(nextPageSize)
+                          }
+                        },
+                        showTotal: (total, range) => (
+                          <span className="daily-table-pagination-total">
+                            <RefreshButton disabled={isPageFetching} />
+                            <span>
+                              {total > 0 ? `第 ${range[0]}-${range[1]} 条 / 共 ${total} 条` : '共 0 条'}
+                            </span>
+                          </span>
+                        ),
+                      }}
+                      scroll={pageJobs.length > 0 ? { x: 'max-content' } : undefined}
+                      size="middle"
+                    />
+                  )}
                 />
-              )}
-            />
+              </div>
+            )}
           </div>
-        </Card>
+        </section>
       )}
 
       <DailyFailureExportModal
         open={exportModalOpen}
+        failure={isFullError ? (
+          <QueryFailure subject="导出数据" retrying={isFullFetching} onRetry={refetchFull} />
+        ) : exportJobIds.length > 0 && isExportAnalysesError && (
+          <QueryFailure subject="分析结果" retrying={isExportAnalysesFetching} onRetry={refetchExportAnalyses} />
+        )}
         onCancel={() => setExportModalOpen(false)}
         isFullFetching={isFullFetching}
         isExportAnalysesFetching={isExportAnalysesFetching}

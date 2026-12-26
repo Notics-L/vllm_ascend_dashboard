@@ -21,6 +21,7 @@ export default function MetricsPanel() {
       extra={
         <Select
           size="small"
+          style={{ width: 112 }}
           value={days}
           onChange={setDays}
           options={[{ value: 1, label: '近 1 天' }, { value: 7, label: '近 7 天' }, { value: 30, label: '近 30 天' }]}
@@ -28,22 +29,22 @@ export default function MetricsPanel() {
       }
       loading={query.isLoading}
     >
-      <Row gutter={12} style={{ marginBottom: 16 }}>
-        <Col span={6}><Card size="small"><Statistic title="通知事件" value={data?.events ?? 0} /></Card></Col>
-        <Col span={6}><Card size="small"><Statistic title="投递总数" value={data?.deliveries ?? 0} /></Card></Col>
-        <Col span={6}><Card size="small"><Statistic title="发送成功" value={data?.sent ?? 0} valueStyle={{ color: '#389e0d' }} /></Card></Col>
-        <Col span={6}><Card size="small"><Statistic title="成功率" value={data?.success_rate ?? 0} suffix="%" /></Card></Col>
+      <Row gutter={[16, 16]} className="nc-kpi-row">
+        <Col xs={12} sm={12} md={6}><Card size="small" className="nc-kpi-card"><Statistic title="通知事件" value={data?.events ?? 0} /></Card></Col>
+        <Col xs={12} sm={12} md={6}><Card size="small" className="nc-kpi-card"><Statistic title="投递总数" value={data?.deliveries ?? 0} /></Card></Col>
+        <Col xs={12} sm={12} md={6}><Card size="small" className="nc-kpi-card nc-kpi-success"><Statistic title="发送成功" value={data?.sent ?? 0} /></Card></Col>
+        <Col xs={12} sm={12} md={6}><Card size="small" className="nc-kpi-card"><Statistic title="成功率" value={data?.success_rate ?? 0} suffix="%" /></Card></Col>
       </Row>
 
-      <Text strong>渠道表现</Text>
+      <Text strong className="nc-subheading">渠道表现</Text>
       <Table
         rowKey="channel"
         size="small"
-        style={{ marginBottom: 16 }}
+        className="nc-table-block"
         pagination={false}
         dataSource={Object.entries(data?.channels ?? {}).map(([channel, stat]) => ({ channel, ...stat }))}
         columns={[
-          { title: '渠道', dataIndex: 'channel', render: (v: string) => <Tag color="blue">{CHANNEL_ZH[v] || v}</Tag> },
+          { title: '渠道', dataIndex: 'channel', render: (v: string) => <Tag bordered={false} color="blue">{CHANNEL_ZH[v] || v}</Tag> },
           { title: '总数', dataIndex: 'total' },
           { title: '成功', dataIndex: 'sent' },
           { title: '失败', dataIndex: 'failed' },
@@ -52,7 +53,7 @@ export default function MetricsPanel() {
         ]}
       />
 
-      <Text strong>IVR 动作</Text>
+      <Text strong className="nc-subheading">IVR 动作</Text>
       <Table
         rowKey="action"
         size="small"

@@ -116,6 +116,7 @@ async def get_cases(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    normalized_sort = "last_run" if sort == "last_run_at" else sort
     filters = {
         "test_type": test_type,
         "test_suite": suite_name,
@@ -125,7 +126,7 @@ async def get_cases(
         "health_level": health_level,
         "is_flaky": is_flaky,
         "owner": owner,
-        "sort": sort,
+        "sort": normalized_sort,
         "order": order,
     }
     filters = {k: v for k, v in filters.items() if v is not None}
@@ -257,9 +258,63 @@ async def get_flaky(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    filters = {"suite_name": suite_name, "module_name": module_name, "sort": sort, "order": order}
+    filters = {
+        "suite_name": suite_name,
+        "test_suite": suite_name,
+        "module_name": module_name,
+        "sort": sort,
+        "order": order,
+    }
     filters = {k: v for k, v in filters.items() if v is not None}
     svc = TestBoardService(db)
+    if order == "asc":
+        from sqlalchemy import asc, func
+
+        from test_board.test_board_service import _active_case_filter
+
+        stmt = select(TestCase).where(
+            TestCase.is_flaky,
+            TestCase.flaky_rate >= min_flip_rate,
+            _active_case_filter(),
+        )
+        if suite_name:
+            stmt = stmt.where(TestCase.test_suite == suite_name)
+        if module_name:
+            stmt = stmt.where(TestCase.module_name == module_name)
+        sort_map = {
+            "flip_rate": TestCase.flaky_rate,
+            "flip_count": TestCase.flip_count_30d,
+            "total_runs": TestCase.total_runs,
+        }
+        sort_col = sort_map.get(sort, TestCase.flaky_rate)
+        stmt = stmt.order_by(asc(sort_col))
+        total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
+        stmt = stmt.offset((page - 1) * per_page).limit(per_page)
+        items = list((await db.execute(stmt)).scalars().all())
+        flaky_details = []
+        for test_case in items:
+            runs = await svc._get_recent_results(test_case.id, days)
+            suggested = (
+                "紧急修复"
+                if test_case.flaky_rate > 0.25
+                else "需要治理"
+                if test_case.flaky_rate > 0.10
+                else "观察期"
+            )
+            flaky_details.append(
+                {
+                    "test_name": test_case.test_name,
+                    "test_suite": test_case.test_suite,
+                    "module_name": test_case.module_name,
+                    "owner": test_case.owner,
+                    "flip_rate": test_case.flaky_rate,
+                    "total_runs": test_case.total_runs,
+                    "flip_count": test_case.flip_count_30d,
+                    "recent_results": runs[:10],
+                    "suggested_action": suggested,
+                }
+            )
+        return {"total": total, "items": flaky_details, "page": page, "page_size": per_page}
     return await svc.get_flaky_cases(
         min_flip_rate=min_flip_rate, days=days, filters=filters, page=page, per_page=per_page
     )
@@ -458,7 +513,10 @@ async def trigger_sync(
     user: User = Depends(get_current_user),
 ):
     if user.role not in ("admin", "super_admin"):
-        return {"error": "Admin access required"}
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
     gh = get_github()
     svc = TestBoardService(db, gh)
     count = await svc.parse_ci_results(days_back=request.days_back, force=request.force)

@@ -14,7 +14,6 @@ import DailyTriggerHistory from '../trigger/DailyTriggerHistory'
 import { collectionGithubLink, executionResult, formatCollectionTime } from './collectionDisplay'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
-import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import './Collection.css'
 
 function DailyPipelineCollection() {
@@ -29,8 +28,7 @@ function DailyPipelineCollection() {
     pageSize,
   }), [currentPage, pageSize, resultFilters])
   const runs = useDailyCollectionRunsPage(queryParams)
-  const opening = useDailyTabOpening(true)
-  const loading = opening || runs.isFetching
+  const loading = runs.isFetching
   useDailyQueryError(runs, '采集记录加载失败')
   const deleteRuns = useDeleteDailyCollectionRuns()
   const [modal, contextHolder] = Modal.useModal()
@@ -96,7 +94,7 @@ function DailyPipelineCollection() {
               }
             }
           }}
-          headerTitle={<div className="daily-cases-actions"><Button danger size="small" icon={<DeleteOutlined />} onClick={handleDelete} disabled={!selectedRunIds.length || deleteRuns.isPending} loading={deleteRuns.isPending}>删除</Button></div>}
+          headerTitle={<div className="daily-cases-actions"><Button danger size="small" icon={<DeleteOutlined />} onClick={handleDelete} disabled={!selectedRunIds.length || loading || deleteRuns.isPending} loading={deleteRuns.isPending}>删除</Button></div>}
           {...dailyTableRefresh(runs.refetch, loading || deleteRuns.isPending, {
             current: currentPage,
             pageSize,
@@ -107,7 +105,7 @@ function DailyPipelineCollection() {
             },
             pageSizeOptions: ['5', '10', '20'],
             showSizeChanger: true,
-          })}
+          }, runs)}
           tableAlertRender={false}
           rowSelection={{
             columnWidth: 48,

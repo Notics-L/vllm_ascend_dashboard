@@ -206,11 +206,12 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
     >
       <Spin spinning={loading}>
         {!runId ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择构建执行" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择构建执行" style={{ padding: '48px 0' }} />
         ) : !result ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description="暂无预检结果，点击“运行预检”生成"
+            style={{ padding: '48px 0' }}
           />
         ) : (
           <>

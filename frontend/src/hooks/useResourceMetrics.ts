@@ -1,27 +1,35 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as metricsApi from '../services/resourceMetrics'
 
-export const useNpuMetrics = (params: {
-  cluster_ids?: number[]
-  time_range?: string
-}) => {
+export const useNpuMetrics = (
+  params: {
+    cluster_ids?: number[]
+    time_range?: string
+  },
+  options?: { active?: boolean },
+) => {
+  const active = options?.active ?? true
   return useQuery({
     queryKey: ['npu-metrics', params],
     queryFn: () => metricsApi.getNpuMetrics(params),
-    refetchInterval: 60000,
+    refetchInterval: active ? 60000 : false,
     placeholderData: (prev: metricsApi.NpuMetricsResponse | undefined) => prev,
   })
 }
 
-export const useNodeMetrics = (params: {
-  cluster_ids?: number[]
-  node_names?: string[]
-  time_range?: string
-}) => {
+export const useNodeMetrics = (
+  params: {
+    cluster_ids?: number[]
+    node_names?: string[]
+    time_range?: string
+  },
+  options?: { active?: boolean },
+) => {
+  const active = options?.active ?? true
   return useQuery({
     queryKey: ['node-metrics', params],
     queryFn: () => metricsApi.getNodeMetrics(params),
-    refetchInterval: 60000,
+    refetchInterval: active ? 60000 : false,
     placeholderData: (prev: metricsApi.NodeMetricsResponse | undefined) => prev,
   })
 }

@@ -39,18 +39,18 @@
 }
 
 .daily-collection-history-link {
-  color: #1677ff;
+  color: var(--brand-600);
   font-size: 13px;
   font-weight: 400;
 }
 
 .daily-collection-history-link:hover {
-  color: #4096ff;
+  color: var(--brand-500);
 }
 
 .daily-collection-execution-title {
   margin-top: 16px;
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 400;
 }

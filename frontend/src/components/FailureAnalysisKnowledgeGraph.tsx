@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { Alert, Card, Col, Empty, Row, Space, Spin, Statistic, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Card, Col, Empty, Row, Space, Statistic, Tag, Tooltip, Typography } from 'antd'
+import { LoadingState } from './LoadingFeedback'
 import { BranchesOutlined } from '@ant-design/icons'
 import { useFailureAnalysisKnowledgeGraph } from '../hooks/useFailureAnalysis'
 import type {
@@ -67,7 +68,7 @@ export const FailureAnalysisKnowledgeGraph: React.FC<Props> = ({ analysisId }) =
   }
 
   if (isLoading) {
-    return <Spin tip="加载知识图谱..." />
+    return <LoadingState label="正在加载知识图谱…" />
   }
 
   if (error) {

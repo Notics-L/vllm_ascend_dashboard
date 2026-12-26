@@ -3,7 +3,6 @@ import { Button, Form, Input, InputNumber, Select, Space, Spin, Switch, message 
 import { ApiOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
-import { useDailyTabOpening } from '../shared/useDailyTabOpening'
 import { useDailyRefreshFeedback } from '../shared/useDailyRefreshFeedback'
 import {
   ANALYSIS_MODEL_QUERY_KEY,
@@ -18,15 +17,24 @@ const defaults = { provider: 'daily-model', api: 'openai-completions', maxTokens
 export default function AnalysisModel({ active, canEdit }: { active: boolean; canEdit: boolean }) {
   const [form] = Form.useForm<AnalysisConfig>()
   const client = useQueryClient()
+  const dirtyRef = useRef(false)
   const query = useQuery({ queryKey: ANALYSIS_MODEL_QUERY_KEY, queryFn: getAnalysisConfig, enabled: active, staleTime: 0, retry: false })
-  const opening = useDailyTabOpening(active)
-  const refresh = useDailyRefreshFeedback(query.refetch)
+  const refresh = useDailyRefreshFeedback(async () => {
+    const res = await query.refetch()
+    if (res.data) {
+      dirtyRef.current = false
+      form.setFieldsValue({ ...defaults, ...res.data, apiKey: '' } as AnalysisConfig)
+    }
+  })
   useEffect(() => {
-    if (query.data) form.setFieldsValue({ ...defaults, ...query.data, apiKey: '' } as AnalysisConfig)
+    if (query.data && !dirtyRef.current) {
+      form.setFieldsValue({ ...defaults, ...query.data, apiKey: '' } as AnalysisConfig)
+    }
   }, [form, query.data, query.dataUpdatedAt])
   const mutation = useMutation({ mutationFn: saveAnalysisConfig, onSuccess: data => {
+    dirtyRef.current = false
     client.setQueryData(ANALYSIS_MODEL_QUERY_KEY, data)
-    form.setFieldValue('apiKey', '')
+    form.setFieldsValue({ ...defaults, ...data, apiKey: '' } as AnalysisConfig)
     message.success('分析模型已保存')
   }, onError: error => {
     const detail = isAxiosError(error) && error.response?.data?.detail
@@ -51,7 +59,7 @@ export default function AnalysisModel({ active, canEdit }: { active: boolean; ca
       // form validation messages are shown inline
     }
   }
-  const busy = active && (opening || query.isFetching || refresh.pending || mutation.isPending)
+  const busy = active && (query.isFetching || refresh.pending || mutation.isPending)
   const formElement = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (formElement.current) formElement.current.inert = !active || busy
@@ -62,6 +70,7 @@ export default function AnalysisModel({ active, canEdit }: { active: boolean; ca
         labelCol={{ flex: '180px' }} wrapperCol={{ flex: 'auto' }} labelAlign="left" labelWrap colon
         requiredMark={false} initialValues={defaults}
         disabled={!canEdit || !query.isSuccess}
+        onValuesChange={() => { dirtyRef.current = true }}
         onFinish={v => mutation.mutate(v)}>
         <Form.Item name="provider" label="提供方名称" valuePropName="children"><span /></Form.Item>
         <Form.Item name="api" label="接口协议"><Select options={[
@@ -74,14 +83,14 @@ export default function AnalysisModel({ active, canEdit }: { active: boolean; ca
         <Form.Item name="maxTokens" label="单次最大输出 Token" rules={[{ required: true }]}><InputNumber min={1} max={1048576} precision={0} /></Form.Item>
         <Form.Item name="automatic" valuePropName="checked" label="自动分析"><Switch /></Form.Item>
         <Space className="daily-cases-actions daily-trigger-actions">
-          <Button type="primary" icon={<SaveOutlined />} htmlType="submit">保存</Button>
+          <Button type="primary" icon={<SaveOutlined />} htmlType="submit" loading={mutation.isPending}>保存</Button>
           <Button icon={<ApiOutlined />} loading={testMutation.isPending} onClick={() => void handleTest()}>连通测试</Button>
-          <Button className="daily-trigger-refresh" disabled={false} icon={<ReloadOutlined />} onClick={() => void refresh.run()}>刷新</Button>
+          <Button className="daily-trigger-refresh" disabled={false} loading={refresh.pending} icon={<ReloadOutlined />} onClick={() => void refresh.run()}>刷新</Button>
         </Space>
         {query.isError && <p role="alert">模型配置读取失败，请刷新重试。</p>}
       </Form>
     </div>
-    {busy && <div className="daily-trigger-settings-mask" role="status" aria-label="正在加载分析模型配置">
+    {active && query.isLoading && <div className="daily-trigger-settings-mask" role="status" aria-label="正在加载分析模型配置">
       <Spin />
     </div>}
   </div>

@@ -349,9 +349,9 @@ function AnalysisPanel({ failureId }: { failureId: string }) {
   } })
   const turns = query.data || []
   const busy = turns.some(isActive) || mutation.isPending
-  return <Spin spinning={query.isLoading || refresh.pending} wrapperClassName="daily-processing-loading"><Card size="small" title="Agent 分析建议" style={{ marginTop: 16 }}
-    extra={<Space><Button size="small" onClick={() => void refresh.run()}>刷新</Button>{canAsk &&
-      <Button size="small" type="primary" disabled={busy} onClick={() => mutation.mutate(undefined)}>{turns.length ? '重新分析' : '分析用例'}</Button>}</Space>}>
+  return <Spin spinning={query.isLoading} wrapperClassName="daily-processing-loading"><Card size="small" title="Agent 分析建议" style={{ marginTop: 16 }}
+    extra={<Space><Button size="small" loading={refresh.pending} onClick={() => void refresh.run()}>刷新</Button>{canAsk &&
+      <Button size="small" type="primary" disabled={busy || refresh.pending} onClick={() => mutation.mutate(undefined)}>{turns.length ? '重新分析' : '分析用例'}</Button>}</Space>}>
     {query.isError && <p role="alert">分析记录读取失败，请刷新重试。</p>}
     <Tabs items={[{ key: 'advice', label: '分析与对话', children: <>
       {!turns.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无分析建议" />}

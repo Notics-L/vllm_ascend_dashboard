@@ -78,6 +78,7 @@ export const useFlakyCases = (params?: {
   suite_name?: string
   module_name?: string
   sort?: string
+  order?: string
   page?: number
   per_page?: number
 }, enabled = true) => {
@@ -146,11 +147,12 @@ export const useCoverageBreadth = (params?: {
   module?: string
   sort?: string
   order?: string
-}) => {
+}, active = true) => {
   return useQuery({
     queryKey: ['test-board-coverage-breadth', params],
     queryFn: () => testBoardApi.getCoverageBreadth(params),
-    refetchInterval: 600000,
+    enabled: active,
+    refetchInterval: active ? 600000 : false,
   })
 }
 
@@ -159,28 +161,30 @@ export const useCoverageLines = (params?: {
   per_page?: number
   sort?: string
   order?: string
-}) => {
+}, active = true) => {
   return useQuery({
     queryKey: ['test-board-coverage-lines', params],
     queryFn: () => testBoardApi.getCoverageLines(params),
-    refetchInterval: 600000,
+    enabled: active,
+    refetchInterval: active ? 600000 : false,
   })
 }
 
-export const useE2ECoverage = (enabled = true) => {
+export const useE2ECoverage = (active = true) => {
   return useQuery({
     queryKey: ['test-board-coverage-e2e'],
     queryFn: testBoardApi.getE2ECoverage,
-    enabled,
-    refetchInterval: 600000,
+    enabled: active,
+    refetchInterval: active ? 600000 : false,
   })
 }
 
-export const useCoverageSyncStatus = () => {
+export const useCoverageSyncStatus = (active = true) => {
   return useQuery({
     queryKey: ['test-board-coverage-status'],
     queryFn: testBoardApi.getCoverageSyncStatus,
-    refetchInterval: 600000,
+    enabled: active,
+    refetchInterval: active ? 600000 : false,
   })
 }
 
@@ -189,7 +193,10 @@ export const useTriggerCoverageSync = () => {
   return useMutation({
     mutationFn: (source: string) => testBoardApi.triggerCoverageSync(source),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['test-board-coverage'] })
+      queryClient.invalidateQueries({
+        predicate: (query) =>
+          typeof query.queryKey[0] === 'string' && query.queryKey[0].startsWith('test-board-coverage'),
+      })
     },
   })
 }
@@ -198,8 +205,12 @@ export const useTriggerSync = () => {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: testBoardApi.triggerSync,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['test-board'] })
+    onSuccess: (data) => {
+      if (data?.error) return
+      queryClient.invalidateQueries({
+        predicate: (query) =>
+          typeof query.queryKey[0] === 'string' && query.queryKey[0].startsWith('test-board'),
+      })
     },
   })
 }

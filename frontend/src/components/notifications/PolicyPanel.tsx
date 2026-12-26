@@ -75,12 +75,12 @@ export default function PolicyPanel() {
             </div>
             <div className="nc-col-4">
               <Form.Item name="quiet_hours_start" label="开始时间" style={{ marginBottom: 0 }}>
-                <TimePicker format="HH:mm" style={{ width: 140 }} />
+                <TimePicker format="HH:mm" style={{ width: '100%' }} />
               </Form.Item>
             </div>
             <div className="nc-col-4">
               <Form.Item name="quiet_hours_end" label="结束时间" style={{ marginBottom: 0 }}>
-                <TimePicker format="HH:mm" style={{ width: 140 }} />
+                <TimePicker format="HH:mm" style={{ width: '100%' }} />
               </Form.Item>
             </div>
           </div>
@@ -132,7 +132,7 @@ export default function PolicyPanel() {
             </div>
             <div className="nc-col-8">
               <Form.Item name="oncall_group_id" label="当前值班组" style={{ marginBottom: 14 }}>
-                <Select allowClear placeholder="选择联系人组" style={{ maxWidth: 320 }} options={groups.map((g) => ({ value: g.id, label: g.name }))} />
+                <Select allowClear placeholder="选择联系人组" style={{ width: '100%' }} options={groups.map((g) => ({ value: g.id, label: g.name }))} />
               </Form.Item>
               <Form.Item
                 name="escalation_group_ids"

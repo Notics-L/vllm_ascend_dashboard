@@ -131,6 +131,7 @@ import {
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
 import type { Workflow } from '@/services/releaseManagement'
+import { useChartPalette, chartTooltipStyle } from '../../utils/chartPalette'
 
 const { Text } = Typography
 
@@ -388,7 +389,7 @@ function VersionHistoryDrawer({
     <Modal
       title={
         <span>
-          <SafetyOutlined style={{ marginRight: 6, color: '#1890ff' }} />
+          <SafetyOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />
           版本历史 — {componentName}
           {branch && <Tag color="blue" style={{ marginLeft: 8 }}>仅 {branch}</Tag>}
         </span>
@@ -1105,7 +1106,7 @@ function BaselineImportModal({
   return (
     <Modal
       rootClassName="third-party-tab-modal"
-      title={<span><UploadOutlined style={{ marginRight: 6, color: '#1890ff' }} />批量导入基线</span>}
+      title={<span><UploadOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />批量导入基线</span>}
       open={open}
       onCancel={onClose}
       width={1200}
@@ -1132,9 +1133,9 @@ function BaselineImportModal({
         disabled={loading}
         beforeUpload={(file) => { void handleFile(file as File); return false }}
       >
-        <p><InboxOutlined style={{ fontSize: 34, color: '#1677ff' }} /></p>
+        <p><InboxOutlined style={{ fontSize: 34, color: 'var(--brand-600)' }} /></p>
         <p style={{ margin: 0 }}>点击或拖拽上传 Excel / CSV 文件</p>
-        <p style={{ margin: '4px 0 0', color: '#8c8c8c', fontSize: 12 }}>
+        <p style={{ margin: '4px 0 0', color: 'var(--text-tertiary)', fontSize: 12 }}>
           先解析预览，可手动修改，确认后再导入
         </p>
       </Upload.Dragger>
@@ -1143,7 +1144,7 @@ function BaselineImportModal({
         <Button size="small" icon={<DownloadOutlined />} onClick={() => void exportBaselines(true).then((b) => downloadBlob(b, 'third_party_baseline_template.xlsx'))}>
           下载模板
         </Button>
-        <span style={{ color: '#8c8c8c' }}>已存在项默认处理：</span>
+        <span style={{ color: 'var(--text-secondary)' }}>已存在项默认处理：</span>
         <Select
           size="small"
           style={{ width: 120 }}
@@ -1216,7 +1217,7 @@ function BaselineImportModal({
           dataSource={displayRows}
           columns={columns}
           onRow={(r) => ({
-            style: r.errors.length > 0 ? { background: '#fff1f0' } : undefined,
+            style: r.errors.length > 0 ? { background: 'color-mix(in srgb, var(--status-danger) 10%, transparent)' } : undefined,
           })}
           pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 行` }}
           scroll={{ x: 1260 }}
@@ -1228,6 +1229,7 @@ function BaselineImportModal({
 }
 
 export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflows }: ThirdPartyTabProps) {
+  const chartPalette = useChartPalette()
   /* ─── 工作流 & 执行选择 ─── */
   const [wfId, setWfId] = useState<number | undefined>()
   const [activeTab, setActiveTab] = useState('branch')
@@ -1724,7 +1726,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             style={{
               fontWeight: n.is_root ? 600 : 500,
               fontSize: 13,
-              color: n.is_root ? '#1f2329' : '#4e5969',
+              color: n.is_root ? 'var(--text-primary)' : 'var(--text-secondary)',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
@@ -1783,7 +1785,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       render: (name: string, r: ThirdPartySnapshot['components'][0]) => (
         <Space size={4} wrap>
           <a onClick={() => { setHistoryComponent(name); setHistoryDrawerOpen(true); }}>
-            <SafetyOutlined style={{ marginRight: 4, color: '#1890ff' }} />
+            <SafetyOutlined style={{ marginRight: 4, color: 'var(--brand-600)' }} />
             {name}
           </a>
           {r.device_model && (
@@ -1795,7 +1797,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 href={r.repository_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                style={{ fontSize: 13, color: '#999' }}
+                style={{ fontSize: 13, color: 'var(--text-tertiary)' }}
               >
                 仓库
               </a>
@@ -2065,13 +2067,13 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       title: '版本范围',
       width: 180,
       render: (_: unknown, r: ThirdPartyBaseline) => {
-        if (!r.min_version && !r.max_version) return <span style={{ color: '#bfbfbf' }}>未限制</span>
+        if (!r.min_version && !r.max_version) return <span style={{ color: 'var(--text-tertiary)' }}>未限制</span>
         if (r.min_version && r.max_version) return <span style={{ fontFamily: 'var(--font-mono)' }}>{r.min_version} ~ {r.max_version}</span>
         if (r.min_version) return <span style={{ fontFamily: 'var(--font-mono)' }}>≥ {r.min_version}</span>
         return <span style={{ fontFamily: 'var(--font-mono)' }}>≤ {r.max_version}</span>
       },
     },
-    { title: '状态', dataIndex: 'is_active', width: 70, render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag> },
+    { title: '状态', dataIndex: 'is_active', width: 70, render: (v: boolean) => <Tag color={v ? 'success' : 'default'}>{v ? '启用' : '停用'}</Tag> },
     {
       title: '操作',
       width: 150,
@@ -2082,7 +2084,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             type="text"
             size="small"
             icon={<EditOutlined />}
-            style={{ color: '#1677ff', paddingInline: 6 }}
+            style={{ color: 'var(--brand-600)', paddingInline: 6 }}
             onClick={() => { setEditingBaseline(record); setBaselineModalOpen(true); }}
           >
             编辑
@@ -2109,7 +2111,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       width: 160,
       render: (name: string) => (
         <a onClick={() => { setHistoryComponent(name); setHistoryDrawerOpen(true); }}>
-          <SafetyOutlined style={{ marginRight: 4, color: '#1890ff' }} />
+          <SafetyOutlined style={{ marginRight: 4, color: 'var(--brand-600)' }} />
           {name}
         </a>
       ),
@@ -2220,8 +2222,8 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const snapshotTab = (
     <Card bordered={false}>
       {/* 选择器 */}
-      <Row gutter={[16, 12]} style={{ marginBottom: 16 }} align="middle">
-        <Col>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+        <Space wrap size={12}>
           <Button
             icon={<DownOutlined />}
             loading={runsLoading}
@@ -2244,18 +2246,16 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 : '选择构建执行'}
             </span>
           </Button>
-        </Col>
-        <Col>
-          <Button icon={<ReloadOutlined />} onClick={() => { if (selectedRunId) loadSnapshot(selectedRunId); if (wfId) loadRuns(wfId, branch) }}>
-            刷新
-          </Button>
-        </Col>
-      </Row>
+        </Space>
+        <Button icon={<ReloadOutlined />} onClick={() => { if (selectedRunId) loadSnapshot(selectedRunId); if (wfId) loadRuns(wfId, branch) }}>
+          刷新
+        </Button>
+      </div>
 
       {/* 组件筛选 */}
       {snapshot && (
-        <Row gutter={[12, 12]} style={{ marginBottom: 16 }} align="middle">
-          <Col>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+          <Space wrap size={12}>
             <Input
               allowClear
               value={componentSearch}
@@ -2263,8 +2263,6 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               placeholder="搜索组件名称"
               style={{ width: 200 }}
             />
-          </Col>
-          <Col>
             <Select
               value={categoryFilter}
               onChange={setCategoryFilter}
@@ -2277,8 +2275,6 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 })),
               ]}
             />
-          </Col>
-          <Col>
             <Select
               value={baselineFilter}
               onChange={setBaselineFilter}
@@ -2290,38 +2286,32 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                 { label: '无基线', value: 'no_baseline' },
               ]}
             />
-          </Col>
-          <Col>
             <Space>
               <span>仅看变更</span>
               <Switch size="small" checked={onlyChanged} onChange={setOnlyChanged} />
             </Space>
-          </Col>
-          <Col>
             <Text type="secondary">匹配 {filteredComponents.length} / {snapshot.total_components} 个组件</Text>
-          </Col>
-          <Col flex="auto" style={{ textAlign: 'right' }}>
-            <Space>
-              <Button
-                size="small"
-                icon={<ReloadOutlined />}
-                loading={redetecting}
-                onClick={handleRedetect}
-                disabled={!selectedRunId}
-              >
-                重新检测
-              </Button>
-              <Button
-                size="small"
-                icon={<DownloadOutlined />}
-                onClick={handleExport}
-                disabled={filteredComponents.length === 0}
-              >
-                导出 CSV
-              </Button>
-            </Space>
-          </Col>
-        </Row>
+          </Space>
+          <Space>
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              loading={redetecting}
+              onClick={handleRedetect}
+              disabled={!selectedRunId}
+            >
+              重新检测
+            </Button>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              onClick={handleExport}
+              disabled={filteredComponents.length === 0}
+            >
+              导出 CSV
+            </Button>
+          </Space>
+        </div>
       )}
 
       {/* 执行信息 */}
@@ -2401,7 +2391,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
       {/* 快照阶段摘要 */}
       {snapshot?.phases && snapshot.phases.length > 0 && (
-        <Card size="small" style={{ marginBottom: 16, background: '#fafafa' }}>
+        <Card size="small" style={{ marginBottom: 16, background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}>
           <Space size={8} wrap>
             <Text strong>快照阶段</Text>
             {snapshot.phases.map((phase) => {
@@ -2429,69 +2419,69 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
       {/* KPI 统计 */}
       {snapshot && diff && (
-        <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+        <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
           <Col xs={12} md={8} xl={4}>
-            <Card size="small" style={{ background: '#e6f4ff', border: '1px solid #91caff' }}>
-              <Statistic title="组件总数" value={snapshot.total_components} valueStyle={{ color: '#1890ff' }} />
+            <Card size="small" style={{ height: '100%', background: 'color-mix(in srgb, var(--brand-600) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--brand-600) 26%, transparent)' }}>
+              <Statistic title="组件总数" value={snapshot.total_components} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
             </Card>
           </Col>
           <Col xs={12} md={8} xl={4}>
-            <Card size="small" style={{ background: '#fff2f0', border: '1px solid #ffccc7' }}>
+            <Card size="small" style={{ height: '100%', background: 'color-mix(in srgb, var(--status-danger) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--status-danger) 26%, transparent)' }}>
               <Statistic
                 title="与上次对比 — 变更数"
                 value={diff.changed_count}
-                valueStyle={{ color: '#ff4d4f' }}
+                valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }}
                 prefix={<SwapOutlined />}
               />
             </Card>
           </Col>
           <Col xs={12} md={8} xl={4}>
-            <Card size="small" style={{ background: '#f6ffed', border: '1px solid #b7eb8f' }}>
+            <Card size="small" style={{ height: '100%', background: 'color-mix(in srgb, var(--status-success) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--status-success) 26%, transparent)' }}>
               <Statistic
                 title="基线合规"
                 value={snapshot.components.filter(c => c.baseline_status === 'compliant').length}
-                valueStyle={{ color: '#52c41a' }}
+                valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }}
                 prefix={<CheckCircleOutlined />}
               />
             </Card>
           </Col>
           <Col xs={12} md={8} xl={4}>
-            <Card size="small" style={{ background: '#fff2f0', border: '1px solid #ffccc7' }}>
+            <Card size="small" style={{ height: '100%', background: 'color-mix(in srgb, var(--status-danger) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--status-danger) 26%, transparent)' }}>
               <Statistic
                 title="基线违规"
                 value={snapshot.components.filter(c => c.baseline_status === 'violation').length}
-                valueStyle={{ color: '#ff4d4f' }}
+                valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }}
                 prefix={<ExclamationCircleOutlined />}
               />
             </Card>
           </Col>
           <Col xs={12} md={8} xl={4}>
-            <Card size="small" style={{ background: '#fafafa', border: '1px solid #d9d9d9' }}>
+            <Card size="small" style={{ height: '100%', background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}>
               <Statistic
                 title="无基线"
                 value={snapshot.components.filter(c => c.baseline_status === 'no_baseline').length}
-                valueStyle={{ color: '#8c8c8c' }}
+                valueStyle={{ color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}
               />
             </Card>
           </Col>
           <Col xs={12} md={8} xl={4}>
-            <Card size="small" style={{ background: '#fff7e6', border: '1px solid #ffd591' }}>
+            <Card size="small" style={{ height: '100%', background: 'color-mix(in srgb, var(--status-warning) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--status-warning) 26%, transparent)' }}>
               <Statistic
                 title="声明/解析不一致"
                 value={snapshot.components.filter(c => c.stage_conflict).length}
-                valueStyle={{ color: '#fa8c16' }}
+                valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }}
               />
             </Card>
           </Col>
           <Col xs={12} md={8} xl={4}>
-            <Card size="small" style={{ background: '#e6f4ff', border: '1px solid #91caff' }}>
+            <Card size="small" style={{ height: '100%', background: 'color-mix(in srgb, var(--brand-600) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--brand-600) 26%, transparent)' }}>
               <Statistic
                 title="基线覆盖率"
                 value={snapshot.total_components
                   ? Math.round(snapshot.components.filter(c => c.baseline_status !== 'no_baseline').length / snapshot.total_components * 100)
                   : 0}
                 suffix="%"
-                valueStyle={{ color: '#1890ff' }}
+                valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }}
               />
             </Card>
           </Col>
@@ -2500,10 +2490,10 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
 
       {/* 版本快照 — 按分类分组 */}
       {snapshotLoading ? (
-        <div style={{ textAlign: 'center', padding: 60 }}><Spin size="large" /></div>
+        <div style={{ textAlign: 'center', padding: '48px 0' }}><Spin size="large" /></div>
       ) : snapshot ? (
         filteredComponents.length === 0 ? (
-          <Empty description="没有符合筛选条件的组件" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <Empty description="没有符合筛选条件的组件" image={Empty.PRESENTED_IMAGE_SIMPLE} style={{ padding: '48px 0' }} />
         ) : (
         <Collapse
           defaultActiveKey={snapshot.category_order || []}
@@ -2533,7 +2523,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         />
         )
       ) : (
-        <Empty description={wfId ? '请选择一次构建执行' : '请先选择工作流'} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        <Empty description={wfId ? '请选择一次构建执行' : '请先选择工作流'} image={Empty.PRESENTED_IMAGE_SIMPLE} style={{ padding: '48px 0' }} />
       )}
 
       {/* 差异对比 */}
@@ -2646,7 +2636,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           style={{ marginTop: 16 }}
         >
           {depTreeLoading ? (
-            <div style={{ textAlign: 'center', padding: 40 }}><Spin /></div>
+            <div style={{ textAlign: 'center', padding: '48px 0' }}><Spin /></div>
           ) : depTree && depTree.roots.length > 0 ? (
             <Tree
               treeData={depTreeData}
@@ -2663,6 +2653,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             <Empty
               description="尚未解析依赖树。点击右上角「解析依赖树」，将基于 PyPI metadata 展开传递依赖。"
               image={Empty.PRESENTED_IMAGE_SIMPLE}
+              style={{ padding: '48px 0' }}
             >
               <Button size="small" onClick={() => { setDepTree(DEV_MOCK_DEP_TREE); setDepTreeIsMock(true) }}>
                 查看示例数据
@@ -2743,7 +2734,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           columns={overviewColumns}
         />
       ) : (
-        <Empty description="暂无三方件数据，请先选择工作流并同步数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        <Empty description="暂无三方件数据，请先选择工作流并同步数据" image={Empty.PRESENTED_IMAGE_SIMPLE} style={{ padding: '48px 0' }} />
       )}
     </Card>
   )
@@ -3068,6 +3059,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description="请先在顶部的共享选择器中选择工作流"
+          style={{ padding: '48px 0' }}
         />
       ) : !metrics || metrics.evaluated === 0 ? (
         <Text type="secondary">
@@ -3075,21 +3067,21 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         </Text>
       ) : (
         <>
-          <Row gutter={16}>
+          <Row gutter={[16, 16]}>
             <Col xs={12} md={6}>
-              <Statistic title="准确率" value={(metrics.accuracy ?? 0) * 100} precision={1} suffix="%" />
+              <Statistic title="准确率" value={(metrics.accuracy ?? 0) * 100} precision={1} suffix="%" valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
             </Col>
             <Col xs={12} md={6}>
-              <Statistic title="精确率" value={(metrics.precision ?? 0) * 100} precision={1} suffix="%" />
+              <Statistic title="精确率" value={(metrics.precision ?? 0) * 100} precision={1} suffix="%" valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
             </Col>
             <Col xs={12} md={6}>
-              <Statistic title="召回率" value={(metrics.recall ?? 0) * 100} precision={1} suffix="%" />
+              <Statistic title="召回率" value={(metrics.recall ?? 0) * 100} precision={1} suffix="%" valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
             </Col>
             <Col xs={12} md={6}>
-              <Statistic title="样本数" value={metrics.evaluated} />
+              <Statistic title="样本数" value={metrics.evaluated} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
             </Col>
           </Row>
-          <Text type="secondary" style={{ fontSize: 12 }}>
+          <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
             TP {metrics.true_positive} · FP {metrics.false_positive} · FN{' '}
             {metrics.false_negative} · TN {metrics.true_negative}（预检{' '}
             {metrics.total_preflights} 条，已匹配 {metrics.matched_runs} 条）
@@ -3098,13 +3090,13 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
             <div style={{ height: 220, marginTop: 16 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={trendData}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="date" fontSize={12} />
-                  <YAxis domain={[0, 100]} unit="%" fontSize={12} />
-                  <RechartsTooltip />
-                  <Line type="monotone" dataKey="accuracy" name="准确率" stroke="#5B50F5" />
-                  <Line type="monotone" dataKey="precision" name="精确率" stroke="#52C41A" />
-                  <Line type="monotone" dataKey="recall" name="召回率" stroke="#FA8C16" />
+                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="date" fontSize={12} tick={{ fill: chartPalette.textTertiary }} axisLine={{ stroke: chartPalette.axis }} tickLine={false} />
+                  <YAxis domain={[0, 100]} unit="%" fontSize={12} tick={{ fill: chartPalette.textTertiary }} axisLine={{ stroke: chartPalette.axis }} tickLine={false} />
+                  <RechartsTooltip contentStyle={chartTooltipStyle(chartPalette)} />
+                  <Line type="monotone" dataKey="accuracy" name="准确率" stroke={chartPalette.brand} />
+                  <Line type="monotone" dataKey="precision" name="精确率" stroke={chartPalette.success} />
+                  <Line type="monotone" dataKey="recall" name="召回率" stroke={chartPalette.warning} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -3189,6 +3181,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description="请先在顶部的共享选择器中选择工作流"
+          style={{ padding: '48px 0' }}
         />
       ) : (
         <Table
@@ -4674,12 +4667,6 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         onClose={() => setBaselineImportOpen(false)}
         onSuccess={loadBaselines}
       />
-
-      {/* 差异行高亮样式 */}
-      <style>{`
-        .diff-row-changed td { background-color: #fff2f0 !important; }
-        .run-picker-selected td { background-color: #e6f4ff !important; }
-      `}</style>
     </div>
   )
 }

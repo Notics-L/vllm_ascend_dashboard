@@ -4,7 +4,6 @@ import {
   Avatar,
   Button,
   Card,
-  Col,
   Divider,
   Drawer,
   Empty,
@@ -12,9 +11,9 @@ import {
   Modal,
   Pagination,
   Progress,
-  Row,
   Select,
   Space,
+  Spin,
   Switch,
   Table,
   Tag,
@@ -48,6 +47,7 @@ import {
   type ThirdPartyRunItem,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
+import { useChartPalette } from '../../utils/chartPalette'
 import RunPickerModal from './RunPickerModal'
 
 const { Text, Paragraph } = Typography
@@ -71,17 +71,34 @@ const VERDICT_ACTION: Record<string, string> = {
   insufficient: '扩大检索范围或补充失败日志后重新计算',
 }
 
-const AVATAR_COLORS = ['#1677ff', '#722ed1', '#13c2c2', '#fa8c16', '#eb2f96', '#52c41a']
-function avatarColor(name: string) {
+const AVATAR_TOKENS = [
+  'var(--brand-600)',
+  'var(--status-success)',
+  'var(--status-warning)',
+  'var(--brand-500)',
+  'var(--status-danger)',
+  'var(--text-secondary)',
+]
+function avatarToken(name: string) {
   let hash = 0
   for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) % 997
-  return AVATAR_COLORS[hash % AVATAR_COLORS.length]
+  return AVATAR_TOKENS[hash % AVATAR_TOKENS.length]
+}
+
+function avatarStyle(name: string, fontSize: number) {
+  const tone = avatarToken(name)
+  return {
+    backgroundColor: `color-mix(in srgb, ${tone} 16%, transparent)`,
+    color: tone,
+    border: `1px solid color-mix(in srgb, ${tone} 30%, transparent)`,
+    fontSize,
+  }
 }
 
 function Section({
   icon,
   title,
-  accent = '#1677ff',
+  accent = 'var(--brand-600)',
   extra,
   children,
 }: {
@@ -92,15 +109,15 @@ function Section({
   children: ReactNode
 }) {
   return (
-    <div style={{ border: '1px solid #f0f0f0', borderRadius: 10, overflow: 'hidden', background: '#fff' }}>
+    <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface-raised)' }}>
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 8,
           padding: '8px 12px',
-          background: 'linear-gradient(90deg, #fafafa, #fff)',
-          borderBottom: '1px solid #f0f0f0',
+          background: 'var(--surface-subtle)',
+          borderBottom: '1px solid var(--border-subtle)',
         }}
       >
         <span style={{ color: accent, display: 'inline-flex' }}>{icon}</span>
@@ -122,7 +139,7 @@ function PersonAvatars({ values }: { values?: unknown }) {
         const name = String(item)
         return (
           <Space key={name} size={6}>
-            <Avatar size={26} style={{ backgroundColor: avatarColor(name), fontSize: 12 }}>
+            <Avatar size={26} style={avatarStyle(name, 12)}>
               {name.slice(0, 1).toUpperCase()}
             </Avatar>
             <Text>{name}</Text>
@@ -165,11 +182,16 @@ function PrLinks({ value }: { value?: Array<Record<string, unknown>> }) {
             <Avatar
               size={20}
               shape="square"
-              style={{ backgroundColor: '#722ed1', fontSize: 10, flex: 'none' }}
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--brand-600) 14%, transparent)',
+                color: 'var(--brand-600)',
+                fontSize: 10,
+                flex: 'none',
+              }}
             >
               <PullRequestOutlined />
             </Avatar>
-            <Text strong style={{ color: '#722ed1', flex: 'none' }}>#{number}</Text>
+            <Text strong style={{ color: 'var(--brand-600)', flex: 'none' }}>#{number}</Text>
             <Text ellipsis={{ tooltip: title }} style={{ flex: 1, minWidth: 0 }}>{title || '详情'}</Text>
           </Space>
         )
@@ -218,13 +240,13 @@ function CommitLinks({ value }: { value?: Array<Record<string, unknown>> }) {
             key={`${sha}-${index}`}
             style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}
           >
-            <span style={{ color: '#8c8c8c', marginTop: 2 }}><BranchesOutlined /></span>
+            <span style={{ color: 'var(--text-tertiary)', marginTop: 2 }}><BranchesOutlined /></span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <Space size={6} wrap>
                 {shaNode}
                 {author && (
                   <Space size={4}>
-                    <Avatar size={18} style={{ backgroundColor: avatarColor(author), fontSize: 10 }}>
+                    <Avatar size={18} style={avatarStyle(author, 10)}>
                       {author.slice(0, 1).toUpperCase()}
                     </Avatar>
                     <Text type="secondary" style={{ fontSize: 12 }}>{author}</Text>
@@ -322,7 +344,7 @@ function LogSignalsView({ signals }: { signals: Array<Record<string, unknown>> }
           key={index}
           style={{
             padding: '7px 10px',
-            borderBottom: index === signals.length - 1 ? 'none' : '1px solid #f0f0f0',
+            borderBottom: index === signals.length - 1 ? 'none' : '1px solid var(--border-subtle)',
             fontFamily: 'var(--font-mono)',
             fontSize: 12,
             lineHeight: 1.6,
@@ -450,19 +472,19 @@ function FailureLogsView({ logs }: { logs: Array<Record<string, unknown>> }) {
   return (
     <Space direction="vertical" size={10} style={{ width: '100%' }}>
       {logs.map((log, index) => (
-        <div key={index} style={{ border: '1px solid #f0f0f0', borderRadius: 8, overflow: 'hidden' }}>
+        <div key={index} style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, overflow: 'hidden' }}>
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: 8,
               padding: '8px 12px',
-              background: '#fafafa',
-              borderBottom: '1px solid #f0f0f0',
+              background: 'var(--surface-subtle)',
+              borderBottom: '1px solid var(--border-subtle)',
             }}
           >
             <Text strong style={{ fontSize: 13 }}>{String(log.job || 'job')}</Text>
-            <Tag color="green" bordered={false}>日志片段</Tag>
+            <Tag color="success" bordered={false}>日志片段</Tag>
           </div>
           <pre
             style={{
@@ -472,11 +494,11 @@ function FailureLogsView({ logs }: { logs: Array<Record<string, unknown>> }) {
               overflow: 'auto',
               fontSize: 12,
               lineHeight: 1.65,
-              background: '#fff',
+              background: 'var(--surface-raised)',
+              color: 'var(--text-primary)',
               whiteSpace: 'pre-wrap',
               wordBreak: 'break-word',
               fontFamily: 'var(--font-mono)',
-              color: '#262626',
             }}
           >
             {String(log.excerpt || '')}
@@ -565,15 +587,15 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
         const isScoreEvidence = key === 'score_evidence' && Array.isArray(value)
         const isCounterEvidence = key === 'counter_evidence' && Array.isArray(value)
         return (
-          <div key={key} style={{ border: '1px solid #f0f0f0', borderRadius: 8, background: '#fff' }}>
+          <div key={key} style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, background: 'var(--surface-raised)', overflow: 'hidden' }}>
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
                 padding: '6px 10px',
-                background: '#fafafa',
-                borderBottom: '1px solid #f0f0f0',
+                background: 'var(--surface-subtle)',
+                borderBottom: '1px solid var(--border-subtle)',
               }}
             >
               <Tag color="blue" bordered={false} style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>
@@ -632,6 +654,7 @@ export default function CompatAttributionTab({
   workflowId: linkedWorkflowId,
   runId: linkedRunId,
 }: CompatAttributionTabProps = {}) {
+  const chartPalette = useChartPalette()
   const linked = linkedWorkflowId !== undefined
   const [workflows, setWorkflows] = useState<Array<{ value: number; label: string }>>([])
   const [workflowId, setWorkflowId] = useState<number | undefined>(linkedWorkflowId)
@@ -778,7 +801,12 @@ export default function CompatAttributionTab({
       dataIndex: 'confidence',
       key: 'confidence',
       width: 90,
-      render: (value: number | null) => (value == null ? '—' : value.toFixed(2)),
+      align: 'right',
+      render: (value: number | null) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {value == null ? '—' : value.toFixed(2)}
+        </span>
+      ),
     },
     {
       title: '原因',
@@ -850,8 +878,8 @@ export default function CompatAttributionTab({
   return (
     <Card bordered={false} size="small">
       {!linked ? (
-        <Row gutter={[12, 12]} align="middle" style={{ marginBottom: 16 }}>
-          <Col>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+          <Space wrap size={12}>
             <Select
               placeholder="选择工作流"
               style={{ width: 220 }}
@@ -861,8 +889,6 @@ export default function CompatAttributionTab({
               onChange={setWorkflowId}
               options={workflows}
             />
-          </Col>
-          <Col>
             <Button
               icon={<DownOutlined />}
               loading={runsLoading}
@@ -877,25 +903,23 @@ export default function CompatAttributionTab({
                   : '选择构建执行'
               })()}
             </Button>
-          </Col>
-          <Col>
-            <Space>
-              <Button icon={<SearchOutlined />} loading={loading} onClick={load} disabled={!runId}>
-                查询
-              </Button>
-              <Button
-                type="primary"
-                icon={<ThunderboltOutlined />}
-                onClick={() => setModalOpen(true)}
-                disabled={!runId}
-              >
-                重新计算
-              </Button>
-            </Space>
-          </Col>
-        </Row>
+          </Space>
+          <Space>
+            <Button icon={<SearchOutlined />} loading={loading} onClick={load} disabled={!runId}>
+              查询
+            </Button>
+            <Button
+              type="primary"
+              icon={<ThunderboltOutlined />}
+              onClick={() => setModalOpen(true)}
+              disabled={!runId}
+            >
+              重新计算
+            </Button>
+          </Space>
+        </div>
       ) : (
-        <Row align="middle" justify="space-between" style={{ marginBottom: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
           <Text type="secondary">沿用上方构建选择，自动展示该执行的溯源证据链</Text>
           <Space>
             <Button icon={<SearchOutlined />} loading={loading} onClick={load} disabled={!runId}>
@@ -910,7 +934,7 @@ export default function CompatAttributionTab({
               重新计算
             </Button>
           </Space>
-        </Row>
+        </div>
       )}
 
       {rows.length > 0 && (
@@ -934,6 +958,7 @@ export default function CompatAttributionTab({
       {rows.length === 0 && !loading ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
+          style={{ padding: '48px 0' }}
           description={
             linked
               ? '当前构建暂无溯源结论；若构建失败，可点击“重新计算”生成证据链'
@@ -996,10 +1021,13 @@ export default function CompatAttributionTab({
             {aiResult?.model && <Text type="secondary">模型：{aiResult.model}</Text>}
           </Space>
           {aiLoading ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="加载中" />
+            <div style={{ textAlign: 'center', padding: '48px 0' }}>
+              <Spin />
+            </div>
           ) : !aiResult ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
+              style={{ padding: '48px 0' }}
               description="暂无 AI 解释，点击“生成解释”"
             />
           ) : (
@@ -1107,11 +1135,16 @@ export default function CompatAttributionTab({
                 padding: 16,
                 background:
                   detailRow.verdict === 'confirmed'
-                    ? 'linear-gradient(135deg, #fff1f0, #fff)'
+                    ? 'color-mix(in srgb, var(--status-danger) 10%, var(--surface-raised))'
                     : detailRow.verdict === 'likely'
-                      ? 'linear-gradient(135deg, #fff7e6, #fff)'
-                      : 'linear-gradient(135deg, #f0f5ff, #fff)',
-                border: '1px solid #f0f0f0',
+                      ? 'color-mix(in srgb, var(--status-warning) 10%, var(--surface-raised))'
+                      : 'color-mix(in srgb, var(--brand-600) 10%, var(--surface-raised))',
+                border:
+                  detailRow.verdict === 'confirmed'
+                    ? '1px solid color-mix(in srgb, var(--status-danger) 28%, transparent)'
+                    : detailRow.verdict === 'likely'
+                      ? '1px solid color-mix(in srgb, var(--status-warning) 28%, transparent)'
+                      : '1px solid color-mix(in srgb, var(--brand-600) 28%, transparent)',
               }}
             >
               <Space size={8} wrap align="center">
@@ -1130,7 +1163,7 @@ export default function CompatAttributionTab({
                   type="circle"
                   size={64}
                   percent={Math.round((detailRow.confidence ?? 0) * 100)}
-                  strokeColor={detailRow.verdict === 'confirmed' ? '#ff4d4f' : '#1677ff'}
+                  strokeColor={detailRow.verdict === 'confirmed' ? chartPalette.danger : chartPalette.brand}
                 />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <Text type="secondary" style={{ fontSize: 12 }}>结论原因</Text>
@@ -1214,16 +1247,16 @@ export default function CompatAttributionTab({
               <PersonAvatars values={detailRow.authors} />
             </Section>
 
-            <Section icon={<TeamOutlined />} title="评审人" accent="#722ed1">
+            <Section icon={<TeamOutlined />} title="评审人" accent="var(--brand-600)">
               <PersonAvatars values={detailRow.reviewers} />
             </Section>
 
             <Section
               icon={<PullRequestOutlined />}
               title="候选 PR"
-              accent="#722ed1"
+              accent="var(--brand-600)"
               extra={
-                <Tag bordered={false} color="purple">
+                <Tag bordered={false} color="processing">
                   {detailRow.candidate_prs?.length ?? 0}
                 </Tag>
               }
@@ -1234,7 +1267,7 @@ export default function CompatAttributionTab({
             <Section
               icon={<BranchesOutlined />}
               title="候选提交"
-              accent="#13c2c2"
+              accent="var(--brand-500)"
               extra={
                 <Tag bordered={false} color="cyan">
                   {detailRow.candidate_commits?.length ?? 0}
@@ -1244,14 +1277,14 @@ export default function CompatAttributionTab({
               <PagedCommitLinks value={detailRow.candidate_commits} />
             </Section>
 
-            <Section icon={<FileSearchOutlined />} title="证据" accent="#fa8c16">
+            <Section icon={<FileSearchOutlined />} title="证据" accent="var(--status-warning)">
               <EvidenceView evidence={detailRow.evidence} />
             </Section>
 
             <Section
               icon={<WarningOutlined />}
               title="反证"
-              accent={detailRow.counter_evidence?.length ? '#faad14' : '#8c8c8c'}
+              accent={detailRow.counter_evidence?.length ? 'var(--status-warning)' : 'var(--text-tertiary)'}
             >
               {detailRow.counter_evidence?.length ? (
                 <Space direction="vertical" size={6} style={{ width: '100%' }}>

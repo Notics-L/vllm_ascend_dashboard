@@ -284,7 +284,15 @@ export default function CompatRulesTab() {
     },
     { title: '级别', dataIndex: 'severity', width: 80, render: (value: string) => <SeverityTag value={value} /> },
     { title: '状态', dataIndex: 'status', width: 80, render: (value: string) => <StatusTag value={value} /> },
-    { title: '置信度', dataIndex: 'confidence', width: 80, render: (value: number) => `${Math.round((value ?? 0) * 100)}%` },
+    {
+      title: '置信度',
+      dataIndex: 'confidence',
+      width: 80,
+      align: 'right',
+      render: (value: number) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{Math.round((value ?? 0) * 100)}%</span>
+      ),
+    },
     { title: '更新时间', dataIndex: 'updated_at', width: 170, render: (value: string | null) => value ? formatTimezone(value) : '—' },
     {
       title: '操作', width: 180, fixed: 'right',
@@ -335,11 +343,11 @@ export default function CompatRulesTab() {
 
   return (
     <div className="third-party-tab">
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={12} md={6}><Card size="small"><Statistic title="规则总数" value={summary?.total ?? total} prefix={<SafetyOutlined />} /></Card></Col>
-        <Col xs={12} md={6}><Card size="small"><Statistic title="生效" value={summary?.by_status?.active ?? 0} valueStyle={{ color: '#52c41a' }} /></Card></Col>
-        <Col xs={12} md={6}><Card size="small"><Statistic title="草稿" value={summary?.by_status?.draft ?? 0} valueStyle={{ color: '#faad14' }} /></Card></Col>
-        <Col xs={12} md={6}><Card size="small"><Statistic title="阻断级" value={summary?.by_severity?.block ?? 0} valueStyle={{ color: '#ff4d4f' }} /></Card></Col>
+      <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
+        <Col xs={12} md={6}><Card size="small" style={{ height: '100%' }}><Statistic title="规则总数" value={summary?.total ?? total} prefix={<SafetyOutlined />} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={6}><Card size="small" style={{ height: '100%' }}><Statistic title="生效" value={summary?.by_status?.active ?? 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={6}><Card size="small" style={{ height: '100%' }}><Statistic title="草稿" value={summary?.by_status?.draft ?? 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
+        <Col xs={12} md={6}><Card size="small" style={{ height: '100%' }}><Statistic title="阻断级" value={summary?.by_severity?.block ?? 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
       </Row>
 
       <Card

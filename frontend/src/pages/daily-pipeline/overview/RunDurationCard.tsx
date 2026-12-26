@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
-import { Card, Empty, theme } from 'antd'
+import { Card, Empty } from 'antd'
 import type { DailyOverviewData } from '../../../types/dailyPipeline'
+import { useChartPalette } from '../../../utils/chartPalette'
 import { formatDuration } from '../../../utils/ciRenderers'
 import { collectionDurationSeconds } from '../collection/collectionElapsed'
 import OverviewChart from './OverviewChart'
@@ -9,12 +10,12 @@ import { overviewRunDurations } from './overviewCharts'
 const durationText = (seconds: number) => seconds === 0 ? '0s' : formatDuration(seconds)
 
 export default function RunDurationCard({ runs }: { runs: DailyOverviewData['recentRuns'] }) {
-  const { token } = theme.useToken()
+  const p = useChartPalette()
   const samples = useMemo(() => runs.flatMap((run) => {
     const seconds = collectionDurationSeconds(run)
     return seconds === null ? [] : [{ id: run.id, seconds }]
   }), [runs])
-  const chart = useMemo(() => overviewRunDurations(samples, durationText, token), [samples, token])
+  const chart = useMemo(() => overviewRunDurations(samples, durationText, p), [samples, p])
   const count = samples.length
   const average = count ? Math.round(samples.reduce((sum, item) => sum + item.seconds, 0) / count) : 0
   const longest = count ? Math.max(...samples.map((item) => item.seconds)) : 0

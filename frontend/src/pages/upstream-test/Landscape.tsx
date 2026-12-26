@@ -4,10 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Alert,
   Button,
-  Card,
-  Col,
   Empty,
-  Row,
   Space,
   Statistic,
   Table,
@@ -41,20 +38,16 @@ import {
   type UpstreamLandscapeArea,
   type UpstreamSubArea,
 } from '../../services/upstreamTest'
+import {
+  rechartsAxisProps,
+  rechartsGridProps,
+  rechartsTooltipProps,
+  useChartTheme,
+} from '../../components/charts/chartTheme'
+import { LoadingState, RefreshProgress } from '../../components/LoadingFeedback'
+import './upstream-test.css'
 
 const { Text, Title } = Typography
-
-const AREA_COLORS = [
-  '#2563eb',
-  '#16a34a',
-  '#f59e0b',
-  '#dc2626',
-  '#7c3aed',
-  '#0891b2',
-  '#db2777',
-  '#65a30d',
-  '#64748b',
-]
 
 function formatBytes(bytes?: number | null): string {
   if (bytes == null) return '-'
@@ -69,6 +62,8 @@ function formatBytes(bytes?: number | null): string {
  * 只统计「这个目录里的用例构成」，不涉及执行情况。
  */
 function SubAreaPanel({ rows }: { rows: UpstreamSubArea[] }) {
+  const ct = useChartTheme()
+  const axisProps = rechartsAxisProps(ct)
   const chartData = useMemo(
     () => rows.slice(0, 12).map((row) => ({ name: row.name, files: row.files })),
     [rows],
@@ -92,13 +87,14 @@ function SubAreaPanel({ rows }: { rows: UpstreamSubArea[] }) {
       width: 90,
       align: 'right',
       sorter: (a, b) => a.files - b.files,
+      render: (value: number) => <span className="up-tabular">{value}</span>,
     },
     {
       title: '平均体积',
       dataIndex: 'avg_bytes',
       width: 110,
       align: 'right',
-      render: (value: number) => <Text style={{ fontSize: 12 }}>{formatBytes(value)}</Text>,
+      render: (value: number) => <Text className="up-tabular" style={{ fontSize: 12 }}>{formatBytes(value)}</Text>,
     },
     {
       title: '总体积',
@@ -106,48 +102,70 @@ function SubAreaPanel({ rows }: { rows: UpstreamSubArea[] }) {
       width: 110,
       align: 'right',
       sorter: (a, b) => a.bytes - b.bytes,
-      render: (value: number) => <Text style={{ fontSize: 12 }}>{formatBytes(value)}</Text>,
+      render: (value: number) => <Text className="up-tabular" style={{ fontSize: 12 }}>{formatBytes(value)}</Text>,
     },
   ]
 
   return (
-    <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      <Space size={24} wrap>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          用例 <Text strong>{totals.files}</Text>
-        </Text>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          子目录 <Text strong>{rows.length}</Text>
-        </Text>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          平均体积 <Text strong>{formatBytes(totals.avg)}</Text>
-        </Text>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          总体积 <Text strong>{formatBytes(totals.bytes)}</Text>
-        </Text>
-      </Space>
-      {chartData.length ? (
-        <ResponsiveContainer width="100%" height={Math.max(220, chartData.length * 26)}>
-          <BarChart data={chartData} layout="vertical" margin={{ left: 8, right: 16 }}>
-            <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-            <XAxis type="number" tick={{ fontSize: 12 }} allowDecimals={false} />
-            <YAxis type="category" dataKey="name" width={150} tick={{ fontSize: 12 }} />
-            <ChartTooltip />
-            <Bar dataKey="files" name="用例数" fill="#0891b2" radius={[0, 4, 4, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      ) : (
-        <Empty description="暂无数据" />
-      )}
-      <Table
-        size="small"
-        rowKey="name"
-        dataSource={rows}
-        columns={columns}
-        pagination={false}
-        scroll={{ x: 560 }}
-      />
-    </Space>
+    <div className="ws-stack">
+      <div className="ws-command-bar ws-command-bar--subtle" role="region" aria-label="子目录汇总">
+        <div className="ws-command-bar__start">
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            用例 <Text strong className="up-tabular">{totals.files}</Text>
+          </Text>
+          <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            子目录 <Text strong className="up-tabular">{rows.length}</Text>
+          </Text>
+          <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            平均体积 <Text strong className="up-tabular">{formatBytes(totals.avg)}</Text>
+          </Text>
+          <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            总体积 <Text strong className="up-tabular">{formatBytes(totals.bytes)}</Text>
+          </Text>
+        </div>
+      </div>
+      <div className="ws-bento-7-5 ws-bento-align-start">
+        <div className="ws-chart-stage">
+          {chartData.length ? (
+            <ResponsiveContainer width="100%" height={Math.max(240, chartData.length * 26)}>
+              <BarChart data={chartData} layout="vertical" margin={{ left: 8, right: 16 }}>
+                <CartesianGrid {...rechartsGridProps(ct)} horizontal={false} vertical />
+                <XAxis
+                  type="number"
+                  {...axisProps}
+                  tick={{ ...axisProps.tick, fontSize: 12 }}
+                  allowDecimals={false}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="name"
+                  width={150}
+                  {...axisProps}
+                  tick={{ ...axisProps.tick, fontSize: 12 }}
+                />
+                <ChartTooltip {...rechartsTooltipProps(ct)} />
+                <Bar dataKey="files" name="用例数" fill={ct.series[1] || ct.primary} radius={[0, 4, 4, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" className="up-empty-compact" />
+          )}
+        </div>
+        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="子目录用例明细表">
+          <Table
+            size="small"
+            rowKey="name"
+            dataSource={rows}
+            columns={columns}
+            pagination={false}
+            scroll={rows.length > 0 ? { x: 530 } : undefined}
+          />
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -164,6 +182,8 @@ function LocalTestsCard({
   summary: LocalCaseSummary
   issues?: Record<string, number>
 }) {
+  const ct = useChartTheme()
+  const palette = [...ct.series, ct.neutral]
   const totals = summary.totals
   const notPassed = totals.failed + totals.skipped + totals.unknown
   const passRate = totals.total ? `${((totals.passed / totals.total) * 100).toFixed(1)}%` : '-'
@@ -195,7 +215,7 @@ function LocalTestsCard({
       dataIndex: 'passed',
       width: 70,
       align: 'right',
-      render: (value: number) => <Text style={{ fontSize: 12, color: '#16a34a' }}>{value}</Text>,
+      render: (value: number) => <Text className="up-tone-success up-tabular" style={{ fontSize: 12 }}>{value}</Text>,
     },
     { title: '失败', dataIndex: 'failed', width: 70, align: 'right' },
     { title: '跳过', dataIndex: 'skipped', width: 70, align: 'right' },
@@ -205,7 +225,7 @@ function LocalTestsCard({
       dataIndex: 'removed_excluded',
       width: 110,
       align: 'right',
-      render: (value: number) => <Text type="secondary" style={{ fontSize: 12 }}>{value}</Text>,
+      render: (value: number) => <Text type="secondary" className="up-tabular" style={{ fontSize: 12 }}>{value}</Text>,
     },
   ]
 
@@ -222,7 +242,7 @@ function LocalTestsCard({
       dataIndex: 'passed',
       width: 70,
       align: 'right',
-      render: (value: number) => <Text style={{ fontSize: 12, color: '#16a34a' }}>{value}</Text>,
+      render: (value: number) => <Text className="up-tone-success up-tabular" style={{ fontSize: 12 }}>{value}</Text>,
     },
     { title: '失败', dataIndex: 'failed', width: 70, align: 'right' },
     { title: '跳过', dataIndex: 'skipped', width: 70, align: 'right' },
@@ -230,114 +250,110 @@ function LocalTestsCard({
   ]
 
   return (
-    <Card title="上游用例测试情况（local 全部 CSV）" size="small">
-      <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        <Row gutter={16}>
-          <Col xs={12} md={6}>
+    <section className="ws-section-card">
+      <div className="ws-section-header">
+        <div className="ws-section-header__copy">
+          <div className="ws-section-title">上游用例测试情况（local 全部 CSV）</div>
+        </div>
+      </div>
+      <div className="ws-section-body">
+        <div className="ws-stack">
+          <div className="ws-kpi-band ws-kpi-band--cols-4" aria-label="本地 CSV 测试执行统计">
             <Statistic title="执行用例总数" value={totals.total} />
-          </Col>
-          <Col xs={12} md={6}>
-            <Statistic title="通过" value={totals.passed} valueStyle={{ color: '#16a34a' }} />
-          </Col>
-          <Col xs={12} md={6}>
-            <Statistic title="未通过（失败/跳过/未知）" value={notPassed} valueStyle={{ color: '#cf1322' }} />
-          </Col>
-          <Col xs={12} md={6}>
+            <Statistic title="通过" value={totals.passed} valueStyle={{ color: 'var(--up-success)' }} />
+            <Statistic title="未通过（失败/跳过/未知）" value={notPassed} valueStyle={{ color: 'var(--up-danger)' }} />
             <Statistic title="通过率" value={passRate} />
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col xs={24} lg={12}>
+          </div>
+          <div className="ws-bento-2col">
             <Space direction="vertical" size={4} style={{ width: '100%' }}>
               <Text strong style={{ fontSize: 13 }}>
                 未通过原因分类
               </Text>
               {reasons.length ? (
-                <ResponsiveContainer width="100%" height={260}>
-                  <PieChart>
-                    <Pie
-                      data={reasons}
-                      dataKey="count"
-                      nameKey="reason"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={50}
-                      outerRadius={90}
-                      paddingAngle={1}
-                    >
-                      {reasons.map((entry, index) => (
-                        <Cell key={entry.reason} fill={AREA_COLORS[index % AREA_COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Legend />
-                    <ChartTooltip formatter={(value: number) => [`${value} 条`, '用例']} />
-                  </PieChart>
-                </ResponsiveContainer>
+                <div className="ws-chart-stage">
+                  <ResponsiveContainer width="100%" height={280}>
+                    <PieChart>
+                      <Pie
+                        data={reasons}
+                        dataKey="count"
+                        nameKey="reason"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={52}
+                        outerRadius={90}
+                        paddingAngle={1}
+                      >
+                        {reasons.map((entry, index) => (
+                          <Cell key={entry.reason} fill={palette[index % palette.length]} />
+                        ))}
+                      </Pie>
+                      <Legend wrapperStyle={{ color: ct.textSecondary }} />
+                      <ChartTooltip
+                        {...rechartsTooltipProps(ct)}
+                        formatter={(value: number) => [`${value} 条`, '用例']}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
               ) : (
-                <Empty description="暂无未通过用例" />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无未通过用例" className="up-empty-compact" />
               )}
             </Space>
-          </Col>
-          <Col xs={24} lg={12}>
-            <Space direction="vertical" size={10} style={{ width: '100%' }}>
+            <Space direction="vertical" size={12} style={{ width: '100%' }}>
               <Text strong style={{ fontSize: 13 }}>
                 相关 issue
               </Text>
-              <Row gutter={16}>
-                <Col span={6}>
-                  <Statistic title="未关闭" value={issueOpen} valueStyle={{ color: '#cf1322' }} />
-                </Col>
-                <Col span={6}>
-                  <Statistic title="已修复" value={issueResolved} valueStyle={{ color: '#16a34a' }} />
-                </Col>
-                <Col span={6}>
-                  <Statistic title="其他" value={issueOther} />
-                </Col>
-                <Col span={6}>
-                  <Statistic title="合计" value={issueTotal} />
-                </Col>
-              </Row>
+              <div className="ws-kpi-band ws-kpi-band--cols-4" aria-label="相关 issue 统计">
+                <Statistic title="未关闭" value={issueOpen} valueStyle={{ color: 'var(--up-danger)' }} />
+                <Statistic title="已修复" value={issueResolved} valueStyle={{ color: 'var(--up-success)' }} />
+                <Statistic title="其他" value={issueOther} valueStyle={{ color: 'var(--text-tertiary)' }} />
+                <Statistic title="合计" value={issueTotal} />
+              </div>
               <Text type="secondary" style={{ fontSize: 12 }}>
                 汇总 local/ 目录下全部 CSV；「是否已删除=是」的 {summary.removed_excluded} 条已排除，不纳入统计与展示。
               </Text>
             </Space>
-          </Col>
-        </Row>
-        <Tabs
-          size="small"
-          items={[
-            {
-              key: 'files',
-              label: '按版本',
-              children: (
-                <Table
-                  size="small"
-                  rowKey="file"
-                  dataSource={summary.files}
-                  columns={fileColumns}
-                  pagination={false}
-                  scroll={{ x: 720 }}
-                />
-              ),
-            },
-            {
-              key: 'areas',
-              label: `按目录（${summary.areas.length}）`,
-              children: (
-                <Table
-                  size="small"
-                  rowKey="area"
-                  dataSource={summary.areas}
-                  columns={areaColumns}
-                  pagination={{ defaultPageSize: 10, pageSizeOptions: [10, 20, 50], showSizeChanger: true, showTotal: (total) => `共 ${total} 个目录` }}
-                  scroll={{ x: 620 }}
-                />
-              ),
-            },
-          ]}
-        />
-      </Space>
-    </Card>
+          </div>
+          <Tabs
+            size="small"
+            items={[
+              {
+                key: 'files',
+                label: '按版本',
+                children: (
+                  <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="按版本统计测试结果">
+                    <Table
+                      size="small"
+                      rowKey="file"
+                      dataSource={summary.files}
+                      columns={fileColumns}
+                      pagination={false}
+                      scroll={summary.files.length > 0 ? { x: 720 } : undefined}
+                    />
+                  </div>
+                ),
+              },
+              {
+                key: 'areas',
+                label: `按目录（${summary.areas.length}）`,
+                children: (
+                  <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="按目录统计测试结果">
+                    <Table
+                      size="small"
+                      rowKey="area"
+                      dataSource={summary.areas}
+                      columns={areaColumns}
+                      pagination={{ defaultPageSize: 10, pageSizeOptions: [10, 20, 50], showSizeChanger: true, showTotal: (total) => `共 ${total} 个目录` }}
+                      scroll={summary.areas.length > 0 ? { x: 620 } : undefined}
+                    />
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -351,6 +367,9 @@ function LocalTestsCard({
  */
 export default function UpstreamLandscape() {
   const navigate = useNavigate()
+  const ct = useChartTheme()
+  const axisProps = rechartsAxisProps(ct)
+  const palette = [...ct.series, ct.neutral]
 
   const landscapeQuery = useQuery({
     queryKey: ['upstream-test', 'landscape'],
@@ -434,7 +453,13 @@ export default function UpstreamLandscape() {
   ]
 
   if (landscapeQuery.isLoading) {
-    return <Card loading />
+    return (
+      <div className="up-page ws-container-scope ws-stack">
+        <section className="ws-section-card">
+          <LoadingState label="正在加载上游用例全景..." />
+        </section>
+      </div>
+    )
   }
 
   if (!landscape?.available) {
@@ -444,39 +469,52 @@ export default function UpstreamLandscape() {
         }`
       : '暂时无法生成上游用例全景'
     return (
-      <Card>
-        <Space direction="vertical" size={16} style={{ width: '100%' }}>
-          <Button type="text" icon={<ArrowLeftOutlined />} onClick={() => navigate('/upstream-test')}>
-            返回
-          </Button>
-          <Empty description={landscape?.reason || landscape?.message || failureText} />
-          <Button
-            icon={<ReloadOutlined />}
-            loading={landscapeQuery.isFetching}
-            onClick={() => landscapeQuery.refetch()}
-          >
-            重试
-          </Button>
-        </Space>
-      </Card>
+      <div className="up-page ws-container-scope ws-stack">
+        <section className="ws-section-card">
+          <div className="ws-section-body">
+            <Button type="text" icon={<ArrowLeftOutlined />} onClick={() => navigate('/upstream-test')}>
+              返回
+            </Button>
+            <div className="up-center-state">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={landscape?.reason || landscape?.message || failureText}
+              >
+                <Button
+                  icon={<ReloadOutlined />}
+                  loading={landscapeQuery.isFetching}
+                  onClick={() => landscapeQuery.refetch()}
+                >
+                  重试
+                </Button>
+              </Empty>
+            </div>
+          </div>
+        </section>
+      </div>
     )
   }
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Card size="small">
-        <Space direction="vertical" size={10} style={{ width: '100%' }}>
-          <Space wrap>
+    <div className="up-page ws-container-scope ws-stack">
+      <section
+        className="ws-section-card"
+        style={{ position: 'relative' }}
+        aria-busy={landscapeQuery.isFetching}
+      >
+        {landscapeQuery.isFetching && <RefreshProgress label="正在刷新上游用例全景" />}
+        <div className="ws-section-header">
+          <div className="up-header-title-line">
             <Button type="text" size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/upstream-test')}>
               返回
             </Button>
             <Title level={5} style={{ margin: 0 }}>
               上游用例全景
             </Title>
-            {landscape.version && <Tag color="blue">{landscape.version}</Tag>}
+            {landscape.version && <Tag color="processing" style={{ margin: 0 }}>{landscape.version}</Tag>}
             {landscape.commit_sha && (
               <Tooltip title={`统计 commit：${landscape.commit_sha}`}>
-                <Tag>{landscape.commit_sha.slice(0, 8)}</Tag>
+                <Tag style={{ margin: 0 }}>{landscape.commit_sha.slice(0, 8)}</Tag>
               </Tooltip>
             )}
             {landscape.generated_at && (
@@ -485,131 +523,178 @@ export default function UpstreamLandscape() {
                 {landscape.cached ? '（缓存）' : '（刚更新）'}
               </Text>
             )}
-            <Space size={8}>
-              <Button icon={<ReloadOutlined />} size="small" onClick={() => landscapeQuery.refetch()}>
-                刷新
-              </Button>
-              <Button
-                type="primary"
-                size="small"
-                icon={<ExperimentOutlined />}
-                onClick={() => navigate('/upstream-test/feature-review')}
-              >
-                特性覆盖视察
-              </Button>
-            </Space>
-          </Space>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            统计口径：{landscape.source_repo}@{landscape.version} 的 tests 目录下全部 test_*.py（{totals?.files ?? 0} 个），
-            按用例所在二级目录聚合；只描述该版本的静态结构，执行情况请见首页与「本周 CI」板块。
-          </Text>
-          {landscape.truncated && (
+          </div>
+          <div className="ws-section-actions">
+            <Button
+              icon={<ReloadOutlined />}
+              size="small"
+              loading={landscapeQuery.isFetching}
+              onClick={() => landscapeQuery.refetch()}
+            >
+              刷新
+            </Button>
+            <Button
+              type="primary"
+              size="small"
+              icon={<ExperimentOutlined />}
+              onClick={() => navigate('/upstream-test/feature-review')}
+            >
+              特性覆盖视察
+            </Button>
+          </div>
+        </div>
+        {landscape.truncated && (
+          <div className="ws-section-body">
             <Alert
               type="warning"
               showIcon
               message="仓库文件树被 API 截断，全景数据不完整"
               description="文件数超过 GitHub 单次返回上限，目录分布与体积统计会偏小。"
             />
-          )}
-        </Space>
-      </Card>
+          </div>
+        )}
+        <div className="ws-section-footer">
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            统计口径：{landscape.source_repo}@{landscape.version} 的 tests 目录下全部 test_*.py（{totals?.files ?? 0} 个），
+            按用例所在二级目录聚合；只描述该版本的静态结构，执行情况请见首页与「本周 CI」板块。
+          </Text>
+        </div>
+      </section>
 
-      <Row gutter={16}>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="全量用例" value={totals?.files ?? 0} />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="涉及目录" value={totals?.areas ?? 0} />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="平均用例体积" value={formatBytes(totals?.avg_bytes)} />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="用例总体积" value={formatBytes(totals?.bytes)} />
-          </Card>
-        </Col>
-      </Row>
+      <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="上游用例全景指标">
+        <Statistic title="全量用例" value={totals?.files ?? 0} />
+        <Statistic title="涉及目录" value={totals?.areas ?? 0} />
+        <Statistic title="平均用例体积" value={formatBytes(totals?.avg_bytes)} />
+        <Statistic title="用例总体积" value={formatBytes(totals?.bytes)} />
+      </section>
 
-      <Row gutter={16}>
-        <Col xs={24} lg={10}>
-          <Card title="目录分布" size="small">
+      <div className="ws-bento-5-7">
+        <section className="ws-section-card">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">目录分布</div>
+            </div>
+          </div>
+          <div className="ws-section-body">
             {pieData.length ? (
-              <ResponsiveContainer width="100%" height={300}>
-                <PieChart>
-                  <Pie
-                    data={pieData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={55}
-                    outerRadius={95}
-                    paddingAngle={1}
-                  >
-                    {pieData.map((entry, index) => (
-                      <Cell key={entry.name} fill={AREA_COLORS[index % AREA_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Legend />
-                  <ChartTooltip formatter={(value: number) => [`${value} 个`, '用例']} />
-                </PieChart>
-              </ResponsiveContainer>
+              <div className="ws-chart-stage">
+                <ResponsiveContainer width="100%" height={300}>
+                  <PieChart>
+                    <Pie
+                      data={pieData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={55}
+                      outerRadius={95}
+                      paddingAngle={1}
+                    >
+                      {pieData.map((entry, index) => (
+                        <Cell key={entry.name} fill={palette[index % palette.length]} />
+                      ))}
+                    </Pie>
+                    <Legend wrapperStyle={{ color: ct.textSecondary }} />
+                    <ChartTooltip
+                      {...rechartsTooltipProps(ct)}
+                      formatter={(value: number) => [`${value} 个`, '用例']}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
             ) : (
-              <Empty description="暂无数据" />
+              <div className="ws-empty-state">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
+              </div>
             )}
-          </Card>
-        </Col>
-        <Col xs={24} lg={14}>
-          <Card title="各目录用例数（前 12）" size="small">
+          </div>
+        </section>
+
+        <section className="ws-section-card">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">各目录用例数（前 12）</div>
+            </div>
+          </div>
+          <div className="ws-section-body">
             {areaBarData.length ? (
-              <ResponsiveContainer width="100%" height={300}>
-                <BarChart data={areaBarData} layout="vertical" margin={{ left: 8, right: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-                  <XAxis type="number" tick={{ fontSize: 12 }} allowDecimals={false} />
-                  <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 12 }} />
-                  <ChartTooltip />
-                  <Bar dataKey="files" name="用例数" fill="#2563eb" radius={[0, 4, 4, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+              <div className="ws-chart-stage">
+                <ResponsiveContainer width="100%" height={300}>
+                  <BarChart data={areaBarData} layout="vertical" margin={{ left: 8, right: 16 }}>
+                    <CartesianGrid {...rechartsGridProps(ct)} horizontal={false} vertical />
+                    <XAxis
+                      type="number"
+                      {...axisProps}
+                      tick={{ ...axisProps.tick, fontSize: 12 }}
+                      allowDecimals={false}
+                    />
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      width={110}
+                      {...axisProps}
+                      tick={{ ...axisProps.tick, fontSize: 12 }}
+                    />
+                    <ChartTooltip {...rechartsTooltipProps(ct)} />
+                    <Bar dataKey="files" name="用例数" fill={ct.primary} radius={[0, 4, 4, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
             ) : (
-              <Empty description="暂无数据" />
+              <div className="ws-empty-state">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
+              </div>
             )}
-          </Card>
-        </Col>
-      </Row>
+          </div>
+        </section>
+      </div>
 
       {subAreaTabs.length > 0 && (
-        <Card title="重点目录拆解（V1 架构 / 模型）" size="small">
-          <Tabs items={subAreaTabs} />
-        </Card>
+        <section className="ws-section-card">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">重点目录拆解（V1 架构 / 模型）</div>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            <Tabs items={subAreaTabs} />
+          </div>
+        </section>
       )}
 
       {landscape.local_tests && landscape.local_tests.totals?.total > 0 && (
         <LocalTestsCard summary={landscape.local_tests} issues={landscape.issues_summary} />
       )}
 
-      <Card title="各目录明细" size="small">
-        <Table
-          size="small"
-          rowKey="area"
-          dataSource={areas}
-          columns={columns}
-          pagination={false}
-          scroll={{ x: 800 }}
-        />
-      </Card>
+      <section className="ws-section-card ws-section-card--flush">
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <div className="ws-section-title">各目录明细</div>
+          </div>
+          <div className="ws-section-actions">
+            <Text type="secondary" className="up-tabular" style={{ fontSize: 12 }}>
+              共 {areas.length} 个目录
+            </Text>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="各目录明细表格">
+            <Table
+              size="small"
+              rowKey="area"
+              dataSource={areas}
+              columns={columns}
+              pagination={false}
+              scroll={areas.length > 0 ? { x: 800 } : undefined}
+            />
+          </div>
+        </div>
+      </section>
 
       <Text type="secondary" style={{ fontSize: 11 }}>
         注：全景只在分析版本切换后计算一次；同一版本（如 v0.34.0）无论每天同步、手动同步还是刷新页面，
         都复用同一份结果。切换到新版本后会自动重新计算。
       </Text>
-    </Space>
+    </div>
   )
 }

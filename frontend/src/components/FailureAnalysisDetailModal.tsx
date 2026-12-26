@@ -1,6 +1,8 @@
 import { errorText, responseErrorText } from '../utils/requestError'
 import React, { useEffect, useState } from 'react'
-import { Drawer, Modal, Spin, Alert, Space, Tag, Descriptions, Button, Typography, message, Tabs } from 'antd'
+import { Drawer, Modal, Alert, Space, Tag, Descriptions, Button, Typography, message, Tabs } from 'antd'
+import { LoadingState } from './LoadingFeedback'
+import { QueryFailure } from './QueryFailure'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ReloadOutlined, FileSearchOutlined, ShareAltOutlined, DownloadOutlined, CloseCircleOutlined } from '@ant-design/icons'
@@ -13,7 +15,7 @@ import {
 } from '../hooks/useFailureAnalysis'
 import {
   PROBLEM_CATEGORY_MAP,
-  ANALYSIS_STATUS_MAP,
+  getAnalysisStatusInfo,
   ERROR_CATEGORY_MAP,
   type FailureAnalysis,
 } from '../services/failureAnalysis'
@@ -39,21 +41,23 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
 }) => {
   const [analysisId, setAnalysisId] = useState<number | null>(existingAnalysis?.id || null)
 
-  const { data: analysis } = useFailureAnalysis(open ? analysisId : null)
-  const { data: jobAnalysis } = useJobFailureAnalysis(open && !analysisId ? jobId : null)
-  const resolvedAnalysisId = analysis?.id || jobAnalysis?.id || analysisId
-  const currentAnalysis = analysis || jobAnalysis || existingAnalysis
-  const { data: reportData, isLoading: reportLoading } = useFailureAnalysisReport(
+  const analysisQuery = useFailureAnalysis(open ? analysisId : null)
+  const jobQuery = useJobFailureAnalysis(open && !analysisId ? jobId : null)
+  const recordQuery = analysisId ? analysisQuery : jobQuery
+  const currentAnalysis = recordQuery.data || (analysisId && existingAnalysis?.id !== analysisId ? null : existingAnalysis)
+  const resolvedAnalysisId = currentAnalysis?.id || analysisId
+  const reportQuery = useFailureAnalysisReport(
     open && (currentAnalysis?.analysis_status === 'completed' || currentAnalysis?.analysis_status === 'reused')
       ? resolvedAnalysisId
       : null
   )
+  const { data: reportData, isLoading: reportLoading } = reportQuery
   const analyzeMutation = useAnalyzeFailedJob()
   const cancelMutation = useCancelAnalysis()
 
   useEffect(() => {
     setAnalysisId(existingAnalysis?.id || null)
-  }, [jobId, existingAnalysis])
+  }, [jobId, existingAnalysis?.id])
 
   useEffect(() => {
     if (analyzeMutation.isSuccess && analyzeMutation.data) {
@@ -75,9 +79,7 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
     analyzeMutation.mutate({ jobId, force: true })
   }
 
-  const statusInfo = currentAnalysis
-    ? ANALYSIS_STATUS_MAP[currentAnalysis.analysis_status] || { color: '#64748d', label: currentAnalysis.analysis_status }
-    : null
+  const statusInfo = currentAnalysis ? getAnalysisStatusInfo(currentAnalysis) : null
 
   const categoryInfo = currentAnalysis?.problem_category
     ? PROBLEM_CATEGORY_MAP[currentAnalysis.problem_category] || { color: '#64748d', label: currentAnalysis.problem_category }
@@ -192,24 +194,19 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
 
   const contentNode = (
     <>
-      {analyzeMutation.isPending && (
-        <div style={{ textAlign: 'center', padding: '60px 20px' }}>
-          <Spin size="large" />
-          <div style={{ marginTop: 16, color: '#8c8c8c' }}>
-            <p>AI 正在分析失败原因，请耐心等待...</p>
-          </div>
-        </div>
-      )}
-
-      {!analyzeMutation.isPending && !currentAnalysis && (
+      {!currentAnalysis && (analyzeMutation.isPending || recordQuery.isLoading) ? (
+        <LoadingState label={analyzeMutation.isPending ? '正在提交分析任务…' : '正在加载分析记录…'} />
+      ) : !currentAnalysis && recordQuery.isError ? (
+        <QueryFailure subject="分析记录" error={recordQuery.error} retrying={recordQuery.isFetching} onRetry={recordQuery.refetch} />
+      ) : !currentAnalysis && (
         <div style={{ textAlign: 'center', padding: '40px 20px' }}>
           <Alert
             message="暂无分析记录"
-            description="该 Job 尚未进行失败分析，请点击“重新分析”按钮触发分析"
+            description="该 Job 尚未进行失败分析。"
             type="info"
             showIcon
             action={
-              <Button size="small" icon={<ReloadOutlined />} onClick={handleReAnalyze} loading={analyzeMutation.isPending}>
+              <Button size="small" icon={<ReloadOutlined />} onClick={handleReAnalyze}>
                 开始分析
               </Button>
             }
@@ -217,7 +214,7 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
         </div>
       )}
 
-      {!analyzeMutation.isPending && currentAnalysis && (
+      {currentAnalysis && (
         <div>
           <Descriptions column={2} bordered size="small" style={{ marginBottom: 16 }}>
             <Descriptions.Item label="分类">
@@ -316,7 +313,9 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
                   key: 'report',
                   label: '详细报告',
                   children: reportLoading ? (
-                    <Spin tip="加载报告中..." />
+                    <LoadingState label="正在加载分析报告…" />
+                  ) : reportQuery.isError ? (
+                    <QueryFailure subject="分析报告" error={reportQuery.error} retrying={reportQuery.isFetching} onRetry={reportQuery.refetch} />
                   ) : reportData?.content ? (
                     renderMarkdownContent(reportData.content)
                   ) : (
@@ -342,27 +341,7 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
           {currentAnalysis.analysis_status === 'analyzing' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <CIAnalysisProgressPanel analysis={currentAnalysis} />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  系统正在自动分析中，状态与进展每 3 秒自动刷新
-                </Text>
-                <Button
-                  type="primary"
-                  danger
-                  size="small"
-                  icon={<CloseCircleOutlined />}
-                  loading={cancelMutation.isPending}
-                  onClick={() => {
-                    if (!jobId) return
-                    cancelMutation.mutate(jobId, {
-                      onSuccess: () => message.success('已取消分析'),
-                      onError: (err) => message.error(responseErrorText(err) || '取消失败'),
-                    })
-                  }}
-                >
-                  取消分析
-                </Button>
-              </div>
+              <Text type="secondary" style={{ fontSize: 12 }}>每 3 秒自动刷新进度。</Text>
             </div>
           )}
 
@@ -370,14 +349,9 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
             <Space direction="vertical" size={12} style={{ width: '100%' }}>
               <Alert
                 message="分析已取消"
-                description="该分析任务已被手动取消，可点击下方按钮重新分析"
+                description="该分析任务已被手动取消。"
                 type="warning"
                 showIcon
-                action={
-                  <Button size="small" onClick={handleReAnalyze} loading={analyzeMutation.isPending}>
-                    重新分析
-                  </Button>
-                }
               />
               {currentAnalysis.agent_trace?.length ? (
                 <CIAnalysisProgressPanel analysis={currentAnalysis} />
@@ -403,11 +377,6 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
                 }
                 type="error"
                 showIcon
-                action={
-                  <Button size="small" onClick={handleReAnalyze} loading={analyzeMutation.isPending}>
-                    重新分析
-                  </Button>
-                }
               />
               {currentAnalysis.agent_trace?.length ? (
                 <CIAnalysisProgressPanel analysis={currentAnalysis} />

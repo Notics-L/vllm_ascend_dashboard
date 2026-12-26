@@ -1,43 +1,70 @@
 /* Nightly 执行甘特图 — 双段条形(wait+run) / 三态 / 行内小时网格 / sticky / 跟随鼠标 tooltip / 深色 */
 .nightly-gantt-page {
-  --g-bg: #ffffff;
-  --g-card: #ffffff;
-  --g-row: #ffffff;
-  --g-row-alt: #f6f8fc;
-  --g-hover: #eef2f8;
-  --g-text: #1a1d2e;
-  --g-text-dim: #6b7084;
-  --g-text-muted: #9ca0b3;
-  --g-border: #e2e6ed;
-  --g-grid: rgba(0, 0, 0, 0.05);
-  --g-grid-hour: rgba(0, 0, 0, 0.10);
-  --g-ok: #059669;
-  --g-ok-bg: rgba(5, 150, 105, 0.82);
-  --g-err: #dc2626;
-  --g-err-bg: rgba(220, 38, 38, 0.82);
-  --g-cancel: #d97706;
-  --g-cancel-bg: rgba(217, 119, 6, 0.80);
-  --g-tip-bg: #1a1d27;
-  --g-tip-text: #e2e4ea;
+  --g-bg: var(--surface-canvas, #f5f8fc);
+  --g-card: var(--surface-raised, #ffffff);
+  --g-row: var(--surface-raised, #ffffff);
+  --g-row-alt: var(--surface-subtle, #f8fafc);
+  --g-hover: color-mix(in srgb, var(--brand-600) 7%, var(--surface-raised));
+  --g-text: var(--text-primary, #12233f);
+  --g-text-dim: var(--text-secondary, #415575);
+  --g-text-muted: var(--text-tertiary, #5f718b);
+  --g-border: var(--border-subtle, #e3e9f1);
+  --g-grid: color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  --g-grid-hour: var(--border-subtle, #e3e9f1);
+  --g-ok: var(--status-success, #107451);
+  --g-ok-bg: color-mix(in srgb, var(--status-success, #107451) 82%, transparent);
+  --g-err: var(--status-danger, #c53748);
+  --g-err-bg: color-mix(in srgb, var(--status-danger, #c53748) 82%, transparent);
+  --g-cancel: var(--status-warning, #a85a06);
+  --g-cancel-bg: color-mix(in srgb, var(--status-warning, #a85a06) 80%, transparent);
+  --g-tip-bg: #162134;
+  --g-tip-text: #eef3fb;
   font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   color: var(--g-text);
 }
-@media (prefers-color-scheme: dark) {
-  .nightly-gantt-page {
-    --g-bg: #0f1117;
-    --g-card: #1a1d27;
-    --g-row: #1e2130;
-    --g-row-alt: #1a1d27;
-    --g-hover: #252839;
-    --g-text: #e2e4ea;
-    --g-text-dim: #8b8fa3;
-    --g-text-muted: #5c6078;
-    --g-border: #2a2d3e;
-    --g-grid: rgba(255, 255, 255, 0.04);
-    --g-grid-hour: rgba(255, 255, 255, 0.08);
-    --g-tip-bg: #1a1d27;
-    --g-tip-text: #e2e4ea;
-  }
+[data-workspace-theme="realDark"] .nightly-gantt-page {
+  --g-bg: var(--surface-canvas, #101724);
+  --g-card: var(--surface-raised, #1d293e);
+  --g-row: var(--surface-raised, #1d293e);
+  --g-row-alt: var(--surface-subtle, #243046);
+  --g-hover: color-mix(in srgb, var(--brand-500) 14%, var(--surface-raised));
+  --g-text: var(--text-primary, #f0f5ff);
+  --g-text-dim: var(--text-secondary, #c4d2e8);
+  --g-text-muted: var(--text-tertiary, #a1b2cf);
+  --g-border: var(--border-subtle, #ffffff1c);
+  --g-grid: rgba(255, 255, 255, 0.05);
+  --g-grid-hour: rgba(255, 255, 255, 0.10);
+  --g-tip-bg: #152033;
+  --g-tip-text: var(--text-primary, #f0f5ff);
+}
+
+.nightly-gantt-toolbar-card {
+  margin-bottom: 16px;
+  background: var(--surface-subtle);
+}
+
+.nightly-gantt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.nightly-gantt-kpi-row {
+  margin-bottom: 16px;
+}
+
+.nightly-gantt-kpi-row > .ant-col > .ant-card {
+  height: 100%;
+}
+
+.nightly-gantt-phase-card {
+  margin-bottom: 16px;
+}
+
+.nightly-gantt-phase-card h2 {
+  margin: 0 0 12px;
 }
 
 .nightly-gantt-page h2 {
@@ -69,9 +96,9 @@
 .gantt-wrap {
   background: var(--g-card);
   border: 1px solid var(--g-border);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
-  margin-bottom: 28px;
+  margin-bottom: 16px;
 }
 .gantt { min-width: 900px; }
 
@@ -83,11 +110,11 @@
   pointer-events: none;
   background: var(--g-tip-bg);
   color: var(--g-tip-text);
-  border: 1px solid #2a2d3e;
-  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
   padding: 10px 12px;
   font-size: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
   min-width: 190px;
   font-family: 'SF Mono', 'Cascadia Code', Consolas, monospace;
 }
@@ -103,7 +130,7 @@
   gap: 12px;
   line-height: 1.7;
 }
-.gantt-tooltip .tt-label { color: #8b8fa3; }
+.gantt-tooltip .tt-label { color: #9eb0cb; }
 .gantt-tooltip .tt-val { font-variant-numeric: tabular-nums; }
 .gantt-tooltip .tt-status {
   padding: 1px 8px;
@@ -136,14 +163,12 @@
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
-.b-multi { background: #e6f5f2; color: #0e7c6b; }
-.b-double { background: #dbeafe; color: #2563eb; }
-.b-single { background: #ede9fe; color: #7c3aed; }
-@media (prefers-color-scheme: dark) {
-  .b-multi { background: rgba(129, 140, 248, 0.16); color: #a5b4fc; }
-  .b-double { background: rgba(96, 165, 250, 0.16); color: #93c5fd; }
-  .b-single { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; }
-}
+.b-multi { background: color-mix(in srgb, #0e7c6b 12%, transparent); color: #0e7c6b; }
+.b-double { background: color-mix(in srgb, var(--brand-600) 12%, transparent); color: var(--brand-600); }
+.b-single { background: color-mix(in srgb, #7c3aed 12%, transparent); color: #6d28d9; }
+[data-workspace-theme="realDark"] .b-multi { background: rgba(45, 212, 191, 0.16); color: #5eead4; }
+[data-workspace-theme="realDark"] .b-double { background: rgba(96, 165, 250, 0.18); color: #93c5fd; }
+[data-workspace-theme="realDark"] .b-single { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; }
 
 /* 图表区：横向滚动，时间轴与名称列 sticky */
 .gantt-chart-area { overflow-x: auto; }
@@ -181,8 +206,8 @@
   border-bottom: 1px solid var(--g-grid);
   transition: background 0.15s;
 }
-.gantt-row:hover { background: var(--g-hover); }
 .gantt-row:nth-child(even) { background: var(--g-row-alt); }
+.gantt-row:hover { background: var(--g-hover); }
 .gantt-label {
   width: 220px;
   min-width: 220px;
@@ -221,7 +246,7 @@
   transition: opacity 0.15s, box-shadow 0.15s;
 }
 .gantt-bar:hover {
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-primary) 26%, transparent);
   opacity: 1 !important;
 }
 .gantt-bar.wait {

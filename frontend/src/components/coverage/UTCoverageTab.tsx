@@ -20,19 +20,23 @@ import type { CoverageFileMatrixItem, CoverageJob } from '../../services/testBoa
 const { Text } = Typography
 
 function coverageColor(value: number) {
-  if (value >= 80) return '#52c41a'
-  if (value >= 50) return '#faad14'
-  return '#ff4d4f'
+  if (value >= 80) return 'var(--status-success)'
+  if (value >= 50) return 'var(--status-warning)'
+  return 'var(--status-danger)'
 }
 
-export default function UTCoverageTab() {
-  const { data: breadth, isLoading: breadthLoading } = useCoverageBreadth({ per_page: 500 })
+interface UTCoverageTabProps {
+  active?: boolean
+}
+
+export default function UTCoverageTab({ active = true }: UTCoverageTabProps) {
+  const { data: breadth, isLoading: breadthLoading } = useCoverageBreadth({ per_page: 500 }, active)
   const { data: lines, isLoading: linesLoading } = useCoverageLines({
     per_page: 500,
     sort: 'percent_covered',
     order: 'asc',
-  })
-  const { data: syncStatus } = useCoverageSyncStatus()
+  }, active)
+  const { data: syncStatus } = useCoverageSyncStatus(active)
   const [search, setSearch] = useState('')
   const [hardware, setHardware] = useState<string>()
 
@@ -115,7 +119,7 @@ export default function UTCoverageTab() {
 
   return (
     <div>
-      <Space wrap style={{ marginBottom: 16 }}>
+      <Space wrap className="test-board-toolbar">
         <Input.Search placeholder="搜索 UT 路径或源码文件" allowClear style={{ width: 300 }} onChange={(event) => setSearch(event.target.value)} />
         <Select
           placeholder="硬件"
@@ -137,12 +141,12 @@ export default function UTCoverageTab() {
         <Alert type="error" showIcon message="UT 覆盖率同步失败" description={lines?.warning || '请先执行覆盖率同步'} style={{ marginBottom: 16 }} />
       )}
 
-      <Row gutter={16} style={{ marginBottom: 16 }}>
-        <Col span={5}><Card loading={linesLoading}><Statistic title="UT 行覆盖率" value={summary?.percent_covered ?? 0} precision={1} suffix="%" valueStyle={{ color: coverageColor(summary?.percent_covered ?? 0) }} /></Card></Col>
-        <Col span={5}><Card loading={linesLoading}><Statistic title="语句总数" value={summary?.num_statements ?? 0} /></Card></Col>
-        <Col span={5}><Card loading={linesLoading}><Statistic title="已覆盖行" value={summary?.covered_lines ?? 0} valueStyle={{ color: '#3f8600' }} /></Card></Col>
-        <Col span={5}><Card loading={linesLoading}><Statistic title="未覆盖行" value={summary?.missing_lines ?? 0} valueStyle={{ color: '#cf1322' }} /></Card></Col>
-        <Col span={4}><Card loading={breadthLoading}><Statistic title="UT 作业" value={utJobCount} /></Card></Col>
+      <Row gutter={[16, 16]} className="test-board-kpi-cards">
+        <Col xs={12} md={8} xl={{ flex: '1 1 0' }}><Card loading={linesLoading}><Statistic title="UT 行覆盖率" value={summary?.percent_covered ?? 0} precision={1} suffix="%" valueStyle={{ color: coverageColor(summary?.percent_covered ?? 0) }} /></Card></Col>
+        <Col xs={12} md={8} xl={{ flex: '1 1 0' }}><Card loading={linesLoading}><Statistic title="语句总数" value={summary?.num_statements ?? 0} /></Card></Col>
+        <Col xs={12} md={8} xl={{ flex: '1 1 0' }}><Card loading={linesLoading}><Statistic title="已覆盖行" value={summary?.covered_lines ?? 0} valueStyle={{ color: 'var(--status-success)' }} /></Card></Col>
+        <Col xs={12} md={8} xl={{ flex: '1 1 0' }}><Card loading={linesLoading}><Statistic title="未覆盖行" value={summary?.missing_lines ?? 0} valueStyle={{ color: 'var(--status-danger)' }} /></Card></Col>
+        <Col xs={12} md={8} xl={{ flex: '1 1 0' }}><Card loading={breadthLoading}><Statistic title="UT 作业" value={utJobCount} /></Card></Col>
       </Row>
 
       <Card title="按模块汇总" size="small" style={{ marginBottom: 16 }}>

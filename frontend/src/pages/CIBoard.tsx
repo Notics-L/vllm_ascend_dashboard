@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { Navigate, Outlet, useSearchParams } from 'react-router-dom'
+import { memo, useEffect } from 'react'
+import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom'
 import { ConfigProvider } from 'antd'
 import DailyFailureTracking from './DailyFailureTracking'
 import CIAgentEvaluation from './CIAgentEvaluation'
@@ -24,7 +24,14 @@ function isCIBoardSection(value: string | null): value is CIBoardSection {
   return value !== null && (CI_BOARD_SECTIONS as readonly string[]).includes(value)
 }
 
-export function CIRouteLayout() {
+const CI_BOARD_THEME = {
+  token: {
+    controlHeight: 32,
+    fontSize: 13,
+  },
+}
+
+export const CIRouteLayout = memo(function CIRouteLayout() {
   useEffect(() => {
     document.body.classList.add('ci-board-theme')
     return () => {
@@ -33,20 +40,13 @@ export function CIRouteLayout() {
   }, [])
 
   return (
-    <ConfigProvider
-      theme={{
-        token: {
-          controlHeight: 32,
-          fontSize: 13,
-        },
-      }}
-    >
+    <ConfigProvider theme={CI_BOARD_THEME}>
       <div className="ci-board-page">
         <Outlet />
       </div>
     </ConfigProvider>
   )
-}
+})
 
 interface CIBoardProps {
   section?: CIBoardSection
@@ -54,11 +54,16 @@ interface CIBoardProps {
 
 function CIBoard({ section }: CIBoardProps) {
   const [searchParams] = useSearchParams()
+  const { hash } = useLocation()
 
   if (!section) {
     const requestedTab = searchParams.get('tab')
     const targetSection = isCIBoardSection(requestedTab) ? requestedTab : 'workflow-status'
-    return <Navigate to={`/ci/${targetSection}`} replace />
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.delete('tab')
+    const nextSearch = nextParams.toString()
+    const targetPath = `/ci/${targetSection}${nextSearch ? `?${nextSearch}` : ''}${hash}`
+    return <Navigate to={targetPath} replace />
   }
 
   return (

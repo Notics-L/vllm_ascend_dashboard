@@ -35,6 +35,21 @@ export const getWorkflowActionError = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error)
 }
 
+// An older API may match the literal "/quick" against "/{function_id}".
+// Do not apply this message to actual function ID validation failures.
+export const getQuickActionLoadError = (error: unknown): string => {
+  if (axios.isAxiosError(error)) {
+    const { status, data } = error.response ?? {}
+    const idMismatch = status === 422 && Array.isArray(data?.detail) &&
+      data.detail.some((entry: { loc?: unknown[]; type?: string }) =>
+        entry?.type === 'int_parsing' && Array.isArray(entry.loc) && entry.loc.join('.') === 'path.function_id')
+    if (status === 404 || idMismatch) {
+      return '当前服务未提供兼容的快捷执行接口，请检查后端版本。'
+    }
+  }
+  return getWorkflowActionError(error)
+}
+
 export interface WorkflowActionResult {
   success: boolean
   status_code: number | null

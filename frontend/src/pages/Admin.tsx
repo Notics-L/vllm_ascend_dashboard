@@ -1,5 +1,6 @@
 import type { TabsProps } from 'antd'
-import { Tabs } from 'antd'
+import { Card, Tabs } from 'antd'
+import { LoadingState } from '../components/LoadingFeedback'
 import { useHasAdminRole, useHasSuperAdminRole } from '../hooks/useRoles'
 import UserManagement from './UserManagement'
 import SystemConfig from './SystemConfig'
@@ -15,28 +16,26 @@ function Admin() {
 
   // 如果还没有加载完用户信息，显示加载中
   if (hasAdminRole === undefined) {
-    return (
-      <div style={{ padding: 24, textAlign: 'center' }}>
-        <div>加载中...</div>
-      </div>
-    )
+    return <LoadingState label="正在验证权限…" />
   }
 
   // 如果没有权限，显示错误提示
   if (hasAdminRole === false) {
     return (
-      <div style={{ padding: 24 }}>
-        <div style={{
-          textAlign: 'center',
-          padding: '40px 0',
-          color: '#999'
-        }}>
-          <h2>⛔ 权限不足</h2>
-          <p>您需要管理员角色才能访问此页面</p>
-          <p style={{ fontSize: 14, marginTop: 16 }}>
-            当前角色：普通用户 | 所需角色：管理员或超级管理员
-          </p>
-        </div>
+      <div className="stripe-page-container" style={{ padding: 24 }}>
+        <Card>
+          <div style={{
+            textAlign: 'center',
+            padding: '40px 16px',
+            color: 'var(--text-secondary)',
+          }}>
+            <h2 style={{ color: 'var(--text-primary)', marginBottom: 12 }}>⛔ 权限不足</h2>
+            <p style={{ marginBottom: 0 }}>您需要管理员角色才能访问此页面</p>
+            <p style={{ fontSize: 14, marginTop: 16, marginBottom: 0, color: 'var(--text-tertiary)' }}>
+              当前角色：普通用户 | 所需角色：管理员或超级管理员
+            </p>
+          </div>
+        </Card>
       </div>
     )
   }
@@ -94,7 +93,7 @@ function Admin() {
   return (
     <div className="stripe-page-container">
       <Tabs
-        defaultActiveKey="config"
+        defaultActiveKey={tabItems[0]?.key}
         items={tabItems}
         className="stripe-page-tabs"
       />

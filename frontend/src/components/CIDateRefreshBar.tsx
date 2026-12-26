@@ -93,6 +93,7 @@ export function CIDateRefreshBar({
         <span className="ci-filter-label">时间范围</span>
         <DatePicker.RangePicker
           className="ci-date-range-picker"
+          aria-label="时间范围"
           size="small"
           value={[startDate, endDate]}
           placeholder={['开始日期', '结束日期']}
@@ -104,6 +105,7 @@ export function CIDateRefreshBar({
           size="small"
           autoInsertSpace={false}
           className={`ci-date-quick-btn${isTodayActive ? ' is-active' : ''}`}
+          aria-pressed={isTodayActive}
           onClick={() => {
             onPresetSelect?.('today')
             onToday()
@@ -115,6 +117,7 @@ export function CIDateRefreshBar({
           size="small"
           autoInsertSpace={false}
           className={`ci-date-quick-btn${is7dActive ? ' is-active' : ''}`}
+          aria-pressed={is7dActive}
           onClick={() => {
             onPresetSelect?.('7d')
             handleQuickDays(7)
@@ -126,6 +129,7 @@ export function CIDateRefreshBar({
           size="small"
           autoInsertSpace={false}
           className={`ci-date-quick-btn${is30dActive ? ' is-active' : ''}`}
+          aria-pressed={is30dActive}
           onClick={() => {
             onPresetSelect?.('30d')
             handleQuickDays(30)
@@ -138,6 +142,7 @@ export function CIDateRefreshBar({
             size="small"
             autoInsertSpace={false}
             className={`ci-date-quick-btn${isAllActive ? ' is-active' : ''}`}
+            aria-pressed={isAllActive}
             onClick={() => {
               onPresetSelect?.('all')
               onAll()
@@ -162,9 +167,10 @@ export function CIDateRefreshBar({
         <div className="ci-filter-group">
           {showAutoRefresh && onAutoRefreshChange && onRefreshIntervalChange && (
             <div className="ci-auto-refresh-control">
-              <Switch size="small" checked={autoRefresh} onChange={onAutoRefreshChange} />
+              <Switch size="small" aria-label="自动更新" checked={autoRefresh} onChange={onAutoRefreshChange} />
               <span className="ci-filter-label">自动更新</span>
               <InputNumber
+                aria-label="自动更新间隔（秒）"
                 size="small"
                 min={5}
                 max={6000}

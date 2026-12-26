@@ -1,16 +1,14 @@
-import type { FeatureColumn } from '../services/projectDashboard'
 import { errorText, responseErrorText } from '../utils/requestError'
-import { useState, useEffect } from 'react'
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { QueryFailure } from '../components/QueryFailure'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import {
-  Card,
   Table,
   Space,
   Typography,
   Tag,
   Button,
-  Row,
-  Col,
-  Descriptions,
   Input,
   Select,
   Modal,
@@ -19,7 +17,6 @@ import {
   Tabs,
   Timeline,
   Tooltip,
-  Spin,
   Empty,
   Popconfirm,
 } from 'antd'
@@ -36,6 +33,7 @@ import {
   EyeOutlined,
   DeleteOutlined,
   HistoryOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import {
@@ -49,7 +47,6 @@ import {
   deleteVersionQualityReport,
   getVersionQualityReportDownloadUrl,
   type ReleaseInfo,
-  type VllmVersionInfo,
   type ModelSupportEntry,
   type CommitInfo,
   type TagComparisonResult,
@@ -70,27 +67,40 @@ function ProjectBoard() {
   const { data: currentUser } = useCurrentUser()
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
 
-  // 发布版本状态
-  const [releases, setReleases] = useState<ReleaseInfo[]>([])
-  const [releasesLoading, setReleasesLoading] = useState(false)
-
-  // 主分支版本状态
-  const [mainVersions, setMainVersions] = useState<VllmVersionInfo | null>(null)
-  const [versionsLoading, setVersionsLoading] = useState(false)
-
-  // 模型支持矩阵状态
-  const [modelMatrix, setModelMatrix] = useState<ModelSupportEntryWithKey[]>([])
-  const [featureColumns, setFeatureColumns] = useState<FeatureColumn[]>([])
-  const [matrixLoading, setMatrixLoading] = useState(false)
+  const [activeTab, setActiveTab] = useState('releases')
+  const releasesQuery = useQuery({
+    queryKey: ['project-dashboard', 'releases', 'recommended'],
+    queryFn: () => getReleases(true),
+  })
+  const releases = useMemo(() => releasesQuery.data?.releases ?? [], [releasesQuery.data])
+  const versionsQuery = useQuery({
+    queryKey: ['project-dashboard', 'versions', 'main'],
+    queryFn: getMainVersions,
+  })
+  const mainVersions = versionsQuery.data
+  const matrixQuery = useQuery({
+    queryKey: ['project-dashboard', 'model-support-matrix'],
+    queryFn: getModelSupportMatrix,
+    enabled: activeTab === 'models',
+  })
+  const featureColumns = matrixQuery.data?.featureColumns ?? []
+  const modelMatrix = useMemo(() => (matrixQuery.data?.entries ?? []).map((entry, index) => ({
+    ...entry, key: `${index}-${entry.model_name}`,
+  })), [matrixQuery.data])
   const [modelSearchText, setModelSearchText] = useState('')
   const [modelSeriesFilter, setModelSeriesFilter] = useState<string[]>([])
-  const [, setStatusFilter] = useState<string[]>([])
+  const [statusFilter, setStatusFilter] = useState<string[]>([])
 
   // Tag 对比状态
   const [compareForm] = Form.useForm()
   const [compareLoading, setCompareLoading] = useState(false)
   const [compareResult, setCompareResult] = useState<TagComparisonResult | null>(null)
-  const [availableTags, setAvailableTags] = useState<string[]>([])
+  const tagsQuery = useQuery({
+    queryKey: ['project-dashboard', 'releases', 'all'],
+    queryFn: () => getReleases(false),
+    enabled: activeTab === 'compare',
+  })
+  const availableTags = ['main', ...(tagsQuery.data?.releases ?? []).map(release => release.version)]
 
   // 版本质量评估报告状态
   const [reportGenerating, setReportGenerating] = useState(false)
@@ -102,74 +112,6 @@ function ProjectBoard() {
   const [reportPreviewMeta, setReportPreviewMeta] = useState<VersionQualityReportMeta | null>(null)
   const [reportPreviewLoading, setReportPreviewLoading] = useState(false)
   const [reportDeleting, setReportDeleting] = useState<string | null>(null)
-
-  // 加载发布版本
-  useEffect(() => {
-    const loadReleases = async () => {
-      setReleasesLoading(true)
-      try {
-        // Load recommended releases for the table (latest 1 stable + 1 pre-release)
-        const recommendedData = await getReleases(true)
-        setReleases(recommendedData.releases)
-        
-        // Load all tags for comparison dropdown
-        const allTagsData = await getReleases(false)
-        const allTags = allTagsData.releases.map(r => r.version)
-        // Add "main" branch as an option for tag comparison
-        setAvailableTags(['main', ...allTags])
-        
-        // 如果没有 tags，提示用户需要更新缓存
-        if (allTags.length === 0 && isAdmin) {
-          message.warning('未找到任何 release tags，请管理员在"项目看板配置"中更新本地 Git 仓库缓存')
-        }
-      } catch (error) {
-        message.error('加载发布版本失败：' + (responseErrorText(error) || errorText(error)))
-      } finally {
-        setReleasesLoading(false)
-      }
-    }
-    loadReleases()
-  }, [isAdmin])
-
-  // 加载主分支版本
-  useEffect(() => {
-    const loadVersions = async () => {
-      setVersionsLoading(true)
-      try {
-        const data = await getMainVersions()
-        setMainVersions(data)
-      } catch (error) {
-        message.error('加载版本信息失败：' + (responseErrorText(error) || errorText(error)))
-      } finally {
-        setVersionsLoading(false)
-      }
-    }
-    loadVersions()
-  }, [])
-
-  // 加载模型支持矩阵
-  useEffect(() => {
-    const loadMatrix = async () => {
-      setMatrixLoading(true)
-      try {
-        const data = await getModelSupportMatrix()
-        // 加载特性列配置
-        if (data.featureColumns) {
-          setFeatureColumns(data.featureColumns)
-        }
-        // 加载模型数据
-        if (data.entries) {
-          const entriesWithKey = data.entries.map((e: ModelSupportEntry, idx: number) => ({ ...e, key: `${idx}-${e.model_name}` }))
-          setModelMatrix(entriesWithKey)
-        }
-      } catch (error) {
-        message.error('加载模型矩阵失败：' + (responseErrorText(error) || errorText(error)))
-      } finally {
-        setMatrixLoading(false)
-      }
-    }
-    loadMatrix()
-  }, [])
 
   // 复制到剪贴板
   const copyToClipboard = async (text: string) => {
@@ -302,8 +244,6 @@ function ProjectBoard() {
       key: 'model_name',
       width: 200,
       sorter: (a: ModelSupportEntryWithKey, b: ModelSupportEntryWithKey) => a.model_name.localeCompare(b.model_name),
-      filteredValue: modelSeriesFilter.length > 0 ? modelSeriesFilter : null,
-      onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.series === value,
     },
     {
       title: '系列',
@@ -311,6 +251,7 @@ function ProjectBoard() {
       key: 'series',
       width: 150,
       filters: Array.from(new Set(modelMatrix.map(m => m.series))).map(s => ({ text: s, value: s })),
+      filteredValue: modelSeriesFilter.length > 0 ? modelSeriesFilter : null,
       onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.series === value,
     },
     {
@@ -324,6 +265,7 @@ function ProjectBoard() {
         { text: '❌ 不支持', value: 'not_supported' },
         { text: '🟡 未测试', value: 'untested' },
       ],
+      filteredValue: statusFilter.length > 0 ? statusFilter : null,
       onFilter: (value: boolean | React.Key, record: ModelSupportEntryWithKey) => record.support === value,
       render: (support: string) => {
         const statusConfig: Record<string, { color: string; text: string; icon: string }> = {
@@ -418,11 +360,50 @@ function ProjectBoard() {
   ]
 
   // 按搜索文本过滤模型矩阵
-  const filteredModelMatrix = modelMatrix.filter(model => {
-    const matchesSearch = model.model_name.toLowerCase().includes(modelSearchText.toLowerCase()) ||
-                         model.series.toLowerCase().includes(modelSearchText.toLowerCase())
-    return matchesSearch
-  })
+  const filteredModelMatrix = useMemo(() => modelMatrix.filter(model => {
+    const query = modelSearchText.trim().toLowerCase()
+    if (!query) return true
+    return model.model_name.toLowerCase().includes(query) ||
+      model.series.toLowerCase().includes(query)
+  }), [modelMatrix, modelSearchText])
+
+  const modelSeriesOptions = useMemo(
+    () => Array.from(new Set(modelMatrix.map(m => m.series))).sort().map(s => ({ label: s, value: s })),
+    [modelMatrix],
+  )
+
+  const modelSummary = useMemo(() => {
+    let supported = 0
+    let experimental = 0
+    for (const entry of modelMatrix) {
+      if (entry.support === 'supported') supported += 1
+      else if (entry.support === 'experimental') experimental += 1
+    }
+    const visibleCount = filteredModelMatrix.filter(entry => {
+      const seriesOk = modelSeriesFilter.length === 0 || modelSeriesFilter.includes(entry.series)
+      const statusOk = statusFilter.length === 0 || statusFilter.includes(entry.support)
+      return seriesOk && statusOk
+    }).length
+    return {
+      total: modelMatrix.length,
+      supported,
+      experimental,
+      seriesCount: modelSeriesOptions.length,
+      visibleCount,
+    }
+  }, [filteredModelMatrix, modelMatrix, modelSeriesFilter, modelSeriesOptions.length, statusFilter])
+
+  const hasModelFilters = Boolean(modelSearchText.trim() || modelSeriesFilter.length > 0 || statusFilter.length > 0)
+
+  const releaseSummary = useMemo(() => {
+    let stable = 0
+    let prerelease = 0
+    for (const rel of releases) {
+      if (rel.is_stable) stable += 1
+      else prerelease += 1
+    }
+    return { stable, prerelease }
+  }, [releases])
 
   // 发布版本表格列
   const releaseColumns = [
@@ -471,7 +452,7 @@ function ProjectBoard() {
   ]
 
   return (
-    <div className="stripe-project-page">
+    <div className="stripe-project-page ws-container-scope ws-stack">
       {/* 页面标题 */}
       <div className="stripe-page-header">
         <Title level={3} className="stripe-page-title">
@@ -485,7 +466,8 @@ function ProjectBoard() {
 
       <Tabs
         className="workspace-tabs"
-        defaultActiveKey="releases"
+        activeKey={activeTab}
+        onChange={setActiveTab}
         items={[
           {
             key: 'releases',
@@ -496,46 +478,144 @@ function ProjectBoard() {
               </Space>
             ),
             children: (
-              <Row gutter={[16, 16]}>
-                {/* 主分支版本 */}
-                <Col span={24}>
-                  <Card
-                    title="主分支的vLLM 版本"
-                    loading={versionsLoading}
-                  >
-                    {mainVersions && (
-                      <Descriptions column={2} bordered>
-                        <Descriptions.Item label="vLLM 版本">
-                          <Tag color="blue">{mainVersions.vllm_version === 'Unknown' ? '-' : mainVersions.vllm_version}</Tag>
-                        </Descriptions.Item>
-                        <Descriptions.Item label="vLLM Commit">
-                          <Tag color="purple">{mainVersions.vllm_commit || '-'}</Tag>
-                        </Descriptions.Item>
-                        <Descriptions.Item label="最后更新" span={2}>
-                          {dayjs(mainVersions.updated_at).format('YYYY-MM-DD HH:mm')}
-                        </Descriptions.Item>
-                      </Descriptions>
-                    )}
-                  </Card>
-                </Col>
+              <div className="ws-stack">
+                {versionsQuery.isError && (
+                  <QueryFailure subject="主分支版本" error={versionsQuery.error} retrying={versionsQuery.isFetching} onRetry={versionsQuery.refetch} hasData={!!mainVersions} />
+                )}
+
+                <section
+                  className="ws-kpi-band ws-kpi-band--cols-4 project-progress-host"
+                  aria-label="主分支与发布概览"
+                  aria-busy={versionsQuery.isFetching || releasesQuery.isFetching}
+                >
+                  {(versionsQuery.isFetching && !versionsQuery.isLoading) && (
+                    <RefreshProgress label="正在刷新主分支版本" />
+                  )}
+                  <div className="ws-kpi-item ws-kpi-item--brand">
+                    <span className="ws-kpi-label">
+                      <span className="ws-kpi-dot" aria-hidden="true" />
+                      <span>主分支 vLLM 版本</span>
+                    </span>
+                    <div className="project-kpi-inline">
+                      {mainVersions ? (
+                        <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                          {mainVersions.vllm_version === 'Unknown' ? '-' : mainVersions.vllm_version}
+                        </Tag>
+                      ) : (
+                        <Text type="secondary">{versionsQuery.isLoading ? '加载中…' : '-'}</Text>
+                      )}
+                    </div>
+                    <span className="ws-kpi-meta">main 分支当前追踪版本</span>
+                  </div>
+
+                  <div className="ws-kpi-item">
+                    <span className="ws-kpi-label">
+                      <span className="ws-kpi-dot" aria-hidden="true" />
+                      <span>vLLM Commit</span>
+                    </span>
+                    <div className="project-commit-row">
+                      <Tag className="project-commit">
+                        {mainVersions?.vllm_commit || (versionsQuery.isLoading ? '加载中…' : '-')}
+                      </Tag>
+                      {mainVersions?.vllm_commit && (
+                        <Button
+                          type="text"
+                          size="small"
+                          aria-label="复制 Commit"
+                          icon={<CopyOutlined />}
+                          onClick={() => copyToClipboard(mainVersions.vllm_commit)}
+                        />
+                      )}
+                    </div>
+                    <span className="ws-kpi-meta">点击复制完整 Commit</span>
+                  </div>
+
+                  <div className="ws-kpi-item ws-kpi-item--success">
+                    <span className="ws-kpi-label">
+                      <span className="ws-kpi-dot" aria-hidden="true" />
+                      <span>推荐版本</span>
+                    </span>
+                    <span className="ws-kpi-value project-num">
+                      {releasesQuery.isLoading ? '—' : releases.length}
+                    </span>
+                    <span className="ws-kpi-meta project-num">
+                      {releases.length > 0
+                        ? `${releaseSummary.stable} 稳定版 · ${releaseSummary.prerelease} 预发布`
+                        : '显示最新 1 个稳定版 + 1 个预发布版本'}
+                    </span>
+                  </div>
+
+                  <div className="ws-kpi-item">
+                    <span className="ws-kpi-label">
+                      <span className="ws-kpi-dot" aria-hidden="true" />
+                      <span>最后更新</span>
+                    </span>
+                    <span className="project-num">
+                      {mainVersions ? dayjs(mainVersions.updated_at).format('YYYY-MM-DD HH:mm') : (versionsQuery.isLoading ? '加载中…' : '-')}
+                    </span>
+                    <span className="ws-kpi-meta">主分支版本同步时间</span>
+                  </div>
+                </section>
 
                 {/* 发布版本表格 */}
-                <Col span={24}>
-                  <Card 
-                    title="推荐版本"
-                    extra={<Text type="secondary" style={{ fontSize: 12 }}>显示最新 1 个稳定版 + 1 个预发布版本</Text>}
-                  >
-                    <Table
-                      columns={releaseColumns}
-                      dataSource={releases}
-                      loading={releasesLoading}
-                      rowKey="version"
-                      pagination={false}
-                      scroll={{ x: 1000 }}
-                    />
-                  </Card>
-                </Col>
-              </Row>
+                <section
+                  className="ws-section-card ws-section-card--flush project-table-card"
+                  aria-label="推荐版本与 Docker 镜像"
+                  aria-busy={releasesQuery.isFetching}
+                >
+                  {releasesQuery.isFetching && !releasesQuery.isLoading && (
+                    <RefreshProgress label="正在刷新推荐版本" />
+                  )}
+                  <div className="ws-section-header">
+                    <div className="ws-section-header__copy">
+                      <h2 className="ws-section-title">推荐版本</h2>
+                      <p className="ws-section-subtitle">显示最新 1 个稳定版 + 1 个预发布版本</p>
+                    </div>
+                    <div className="ws-section-actions">
+                      <Button
+                        size="small"
+                        icon={<ReloadOutlined />}
+                        loading={releasesQuery.isFetching || versionsQuery.isFetching}
+                        onClick={() => {
+                          void versionsQuery.refetch()
+                          void releasesQuery.refetch()
+                        }}
+                      >
+                        刷新
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="ws-section-body">
+                    {releasesQuery.isError && (
+                      <div className="project-error-pad">
+                        <QueryFailure subject="推荐版本" error={releasesQuery.error} retrying={releasesQuery.isFetching} onRetry={releasesQuery.refetch} hasData={!!releasesQuery.data} />
+                      </div>
+                    )}
+                    {(!releasesQuery.isError || releasesQuery.data) && (
+                      releasesQuery.isLoading && releases.length === 0 ? (
+                        <LoadingState label="正在加载推荐版本…" layout="section" />
+                      ) : releases.length === 0 ? (
+                        <div className="ws-empty-state">
+                          <Empty
+                            image={Empty.PRESENTED_IMAGE_SIMPLE}
+                            description={isAdmin ? '暂无推荐版本，请在项目看板配置中检查 Git 仓库缓存' : '暂无推荐版本'}
+                          />
+                        </div>
+                      ) : (
+                        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="推荐版本列表">
+                          <Table
+                            columns={releaseColumns}
+                            dataSource={releases}
+                            rowKey="version"
+                            pagination={false}
+                            scroll={{ x: 880 }}
+                          />
+                        </div>
+                      )
+                    )}
+                  </div>
+                </section>
+              </div>
             ),
           },
           {
@@ -547,32 +627,161 @@ function ProjectBoard() {
               </Space>
             ),
             children: (
-              <Card>
-                <div style={{ marginBottom: 16, display: 'flex', gap: 16 }}>
-                  <Search
-                    placeholder="搜索模型..."
-                    value={modelSearchText}
-                    onChange={(e) => setModelSearchText(e.target.value)}
-                    style={{ width: 300 }}
-                    allowClear
-                  />
-                </div>
-                <Table
-                  columns={modelColumns}
-                  dataSource={filteredModelMatrix}
-                  loading={matrixLoading}
-                  pagination={{ pageSize: 20 }}
-                  scroll={{ x: 800 }}
-                  onChange={(pagination, filters) => {
-                    if (filters.series) {
-                      setModelSeriesFilter(filters.series as string[])
-                    }
-                    if (filters.status) {
-                      setStatusFilter(filters.status as string[])
-                    }
-                  }}
-                />
-              </Card>
+              <div className="ws-stack">
+                <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="模型支持概览">
+                  <div className="ws-kpi-item">
+                    <span className="ws-kpi-label">
+                      <span className="ws-kpi-dot" aria-hidden="true" />
+                      <span>模型总数</span>
+                    </span>
+                    <span className="ws-kpi-value project-num">
+                      {matrixQuery.isLoading ? '—' : modelSummary.total}
+                    </span>
+                    <span className="ws-kpi-meta project-num">
+                      {hasModelFilters ? `当前命中 ${modelSummary.visibleCount} 个` : '已收录模型支持项'}
+                    </span>
+                  </div>
+
+                  <div className="ws-kpi-item ws-kpi-item--success">
+                    <span className="ws-kpi-label">
+                      <span className="ws-kpi-dot" aria-hidden="true" />
+                      <span>支持</span>
+                    </span>
+                    <span className="ws-kpi-value project-num">
+                      {matrixQuery.isLoading ? '—' : modelSummary.supported}
+                    </span>
+                    <span className="ws-kpi-meta project-num">
+                      {modelSummary.total > 0
+                        ? `占比 ${Math.round((modelSummary.supported / modelSummary.total) * 100)}%`
+                        : '暂无数据'}
+                    </span>
+                  </div>
+
+                  <div className="ws-kpi-item ws-kpi-item--warning">
+                    <span className="ws-kpi-label">
+                      <span className="ws-kpi-dot" aria-hidden="true" />
+                      <span>实验中</span>
+                    </span>
+                    <span className="ws-kpi-value project-num">
+                      {matrixQuery.isLoading ? '—' : modelSummary.experimental}
+                    </span>
+                    <span className="ws-kpi-meta">验证或实验阶段模型</span>
+                  </div>
+
+                  <div className="ws-kpi-item ws-kpi-item--brand">
+                    <span className="ws-kpi-label">
+                      <span className="ws-kpi-dot" aria-hidden="true" />
+                      <span>模型系列</span>
+                    </span>
+                    <span className="ws-kpi-value project-num">
+                      {matrixQuery.isLoading ? '—' : modelSummary.seriesCount}
+                    </span>
+                    <span className="ws-kpi-meta project-num">
+                      {featureColumns.length > 0 ? `${featureColumns.length} 项特性维度` : '覆盖系列数'}
+                    </span>
+                  </div>
+                </section>
+
+                <section className="ws-command-bar ws-command-bar--subtle" aria-label="模型矩阵筛选">
+                  <div className="ws-command-bar__start">
+                    <Search
+                      className="project-filter-search"
+                      placeholder="搜索模型或系列..."
+                      value={modelSearchText}
+                      onChange={(e) => setModelSearchText(e.target.value)}
+                      allowClear
+                    />
+                    <Select
+                      className="project-filter-select"
+                      mode="multiple"
+                      allowClear
+                      maxTagCount="responsive"
+                      placeholder="筛选系列"
+                      value={modelSeriesFilter}
+                      onChange={setModelSeriesFilter}
+                      options={modelSeriesOptions}
+                    />
+                    <Select
+                      className="project-filter-select"
+                      mode="multiple"
+                      allowClear
+                      maxTagCount="responsive"
+                      placeholder="支持状态"
+                      value={statusFilter}
+                      onChange={setStatusFilter}
+                      options={[
+                        { label: '✅ 支持', value: 'supported' },
+                        { label: '🔵 实验中', value: 'experimental' },
+                        { label: '❌ 不支持', value: 'not_supported' },
+                        { label: '🟡 未测试', value: 'untested' },
+                      ]}
+                    />
+                    {hasModelFilters && (
+                      <Button
+                        onClick={() => {
+                          setModelSearchText('')
+                          setModelSeriesFilter([])
+                          setStatusFilter([])
+                        }}
+                      >
+                        重置筛选
+                      </Button>
+                    )}
+                  </div>
+                  <div className="ws-command-bar__end">
+                    <Text type="secondary" className="project-count-meta">
+                      共 {modelSummary.visibleCount} / {modelSummary.total} 条
+                    </Text>
+                    <span className="ws-command-bar__divider" aria-hidden="true" />
+                    <Button
+                      icon={<ReloadOutlined />}
+                      loading={matrixQuery.isFetching}
+                      onClick={() => void matrixQuery.refetch()}
+                    >
+                      刷新
+                    </Button>
+                  </div>
+                </section>
+
+                <section
+                  className="ws-section-card ws-section-card--flush project-table-card"
+                  aria-label="模型支持矩阵表格"
+                  aria-busy={matrixQuery.isFetching}
+                >
+                  {matrixQuery.isFetching && !matrixQuery.isLoading && (
+                    <RefreshProgress label="正在刷新模型支持矩阵" />
+                  )}
+                  <div className="ws-section-body">
+                    {matrixQuery.isError && (
+                      <div className="project-error-pad">
+                        <QueryFailure subject="模型支持矩阵" error={matrixQuery.error} retrying={matrixQuery.isFetching} onRetry={matrixQuery.refetch} hasData={!!matrixQuery.data} />
+                      </div>
+                    )}
+                    {(!matrixQuery.isError || matrixQuery.data) && (
+                      matrixQuery.isLoading && modelMatrix.length === 0 ? (
+                        <LoadingState label="正在加载模型支持矩阵…" layout="section" />
+                      ) : modelMatrix.length === 0 ? (
+                        <div className="ws-empty-state">
+                          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无模型支持数据" />
+                        </div>
+                      ) : (
+                        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="模型支持矩阵">
+                          <Table
+                            columns={modelColumns}
+                            dataSource={filteredModelMatrix}
+                            pagination={{ pageSize: 20 }}
+                            scroll={modelSummary.visibleCount > 0 ? { x: 800 } : undefined}
+                            onChange={(_pagination, filters) => {
+                              setModelSeriesFilter(Array.isArray(filters.series) ? filters.series.map(String) : [])
+                              setStatusFilter(Array.isArray(filters.support) ? filters.support.map(String) : [])
+                            }}
+                          />
+                        </div>
+                      )
+                    )}
+                  </div>
+                </section>
+              </div>
             ),
           },
           {
@@ -584,114 +793,168 @@ function ProjectBoard() {
               </Space>
             ),
             children: (
-              <Card>
-                {/* Tag 选择器 */}
-                <Form
-                  form={compareForm}
-                  layout="inline"
-                  onFinish={handleCompareTags}
-                  style={{ marginBottom: 24 }}
+              <div className="ws-stack">
+                {tagsQuery.isError && (
+                  <QueryFailure subject="版本标签" error={tagsQuery.error} retrying={tagsQuery.isFetching} onRetry={tagsQuery.refetch} hasData={!!tagsQuery.data} />
+                )}
+
+                <section
+                  className="ws-command-bar project-progress-host"
+                  aria-label="版本 Tag 对比控制栏"
+                  aria-busy={tagsQuery.isFetching || compareLoading}
                 >
-                  <Form.Item
-                    name="base_tag"
-                    label="基准 Tag"
-                    rules={[{ required: true, message: '请选择基准 Tag' }]}
-                  >
-                    <Select
-                      style={{ width: 200 }}
-                      options={availableTags.map(tag => ({ label: tag, value: tag }))}
-                      showSearch
-                      filterOption={(input, option) =>
-                        (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-                      }
-                      placeholder="选择基准 Tag"
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    name="head_tag"
-                    label="目标 Tag"
-                    rules={[{ required: true, message: '请选择目标 Tag' }]}
-                  >
-                    <Select
-                      style={{ width: 200 }}
-                      options={availableTags.map(tag => ({ label: tag, value: tag }))}
-                      showSearch
-                      filterOption={(input, option) =>
-                        (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-                      }
-                      placeholder="选择目标 Tag"
-                    />
-                  </Form.Item>
-                  <Form.Item>
-                    <Button
-                      type="primary"
-                      htmlType="submit"
-                      icon={<SwapOutlined />}
-                      loading={compareLoading}
+                  {((tagsQuery.isFetching && !tagsQuery.isLoading) || compareLoading) && (
+                    <RefreshProgress label={compareLoading ? '正在对比 Tag' : '正在刷新版本标签'} />
+                  )}
+                  <div className="ws-command-bar__start">
+                    <Form
+                      form={compareForm}
+                      layout="inline"
+                      onFinish={handleCompareTags}
+                      className="project-compare-form"
                     >
-                      对比
+                      <Form.Item
+                        name="base_tag"
+                        label="基准 Tag"
+                        rules={[{ required: true, message: '请选择基准 Tag' }]}
+                      >
+                        <Select
+                          className="project-compare-select"
+                          options={availableTags.map(tag => ({ label: tag, value: tag }))}
+                          loading={tagsQuery.isLoading}
+                          showSearch
+                          filterOption={(input, option) =>
+                            (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                          }
+                          placeholder="选择基准 Tag"
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name="head_tag"
+                        label="目标 Tag"
+                        rules={[{ required: true, message: '请选择目标 Tag' }]}
+                      >
+                        <Select
+                          className="project-compare-select"
+                          options={availableTags.map(tag => ({ label: tag, value: tag }))}
+                          loading={tagsQuery.isLoading}
+                          showSearch
+                          filterOption={(input, option) =>
+                            (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                          }
+                          placeholder="选择目标 Tag"
+                        />
+                      </Form.Item>
+                      <Form.Item>
+                        <Button
+                          type="primary"
+                          htmlType="submit"
+                          icon={<SwapOutlined />}
+                          loading={compareLoading}
+                        >
+                          对比
+                        </Button>
+                      </Form.Item>
+                    </Form>
+                  </div>
+
+                  <div className="ws-command-bar__end">
+                    <Button
+                      icon={<HistoryOutlined />}
+                      onClick={() => { setReportListVisible(true); handleLoadReportList() }}
+                    >
+                      历史报告
                     </Button>
-                  </Form.Item>
-                </Form>
+                    <Button
+                      icon={<ReloadOutlined />}
+                      loading={tagsQuery.isFetching}
+                      onClick={() => void tagsQuery.refetch()}
+                    >
+                      刷新标签
+                    </Button>
+                  </div>
+                </section>
 
                 {compareResult && (
-                  <div id="compare-result">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: 8 }}>
-                      <Title level={4} style={{ margin: 0 }}>
-                        对比：{compareResult.base_tag} → {compareResult.head_tag}
-                      </Title>
-                      <Space>
-                        {isAdmin && (
-                          <Tooltip title="基于对比数据调用大模型生成报告，预计耗时 30-60 秒">
-                            <Button
-                              type="primary"
-                              icon={<SafetyCertificateOutlined />}
-                              loading={reportGenerating}
-                              onClick={() => handleGenerateReport(false)}
-                            >
-                              生成版本质量报告
-                            </Button>
-                          </Tooltip>
-                        )}
-                        <Button
-                          icon={<HistoryOutlined />}
-                          onClick={() => { setReportListVisible(true); handleLoadReportList() }}
-                        >
-                          历史报告
-                        </Button>
-                      </Space>
-                    </div>
-                    <Descriptions bordered column={4} style={{ marginBottom: 24 }}>
-                      <Descriptions.Item label="总提交数">
-                        {compareResult.total_commits}
-                      </Descriptions.Item>
-                      <Descriptions.Item label="Bug 修复">
-                        <Tag color="red">{compareResult.summary.BugFix}</Tag>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="新功能">
-                        <Tag color="green">{compareResult.summary.Feature}</Tag>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="性能优化">
-                        <Tag color="blue">{compareResult.summary.Performance}</Tag>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="代码重构">
-                        <Tag color="purple">{compareResult.summary.Refactor}</Tag>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="文档">
-                        <Tag color="orange">{compareResult.summary.Doc}</Tag>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="测试">
-                        <Tag color="gold">{compareResult.summary.Test}</Tag>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="CI/CD">
-                        <Tag color="cyan">{compareResult.summary.CI}</Tag>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="其他">
-                        <Tag color="default">{compareResult.summary.Misc}</Tag>
-                      </Descriptions.Item>
-                    </Descriptions>
+                  <div id="compare-result" className="ws-stack">
+                    <section className="ws-kpi-band project-compare-band" aria-label="提交分类汇总">
+                      <div className="ws-kpi-item">
+                        <span className="ws-kpi-label">总提交数</span>
+                        <span className="ws-kpi-value project-num">{compareResult.total_commits}</span>
+                      </div>
+                      <div className="ws-kpi-item ws-kpi-item--danger">
+                        <span className="ws-kpi-label">
+                          <span className="ws-kpi-dot" aria-hidden="true" />
+                          <span>Bug 修复</span>
+                        </span>
+                        <span className="ws-kpi-value project-num">{compareResult.summary.BugFix}</span>
+                      </div>
+                      <div className="ws-kpi-item ws-kpi-item--success">
+                        <span className="ws-kpi-label">
+                          <span className="ws-kpi-dot" aria-hidden="true" />
+                          <span>新功能</span>
+                        </span>
+                        <span className="ws-kpi-value project-num">{compareResult.summary.Feature}</span>
+                      </div>
+                      <div className="ws-kpi-item ws-kpi-item--brand">
+                        <span className="ws-kpi-label">
+                          <span className="ws-kpi-dot" aria-hidden="true" />
+                          <span>性能优化</span>
+                        </span>
+                        <span className="ws-kpi-value project-num">{compareResult.summary.Performance}</span>
+                      </div>
+                      <div className="ws-kpi-item">
+                        <span className="ws-kpi-label">代码重构</span>
+                        <span className="ws-kpi-value project-num">{compareResult.summary.Refactor}</span>
+                      </div>
+                      <div className="ws-kpi-item ws-kpi-item--warning">
+                        <span className="ws-kpi-label">文档</span>
+                        <span className="ws-kpi-value project-num">{compareResult.summary.Doc}</span>
+                      </div>
+                      <div className="ws-kpi-item">
+                        <span className="ws-kpi-label">测试</span>
+                        <span className="ws-kpi-value project-num">{compareResult.summary.Test}</span>
+                      </div>
+                      <div className="ws-kpi-item">
+                        <span className="ws-kpi-label">CI/CD</span>
+                        <span className="ws-kpi-value project-num">{compareResult.summary.CI}</span>
+                      </div>
+                      <div className="ws-kpi-item">
+                        <span className="ws-kpi-label">其他</span>
+                        <span className="ws-kpi-value project-num">{compareResult.summary.Misc}</span>
+                      </div>
+                    </section>
 
-                    <Tabs
+                    <section className="ws-section-card" aria-label="版本对比详情">
+                      <div className="ws-section-header">
+                        <div className="ws-section-header__copy">
+                          <Title level={4} style={{ margin: 0 }}>
+                            对比：{compareResult.base_tag} → {compareResult.head_tag}
+                          </Title>
+                        </div>
+                        <div className="ws-section-actions">
+                          {isAdmin && (
+                            <Tooltip title="基于对比数据调用大模型生成报告，预计耗时 30-60 秒">
+                              <Button
+                                type="primary"
+                                icon={<SafetyCertificateOutlined />}
+                                loading={reportGenerating}
+                                onClick={() => handleGenerateReport(false)}
+                              >
+                                生成版本质量报告
+                              </Button>
+                            </Tooltip>
+                          )}
+                          <Button
+                            icon={<HistoryOutlined />}
+                            onClick={() => { setReportListVisible(true); handleLoadReportList() }}
+                          >
+                            历史报告
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="ws-section-body">
+                        <Tabs
                       items={[
                         {
                           key: 'bugfixes',
@@ -1008,11 +1271,13 @@ function ProjectBoard() {
                             />
                           ),
                         },
-                      ]}
-                    />
+                        ]}
+                      />
+                      </div>
+                    </section>
                   </div>
                 )}
-              </Card>
+              </div>
             ),
           },
           ...(isAdmin ? [{
@@ -1060,8 +1325,8 @@ function ProjectBoard() {
         styles={{ body: { height: '75vh', overflow: 'hidden', padding: 0 } }}
       >
         {reportPreviewLoading ? (
-          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <Spin tip="正在加载报告..." size="large" />
+          <div className="project-modal-center">
+            <LoadingState label="正在加载报告…" />
           </div>
         ) : reportPreviewHtml ? (
           <iframe
@@ -1071,7 +1336,9 @@ function ProjectBoard() {
             title="版本质量评估报告"
           />
         ) : (
-          <Empty description="报告内容为空" style={{ marginTop: 100 }} />
+          <div className="project-modal-center">
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="报告内容为空" />
+          </div>
         )}
       </Modal>
 
@@ -1083,11 +1350,13 @@ function ProjectBoard() {
         footer={<Button onClick={() => setReportListVisible(false)}>关闭</Button>}
         width={900}
       >
+        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="版本质量评估报告历史列表">
         <Table
           dataSource={reportList}
           loading={reportListLoading}
           rowKey="report_id"
           size="small"
+          scroll={reportList.length > 0 ? { x: 760 } : undefined}
           pagination={{ pageSize: 10 }}
           columns={[
             {
@@ -1104,6 +1373,7 @@ function ProjectBoard() {
               dataIndex: 'generated_at',
               key: 'generated_at',
               width: 160,
+              className: 'project-num',
               render: (at: string) => at ? dayjs(at).format('YYYY-MM-DD HH:mm') : '-',
             },
             {
@@ -1172,6 +1442,7 @@ function ProjectBoard() {
             },
           ]}
         />
+        </div>
       </Modal>
     </div>
   )

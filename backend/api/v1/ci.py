@@ -60,6 +60,8 @@ from contracts.schemas import (
     WorkflowBranchCard,
     WorkflowBranchWorkflowSummary,
     WorkflowCaseStats,
+    WorkflowLatestResult,
+    WorkflowLatestRun,
     WorkflowStatusBranchCardsResponse,
     WorkflowStatusDeleteRequest,
     WorkflowStatusPageResponse,
@@ -1058,6 +1060,56 @@ async def list_workflows(
     return [w[0] for w in workflows]
 
 
+@router.get("/workflows/latest", response_model=list[WorkflowLatestResult])
+async def get_workflows_latest_results(
+    db: DbSession,
+    _: CurrentUser,
+    workflow_name: str | None = None,
+    hardware: str | None = None,
+):
+    """运营总览：按配置顺序取每个启用工作流的最新运行，保留未采集的配置。"""
+    # 按运行时间而非完成时间排序，避免上一轮已完成的运行盖过正在执行的运行。
+    latest_id = (
+        select(CIResult.id)
+        .where(CIResult.workflow_name == WorkflowConfig.workflow_name)
+        .order_by(func.coalesce(CIResult.started_at, CIResult.created_at).desc(), CIResult.run_id.desc())
+        .limit(1)
+        .correlate(WorkflowConfig)
+        .scalar_subquery()
+    )
+    stmt = (
+        select(
+            WorkflowConfig.workflow_name, WorkflowConfig.hardware,
+            CIResult.run_id, CIResult.status, CIResult.conclusion,
+            CIResult.started_at, CIResult.duration_seconds,
+        )
+        .select_from(WorkflowConfig)
+        .outerjoin(CIResult, CIResult.id == latest_id)
+        .where(WorkflowConfig.enabled)
+        .order_by(WorkflowConfig.display_order, WorkflowConfig.id)
+    )
+    if workflow_name:
+        stmt = stmt.where(WorkflowConfig.workflow_name == workflow_name)
+    if hardware:
+        stmt = stmt.where(WorkflowConfig.hardware == hardware)
+
+    return [
+        WorkflowLatestResult(
+            workflow_name=row.workflow_name,
+            hardware=row.hardware,
+            latest_run=WorkflowLatestRun(
+                run_id=row.run_id,
+                status=row.status,
+                conclusion=row.conclusion,
+                started_at=row.started_at,
+                duration_seconds=row.duration_seconds,
+                github_html_url=_github_run_url(row.run_id),
+            ) if row.run_id is not None else None,
+        )
+        for row in (await db.execute(stmt)).all()
+    ]
+
+
 @router.get("/runs", response_model=list[CIResultResponse])
 async def list_runs(
     db: DbSession,
@@ -1149,6 +1201,63 @@ async def list_runs(
         return response
 
     return [_to_run_response(run) for run in runs]
+
+
+@router.get("/runs/{run_id}", response_model=CIResultResponse)
+async def get_run_by_id(
+    run_id: int,
+    db: DbSession,
+):
+    """按 run_id 获取单个 Workflow 运行详情（含当前 attempt 的 job 统计）。"""
+    stmt = (
+        select(CIResult)
+        .where(CIResult.run_id == run_id)
+        .order_by(CIResult.id.desc())
+        .limit(1)
+    )
+    run = (await db.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"未找到 run_id={run_id} 的 Workflow 运行记录",
+        )
+
+    job_rows = (await db.execute(
+        select(CIJob.status, CIJob.conclusion, CIJob.data)
+        .where(CIJob.run_id == run.run_id)
+    )).all()
+    current_attempt = extract_run_attempt(run.data)
+    counts = {
+        "total": 0,
+        "executed": 0,
+        "skipped": 0,
+        "success": 0,
+        "failure": 0,
+        "in_progress": 0,
+        "cancelled": 0,
+    }
+    for row in job_rows:
+        if not is_current_run_attempt(row.data, current_attempt):
+            continue
+        counts["total"] += 1
+        conclusion = row.conclusion
+        if conclusion is not None and conclusion != "skipped":
+            counts["executed"] += 1
+        if conclusion == "skipped":
+            counts["skipped"] += 1
+        elif conclusion == "success":
+            counts["success"] += 1
+        elif conclusion == "failure":
+            counts["failure"] += 1
+        elif conclusion == "cancelled":
+            counts["cancelled"] += 1
+        if row.status == "in_progress":
+            counts["in_progress"] += 1
+
+    response = CIResultResponse.model_validate(run)
+    if counts["total"] > 0:
+        response.job_stats = CIRunJobStats(**counts)
+    return response
 
 
 _WORKFLOW_INFRA_JOB_KEYWORDS = (

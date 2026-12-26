@@ -30,6 +30,18 @@ export const useRuns = (params?: {
 }
 
 /**
+ * 按 run_id 获取单个 CI 运行详情
+ */
+export const useRunDetail = (runId: number | null) => {
+  const validRunId = runId !== null && Number.isSafeInteger(runId) && runId > 0 ? runId : null
+  return useQuery({
+    queryKey: ['ci-run-detail', validRunId],
+    queryFn: () => (validRunId ? ciApi.getRunById(validRunId) : Promise.resolve(null)),
+    enabled: validRunId !== null,
+  })
+}
+
+/**
  * 获取 Workflow Status 统一列表
  */
 export const useWorkflowStatusRuns = (params?: {
@@ -203,10 +215,11 @@ export const useCITrends = (params: {
  * 获取指定 run 的 jobs
  */
 export const useJobsByRun = (runId: number | null) => {
+  const validRunId = runId !== null && Number.isSafeInteger(runId) && runId > 0 ? runId : null
   return useQuery({
-    queryKey: ['ci-jobs', runId],
-    queryFn: () => runId ? ciApi.getJobsByRun(runId) : Promise.resolve([]),
-    enabled: !!runId,
+    queryKey: ['ci-jobs', validRunId],
+    queryFn: () => (validRunId ? ciApi.getJobsByRun(validRunId) : Promise.resolve([])),
+    enabled: validRunId !== null,
   })
 }
 

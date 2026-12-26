@@ -199,21 +199,21 @@
 }
 
 .daily-case-config-form .ant-form-item-label > label {
-  color: #10213a;
+  color: var(--text-primary);
   font-family: inherit;
   font-size: 13px;
   font-weight: 400;
 }
 
 .daily-case-config-form .ant-form-item-extra {
-  color: #334155;
+  color: var(--text-secondary);
   font-family: inherit;
   font-size: 13px;
 }
 
 .daily-case-tree-transfer .ant-transfer-list,
 .daily-case-tree-transfer .ant-tree {
-  color: #10213a;
+  color: var(--text-primary);
   font-family: inherit;
   font-size: 13px;
 }
@@ -221,14 +221,14 @@
 .daily-case-tree-transfer .ant-transfer-list-header-title,
 .daily-case-tree-transfer .ant-transfer-list-header-selected,
 .daily-case-tree-transfer .ant-transfer-list-search .ant-input {
-  color: #10213a;
+  color: var(--text-primary);
   font-family: inherit;
   font-size: 13px;
 }
 
 .daily-case-tree-transfer .ant-transfer-list-content-item-disabled,
 .daily-case-tree-transfer .ant-tree-treenode-disabled .ant-tree-node-content-wrapper {
-  color: #475569;
+  color: var(--text-tertiary);
 }
 
 .daily-case-cron-input {
@@ -236,21 +236,21 @@
 }
 
 .daily-case-tree-transfer .daily-case-transfer-name {
-  color: #10213a;
+  color: var(--text-primary);
 }
 
 
 .daily-case-tree-transfer .daily-case-change-group {
-  color: #10213a;
+  color: var(--text-primary);
   font-weight: 600;
 }
 
 .daily-case-tree-transfer .daily-case-change-group-added {
-  color: #237804;
+  color: var(--status-success);
 }
 
 .daily-case-tree-transfer .daily-case-change-group-removed {
-  color: #cf1322;
+  color: var(--status-danger);
 }
 
 .daily-case-tree-transfer .ant-tree-title {
@@ -279,7 +279,7 @@
   max-width: 42%;
   min-width: 0;
   overflow: hidden;
-  color: #334155;
+  color: var(--text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -320,7 +320,7 @@
 .daily-case-edit-form .daily-case-readonly-value {
   display: block;
   padding-block: 5px;
-  color: #10213a;
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 400;
   line-height: 22px;
@@ -341,13 +341,13 @@
 .function-status-switch.ant-switch.ant-switch-checked,
 .daily-case-edit-form .daily-case-edit-status.ant-switch-checked,
 .daily-cases-table .daily-case-table-status.ant-switch-checked {
-  background: #52c41a;
+  background: var(--status-success);
 }
 
 .function-status-switch.ant-switch.ant-switch-checked:not(.ant-switch-disabled):hover,
 .daily-case-edit-form .daily-case-edit-status.ant-switch-checked:not(.ant-switch-disabled):hover,
 .daily-cases-table .daily-case-table-status.ant-switch-checked:not(.ant-switch-disabled):hover {
-  background: #73d13d;
+  background: color-mix(in srgb, var(--status-success) 82%, white);
 }
 
 .ant-tag.daily-case-business-tag {
