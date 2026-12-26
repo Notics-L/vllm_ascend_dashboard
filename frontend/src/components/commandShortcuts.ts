@@ -81,7 +81,7 @@ const ROUTE_KEYWORDS: Record<string, readonly string[]> = {
   '/workflow-actions/commands': ['actions', 'command', 'trigger', 'dispatch', '命令', '触发'],
   '/workflow-actions/logs': ['actions', 'log', 'audit', 'history', '操作日志', '记录'],
   '/image-build': ['image', 'docker', 'build', 'container', '镜像', '构建'],
-  '/image-build-monitor': ['image', 'monitor', 'docker', '镜像', '监控'],
+  '/image-build-monitor': ['workflow', 'nightly', 'smoke', 'image', 'monitor', '定时', '冒烟', '镜像', '监控'],
   '/daily-pipeline/overview': ['daily', 'pipeline', 'overview', '每日', '概览'],
   '/daily-pipeline/configuration': ['daily', 'pipeline', 'config', 'schedule', '配置', '调度'],
   '/daily-pipeline/cases': ['daily', 'cases', 'test', '用例'],

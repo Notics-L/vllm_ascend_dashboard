@@ -816,9 +816,9 @@ class ImageBuildMonitorService:
             alert_type="failure",
             severity="critical",
             status="open",
-            title=f"【测试】镜像构建失败：{wf.workflow_name}",
+            title=f"【测试】Workflow 执行失败：{wf.workflow_name}",
             message=(
-                "这是一封测试邮件，用于验证镜像构建监控告警的邮件格式与收件配置。"
+                "这是一封测试邮件，用于验证定时 Workflow 监控告警的邮件格式与收件配置。"
                 "真实告警会包含失败 run、分支、Job 汇总及 GitHub 链接。"
             ),
             run_url=f"https://github.com/{wf.repo_owner}/{wf.repo_name}/actions",
@@ -835,7 +835,7 @@ class ImageBuildMonitorService:
             "recipients": recipients,
             "error": sample.notification_error,
             "subject": (
-                f"[vLLM Ascend 镜像构建告警] {wf.repo_name}/{wf.workflow_name} - 构建失败"
+                f"[vLLM Ascend Workflow 告警] {wf.repo_name}/{wf.workflow_name} - 执行失败"
             ),
         }
 
@@ -1188,7 +1188,7 @@ class ImageBuildMonitorService:
                     alert_type="failure",
                     severity="critical",
                     status="open",
-                    title=f"镜像构建失败：{wf.workflow_name}",
+                    title=f"Workflow 执行失败：{wf.workflow_name}",
                     message=self._failure_message(wf, run),
                     run_url=_run_url(wf, run),
                     branch=run.branch,
@@ -1235,7 +1235,7 @@ class ImageBuildMonitorService:
                     alert_type="stuck",
                     severity="warning",
                     status="open",
-                    title=f"镜像构建长时间未完成：{wf.workflow_name}",
+                    title=f"Workflow 长时间未完成：{wf.workflow_name}",
                     message=f"run #{run.github_run_id} 已持续 {minutes} 分钟（状态 {run.status}），超过阈值 {target.stuck_threshold_minutes} 分钟。",
                     run_url=_run_url(wf, run),
                     branch=run.branch,
@@ -1296,7 +1296,7 @@ class ImageBuildMonitorService:
                             alert_type="missing",
                             severity="critical",
                             status="open",
-                            title=f"定时镜像构建未启动：{wf.workflow_name}",
+                            title=f"定时 Workflow 未启动：{wf.workflow_name}",
                             message=(
                                 f"期望触发时间 {prev_fire.isoformat()}（{target.timezone}），"
                                 f"已超过 {target.grace_minutes} 分钟容忍窗口，未发现 event=schedule 的运行记录。"
@@ -1437,7 +1437,7 @@ class ImageBuildMonitorService:
     def _failure_message(wf: ReleaseWorkflow, run: ReleaseBuildRun) -> str:
         summary = _friendly_job_summary(run.conclusion_summary)
         return (
-            f"run #{run.github_run_id} 构建失败（状态 {run.status}，分支 {run.branch or '-'}，"
+            f"run #{run.github_run_id} 执行失败（状态 {run.status}，分支 {run.branch or '-'}，"
             f"event {run.event or '-'}）。Job 汇总：{summary}"
         )
 
@@ -1447,9 +1447,9 @@ class ImageBuildMonitorService:
         wf: ReleaseWorkflow,
         alerts: list[ImageBuildAlert],
     ) -> tuple[str, str]:
-        type_zh = {"failure": "构建失败", "missing": "定时未触发", "stuck": "构建卡住"}
+        type_zh = {"failure": "执行失败", "missing": "定时未触发", "stuck": "执行卡住"}
         subject = (
-            f"[vLLM Ascend 镜像构建告警] {wf.repo_name}/{wf.workflow_name} - "
+            f"[vLLM Ascend Workflow 告警] {wf.repo_name}/{wf.workflow_name} - "
             + "/".join(sorted({type_zh.get(a.alert_type, a.alert_type) for a in alerts}))
         )
         window_label = _window_label(target)
@@ -1538,7 +1538,7 @@ class ImageBuildMonitorService:
         aggregate: dict[str, int],
         window_label: str,
     ) -> str:
-        type_zh = {"failure": "构建失败", "missing": "定时未触发", "stuck": "构建卡住"}
+        type_zh = {"failure": "执行失败", "missing": "定时未触发", "stuck": "执行卡住"}
         type_color = {"failure": "#cf1322", "missing": "#c41d7f", "stuck": "#d46b08"}
         type_bg = {"failure": "#fff1f0", "missing": "#fff0f6", "stuck": "#fff7e6"}
         type_border = {"failure": "#ffccc7", "missing": "#ffadd2", "stuck": "#ffd591"}
@@ -1628,7 +1628,7 @@ class ImageBuildMonitorService:
                     summary_text = _friendly_job_summary(summary)
                     error_html = (
                         '<div style="line-height:1.8;">'
-                        f'run #{run_id or "-"} 构建失败'
+                        f'run #{run_id or "-"} 执行失败'
                         f'（状态 {html_lib.escape(str(run.status if run else "-"))}，'
                         f'分支 {branch}，event {event}）。'
                         f'<br>Job 汇总：{html_lib.escape(summary_text)}。'
@@ -1698,9 +1698,9 @@ class ImageBuildMonitorService:
             '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
             'border="0" style="width:100%;border-collapse:collapse;"><tr>'
             + stat_card("异常总数", alert_total, "#cf1322", "#fff5f5", "#ffd6d6")
-            + stat_card("构建失败", type_counts["failure"], "#cf1322", "#fff5f5", "#ffd6d6")
+            + stat_card("执行失败", type_counts["failure"], "#cf1322", "#fff5f5", "#ffd6d6")
             + stat_card("定时未触发", type_counts["missing"], "#c41d7f", "#fff5fa", "#ffd6ec")
-            + stat_card("构建卡住", type_counts["stuck"], "#d46b08", "#fffaf0", "#ffe4b8")
+            + stat_card("执行卡住", type_counts["stuck"], "#d46b08", "#fffaf0", "#ffe4b8")
             + '</tr></table>'
         )
 
@@ -1719,7 +1719,7 @@ style="width:100%;max-width:1400px;border-collapse:collapse;background:#ffffff;b
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
       <tr>
         <td valign="middle" style="color:#ffffff;">
-          <div style="font-size:19px;font-weight:700;line-height:1.4;color:#ffffff;">⚠ 镜像构建异常告警</div>
+          <div style="font-size:19px;font-weight:700;line-height:1.4;color:#ffffff;">⚠ Workflow 异常告警</div>
           <div style="padding-top:6px;font-size:13px;line-height:1.6;color:#ffe1e1;">
             {html_lib.escape(wf.repo_name)} / {html_lib.escape(wf.workflow_name)}
           </div>
@@ -1768,7 +1768,7 @@ style="width:100%;max-width:1400px;border-collapse:collapse;background:#ffffff;b
   <tr><td style="padding:8px 30px 24px;">
     <div style="border-top:1px solid #eef1f6;padding-top:12px;color:#8b98a8;font-size:12px;line-height:1.8;">
       按启动时间倒序排列；同一次运行仅汇总为一行，可在 GitHub Run 中查看完整日志。<br>
-      vLLM Ascend Dashboard 镜像构建监控自动发送
+      vLLM Ascend Dashboard 定时 Workflow 监控自动发送
     </div>
   </td></tr>
 
@@ -1812,7 +1812,7 @@ style="width:100%;max-width:1400px;border-collapse:collapse;background:#ffffff;b
 
         severity = "critical" if any(a.severity == "critical" for a in alerts) else "warning"
         sms_text = (
-            f"【镜像构建告警】{wf.workflow_name} 共 {len(alerts)} 条："
+            f"【Workflow 告警】{wf.workflow_name} 共 {len(alerts)} 条："
             + "；".join(a.title for a in alerts[:2])
         )[:180]
         try:
@@ -1826,7 +1826,7 @@ style="width:100%;max-width:1400px;border-collapse:collapse;background:#ffffff;b
                 source="image_build_monitor",
                 event_type="/".join(sorted({a.alert_type for a in alerts})),
                 severity=severity,
-                title=f"{wf.repo_name}/{wf.workflow_name} 镜像构建告警",
+                title=f"{wf.repo_name}/{wf.workflow_name} Workflow 告警",
                 summary="；".join(a.title for a in alerts),
                 payload={
                     "workflow_id": wf.id,
@@ -1931,15 +1931,15 @@ style="width:100%;max-width:1400px;border-collapse:collapse;background:#ffffff;b
 
         failure = make_alert(
             "failure",
-            f"镜像构建失败：{wf.workflow_name}",
-            "run #45732960642 构建失败（分支 main，event workflow_dispatch）。",
+            f"Workflow 执行失败：{wf.workflow_name}",
+            "run #45732960642 执行失败（分支 main，event workflow_dispatch）。",
             45732960642,
             "main",
             "workflow_dispatch",
         )
         missing = make_alert(
             "missing",
-            f"定时镜像构建未启动：{wf.workflow_name}",
+            f"定时 Workflow 未启动：{wf.workflow_name}",
             "期望触发时间已超过容忍窗口，未发现 event=schedule 的运行记录。",
             None,
             "",
@@ -1948,7 +1948,7 @@ style="width:100%;max-width:1400px;border-collapse:collapse;background:#ffffff;b
         )
         stuck = make_alert(
             "stuck",
-            f"镜像构建长时间未完成：{wf.workflow_name}",
+            f"Workflow 长时间未完成：{wf.workflow_name}",
             "run #45728000001 已持续 210 分钟（状态 in_progress），超过阈值 180 分钟。",
             45728000001,
             "releases/v0.32.0rc",
@@ -1992,7 +1992,7 @@ style="width:100%;max-width:1400px;border-collapse:collapse;background:#ffffff;b
             target, wf, rows_data, type_counts, aggregate, _window_label(target)
         )
         subject = (
-            f"[vLLM Ascend 镜像构建告警] {wf.repo_name}/{wf.workflow_name} - "
-            "构建失败/定时未触发/构建卡住（预览）"
+            f"[vLLM Ascend Workflow 告警] {wf.repo_name}/{wf.workflow_name} - "
+            "执行失败/定时未触发/执行卡住（预览）"
         )
         return {"subject": subject, "html": html, "window": _window_label(target)}

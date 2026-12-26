@@ -36,7 +36,7 @@ const sources: Record<string, string> = {
   resource_metrics: '资源指标',
   npu_occupancy: 'NPU 占用',
   release_management: '发布件管理',
-  image_build_monitor: '镜像构建监控',
+  image_build_monitor: '定时 Workflow 监控',
   image_build_trigger: '镜像构建触发',
   image_build_workflow_sync: '镜像构建工作流同步',
   image_build_collection: '镜像构建采集',

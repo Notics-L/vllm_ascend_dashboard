@@ -19,7 +19,7 @@ describe('workspace navigation', () => {
     ['/ci/jobs/98765432', '/ci/workflow-status', 'delivery', ['/ci'], 'Job 详情'],
     ['/ci/jobs/Nightly-A3/test-qwen', '/ci/workflow-status', 'delivery', ['/ci'], 'Job 详情'],
     ['/runners', '/runners', 'delivery', [], 'Runner 管理'],
-    ['/image-build-monitor', '/image-build-monitor', 'delivery', ['images'], '监控'],
+    ['/image-build-monitor', '/image-build-monitor', 'delivery', ['images'], '定时监控'],
     ['/models', '/models', 'quality', [], '模型验证'],
     ['/resources', '/resources', 'operations', [], '算力资源'],
     ['/admin/notifications', '/admin/notifications', 'management', [], '通知服务'],

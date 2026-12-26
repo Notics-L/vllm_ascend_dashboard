@@ -396,7 +396,7 @@ export default function VoicePanel() {
             <div className="nc-col-6">
               <Form.Item name="ivr_allowed_sources" label="允许操作的来源" style={{ marginBottom: 14 }}>
                 <Select mode="tags" placeholder="image_build_monitor" options={[
-                  { value: 'image_build_monitor', label: '镜像构建监控' },
+                  { value: 'image_build_monitor', label: '定时 Workflow 监控' },
                   { value: 'alert_rules', label: '资源告警' },
                   { value: 'daily_report', label: '每日报告' },
                 ]} />

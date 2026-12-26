@@ -82,9 +82,9 @@ import {
 const { Text } = Typography
 
 const ALERT_TYPE_ZH: Record<string, string> = {
-  failure: '构建失败',
+  failure: '执行失败',
   missing: '定时未触发',
-  stuck: '构建卡住',
+  stuck: '执行卡住',
 }
 const ALERT_TYPE_COLOR: Record<string, string> = {
   failure: 'error',
@@ -111,13 +111,13 @@ const SEVERITY_META: Record<
     icon: <FireFilled />,
     color: 'var(--status-danger)',
     label: '严重',
-    desc: '构建失败或定时未触发',
+    desc: '执行失败或定时未触发',
   },
   warning: {
     icon: <WarningFilled />,
     color: 'var(--status-warning)',
     label: '警告',
-    desc: '构建长时间未完成（卡住）',
+    desc: '执行长时间未完成（卡住）',
   },
 }
 
@@ -785,7 +785,7 @@ export default function ImageBuildMonitor() {
       render: (_, r) => (
         <Space size={4}>
           <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => openRuns(r)}>
-            运行
+            执行记录
           </Button>
           <Button size="small" type="link" icon={<EditOutlined />} onClick={() => openEdit(r)}>
             编辑
@@ -1038,9 +1038,9 @@ export default function ImageBuildMonitor() {
       `}</style>
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <Typography.Title level={4} style={{ margin: 0 }}>镜像构建监控</Typography.Title>
+          <Typography.Title level={4} style={{ margin: 0 }}>定时 Workflow 监控</Typography.Title>
           <Text type="secondary" style={{ fontSize: 13 }}>
-            监控定时镜像构建的失败、未触发与长时间卡住，并邮件通知责任人
+            监控定时 Workflow（镜像构建、Nightly 冒烟等）的失败、未触发与长时间卡住，并邮件通知责任人
           </Text>
           <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
             最近检测成功：{fmtTime(overview?.monitor_health?.last_success_at)}
@@ -1051,7 +1051,7 @@ export default function ImageBuildMonitor() {
         </div>
         <Space wrap>
           <Select
-            aria-label="镜像监控时间范围"
+            aria-label="监控时间范围"
             value={days}
             style={{ width: 120 }}
             onChange={setDays}
@@ -1108,7 +1108,7 @@ export default function ImageBuildMonitor() {
           type="error"
           showIcon
           style={{ marginBottom: 16 }}
-          message={`当前有 ${overview.unresolved_alerts} 条未恢复镜像构建告警`}
+          message={`当前有 ${overview.unresolved_alerts} 条未恢复告警`}
           description="「已知晓」仅停止重复邮件提醒，告警仍会保留在列表；处理完成后请点击「恢复」关闭告警。"
         />
       )}
@@ -1160,7 +1160,7 @@ export default function ImageBuildMonitor() {
         <Col xs={12} md={8} lg={4}>
           <Card size="small" style={{ height: '100%' }}>
             <Statistic
-              title="构建卡住"
+              title="执行卡住"
               value={overview?.by_type?.stuck ?? 0}
               valueStyle={{
                 color: (overview?.by_type?.stuck ?? 0) > 0 ? 'var(--status-warning)' : 'var(--status-success)',
@@ -1240,7 +1240,7 @@ export default function ImageBuildMonitor() {
                     ：重新发送该告警的邮件通知。
                   </div>
                   <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
-                    <strong>级别</strong>：红色图标为严重（构建失败 / 定时未触发）；橙色图标为警告（构建长时间卡住）。
+                    <strong>级别</strong>：红色图标为严重（执行失败 / 定时未触发）；橙色图标为警告（执行长时间卡住）。
                   </div>
                 </div>
               }
@@ -1523,7 +1523,7 @@ export default function ImageBuildMonitor() {
       <Drawer
         title={
           <span style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {runTarget ? `${runTarget.workflow_name} · 最近运行` : '最近运行'}
+            {runTarget ? `${runTarget.workflow_name} · 执行记录` : '执行记录'}
           </span>
         }
         open={!!runTarget}
@@ -1595,7 +1595,7 @@ export default function ImageBuildMonitor() {
             />
           </Space>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            共 {runsQuery.data?.total ?? 0} 条运行记录，按创建时间倒序
+            共 {runsQuery.data?.total ?? 0} 条执行记录，按创建时间倒序
           </Text>
         </div>
         <Table

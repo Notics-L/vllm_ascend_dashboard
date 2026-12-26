@@ -75,10 +75,10 @@ const navigation: NavItem[] = [
       {
         key: 'images',
         icon: <ContainerOutlined />,
-        name: '镜像',
+        name: 'Workflow',
         children: [
-          { path: '/image-build', name: '构建' },
-          { path: '/image-build-monitor', name: '监控' },
+          { path: '/image-build', name: '镜像构建' },
+          { path: '/image-build-monitor', name: '定时监控' },
         ],
       },
       {

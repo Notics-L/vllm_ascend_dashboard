@@ -183,7 +183,7 @@ def build_analysis_prompt(context: ImageBuildAnalysisContext) -> str:
         "previous_success_sha": context.previous_success_sha or None,
     }
     return (
-        "请分析下面这次镜像构建失败，定位直接原因、失败 Job/步骤和最可能引入问题的改动，"
+        "请分析下面这次 Workflow 执行失败，定位直接原因、失败 Job/步骤和最可能引入问题的改动，"
         "并用简体中文给出结构化结论。\n\n"
         "调查步骤要求：\n"
         "1. 先调用 `get_build_run_context` 查看本次运行/尝试的结论、失败 Job 列表、"

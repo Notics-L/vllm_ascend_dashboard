@@ -29,7 +29,7 @@ const STATUS_ZH: Record<string, string> = {
 }
 
 const SOURCE_ZH: Record<string, string> = {
-  image_build_monitor: '镜像构建监控',
+  image_build_monitor: '定时 Workflow 监控',
   alert_rules: '资源告警',
   daily_report: '每日报告',
   notification: '系统通知',
