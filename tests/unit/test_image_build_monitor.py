@@ -1,15 +1,15 @@
 """Unit tests for image build monitor pure helpers."""
 from datetime import UTC, datetime
 
-from image_build_monitor.service import (
-    _as_utc,
-    _normalize_emails,
-    _previous_fire_time,
-)
 from image_build_monitor.analysis_service import (
     ImageBuildAnalysisContext,
     build_analysis_prompt,
     parse_image_build_output,
+)
+from image_build_monitor.service import (
+    _as_utc,
+    _normalize_emails,
+    _previous_fire_time,
 )
 
 

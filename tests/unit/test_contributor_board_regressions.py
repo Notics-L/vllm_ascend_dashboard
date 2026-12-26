@@ -5,6 +5,8 @@ import asyncio
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
+from collector.contributor_sync import ContributorSyncCollector, _ensure_utc
+from contributor_board.policy_engine import PolicyAction, evaluate_policy
 from contributor_board.scoring_engine import (
     calculate_review_score,
     calculate_role_score,
@@ -12,8 +14,6 @@ from contributor_board.scoring_engine import (
     infer_role,
 )
 from contributor_board.service import ContributorBoardService
-from contributor_board.policy_engine import PolicyAction, evaluate_policy
-from collector.contributor_sync import ContributorSyncCollector, _ensure_utc
 from scheduler.service import _next_incremental_since
 
 

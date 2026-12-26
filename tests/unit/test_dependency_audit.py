@@ -17,10 +17,9 @@ from release_management.release_metric_service import (
     _trailing_flags,
     build_anomaly_index,
     robust_baseline,
-    select_stale_package_names,
     select_size_targets,
+    select_stale_package_names,
 )
-
 
 UV_LOCK = """
 [[package]]

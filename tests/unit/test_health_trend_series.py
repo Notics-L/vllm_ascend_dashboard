@@ -2,6 +2,7 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+from release_management.analyzer import normalized_run_durations
 from release_management.release_metric_service import (
     build_attribution_trend,
     build_component_change_top,
@@ -10,7 +11,6 @@ from release_management.release_metric_service import (
     build_preflight_risk_series,
     build_status_series,
 )
-from release_management.analyzer import normalized_run_durations
 
 
 class TestBuildStatusSeries:

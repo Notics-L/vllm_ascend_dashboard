@@ -1,6 +1,6 @@
 """Tests for building dependency tree from lockfile snapshot and edges."""
-from release_management.dependency_tree_service import build_tree_from_lock
 from release_management.dependency_resolver import flatten_tree
+from release_management.dependency_tree_service import build_tree_from_lock
 
 
 def _items(*pairs):
