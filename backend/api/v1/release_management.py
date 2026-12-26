@@ -952,7 +952,9 @@ async def create_or_update_baseline(
     data: dict,
 ):
     tp = ThirdPartyService(db)
-    return await tp.create_or_update_baseline(data)
+    return await tp.create_or_update_baseline(
+        data, changed_by=getattr(current_user, "username", None)
+    )
 
 
 @router.get("/release-management/third-party/baselines/export")

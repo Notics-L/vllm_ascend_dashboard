@@ -1972,6 +1972,8 @@ export interface DependencyGovernanceRow {
     message?: string | null
     left_component?: string | null
     right_component?: string | null
+    confidence?: number | null
+    evidence?: Record<string, unknown>
   }>
 }
 
@@ -2000,6 +2002,15 @@ export interface DependencyGovernanceResult {
     created_at?: string
     expires_at?: string
     active?: boolean
+  }>
+  baseline_history?: Array<{
+    id: string
+    component_name: string
+    changed_by: string
+    changed_at: string
+    changed_fields: string[]
+    before?: Record<string, unknown> | null
+    after?: Record<string, unknown> | null
   }>
   latest_declared?: {
     commit_sha?: string

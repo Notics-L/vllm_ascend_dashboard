@@ -30,6 +30,10 @@ import {
   type DependencyGovernanceRow,
 } from '../../services/releaseManagement'
 import { formatTimezone } from '../../utils/timezone'
+import {
+  FindingComponentCell,
+  FindingEvidenceView,
+} from './PreflightFindingDetail'
 
 const { Text } = Typography
 
@@ -389,6 +393,38 @@ export default function DependencyGovernanceTab({
           dataSource={filteredMatrix}
           pagination={{ pageSize: 15, showTotal: (total) => `共 ${total} 个组件` }}
           scroll={{ x: 1100 }}
+          expandable={{
+            rowExpandable: (record) => (record.related_findings?.length || 0) > 0,
+            expandedRowRender: (record) => (
+              <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                {(record.related_findings || []).map((finding, index) => (
+                  <div
+                    key={index}
+                    style={{
+                      border: '1px solid #f0f0f0',
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      background: '#fff',
+                    }}
+                  >
+                    <Space wrap size={6}>
+                      <Tag color={finding.severity === 'block' ? 'red' : 'orange'}>
+                        {finding.severity || finding.status || 'finding'}
+                      </Tag>
+                      <Text strong>{finding.rule_name || '预检 finding'}</Text>
+                      <FindingComponentCell finding={finding} />
+                    </Space>
+                    <div style={{ marginTop: 4 }}>
+                      <Text style={{ fontSize: 13 }}>{finding.message || '—'}</Text>
+                    </div>
+                    <div style={{ marginTop: 6 }}>
+                      <FindingEvidenceView evidence={finding.evidence} />
+                    </div>
+                  </div>
+                ))}
+              </Space>
+            ),
+          }}
           columns={[
             {
               title: '组件',
@@ -598,6 +634,56 @@ export default function DependencyGovernanceTab({
                 dataIndex: 'expires_at',
                 width: 170,
                 render: (value: string) => (value ? formatTimezone(value) : '—'),
+              },
+            ]}
+          />
+        )}
+      </Card>
+
+      <Card
+        bordered={false}
+        size="small"
+        style={{ marginTop: 16 }}
+        title="基线变更记录"
+      >
+        {(data?.baseline_history || []).length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无基线变更记录" />
+        ) : (
+          <Table
+            size="small"
+            rowKey="id"
+            pagination={{ pageSize: 10 }}
+            dataSource={data?.baseline_history || []}
+            columns={[
+              {
+                title: '时间',
+                dataIndex: 'changed_at',
+                width: 170,
+                render: (value: string) => (value ? formatTimezone(value) : '—'),
+              },
+              { title: '组件', dataIndex: 'component_name', width: 160 },
+              { title: '操作人', dataIndex: 'changed_by', width: 120 },
+              {
+                title: '变更字段',
+                dataIndex: 'changed_fields',
+                render: (fields: string[]) => (
+                  <Space size={4} wrap>
+                    {(fields || []).map((field) => <Tag key={field}>{field}</Tag>)}
+                  </Space>
+                ),
+              },
+              {
+                title: '变更后',
+                width: 280,
+                render: (_, row) => (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {[
+                      `版本: ${(row.after?.approved_versions as string[] | undefined)?.join(', ') || '—'}`,
+                      `范围: ${String(row.after?.min_version ?? '—')} ~ ${String(row.after?.max_version ?? '—')}`,
+                      `启用: ${row.after?.is_active ? '是' : '否'}`,
+                    ].join('；')}
+                  </Text>
+                ),
               },
             ]}
           />

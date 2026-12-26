@@ -19,6 +19,7 @@ from infrastructure.persistence.models import (
     ReleaseThirdPartyDependency,
     ReleaseWorkflow,
 )
+from release_management.baseline_history_store import list_baseline_history
 from release_management.release_exemption_store import list_exemptions
 
 
@@ -188,6 +189,8 @@ async def get_dependency_governance(
             "message": finding.get("message"),
             "left_component": finding.get("left_component"),
             "right_component": finding.get("right_component"),
+            "confidence": finding.get("confidence"),
+            "evidence": finding.get("evidence"),
         }
         compact_findings.append(compact)
         if compact["rule_name"] == "python-version-mismatch":
@@ -271,6 +274,7 @@ async def get_dependency_governance(
             })
 
     exemptions = await list_exemptions(db, include_expired=True)
+    baseline_history = await list_baseline_history(db, limit=50)
     return {
         "workflow_id": workflow_id,
         "branch": branch,
@@ -278,6 +282,7 @@ async def get_dependency_governance(
         "matrix": matrix,
         "upgrade_candidates": upgrade_candidates,
         "exemptions": exemptions,
+        "baseline_history": baseline_history,
         "latest_preflight": (
             {
                 "id": latest_preflight.id,
