@@ -7,6 +7,7 @@ import {
   ComposedChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   Line,
   ResponsiveContainer,
@@ -18,16 +19,19 @@ import {
 import type { CIResult } from '../services/ci'
 import { chartTooltipStyle, useChartPalette, type ChartPalette } from '../utils/chartPalette'
 import {
+  aggregateDailyFailedRunPoints,
   buildDailyDurationOverview,
   buildDurationAxis,
   buildRunDurationPoints,
-  type BuildRunDurationPoint,
+  type AggregatedRunDurationPoint,
   type BuildDailyDurationPoint,
 } from '../utils/ciBuildStats'
 
 const { Text, Title } = Typography
 
 type ChartMode = 'runs' | 'overview'
+
+const MAX_TOOLTIP_RUN_DETAILS = 6
 
 interface CIBuildDurationChartProps {
   runs: CIResult[]
@@ -39,47 +43,138 @@ interface CIBuildDurationChartProps {
 }
 
 function formatDuration(minutes: number): string {
-  if (minutes >= 60) {
-    const hours = Math.floor(minutes / 60)
-    const remainder = Math.round(minutes % 60)
+  const totalMinutes = Math.round(minutes)
+  if (totalMinutes >= 60) {
+    const hours = Math.floor(totalMinutes / 60)
+    const remainder = totalMinutes % 60
     return remainder ? `${hours}小时${remainder}分钟` : `${hours}小时`
   }
-  return `${Math.round(minutes)}分钟`
+  return `${totalMinutes}分钟`
 }
 
 function formatDurationAxis(minutes: number): string {
   return `${Math.round(minutes / 60)}h`
 }
 
-function BuildRunTooltip({
+export function BuildRunTooltip({
   active,
   payload,
-  runById,
   palette,
 }: {
   active?: boolean
-  payload?: ReadonlyArray<{ payload?: BuildRunDurationPoint }>
-  runById?: Map<number, CIResult>
+  payload?: ReadonlyArray<{ payload?: AggregatedRunDurationPoint }>
   palette: ChartPalette
 }) {
   const point = payload?.[0]?.payload
   if (!active || !point) return null
 
+  const isAggregatedFailure = point.failed && point.runCount > 1
   const status = point.failed ? 'Failed' : 'Passed'
   const statusColor = point.failed ? 'var(--status-danger)' : 'var(--status-success)'
-  const rawRun = runById?.get(point.id)
+  const hasMultipleBranches = point.branches.length > 1
+  const branchSummary = hasMultipleBranches
+    ? `${point.branches.length} 个分支`
+    : point.branch
+  const visibleRuns = isAggregatedFailure
+    ? point.runs.slice(0, MAX_TOOLTIP_RUN_DETAILS)
+    : []
+  const hiddenRunCount = isAggregatedFailure
+    ? Math.max(0, point.runs.length - visibleRuns.length)
+    : 0
 
   return (
-    <div style={{ ...chartTooltipStyle(palette), minWidth: 260, padding: '14px 16px' }}>
-      <div style={{ color: statusColor, fontWeight: 600, marginBottom: 8 }}>{status}</div>
-      {rawRun?.workflow_name && (
+    <div
+      style={{
+        ...chartTooltipStyle(palette),
+        minWidth: isAggregatedFailure ? 280 : 260,
+        padding: '14px 16px',
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          marginBottom: 8,
+        }}
+      >
+        <span style={{ color: statusColor, fontWeight: 600 }}>{status}</span>
+        {isAggregatedFailure && (
+          <span
+            style={{
+              color: statusColor,
+              fontSize: 12,
+              fontWeight: 600,
+              background: palette.isDark ? 'rgba(248, 113, 113, 0.16)' : 'rgba(239, 68, 68, 0.1)',
+              padding: '1px 8px',
+              borderRadius: 999,
+            }}
+          >
+            按日聚合 · {point.runCount} 次失败
+          </span>
+        )}
+      </div>
+      {point.workflowName && (
         <div style={{ color: 'var(--text-primary)', fontWeight: 500, marginBottom: 6 }}>
-          {rawRun.workflow_name}
-          {rawRun.branch ? ` · ${rawRun.branch}` : ''}
+          {point.workflowName}
+          {branchSummary ? ` · ${branchSummary}` : ''}
         </div>
       )}
-      <div style={{ color: 'var(--text-secondary)', marginBottom: 6, fontVariantNumeric: 'tabular-nums' }}>{point.tooltipLabel}</div>
-      <div style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>Workflow duration：{formatDuration(point.durationMinutes)}</div>
+      <div style={{ color: 'var(--text-secondary)', marginBottom: 6 }}>
+        {isAggregatedFailure ? point.dateKey.replace(/-/g, '/') : point.tooltipLabel}
+      </div>
+      <div style={{ color: 'var(--text-secondary)' }}>
+        {isAggregatedFailure ? '累计耗时：' : 'Workflow duration：'}
+        {isAggregatedFailure ? (
+          <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+            {formatDuration(point.durationMinutes)}
+          </strong>
+        ) : (
+          formatDuration(point.durationMinutes)
+        )}
+      </div>
+      {isAggregatedFailure && (
+        <div
+          style={{
+            borderTop: '1px solid var(--border-subtle)',
+            marginTop: 10,
+            paddingTop: 8,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            fontSize: 12,
+          }}
+        >
+          {visibleRuns.map((run, index) => (
+            <div
+              key={run.id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <span>
+                <span style={{ color: 'var(--text-tertiary)', marginRight: 6 }}>#{index + 1}</span>
+                {run.timeLabel}
+                {hasMultipleBranches && run.branch ? ` · ${run.branch}` : ''}
+              </span>
+              <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                {formatDuration(run.durationMinutes)}
+              </span>
+            </div>
+          ))}
+          {hiddenRunCount > 0 && (
+            <div style={{ color: 'var(--text-tertiary)', marginTop: 2 }}>
+              … 另有 {hiddenRunCount} 次失败记录
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -144,13 +239,13 @@ function CIBuildDurationChart({
       // Ignore storage quota / private-mode errors
     }
   }, [mode, modeStorageKey])
-  const runById = useMemo(() => new Map(runs.map((run) => [run.run_id, run])), [runs])
   const runPoints = useMemo(() => buildRunDurationPoints(runs), [runs])
+  const displayRunPoints = useMemo(() => aggregateDailyFailedRunPoints(runPoints), [runPoints])
   const overviewPoints = useMemo(() => buildDailyDurationOverview(runPoints), [runPoints])
-  const chartData = mode === 'runs' ? runPoints : overviewPoints
+  const chartData = mode === 'runs' ? displayRunPoints : overviewPoints
   const runAxis = useMemo(
-    () => buildDurationAxis(Math.max(0, ...runPoints.map((point) => point.durationMinutes))),
-    [runPoints],
+    () => buildDurationAxis(Math.max(0, ...displayRunPoints.map((point) => point.durationMinutes))),
+    [displayRunPoints],
   )
   const overviewAxis = useMemo(
     () => buildDurationAxis(Math.max(0, ...overviewPoints.map((point) => point.p90))),
@@ -158,6 +253,13 @@ function CIBuildDurationChart({
   )
   const firstDate = runPoints[0]?.dateLabel
   const lastDate = runPoints[runPoints.length - 1]?.dateLabel
+  const hasMergedFailures = displayRunPoints.length < runPoints.length
+  const showAggregatedBadge = displayRunPoints.length <= 60
+  const summaryText = firstDate && lastDate
+    ? mode === 'runs' && hasMergedFailures
+      ? `${firstDate} — ${lastDate} · ${runPoints.length} workflows（同日失败已聚合为 ${displayRunPoints.length} 项）`
+      : `${firstDate} — ${lastDate} · ${runPoints.length} workflows`
+    : '暂无 Workflow 时长数据'
 
   const chartBody = chartData.length === 0 ? (
     <Empty
@@ -168,15 +270,26 @@ function CIBuildDurationChart({
   ) : (
     <ResponsiveContainer width="100%" height={embedded ? 252 : 360}>
       {mode === 'runs' ? (
-        <BarChart data={runPoints} barCategoryGap={0}>
+        <BarChart data={displayRunPoints} barCategoryGap={0} margin={{ top: 14, right: 4, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={p.grid} strokeDasharray="3 3" vertical={false} />
           <XAxis dataKey="timestamp" minTickGap={55} tick={{ fontSize: 12, fill: p.textTertiary }} axisLine={{ stroke: p.axis }} tickLine={false} />
           <YAxis domain={[0, runAxis.maxMinutes]} ticks={runAxis.ticks} tickFormatter={formatDurationAxis} width={52} allowDataOverflow tick={{ fill: p.textTertiary }} axisLine={false} tickLine={false} />
-          <Tooltip cursor={{ fill: p.brandSoft }} content={<BuildRunTooltip runById={runById} palette={p} />} />
+          <Tooltip cursor={{ fill: p.brandSoft }} content={<BuildRunTooltip palette={p} />} />
           <Bar dataKey="durationMinutes" name="Workflow duration" minPointSize={2}>
-            {runPoints.map((point) => (
-              <Cell key={point.id} fill={point.failed ? p.danger : p.success} />
+            {displayRunPoints.map((point) => (
+              <Cell key={point.key} fill={point.failed ? p.danger : p.success} />
             ))}
+            {showAggregatedBadge && (
+              <LabelList
+                dataKey="runCount"
+                position="top"
+                formatter={(value: unknown) => {
+                  const count = Number(value)
+                  return count > 1 ? `×${count}` : ''
+                }}
+                style={{ fontSize: 10, fontWeight: 600, fill: p.danger }}
+              />
+            )}
           </Bar>
         </BarChart>
       ) : (
@@ -203,9 +316,7 @@ function CIBuildDurationChart({
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px 16px', marginBottom: 10 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 14px' }}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              {firstDate && lastDate
-                ? `${firstDate} — ${lastDate} · ${runPoints.length} workflows`
-                : '暂无 Workflow 时长数据'}
+              {summaryText}
             </Text>
             {toolbarExtra}
           </div>
@@ -234,9 +345,7 @@ function CIBuildDurationChart({
         <div>
           <Title level={4} style={{ margin: 0 }}>Workflow Duration</Title>
           <Text type="secondary">
-            {firstDate && lastDate
-              ? `${firstDate} — ${lastDate} · ${runPoints.length} workflows`
-              : '暂无 Workflow 时长数据'}
+            {summaryText}
           </Text>
         </div>
         <Segmented

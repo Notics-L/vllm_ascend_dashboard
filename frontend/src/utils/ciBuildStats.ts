@@ -34,8 +34,27 @@ export type BuildRunDurationPoint = {
   dateLabel: string
   timestamp: string
   tooltipLabel: string
+  timeLabel: string
   durationMinutes: number
   failed: boolean
+  workflowName: string
+  branch: string | null
+}
+
+export type AggregatedRunDurationPoint = {
+  key: string
+  id: number
+  dateKey: string
+  dateLabel: string
+  timestamp: string
+  tooltipLabel: string
+  durationMinutes: number
+  failed: boolean
+  workflowName: string
+  branch: string | null
+  branches: string[]
+  runCount: number
+  runs: BuildRunDurationPoint[]
 }
 
 export type BuildDailyDurationPoint = {
@@ -52,6 +71,8 @@ export type BuildDailyDurationPoint = {
 
 export function buildRunDurationPoints(runs: Array<{
   run_id: number
+  workflow_name?: string | null
+  branch?: string | null
   conclusion: string | null
   started_at: string | null
   completed_at: string | null
@@ -68,16 +89,91 @@ export function buildRunDurationPoints(runs: Array<{
       const rawTime = run.started_at as string
       const dateKey = formatTimezone(rawTime, 'YYYY-MM-DD')
       const dateLabel = formatTimezone(rawTime, 'M月D日')
+      const cleanedBranch = (run.branch ?? '').trim()
       return {
         id: run.run_id,
         dateKey,
         dateLabel,
         timestamp: dateLabel,
         tooltipLabel: formatTimezone(rawTime, 'YYYY/M/D HH:mm:ss'),
+        timeLabel: formatTimezone(rawTime, 'HH:mm:ss'),
         durationMinutes: (run.duration_seconds as number) / 60,
         failed: run.conclusion === 'failure',
+        workflowName: (run.workflow_name ?? '').trim(),
+        branch: cleanedBranch || null,
       }
     })
+}
+
+/**
+ * Aggregate same-day failed runs of the same workflow by accumulating their
+ * durations into a single bar. Passed runs remain individual bars.
+ */
+export function aggregateDailyFailedRunPoints(
+  points: BuildRunDurationPoint[],
+): AggregatedRunDurationPoint[] {
+  const result: AggregatedRunDurationPoint[] = []
+  const failedGroups = new Map<string, AggregatedRunDurationPoint>()
+
+  for (const point of points) {
+    if (!point.failed) {
+      result.push({
+        key: `run-${point.id}`,
+        id: point.id,
+        dateKey: point.dateKey,
+        dateLabel: point.dateLabel,
+        timestamp: point.timestamp,
+        tooltipLabel: point.tooltipLabel,
+        durationMinutes: point.durationMinutes,
+        failed: false,
+        workflowName: point.workflowName,
+        branch: point.branch,
+        branches: point.branch ? [point.branch] : [],
+        runCount: 1,
+        runs: [point],
+      })
+      continue
+    }
+
+    const groupKey = point.workflowName
+      ? `${point.dateKey}::${point.workflowName}`
+      : `failed-run-${point.id}`
+    const existing = failedGroups.get(groupKey)
+
+    if (!existing) {
+      const entry: AggregatedRunDurationPoint = {
+        key: `failed-${groupKey}`,
+        id: point.id,
+        dateKey: point.dateKey,
+        dateLabel: point.dateLabel,
+        timestamp: point.timestamp,
+        tooltipLabel: point.tooltipLabel,
+        durationMinutes: point.durationMinutes,
+        failed: true,
+        workflowName: point.workflowName,
+        branch: point.branch,
+        branches: point.branch ? [point.branch] : [],
+        runCount: 1,
+        runs: [point],
+      }
+      failedGroups.set(groupKey, entry)
+      result.push(entry)
+    } else {
+      existing.durationMinutes += point.durationMinutes
+      existing.runCount += 1
+      existing.runs.push(point)
+      if (point.branch && !existing.branches.includes(point.branch)) {
+        existing.branches.push(point.branch)
+      }
+      existing.branch = existing.branches.length === 1
+        ? existing.branches[0]
+        : existing.branches.length > 1
+          ? existing.branches.join(', ')
+          : null
+    }
+  }
+
+  return result
 }
 
 function percentile(sorted: number[], ratio: number): number {
