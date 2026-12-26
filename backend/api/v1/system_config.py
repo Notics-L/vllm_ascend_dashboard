@@ -19,10 +19,18 @@ from api.deps import (
     get_current_user,
     get_db,
 )
+from contracts.schemas import (
+    GitHubOAuthConfigResponse,
+    GitHubOAuthConfigUpdateRequest,
+)
 from infrastructure.core.config import settings
 from infrastructure.core.email import SMTP_CONFIG_KEY
 from infrastructure.core.github_credentials import global_github_configured
 from infrastructure.persistence.models import ProjectDashboardConfig, User
+from services.github_oauth import (
+    get_github_oauth_admin_view,
+    save_github_oauth_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +66,13 @@ async def get_system_config(
     from infrastructure.persistence.models import ProjectDashboardConfig
 
     timezone_str = 'Asia/Shanghai'  # 默认时区
+    github_oauth_view: dict[str, object] = {
+        "enabled": False,
+        "client_id": "",
+        "client_secret_configured": False,
+        "redirect_uri": "",
+        "allowed_orgs": [],
+    }
     try:
         async with SessionLocal() as db:
             stmt = select(ProjectDashboardConfig).where(
@@ -67,6 +82,7 @@ async def get_system_config(
             config = result.scalar_one_or_none()
             if config and 'timezone' in config.config_value:
                 timezone_str = config.config_value['timezone']
+            github_oauth_view = await get_github_oauth_admin_view(db)
     except Exception as e:
         logger.warning(f"Failed to load timezone from database, using default: {timezone_str}. Error: {e}")
 
@@ -83,6 +99,7 @@ async def get_system_config(
             "repo": settings.GITHUB_REPO,
             "token_configured": global_github_configured(),
         },
+        "github_oauth_config": github_oauth_view,
         "sync_config": {
             "ci_sync_config": {
                 "sync_interval_minutes": settings.CI_SYNC_INTERVAL_MINUTES,
@@ -1467,3 +1484,37 @@ async def test_smtp_connection(
         except Exception:
             pass
         return {"success": False, "message": f"测试失败: {e}", "steps": steps}
+
+
+@router.get("/github-oauth", response_model=GitHubOAuthConfigResponse)
+async def get_github_oauth_config_endpoint(
+    current_user: Annotated[User, Depends(get_current_active_super_admin_user)],
+    db: AsyncSession = Depends(get_db),
+):
+    """获取 GitHub OAuth 登录配置（仅超级管理员，Client Secret 脱敏）。"""
+    return await get_github_oauth_admin_view(db)
+
+
+@router.put("/github-oauth", response_model=GitHubOAuthConfigResponse)
+async def update_github_oauth_config_endpoint(
+    payload: GitHubOAuthConfigUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_active_super_admin_user)],
+    db: AsyncSession = Depends(get_db),
+):
+    """保存 GitHub OAuth 登录配置到 MySQL 控制面（Client Secret 加密落库）。"""
+    updated = await save_github_oauth_config(
+        db,
+        enabled=payload.enabled,
+        client_id=payload.client_id,
+        client_secret=payload.client_secret,
+        clear_client_secret=payload.clear_client_secret,
+        redirect_uri=payload.redirect_uri,
+        allowed_orgs=payload.allowed_orgs,
+    )
+    logger.info(
+        "Super admin %s updated GitHub OAuth config (enabled=%s, orgs=%d)",
+        current_user.username,
+        updated["enabled"],
+        len(updated["allowed_orgs"]),  # type: ignore[arg-type]
+    )
+    return updated

@@ -1,6 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as systemConfigApi from '../services/systemConfig'
-import type { SyncConfigUpdate, AppConfigUpdate, GitHubConfigUpdate } from '../types/systemConfig'
+import type {
+  SyncConfigUpdate,
+  AppConfigUpdate,
+  GitHubConfigUpdate,
+  GitHubOAuthConfigUpdate,
+} from '../types/systemConfig'
 
 /**
  * 获取系统配置
@@ -48,6 +53,21 @@ export const useUpdateGitHubConfig = () => {
     mutationFn: (data: GitHubConfigUpdate) => systemConfigApi.updateGitHubConfig(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['system-config'] })
+    },
+  })
+}
+
+/**
+ * 更新 GitHub OAuth 登录配置
+ */
+export const useUpdateGitHubOAuthConfig = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (data: GitHubOAuthConfigUpdate) => systemConfigApi.updateGitHubOAuthConfig(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['system-config'] })
+      queryClient.invalidateQueries({ queryKey: ['github-oauth-status'] })
     },
   })
 }

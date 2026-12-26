@@ -59,14 +59,6 @@ export const DEFAULT_RECOMMENDED_PATHS: readonly string[] = [
   '/issue-diagnosis',
 ]
 
-// Static navigable detail routes declared in navigation.tsx (excluding dynamic-param routes like /github-activity).
-const STATIC_DETAIL_ROUTES = new Set<string>([
-  '/admin/ci-board-config',
-  '/admin/model-board-config',
-  '/admin/project-board-config',
-  '/admin/resource-dashboard-config',
-])
-
 const ROUTE_KEYWORDS: Record<string, readonly string[]> = {
   '/': ['home', 'dashboard', 'workspace', 'overview', '首页', '工作台', '总览', '运营总览'],
   '/project': ['project', 'github', 'commit', 'activity', 'repo', '项目', '动态', '提交'],
@@ -99,15 +91,17 @@ const ROUTE_KEYWORDS: Record<string, readonly string[]> = {
   '/alert-rules': ['alert', 'rule', 'alarm', 'notify', '告警', '规则'],
   '/issue-diagnosis': ['ai', 'diagnosis', 'debug', 'troubleshoot', '快速诊断', '问题定位', '排查'],
   '/logs': ['log', 'logs', 'console', '日志', '中心'],
-  '/user-stats': ['user', 'stats', 'analytics', 'dau', '用户', '统计'],
-  '/admin': ['admin', 'system', 'config', 'settings', '系统', '配置', '管理'],
-  '/admin/ci-board-config': ['admin', 'ci', 'config', '看板配置'],
-  '/admin/model-board-config': ['admin', 'model', 'config', '模型看板配置'],
-  '/admin/project-board-config': ['admin', 'project', 'config', '项目看板配置'],
-  '/admin/resource-dashboard-config': ['admin', 'resource', 'config', '资源看板配置'],
-  '/admin/github-operations': ['admin', 'github', 'operations', 'audit', '操作记录'],
-  '/admin/notifications': ['admin', 'notification', 'smtp', 'email', 'feishu', 'dingtalk', '通知', '邮件'],
-  '/admin/daily-report': ['admin', 'daily', 'report', 'email', '每日运行报告', '日报'],
+  '/admin/users': ['admin', 'user', 'users', 'member', 'members', 'role', 'roles', 'iam', 'account', 'accounts', '用户管理', '用户', '成员', '账号', '角色', '权限'],
+  '/admin/users/permissions': ['admin', 'permission', 'permissions', 'actions', 'auth', 'rbac', 'role', 'grant', '权限与授权', '权限', '授权', '角色', '矩阵'],
+  '/admin/users/stats': ['admin', 'user', 'stats', 'analytics', 'usage', 'dau', 'active', '使用统计', '用户统计', '活跃', '统计'],
+  '/admin/project-board-config': ['admin', 'project', 'board', 'config', '项目看板配置', '看板配置'],
+  '/admin/ci-board-config': ['admin', 'ci', 'board', 'config', 'CI 看板配置', '看板配置'],
+  '/admin/model-board-config': ['admin', 'model', 'board', 'config', '模型看板配置', '看板配置'],
+  '/admin/resource-dashboard-config': ['admin', 'resource', 'board', 'config', '资源看板配置', '看板配置'],
+  '/admin/system': ['admin', 'system', 'config', 'settings', 'llm', 'sync', 'skills', '系统配置', '系统', '配置', '管理'],
+  '/admin/notifications': ['admin', 'notification', 'smtp', 'email', 'feishu', 'dingtalk', '通知', '通知服务', '邮件'],
+  '/admin/daily-report': ['admin', 'daily', 'report', 'push', 'email', '运行日报推送', '每日运行报告', '日报', '推送'],
+  '/admin/github-operations': ['admin', 'github', 'operations', 'audit', 'log', '操作记录', '审计'],
 }
 
 export function normalizeCommandPath(rawPath: string): string {
@@ -155,25 +149,6 @@ export function flattenNavigationCommands(items: NavItem[]): CommandEntry[] {
           icon: item.icon ?? group?.icon ?? activeSection.icon,
           keywords: Array.from(new Set([...baseKeywords, ...nextTrail, normalizedPath])),
         })
-      }
-
-      if (item.details) {
-        for (const [detailPath, detailTitle] of Object.entries(item.details)) {
-          const normalizedDetail = normalizeCommandPath(detailPath)
-          if (!STATIC_DETAIL_ROUTES.has(normalizedDetail)) continue
-          const detailTrail = [...nextTrail, detailTitle]
-          const baseKeywords = ROUTE_KEYWORDS[normalizedDetail] ?? []
-          pushEntry({
-            path: normalizedDetail,
-            title: detailTitle,
-            sectionKey: activeSection.key,
-            sectionName: activeSection.name,
-            groupName: name || group?.name,
-            trail: detailTrail,
-            icon: item.icon ?? group?.icon ?? activeSection.icon,
-            keywords: Array.from(new Set([...baseKeywords, ...detailTrail, normalizedDetail])),
-          })
-        }
       }
     }
   }

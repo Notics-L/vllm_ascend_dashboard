@@ -1,5 +1,13 @@
 import api from './api'
-import type { SystemConfig, SystemStatus, SyncConfigUpdate, AppConfigUpdate, GitHubConfigUpdate } from '../types/systemConfig'
+import type {
+  SystemConfig,
+  SystemStatus,
+  SyncConfigUpdate,
+  AppConfigUpdate,
+  GitHubConfigUpdate,
+  GitHubOAuthConfig,
+  GitHubOAuthConfigUpdate,
+} from '../types/systemConfig'
 
 export interface GitRepoStatus {
   owner: string
@@ -56,6 +64,22 @@ export const updateAppConfig = async (data: AppConfigUpdate): Promise<{ success:
  */
 export const updateGitHubConfig = async (data: GitHubConfigUpdate): Promise<{ success: boolean; message: string; updates: string[] }> => {
   const response = await api.put('/system/config/github', data)
+  return response.data
+}
+
+/**
+ * 获取 GitHub OAuth 登录配置
+ */
+export const getGitHubOAuthConfig = async (): Promise<GitHubOAuthConfig> => {
+  const response = await api.get<GitHubOAuthConfig>('/system/config/github-oauth')
+  return response.data
+}
+
+/**
+ * 更新 GitHub OAuth 登录配置
+ */
+export const updateGitHubOAuthConfig = async (data: GitHubOAuthConfigUpdate): Promise<GitHubOAuthConfig> => {
+  const response = await api.put<GitHubOAuthConfig>('/system/config/github-oauth', data)
   return response.data
 }
 

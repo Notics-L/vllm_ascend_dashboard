@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { memo, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import {
@@ -16,6 +16,7 @@ import {
 import {
   AlertOutlined,
   DownOutlined,
+  GithubOutlined,
   LockOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
@@ -35,7 +36,13 @@ import {
   type NavItem,
 } from './navigation'
 import type { MenuProps } from 'antd'
-import { logout } from '../services/auth'
+import {
+  authorizeGitHubBind,
+  getGitHubOAuthStatus,
+  logout,
+  unbindGitHubAccount,
+} from '../services/auth'
+import { responseErrorText } from '../utils/requestError'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import { preloadRoute } from '../utils/routePreload'
 import { appUrl } from '../utils/basePath'
@@ -112,7 +119,10 @@ const PageContent = memo(function PageContent({
   navigation: NavItem[]
   onNavigate: (target: string) => void
 }) {
+  const showBreadcrumb = page.key !== '/' && page.isDetail
+
   const breadcrumbItems = useMemo(() => {
+    if (!showBreadcrumb) return []
     const ancestorKeys = [page.sectionKey, ...page.parents]
     const normalizedCurrent = pathname.replace(/\/+$/, '') || '/'
     return page.titles.map((title, index) => {
@@ -146,13 +156,13 @@ const PageContent = memo(function PageContent({
         ),
       }
     })
-  }, [navigation, onNavigate, page.parents, page.sectionKey, page.titles, pathname])
+  }, [navigation, onNavigate, page.parents, page.sectionKey, page.titles, pathname, showBreadcrumb])
 
   const handleGoHome = useCallback(() => onNavigate('/'), [onNavigate])
 
   return (
     <div id="main-content" className="app-content" tabIndex={-1}>
-      {page.key !== '/' && (
+      {showBreadcrumb && (
         <div className="page-context">
           <Breadcrumb items={breadcrumbItems} />
         </div>
@@ -234,7 +244,7 @@ function Workspace({
   onChange,
   onToggleTheme,
 }: React.ComponentProps<typeof AppearanceSettings> & { onToggleTheme: () => void }) {
-  const { message: appMessage } = AntdApp.useApp()
+  const { message: appMessage, modal: appModal } = AntdApp.useApp()
   const [changePasswordModalOpen, setChangePasswordModalOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [drawerOpenedOnce, setDrawerOpenedOnce] = useState(false)
@@ -267,6 +277,13 @@ function Workspace({
   }, [pendingPath])
 
   const { data: currentUser } = useCurrentUser()
+  const { data: githubOAuthStatus } = useQuery({
+    queryKey: ['github-oauth-status'],
+    queryFn: getGitHubOAuthStatus,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  })
+  const githubOAuthEnabled = Boolean(githubOAuthStatus?.enabled)
 
   useEffect(() => {
     localStorage.setItem('navigation_collapsed', String(collapsed))
@@ -298,6 +315,7 @@ function Workspace({
   // Remember the last visited route inside each top-level domain during the session.
   const lastPathBySection = useRef<Record<string, string>>({})
   useEffect(() => {
+    if (page.sectionKey === '/' && location.pathname !== '/') return
     lastPathBySection.current[page.sectionKey] = `${location.pathname}${location.search}`
   }, [page.sectionKey, location.pathname, location.search])
 
@@ -348,16 +366,82 @@ function Workspace({
     }
   }, [appMessage, navigate, queryClient])
 
-  const userMenuItems: MenuProps['items'] = useMemo(() => [
-    {
-      key: 'change-password',
-      icon: <LockOutlined />,
-      label: '修改密码',
-      onClick: () => setChangePasswordModalOpen(true),
-    },
-    { type: 'divider' },
-    { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => void handleLogout() },
-  ], [handleLogout])
+  const handleBindGitHub = useCallback(async () => {
+    try {
+      const redirectUri = `${window.location.origin}/auth/github/callback`
+      const { authorize_url } = await authorizeGitHubBind({
+        redirect_uri: redirectUri,
+        next_path: `${location.pathname}${location.search}`,
+      })
+      window.location.assign(authorize_url)
+    } catch (error) {
+      appMessage.error(responseErrorText(error) || '发起 GitHub 绑定失败')
+    }
+  }, [appMessage, location.pathname, location.search])
+
+  const handleUnbindGitHub = useCallback(() => {
+    const ghLogin = currentUser?.github_login
+    if (currentUser?.has_password === false) {
+      appMessage.warning('当前账号尚未设置本地密码，请先设置本地密码后再解绑 GitHub')
+      setChangePasswordModalOpen(true)
+      return
+    }
+    appModal.confirm({
+      title: `解绑 GitHub 账号${ghLogin ? ` @${ghLogin}` : ''}？`,
+      content: '解绑后将无法再通过该 GitHub 账号快捷登录，可随时重新绑定。',
+      okText: '确认解绑',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await unbindGitHubAccount()
+          await queryClient.invalidateQueries({ queryKey: ['currentUser'] })
+          await queryClient.invalidateQueries({ queryKey: ['users'] })
+          appMessage.success('已成功解绑 GitHub 账号')
+        } catch (error) {
+          appMessage.error(responseErrorText(error) || '解绑 GitHub 失败')
+        }
+      },
+    })
+  }, [appMessage, appModal, currentUser?.github_login, currentUser?.has_password, queryClient])
+
+  const userMenuItems: MenuProps['items'] = useMemo(() => {
+    const items: MenuProps['items'] = [
+      {
+        key: 'change-password',
+        icon: <LockOutlined />,
+        label: currentUser?.has_password === false ? '设置本地密码' : '修改密码',
+        onClick: () => setChangePasswordModalOpen(true),
+      },
+    ]
+    if (currentUser?.github_login) {
+      items.push({
+        key: 'unbind-github',
+        icon: <GithubOutlined />,
+        label: `解绑 GitHub (@${currentUser.github_login})`,
+        onClick: handleUnbindGitHub,
+      })
+    } else if (githubOAuthEnabled) {
+      items.push({
+        key: 'bind-github',
+        icon: <GithubOutlined />,
+        label: '绑定 GitHub 账号',
+        onClick: () => void handleBindGitHub(),
+      })
+    }
+    items.push(
+      { type: 'divider' },
+      { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => void handleLogout() },
+    )
+    return items
+  }, [
+    currentUser?.github_login,
+    currentUser?.has_password,
+    githubOAuthEnabled,
+    handleBindGitHub,
+    handleLogout,
+    handleUnbindGitHub,
+  ])
 
   const drawerItems = useMemo(
     () => (drawerOpenedOnce ? getDrawerItems(navigation) : undefined),
@@ -603,8 +687,11 @@ function Workspace({
 
       <ChangePasswordModal
         open={changePasswordModalOpen}
+        hasPassword={currentUser?.has_password !== false}
         onClose={() => setChangePasswordModalOpen(false)}
-        onSuccess={() => {}}
+        onSuccess={() => {
+          void queryClient.invalidateQueries({ queryKey: ['currentUser'] })
+        }}
       />
     </ProLayout>
   )

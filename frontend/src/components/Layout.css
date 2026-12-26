@@ -554,6 +554,10 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   z-index: 1;
 }
 
+.app-content:where(:has(> .page-context)) {
+  padding-top: 16px;
+}
+
 .page-context {
   flex: 0 0 auto;
   min-width: 0;

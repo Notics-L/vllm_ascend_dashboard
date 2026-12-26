@@ -9,6 +9,8 @@ _rate_store: dict[str, list[float]] = defaultdict(list)
 RATE_LIMITS = {
     "register": {"max_requests": 5, "window_seconds": 3600},
     "login": {"max_requests": 10, "window_seconds": 300},
+    "oauth_authorize": {"max_requests": 20, "window_seconds": 300},
+    "oauth_callback": {"max_requests": 20, "window_seconds": 300},
 }
 
 

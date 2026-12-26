@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 github_actor: ContextVar[str | None] = ContextVar("github_actor", default=None)
 github_feature: ContextVar[str | None] = ContextVar("github_feature", default=None)
-CredentialSource = Literal["global", "daily", "actions"]
+CredentialSource = Literal["global", "daily", "actions", "oauth"]
 GITHUB_AUDIT_UNAVAILABLE_MESSAGE = "GitHub 审计暂不可用，请稍后重试"
 _AUDIT_DB_TIMEOUT = 5
 _T = TypeVar("_T")

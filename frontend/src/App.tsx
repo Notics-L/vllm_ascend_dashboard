@@ -13,6 +13,7 @@ import { appBasePath } from './utils/basePath'
 // Route-level code splitting: keeps the initial JS payload lean while preserving every route.
 const Layout = lazy(() => import('./components/Layout'))
 const Login = lazy(() => import('./pages/Login'))
+const GitHubCallback = lazy(() => import('./pages/GitHubCallback'))
 const Register = lazy(() => import('./pages/Register'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const CIBoard = lazy(() => import('./pages/CIBoard'))
@@ -37,6 +38,9 @@ const DailyPipelineCases = lazy(() => import('./pages/daily-pipeline/cases'))
 const DailyCaseConfig = lazy(() => import('./pages/daily-pipeline/cases/DailyCaseConfig'))
 const DailyCaseEdit = lazy(() => import('./pages/daily-pipeline/cases/DailyCaseEdit'))
 const Admin = lazy(() => import('./pages/Admin'))
+const UserManagement = lazy(() => import('./pages/UserManagement'))
+const WorkflowActionPermissions = lazy(() => import('./components/WorkflowActionPermissions'))
+const SystemConfig = lazy(() => import('./pages/SystemConfig'))
 const GitHubOperations = lazy(() => import('./pages/GitHubOperations'))
 const Models = lazy(() => import('./pages/Models'))
 const ModelDetail = lazy(() => import('./pages/ModelDetail'))
@@ -359,6 +363,8 @@ function App() {
               <Route path="/share/:token" element={<ShareReport />} />
               {/* 登录页面 */}
               <Route path="/login" element={<Login />} />
+              {/* GitHub OAuth 回调页面 */}
+              <Route path="/auth/github/callback" element={<GitHubCallback />} />
               {/* 注册页面 */}
               <Route path="/register" element={<Register />} />
 
@@ -437,15 +443,8 @@ function App() {
                 <Route path="issue-diagnosis" element={<IssueDiagnosis />} />
                 {/* 代码度量（所有用户） */}
                 <Route path="code-metrics" element={<CodeMetricsBoard />} />
-                {/* 用户统计（管理员） */}
-                <Route
-                  path="user-stats"
-                  element={
-                    <AdminRoute>
-                      <UserStats />
-                    </AdminRoute>
-                  }
-                />
+                {/* 旧用户统计路由向后兼容重定向 */}
+                <Route path="user-stats" element={<Navigate to="/admin/users/stats" replace />} />
                 {/* GitHub 动态详情页面 */}
                 <Route path="github-activity/:project" element={<GitHubActivityDetail />} />
                 <Route path="github-activity/:project/commits/:sha" element={<CommitAnalysisDetail />} />
@@ -468,6 +467,38 @@ function App() {
                     <AdminRoute>
                       <Admin />
                     </AdminRoute>
+                  }
+                />
+                <Route
+                  path="admin/users"
+                  element={
+                    <SuperAdminRoute>
+                      <UserManagement />
+                    </SuperAdminRoute>
+                  }
+                />
+                <Route
+                  path="admin/users/permissions"
+                  element={
+                    <AdminRoute>
+                      <WorkflowActionPermissions />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="admin/users/stats"
+                  element={
+                    <AdminRoute>
+                      <UserStats />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="admin/system"
+                  element={
+                    <SuperAdminRoute>
+                      <SystemConfig />
+                    </SuperAdminRoute>
                   }
                 />
                 <Route path="admin/github-operations" element={<AdminRoute><GitHubOperations /></AdminRoute>} />

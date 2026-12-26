@@ -55,3 +55,7 @@ def daily_github_credential(
     config: dict[str, str | None], *, candidate: str | None = None,
 ) -> GitHubCredential:
     return GitHubCredential("daily", candidate or decrypt_api_key(config.get("github_token") or ""))
+
+
+def oauth_github_credential(access_token: str) -> GitHubCredential:
+    return GitHubCredential("oauth", access_token)

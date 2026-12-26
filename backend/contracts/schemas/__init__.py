@@ -142,9 +142,16 @@ class UserUpdate(BaseModel):
 
 
 class PasswordChange(BaseModel):
-    """用户修改密码 Schema"""
-    old_password: str = Field(..., min_length=6, description="当前密码")
+    """用户修改密码 Schema（OAuth 首次设置本地密码时 old_password 可省略）"""
+    old_password: str | None = Field(None, min_length=6, description="当前密码")
     new_password: str = Field(..., min_length=6, description="新密码")
+
+    @field_validator('old_password', mode='before')
+    @classmethod
+    def normalize_old_password(cls, v: object) -> object:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
 
     @field_validator('new_password')
     @classmethod
@@ -172,6 +179,9 @@ class UserResponse(UserBase):
     role: str
     is_active: bool
     created_at: datetime
+    has_password: bool = True
+    github_login: str | None = None
+    github_avatar_url: str | None = None
 
 
 # ============ User Import Schemas ============
@@ -249,6 +259,60 @@ class Token(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+
+
+class GitHubOAuthStatusResponse(BaseModel):
+    """GitHub OAuth 登录开关状态（公开）"""
+    enabled: bool
+
+
+class GitHubOAuthAuthorizeRequest(BaseModel):
+    """发起 GitHub OAuth 授权请求"""
+    redirect_uri: str | None = None
+    next_path: str | None = None
+
+
+class GitHubOAuthAuthorizeResponse(BaseModel):
+    """GitHub 授权跳转地址"""
+    authorize_url: str
+
+
+class GitHubOAuthCallbackRequest(BaseModel):
+    """GitHub OAuth 回调码换取结果"""
+    code: str = Field(..., min_length=1, max_length=256)
+    state: str = Field(..., min_length=1, max_length=4096)
+
+
+class GitHubOAuthCallbackResponse(BaseModel):
+    """GitHub OAuth 回调结果（登录或绑定）"""
+    mode: str  # login | bind
+    access_token: str | None = None
+    refresh_token: str | None = None
+    token_type: str = "bearer"
+    expires_in: int | None = None
+    next_path: str = "/"
+    created: bool = False
+    github_login: str | None = None
+    github_avatar_url: str | None = None
+
+
+class GitHubOAuthConfigResponse(BaseModel):
+    """GitHub OAuth 配置（管理视图，脱敏）"""
+    enabled: bool
+    client_id: str
+    client_secret_configured: bool
+    redirect_uri: str
+    allowed_orgs: list[str] = Field(default_factory=list)
+
+
+class GitHubOAuthConfigUpdateRequest(BaseModel):
+    """更新 GitHub OAuth 配置请求"""
+    enabled: bool | None = None
+    client_id: str | None = None
+    client_secret: str | None = None
+    clear_client_secret: bool = False
+    redirect_uri: str | None = None
+    allowed_orgs: list[str] | None = None
 
 
 class LoginRequest(BaseModel):

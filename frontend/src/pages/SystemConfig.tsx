@@ -46,7 +46,13 @@ import {
 } from '@ant-design/icons'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCurrentUser } from '../hooks/useCurrentUser'
-import { useSystemConfig, useSystemStatus, useUpdateAppConfig, useUpdateGitHubConfig } from '../hooks/useSystemConfig'
+import {
+  useSystemConfig,
+  useSystemStatus,
+  useUpdateAppConfig,
+  useUpdateGitHubConfig,
+  useUpdateGitHubOAuthConfig,
+} from '../hooks/useSystemConfig'
 import {
   useDailySummaryConfig,
   useUpdateDailySummaryConfig,
@@ -137,6 +143,7 @@ function SystemConfig() {
 
   const [appConfigForm] = Form.useForm()
   const [gitHubConfigForm] = Form.useForm()
+  const [gitHubOAuthForm] = Form.useForm()
   const [dailySummaryConfigForm] = Form.useForm()
   const [llmProviderForm] = Form.useForm()
   const [systemPromptForm] = Form.useForm()
@@ -189,6 +196,7 @@ function SystemConfig() {
   const { data: status } = useSystemStatus()
   const updateAppMutation = useUpdateAppConfig()
   const updateGitHubMutation = useUpdateGitHubConfig()
+  const updateGitHubOAuthMutation = useUpdateGitHubOAuthConfig()
 
   // 每日总结配置 hooks
   const { data: dailySummaryConfig, isLoading: dailySummaryConfigLoading } = useDailySummaryConfig()
@@ -206,6 +214,7 @@ function SystemConfig() {
 
   const [isAppConfigModalOpen, setIsAppConfigModalOpen] = useState(false)
   const [isGitHubConfigModalOpen, setIsGitHubConfigModalOpen] = useState(false)
+  const [isGitHubOAuthModalOpen, setIsGitHubOAuthModalOpen] = useState(false)
   const [isDailySummaryConfigModalOpen, setIsDailySummaryConfigModalOpen] = useState(false)
   const [isLLMProviderModalOpen, setIsLLMProviderModalOpen] = useState(false)
   const [selectedLLMProvider, setSelectedLLMProvider] = useState<string | null>(null)
@@ -700,6 +709,63 @@ function SystemConfig() {
     setIsGitHubConfigModalOpen(true)
   }
 
+  // 打开 GitHub OAuth 登录配置编辑
+  const handleOpenGitHubOAuthConfig = () => {
+    const oauth = config?.github_oauth_config
+    gitHubOAuthForm.setFieldsValue({
+      enabled: oauth?.enabled ?? false,
+      client_id: oauth?.client_id ?? '',
+      client_secret: '',
+      redirect_uri: oauth?.redirect_uri ?? '',
+      allowed_orgs: oauth?.allowed_orgs ?? [],
+    })
+    setIsGitHubOAuthModalOpen(true)
+  }
+
+  const handleUpdateGitHubOAuthConfig = (values: {
+    enabled?: boolean
+    client_id?: string
+    client_secret?: string
+    redirect_uri?: string
+    allowed_orgs?: string[]
+  }) => {
+    updateGitHubOAuthMutation.mutate(
+      {
+        enabled: Boolean(values.enabled),
+        client_id: values.client_id?.trim() ?? '',
+        ...(values.client_secret?.trim() ? { client_secret: values.client_secret.trim() } : {}),
+        redirect_uri: values.redirect_uri?.trim() ?? '',
+        allowed_orgs: values.allowed_orgs ?? [],
+      },
+      {
+        onSuccess: () => {
+          message.success('GitHub OAuth 登录配置已保存')
+          setIsGitHubOAuthModalOpen(false)
+          gitHubOAuthForm.resetFields()
+        },
+        onError: (error) => {
+          message.error(responseErrorText(error) || '保存 GitHub OAuth 配置失败')
+        },
+      },
+    )
+  }
+
+  const handleClearGitHubOAuthSecret = () => {
+    updateGitHubOAuthMutation.mutate(
+      { enabled: false, clear_client_secret: true },
+      {
+        onSuccess: () => {
+          message.success('已清除 Client Secret 并关闭 GitHub 登录')
+          setIsGitHubOAuthModalOpen(false)
+          gitHubOAuthForm.resetFields()
+        },
+        onError: (error) => {
+          message.error(responseErrorText(error) || '清除 Client Secret 失败')
+        },
+      },
+    )
+  }
+
   // 渲染环境标签
   const renderEnvironmentTag = (env: string) => {
     const envMap: Record<string, { color: string; text: string }> = {
@@ -1072,6 +1138,68 @@ function SystemConfig() {
               style={{ marginTop: 16 }}
             />
           )}
+        </div>
+
+        {/* GitHub OAuth 登录配置 */}
+        <Divider className="sysconf-divider" />
+        <div>
+          <div className="sysconf-section-header">
+            <Title level={5} className="sysconf-section-title">
+              <GithubOutlined style={{ marginRight: 8 }} />
+              GitHub OAuth 登录配置
+            </Title>
+            {isSuperAdmin && (
+              <Button size="small" icon={<EditOutlined />} onClick={handleOpenGitHubOAuthConfig}>
+                编辑
+              </Button>
+            )}
+          </div>
+          <Descriptions
+            className="sysconf-descriptions"
+            column={{ xxl: 2, xl: 2, lg: 2, md: 2, sm: 2, xs: 1 }}
+            bordered
+            size="small"
+            styles={{ label: { width: 132, fontWeight: 'normal' } }}
+            style={{ tableLayout: 'fixed' }}
+          >
+            <Descriptions.Item label="登录开关">
+              {config?.github_oauth_config?.enabled ? (
+                <Tag color="green" icon={<CheckCircleOutlined />}>已启用</Tag>
+              ) : (
+                <Tag color="default" icon={<CloseCircleOutlined />}>未启用</Tag>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="Client Secret">
+              {config?.github_oauth_config?.client_secret_configured ? (
+                <Tag color="green" icon={<CheckCircleOutlined />}>已加密配置</Tag>
+              ) : (
+                <Tag color="default" icon={<CloseCircleOutlined />}>未配置</Tag>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="Client ID">
+              {config?.github_oauth_config?.client_id ? (
+                <Text code copyable>{config.github_oauth_config.client_id}</Text>
+              ) : (
+                <Text type="secondary">未配置</Text>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="组织白名单">
+              {config?.github_oauth_config?.allowed_orgs?.length ? (
+                <Space wrap size={[4, 4]}>
+                  {config.github_oauth_config.allowed_orgs.map((org) => (
+                    <Tag key={org} color="blue">{org}</Tag>
+                  ))}
+                </Space>
+              ) : (
+                <Text type="secondary">不限制（允许全部 GitHub 用户）</Text>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="回调地址" span={2}>
+              <Text code copyable>
+                {config?.github_oauth_config?.redirect_uri || `${window.location.origin}/auth/github/callback`}
+              </Text>
+            </Descriptions.Item>
+          </Descriptions>
         </div>
       </Space>
     </Card>
@@ -2104,6 +2232,122 @@ function SystemConfig() {
               <Button type="primary" htmlType="submit" loading={updateAppMutation.isPending}>
                 保存
               </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* GitHub OAuth 登录配置编辑弹窗 */}
+      <Modal
+        title="编辑 GitHub OAuth 登录配置"
+        open={isGitHubOAuthModalOpen}
+        onCancel={() => {
+          setIsGitHubOAuthModalOpen(false)
+          gitHubOAuthForm.resetFields()
+        }}
+        footer={null}
+        destroyOnHidden
+        width={560}
+      >
+        <Form
+          form={gitHubOAuthForm}
+          clearOnDestroy
+          layout="vertical"
+          onFinish={handleUpdateGitHubOAuthConfig}
+        >
+          <Form.Item
+            name="enabled"
+            label="启用 GitHub 账号登录"
+            valuePropName="checked"
+          >
+            <Switch checkedChildren="启用" unCheckedChildren="关闭" />
+          </Form.Item>
+
+          <Form.Item
+            name="client_id"
+            label="Client ID"
+            extra="在 GitHub Settings → Developer settings → OAuth Apps 中创建应用后获取"
+          >
+            <Input placeholder="例如 Ov23liXXXXXXXXXXXXXX" autoCapitalize="none" spellCheck={false} />
+          </Form.Item>
+
+          <Form.Item
+            name="client_secret"
+            label="Client Secret"
+            extra={
+              config?.github_oauth_config?.client_secret_configured
+                ? '已加密保存在数据库中；留空则保持现有密钥不变'
+                : '将使用应用密钥加密后保存在数据库中，不会明文返回'
+            }
+          >
+            <Input.Password
+              placeholder={
+                config?.github_oauth_config?.client_secret_configured
+                  ? '留空保持当前 Client Secret 不变'
+                  : '请输入 GitHub OAuth App Client Secret'
+              }
+              autoComplete="new-password"
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="redirect_uri"
+            label="自定义回调地址（可选）"
+            extra={`留空默认使用 ${window.location.origin}/auth/github/callback，请确保与 GitHub OAuth App 的 Authorization callback URL 一致`}
+          >
+            <Input
+              placeholder={`${window.location.origin}/auth/github/callback`}
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="allowed_orgs"
+            label="允许登录的 GitHub 组织（可选）"
+            extra="留空表示不限制组织，所有 GitHub 用户均可登录；填写后仅允许对应组织成员登录"
+          >
+            <Select
+              mode="tags"
+              tokenSeparators={[',', ' ', ';']}
+              placeholder="留空不限制，输入组织名（如 vllm-ascend）回车添加"
+            />
+          </Form.Item>
+
+          <Form.Item className="sysconf-modal-footer">
+            <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+              <Space>
+                {config?.github_oauth_config?.client_secret_configured && (
+                  <Popconfirm
+                    title="清除 Client Secret"
+                    description="清除密钥将同时关闭 GitHub 登录，确认清除？"
+                    onConfirm={handleClearGitHubOAuthSecret}
+                    okText="确认清除"
+                    cancelText="取消"
+                  >
+                    <Button danger size="small" loading={updateGitHubOAuthMutation.isPending}>
+                      清除 Secret
+                    </Button>
+                  </Popconfirm>
+                )}
+              </Space>
+              <Space>
+                <Button
+                  onClick={() => {
+                    setIsGitHubOAuthModalOpen(false)
+                    gitHubOAuthForm.resetFields()
+                  }}
+                >
+                  取消
+                </Button>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  loading={updateGitHubOAuthMutation.isPending}
+                >
+                  保存配置
+                </Button>
+              </Space>
             </Space>
           </Form.Item>
         </Form>

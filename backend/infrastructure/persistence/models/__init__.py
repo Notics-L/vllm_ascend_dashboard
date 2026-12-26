@@ -165,6 +165,28 @@ class User(Base):
     model_configs = relationship("ModelConfig", back_populates="creator")
     login_logs = relationship("UserLoginLog", back_populates="user", cascade="all, delete-orphan")
     usage_logs = relationship("FeatureUsageLog", back_populates="user", cascade="all, delete-orphan")
+    oauth_accounts = relationship("UserOAuthAccount", back_populates="user", cascade="all, delete-orphan")
+
+
+class UserOAuthAccount(Base):
+    """第三方 OAuth 账号绑定表（如 GitHub 登录）"""
+    __tablename__ = "user_oauth_accounts"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_user_id", name="uq_user_oauth_provider_uid"),
+        UniqueConstraint("user_id", "provider", name="uq_user_oauth_user_provider"),
+    )
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False)
+    provider_user_id = Column(String(64), nullable=False)
+    provider_login = Column(String(100), nullable=False)
+    provider_email = Column(String(255), nullable=True)
+    avatar_url = Column(String(500), nullable=True)
+    created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
+    updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+    user = relationship("User", back_populates="oauth_accounts")
 
 
 class ModelConfig(Base):

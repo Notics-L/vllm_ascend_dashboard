@@ -19,6 +19,39 @@ export interface UserResponse {
   role: string
   is_active: boolean
   created_at: string
+  has_password?: boolean
+  github_login?: string | null
+  github_avatar_url?: string | null
+}
+
+export interface GitHubOAuthStatusResponse {
+  enabled: boolean
+}
+
+export interface GitHubOAuthAuthorizeRequest {
+  redirect_uri?: string
+  next_path?: string
+}
+
+export interface GitHubOAuthAuthorizeResponse {
+  authorize_url: string
+}
+
+export interface GitHubOAuthCallbackRequest {
+  code: string
+  state: string
+}
+
+export interface GitHubOAuthCallbackResponse {
+  mode: 'login' | 'bind'
+  access_token?: string | null
+  refresh_token?: string | null
+  token_type: string
+  expires_in?: number | null
+  next_path: string
+  created: boolean
+  github_login?: string | null
+  github_avatar_url?: string | null
 }
 
 export interface RegisterRequest {
@@ -67,8 +100,39 @@ export const refreshToken = async (refreshToken: string): Promise<TokenResponse>
   return response.data
 }
 
-export const changePassword = async (data: { old_password: string; new_password: string }): Promise<{ message: string }> => {
+export const changePassword = async (data: { old_password?: string; new_password: string }): Promise<{ message: string }> => {
   const response = await api.post<{ message: string }>('/auth/change-password', data)
+  return response.data
+}
+
+export const getGitHubOAuthStatus = async (): Promise<GitHubOAuthStatusResponse> => {
+  const response = await api.get<GitHubOAuthStatusResponse>('/auth/github/status')
+  return response.data
+}
+
+export const authorizeGitHubLogin = async (
+  data: GitHubOAuthAuthorizeRequest = {},
+): Promise<GitHubOAuthAuthorizeResponse> => {
+  const response = await api.post<GitHubOAuthAuthorizeResponse>('/auth/github/authorize', data)
+  return response.data
+}
+
+export const authorizeGitHubBind = async (
+  data: GitHubOAuthAuthorizeRequest = {},
+): Promise<GitHubOAuthAuthorizeResponse> => {
+  const response = await api.post<GitHubOAuthAuthorizeResponse>('/auth/github/bind/authorize', data)
+  return response.data
+}
+
+export const completeGitHubOAuthCallback = async (
+  data: GitHubOAuthCallbackRequest,
+): Promise<GitHubOAuthCallbackResponse> => {
+  const response = await api.post<GitHubOAuthCallbackResponse>('/auth/github/callback', data)
+  return response.data
+}
+
+export const unbindGitHubAccount = async (): Promise<{ message: string }> => {
+  const response = await api.delete<{ message: string }>('/auth/github/bind')
   return response.data
 }
 

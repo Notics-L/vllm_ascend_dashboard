@@ -2,25 +2,32 @@ import api from './api'
 
 // ============ Types ============
 
+export type UserRole = 'user' | 'admin' | 'super_admin'
+
 export interface User {
   id: number
   username: string
   email: string | null
-  role: string  // 'user' | 'admin' | 'super_admin'
+  phone?: string | null
+  role: string // 'user' | 'admin' | 'super_admin'
   is_active: boolean
   created_at: string
+  has_password?: boolean
+  github_login?: string | null
+  github_avatar_url?: string | null
 }
 
 export interface UserCreate {
   username: string
-  email?: string
+  email?: string | null
   password: string
-  role?: string  // 'user' | 'admin' | 'super_admin'
+  role?: string // 'user' | 'admin' | 'super_admin'
 }
 
 export interface UserUpdate {
   username?: string
-  email?: string
+  email?: string | null
+  phone?: string | null
   role?: string
   is_active?: boolean
 }
@@ -47,7 +54,14 @@ export const getUser = async (userId: number): Promise<User> => {
  * 创建用户（仅超级管理员）
  */
 export const createUser = async (data: UserCreate): Promise<User> => {
-  const response = await api.post<User>('/users', data)
+  const trimmedEmail = typeof data.email === 'string' ? data.email.trim() : data.email
+  const payload: UserCreate = {
+    username: data.username.trim(),
+    password: data.password,
+    role: data.role,
+    ...(trimmedEmail ? { email: trimmedEmail } : {}),
+  }
+  const response = await api.post<User>('/users', payload)
   return response.data
 }
 
@@ -55,7 +69,25 @@ export const createUser = async (data: UserCreate): Promise<User> => {
  * 更新用户信息
  */
 export const updateUser = async (userId: number, data: UserUpdate): Promise<User> => {
-  const response = await api.put<User>(`/users/${userId}`, data)
+  const payload: UserUpdate = {}
+  if (data.username !== undefined) {
+    payload.username = data.username.trim()
+  }
+  if ('email' in data) {
+    const trimmedEmail = typeof data.email === 'string' ? data.email.trim() : data.email
+    payload.email = trimmedEmail ? trimmedEmail : null
+  }
+  if ('phone' in data) {
+    const trimmedPhone = typeof data.phone === 'string' ? data.phone.trim() : data.phone
+    payload.phone = trimmedPhone ? trimmedPhone : null
+  }
+  if (data.role !== undefined) {
+    payload.role = data.role
+  }
+  if (data.is_active !== undefined) {
+    payload.is_active = data.is_active
+  }
+  const response = await api.put<User>(`/users/${userId}`, payload)
   return response.data
 }
 

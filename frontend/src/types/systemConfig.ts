@@ -12,6 +12,7 @@ export interface SystemConfig {
     token_configured: boolean
     token_preview?: string | null
   }
+  github_oauth_config?: GitHubOAuthConfig
   sync_config: {
     ci_sync_config: {
       sync_interval_minutes: number
@@ -99,4 +100,21 @@ export interface AppConfigUpdate {
 export interface GitHubConfigUpdate {
   github_token?: string
   clear_token?: boolean
+}
+
+export interface GitHubOAuthConfig {
+  enabled: boolean
+  client_id: string
+  client_secret_configured: boolean
+  redirect_uri: string
+  allowed_orgs: string[]
+}
+
+export interface GitHubOAuthConfigUpdate {
+  enabled?: boolean
+  client_id?: string
+  client_secret?: string
+  clear_client_secret?: boolean
+  redirect_uri?: string
+  allowed_orgs?: string[]
 }

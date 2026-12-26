@@ -26,7 +26,8 @@ from contracts.schemas import (
     UserUpdate,
 )
 from infrastructure.core.security import hash_password
-from infrastructure.persistence.models import User
+from infrastructure.persistence.models import User, UserOAuthAccount
+from services.github_oauth import GITHUB_PROVIDER, user_has_local_password
 
 logger = logging.getLogger(__name__)
 
@@ -376,6 +377,24 @@ async def execute_user_import(
     )
 
 
+def _serialize_user_response(
+    user: User,
+    binding: UserOAuthAccount | None = None,
+) -> UserResponse:
+    return UserResponse(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        phone=user.phone,
+        role=user.role,
+        is_active=user.is_active,
+        created_at=user.created_at,
+        has_password=user_has_local_password(user),
+        github_login=binding.provider_login if binding else None,
+        github_avatar_url=binding.avatar_url if binding else None,
+    )
+
+
 @router.get("", response_model=list[UserResponse])
 async def list_users(
     db: DbSession,
@@ -387,7 +406,18 @@ async def list_users(
         select(User).execution_options(populate_existing=True)
     )
     users = result.scalars().all()
-    return users
+    bindings_by_uid: dict[int, UserOAuthAccount] = {}
+    if users:
+        try:
+            binding_rows = (
+                await db.execute(
+                    select(UserOAuthAccount).where(UserOAuthAccount.provider == GITHUB_PROVIDER)
+                )
+            ).scalars().all()
+            bindings_by_uid = {row.user_id: row for row in binding_rows}
+        except Exception:
+            bindings_by_uid = {}
+    return [_serialize_user_response(u, bindings_by_uid.get(u.id)) for u in users]
 
 
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -440,7 +470,19 @@ async def get_user(
             detail="用户不存在",
         )
 
-    return user
+    binding = None
+    try:
+        binding = (
+            await db.execute(
+                select(UserOAuthAccount).where(
+                    UserOAuthAccount.provider == GITHUB_PROVIDER,
+                    UserOAuthAccount.user_id == user.id,
+                )
+            )
+        ).scalar_one_or_none()
+    except Exception:
+        binding = None
+    return _serialize_user_response(user, binding)
 
 
 @router.put("/{user_id}", response_model=UserResponse)

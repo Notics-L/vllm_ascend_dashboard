@@ -38,7 +38,7 @@ function createMemoryStorage(): Storage {
 }
 
 describe('commandPalette helpers', () => {
-  it('flattens role-filtered navigation leaves and static detail pages without dynamic routes', () => {
+  it('flattens role-filtered navigation leaves without dynamic detail routes or duplicates', () => {
     const userEntries = flattenNavigationCommands(getNavigation('user'))
     const adminEntries = flattenNavigationCommands(getNavigation('admin'))
     const superEntries = flattenNavigationCommands(getNavigation('super_admin'))
@@ -49,16 +49,25 @@ describe('commandPalette helpers', () => {
     expect(userEntries.some(item => item.path === '/ci/runs')).toBe(false)
     expect(userEntries.some(item => item.path === '/ci/jobs')).toBe(false)
     expect(userEntries.some(item => item.path === '/github-activity')).toBe(false)
-    expect(userEntries.some(item => item.path === '/admin')).toBe(false)
+    expect(userEntries.some(item => item.path.startsWith('/admin'))).toBe(false)
 
-    expect(adminEntries.some(item => item.path === '/admin')).toBe(true)
+    expect(adminEntries.some(item => item.path === '/admin/users')).toBe(false)
+    expect(adminEntries.some(item => item.path === '/admin/system')).toBe(false)
+    expect(adminEntries.some(item => item.path === '/admin/users/permissions')).toBe(true)
+    expect(adminEntries.some(item => item.path === '/admin/users/stats')).toBe(true)
+    expect(adminEntries.some(item => item.path === '/admin/project-board-config')).toBe(true)
     expect(adminEntries.some(item => item.path === '/admin/ci-board-config')).toBe(true)
+    expect(adminEntries.some(item => item.path === '/admin/model-board-config')).toBe(true)
+    expect(adminEntries.some(item => item.path === '/admin/resource-dashboard-config')).toBe(true)
     expect(adminEntries.some(item => item.path === '/contributor-board')).toBe(false)
 
+    expect(superEntries.some(item => item.path === '/admin/users')).toBe(true)
+    expect(superEntries.some(item => item.path === '/admin/system')).toBe(true)
     expect(superEntries.some(item => item.path === '/contributor-board')).toBe(true)
+    expect(new Set(superEntries.map(item => item.path)).size).toBe(superEntries.length)
   })
 
-  it('matches Chinese labels, English aliases, and multi-token queries', () => {
+  it('matches Chinese labels, English aliases, IAM shortcuts, and multi-token queries', () => {
     const entries = flattenNavigationCommands(getNavigation('super_admin'))
 
     expect(filterCommandItems(entries, 'runner')[0]?.path).toBe('/runners')
@@ -67,6 +76,14 @@ describe('commandPalette helpers', () => {
     expect(filterCommandItems(entries, 'npu 算力').some(item => item.path === '/resources')).toBe(true)
     expect(filterCommandItems(entries, 'overview')[0]?.path).toBe('/')
     expect(filterCommandItems(entries, '运营总览')[0]?.path).toBe('/')
+    expect(filterCommandItems(entries, '用户管理')[0]?.path).toBe('/admin/users')
+    expect(filterCommandItems(entries, 'iam')[0]?.path).toBe('/admin/users')
+    expect(filterCommandItems(entries, 'member').some(item => item.path === '/admin/users')).toBe(true)
+    expect(filterCommandItems(entries, '账号').some(item => item.path === '/admin/users')).toBe(true)
+    expect(filterCommandItems(entries, '权限与授权')[0]?.path).toBe('/admin/users/permissions')
+    expect(filterCommandItems(entries, '使用统计')[0]?.path).toBe('/admin/users/stats')
+    expect(filterCommandItems(entries, '系统配置')[0]?.path).toBe('/admin/system')
+    expect(filterCommandItems(entries, '运行日报推送')[0]?.path).toBe('/admin/daily-report')
     expect(filterCommandItems(entries, '不存在的神秘功能')).toEqual([])
   })
 

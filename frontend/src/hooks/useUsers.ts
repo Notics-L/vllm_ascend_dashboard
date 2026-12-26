@@ -1,25 +1,29 @@
-import type { User } from '../services/users'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as usersApi from '../services/users'
-import type { UserCreate, UserUpdate } from '../services/users'
+import type { User, UserCreate, UserUpdate } from '../services/users'
+
+export interface UseUsersOptions {
+  enabled?: boolean
+}
 
 /**
  * 获取用户列表
  */
-export const useUsers = () => {
+export const useUsers = (options?: UseUsersOptions) => {
   return useQuery({
     queryKey: ['users'],
     queryFn: usersApi.getUsers,
+    enabled: options?.enabled ?? true,
   })
 }
 
 /**
  * 获取用户详情
  */
-export const useUser = (userId: number) => {
+export const useUser = (userId: number | null | undefined) => {
   return useQuery({
     queryKey: ['users', userId],
-    queryFn: () => usersApi.getUser(userId),
+    queryFn: () => usersApi.getUser(userId as number),
     enabled: !!userId,
   })
 }
@@ -29,11 +33,11 @@ export const useUser = (userId: number) => {
  */
 export const useCreateUser = () => {
   const queryClient = useQueryClient()
-  
+
   return useMutation({
     mutationFn: (data: UserCreate) => usersApi.createUser(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['users'] })
+      void queryClient.invalidateQueries({ queryKey: ['users'] })
     },
   })
 }
@@ -43,12 +47,19 @@ export const useCreateUser = () => {
  */
 export const useUpdateUser = () => {
   const queryClient = useQueryClient()
-  
+
   return useMutation({
     mutationFn: ({ userId, data }: { userId: number; data: UserUpdate }) =>
       usersApi.updateUser(userId, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['users'] })
+    onSuccess: (updatedUser) => {
+      queryClient.setQueryData<User[]>(['users'], (oldData) =>
+        oldData
+          ? oldData.map((user) => (user.id === updatedUser.id ? updatedUser : user))
+          : oldData,
+      )
+      queryClient.setQueryData<User>(['users', updatedUser.id], updatedUser)
+      void queryClient.invalidateQueries({ queryKey: ['users'] })
+      void queryClient.invalidateQueries({ queryKey: ['current-user'] })
     },
   })
 }
@@ -62,14 +73,15 @@ export const useDeleteUser = () => {
   return useMutation({
     mutationFn: (userId: number) => usersApi.deleteUser(userId),
     onSuccess: (_data, userId) => {
-      // 乐观更新：立即从缓存中移除该用户，避免等待 refetch
-      queryClient.setQueryData(['users'], (oldData: User[] = []) => {
-        return oldData.filter((user) => user.id !== userId)
-      })
+      queryClient.setQueryData<User[]>(['users'], (oldData) =>
+        oldData ? oldData.filter((user) => user.id !== userId) : oldData,
+      )
+      queryClient.removeQueries({ queryKey: ['users', userId] })
+      void queryClient.invalidateQueries({ queryKey: ['users'] })
+      void queryClient.invalidateQueries({ queryKey: ['workflow-action-admin-permissions'] })
     },
     onError: () => {
-      // 如果删除失败，撤销乐观更新
-      queryClient.invalidateQueries({ queryKey: ['users'] })
+      void queryClient.invalidateQueries({ queryKey: ['users'] })
     },
   })
 }
