@@ -261,7 +261,7 @@ class CIResult(Base):
     completed_at = Column(TIMESTAMP, index=True)
     duration_seconds = Column(Integer)
     hardware = Column(String(20), index=True)  # A2, A3
-    data = Column(Text)  # 完整的 workflow run 数据
+    data = Column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # 完整的 workflow run 数据
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), index=True)
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 
@@ -285,7 +285,7 @@ class CIJob(Base):
     runner_labels = Column(Text)  # runner 标签（JSON 格式）
     steps_data = Column(Text)  # job steps 详细信息（JSON 格式）
     logs_url = Column(String(500))  # job 日志 URL
-    data = Column(Text)  # 完整的 job 数据 (LONGTEXT)
+    data = Column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # 完整的 job 数据
     # 每日失败追踪：人工处理状态
     processing_status = Column(String(20), default="未处理", index=True)  # 未处理/处理中/已修复/已关闭
     notes = Column(Text)  # 处理备注
