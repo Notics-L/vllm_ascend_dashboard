@@ -1271,6 +1271,7 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [trendEvent, setTrendEvent] = useState<string | undefined>()
   const [repairingDurations, setRepairingDurations] = useState(false)
   const [compareBranch, setCompareBranch] = useState<string | undefined>()
+  const [compareDays, setCompareDays] = useState(30)
   const [compareMetrics, setCompareMetrics] = useState<MetricsTrendResult | null>(null)
   const [prevMetrics, setPrevMetrics] = useState<MetricsTrendResult | null>(null)
   const [compareMetric, setCompareMetric] = useState<
@@ -1417,13 +1418,13 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     getThirdPartyMetricsTrend(
       wfId,
       compareBranch,
-      trendDays,
+      compareDays,
       trendStatus,
       trendEvent,
     )
       .then(setCompareMetrics)
       .catch(() => setCompareMetrics(null))
-  }, [wfId, compareBranch, trendDays, trendStatus, trendEvent])
+  }, [wfId, compareBranch, compareDays, trendStatus, trendEvent])
 
   useEffect(() => {
     getReleaseRuntimeConfig()
@@ -3329,6 +3330,26 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         ? `- 历史耗时不一致：${summary.duration_inconsistent_runs ?? 0} 条`
         : '- 历史耗时不一致：—',
     ]
+    const previous = prevMetrics?.summary
+    if (summary && previous) {
+      const successDelta = (
+        summary.success_rate != null && previous.success_rate != null
+      )
+        ? (summary.success_rate - previous.success_rate) * 100
+        : null
+      const durationDelta = (
+        summary.avg_duration_seconds != null
+        && previous.avg_duration_seconds != null
+      )
+        ? summary.avg_duration_seconds - previous.avg_duration_seconds
+        : null
+      lines.push(
+        `- 环比成功率：${successDelta == null ? '—' : `${successDelta >= 0 ? '+' : ''}${successDelta.toFixed(1)} 个百分点`}`,
+        `- 环比平均构建时长：${durationDelta == null ? '—' : `${durationDelta >= 0 ? '+' : ''}${Math.round(durationDelta / 60)} 分钟`}`,
+        `- 环比预检阻断：${summary.preflight_block - previous.preflight_block >= 0 ? '+' : ''}${summary.preflight_block - previous.preflight_block}`,
+        `- 环比预检告警：${summary.preflight_warn - previous.preflight_warn >= 0 ? '+' : ''}${summary.preflight_warn - previous.preflight_warn}`,
+      )
+    }
     if (metricsTrend.risk_top_rules?.length) {
       lines.push('', '## 风险 Top 规则')
       for (const item of metricsTrend.risk_top_rules.slice(0, 5)) {
@@ -3682,6 +3703,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
                   { value: 'image_size', label: '镜像体积' },
                   { value: 'duration', label: '构建时长' },
                   { value: 'dependency_size', label: '依赖体积' },
+                ]}
+              />
+              <Select
+                size="small"
+                value={compareDays}
+                onChange={setCompareDays}
+                style={{ width: 100 }}
+                options={[
+                  { value: 7, label: '近 7 天' },
+                  { value: 30, label: '近 30 天' },
+                  { value: 90, label: '近 90 天' },
                 ]}
               />
             </Space>
