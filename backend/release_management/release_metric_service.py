@@ -966,15 +966,18 @@ async def metrics_trend(
     days: int = 30,
     run_status: str | None = None,
     event: str | None = None,
+    offset_days: int = 0,
 ) -> dict[str, Any]:
     """返回镜像体积 / 构建时长 / 依赖体积趋势及异常点。"""
-    since = datetime.now(UTC) - timedelta(days=days)
+    until = datetime.now(UTC) - timedelta(days=max(0, offset_days))
+    since = until - timedelta(days=days)
     cfg = _metric_config()
     stmt = (
         select(ReleaseBuildRun)
         .where(
             ReleaseBuildRun.workflow_id == workflow_id,
             ReleaseBuildRun.created_at_remote >= since,
+            ReleaseBuildRun.created_at_remote <= until,
         )
         .order_by(ReleaseBuildRun.created_at_remote.asc())
     )
@@ -990,6 +993,7 @@ async def metrics_trend(
         event_stmt = select(ReleaseBuildRun).where(
             ReleaseBuildRun.workflow_id == workflow_id,
             ReleaseBuildRun.created_at_remote >= since,
+            ReleaseBuildRun.created_at_remote <= until,
         )
         if branch:
             event_stmt = event_stmt.where(ReleaseBuildRun.branch == branch)
@@ -1001,6 +1005,7 @@ async def metrics_trend(
         .where(
             ReleasePreflightResult.workflow_id == workflow_id,
             ReleasePreflightResult.created_at >= since,
+            ReleasePreflightResult.created_at <= until,
         )
         .order_by(ReleasePreflightResult.created_at.asc())
     )
@@ -1009,6 +1014,10 @@ async def metrics_trend(
             ReleasePreflightResult.branch == branch
         )
     preflights = (await db.execute(preflight_stmt)).scalars().all()
+    preflight_status_by_commit: dict[str, str] = {}
+    for row in preflights:
+        if row.commit_sha:
+            preflight_status_by_commit[row.commit_sha] = str(row.status or "")
     risk_rules: dict[str, dict[str, Any]] = {}
     risk_components: dict[str, dict[str, Any]] = {}
     risk_rule_daily: dict[str, dict[str, dict[str, int]]] = {}
@@ -1159,6 +1168,33 @@ async def metrics_trend(
             run_ids,
         )
     dep_totals = await _dependency_totals(db, run_ids)
+    combined_risk_runs: list[dict[str, Any]] = []
+    if run_ids:
+        anomaly_index = build_anomaly_index(
+            runs,
+            dep_totals,
+            ratios={
+                "image_size": float(cfg["image_ratio"]),
+                "duration": float(cfg["duration_ratio"]),
+                "dependency_size": float(cfg["dependency_ratio"]),
+            },
+            window=int(cfg["window"]),
+            min_samples=int(cfg["min_samples"]),
+        )
+        for run in reversed(runs):
+            metrics = anomaly_index.get(run.id)
+            if not metrics:
+                continue
+            if preflight_status_by_commit.get(run.commit_sha or "") != "block":
+                continue
+            local = _local_dt(run.created_at_remote)
+            combined_risk_runs.append({
+                "run_id": run.id,
+                "github_run_id": run.github_run_id,
+                "date": local.strftime("%m-%d %H:%M") if local else f"#{run.github_run_id}",
+                "anomaly_metrics": metrics,
+                "preflight_status": "block",
+            })
     top_dependencies: list[dict[str, Any]] = []
     top_downloads: list[dict[str, Any]] = []
     latest_run = None
@@ -1362,5 +1398,6 @@ async def metrics_trend(
         "component_change_top": component_change_top,
         "component_size_change_top": component_size_change_top,
         "event_breakdown": build_event_breakdown(event_runs),
+        "combined_risk_runs": combined_risk_runs,
         "anomalies": anomalies,
     }

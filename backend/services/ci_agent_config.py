@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from failure_analysis.dsh import CIAnalysisContext, run_ci_dsh_session
+from failure_analysis.dsh import run_ci_dsh_session
 from infrastructure.clients.llm_connectivity import probe_llm_connectivity
 from infrastructure.core.security import decrypt_api_key, encrypt_api_key
 from infrastructure.persistence.models import ProjectDashboardConfig
@@ -269,10 +269,11 @@ async def run_ci_dsh_analysis(
     *,
     prompt: str,
     system_prompt: str = "",
-    context: CIAnalysisContext | None = None,
+    context: Any | None = None,
     workspace: Path | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
     cancel_event: threading.Event | None = None,
+    patch_file: Path | None = None,
 ) -> tuple[str, int]:
     """Execute one CI/Nightly failure analysis prompt via CI's standalone DSH runtime."""
     return await run_ci_dsh_session(
@@ -283,4 +284,5 @@ async def run_ci_dsh_analysis(
         workspace=workspace,
         on_event=on_event,
         cancel_event=cancel_event,
+        patch_file=patch_file,
     )

@@ -46,6 +46,7 @@ import {
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
+  RobotOutlined,
   SyncOutlined,
   WarningFilled,
 } from '@ant-design/icons'
@@ -59,6 +60,7 @@ import {
   getTargetRuns,
   getRunAttempts,
   getAlertDetail,
+  getRunAnalysis,
   listAlerts,
   listCandidates,
   listTargets,
@@ -68,10 +70,12 @@ import {
   resolveAlert,
   runCheck,
   sendTestEmail,
+  startRunAnalysis,
   updateTarget,
   type MonitorAlert,
   type AlertDetail,
   type MonitorTarget,
+  type RunAnalysis,
   type TargetPayload,
 } from '../services/imageBuildMonitor'
 
@@ -147,6 +151,21 @@ const RUN_STATUS_ZH: Record<string, string> = {  success: '成功',
   skipped: '已跳过',
   neutral: '中性',
   action_required: '需处理',
+}
+
+const FAILED_RUN_STATUSES = new Set(['failure', 'timed_out', 'startup_failure'])
+const ANALYSIS_CATEGORY_ZH: Record<string, string> = {
+  code: '代码问题',
+  dependency: '依赖/版本问题',
+  workflow: 'Workflow 执行问题',
+  environment: '环境问题',
+  infrastructure: '基础设施问题',
+  unclassified: '未能分类',
+}
+const ANALYSIS_CONFIDENCE_ZH: Record<string, string> = {
+  high: '高置信度',
+  medium: '中等置信度',
+  low: '低置信度',
 }
 
 function fmtTime(value: string | null | undefined) {
@@ -234,6 +253,11 @@ export default function ImageBuildMonitor() {
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null)
   const [detailAlertId, setDetailAlertId] = useState<number | null>(null)
   const [attemptRun, setAttemptRun] = useState<{ github_run_id: number; run_attempt: number } | null>(null)
+  const [analysisTarget, setAnalysisTarget] = useState<{
+    targetId: number
+    githubRunId: number
+    attempt: number
+  } | null>(null)
   const [alertStatus, setAlertStatus] = useState<string | undefined>('unresolved')
   const [alertType, setAlertType] = useState<string | undefined>()
   const [alertPage, setAlertPage] = useState(1)
@@ -285,8 +309,16 @@ export default function ImageBuildMonitor() {
         branch: runBranch,
         page: runPage,
         page_size: runPageSize,
-      }),
+    }),
     enabled: !!runTarget,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? []
+      return items.some(
+        (item) => item.analysis?.status === 'pending' || item.analysis?.status === 'analyzing',
+      )
+        ? 5000
+        : false
+    },
   })
   const alertDetailQuery = useQuery({
     queryKey: ['image-build-monitor-alert-detail', detailAlertId],
@@ -297,6 +329,59 @@ export default function ImageBuildMonitor() {
     queryKey: ['image-build-monitor-run-attempts', runTarget?.id, attemptRun?.github_run_id],
     queryFn: () => getRunAttempts(runTarget!.id, attemptRun!.github_run_id),
     enabled: !!runTarget && !!attemptRun,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? []
+      return items.some(
+        (item) => item.analysis?.status === 'pending' || item.analysis?.status === 'analyzing',
+      )
+        ? 5000
+        : false
+    },
+  })
+  const analysisQuery = useQuery({
+    queryKey: [
+      'image-build-monitor-run-analysis',
+      analysisTarget?.targetId,
+      analysisTarget?.githubRunId,
+      analysisTarget?.attempt,
+    ],
+    queryFn: () =>
+      getRunAnalysis(
+        analysisTarget!.targetId,
+        analysisTarget!.githubRunId,
+        analysisTarget!.attempt,
+      ),
+    enabled: !!analysisTarget,
+    refetchInterval: (query) => {
+      const analysis = query.state.data
+      return analysis && (analysis.status === 'pending' || analysis.status === 'analyzing')
+        ? 2000
+        : false
+    },
+  })
+
+  const startAnalysisMutation = useMutation({
+    mutationFn: (vars: {
+      targetId: number
+      githubRunId: number
+      attempt: number
+      force?: boolean
+    }) =>
+      startRunAnalysis(vars.targetId, vars.githubRunId, vars.attempt, vars.force ?? false),
+    onSuccess: (analysis, vars) => {
+      setAnalysisTarget({
+        targetId: vars.targetId,
+        githubRunId: vars.githubRunId,
+        attempt: vars.attempt,
+      })
+      message.success(
+        analysis.status === 'completed' ? '已加载历史 AI 分析结果' : 'AI 分析已提交，后台处理中',
+      )
+      queryClient.invalidateQueries({ queryKey: ['image-build-monitor-runs'] })
+      queryClient.invalidateQueries({ queryKey: ['image-build-monitor-run-attempts'] })
+      queryClient.invalidateQueries({ queryKey: ['image-build-monitor-run-analysis'] })
+    },
+    onError: (e: Error) => message.error(`AI 分析提交失败：${e.message}`),
   })
 
   const refreshAll = () => {
@@ -407,6 +492,77 @@ export default function ImageBuildMonitor() {
   const overview = overviewQuery.data
   const targets = targetsQuery.data ?? []
   const alerts = alertsQuery.data?.items ?? []
+
+  const renderAnalysisCell = (
+    targetId: number,
+    githubRunId: number,
+    attempt: number,
+    status: string | null | undefined,
+    analysis?: RunAnalysis | null,
+  ) => {
+    if (!FAILED_RUN_STATUSES.has(status || '')) {
+      return <Text type="secondary">-</Text>
+    }
+    const openAnalysis = () =>
+      setAnalysisTarget({ targetId, githubRunId, attempt })
+    if (analysis?.status === 'completed') {
+      return (
+        <Button
+          size="small"
+          type="link"
+          icon={<RobotOutlined />}
+          style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+          onClick={openAnalysis}
+        >
+          查看AI分析
+        </Button>
+      )
+    }
+    if (analysis?.status === 'pending' || analysis?.status === 'analyzing') {
+      return (
+        <Button
+          size="small"
+          type="link"
+          icon={<SyncOutlined spin />}
+          style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+          onClick={openAnalysis}
+        >
+          分析中
+        </Button>
+      )
+    }
+    if (analysis?.status === 'failed') {
+      return (
+        <Tooltip title={analysis.error || '分析失败，可重试'}>
+          <Button
+            size="small"
+            type="link"
+            danger
+            icon={<ReloadOutlined />}
+            style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+            onClick={() =>
+              startAnalysisMutation.mutate({ targetId, githubRunId, attempt, force: true })
+            }
+          >
+            重试分析
+          </Button>
+        </Tooltip>
+      )
+    }
+    return (
+      <Button
+        size="small"
+        type="link"
+        icon={<RobotOutlined />}
+        style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+        onClick={() =>
+          startAnalysisMutation.mutate({ targetId, githubRunId, attempt })
+        }
+      >
+        AI分析
+      </Button>
+    )
+  }
 
   const candidateOptions = useMemo(() => {
     const items = (candidatesQuery.data ?? []).filter(
@@ -1467,7 +1623,7 @@ export default function ImageBuildMonitor() {
               setRunPageSize(pageSize)
             },
           }}
-          scroll={{ x: 1240 }}
+          scroll={{ x: 1360 }}
           columns={[
             {
               title: 'Run',
@@ -1520,12 +1676,25 @@ export default function ImageBuildMonitor() {
             {
               title: '状态',
               dataIndex: 'status',
-              width: 90,
+              width: 100,
               render: (v: string) => (
                 <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>
                   {RUN_STATUS_ZH[v || ''] ?? v ?? '-'}
                 </Tag>
               ),
+            },
+            {
+              title: 'AI 分析',
+              key: 'analysis',
+              width: 120,
+              render: (_, r) =>
+                renderAnalysisCell(
+                  runTarget!.id,
+                  r.github_run_id,
+                  r.run_attempt,
+                  r.status,
+                  r.analysis,
+                ),
             },
             {
               title: '事件',
@@ -1919,35 +2088,214 @@ export default function ImageBuildMonitor() {
       </Modal>
 
       <Modal
+        title={`AI 分析 · #${analysisTarget?.githubRunId ?? ''} Attempt #${analysisTarget?.attempt ?? ''}`}
+        open={!!analysisTarget}
+        onCancel={() => setAnalysisTarget(null)}
+        footer={null}
+        width={780}
+        zIndex={1100}
+        destroyOnClose
+      >
+        {(() => {
+          const analysis = analysisQuery.data
+          if (analysisQuery.isLoading && !analysis) {
+            return (
+              <div style={{ padding: 32, textAlign: 'center' }}>
+                <Spin />
+              </div>
+            )
+          }
+          if (!analysis) {
+            return (
+              <Alert
+                type="info"
+                showIcon
+                message="暂无 AI 分析记录"
+                description="点击失败记录上的「AI分析」发起分析，分析完成后可在这里查看定位结论。"
+              />
+            )
+          }
+          if (analysis.status === 'pending' || analysis.status === 'analyzing') {
+            return (
+              <Alert
+                type="info"
+                showIcon
+                icon={<Spin size="small" />}
+                message="AI 分析中"
+                description="分析任务已在后台执行，可以关闭此窗口稍后回来查看结果，列表会自动刷新状态。"
+              />
+            )
+          }
+          if (analysis.status === 'failed') {
+            return (
+              <div>
+                <Alert
+                  type="error"
+                  showIcon
+                  message="AI 分析失败"
+                  description={analysis.error || '未知错误'}
+                />
+                <Button
+                  type="primary"
+                  icon={<ReloadOutlined />}
+                  style={{ marginTop: 12 }}
+                  loading={startAnalysisMutation.isPending}
+                  onClick={() =>
+                    analysisTarget &&
+                    startAnalysisMutation.mutate({ ...analysisTarget, force: true })
+                  }
+                >
+                  重新分析
+                </Button>
+              </div>
+            )
+          }
+          const result = analysis.result
+          if (!result) {
+            return <Alert type="warning" showIcon message="分析已完成，但没有返回结果内容" />
+          }
+          return (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: 12,
+                  marginBottom: 12,
+                }}
+              >
+                <Typography.Title level={5} style={{ margin: 0 }}>
+                  {result.headline || 'AI 分析结果'}
+                </Typography.Title>
+                <Space size={4} style={{ flexShrink: 0 }}>
+                  {result.category && (
+                    <Tag color="blue">
+                      {ANALYSIS_CATEGORY_ZH[result.category] || result.category}
+                    </Tag>
+                  )}
+                  {result.confidence && (
+                    <Tag
+                      color={
+                        result.confidence === 'high'
+                          ? 'green'
+                          : result.confidence === 'low'
+                            ? 'orange'
+                            : 'gold'
+                      }
+                    >
+                      {ANALYSIS_CONFIDENCE_ZH[result.confidence] || result.confidence}
+                    </Tag>
+                  )}
+                </Space>
+              </div>
+              <Card size="small" title="根因定位" style={{ marginBottom: 12 }}>
+                <Text style={{ whiteSpace: 'pre-wrap' }}>{result.root_cause || '-'}</Text>
+                <Descriptions
+                  size="small"
+                  column={1}
+                  style={{ marginTop: 12 }}
+                  labelStyle={{ width: 84, whiteSpace: 'nowrap' }}
+                >
+                  {result.failed_job && (
+                    <Descriptions.Item label="失败 Job">{result.failed_job}</Descriptions.Item>
+                  )}
+                  {result.failed_step && (
+                    <Descriptions.Item label="失败步骤">{result.failed_step}</Descriptions.Item>
+                  )}
+                  {result.error_signal && (
+                    <Descriptions.Item label="关键报错">
+                      <Text type="danger" style={{ whiteSpace: 'pre-wrap' }}>
+                        {result.error_signal}
+                      </Text>
+                    </Descriptions.Item>
+                  )}
+                </Descriptions>
+              </Card>
+              {!!result.evidence?.length && (
+                <Card size="small" title="证据" style={{ marginBottom: 12 }}>
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {result.evidence.map((item, index) => (
+                      <li key={`evidence-${index}`} style={{ marginBottom: 4 }}>
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
+              {!!result.suggestions?.length && (
+                <Card size="small" title="处理建议">
+                  <ol style={{ margin: 0, paddingLeft: 18 }}>
+                    {result.suggestions.map((item, index) => (
+                      <li key={`suggestion-${index}`} style={{ marginBottom: 4 }}>
+                        {item}
+                      </li>
+                    ))}
+                  </ol>
+                </Card>
+              )}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                  marginTop: 12,
+                }}
+              >
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {analysis.model ? `模型：${analysis.model}` : ''}
+                  {analysis.updated_at ? ` · 更新于 ${fmtTime(analysis.updated_at)}` : ''}
+                </Text>
+                <Button
+                  icon={<ReloadOutlined />}
+                  loading={startAnalysisMutation.isPending}
+                  onClick={() =>
+                    analysisTarget &&
+                    startAnalysisMutation.mutate({ ...analysisTarget, force: true })
+                  }
+                >
+                  重新分析
+                </Button>
+              </div>
+            </div>
+          )
+        })()}
+      </Modal>
+
+      <Modal
         title={`重跑记录 · #${attemptRun?.github_run_id ?? ''}`}
         open={!!attemptRun}
         onCancel={() => setAttemptRun(null)}
         footer={null}
-        width={720}
+        width={860}
         destroyOnClose
       >
         <Table
           size="small"
           rowKey="attempt"
           loading={attemptsQuery.isFetching}
-          dataSource={attemptsQuery.data?.items ?? []}
+          dataSource={[...(attemptsQuery.data?.items ?? [])].sort(
+            (a, b) => b.attempt - a.attempt,
+          )}
           pagination={false}
+          scroll={{ x: 760 }}
           columns={[
             {
               title: '尝试次数',
               dataIndex: 'attempt',
-              width: 130,
+              width: 140,
               render: (v: number, r) => (
-                <Space size={4}>
-                  <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>Attempt #{v}</Text>
-                  {r.is_current && <Tag color="processing">当前</Tag>}
+                <Space size={4} style={{ whiteSpace: 'nowrap' }}>
+                  <Text strong>Attempt #{v}</Text>
+                  {r.is_current && <Tag color="blue">当前</Tag>}
                 </Space>
               ),
             },
             {
               title: '状态',
               dataIndex: 'conclusion',
-              width: 110,
+              width: 90,
               render: (v: string | null) => (
                 <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>
                   {RUN_STATUS_ZH[v || ''] ?? v ?? '-'}
@@ -1957,6 +2305,7 @@ export default function ImageBuildMonitor() {
             {
               title: '开始时间',
               dataIndex: 'started_at',
+              width: 150,
               render: (v: string | null) => (
                 <Text style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtTime(v)}</Text>
               ),
@@ -1964,11 +2313,27 @@ export default function ImageBuildMonitor() {
             {
               title: '完成时间',
               dataIndex: 'completed_at',
+              width: 150,
               render: (v: string | null) => (
                 <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
                   {fmtTime(v)}
                 </Text>
               ),
+            },
+            {
+              title: 'AI 分析',
+              key: 'analysis',
+              width: 120,
+              render: (_, r) =>
+                runTarget && attemptRun
+                  ? renderAnalysisCell(
+                      runTarget.id,
+                      attemptRun.github_run_id,
+                      r.attempt,
+                      r.conclusion,
+                      r.analysis,
+                    )
+                  : '-',
             },
             {
               title: '链接',

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
+from image_build_monitor.analysis_service import ImageBuildRunAnalysisService
 from image_build_monitor.service import ImageBuildMonitorService
 from infrastructure.clients.github_client import GitHubClient
 from infrastructure.core.config import settings
@@ -213,6 +214,47 @@ async def get_run_attempts(
     if result is None:
         raise HTTPException(status_code=404, detail="监控目标不存在")
     return result
+
+
+@router.get("/targets/{target_id}/runs/{github_run_id}/attempts/{run_attempt}/analysis")
+async def get_run_analysis(
+    target_id: int,
+    github_run_id: int,
+    run_attempt: int,
+    db: DbSession,
+    _: CurrentUser,
+) -> dict[str, Any]:
+    try:
+        analysis = await ImageBuildRunAnalysisService(db).get_analysis(
+            target_id, github_run_id, run_attempt
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"analysis": analysis}
+
+
+@router.post("/targets/{target_id}/runs/{github_run_id}/attempts/{run_attempt}/analysis")
+async def start_run_analysis(
+    target_id: int,
+    github_run_id: int,
+    run_attempt: int,
+    db: DbSession,
+    user: CurrentUser,
+    force: bool = Query(default=False),
+) -> dict[str, Any]:
+    try:
+        analysis = await ImageBuildRunAnalysisService(db).start_analysis(
+            target_id,
+            github_run_id,
+            run_attempt,
+            user=user.username,
+            force=force,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"analysis": analysis}
 
 
 @router.post("/targets/{target_id}/refresh")

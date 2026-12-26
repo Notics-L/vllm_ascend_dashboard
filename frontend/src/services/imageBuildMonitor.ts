@@ -164,6 +164,7 @@ export interface TargetRun {
   num_jobs: number
   job_summary?: Record<string, number>
   url: string | null
+  analysis?: RunAnalysis | null
 }
 
 export interface RunAttempt {
@@ -175,6 +176,7 @@ export interface RunAttempt {
   completed_at: string | null
   url: string | null
   is_current: boolean
+  analysis?: RunAnalysis | null
 }
 
 export interface RunAttempts {
@@ -182,6 +184,34 @@ export interface RunAttempts {
   current_attempt: number
   is_rerun: boolean
   items: RunAttempt[]
+}
+
+export interface RunAnalysisResult {
+  headline: string
+  root_cause: string
+  category: string
+  failed_job: string
+  failed_step: string
+  error_signal: string
+  evidence: string[]
+  suggestions: string[]
+  confidence: 'high' | 'medium' | 'low' | string
+  structured?: boolean
+}
+
+export interface RunAnalysis {
+  id: number
+  target_id: number
+  github_run_id: number
+  run_attempt: number
+  status: 'pending' | 'analyzing' | 'completed' | 'failed'
+  result: RunAnalysisResult | null
+  error: string | null
+  provider: string | null
+  model: string | null
+  triggered_by: string | null
+  created_at: string | null
+  updated_at: string | null
 }
 
 export interface GithubStatus {
@@ -258,6 +288,31 @@ export const getRunAttempts = async (
     `/image-build-monitor/targets/${id}/runs/${githubRunId}/attempts`,
   )
   return data
+}
+
+export const getRunAnalysis = async (
+  targetId: number,
+  githubRunId: number,
+  runAttempt: number,
+): Promise<RunAnalysis | null> => {
+  const { data } = await api.get<{ analysis: RunAnalysis | null }>(
+    `/image-build-monitor/targets/${targetId}/runs/${githubRunId}/attempts/${runAttempt}/analysis`,
+  )
+  return data.analysis ?? null
+}
+
+export const startRunAnalysis = async (
+  targetId: number,
+  githubRunId: number,
+  runAttempt: number,
+  force = false,
+): Promise<RunAnalysis> => {
+  const { data } = await api.post<{ analysis: RunAnalysis }>(
+    `/image-build-monitor/targets/${targetId}/runs/${githubRunId}/attempts/${runAttempt}/analysis`,
+    undefined,
+    { params: { force } },
+  )
+  return data.analysis
 }
 
 export const refreshTargetRuns = async (
