@@ -13,7 +13,6 @@ import {
   Progress,
   Select,
   Space,
-  Spin,
   Switch,
   Table,
   Tag,
@@ -48,6 +47,7 @@ import {
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
 import { useChartPalette } from '../../utils/chartPalette'
+import { LoadingState } from '../LoadingFeedback'
 import RunPickerModal from './RunPickerModal'
 
 const { Text, Paragraph } = Typography
@@ -98,34 +98,27 @@ function avatarStyle(name: string, fontSize: number) {
 function Section({
   icon,
   title,
-  accent = 'var(--brand-600)',
+  accent = 'var(--brand-text, var(--brand-700))',
   extra,
   children,
 }: {
-  icon: ReactNode
+  icon?: ReactNode
   title: string
   accent?: string
   extra?: ReactNode
   children: ReactNode
 }) {
   return (
-    <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface-raised)' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '8px 12px',
-          background: 'var(--surface-subtle)',
-          borderBottom: '1px solid var(--border-subtle)',
-        }}
-      >
-        <span style={{ color: accent, display: 'inline-flex' }}>{icon}</span>
-        <Text strong style={{ flex: 1 }}>{title}</Text>
+    <section className="release-inner-section">
+      <div className="release-inner-section__header">
+        <h4 className="release-inner-section__title">
+          {icon && <span style={{ color: accent, display: 'inline-flex' }}>{icon}</span>}
+          <span>{title}</span>
+        </h4>
         {extra}
       </div>
-      <div style={{ padding: 12 }}>{children}</div>
-    </div>
+      <div>{children}</div>
+    </section>
   )
 }
 
@@ -184,14 +177,14 @@ function PrLinks({ value }: { value?: Array<Record<string, unknown>> }) {
               shape="square"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--brand-600) 14%, transparent)',
-                color: 'var(--brand-600)',
+                color: 'var(--brand-text, var(--brand-700))',
                 fontSize: 10,
                 flex: 'none',
               }}
             >
               <PullRequestOutlined />
             </Avatar>
-            <Text strong style={{ color: 'var(--brand-600)', flex: 'none' }}>#{number}</Text>
+            <Text strong style={{ color: 'var(--brand-text, var(--brand-700))', flex: 'none' }}>#{number}</Text>
             <Text ellipsis={{ tooltip: title }} style={{ flex: 1, minWidth: 0 }}>{title || '详情'}</Text>
           </Space>
         )
@@ -363,7 +356,7 @@ function LogSignalsView({ signals }: { signals: Array<Record<string, unknown>> }
 function FailedJobsView({ jobs }: { jobs: Array<Record<string, unknown>> }) {
   if (jobs.length === 0) return <Text type="secondary">—</Text>
   return (
-    <Space direction="vertical" size={8} style={{ width: '100%' }}>
+    <div style={{ width: '100%' }}>
       {jobs.map((job, index) => {
         const name = String(job.name || '未命名 Job')
         const conclusion = String(job.conclusion || '')
@@ -373,15 +366,7 @@ function FailedJobsView({ jobs }: { jobs: Array<Record<string, unknown>> }) {
           ? job.failed_steps.map((step) => String(step))
           : []
         return (
-          <div
-            key={index}
-            style={{
-              padding: '8px 10px',
-              border: '1px solid #f0f0f0',
-              borderRadius: 6,
-              background: '#fff',
-            }}
-          >
+          <div key={index} className="release-hairline-row">
             <Space wrap size={6}>
               <Text strong style={{ fontSize: 13 }}>{name}</Text>
               {conclusion && (
@@ -411,56 +396,18 @@ function FailedJobsView({ jobs }: { jobs: Array<Record<string, unknown>> }) {
           </div>
         )
       })}
-    </Space>
+    </div>
   )
 }
 
 function ErrorLinesView({ lines }: { lines: string[] }) {
   if (lines.length === 0) return <Text type="secondary">—</Text>
   return (
-    <div
-      style={{
-        maxHeight: 360,
-        overflow: 'auto',
-        background: '#fafafa',
-        border: '1px solid #f0f0f0',
-        borderRadius: 6,
-      }}
-    >
+    <div className="release-log-lines">
       {lines.map((line, index) => (
-        <div
-          key={index}
-          style={{
-            display: 'flex',
-            gap: 10,
-            padding: '4px 10px',
-            borderBottom: index === lines.length - 1 ? 'none' : '1px solid #f5f5f5',
-          }}
-        >
-          <span
-            style={{
-              color: '#bfbfbf',
-              fontFamily: 'var(--font-mono)',
-              fontSize: 12,
-              minWidth: 28,
-              textAlign: 'right',
-              userSelect: 'none',
-            }}
-          >
-            {index + 1}
-          </span>
-          <span
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: 12,
-              lineHeight: 1.6,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              color: '#262626',
-            }}
-          >
-            {line}
-          </span>
+        <div key={index} className="release-log-line">
+          <span className="release-log-line__num">{index + 1}</span>
+          <span className="release-log-line__text">{line}</span>
         </div>
       ))}
     </div>
@@ -470,42 +417,26 @@ function ErrorLinesView({ lines }: { lines: string[] }) {
 function FailureLogsView({ logs }: { logs: Array<Record<string, unknown>> }) {
   if (logs.length === 0) return <Text type="secondary">—</Text>
   return (
-    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+    <div style={{ width: '100%' }}>
       {logs.map((log, index) => (
-        <div key={index} style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, overflow: 'hidden' }}>
+        <div key={index} className="release-hairline-row">
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: 8,
-              padding: '8px 12px',
-              background: 'var(--surface-subtle)',
-              borderBottom: '1px solid var(--border-subtle)',
+              marginBottom: 6,
             }}
           >
             <Text strong style={{ fontSize: 13 }}>{String(log.job || 'job')}</Text>
             <Tag color="success" bordered={false}>日志片段</Tag>
           </div>
-          <pre
-            style={{
-              margin: 0,
-              padding: '12px 14px',
-              maxHeight: 360,
-              overflow: 'auto',
-              fontSize: 12,
-              lineHeight: 1.65,
-              background: 'var(--surface-raised)',
-              color: 'var(--text-primary)',
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              fontFamily: 'var(--font-mono)',
-            }}
-          >
+          <pre className="release-code-block">
             {String(log.excerpt || '')}
           </pre>
         </div>
       ))}
-    </Space>
+    </div>
   )
 }
 
@@ -540,21 +471,19 @@ function ScoreEvidenceView({
   if (items.length === 0) return <Text type="secondary">—</Text>
   const meta = counter ? COUNTER_EVIDENCE_META : SCORE_EVIDENCE_META
   return (
-    <Space direction="vertical" size={6} style={{ width: '100%' }}>
+    <div style={{ width: '100%' }}>
       {items.map((item, index) => {
         const key = String(item)
         const info = meta[key]
         return (
           <div
             key={index}
+            className="release-hairline-row"
             style={{
               display: 'flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: 8,
-              padding: '6px 10px',
-              border: '1px solid #f0f0f0',
-              borderRadius: 6,
-              background: '#fff',
             }}
           >
             <Tag color={counter ? 'red' : 'green'} style={{ marginInlineEnd: 0 }}>
@@ -569,7 +498,7 @@ function ScoreEvidenceView({
           </div>
         )
       })}
-    </Space>
+    </div>
   )
 }
 
@@ -577,7 +506,7 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
   const entries = Object.entries(evidence || {})
   if (entries.length === 0) return <Text type="secondary">暂无证据</Text>
   return (
-    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+    <div style={{ width: '100%' }}>
       {entries.map(([key, value]) => {
         const isFileList = FILE_EVIDENCE_KEYS.has(key) && Array.isArray(value)
         const isLogSignals = key === 'log_signals' && Array.isArray(value)
@@ -587,15 +516,13 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
         const isScoreEvidence = key === 'score_evidence' && Array.isArray(value)
         const isCounterEvidence = key === 'counter_evidence' && Array.isArray(value)
         return (
-          <div key={key} style={{ border: '1px solid var(--border-subtle)', borderRadius: 8, background: 'var(--surface-raised)', overflow: 'hidden' }}>
+          <div key={key} className="release-hairline-row">
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
-                padding: '6px 10px',
-                background: 'var(--surface-subtle)',
-                borderBottom: '1px solid var(--border-subtle)',
+                marginBottom: 8,
               }}
             >
               <Tag color="blue" bordered={false} style={{ fontFamily: 'var(--font-mono)', marginInlineEnd: 0 }}>
@@ -603,7 +530,7 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
               </Tag>
               {Array.isArray(value) && <Text type="secondary" style={{ fontSize: 12 }}>{value.length} 项</Text>}
             </div>
-            <div style={{ padding: 10 }}>
+            <div>
               {isFileList ? (
                 <FileTreeView files={(value as unknown[]).map((item) => String(item))} />
               ) : isLogSignals ? (
@@ -631,7 +558,7 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
                   )}
                 </Space>
               ) : value !== null && typeof value === 'object' ? (
-                <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12 }}>
+                <pre className="release-code-block">
                   {JSON.stringify(value, null, 2)}
                 </pre>
               ) : (
@@ -641,7 +568,7 @@ function EvidenceView({ evidence }: { evidence?: Record<string, unknown> }) {
           </div>
         )
       })}
-    </Space>
+    </div>
   )
 }
 
@@ -876,7 +803,7 @@ export default function CompatAttributionTab({
   }, {})
 
   return (
-    <Card bordered={false} size="small">
+    <Card variant="borderless" size="small">
       {!linked ? (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
           <Space wrap size={12}>
@@ -956,26 +883,29 @@ export default function CompatAttributionTab({
       )}
 
       {rows.length === 0 && !loading ? (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          style={{ padding: '48px 0' }}
-          description={
-            linked
-              ? '当前构建暂无溯源结论；若构建失败，可点击“重新计算”生成证据链'
-              : '暂无溯源结果，选择执行后点击“查询”或“重新计算”'
-          }
-        />
+        <div className="ws-empty-state">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={
+              linked
+                ? '当前构建暂无溯源结论；若构建失败，可点击“重新计算”生成证据链'
+                : '暂无溯源结果，选择执行后点击“查询”或“重新计算”'
+            }
+          />
+        </div>
       ) : (
-        <Table
-          rowKey="id"
-          size="small"
-          tableLayout="fixed"
-          loading={loading}
-          columns={columns}
-          dataSource={rows}
-          pagination={false}
-          scroll={{ x: 1420 }}
-        />
+        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="溯源结果表">
+          <Table
+            rowKey="id"
+            size="small"
+            tableLayout="fixed"
+            loading={loading}
+            columns={columns}
+            dataSource={rows}
+            pagination={false}
+            scroll={{ x: 1420 }}
+          />
+        </div>
       )}
 
       <Modal
@@ -1021,9 +951,7 @@ export default function CompatAttributionTab({
             {aiResult?.model && <Text type="secondary">模型：{aiResult.model}</Text>}
           </Space>
           {aiLoading ? (
-            <div style={{ textAlign: 'center', padding: '48px 0' }}>
-              <Spin />
-            </div>
+            <LoadingState label="正在加载 AI 解释…" layout="section" />
           ) : !aiResult ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -1125,26 +1053,26 @@ export default function CompatAttributionTab({
         open={!!detailRow}
         onClose={() => setDetailRow(null)}
         width="min(1400px, 92vw)"
-        destroyOnClose
+        destroyOnHidden
       >
         {detailRow && (
-          <Space direction="vertical" size={14} style={{ width: '100%' }}>
+          <div>
             <div
               style={{
-                borderRadius: 12,
-                padding: 16,
+                padding: '12px 16px',
+                marginBottom: 16,
                 background:
                   detailRow.verdict === 'confirmed'
-                    ? 'color-mix(in srgb, var(--status-danger) 10%, var(--surface-raised))'
+                    ? 'var(--danger-surface)'
                     : detailRow.verdict === 'likely'
-                      ? 'color-mix(in srgb, var(--status-warning) 10%, var(--surface-raised))'
-                      : 'color-mix(in srgb, var(--brand-600) 10%, var(--surface-raised))',
-                border:
+                      ? 'var(--warning-surface)'
+                      : 'var(--info-surface)',
+                borderInlineStart:
                   detailRow.verdict === 'confirmed'
-                    ? '1px solid color-mix(in srgb, var(--status-danger) 28%, transparent)'
+                    ? '3px solid var(--status-danger)'
                     : detailRow.verdict === 'likely'
-                      ? '1px solid color-mix(in srgb, var(--status-warning) 28%, transparent)'
-                      : '1px solid color-mix(in srgb, var(--brand-600) 28%, transparent)',
+                      ? '3px solid var(--status-warning)'
+                      : '3px solid var(--info-text, var(--status-info))',
               }}
             >
               <Space size={8} wrap align="center">
@@ -1178,12 +1106,7 @@ export default function CompatAttributionTab({
               </div>
             </div>
 
-            <Card
-              size="small"
-              bordered={false}
-              title="因果时间线"
-              bodyStyle={{ padding: '12px 16px' }}
-            >
+            <Section title="因果时间线">
               <Timeline
                 items={(() => {
                   const ev = detailRow.evidence || {}
@@ -1241,20 +1164,20 @@ export default function CompatAttributionTab({
                   }))
                 })()}
               />
-            </Card>
+            </Section>
 
             <Section icon={<UserOutlined />} title="作者">
               <PersonAvatars values={detailRow.authors} />
             </Section>
 
-            <Section icon={<TeamOutlined />} title="评审人" accent="var(--brand-600)">
+            <Section icon={<TeamOutlined />} title="评审人" accent="var(--brand-text, var(--brand-700))">
               <PersonAvatars values={detailRow.reviewers} />
             </Section>
 
             <Section
               icon={<PullRequestOutlined />}
               title="候选 PR"
-              accent="var(--brand-600)"
+              accent="var(--brand-text, var(--brand-700))"
               extra={
                 <Tag bordered={false} color="processing">
                   {detailRow.candidate_prs?.length ?? 0}
@@ -1267,7 +1190,7 @@ export default function CompatAttributionTab({
             <Section
               icon={<BranchesOutlined />}
               title="候选提交"
-              accent="var(--brand-500)"
+              accent="var(--info-text, var(--status-info))"
               extra={
                 <Tag bordered={false} color="cyan">
                   {detailRow.candidate_commits?.length ?? 0}
@@ -1296,7 +1219,7 @@ export default function CompatAttributionTab({
                 <Text type="secondary">无</Text>
               )}
             </Section>
-          </Space>
+          </div>
         )}
       </Drawer>
 

@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { message } from 'antd'
 import * as jobOwnersApi from '../services/jobOwners'
 import { responseErrorText } from '../utils/requestError'
@@ -12,6 +12,7 @@ export const useJobOwners = (params?: {
   return useQuery({
     queryKey: ['job-owners', params],
     queryFn: () => jobOwnersApi.getJobOwners(params),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -24,6 +25,7 @@ export const useAvailableJobs = (params?: {
   return useQuery({
     queryKey: ['available-jobs', params],
     queryFn: () => jobOwnersApi.getAvailableJobs(params),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -119,6 +121,7 @@ export const useJobStats = (params?: {
   return useQuery({
     queryKey: ['job-stats', params],
     queryFn: () => jobOwnersApi.getJobStats(params),
+    placeholderData: keepPreviousData,
   })
 }
 

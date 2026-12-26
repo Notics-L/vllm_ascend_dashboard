@@ -1,5 +1,5 @@
 import { theme, type ThemeConfig } from 'antd'
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 
 const storageKey = 'dashboard.appearance.v1'
 // The dark workspace does not inherit the root ConfigProvider's sizing.
@@ -56,25 +56,48 @@ export function useAppearance() {
       return defaults
     }
   })
+
+  const { navTheme, colorPrimary } = settings
+
   useLayoutEffect(() => {
-    // Portalled dropdowns and drawers also need the workspace palette.
+    // Portalled dropdowns and drawers also need the workspace theme.
     const root = document.documentElement
-    root.dataset.workspaceTheme = settings.navTheme
-    root.style.setProperty('--accent-base', settings.colorPrimary)
+    if (root.dataset.workspaceTheme !== navTheme) {
+      root.dataset.workspaceTheme = navTheme
+    }
+  }, [navTheme])
+
+  useLayoutEffect(() => {
+    // Only touch --accent-base when the accent color actually changed.
+    const root = document.documentElement
+    if (root.style.getPropertyValue('--accent-base').trim() !== colorPrimary) {
+      root.style.setProperty('--accent-base', colorPrimary)
+    }
+  }, [colorPrimary])
+
+  useLayoutEffect(() => {
+    return () => {
+      const root = document.documentElement
+      delete root.dataset.workspaceTheme
+      root.style.removeProperty('--accent-base')
+    }
+  }, [])
+
+  useEffect(() => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(settings))
     } catch {
       // In restricted browsers settings still apply for this session.
     }
-    return () => {
-      delete root.dataset.workspaceTheme
-      root.style.removeProperty('--accent-base')
-    }
   }, [settings])
+
   return [settings, setSettings] as const
 }
 
-export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeConfig {
+export function workspaceTheme({
+  navTheme,
+  colorPrimary,
+}: Pick<Appearance, 'navTheme' | 'colorPrimary'> & Partial<Pick<Appearance, 'siderWidth'>>): ThemeConfig {
   const dark = navTheme === 'realDark'
   const algorithm = dark ? theme.darkAlgorithm : theme.defaultAlgorithm
   const colors = theme.getDesignToken({ algorithm, token: { colorPrimary } })
@@ -88,7 +111,9 @@ export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeCon
     algorithm,
     token: {
       colorPrimary,
-      colorInfo: colorPrimary,
+      // Decouple semantic info blue from the user accent so rose/orange accents
+      // never make informational alerts or processing indicators read as errors.
+      colorInfo: dark ? '#6aa6f8' : '#1163d8',
       colorLink: foreground,
       ...(dark && {
         colorSuccess: '#42cca8',
@@ -117,11 +142,12 @@ export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeCon
       controlOutline: colors.colorPrimaryBgHover,
       fontFamily: 'var(--font-primary)',
       fontWeightStrong: 600,
-      fontSizeHeading3: 24,
-      controlHeight: 38,
-      borderRadius: 10,
-      borderRadiusSM: 8,
-      borderRadiusLG: 16,
+      fontSizeHeading3: 20,
+      controlHeight: 36,
+      controlHeightSM: 28,
+      borderRadius: 8,
+      borderRadiusSM: 6,
+      borderRadiusLG: 12,
       borderRadiusXS: 6,
     },
     components: {
@@ -130,14 +156,14 @@ export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeCon
         ...loadingTheme.Button,
         fontWeight: 600,
         primaryShadow: 'var(--action-shadow)',
-        borderRadius: 10,
-        borderRadiusSM: 8,
+        borderRadius: 8,
+        borderRadiusSM: 6,
         ...(dark && {
-          defaultBg: '#1e2c42',
-          defaultBorderColor: '#364966',
-          defaultColor: '#dbe6f7',
-          defaultHoverBg: '#253651',
-          defaultHoverBorderColor: '#4c658a',
+          defaultBg: '#253650',
+          defaultBorderColor: '#3f5575',
+          defaultColor: '#e4edf9',
+          defaultHoverBg: '#2e4363',
+          defaultHoverBorderColor: '#58749c',
           defaultHoverColor: '#f5f9ff',
         }),
       },
@@ -152,23 +178,23 @@ export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeCon
       Card: {
         headerBg: 'transparent',
         headerFontSize: 15,
-        headerHeight: 54,
-        headerHeightSM: 44,
+        headerHeight: 48,
+        headerHeightSM: 40,
         bodyPadding: 20,
         bodyPaddingSM: 14,
         actionsBg: 'transparent',
       },
-      Statistic: { titleFontSize: 14, contentFontSize: 26 },
+      Statistic: { titleFontSize: 13, contentFontSize: 24 },
       Tag: {
-        borderRadiusSM: 7,
+        borderRadiusSM: 6,
         ...(dark && {
           defaultBg: 'rgba(255, 255, 255, 0.075)',
           defaultColor: '#c1cfe5',
         }),
       },
       Menu: {
-        itemBorderRadius: 10,
-        itemHeight: 38,
+        itemBorderRadius: 8,
+        itemHeight: 36,
         itemMarginInline: 0,
         itemMarginBlock: 2,
         iconSize: 17,
@@ -181,8 +207,8 @@ export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeCon
       Table: {
         rowSelectedBg: colors.colorPrimaryBg,
         rowSelectedHoverBg: colors.colorPrimaryBgHover,
-        cellPaddingBlock: 13,
-        cellPaddingBlockSM: 9,
+        cellPaddingBlock: 11,
+        cellPaddingBlockSM: 8,
         headerSplitColor: 'transparent',
         ...(dark && {
           headerBg: '#1d2b40',
@@ -203,7 +229,7 @@ export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeCon
       DatePicker: { cellHoverBg: colors.colorPrimaryBg },
       Segmented: {
         itemSelectedColor: foreground,
-        trackPadding: 4,
+        trackPadding: 3,
         ...(dark && {
           trackBg: '#141f31',
           itemSelectedBg: '#243550',
@@ -217,17 +243,17 @@ export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeCon
       },
       Pagination: { itemActiveBg: colors.colorPrimaryBg },
       Modal: {
-        borderRadiusLG: 16,
+        borderRadiusLG: 12,
         headerBg: 'transparent',
         footerBg: 'transparent',
-        ...(dark && { contentBg: '#1c293e' }),
+        ...(dark && { contentBg: '#22324b' }),
       },
       Drawer: { footerPaddingBlock: 14, footerPaddingInline: 24 },
       Tooltip: {
         borderRadius: 8,
         ...(dark && { colorBgSpotlight: '#273954' }),
       },
-      Alert: { borderRadiusLG: 12, defaultPadding: '10px 14px' },
+      Alert: { borderRadiusLG: 10, defaultPadding: '10px 14px' },
       Descriptions: {
         ...(dark && { labelBg: '#1d2b40' }),
       },

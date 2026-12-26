@@ -1,7 +1,8 @@
 .appearance-control .appearance-button.ant-btn {
-  width: 38px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  font-size: 18px;
+  font-size: 17px;
 }
 
 .appearance-control .appearance-button.ant-btn:hover {
@@ -43,17 +44,17 @@
   gap: 8px;
   padding: 6px 6px 8px;
   border: 1.5px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: transparent;
   cursor: pointer;
   text-align: center;
-  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
 .appearance-theme-card:hover {
   border-color: var(--brand-200);
 }
 .appearance-theme-card:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .appearance-theme-card.is-selected {
@@ -113,19 +114,19 @@
   width: 68%;
 }
 .appearance-theme-preview[data-preview="realDark"] {
-  background: #101724;
+  background: #0f1624;
   border-color: rgba(255, 255, 255, 0.14);
 }
 .appearance-theme-preview[data-preview="realDark"] .appearance-theme-preview-header {
-  background: #182336;
+  background: #172235;
   border-bottom-color: rgba(255, 255, 255, 0.12);
 }
 .appearance-theme-preview[data-preview="realDark"] .appearance-theme-preview-sider {
-  background: #152033;
+  background: #141e30;
   border-right-color: rgba(255, 255, 255, 0.12);
 }
 .appearance-theme-preview[data-preview="realDark"] .appearance-theme-preview-block {
-  background: #1d293e;
+  background: #192538;
   border-color: rgba(255, 255, 255, 0.1);
 }
 .appearance-theme-check {
@@ -139,9 +140,9 @@
   align-items: center;
   justify-content: center;
   background: var(--accent-base);
-  color: #ffffff;
+  color: var(--on-accent);
   font-size: 10px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 24%);
 }
 .appearance-theme-label {
   font-size: 13px;
@@ -170,30 +171,21 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: inset 0 2px 3px #fff6, 0 1px 2px #13274824;
-  transition: box-shadow 140ms ease;
+  box-shadow: inset 0 1px 2px rgb(255 255 255 / 32%), 0 1px 2px rgb(18 42 78 / 14%);
+  transition: box-shadow var(--motion-fast) ease;
+}
+.appearance-color-swatch:hover:not(.is-selected) {
+  box-shadow: inset 0 1px 2px rgb(255 255 255 / 32%), 0 0 0 2px var(--surface-raised), 0 0 0 3.5px var(--border-strong);
 }
 .appearance-color-swatch:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .appearance-color-swatch {
-    transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 140ms ease;
-  }
-  .appearance-color-swatch:hover {
-    transform: scale(1.08);
-  }
-  .appearance-color-swatch:active {
-    transform: scale(0.95);
-    transition-duration: 60ms;
-  }
-}
 .appearance-color-swatch.is-selected {
-  box-shadow: inset 0 2px 3px #fff6, 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--accent-base);
+  box-shadow: inset 0 1px 2px rgb(255 255 255 / 32%), 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--accent-base);
 }
 .appearance-color-check {
-  color: #ffffff;
+  color: var(--on-accent);
   font-size: 13px;
   line-height: 1;
 }
@@ -204,80 +196,22 @@
   .appearance-color-group { gap: 8px; }
 }
 
-:root[data-workspace-theme] {
-  --brand-50: color-mix(in srgb, var(--accent-base) 7%, var(--surface-raised));
-  --brand-100: color-mix(in srgb, var(--accent-base) 14%, var(--surface-raised));
-  --brand-200: color-mix(in srgb, var(--accent-base) 26%, var(--surface-raised));
-  --brand-500: color-mix(in srgb, var(--accent-base) 80%, white);
-  --brand-600: var(--accent-base);
-  --brand-700: color-mix(in srgb, var(--accent-base) 87%, black);
-  --action-blue: linear-gradient(165deg, var(--brand-500), var(--accent-base) 48%,
-    color-mix(in srgb, var(--accent-base) 88%, black));
-  --action-shadow: inset 0 1px 1.5px rgba(255, 255, 255, 0.56), inset 0 -2px 5px rgba(255, 255, 255, 0.18),
-    0 1px 2px color-mix(in srgb, var(--accent-base) 24%, transparent),
-    0 4px 10px color-mix(in srgb, var(--accent-base) 18%, transparent);
-}
 .app-shell .user-menu-trigger .user-avatar { background: var(--action-blue); }
 .app-shell .glass-action { background-color: var(--accent-base); box-shadow: var(--action-shadow); }
 .app-shell .ant-btn-primary:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost):hover {
   background: var(--action-blue);
-  filter: brightness(1.08);
+  filter: brightness(1.07);
 }
 
-/* Accent derivations on dark surfaces (base dark tokens live in stripe-design.css) */
-:root[data-workspace-theme="realDark"] {
-  --brand-50: color-mix(in srgb, var(--accent-base) 12%, var(--surface-raised));
-  --brand-100: color-mix(in srgb, var(--accent-base) 20%, var(--surface-raised));
-  --brand-200: color-mix(in srgb, var(--accent-base) 34%, var(--surface-raised));
-  --brand-500: color-mix(in srgb, var(--accent-base) 68%, white);
-  --brand-600: color-mix(in srgb, var(--accent-base) 52%, white);
-  --brand-700: color-mix(in srgb, var(--accent-base) 38%, white);
-  --action-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.28), inset 0 -2px 5px rgba(0, 0, 0, 0.25),
-    0 2px 10px color-mix(in srgb, var(--accent-base) 32%, transparent);
-}
-
-[data-workspace-theme="realDark"] .app-shell.ant-pro-layout {
-  background:
-    radial-gradient(ellipse 65% 520px at 8% 0, rgba(32, 62, 104, 0.62), transparent 60%),
-    radial-gradient(ellipse 46% 400px at 98% 0, rgba(57, 40, 68, 0.45), transparent 52%),
-    var(--surface-canvas);
-}
-[data-workspace-theme="realDark"] .app-shell .ant-pro-sider.ant-layout-sider {
-  box-shadow: 1px 0 0 var(--border-subtle), 8px 0 28px rgba(2, 6, 16, 0.32);
-}
-[data-workspace-theme="realDark"] .app-shell .brand-logo-image { filter: none !important; }
-[data-workspace-theme="realDark"] :is(.app-nav, .app-mobile-drawer) .ant-menu .ant-menu-item-group-title,
-[data-workspace-theme="realDark"] .app-shell .app-sider-footer .sider-collapse-button.ant-btn,
-[data-workspace-theme="realDark"] .app-nav .ant-menu-root,
-[data-workspace-theme="realDark"] .app-mobile-drawer .app-menu,
-[data-workspace-theme="realDark"] .ant-table-wrapper .ant-table,
-[data-workspace-theme="realDark"] .ci-board-page :is(.ci-filter-label, .ant-card-head-title, .ant-statistic-title, .ant-badge-status-text) {
-  color: var(--text-secondary);
-}
-[data-workspace-theme="realDark"] .app-content :is(.ant-card, .ant-pro-card, .ant-pro-table-search, .metric-tile, .ant-segmented),
-[data-workspace-theme="realDark"] .ant-table-wrapper .ant-table-tbody > tr > td {
-  border-color: var(--border-subtle);
-}
-[data-workspace-theme="realDark"] .app-content .pr-metrics:not(.pr-efficiency) > .metric-tile {
-  --lens-color: #24324a;
-  background: var(--panel-surface);
-}
-[data-workspace-theme="realDark"] .metric-lens {
-  opacity: .12;
-}
 [data-workspace-theme="realDark"] .appearance-width .ant-segmented {
-  background: var(--surface-sunken);
+  background: var(--track-surface);
 }
 [data-workspace-theme="realDark"] .appearance-width .ant-segmented-item-selected {
-  background: var(--surface-subtle);
+  background: var(--thumb-surface);
   color: var(--brand-700);
 }
 [data-workspace-theme="realDark"] .appearance-theme-card:hover {
   border-color: var(--border-strong);
-}
-[data-workspace-theme="realDark"] .appearance-theme-card:focus-visible,
-[data-workspace-theme="realDark"] .appearance-color-swatch:focus-visible {
-  outline-color: color-mix(in srgb, var(--brand-500, #7cb3ff) 85%, #ffffff);
 }
 [data-workspace-theme="realDark"] .appearance-control .appearance-button.ant-btn:hover {
   color: var(--text-primary);
@@ -295,46 +229,5 @@
   box-shadow: none;
 }
 [data-workspace-theme="realDark"] .appearance-color-swatch.is-selected {
-  box-shadow: inset 0 2px 3px #fff6, 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--brand-500);
-}
-[data-workspace-theme="realDark"] .app-content .ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
-  color: var(--brand-700);
-}
-[data-workspace-theme="realDark"] .app-content .ant-tabs:not(.workspace-tabs, .stripe-page-tabs, .daily-stable-tabs) > .ant-tabs-nav .ant-tabs-tab-active {
-  background-color: var(--brand-100);
-}
-[data-workspace-theme="realDark"] .app-content :is(.ant-select-selector, .ant-picker, .ant-input-outlined, .ant-input-number-outlined) {
-  background: var(--field-surface);
-  box-shadow: inset 0 1px 2px rgba(2, 6, 16, 0.24);
-}
-[data-workspace-theme="realDark"] .metric-tile--indigo { --accent: #aeb6ff; }
-[data-workspace-theme="realDark"] .metric-tile--slate { --accent: #b0c2dc; }
-[data-workspace-theme="realDark"] .app-header :is(.header-action-button, .user-menu-trigger:hover),
-[data-workspace-theme="realDark"] .app-content .ant-btn-default:where(:not(.is-active, .ant-btn-dangerous, .ant-btn-background-ghost, [aria-pressed="true"])) {
-  background: var(--surface-subtle);
-  border-color: var(--border-subtle);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(2, 6, 16, 0.24);
-}
-[data-workspace-theme="realDark"] .app-content .ant-btn-default:where(:not(:disabled, .is-active, .ant-btn-dangerous, .ant-btn-background-ghost, [aria-pressed="true"])):hover {
-  background: var(--surface-elevated);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-[data-workspace-theme="realDark"] :is(.ant-dropdown .ant-dropdown-menu, .ant-select-dropdown, .ant-picker-panel-container, .ant-menu-submenu-popup .ant-menu-sub, .ant-modal .ant-modal-content, .ant-drawer .ant-drawer-content, .ant-popover .ant-popover-inner) {
-  background: var(--surface-elevated);
-  border-color: var(--border-subtle);
-  box-shadow: var(--shadow-overlay);
-}
-[data-workspace-theme="realDark"] .app-shell .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
-[data-workspace-theme="realDark"] .app-content .ant-pagination-item-active a {
-  color: var(--brand-700);
-  border-color: var(--brand-500);
-  background: var(--brand-100);
-}
-[data-workspace-theme="realDark"] .app-content .ci-date-quick-btn.ant-btn:not(.is-active) {
-  color: var(--text-secondary);
-}
-[data-workspace-theme="realDark"] .app-content .ant-tag:is(.ant-tag-success, .ant-tag-green, .ant-tag-lime, .ant-tag-warning, .ant-tag-gold, .ant-tag-orange, .ant-tag-error, .ant-tag-red, .ant-tag-processing, .ant-tag-blue, .ant-tag-cyan, .ant-tag-geekblue, .ant-tag-purple, .ant-tag-magenta) {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  border-color: color-mix(in srgb, currentColor 32%, transparent);
+  box-shadow: inset 0 1px 2px rgb(255 255 255 / 26%), 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--brand-500);
 }

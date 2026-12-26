@@ -10,18 +10,14 @@ import { errorText, responseErrorText } from '@/utils/requestError'
 import {
   Alert,
   Button,
-  Card,
-  Col,
   DatePicker,
   Descriptions,
   Drawer,
   Empty,
   message,
   Modal,
-  Row,
   Select,
   Space,
-  Spin,
   Table,
   Tag,
   Typography,
@@ -46,6 +42,7 @@ import {
 } from '../../services/releaseManagement'
 import { useChartPalette, type ChartPalette } from '../../utils/chartPalette'
 import { getLLMProviders, type LLMProvider } from '../../services/dailySummary'
+import { LoadingRing, LoadingState, RefreshProgress } from '../LoadingFeedback'
 
 const { Text, Paragraph } = Typography
 const { RangePicker } = DatePicker
@@ -309,16 +306,20 @@ function LatestEvaluationPanel({
   const ev = detail && evaluation?.id && detail.id === evaluation.id ? detail : evaluation
 
   if (!ev || !ev.id) {
-    return (
-      <Spin spinning={loading}>
-        <Card bordered={false} style={{ marginBottom: 16 }}>
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="暂无评估数据，请先触发一次评估"
-            style={{ padding: '48px 0' }}
-          />
-        </Card>
-      </Spin>
+    const emptyBody = loading ? (
+      <LoadingState label="正在加载最新评估…" layout="section" />
+    ) : (
+      <div className="ws-empty-state">
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="暂无评估数据，请先触发一次评估"
+        />
+      </div>
+    )
+    return compact ? (
+      <div>{emptyBody}</div>
+    ) : (
+      <section className="ws-section-card">{emptyBody}</section>
     )
   }
 
@@ -349,13 +350,25 @@ function LatestEvaluationPanel({
   }
 
   const summaryItems = dataSummaryText ? parseDataSummary(dataSummaryText) : []
+  const insightCount = [
+    ev.findings?.length > 0,
+    ev.risk_factors?.length > 0,
+    ev.recommendations?.length > 0,
+  ].filter(Boolean).length
+  const sectionClass = compact ? 'release-inner-section' : 'ws-section-card ws-section-card--flush'
+  const paneClass = compact ? 'release-split-pane release-split-pane--compact' : 'release-split-pane'
 
   return (
-    <Spin spinning={loading || detailLoading}>
-      {/* Score + Summary — equal height via stretch */}
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }} align="stretch">
-        <Col span={compact ? 8 : 8}>
-          <Card bordered={false} title="可信度评分" style={{ height: '100%' }}>
+    <div className="ws-stack" style={{ position: 'relative' }} aria-busy={loading || detailLoading}>
+      {(loading || detailLoading) && <RefreshProgress label="正在加载评估详情" />}
+
+      {/* Score + Summary — single L1 panel with hairline vertical split */}
+      <section className={sectionClass} aria-label="可信度评分与评估概要">
+        <div className="release-split-grid release-split-grid--overview">
+          <div className={paneClass}>
+            <div className="release-inner-section__header">
+              <h3 className="release-inner-section__title">可信度评分</h3>
+            </div>
             <GaugeChart score={score} size={gaugeSize} />
             <Space style={{ marginTop: 8, justifyContent: 'center', display: 'flex', flexWrap: 'wrap', width: '100%' }}>
               <Tag color={trustLevelPreset(ev.trust_level)} style={{ fontSize: 14, padding: '2px 10px' }}>
@@ -371,16 +384,16 @@ function LatestEvaluationPanel({
                 </Tag>
               )}
             </Space>
-          </Card>
-        </Col>
-        <Col span={compact ? 16 : 16}>
-          <Card bordered={false} title="评估概要" style={{ height: '100%' }} extra={
-            ev.report_content ? (
-              <Button size="small" icon={<CodeOutlined />} onClick={() => setJsonVisible(true)}>
-                查看 JSON 详情
-              </Button>
-            ) : null
-          }>
+          </div>
+          <div className={paneClass}>
+            <div className="release-inner-section__header">
+              <h3 className="release-inner-section__title">评估概要</h3>
+              {ev.report_content ? (
+                <Button size="small" icon={<CodeOutlined />} onClick={() => setJsonVisible(true)}>
+                  查看 JSON 详情
+                </Button>
+              ) : null}
+            </div>
             <Descriptions column={2} size="small" bordered>
               <Descriptions.Item label="评估类型">
                 {ev.evaluation_type === 'trustworthiness' ? '可信度评估' : '发布就绪评估'}
@@ -397,27 +410,29 @@ function LatestEvaluationPanel({
               <Paragraph
                 style={{
                   marginTop: 12,
-                  padding: '8px 12px',
-                  background: 'var(--surface-subtle)',
-                  border: '1px solid var(--border-subtle)',
+                  marginBottom: 0,
+                  padding: '6px 12px',
+                  borderInlineStart: '2px solid var(--hairline, var(--border-subtle))',
                   color: 'var(--text-primary)',
-                  borderRadius: 6,
                 }}
                 ellipsis={{ rows: 4, expandable: true, symbol: '展开' }}
               >
                 {ev.executive_summary}
               </Paragraph>
             )}
-          </Card>
-        </Col>
-      </Row>
+          </div>
+        </div>
+      </section>
 
-      {/* Algorithm Breakdown + Data Summary — equal height */}
+      {/* Algorithm Breakdown + Data Summary — single L1 panel with hairline split */}
       {(breakdown || summaryItems.length > 0) && (
-        <Row gutter={[16, 16]} style={{ marginBottom: 16 }} align="stretch">
-          {breakdown && (
-            <Col span={12}>
-              <Card bordered={false} title="算法评分明细" style={{ height: '100%' }}>
+        <section className={sectionClass} aria-label="算法评分明细与数据摘要">
+          <div className={`release-split-grid ${breakdown && summaryItems.length > 0 ? 'release-split-grid--2' : 'release-split-grid--1'}`}>
+            {breakdown && (
+              <div className={paneClass}>
+                <div className="release-inner-section__header">
+                  <h3 className="release-inner-section__title">算法评分明细</h3>
+                </div>
                 <Descriptions column={1} size="small" bordered>
                   {Object.entries(breakdown).map(([key, value]) => (
                     <Descriptions.Item key={key} label={dimensionMap[key] || key}>
@@ -432,12 +447,13 @@ function LatestEvaluationPanel({
                     </Text>
                   </Descriptions.Item>
                 </Descriptions>
-              </Card>
-            </Col>
-          )}
-          {summaryItems.length > 0 && (
-            <Col span={breakdown ? 12 : 24}>
-              <Card bordered={false} title="数据摘要" style={{ height: '100%' }}>
+              </div>
+            )}
+            {summaryItems.length > 0 && (
+              <div className={paneClass}>
+                <div className="release-inner-section__header">
+                  <h3 className="release-inner-section__title">数据摘要</h3>
+                </div>
                 <Descriptions column={1} size="small" bordered>
                   {summaryItems.map((item) => (
                     <Descriptions.Item key={item.key} label={item.key}>
@@ -445,84 +461,97 @@ function LatestEvaluationPanel({
                     </Descriptions.Item>
                   ))}
                 </Descriptions>
-              </Card>
-            </Col>
-          )}
-        </Row>
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
-      {/* Findings + Risks + Recommendations */}
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }} align="stretch">
-        {ev.findings?.length > 0 && (
-          <Col span={8}>
-            <Card bordered={false} title="核心发现" style={{ height: '100%' }}>
-              {ev.findings.map((f, idx) => (
-                <div key={f.id} style={{ marginBottom: idx < ev.findings.length - 1 ? 12 : 0, paddingBottom: idx < ev.findings.length - 1 ? 12 : 0, borderBottom: idx < ev.findings.length - 1 ? '1px solid var(--border-subtle)' : 'none' }}>
-                  <Space>
-                    <Tag color={
-                      f.severity === 'high' ? 'error' :
-                      f.severity === 'medium' ? 'warning' : 'default'
-                    }>
-                      {f.severity === 'high' ? '高' : f.severity === 'medium' ? '中' : '低'}
-                    </Tag>
-                    <Text strong>{f.title}</Text>
-                  </Space>
-                  <Paragraph style={{ marginTop: 4, marginBottom: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
-                    {f.description}
-                  </Paragraph>
+      {/* Findings + Risks + Recommendations + Data quality issues — single L1 panel */}
+      {(insightCount > 0 || (ev.data_quality_issues?.length ?? 0) > 0) && (
+        <section className={sectionClass} aria-label="评估洞察与改进建议">
+          {insightCount > 0 && (
+            <div className={`release-split-grid release-split-grid--${insightCount}`}>
+              {ev.findings?.length > 0 && (
+                <div className={paneClass}>
+                  <div className="release-inner-section__header">
+                    <h3 className="release-inner-section__title">核心发现</h3>
+                  </div>
+                  {ev.findings.map((f) => (
+                    <div key={f.id} className="release-hairline-row">
+                      <Space>
+                        <Tag color={
+                          f.severity === 'high' ? 'error' :
+                          f.severity === 'medium' ? 'warning' : 'default'
+                        }>
+                          {f.severity === 'high' ? '高' : f.severity === 'medium' ? '中' : '低'}
+                        </Tag>
+                        <Text strong>{f.title}</Text>
+                      </Space>
+                      <Paragraph style={{ marginTop: 4, marginBottom: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {f.description}
+                      </Paragraph>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </Card>
-          </Col>
-        )}
+              )}
 
-        {ev.risk_factors?.length > 0 && (
-          <Col span={8}>
-            <Card bordered={false} title="风险因子" style={{ height: '100%' }}>
-              {ev.risk_factors.map((r, i) => (
-                <div key={i} style={{ marginBottom: 10 }}>
-                  <Text strong style={{ display: 'block' }}>{r.name}</Text>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{r.description}</Text>
-                  <Tag color="warning" style={{ marginTop: 4 }}>影响: {r.impact}</Tag>
+              {ev.risk_factors?.length > 0 && (
+                <div className={paneClass}>
+                  <div className="release-inner-section__header">
+                    <h3 className="release-inner-section__title">风险因子</h3>
+                  </div>
+                  {ev.risk_factors.map((r, i) => (
+                    <div key={i} className="release-hairline-row">
+                      <Text strong style={{ display: 'block' }}>{r.name}</Text>
+                      <Text type="secondary" style={{ fontSize: 12 }}>{r.description}</Text>
+                      <div>
+                        <Tag color="warning" style={{ marginTop: 4 }}>影响: {r.impact}</Tag>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </Card>
-          </Col>
-        )}
+              )}
 
-        {ev.recommendations?.length > 0 && (
-          <Col span={8}>
-            <Card bordered={false} title="改进建议" style={{ height: '100%' }}>
-              {ev.recommendations.map((r, i) => (
-                <div key={i} style={{ marginBottom: 10 }}>
-                  <Space>
-                    <Tag color={
-                      r.priority === 'high' ? 'error' :
-                      r.priority === 'medium' ? 'warning' : 'processing'
-                    }>
-                      {r.priority}
-                    </Tag>
-                    <Text strong>{r.title}</Text>
-                  </Space>
-                  <Paragraph style={{ marginTop: 2, marginBottom: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
-                    {r.description}
-                  </Paragraph>
+              {ev.recommendations?.length > 0 && (
+                <div className={paneClass}>
+                  <div className="release-inner-section__header">
+                    <h3 className="release-inner-section__title">改进建议</h3>
+                  </div>
+                  {ev.recommendations.map((r, i) => (
+                    <div key={i} className="release-hairline-row">
+                      <Space>
+                        <Tag color={
+                          r.priority === 'high' ? 'error' :
+                          r.priority === 'medium' ? 'warning' : 'processing'
+                        }>
+                          {r.priority}
+                        </Tag>
+                        <Text strong>{r.title}</Text>
+                      </Space>
+                      <Paragraph style={{ marginTop: 2, marginBottom: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {r.description}
+                      </Paragraph>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </Card>
-          </Col>
-        )}
-      </Row>
+              )}
+            </div>
+          )}
 
-      {/* Data quality issues */}
-      {ev.data_quality_issues?.length > 0 && (
-        <Card bordered={false} title="数据质量问题" style={{ marginBottom: 16 }}>
-          <Space wrap>
-            {ev.data_quality_issues.map((issue, i) => (
-              <Tag key={i} color="warning" style={{ fontSize: 12 }}>{issue}</Tag>
-            ))}
-          </Space>
-        </Card>
+          {ev.data_quality_issues?.length > 0 && (
+            <div className={insightCount > 0 ? 'release-split-footer' : paneClass}>
+              <div className="release-inner-section__header">
+                <h3 className="release-inner-section__title">数据质量问题</h3>
+              </div>
+              <Space wrap>
+                {ev.data_quality_issues.map((issue, i) => (
+                  <Tag key={i} color="warning" style={{ fontSize: 12 }}>{issue}</Tag>
+                ))}
+              </Space>
+            </div>
+          )}
+        </section>
       )}
 
       {/* JSON Raw Detail Modal */}
@@ -533,24 +562,11 @@ function LatestEvaluationPanel({
         footer={null}
         width={800}
       >
-        <pre style={{
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-          fontFamily: 'monospace',
-          fontSize: 12,
-          lineHeight: 1.6,
-          maxHeight: 600,
-          overflow: 'auto',
-          background: 'var(--surface-subtle)',
-          border: '1px solid var(--border-subtle)',
-          color: 'var(--text-primary)',
-          padding: 12,
-          borderRadius: 6,
-        }}>
+        <pre className="release-code-block" style={{ maxHeight: 600 }}>
           {jsonContent}
         </pre>
       </Modal>
-    </Spin>
+    </div>
   )
 }
 
@@ -722,40 +738,44 @@ function HistoryTable({
 
   return (
     <>
-      <Card
-        bordered={false}
-        title={
-          <Space>
-            <ClockCircleOutlined />
-            <span>历史评估 ({total})</span>
-          </Space>
-        }
-        extra={
-          <Button icon={<ReloadOutlined />} onClick={() => { void loadData() }}>
-            刷新
-          </Button>
-        }
-      >
-        <Table
-          dataSource={evaluations}
-          rowKey="id"
-          size="small"
-          loading={loading}
-          scroll={{ x: 1000 }}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            showTotal: (t) => `共 ${t} 条`,
-            onChange: (p, ps) => {
-              setPage(ps !== pageSize ? 1 : p)
-              if (ps !== pageSize) setPageSize(ps)
-            },
-          }}
-          columns={columns}
-        />
-      </Card>
+      <section className="ws-section-card ws-section-card--flush release-table-card" aria-label="历史评估">
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h2 className="ws-section-title">
+              <ClockCircleOutlined />
+              <span>历史评估 ({total})</span>
+            </h2>
+          </div>
+          <div className="ws-section-actions">
+            <Button icon={<ReloadOutlined />} onClick={() => { void loadData() }}>
+              刷新
+            </Button>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="历史评估表">
+            <Table
+              dataSource={evaluations}
+              rowKey="id"
+              size="small"
+              loading={loading}
+              scroll={{ x: 'max-content' }}
+              pagination={{
+                current: page,
+                pageSize,
+                total,
+                showSizeChanger: true,
+                showTotal: (t) => `共 ${t} 条`,
+                onChange: (p, ps) => {
+                  setPage(ps !== pageSize ? 1 : p)
+                  if (ps !== pageSize) setPageSize(ps)
+                },
+              }}
+              columns={columns}
+            />
+          </div>
+        </div>
+      </section>
 
       {/* View report drawer */}
       <Drawer
@@ -778,20 +798,7 @@ function HistoryTable({
         footer={null}
         width={800}
       >
-        <pre style={{
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-          fontFamily: 'monospace',
-          fontSize: 12,
-          lineHeight: 1.6,
-          maxHeight: 600,
-          overflow: 'auto',
-          background: 'var(--surface-subtle)',
-          border: '1px solid var(--border-subtle)',
-          color: 'var(--text-primary)',
-          padding: 12,
-          borderRadius: 6,
-        }}>
+        <pre className="release-code-block" style={{ maxHeight: 600 }}>
           {jsonText}
         </pre>
       </Modal>
@@ -979,27 +986,33 @@ export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluation
   }
 
   return (
-    <div>
+    <div className="ws-stack">
       {/* Trigger Area */}
-      <Card bordered={false} title="触发评估" style={{ marginBottom: 16 }}>
-        <TriggerFormSelector
-          onTrigger={(v) => { void handleTrigger(v) }}
-          triggerLoading={triggerLoading}
-          defaultWorkflow={aiWorkflowId}
-          workflows={workflows}
-          defaultRange={[dayjs().subtract(30, 'day'), dayjs()]}
-          onWorkflowChange={setAiWorkflowId}
-        />
-      </Card>
+      <section className="ws-section-card" aria-label="触发评估">
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h2 className="ws-section-title">触发评估</h2>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <TriggerFormSelector
+            onTrigger={(v) => { void handleTrigger(v) }}
+            triggerLoading={triggerLoading}
+            defaultWorkflow={aiWorkflowId}
+            workflows={workflows}
+            defaultRange={[dayjs().subtract(30, 'day'), dayjs()]}
+            onWorkflowChange={setAiWorkflowId}
+          />
+        </div>
+      </section>
 
       {(triggerLoading || pendingTask) && (
         <Alert
           type="info"
           showIcon
-          style={{ marginBottom: 16 }}
           message={
             <Space size={8}>
-              <Spin size="small" />
+              <LoadingRing />
               <span>
                 {triggerLoading
                   ? '正在执行 AI 评估，请稍候...'
@@ -1026,7 +1039,6 @@ export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluation
         <Alert
           type="error"
           showIcon
-          style={{ marginBottom: 16 }}
           message="加载最新评估失败"
           description={latestError}
           action={

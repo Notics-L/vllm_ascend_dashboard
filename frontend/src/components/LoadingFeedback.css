@@ -139,7 +139,7 @@
 
 .ant-spin-nested-loading > .ant-spin-container,
 .ant-spin-nested-loading > .ant-spin-container::after {
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--motion-fast) ease-out;
 }
 
 .ant-spin-nested-loading > .ant-spin-blur,
@@ -151,7 +151,7 @@
 .ant-spin-spinning .loading-ring,
 .ant-spin-spinning .ant-spin-text,
 .refresh-progress {
-  animation: loading-feedback-in 120ms ease-out var(--loading-feedback-delay) backwards;
+  animation: loading-feedback-in var(--motion-fast) ease-out var(--loading-feedback-delay) backwards;
 }
 
 @keyframes loading-feedback-in {
@@ -159,16 +159,16 @@
   to { opacity: 1; }
 }
 
+.loading-ring-turn,
+.anticon.anticon-spin {
+  animation: loading-ring-rotate 960ms linear infinite;
+}
+
+@keyframes loading-ring-rotate {
+  to { transform: rotate(1turn); }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .loading-ring-turn,
-  .anticon.anticon-loading.anticon-spin {
-    animation: loading-ring-rotate 960ms linear infinite;
-  }
-
-  @keyframes loading-ring-rotate {
-    to { transform: rotate(1turn); }
-  }
-
   .refresh-progress::before {
     width: 32%;
     animation: refresh-progress-move 1.35s ease-in-out var(--loading-feedback-delay) infinite both;
@@ -181,7 +181,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .anticon.anticon-spin, .anticon.anticon-spin::before, .anticon .anticon-spin,
+  /* Keep busy indicators distinguishable from idle icons at half speed. */
+  .loading-ring-turn,
+  .anticon.anticon-spin {
+    animation-duration: 1.92s;
+  }
+
+  .anticon.anticon-spin::before, .anticon .anticon-spin,
   .ant-skeleton.ant-skeleton-active .ant-skeleton-content :is(.ant-skeleton-title, .ant-skeleton-paragraph > li) {
     animation: none;
   }

@@ -165,6 +165,28 @@ class User(Base):
     model_configs = relationship("ModelConfig", back_populates="creator")
     login_logs = relationship("UserLoginLog", back_populates="user", cascade="all, delete-orphan")
     usage_logs = relationship("FeatureUsageLog", back_populates="user", cascade="all, delete-orphan")
+    oauth_accounts = relationship("UserOAuthAccount", back_populates="user", cascade="all, delete-orphan")
+
+
+class UserOAuthAccount(Base):
+    """第三方 OAuth 账号绑定表（如 GitHub 登录）"""
+    __tablename__ = "user_oauth_accounts"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_user_id", name="uq_user_oauth_provider_uid"),
+        UniqueConstraint("user_id", "provider", name="uq_user_oauth_user_provider"),
+    )
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False)
+    provider_user_id = Column(String(64), nullable=False)
+    provider_login = Column(String(100), nullable=False)
+    provider_email = Column(String(255), nullable=True)
+    avatar_url = Column(String(500), nullable=True)
+    created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
+    updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+    user = relationship("User", back_populates="oauth_accounts")
 
 
 class ModelConfig(Base):
@@ -239,7 +261,7 @@ class CIResult(Base):
     completed_at = Column(TIMESTAMP, index=True)
     duration_seconds = Column(Integer)
     hardware = Column(String(20), index=True)  # A2, A3
-    data = Column(Text)  # 完整的 workflow run 数据
+    data = Column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # 完整的 workflow run 数据
     created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), index=True)
     updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 
@@ -263,7 +285,7 @@ class CIJob(Base):
     runner_labels = Column(Text)  # runner 标签（JSON 格式）
     steps_data = Column(Text)  # job steps 详细信息（JSON 格式）
     logs_url = Column(String(500))  # job 日志 URL
-    data = Column(Text)  # 完整的 job 数据 (LONGTEXT)
+    data = Column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # 完整的 job 数据
     # 每日失败追踪：人工处理状态
     processing_status = Column(String(20), default="未处理", index=True)  # 未处理/处理中/已修复/已关闭
     notes = Column(Text)  # 处理备注

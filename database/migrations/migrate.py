@@ -78,6 +78,7 @@ from database.migrations.upstream_test import run as migrate_upstream_test
 from database.migrations.model_fo_mapping_seed import run as migrate_model_fo_mapping_seed
 from database.migrations.mysql_schema import migrate as migrate_mysql_schema
 from database.migrations.notifications import run as migrate_notifications
+from database.migrations.user_oauth_accounts import run as migrate_user_oauth_accounts
 from database.migrations.users_email_optional import run as migrate_users_email_optional
 from database.migrations.npu_occupancy import run as migrate_npu_occupancy
 from database.migrations.npu_occupancy_current_snapshot import (
@@ -283,6 +284,7 @@ async def migrate() -> None:
     await migrate_ci_workflow_watch_config()
     await migrate_ci_analysis_evaluations()
     notifications_result = await migrate_notifications()
+    await migrate_user_oauth_accounts()
     await migrate_users_email_optional()
     users_after = await _user_count()
     if users_after != users_before:

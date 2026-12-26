@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Alert, Button, Card, Col, Empty, Form, Input, message, Modal, Popconfirm,
-  Row, Select, Space, Statistic, Table, Tag, Tooltip, Typography, Upload,
+  Row, Select, Space, Table, Tag, Tooltip, Typography, Upload,
 } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
@@ -342,16 +342,29 @@ export default function CompatRulesTab() {
   ]
 
   return (
-    <div className="third-party-tab">
-      <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
-        <Col xs={12} md={6}><Card size="small" style={{ height: '100%' }}><Statistic title="规则总数" value={summary?.total ?? total} prefix={<SafetyOutlined />} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={6}><Card size="small" style={{ height: '100%' }}><Statistic title="生效" value={summary?.by_status?.active ?? 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={6}><Card size="small" style={{ height: '100%' }}><Statistic title="草稿" value={summary?.by_status?.draft ?? 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-        <Col xs={12} md={6}><Card size="small" style={{ height: '100%' }}><Statistic title="阻断级" value={summary?.by_severity?.block ?? 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Card></Col>
-      </Row>
+    <div className="third-party-tab ws-stack">
+      <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="配套规则统计">
+        <div className="ws-kpi-item">
+          <div className="ws-kpi-label"><SafetyOutlined /> 规则总数</div>
+          <div className="ws-kpi-value">{summary?.total ?? total}</div>
+        </div>
+        <div className="ws-kpi-item ws-kpi-item--success">
+          <div className="ws-kpi-label"><span className="ws-kpi-dot" /> 生效</div>
+          <div className="ws-kpi-value">{summary?.by_status?.active ?? 0}</div>
+        </div>
+        <div className="ws-kpi-item ws-kpi-item--warning">
+          <div className="ws-kpi-label"><span className="ws-kpi-dot" /> 草稿</div>
+          <div className="ws-kpi-value">{summary?.by_status?.draft ?? 0}</div>
+        </div>
+        <div className="ws-kpi-item ws-kpi-item--danger">
+          <div className="ws-kpi-label"><span className="ws-kpi-dot" /> 阻断级</div>
+          <div className="ws-kpi-value">{summary?.by_severity?.block ?? 0}</div>
+        </div>
+      </section>
 
       <Card
         size="small"
+        variant="borderless"
         title={<Space><SafetyOutlined />配套关系规则</Space>}
         extra={(
           <Space wrap>
@@ -376,20 +389,20 @@ export default function CompatRulesTab() {
             options={Object.entries(severityLabels).map(([value, info]) => ({ value, label: info.label }))} />
         </Space>
 
-        <Table dataSource={rules} rowKey="id" loading={loading} size="small"
-          scroll={{ x: 'max-content' }}
-          pagination={{ pageSize: 20, showTotal: (value) => `共 ${value} 条规则` }}
-          columns={columns}
-          locale={{ emptyText: <Empty description="暂无配套规则，请新增或导入" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }} />
+        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="配套关系规则表">
+          <Table dataSource={rules} rowKey="id" loading={loading} size="small"
+            scroll={{ x: 'max-content' }}
+            pagination={{ pageSize: 20, showTotal: (value) => `共 ${value} 条规则` }}
+            columns={columns}
+            locale={{ emptyText: <Empty description="暂无配套规则，请新增或导入" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }} />
+        </div>
       </Card>
 
-      <div style={{ marginTop: 16 }}>
-        <RuleCandidatesCard onAccepted={loadRules} />
-      </div>
+      <RuleCandidatesCard onAccepted={loadRules} />
 
       <Modal title={editing ? '编辑配套规则' : '新增配套规则'} open={editorOpen}
         onCancel={() => setEditorOpen(false)} onOk={submitEditor}
-        confirmLoading={saving} width={820} destroyOnClose>
+        confirmLoading={saving} width={820} destroyOnHidden>
         <Form form={form} layout="vertical">
           <Row gutter={16}>
             <Col span={12}><Form.Item name="rule_name" label="规则名" rules={[{ required: true, message: '请输入规则名' }]}><Input placeholder="torch-triton-tested-with" /></Form.Item></Col>

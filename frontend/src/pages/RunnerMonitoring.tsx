@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { Alert, Button, Card, Descriptions, Drawer, Empty, Input, Progress, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Drawer, Empty, Input, Progress, Select, Space, Statistic, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts'
 import { useChartPalette, chartTooltipStyle } from '../utils/chartPalette'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
@@ -8,7 +8,7 @@ import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useSearchParams } from 'react-router-dom'
 import ResourceInventoryTab from './resource-inventory/ResourceInventoryTab'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   RunnerInstance,
   RunnerJobFilters,
@@ -133,19 +133,29 @@ const RunnerDetailDrawer = ({
               ) : '-'}
             </Descriptions.Item>
           </Descriptions>
-          <Card size="small" variant="outlined" title="最近任务">
-            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Runner 最近任务">
-              <Table<RunnerJob>
-                rowKey="job_id"
-                size="small"
-                loading={isLoading}
-                dataSource={jobs}
-                columns={columns}
-                scroll={jobs.length > 0 ? { x: 640 } : undefined}
-                pagination={false}
-              />
-            </div>
-          </Card>
+          <section
+            style={{
+              borderTop: '1px solid var(--hairline, var(--border-subtle))',
+              paddingTop: 16,
+            }}
+            aria-label="最近任务"
+          >
+            <h3 className="ws-section-title" style={{ marginBottom: 12 }}>最近任务</h3>
+            {isLoading && jobs.length === 0 ? (
+              <LoadingState layout="section" label="正在加载最近任务…" />
+            ) : (
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Runner 最近任务">
+                <Table<RunnerJob>
+                  rowKey="job_id"
+                  size="small"
+                  dataSource={jobs}
+                  columns={columns}
+                  scroll={jobs.length > 0 ? { x: 640 } : undefined}
+                  pagination={false}
+                />
+              </div>
+            )}
+          </section>
         </Space>
       )}
     </Drawer>
@@ -182,10 +192,11 @@ function RunnerInstances({
     setLabelInput(filters.label || '')
   }, [filters.label])
 
-  const { data, isLoading, error, refetch, isFetching } = useQuery({
+  const { data, isLoading, isPlaceholderData, error, refetch, isFetching } = useQuery({
     queryKey: ['runner-instances', filters],
     queryFn: () => listRunnerInstances(filters),
     refetchInterval: active ? 30_000 : false,
+    placeholderData: keepPreviousData,
   })
 
   const downloadSample = async () => {
@@ -263,12 +274,12 @@ function RunnerInstances({
   return (
     <div className="ws-stack">
       <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="Runner 实例统计">
-        <Statistic title="Runner 总数" loading={isLoading} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="空闲" loading={isLoading} value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="忙碌" loading={isLoading} value={totals.busy || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="离线" loading={isLoading} value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="未知" loading={isLoading} value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="采集时间" loading={isLoading} value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="Runner 总数" loading={isLoading && !data} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="空闲" loading={isLoading && !data} value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="忙碌" loading={isLoading && !data} value={totals.busy || 0} valueStyle={{ color: 'var(--info-text, var(--brand-text, var(--brand-700)))', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="离线" loading={isLoading && !data} value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="未知" loading={isLoading && !data} value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="采集时间" loading={isLoading && !data} value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} />
       </section>
 
       {data?.errors && data.errors.length > 0 && (
@@ -384,12 +395,13 @@ function RunnerInstances({
             <div style={{ padding: 16 }}>
               <Alert type="error" showIcon message="Runner 数据加载失败" description={(error as Error).message} />
             </div>
+          ) : isLoading && !data ? (
+            <LoadingState layout="section" label="正在加载 Runner 实例…" />
           ) : (
-            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Runner 实例列表">
+            <div className={`ws-table-scroll${isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="Runner 实例列表">
               <Table<RunnerInstance>
                 rowKey="runner_id"
                 size="small"
-                loading={isLoading}
                 dataSource={instances}
                 columns={columns}
                 scroll={instances.length > 0 ? { x: 1100 } : undefined}
@@ -612,12 +624,12 @@ function RunnerOverview({ active }: { active: boolean }) {
       {isFetching && !isLoading && <RefreshProgress label="正在刷新 Runner 总览" />}
 
       <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="Runner 运行总览指标">
-        <Statistic title="Runner 总数" loading={isLoading} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="空闲" loading={isLoading} value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="忙碌" loading={isLoading} value={totals.busy || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="离线" loading={isLoading} value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="未知" loading={isLoading} value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="采集时间" loading={isLoading} value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="Runner 总数" loading={isLoading && !data} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="空闲" loading={isLoading && !data} value={totals.idle || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="忙碌" loading={isLoading && !data} value={totals.busy || 0} valueStyle={{ color: 'var(--info-text, var(--brand-text, var(--brand-700)))', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="离线" loading={isLoading && !data} value={totals.offline || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="未知" loading={isLoading && !data} value={totals.unknown || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="采集时间" loading={isLoading && !data} value={formatTime(data?.generated_at)} valueStyle={{ fontSize: 14, fontVariantNumeric: 'tabular-nums' }} />
       </section>
 
       {data?.errors && data.errors.length > 0 && (
@@ -656,10 +668,11 @@ function RunnerJobs({ active }: { active: boolean }) {
   const [filters, setFilters] = useState<RunnerJobFilters>({ status: 'queued', limit: 50 })
   const [repoInput, setRepoInput] = useState('')
   const [poolInput, setPoolInput] = useState('')
-  const { data = [], isLoading, error, refetch, isFetching } = useQuery({
+  const { data = [], isLoading, isPlaceholderData, error, refetch, isFetching } = useQuery({
     queryKey: ['runner-jobs-feed', filters],
     queryFn: () => listRunnerJobFeed(filters),
     refetchInterval: active ? 30_000 : false,
+    placeholderData: keepPreviousData,
   })
 
   const columns: ColumnsType<RunnerJob> = [
@@ -792,12 +805,13 @@ function RunnerJobs({ active }: { active: boolean }) {
             <div style={{ padding: 16 }}>
               <Alert type="error" showIcon message="任务数据加载失败" description={(error as Error).message} />
             </div>
+          ) : isLoading && data.length === 0 ? (
+            <LoadingState layout="section" label="正在加载任务队列…" />
           ) : (
-            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="队列与任务数据表">
+            <div className={`ws-table-scroll${isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="队列与任务数据表">
               <Table<RunnerJob>
                 rowKey="job_id"
                 size="small"
-                loading={isLoading}
                 dataSource={data}
                 columns={columns}
                 scroll={data.length > 0 ? { x: 1050 } : undefined}
@@ -906,12 +920,13 @@ function RunnerPools({ active, onOpenInstances }: { active: boolean; onOpenInsta
             <div style={{ padding: 16 }}>
               <Alert type="error" showIcon message="资源池加载失败" description={(error as Error).message} />
             </div>
+          ) : isLoading && !data ? (
+            <LoadingState layout="section" label="正在加载仓库资源池…" />
           ) : (
             <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="仓库资源池数据表">
               <Table<RunnerRepositoryPool>
                 rowKey="repository"
                 size="small"
-                loading={isLoading}
                 dataSource={pools}
                 columns={columns}
                 scroll={pools.length > 0 ? { x: 1250 } : undefined}
@@ -970,11 +985,11 @@ function RunnerCapacity({ active }: { active: boolean }) {
   return (
     <div className="ws-stack">
       <section className="ws-kpi-band ws-kpi-band--cols-5" aria-label="容量分析统计">
-        <Statistic title="仓库总数" loading={isLoading} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="严重" loading={isLoading} value={totals.critical || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="警告" loading={isLoading} value={totals.warning || 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="提示" loading={isLoading} value={totals.info || 0} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="正常" loading={isLoading} value={totals.ok || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="仓库总数" loading={isLoading && !data} value={totals.total || 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="严重" loading={isLoading && !data} value={totals.critical || 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="警告" loading={isLoading && !data} value={totals.warning || 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="提示" loading={isLoading && !data} value={totals.info || 0} valueStyle={{ color: 'var(--info-text, var(--brand-text, var(--brand-700)))', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="正常" loading={isLoading && !data} value={totals.ok || 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
       </section>
       {error ? (
         <Alert type="error" showIcon message="容量分析加载失败" description={(error as Error).message} />
@@ -995,17 +1010,20 @@ function RunnerCapacity({ active }: { active: boolean }) {
             </div>
           </div>
           <div className="ws-section-body">
-            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="容量建议数据表">
-              <Table<RunnerCapacityItem>
-                rowKey="repository"
-                size="small"
-                loading={isLoading}
-                dataSource={items}
-                columns={columns}
-                scroll={items.length > 0 ? { x: 1200 } : undefined}
-                pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
-              />
-            </div>
+            {isLoading && !data ? (
+              <LoadingState layout="section" label="正在加载容量分析…" />
+            ) : (
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="容量建议数据表">
+                <Table<RunnerCapacityItem>
+                  rowKey="repository"
+                  size="small"
+                  dataSource={items}
+                  columns={columns}
+                  scroll={items.length > 0 ? { x: 1200 } : undefined}
+                  pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
+                />
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -1075,17 +1093,20 @@ function RunnerAlerts({ active }: { active: boolean }) {
             </div>
           </div>
           <div className="ws-section-body">
-            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="实时异常数据表">
-              <Table<RunnerAlert>
-                rowKey="id"
-                size="small"
-                loading={isLoading}
-                dataSource={alerts}
-                columns={columns}
-                scroll={alerts.length > 0 ? { x: 1000 } : undefined}
-                pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
-              />
-            </div>
+            {isLoading && !data ? (
+              <LoadingState layout="section" label="正在加载实时异常…" />
+            ) : (
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="实时异常数据表">
+                <Table<RunnerAlert>
+                  rowKey="id"
+                  size="small"
+                  dataSource={alerts}
+                  columns={columns}
+                  scroll={alerts.length > 0 ? { x: 1000 } : undefined}
+                  pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
+                />
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -1113,6 +1134,7 @@ export default function RunnerMonitoring() {
   return (
     <div className="ws-container-scope ws-stack">
       <Tabs
+        className="workspace-tabs"
         activeKey={activeTab}
         onChange={setActiveTab}
         items={[

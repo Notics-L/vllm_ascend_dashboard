@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import { Space, Tag, Tooltip } from 'antd'
 import {
   CheckCircleOutlined,
@@ -11,6 +12,18 @@ import {
 import type { CIRunJobStats } from '../services/ci'
 
 /**
+ * Dedicated semantic blue tokens for info/running statuses, decoupled from
+ * user-selectable --brand-* accents (so rose/amber accents never read as errors).
+ */
+const INFO_TAG_STYLE: CSSProperties = {
+  color: 'var(--info-text, #0969da)',
+  background: 'var(--info-surface, rgba(9, 105, 218, 0.1))',
+  borderColor: 'var(--info-border, rgba(9, 105, 218, 0.28))',
+}
+
+const isSemanticInfoColor = (color: string) => color === 'blue' || color === 'processing'
+
+/**
  * Render status tag for CI workflow/job status - Stripe Design System
  */
 export const renderStatusTag = (status: string) => {
@@ -20,11 +33,13 @@ export const renderStatusTag = (status: string) => {
     queued: { color: 'default', icon: <ClockCircleOutlined />, text: '等待中' },
   }
   const config = statusMap[status] || { color: 'default', icon: <ClockCircleOutlined />, text: status }
+  const isInfo = isSemanticInfoColor(config.color)
   return (
     <Tag
       color={config.color}
       icon={config.icon}
-      className="stripe-ci-tag"
+      className={isInfo ? 'stripe-ci-tag ci-tag-info' : 'stripe-ci-tag'}
+      style={isInfo ? INFO_TAG_STYLE : undefined}
     >
       {config.text}
     </Tag>
@@ -92,8 +107,13 @@ export const renderHardwareTag = (hardware: string | null) => {
     '310P': 'orange',
   }
   const color = colorMap[hardware] || 'default'
+  const isInfo = isSemanticInfoColor(color)
   return (
-    <Tag color={color} className="stripe-hardware-tag">
+    <Tag
+      color={color}
+      className={isInfo ? 'stripe-hardware-tag ci-tag-info' : 'stripe-hardware-tag'}
+      style={isInfo ? INFO_TAG_STYLE : undefined}
+    >
       {hardware}
     </Tag>
   )
@@ -112,13 +132,25 @@ export const renderRunJobStats = (stats?: CIRunJobStats | null) => {
   ]
   return (
     <Space size={4} wrap>
-      {items.map((item) => (
-        <Tooltip key={item.key} title={`${item.label}：${item.value}`}>
-          <Tag color={item.color} icon={item.icon} style={{ marginInlineEnd: 0, cursor: 'default' }}>
-            <span style={{ paddingInlineStart: 6, fontVariantNumeric: 'tabular-nums' }} aria-label={String(item.value)}>{String(item.value)}</span>
-          </Tag>
-        </Tooltip>
-      ))}
+      {items.map((item) => {
+        const isInfo = isSemanticInfoColor(item.color)
+        return (
+          <Tooltip key={item.key} title={`${item.label}：${item.value}`}>
+            <Tag
+              color={item.color}
+              icon={item.icon}
+              className={isInfo ? 'ci-tag-info' : undefined}
+              style={{
+                marginInlineEnd: 0,
+                cursor: 'default',
+                ...(isInfo ? INFO_TAG_STYLE : undefined),
+              }}
+            >
+              <span style={{ paddingInlineStart: 6, fontVariantNumeric: 'tabular-nums' }} aria-label={String(item.value)}>{String(item.value)}</span>
+            </Tag>
+          </Tooltip>
+        )
+      })}
     </Space>
   )
 }

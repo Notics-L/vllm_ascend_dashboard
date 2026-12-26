@@ -1,7 +1,7 @@
 import type { MenuDataItem } from '@ant-design/pro-components'
 import type { MenuProps } from 'antd'
 import {
-  BarChartOutlined,
+  AppstoreOutlined,
   BellOutlined,
   BugOutlined,
   CheckCircleOutlined,
@@ -23,6 +23,7 @@ import {
   ScheduleOutlined,
   SendOutlined,
   SettingOutlined,
+  TeamOutlined,
 } from '@ant-design/icons'
 
 export type NavItem = MenuDataItem & {
@@ -132,34 +133,72 @@ const navigation: NavItem[] = [
     name: '管理中心',
     access: 'admin',
     children: [
-      { path: '/user-stats', icon: <BarChartOutlined />, name: '用户统计' },
       {
-        path: '/admin', icon: <SettingOutlined />, name: '系统配置',
-        details: {
-          '/admin/ci-board-config': 'CI 看板配置',
-          '/admin/model-board-config': '模型看板配置',
-          '/admin/project-board-config': '项目看板配置',
-          '/admin/resource-dashboard-config': '资源看板配置',
-        },
+        key: 'admin-iam',
+        icon: <TeamOutlined />,
+        name: '用户与权限',
+        children: [
+          { path: '/admin/users', name: '用户管理', access: 'super_admin' },
+          { path: '/admin/users/permissions', name: '权限与授权' },
+          { path: '/admin/users/stats', name: '使用统计' },
+        ],
       },
-      { path: '/admin/github-operations', icon: <GithubOutlined />, name: 'GitHub 操作记录' },
+      {
+        key: 'admin-boards',
+        icon: <AppstoreOutlined />,
+        name: '看板配置',
+        children: [
+          { path: '/admin/project-board-config', name: '项目看板配置' },
+          { path: '/admin/ci-board-config', name: 'CI 看板配置' },
+          { path: '/admin/model-board-config', name: '模型看板配置' },
+          { path: '/admin/resource-dashboard-config', name: '资源看板配置' },
+        ],
+      },
+      { path: '/admin/system', icon: <SettingOutlined />, name: '系统配置', access: 'super_admin' },
       { path: '/admin/notifications', icon: <NotificationOutlined />, name: '通知服务' },
-      { path: '/admin/daily-report', icon: <SendOutlined />, name: '每日运行报告' },
+      { path: '/admin/daily-report', icon: <SendOutlined />, name: '运行日报推送' },
+      { path: '/admin/github-operations', icon: <GithubOutlined />, name: 'GitHub 操作记录' },
     ],
   },
 ]
 
-export function getNavigation(role?: string): NavItem[] {
-  function visible(items: NavItem[]): NavItem[] {
-    return items
-      .filter(item => !item.access || role === 'super_admin' || role === item.access)
-      .map(item => ({
+export interface PageContext {
+  key: string
+  sectionKey: string
+  sectionName: string
+  parents: string[]
+  titles: string[]
+  isDetail: boolean
+}
+
+export function filterNavigationItems(items: NavItem[], role?: string): NavItem[] {
+  const result: NavItem[] = []
+  for (const item of items) {
+    if (item.access && role !== 'super_admin' && role !== item.access) {
+      continue
+    }
+    if (item.children) {
+      const filteredChildren = filterNavigationItems(item.children, role)
+      if (filteredChildren.length === 0) {
+        continue
+      }
+      result.push({
         ...item,
         key: item.key ?? item.path,
-        children: item.children && visible(item.children),
-      }))
+        children: filteredChildren,
+      })
+    } else {
+      result.push({
+        ...item,
+        key: item.key ?? item.path,
+      })
+    }
   }
-  return visible(navigation)
+  return result
+}
+
+export function getNavigation(role?: string): NavItem[] {
+  return filterNavigationItems(navigation, role)
 }
 
 export function getFirstLeafPath(item: NavItem): string | undefined {
@@ -175,13 +214,15 @@ export function getSectionMenu(items: NavItem[], sectionKey: string): NavItem[] 
   return items.find(item => item.key === sectionKey)?.children ?? []
 }
 
-export function getPageContext(items: NavItem[], pathname: string) {
-  let match = {
+export function getPageContext(items: NavItem[], pathname: string): PageContext {
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/'
+  let match: PageContext = {
     key: '/',
     sectionKey: '/',
     sectionName: '运营总览',
-    parents: [] as string[],
+    parents: [],
     titles: ['运营总览'],
+    isDetail: false,
   }
   let length = 0
   function visit(nodes: NavItem[], parents: string[], titles: string[], topSection?: { key: string; name: string }) {
@@ -189,8 +230,17 @@ export function getPageContext(items: NavItem[], pathname: string) {
       const key = item.key!
       const name = item.name!
       const section = topSection ?? { key, name }
-      for (const [path, title] of Object.entries({ ...(item.path && { [item.path]: name }), ...item.details })) {
-        if (path.length > length && (pathname === path || pathname.startsWith(path + '/'))) {
+      const candidates: Array<readonly [string, string, boolean]> = []
+      if (item.path) {
+        candidates.push([item.path, name, false])
+      }
+      if (item.details) {
+        for (const [detailPath, detailTitle] of Object.entries(item.details)) {
+          candidates.push([detailPath, detailTitle, true])
+        }
+      }
+      for (const [path, title, isDetail] of candidates) {
+        if (path.length > length && (normalizedPath === path || normalizedPath.startsWith(path + '/'))) {
           length = path.length
           match = {
             key,
@@ -198,13 +248,14 @@ export function getPageContext(items: NavItem[], pathname: string) {
             sectionName: section.name,
             parents,
             titles: [...titles, title],
+            isDetail,
           }
         }
       }
       if (item.children) visit(item.children, titles.length ? [...parents, key] : parents, [...titles, name], section)
     }
   }
-  if (pathname !== '/') visit(items, [], [])
+  if (normalizedPath !== '/') visit(items, [], [])
   return match
 }
 

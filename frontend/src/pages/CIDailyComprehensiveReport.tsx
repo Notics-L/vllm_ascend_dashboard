@@ -5,11 +5,8 @@ import {
   Button,
   Card,
   Checkbox,
-  Col,
   DatePicker,
-  Row,
   Select,
-  Skeleton,
   Space,
 } from 'antd'
 import {
@@ -29,6 +26,7 @@ import {
   CIReportKpiRow,
   CIReportTrendCard,
 } from '../components/CIReportWidgets'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import {
   buildPresetRange,
   buildWorkflowBranchOptions,
@@ -297,7 +295,7 @@ function CIDailyComprehensiveReport() {
       未分类: p.neutral,
     }
     return (summary?.case_ranking ?? []).slice(0, 10).map((item) => ({
-      name: truncateText(item.name, 22),
+      name: truncateText(item.name, 20),
       fullName: item.name,
       count: item.count,
       category: item.category,
@@ -349,14 +347,11 @@ function CIDailyComprehensiveReport() {
   if (isLoading && !activeReport) {
     return (
       <div className="ci-report-page">
-        <Card bordered={false}><Skeleton active paragraph={{ rows: 2 }} /></Card>
-        <Row gutter={[16, 16]}>
-          {[1, 2, 3].map((idx) => (
-            <Col key={idx} xs={24} md={8}>
-              <Card bordered={false}><Skeleton active paragraph={{ rows: 2 }} /></Card>
-            </Col>
-          ))}
-        </Row>
+        <section className="ws-section-card" aria-label="综合报告加载中">
+          <div className="ws-section-body">
+            <LoadingState layout="section" label="正在加载综合报告..." />
+          </div>
+        </section>
       </div>
     )
   }
@@ -374,8 +369,9 @@ function CIDailyComprehensiveReport() {
   }
 
   return (
-    <div className="ci-report-page">
-      <Card className="ci-report-toolbar-card" bordered={false}>
+    <div className="ci-report-page" style={{ position: 'relative' }} aria-busy={isFetching}>
+      {isFetching && Boolean(activeReport) && <RefreshProgress label="正在刷新综合报告" />}
+      <Card className="ci-report-toolbar-card" variant="borderless">
         <div className="ci-report-toolbar">
           <div className="ci-report-toolbar-group">
             <RangePicker

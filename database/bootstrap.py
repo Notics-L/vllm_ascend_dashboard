@@ -58,6 +58,9 @@ from database.migrations.notifications import (
 from database.migrations.notifications import (
     run as migrate_notifications,
 )
+from database.migrations.user_oauth_accounts import (
+    ensure_user_oauth_accounts,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("database_bootstrap")
@@ -107,6 +110,7 @@ async def create_tables_with_latest_schema() -> None:
         await ensure_view_backed_user_permissions(connection)
         # The ORM target is local users; pre-create the split-DB table against the base table.
         await ensure_notification_contacts(connection, view_only=True)
+        await ensure_user_oauth_accounts(connection, view_only=True)
         await connection.run_sync(Base.metadata.create_all)
     await _ensure_github_cache()
 

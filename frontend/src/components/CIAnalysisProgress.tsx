@@ -4,9 +4,9 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
-  LoadingOutlined,
   RedoOutlined,
 } from '@ant-design/icons'
+import { LoadingRing } from './LoadingFeedback'
 import type { FailureAnalysis } from '../services/failureAnalysis'
 
 const { Text } = Typography
@@ -208,11 +208,15 @@ function formatShortTime(iso?: string): string {
 }
 
 const STATE_ICONS: Record<ActivityState, React.ReactNode> = {
-  done: <CheckCircleOutlined style={{ color: '#15be53' }} />,
-  working: <LoadingOutlined spin style={{ color: '#1677ff' }} />,
-  retry: <RedoOutlined style={{ color: '#faad14' }} />,
-  failed: <CloseCircleOutlined style={{ color: '#ff4d4f' }} />,
-  recorded: <ClockCircleOutlined style={{ color: '#8c8c8c' }} />,
+  done: <CheckCircleOutlined style={{ color: 'var(--status-success)' }} />,
+  working: (
+    <span style={{ color: 'var(--info-text, var(--status-info))', display: 'inline-flex', alignItems: 'center' }}>
+      <LoadingRing />
+    </span>
+  ),
+  retry: <RedoOutlined style={{ color: 'var(--status-warning)' }} />,
+  failed: <CloseCircleOutlined style={{ color: 'var(--status-danger)' }} />,
+  recorded: <ClockCircleOutlined style={{ color: 'var(--text-tertiary)' }} />,
 }
 
 const VISIBLE_LIMIT = 6
@@ -262,14 +266,21 @@ export const CIAnalysisProgressPanel: React.FC<{ analysis: FailureAnalysis }> = 
           : STATE_ICONS.working
 
   const visibleRows = expanded ? rows : rows.slice(-VISIBLE_LIMIT)
+  const bannerSurface = active
+    ? { background: 'var(--info-surface)', borderColor: 'var(--info-border)' }
+    : analysis.analysis_status === 'failed'
+      ? { background: 'var(--danger-surface)', borderColor: 'var(--danger-border)' }
+      : analysis.analysis_status === 'cancelled'
+        ? { background: 'var(--surface-sunken)', borderColor: 'var(--hairline, var(--border-subtle))' }
+        : { background: 'var(--success-surface)', borderColor: 'var(--success-border)' }
 
   return (
     <div
       style={{
-        border: '1px solid #e5e7eb',
+        border: '1px solid var(--hairline, var(--border-subtle))',
         borderRadius: 8,
         padding: '12px 16px',
-        background: '#fafbfc',
+        background: 'var(--surface-subtle)',
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
@@ -286,8 +297,8 @@ export const CIAnalysisProgressPanel: React.FC<{ analysis: FailureAnalysis }> = 
           gap: 8,
           padding: '8px 12px',
           borderRadius: 6,
-          background: active ? '#eff6ff' : analysis.analysis_status === 'failed' ? '#fff2f0' : '#f6ffed',
-          border: `1px solid ${active ? '#bfdbfe' : analysis.analysis_status === 'failed' ? '#ffccc7' : '#b7eb8f'}`,
+          background: bannerSurface.background,
+          border: `1px solid ${bannerSurface.borderColor}`,
           marginBottom: rows.length > 0 ? 10 : 0,
         }}
       >
@@ -326,7 +337,7 @@ export const CIAnalysisProgressPanel: React.FC<{ analysis: FailureAnalysis }> = 
                 fontSize: 13,
                 padding: '4px 6px',
                 borderRadius: 4,
-                background: row.state === 'working' ? '#f0f7ff' : 'transparent',
+                background: row.state === 'working' ? 'var(--info-surface)' : 'transparent',
               }}
             >
               <span style={{ marginTop: 2 }}>{STATE_ICONS[row.state]}</span>

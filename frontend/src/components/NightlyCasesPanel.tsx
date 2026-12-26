@@ -416,7 +416,8 @@ export default function NightlyCasesPanel() {
     {
       title: '模型FO',
       dataIndex: 'model_fo',
-      width: 160,
+      width: 150,
+      fixed: 'right',
       render: (_, row) => (
         <InlineEditableCell
           value={row.model_fo || ''}
@@ -429,7 +430,8 @@ export default function NightlyCasesPanel() {
     {
       title: 'PL',
       dataIndex: 'pl',
-      width: 140,
+      width: 130,
+      fixed: 'right',
       render: (_, row) => (
         <InlineEditableCell
           value={row.pl || ''}
@@ -587,7 +589,7 @@ export default function NightlyCasesPanel() {
           },
           query,
         )}
-        scroll={{ x: 1248 }}
+        scroll={{ x: 1330 }}
       />
       </DailyCasePage>
     </div>

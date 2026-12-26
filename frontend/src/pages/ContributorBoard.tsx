@@ -1,9 +1,10 @@
 import { isAxiosError } from 'axios'
 import { responseErrorText } from '../utils/requestError'
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+import {memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import * as echarts from 'echarts'
 import {useNavigate, useParams} from 'react-router-dom'
+import './ContributorBoard.css'
 
 /** 保存当前 tab/repo 到 sessionStorage 以便详情页返回时恢复，然后导航到详情页 */
 function navigateToDetail(navigate: ReturnType<typeof useNavigate>, login: string, tab: string, repo: string | undefined) {
@@ -21,7 +22,6 @@ import {
   Col,
   DatePicker,
   Descriptions,
-  Divider,
   Empty,
   Form,
   Input,
@@ -36,7 +36,6 @@ import {
   Select,
   Slider,
   Space,
-  Spin,
   Statistic,
   Switch,
   Table,
@@ -144,7 +143,74 @@ import { getLLMProviders, type LLMProvider } from '../services/dailySummary'
 import MarkdownRenderer from '../components/MarkdownRenderer'
 import { useChartPalette, type ChartPalette } from '../utils/chartPalette'
 
-const { Title, Text, Paragraph } = Typography
+const { Text, Paragraph } = Typography
+
+const EMPTY_CELL = <span className="cb-empty-cell">—</span>
+
+const ECHARTS_TOOLTIP_EXTRA_CSS = 'border-radius: 8px; box-shadow: var(--shadow-md);'
+
+const EMPTY_LOGIN_SET = new Set<string>()
+
+const inFlightCbRequests = new Map<string, Promise<unknown>>()
+
+function dedupCbFetch<T>(key: string, fetcher: () => Promise<T>, force = false): Promise<T> {
+  if (!force) {
+    const existing = inFlightCbRequests.get(key)
+    if (existing) return existing as Promise<T>
+  }
+  const promise = fetcher().finally(() => {
+    if (inFlightCbRequests.get(key) === promise) {
+      inFlightCbRequests.delete(key)
+    }
+  })
+  inFlightCbRequests.set(key, promise)
+  return promise
+}
+
+function useEChartsInstance(
+  containerRef: RefObject<HTMLDivElement | null>,
+  onInit?: (inst: echarts.ECharts) => void,
+) {
+  const instRef = useRef<echarts.ECharts | null>(null)
+  const onInitRef = useRef(onInit)
+  onInitRef.current = onInit
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+
+    const inst = echarts.init(el)
+    instRef.current = inst
+    onInitRef.current?.(inst)
+
+    let rafId = 0
+    const safeResize = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        if (!inst.isDisposed() && el.clientWidth > 0 && el.clientHeight > 0) {
+          inst.resize()
+        }
+      })
+    }
+
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(safeResize)
+      : null
+    observer?.observe(el)
+    window.addEventListener('resize', safeResize)
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      observer?.disconnect()
+      window.removeEventListener('resize', safeResize)
+      inst.dispose()
+      instRef.current = null
+    }
+  }, [containerRef])
+
+  return instRef
+}
 
 const LEGACY_WEIGHT_LABELS: Record<string, string> = {
   bugfix_weight: '缺陷修复',
@@ -193,7 +259,7 @@ const distributionLabels: Record<string, string> = {
 const quadrantCssColors: Record<string, string> = {
   INCENTIVE: 'var(--status-success)',
   IMPROVE: 'var(--status-warning)',
-  ENCOURAGE: 'var(--brand-600)',
+  ENCOURAGE: 'var(--brand-text, var(--brand-700))',
   REPLACE: 'var(--status-danger)',
 }
 
@@ -263,275 +329,228 @@ type ScatterDataPoint = {
   quadrant: string
 }
 
-const axisOptions = [
+const baseAxisOptions = [
+  { label: '检视参与率', value: 'review_ratio' },
   { label: '出错评分', value: 'error_score' },
   { label: '检视次数', value: 'review_count' },
-  { label: 'PR合并数', value: 'merged_pr_count' },
+  { label: 'PR 合并数', value: 'merged_pr_count' },
   { label: '代码行数', value: 'code_additions' },
 ]
 
 const axisLabels: Record<string, string> = {
+  review_ratio: '检视参与率',
+  review_rate: '检视参与率',
   error_score: '出错评分',
   review_count: '检视次数',
-  merged_pr_count: 'PR合并数',
+  merged_pr_count: 'PR 合并数',
   code_additions: '代码行数',
+  low_activity_score: '低活跃度分',
 }
 
 type ViewMode = 'single' | 'quad'
+
+type AxisMetricKind = 'ratio' | 'percent100' | 'score100' | 'count' | 'numeric'
+
+interface AxisBounds {
+  min: number
+  max: number
+  interval?: number
+  clampedHighCount: number
+  clampedLowCount: number
+  formatTick: (val: number) => string
+  formatValue: (val: number) => string
+}
+
+function percentileSorted(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1))
+  return sorted[idx]
+}
+
+function niceStep(range: number, targetIntervals = 5): number {
+  if (range <= 0 || !Number.isFinite(range)) return 1
+  const rough = range / targetIntervals
+  const mag = 10 ** Math.floor(Math.log10(rough))
+  const norm = rough / mag
+  let mult = 10
+  if (norm <= 1) mult = 1
+  else if (norm <= 2) mult = 2
+  else if (norm <= 2.5) mult = 2.5
+  else if (norm <= 5) mult = 5
+  return Number((mult * mag).toPrecision(6))
+}
+
+function inferAxisKind(metricKey: string | undefined, rawMin: number, rawMax: number, explicit?: AxisMetricKind): AxisMetricKind {
+  if (explicit) return explicit
+  const key = (metricKey ?? '').toLowerCase()
+  if (key.includes('rate') || key.includes('ratio')) {
+    if (rawMin >= 0 && rawMax <= 1.0001) return 'ratio'
+    if (rawMin >= 0 && rawMax <= 100.0001) return 'percent100'
+    return 'numeric'
+  }
+  if (key === 'contribution_score' || key === 'low_activity_score') {
+    return rawMin >= 0 && rawMax <= 100.0001 ? 'score100' : 'numeric'
+  }
+  if (key === 'review_count' || key === 'merged_pr_count' || key === 'code_additions') {
+    return 'count'
+  }
+  return 'numeric'
+}
+
+function makeAxisFormatters(kind: AxisMetricKind, maxVal: number): {
+  formatTick: (val: number) => string
+  formatValue: (val: number) => string
+} {
+  if (kind === 'ratio') {
+    const decimals = maxVal < 0.1 ? 1 : 0
+    return {
+      formatTick: (v: number) => `${(v * 100).toFixed(decimals)}%`,
+      formatValue: (v: number) => `${(v * 100).toFixed(1)}%`,
+    }
+  }
+  if (kind === 'percent100') {
+    return {
+      formatTick: (v: number) => `${Number(v.toFixed(1))}%`,
+      formatValue: (v: number) => `${v.toFixed(1)}%`,
+    }
+  }
+  if (kind === 'count') {
+    return {
+      formatTick: (v: number) => (Math.abs(v) >= 10000 ? `${Number((v / 1000).toFixed(1))}k` : `${Math.round(v)}`),
+      formatValue: (v: number) => Math.round(v).toLocaleString(),
+    }
+  }
+  return {
+    formatTick: (v: number) => (Math.abs(v) >= 10000 ? `${Number((v / 1000).toFixed(1))}k` : `${Number(v.toFixed(2))}`),
+    formatValue: (v: number) => v.toFixed(1),
+  }
+}
+
+/**
+ * Fit an axis domain to the active metric's real data range with a P99 outlier guard,
+ * ~9% headroom, clean nice ticks, and percentage/ratio bounds ([0, 1] or [0, 100]).
+ */
+function computeAxisBounds(
+  values: number[],
+  opts?: { metricKey?: string; kind?: AxisMetricKind; anchorZero?: boolean },
+): AxisBounds {
+  const finite = values.filter(Number.isFinite)
+  const anchorZero = opts?.anchorZero ?? true
+  if (finite.length === 0) {
+    const kind = inferAxisKind(opts?.metricKey, 0, 1, opts?.kind)
+    const fallbackMax = kind === 'ratio' ? 1 : kind === 'percent100' || kind === 'score100' ? 100 : 10
+    const { formatTick, formatValue } = makeAxisFormatters(kind, fallbackMax)
+    return { min: 0, max: fallbackMax, interval: fallbackMax / 5, clampedHighCount: 0, clampedLowCount: 0, formatTick, formatValue }
+  }
+
+  const sorted = [...finite].sort((a, b) => a - b)
+  const rawMin = sorted[0]
+  const rawMax = sorted[sorted.length - 1]
+  const kind = inferAxisKind(opts?.metricKey, rawMin, rawMax, opts?.kind)
+
+  const cap = kind === 'ratio' ? 1 : (kind === 'percent100' || kind === 'score100') ? 100 : undefined
+  const floor = rawMin >= 0 ? 0 : undefined
+
+  const p99 = percentileSorted(sorted, 0.99)
+  const useHighGuard = sorted.length >= 20 && p99 > 0 && rawMax > p99 * 1.5
+  const effectiveMax = useHighGuard ? p99 : rawMax
+
+  const p01 = percentileSorted(sorted, 0.01)
+  const useLowGuard = sorted.length >= 20 && rawMin < 0 && p01 < 0 && rawMin < p01 * 1.5
+  const effectiveMin = useLowGuard ? p01 : rawMin
+
+  let baseMin = effectiveMin
+  if (floor === 0) {
+    baseMin = anchorZero || effectiveMin < effectiveMax * 0.25 ? 0 : effectiveMin
+  }
+
+  if (effectiveMax <= baseMin) {
+    if (effectiveMax === 0) {
+      const zeroMax = kind === 'ratio' ? 1 : kind === 'percent100' || kind === 'score100' ? 100 : 10
+      const { formatTick, formatValue } = makeAxisFormatters(kind, zeroMax)
+      return { min: 0, max: zeroMax, interval: zeroMax / 5, clampedHighCount: 0, clampedLowCount: 0, formatTick, formatValue }
+    }
+    const singlePad = Math.abs(effectiveMax) * 0.2
+    const min = floor === 0 ? 0 : Number((effectiveMax - singlePad).toPrecision(6))
+    const targetMax = cap != null ? Math.min(cap, effectiveMax + singlePad) : effectiveMax + singlePad
+    let step = niceStep(targetMax - min, 4)
+    if (kind === 'count' && targetMax >= 4 && step < 1) step = 1
+    let max = Number((Math.ceil(targetMax / step) * step).toPrecision(6))
+    if (cap != null && max > cap) max = cap
+    const { formatTick, formatValue } = makeAxisFormatters(kind, max)
+    return { min, max, interval: undefined, clampedHighCount: 0, clampedLowCount: 0, formatTick, formatValue }
+  }
+
+  const span = effectiveMax - baseMin
+  const headroom = span * 0.09
+  let paddedMax = effectiveMax + headroom
+  if (cap != null && effectiveMax <= cap) {
+    paddedMax = Math.min(cap, paddedMax)
+  }
+  let paddedMin = baseMin > 0 ? Math.max(0, baseMin - span * 0.08) : (baseMin < 0 ? baseMin - headroom : 0)
+  if (floor === 0 && paddedMin < paddedMax * 0.12) {
+    paddedMin = 0
+  }
+
+  let step = niceStep(paddedMax - paddedMin, 5)
+  if (kind === 'count' && paddedMax >= 4 && step < 1) step = 1
+
+  let niceMin = paddedMin === 0 ? 0 : Number((Math.floor(paddedMin / step) * step).toPrecision(6))
+  if (floor != null) niceMin = Math.max(floor, niceMin)
+
+  let niceMax = Number((Math.ceil(paddedMax / step) * step).toPrecision(6))
+  if (cap != null && effectiveMax <= cap && niceMax > cap) {
+    niceMax = cap
+    step = niceStep(niceMax - niceMin, 5)
+    if (kind === 'count' && niceMax >= 4 && step < 1) step = 1
+    if (niceMin > 0) {
+      niceMin = Math.max(floor ?? -Infinity, Number((Math.floor(niceMin / step) * step).toPrecision(6)))
+    }
+  }
+
+  const ratio = (niceMax - niceMin) / step
+  const exactInterval = Math.abs(ratio - Math.round(ratio)) < 1e-6 && Math.round(ratio) <= 6 ? step : undefined
+
+  const clampedHighCount = finite.filter(v => v > niceMax).length
+  const clampedLowCount = finite.filter(v => v < niceMin).length
+  const { formatTick, formatValue } = makeAxisFormatters(kind, niceMax)
+
+  return {
+    min: niceMin,
+    max: niceMax,
+    interval: exactInterval,
+    clampedHighCount,
+    clampedLowCount,
+    formatTick,
+    formatValue,
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /*  独立 ECharts 散点图组件 — 各自管理实例生命周期                      */
 /* ------------------------------------------------------------------ */
 
-function SingleChart({
-  data,
-  yLabel,
-  highlightedLogins,
-  height = 750,
-  sourceTab = 'quadrant',
-}: {
-  data: ScatterDataPoint[];
-  yLabel: string;
-  quadX: number;
-  quadY: number;
-  highlightedLogins: Set<string>;
-  height?: number;
-  sourceTab?: string;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const navigate = useNavigate()
-  const disabledQuadsRef = useRef(new Set<string>())
-  const p = useChartPalette()
-  const qColors = useMemo(() => getQuadrantChartColors(p), [p])
-
-  const buildOption = useCallback((disabled: Set<string>): echarts.EChartsOption | null => {
-    let filtered = data
-    if (highlightedLogins.size > 0) {
-      filtered = filtered.filter(pt => highlightedLogins.has(pt.login))
-    }
-    if (disabled.size > 0 && highlightedLogins.size === 0) {
-      filtered = filtered.filter(pt => !disabled.has(pt.quadrant))
-    }
-    if (filtered.length === 0) return null
-
-    const fXMax = Math.max(...filtered.map(pt => pt.x), 1)
-    const fYMax = Math.max(...filtered.map(pt => pt.y), 1)
-    const xMax = Math.ceil((fXMax + 1) * 1.15)
-    const yMax = Math.max(15, Math.ceil((fYMax + 1) * 1.15))
-
-    const series: echarts.SeriesOption[] = []
-    const allQuads = ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
-    for (const q of allQuads) {
-      const qData = filtered.filter(pt => pt.quadrant === q)
-      series.push({
-        type: 'scatter',
-        name: distributionLabels[q],
-        symbolSize: () => highlightedLogins.size > 0 ? 10 : 8,
-        data: qData.length === 0 ? [] : qData.map((pt, idx) => {
-          const isHighlighted = highlightedLogins.has(pt.login)
-          return {
-            value: [pt.x, pt.y, pt.z, idx],
-            login: pt.login,
-            quadrant: pt.quadrant,
-            itemStyle: {
-              color: qColors[q],
-              opacity: highlightedLogins.size === 0 || isHighlighted ? 0.9 : 0.15,
-            },
-          }
-        }),
-      })
-    }
-
-    return {
-      tooltip: {
-        trigger: 'item',
-        backgroundColor: p.tooltipBg,
-        borderColor: p.tooltipBorder,
-        textStyle: { color: p.text },
-        formatter: (params) => {
-          const raw = (Array.isArray(params) ? params[0] : params).data
-          if (!isScatterDatum(raw)) return ''
-          const [xVal, yVal, zVal] = raw.value
-          const login = raw.login
-          const quadrant = raw.quadrant
-          if (!login) return ''
-          const isMatch = highlightedLogins.has(login)
-          return `
-            <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
-              <img src="https://avatars.githubusercontent.com/${login}" style="width:20px;height:20px;border-radius:50%;" />
-              <strong>${login}</strong>
-              ${isMatch ? `<span style="background:${p.brandSoft};border:1px solid ${p.brand};color:${p.brand};padding:1px 8px;border-radius:4px;font-size:12px;font-weight:bold;margin-left:6px;">匹配</span>` : ''}
-            </div>
-            <div style="border-top:1px solid ${p.tooltipBorder};padding-top:6px;">
-              贡献分数: <b>${xVal.toFixed(1)}</b><br/>
-              ${yLabel}: <b>${yVal.toFixed(1)}</b><br/>
-              合并 PR: <b>${zVal}</b><br/>
-              象限: <span style="color:${qColors[quadrant]};font-weight:bold">${distributionLabels[quadrant] || quadrant}</span>
-            </div>
-          `
-        },
-      },
-      legend: {
-        orient: 'horizontal',
-        bottom: 0,
-        data: allQuads.map(q => ({
-          name: distributionLabels[q],
-          itemStyle: { color: qColors[q] },
-        })),
-        textStyle: { fontSize: 12, color: p.textTertiary },
-        itemGap: 24,
-        itemWidth: 12,
-        itemHeight: 12,
-        selected: Object.fromEntries(allQuads.map(q => [distributionLabels[q], !disabled.has(q)])),
-      },
-      grid: {
-        left: 60,
-        right: 16,
-        top: 10,
-        bottom: 40,
-      },
-      xAxis: {
-        type: 'value',
-        nameLocation: 'middle',
-        nameGap: 36,
-        min: 0,
-        max: xMax,
-        axisLine: { lineStyle: { color: p.axis } },
-        axisTick: { show: false },
-        axisLabel: { color: p.textTertiary },
-        nameTextStyle: { color: p.textSecondary },
-        splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
-        scale: true,
-      },
-      yAxis: {
-        type: 'value',
-        name: yLabel,
-        nameLocation: 'middle',
-        nameGap: 44,
-        min: 0,
-        max: yMax,
-        axisLine: { lineStyle: { color: p.axis } },
-        axisTick: { show: false },
-        axisLabel: { color: p.textTertiary },
-        nameTextStyle: { color: p.textSecondary },
-        splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
-        scale: true,
-      },
-      dataZoom: [
-        { type: 'inside', xAxisIndex: 0, filterMode: 'filter', zoomOnMouseWheel: true, moveOnMouseWheel: true },
-        { type: 'inside', yAxisIndex: 0, filterMode: 'filter', zoomOnMouseWheel: true, moveOnMouseWheel: true },
-      ],
-      series,
-      graphic: [],
-    }
-  }, [data, yLabel, highlightedLogins, p, qColors])
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-
-    const inst = echarts.init(el)
-    const opt = buildOption(disabledQuadsRef.current)
-    if (opt) inst.setOption(opt, true)
-
-    inst.on('click', (params) => {
-      if (isScatterDatum(params.data) && params.data.login) navigateToDetail(navigate, params.data.login, sourceTab, undefined)
-    })
-
-    inst.on('legendselectchanged', (params) => {
-      if (!params || typeof params !== 'object' || !('selected' in params) || !params.selected || typeof params.selected !== 'object') return
-      const selected = new Map(Object.entries(params.selected))
-      const newDisabled = new Set<string>()
-      for (const q of ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']) {
-        if (!selected.get(distributionLabels[q])) {
-          newDisabled.add(q)
-        }
-      }
-      disabledQuadsRef.current = newDisabled
-      const newOpt = buildOption(newDisabled)
-      if (newOpt) inst.setOption(newOpt, true)
-    })
-
-    const onResize = () => inst.resize()
-    window.addEventListener('resize', onResize)
-
-    return () => {
-      window.removeEventListener('resize', onResize)
-      inst.dispose()
-    }
-  }, [buildOption, navigate, sourceTab])
-
-  return <div ref={containerRef} style={{ height, width: '100%' }} />
-}
-
-function QuadSubChart({
-  option,
-  title,
-  color,
-  count,
-  height = 350,
-}: {
-  option: echarts.EChartsOption | null;
-  title: string;
-  color: string;
-  count: number;
-  height?: number;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-
-    const inst = echarts.init(el)
-    if (option) inst.setOption(option, true)
-
-    inst.on('click', (params) => {
-      if (isScatterDatum(params.data) && params.data.login) navigateToDetail(navigate, params.data.login, title.toLowerCase(), undefined)
-    })
-
-    const onResize = () => inst.resize()
-    window.addEventListener('resize', onResize)
-
-    return () => {
-      window.removeEventListener('resize', onResize)
-      inst.dispose()
-    }
-  }, [option, navigate, title])
-
-  return (
-    <Card
-      size="small"
-      title={
-        <span>
-          <span
-            style={{
-              display: 'inline-block',
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              backgroundColor: color,
-              marginRight: 6,
-            }}
-          />
-          {title} ({count})
-        </span>
-      }
-      style={{ width: '100%' }}
-      styles={{ body: { padding: '4px 8px 8px' } }}
-    >
-      <div ref={containerRef} style={{ height, width: '100%' }} />
-    </Card>
-  )
-}
-
 const quadOrder = ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
 
-function isScatterDatum(data: unknown): data is { value: number[]; login: string; quadrant: string } {
+interface ScatterOptionResult {
+  option: echarts.EChartsOption | null
+  clampedCount: number
+}
+
+function isScatterDatum(data: unknown): data is {
+  value: number[]
+  rawX: number
+  rawY: number
+  clamped: boolean
+  login: string
+  quadrant: string
+} {
   return typeof data === 'object' && data !== null
     && 'value' in data && Array.isArray(data.value) && data.value.length >= 3
     && data.value.every((value) => typeof value === 'number')
+    && 'rawX' in data && typeof data.rawX === 'number'
+    && 'rawY' in data && typeof data.rawY === 'number'
+    && 'clamped' in data && typeof data.clamped === 'boolean'
     && 'login' in data && typeof data.login === 'string'
     && 'quadrant' in data && typeof data.quadrant === 'string'
 }
@@ -539,69 +558,90 @@ function isScatterDatum(data: unknown): data is { value: number[]; login: string
 function buildScatterOption(
   data: ScatterDataPoint[],
   yLabel: string,
-  quadX: number,
-  quadY: number,
+  yMetricKey: string,
   highlightedLogins: Set<string>,
   palette: ChartPalette,
-  quadFilter?: string,
-  isSearchMode?: boolean,
-  showXAxisName?: boolean,
-): echarts.EChartsOption | null {
+  options?: {
+    quadFilter?: string
+    disabledQuads?: Set<string>
+    showXAxisName?: boolean
+  },
+): ScatterOptionResult {
+  const quadFilter = options?.quadFilter
+  const disabledQuads = options?.disabledQuads
+  const showXAxisName = options?.showXAxisName ?? !quadFilter
   const qColors = getQuadrantChartColors(palette)
-  let filtered = quadFilter ? data.filter(pt => pt.quadrant === quadFilter) : data
 
-  if (isSearchMode && filtered.length > 0) {
+  let filtered = quadFilter ? data.filter(pt => pt.quadrant === quadFilter) : data
+  if (highlightedLogins.size > 0) {
     filtered = filtered.filter(pt => highlightedLogins.has(pt.login))
+  } else if (disabledQuads && disabledQuads.size > 0 && !quadFilter) {
+    filtered = filtered.filter(pt => !disabledQuads.has(pt.quadrant))
   }
 
   if (filtered.length === 0) {
-    return null
+    return { option: null, clampedCount: 0 }
   }
 
-  const fXMax = Math.max(...filtered.map(pt => pt.x), 1)
-  const fYMax = Math.max(...filtered.map(pt => pt.y), 1)
+  const xBounds = computeAxisBounds(filtered.map(pt => pt.x), {
+    metricKey: 'contribution_score',
+    anchorZero: !quadFilter,
+  })
+  const yBounds = computeAxisBounds(filtered.map(pt => pt.y), {
+    metricKey: yMetricKey,
+    anchorZero: !quadFilter,
+  })
 
-  const xMax = Math.ceil((fXMax + 1) * 1.15)
-  const yMax = Math.max(15, Math.ceil((fYMax + 1) * 1.15))
-
+  let clampedPointCount = 0
   const series: echarts.SeriesOption[] = []
-  const quadsToShow = quadFilter ? [quadFilter] : ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE']
+  const quadsToShow = quadFilter ? [quadFilter] : quadOrder
 
   for (const q of quadsToShow) {
     const qData = filtered.filter(pt => pt.quadrant === q)
-    if (qData.length === 0 && !quadFilter) continue
+    if (qData.length === 0 && quadFilter) continue
 
     series.push({
       type: 'scatter',
       name: distributionLabels[q],
-      symbolSize: () => isSearchMode && qData.length <= 20 ? 12 : (highlightedLogins.size > 0 ? 10 : 8),
+      symbolSize: () => (highlightedLogins.size > 0 && qData.length <= 20 ? 11 : highlightedLogins.size > 0 ? 10 : 7),
       data: qData.map((pt, idx) => {
+        const plotX = Math.min(Math.max(pt.x, xBounds.min), xBounds.max)
+        const plotY = Math.min(Math.max(pt.y, yBounds.min), yBounds.max)
+        const clamped = plotX !== pt.x || plotY !== pt.y
+        if (clamped) clampedPointCount += 1
         const isHighlighted = highlightedLogins.has(pt.login)
         return {
-          value: [pt.x, pt.y, pt.z, idx],
+          value: [plotX, plotY, pt.z, idx],
+          rawX: pt.x,
+          rawY: pt.y,
+          clamped,
           login: pt.login,
           quadrant: pt.quadrant,
           itemStyle: {
             color: qColors[q],
-            opacity: highlightedLogins.size === 0 || isHighlighted ? 0.9 : 0.15,
+            opacity: highlightedLogins.size === 0 || isHighlighted ? 0.88 : 0.16,
+            borderColor: clamped ? palette.text : undefined,
+            borderWidth: clamped ? 1.5 : 0,
           },
         }
       }),
     })
   }
 
-  return {
+  const option: echarts.EChartsOption = {
+    animation: false,
     tooltip: {
       trigger: 'item',
       backgroundColor: palette.tooltipBg,
       borderColor: palette.tooltipBorder,
-      textStyle: { color: palette.text },
+      borderWidth: 1,
+      textStyle: { color: palette.text, fontSize: 12 },
+      extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
       formatter: (params) => {
         const raw = (Array.isArray(params) ? params[0] : params).data
         if (!isScatterDatum(raw)) return ''
-        const [xVal, yVal, zVal] = raw.value
-        const login = raw.login
-        const quadrant = raw.quadrant
+        const [, , zVal] = raw.value
+        const { login, quadrant, rawX, rawY, clamped } = raw
         if (!login) return ''
         const isMatch = highlightedLogins.has(login)
         return `
@@ -611,8 +651,8 @@ function buildScatterOption(
             ${isMatch ? `<span style="background:${palette.brandSoft};border:1px solid ${palette.brand};color:${palette.brand};padding:1px 6px;border-radius:4px;font-size:11px;font-weight:bold;">匹配</span>` : ''}
           </div>
           <div style="border-top:1px solid ${palette.tooltipBorder};padding-top:6px;">
-            贡献分数: <b>${xVal.toFixed(1)}</b><br/>
-            ${yLabel}: <b>${yVal.toFixed(1)}</b><br/>
+            贡献分数: <b>${xBounds.formatValue(rawX)}</b><br/>
+            ${yLabel}: <b>${yBounds.formatValue(rawY)}</b>${clamped ? ' <span style="opacity:0.75">(贴边显示)</span>' : ''}<br/>
             合并 PR: <b>${zVal}</b><br/>
             象限: <span style="color:${qColors[quadrant]};font-weight:bold">${distributionLabels[quadrant] || quadrant}</span>
           </div>
@@ -622,48 +662,59 @@ function buildScatterOption(
     legend: quadFilter ? undefined : {
       orient: 'horizontal',
       bottom: 0,
-      data: ['INCENTIVE', 'ENCOURAGE', 'IMPROVE', 'REPLACE'].map(q => ({
+      data: quadOrder.map(q => ({
         name: distributionLabels[q],
         itemStyle: { color: qColors[q] },
       })),
       textStyle: { fontSize: 12, color: palette.textTertiary },
-      itemGap: 24,
-      itemWidth: 12,
-      itemHeight: 12,
+      itemGap: 20,
+      itemWidth: 10,
+      itemHeight: 10,
+      selected: disabledQuads
+        ? Object.fromEntries(quadOrder.map(q => [distributionLabels[q], !disabledQuads.has(q)]))
+        : undefined,
     },
     grid: {
       left: 60,
-      right: quadFilter ? 12 : 16,
-      top: quadFilter ? 8 : 10,
-      bottom: quadFilter ? 16 : 40,
+      right: quadFilter ? 14 : 20,
+      top: 14,
+      bottom: quadFilter ? 28 : 58,
     },
     xAxis: {
       type: 'value',
       name: showXAxisName ? '贡献分数' : undefined,
       nameLocation: 'middle',
-      nameGap: 36,
-      min: 0,
-      max: xMax,
+      nameGap: 22,
+      min: xBounds.min,
+      max: xBounds.max,
+      interval: xBounds.interval,
       axisLine: { lineStyle: { color: palette.axis } },
       axisTick: { show: false },
-      axisLabel: { color: palette.textTertiary },
-      nameTextStyle: { color: palette.textSecondary },
+      axisLabel: {
+        color: palette.textTertiary,
+        fontSize: 12,
+        formatter: (val: number) => xBounds.formatTick(val),
+      },
+      nameTextStyle: { color: palette.textSecondary, fontSize: 12 },
       splitLine: { lineStyle: { type: 'dashed', color: palette.grid } },
-      scale: true,
     },
     yAxis: {
       type: 'value',
       name: yLabel,
       nameLocation: 'middle',
       nameGap: 44,
-      min: 0,
-      max: yMax,
+      min: yBounds.min,
+      max: yBounds.max,
+      interval: yBounds.interval,
       axisLine: { lineStyle: { color: palette.axis } },
       axisTick: { show: false },
-      axisLabel: { color: palette.textTertiary },
-      nameTextStyle: { color: palette.textSecondary },
+      axisLabel: {
+        color: palette.textTertiary,
+        fontSize: 12,
+        formatter: (val: number) => yBounds.formatTick(val),
+      },
+      nameTextStyle: { color: palette.textSecondary, fontSize: 12 },
       splitLine: { lineStyle: { type: 'dashed', color: palette.grid } },
-      scale: true,
     },
     dataZoom: [
       { type: 'inside', xAxisIndex: 0, filterMode: 'filter', zoomOnMouseWheel: true, moveOnMouseWheel: true },
@@ -672,103 +723,260 @@ function buildScatterOption(
     series,
     graphic: [],
   }
+
+  return { option, clampedCount: clampedPointCount }
 }
 
-function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; selectedRepo?: string }) {
+function SingleChart({
+  data,
+  yLabel,
+  yMetricKey,
+  highlightedLogins,
+  height = 400,
+  sourceTab = 'quadrant',
+}: {
+  data: ScatterDataPoint[];
+  yLabel: string;
+  yMetricKey: string;
+  highlightedLogins: Set<string>;
+  height?: number;
+  sourceTab?: string;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const navigate = useNavigate()
+  const navigateRef = useRef(navigate)
+  navigateRef.current = navigate
+  const sourceTabRef = useRef(sourceTab)
+  sourceTabRef.current = sourceTab
+  const [disabledQuads, setDisabledQuads] = useState<Set<string>>(() => new Set())
+  const p = useChartPalette()
+
+  const { option, clampedCount } = useMemo(
+    () => buildScatterOption(data, yLabel, yMetricKey, highlightedLogins, p, { disabledQuads, showXAxisName: true }),
+    [data, yLabel, yMetricKey, highlightedLogins, p, disabledQuads],
+  )
+
+  const instRef = useEChartsInstance(containerRef, (inst) => {
+    inst.on('click', (params) => {
+      if (isScatterDatum(params.data) && params.data.login) {
+        navigateToDetail(navigateRef.current, params.data.login, sourceTabRef.current, undefined)
+      }
+    })
+
+    inst.on('legendselectchanged', (params) => {
+      if (!params || typeof params !== 'object' || !('selected' in params) || !params.selected || typeof params.selected !== 'object') return
+      const selected = new Map(Object.entries(params.selected))
+      const newDisabled = new Set<string>()
+      for (const q of quadOrder) {
+        if (!selected.get(distributionLabels[q])) {
+          newDisabled.add(q)
+        }
+      }
+      setDisabledQuads((prev) => {
+        if (prev.size === newDisabled.size && Array.from(prev).every(q => newDisabled.has(q))) {
+          return prev
+        }
+        return newDisabled
+      })
+    })
+  })
+
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    if (option) {
+      inst.setOption(option, { notMerge: true })
+    } else {
+      inst.clear()
+    }
+  }, [instRef, option])
+
+  return (
+    <div>
+      <div ref={containerRef} className="cb-scatter-canvas" style={{ height }} />
+      {clampedCount > 0 && (
+        <div className="cb-scatter-note">
+          坐标轴已按 P99 自动适配数据分布，{clampedCount} 个极端值已贴边显示（悬停查看原值）
+        </div>
+      )}
+    </div>
+  )
+}
+
+function QuadSubChart({
+  option,
+  title,
+  color,
+  count,
+  height = 280,
+}: {
+  option: echarts.EChartsOption | null;
+  title: string;
+  color: string;
+  count: number;
+  height?: number;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const navigate = useNavigate()
+  const navigateRef = useRef(navigate)
+  navigateRef.current = navigate
+  const titleRef = useRef(title)
+  titleRef.current = title
+
+  const instRef = useEChartsInstance(containerRef, (inst) => {
+    inst.on('click', (params) => {
+      if (isScatterDatum(params.data) && params.data.login) {
+        navigateToDetail(navigateRef.current, params.data.login, titleRef.current.toLowerCase(), undefined)
+      }
+    })
+  })
+
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    if (option) {
+      inst.setOption(option, { notMerge: true })
+    } else {
+      inst.clear()
+    }
+  }, [instRef, option])
+
+  return (
+    <div className="cb-quad-cell">
+      <div className="cb-quad-heading">
+        <span className="cb-quad-dot" style={{ backgroundColor: color }} />
+        <span>{title}</span>
+        <span className="cb-quad-count">({count})</span>
+      </div>
+      <div ref={containerRef} className="cb-scatter-canvas" style={{ height }} />
+    </div>
+  )
+}
+
+const QuadrantTab = memo(function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; selectedRepo?: string }) {
   const p = useChartPalette()
   const [searchLogin, setSearchLogin] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [quadrantData, setQuadrantData] = useState<QuadrantData | null>(null)
   const [quadrantLoading, setQuadrantLoading] = useState(true)
   const [quadrantHasLoaded, setQuadrantHasLoaded] = useState(false)
   const [quadrantError, setQuadrantError] = useState<string | null>(null)
-  const [yAxisType, setYAxisType] = useState('review_count')
+  const [yAxisType, setYAxisType] = useState('review_ratio')
   const [viewMode, setViewMode] = useState<ViewMode>('single')
 
   useEffect(() => {
-    let cancelled = false
+    const trimmed = searchLogin.trim()
+    if (!trimmed) {
+      setDebouncedSearch('')
+      return
+    }
+    const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 200)
+    return () => window.clearTimeout(timer)
+  }, [searchLogin])
+
+  useEffect(() => {
+    const controller = new AbortController()
     const loadSettings = async () => {
       try {
-        const data = await getContributorBoardSettings()
-        if (!cancelled) setYAxisType(data.quadrant_config.y_axis_type)
+        const data = await dedupCbFetch('cb:settings', () => getContributorBoardSettings())
+        if (!controller.signal.aborted && data.quadrant_config?.y_axis_type) {
+          setYAxisType(data.quadrant_config.y_axis_type)
+        }
       } catch { /* ignore */ }
     }
     loadSettings()
-    return () => { cancelled = true }
+    return () => { controller.abort() }
   }, [])
 
   useEffect(() => {
-    let cancelled = false
+    if (!refreshKey || refreshKey <= 0) return
+    const controller = new AbortController()
     const reloadAxis = async () => {
       try {
-        const data = await getContributorBoardSettings()
-        if (!cancelled) setYAxisType(data.quadrant_config.y_axis_type)
+        const data = await dedupCbFetch('cb:settings', () => getContributorBoardSettings(), true)
+        if (!controller.signal.aborted && data.quadrant_config?.y_axis_type) {
+          setYAxisType(data.quadrant_config.y_axis_type)
+        }
       } catch { /* ignore */ }
     }
-    if (refreshKey && refreshKey > 0) reloadAxis()
-    return () => { cancelled = true }
+    reloadAxis()
+    return () => { controller.abort() }
   }, [refreshKey])
 
-  const loadQuadrant = useCallback(async (axis: string, repo: string | undefined) => {
+  useEffect(() => {
+    const controller = new AbortController()
     setQuadrantLoading(true)
     setQuadrantError(null)
-    try {
-      const data = await getQuadrantData({ y_axis_type: axis, repo_name: repo || null })
-      await new Promise(r => setTimeout(r, 400))
-      setQuadrantData(data)
-    } catch {
-      setQuadrantError('贡献分布加载失败，请稍后重试')
-    } finally {
-      setQuadrantLoading(false)
-      setQuadrantHasLoaded(true)
-    }
-  }, [])
-
-  useEffect(() => {
-    loadQuadrant(yAxisType, selectedRepo)
-  }, [yAxisType, selectedRepo, loadQuadrant])
+    const key = `cb:quadrant:${yAxisType}:${selectedRepo ?? ''}`
+    dedupCbFetch(key, () => getQuadrantData({ y_axis_type: yAxisType, repo_name: selectedRepo || null }))
+      .then((data) => {
+        if (controller.signal.aborted) return
+        setQuadrantData(data)
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setQuadrantError('贡献分布加载失败，请稍后重试')
+      })
+      .finally(() => {
+        if (controller.signal.aborted) return
+        setQuadrantLoading(false)
+        setQuadrantHasLoaded(true)
+      })
+    return () => { controller.abort() }
+  }, [yAxisType, selectedRepo])
 
   const scatterData: ScatterDataPoint[] = useMemo(() => {
     const deduped = new Map<string, ScatterDataPoint>()
-    ;(quadrantData?.points ?? []).forEach(p => {
+    ;(quadrantData?.points ?? []).forEach(ptRaw => {
       const pt: ScatterDataPoint = {
-        x: p.contribution_score, y: p.y_value, z: p.merged_pr_count, login: p.login, quadrant: p.quadrant,
+        x: ptRaw.contribution_score, y: ptRaw.y_value, z: ptRaw.merged_pr_count, login: ptRaw.login, quadrant: ptRaw.quadrant,
       }
-      const existing = deduped.get(p.login)
+      const existing = deduped.get(pt.login)
       if (!existing || pt.z > existing.z || (pt.z === existing.z && pt.x > existing.x)) {
-        deduped.set(p.login, pt)
+        deduped.set(pt.login, pt)
       }
     })
     return Array.from(deduped.values())
   }, [quadrantData])
 
-  const isHighlightedPoint = useCallback((login: string) => {
-    if (!searchLogin.trim()) return false
-    return login.toLowerCase().includes(searchLogin.trim().toLowerCase())
-  }, [searchLogin])
-
   const highlightedLogins = useMemo(() => {
+    const query = debouncedSearch.trim().toLowerCase()
+    if (!query) return EMPTY_LOGIN_SET
     const s = new Set<string>()
-    scatterData.forEach(p => { if (isHighlightedPoint(p.login)) s.add(p.login) })
+    scatterData.forEach(pt => {
+      if (pt.login.toLowerCase().includes(query)) s.add(pt.login)
+    })
     return s
-  }, [scatterData, isHighlightedPoint])
+  }, [scatterData, debouncedSearch])
 
-  const yLabel = axisLabels[yAxisType] || 'Y轴评分'
-  const quadX = quadrantData?.quad_x ?? 0
-  const quadY = quadrantData?.quad_y ?? 0
+  const selectAxisOptions = useMemo(() => {
+    if (baseAxisOptions.some(opt => opt.value === yAxisType)) {
+      return baseAxisOptions
+    }
+    return [
+      { label: axisLabels[yAxisType] || yAxisType, value: yAxisType },
+      ...baseAxisOptions,
+    ]
+  }, [yAxisType])
 
-
+  const activeYMetricKey = quadrantData?.y_axis_type || yAxisType
+  const yLabel = axisLabels[activeYMetricKey] || axisLabels[yAxisType] || 'Y 轴指标'
 
   const quadOptions = useMemo(() => {
+    if (viewMode !== 'quad') return []
     return quadOrder.map(q =>
-      buildScatterOption(scatterData, yLabel, quadX, quadY, highlightedLogins, p, q),
+      buildScatterOption(scatterData, yLabel, activeYMetricKey, highlightedLogins, p, { quadFilter: q }).option,
     )
-  }, [scatterData, yLabel, quadX, quadY, highlightedLogins, p])
+  }, [viewMode, scatterData, yLabel, activeYMetricKey, highlightedLogins, p])
 
   const handleLocate = () => {
-    if (!searchLogin.trim()) return
-    const found = scatterData.filter(p => p.login.toLowerCase().includes(searchLogin.trim().toLowerCase()))
+    const trimmed = searchLogin.trim()
+    if (!trimmed) return
+    setDebouncedSearch(trimmed)
+    const lower = trimmed.toLowerCase()
+    const found = scatterData.filter(pt => pt.login.toLowerCase().includes(lower))
     if (found.length > 0) {
-      message.success(`找到 ${found.length} 位贡献者: ${found.map(p => p.login).join(', ')} (点击散点查看详情)`)
+      message.success(`找到 ${found.length} 位贡献者: ${found.map(pt => pt.login).join(', ')} (点击散点查看详情)`)
     } else {
       message.warning(`未找到匹配的贡献者: ${searchLogin}`)
     }
@@ -793,8 +1001,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
       </section>
 
       <section
-        className="ws-section-card"
-        style={{ position: 'relative' }}
+        className="ws-section-card cb-relative"
         aria-busy={quadrantLoading}
       >
         {quadrantLoading && quadrantHasLoaded && <RefreshProgress label="正在刷新贡献分布" />}
@@ -803,7 +1010,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
             <div className="ws-section-title">贡献分布图（相对位置）</div>
           </div>
           <div className="ws-section-actions">
-            <Tag color="blue" style={{ margin: 0 }}>
+            <Tag color="blue" className="cb-tag-flush">
               数据截至 {quadrantData?.last_synced_at ? fromTimezoneNow(quadrantData.last_synced_at) : '未知'}
             </Tag>
             <Radio.Group size="small" value={viewMode} onChange={e => setViewMode(e.target.value)}>
@@ -815,8 +1022,9 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
               aria-label="Y轴指标"
               value={yAxisType}
               onChange={v => setYAxisType(v)}
-              options={axisOptions}
-              style={{ width: 110 }}
+              options={selectAxisOptions}
+              popupMatchSelectWidth={false}
+              className="cb-axis-select"
             />
             <Input
               placeholder="输入用户名模糊搜索"
@@ -825,20 +1033,27 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
               onChange={e => setSearchLogin(e.target.value)}
               allowClear
               size="small"
-              style={{ width: 200 }}
+              className="cb-search-input"
               prefix={<SearchOutlined />}
               onPressEnter={handleLocate}
             />
           </div>
         </div>
-        <div className="ws-section-body" style={{ padding: '12px 16px 16px' }}>
+        <div className={viewMode === 'quad' && scatterData.length > 0 ? 'ws-section-body' : 'ws-section-body cb-scatter-body'}>
           {quadrantLoading && !quadrantHasLoaded ? (
             <LoadingState label="正在加载贡献分布..." />
           ) : scatterData.length > 0 ? (
             viewMode === 'single' ? (
-              <SingleChart key="single" data={scatterData} yLabel={yLabel} quadX={quadX} quadY={quadY} highlightedLogins={highlightedLogins} height={700} />
+              <SingleChart
+                key="single"
+                data={scatterData}
+                yLabel={yLabel}
+                yMetricKey={activeYMetricKey}
+                highlightedLogins={highlightedLogins}
+                height={400}
+              />
             ) : (
-              <div className="ws-bento-2col">
+              <div className="cb-quad-grid">
                 {quadOrder.map((q, i) => (
                   <QuadSubChart
                     key={`${q}-${i}`}
@@ -852,18 +1067,19 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
             )
           ) : (
             <div className="ws-empty-state">
-              <Empty description="暂无数据 — 先执行同步采集" />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据 — 先执行同步采集" />
             </div>
           )}
         </div>
       </section>
     </div>
   )
-}
+})
 
 type SortRule = { field: string; order: 'asc' | 'desc' }
 
 const sortableColumns: { key: string; label: string }[] = [
+  { key: 'contribution_score', label: '贡献分数' },
   { key: 'pr_count', label: 'PR 数' },
   { key: 'merged_pr_count', label: '合并 PR' },
   { key: 'pending_pr_count', label: '开放 PR' },
@@ -874,7 +1090,29 @@ const sortableColumns: { key: string; label: string }[] = [
   { key: 'login', label: '用户名' },
 ]
 
-function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRepo: string | undefined }) {
+const SORTABLE_COLUMN_OPTIONS = sortableColumns.map(c => ({ label: c.label, value: c.key }))
+
+const RANKING_DAYS_OPTIONS = [
+  { label: '近 7 天', value: 7 },
+  { label: '近 30 天', value: 30 },
+  { label: '近 60 天', value: 60 },
+  { label: '近 90 天', value: 90 },
+  { label: '近 180 天', value: 180 },
+  { label: '近 365 天', value: 365 },
+  { label: '全部时间', value: 3650 },
+]
+
+const sortFieldLabelMap: Record<string, string> = {
+  ...Object.fromEntries(sortableColumns.map(c => [c.key, c.label])),
+  score: '贡献分数',
+  error_score: '出错评分',
+}
+
+function getSortFieldLabel(field: string): string {
+  return sortFieldLabelMap[field] ?? field
+}
+
+const RankingTab = memo(function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRepo: string | undefined }) {
   const navigate = useNavigate()
   const [roleType, setRoleType] = useState('author')
   const [rankings, setRankings] = useState<RankingItem[]>([])
@@ -916,61 +1154,70 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
     return () => clearTimeout(timer)
   }, [searchText])
 
-  const fetchRanking = useCallback(async (page: number, size: number) => {
+  const fetchRanking = useCallback(async (page: number, size: number, force = false, signal?: AbortSignal) => {
     const seq = ++fetchSeqRef.current
     setRankingLoading(true)
     setRankingError(null)
     try {
       const sortField = sortRules.length > 0 ? sortRules[0].field : 'contribution_score'
       const sortDir = sortRules.length > 0 ? sortRules[0].order : 'desc'
-      const data = await getRanking(roleType, size, {
-        repo_name: selectedRepo || null,
-        sort_by: sortField,
-        sort_order: sortDir,
-        offset: (page - 1) * size,
-        quadrant: quadrantFilter || undefined,
-        // 排行榜不再使用 Y 轴判定
-        days: rankingDays,
-        search: debouncedSearch || undefined,
-        sort_rules: sortRules,
-      })
-      if (seq !== fetchSeqRef.current) return
+      const key = `cb:ranking:${roleType}:${size}:${page}:${selectedRepo ?? ''}:${sortField}:${sortDir}:${quadrantFilter}:${rankingDays}:${debouncedSearch}:${JSON.stringify(sortRules)}`
+      const data = await dedupCbFetch(
+        key,
+        () => getRanking(roleType, size, {
+          repo_name: selectedRepo || null,
+          sort_by: sortField,
+          sort_order: sortDir,
+          offset: (page - 1) * size,
+          quadrant: quadrantFilter || undefined,
+          // 排行榜不再使用 Y 轴判定
+          days: rankingDays,
+          search: debouncedSearch || undefined,
+          sort_rules: sortRules,
+        }),
+        force,
+      )
+      if (signal?.aborted || seq !== fetchSeqRef.current) return
       setRankings(data.rankings)
       setRankingTotal(data.total)
       setRankingSyncedAt(data.last_synced_at || null)
       setHasLoadedOnce(true)
     } catch {
-      if (seq !== fetchSeqRef.current) return
+      if (signal?.aborted || seq !== fetchSeqRef.current) return
       setRankingError('排行榜加载失败，请稍后重试')
     } finally {
-      if (seq === fetchSeqRef.current) {
+      if (!signal?.aborted && seq === fetchSeqRef.current) {
         setRankingLoading(false)
         setHasLoadedOnce(true)
       }
     }
   }, [roleType, selectedRepo, sortRules, quadrantFilter, rankingDays, debouncedSearch])
 
-  useEffect(() => {
-    fetchRanking(pagination.current, pagination.pageSize)
-  }, [fetchRanking, pagination.current, pagination.pageSize])
+  const { current: currentPage, pageSize } = pagination
 
-  // 异步加载 stats 和 settings（不阻塞排行榜表格）
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
+    void fetchRanking(currentPage, pageSize, false, controller.signal)
+    return () => { controller.abort() }
+  }, [fetchRanking, currentPage, pageSize])
+
+  // 异步加载 stats（不阻塞排行榜表格）
+  useEffect(() => {
+    const controller = new AbortController()
     const loadStats = async () => {
       try {
-        const [_roleStats] = await Promise.all([
-          getRoleStats({ repo_name: selectedRepo || undefined, days: rankingDays }),
-          getContributorBoardSettings().catch(() => null),
-        ])
-        if (!cancelled) {
-          setRoleStats(_roleStats)
-          // settings 加载仅用于显示权重/配置面板，排行榜 Y 轴已固定为 error_score
+        const key = `cb:roleStats:${selectedRepo ?? ''}:${rankingDays}`
+        const nextRoleStats = await dedupCbFetch(
+          key,
+          () => getRoleStats({ repo_name: selectedRepo || undefined, days: rankingDays }),
+        )
+        if (!controller.signal.aborted) {
+          setRoleStats(nextRoleStats)
         }
       } catch { /* ignore */ }
     }
     loadStats()
-    return () => { cancelled = true }
+    return () => { controller.abort() }
   }, [selectedRepo, rankingDays])
 
   const applySort = useCallback((data: RankingItem[], rules: SortRule[]) => {
@@ -1077,12 +1324,13 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
     setPagination(p => ({ ...p, current: 1 }))
   }
 
-  const rankingColumns = [
+  const rankingColumns = useMemo(() => [
     {
       title: '排名',
       dataIndex: 'rank',
       key: 'rank',
-      width: 70,
+      width: 78,
+      fixed: 'left' as const,
       align: 'center' as const,
       onCell: tabularCell,
       render: (rank: number) => (
@@ -1095,41 +1343,42 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       title: '用户名',
       dataIndex: 'login',
       key: 'login',
-      width: 200,
+      width: 210,
+      fixed: 'left' as const,
       render: (login: string, record: RankingItem) => (
-        <Space direction="vertical" size={0}>
-          <Space size={4}>
+        <div className="cb-login-cell">
+          <div className="cb-login-row">
             <Avatar src={record.avatar_url} size="small" icon={<GithubOutlined />} />
-            <a onClick={() => navigateToDetail(navigate, login, 'ranking', selectedRepo)} style={{ cursor: 'pointer' }}>
+            <a onClick={() => navigateToDetail(navigate, login, 'ranking', selectedRepo)} className="cb-login-link">
               {login}
             </a>
-            {record.is_bot && <Tag color="purple" style={{ marginLeft: 4, fontSize: 11 }}>Bot</Tag>}
-          </Space>
+            {record.is_bot && <Tag color="purple" className="cb-bot-tag">Bot</Tag>}
+          </div>
           {record.primary_email && (
-            <span style={{ fontSize: 11, color: 'var(--text-tertiary)', paddingLeft: 28 }}>{record.primary_email}</span>
+            <span className="cb-login-email" title={record.primary_email}>{record.primary_email}</span>
           )}
-        </Space>
+        </div>
       ),
     },
     {
       title: '公司',
       dataIndex: 'company',
       key: 'company',
-      width: 80,
-      render: (company: string | null) => company ? <Tag color="blue">{company}</Tag> : <span style={{ color: 'var(--text-tertiary)' }}>—</span>,
+      width: 88,
+      render: (company: string | null) => company ? <Tag color="blue">{company}</Tag> : EMPTY_CELL,
     },
     {
       title: '工号',
       dataIndex: 'employee_id',
       key: 'employee_id',
       width: 100,
-      render: (id: string | null) => id ? <Tag color="cyan">{id}</Tag> : '-',
+      render: (id: string | null) => id ? <Tag color="cyan">{id}</Tag> : EMPTY_CELL,
     },
     {
       title: '分数',
       dataIndex: 'score',
       key: 'score',
-      width: 100,
+      width: 96,
       align: 'right' as const,
       onCell: tabularCell,
       render: (score: number) => <Text strong>{score.toFixed(1)}</Text>,
@@ -1138,7 +1387,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       title: '合并 PR',
       dataIndex: 'merged_pr_count',
       key: 'merged_pr_count',
-      width: 100,
+      width: 96,
       align: 'right' as const,
       onCell: tabularCell,
       render: (val: number) => <Tag color="green">{val}</Tag>,
@@ -1147,10 +1396,10 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       title: '开放 PR',
       dataIndex: 'pending_pr_count',
       key: 'pending_pr_count',
-      width: 100,
+      width: 96,
       align: 'right' as const,
       onCell: tabularCell,
-      render: (val: number) => val > 0 ? <Tag color="orange">{val}</Tag> : '-',
+      render: (val: number) => val > 0 ? <Tag color="orange">{val}</Tag> : EMPTY_CELL,
     },
     {
       title: 'Commits',
@@ -1159,7 +1408,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       width: 90,
       align: 'right' as const,
       onCell: tabularCell,
-      render: (val: number) => val > 0 ? <Tag color="geekblue">{val}</Tag> : '-',
+      render: (val: number) => val > 0 ? <Tag color="geekblue">{val}</Tag> : EMPTY_CELL,
     },
     {
       title: '代码增加',
@@ -1168,7 +1417,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       width: 110,
       align: 'right' as const,
       onCell: tabularCell,
-      render: (val: number) => <Text style={{ color: 'var(--status-success)' }}>+{val}</Text>,
+      render: (val: number) => <Text className="cb-success-text">+{val}</Text>,
     },
     {
       title: '代码删除',
@@ -1177,7 +1426,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       width: 110,
       align: 'right' as const,
       onCell: tabularCell,
-      render: (val: number) => <Text style={{ color: 'var(--status-danger)' }}>-{val}</Text>,
+      render: (val: number) => <Text className="cb-danger-text">-{val}</Text>,
     },
     {
       title: 'Review 数',
@@ -1199,21 +1448,35 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       title: '贡献分层',
       dataIndex: 'dynamic_quadrant',
       key: 'dynamic_quadrant',
-      width: 90,
-      render: (q: string | null) => q ? <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> : '-',
+      width: 96,
+      render: (q: string | null) => q ? <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> : EMPTY_CELL,
     },
     {
       title: '角色',
       dataIndex: 'role_label',
       key: 'role_label',
-      width: 80,
-      render: (r: string | null) => r ? <Tag color={roleColors[r]}>{roleLabels[r] || r}</Tag> : '-',
+      width: 92,
+      render: (r: string | null) => r ? <Tag color={roleColors[r]}>{roleLabels[r] || r}</Tag> : EMPTY_CELL,
     },
-  ]
+  ], [navigate, selectedRepo])
 
-  const sortRuleLabels = sortRules.map(r =>
-    `${sortableColumns.find(c => c.key === r.field)?.label ?? r.field} ${r.order === 'asc' ? '↑' : '↓'}`
-  ).join(' → ')
+  const sortRuleLabels = useMemo(
+    () => sortRules.map(r => `${getSortFieldLabel(r.field)} ${r.order === 'asc' ? '↑' : '↓'}`).join(' → '),
+    [sortRules],
+  )
+
+  const tablePagination = useMemo(() => ({
+    current: currentPage,
+    pageSize,
+    total: rankingTotal,
+    pageSizeOptions: [10, 20, 50],
+    showSizeChanger: true,
+    showTotal: (total: number) => `共 ${total} 条`,
+    showQuickJumper: true,
+    onChange: (page: number, size: number) => {
+      setPagination({ current: page, pageSize: size })
+    },
+  }), [currentPage, pageSize, rankingTotal])
 
   return (
     <div className="ws-stack">
@@ -1223,7 +1486,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         aria-label="排行榜筛选与操作"
       >
         <div className="ws-command-bar__start">
-          <div role="group" aria-label="榜单角色" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <div role="group" aria-label="榜单角色" className="cb-control-group">
             <Button
               type={roleType === 'author' ? 'primary' : 'default'}
               aria-pressed={roleType === 'author'}
@@ -1240,27 +1503,19 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
             </Button>
           </div>
           <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
-          <div role="group" aria-label="活跃窗口" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>活跃窗口:</span>
+          <div role="group" aria-label="活跃窗口" className="cb-control-group">
+            <span className="cb-control-label">活跃窗口:</span>
             <Select
               aria-label="活跃窗口"
               value={rankingDays}
               onChange={(v) => { setRankingDays(v); setPagination(p => ({ ...p, current: 1 })) }}
-              style={{ width: 120 }}
-              options={[
-                { label: '近 7 天', value: 7 },
-                { label: '近 30 天', value: 30 },
-                { label: '近 60 天', value: 60 },
-                { label: '近 90 天', value: 90 },
-                { label: '近 180 天', value: 180 },
-                { label: '近 365 天', value: 365 },
-                { label: '全部时间', value: 3650 },
-              ]}
+              className="cb-window-select"
+              options={RANKING_DAYS_OPTIONS}
             />
           </div>
           <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
-          <div role="group" aria-label="象限筛选" style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>象限筛选:</span>
+          <div role="group" aria-label="象限筛选" className="cb-control-group cb-control-group--wrap">
+            <span className="cb-control-label">象限筛选:</span>
             <Button
               type={!quadrantFilter ? 'primary' : 'default'}
               aria-pressed={!quadrantFilter}
@@ -1293,12 +1548,12 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
           </div>
         </div>
         <div className="ws-command-bar__end">
-          <Tag color="blue" style={{ margin: 0 }}>
+          <Tag color="blue" className="cb-tag-flush">
             数据截至 {rankingSyncedAt ? fromTimezoneNow(rankingSyncedAt) : '未知'}
           </Tag>
           <Button
             icon={<ReloadOutlined spin={rankingLoading && hasLoadedOnce} />}
-            onClick={() => { fetchRanking(pagination.current, pagination.pageSize) }}
+            onClick={() => { void fetchRanking(pagination.current, pagination.pageSize, true) }}
           >
             刷新数据
           </Button>
@@ -1312,12 +1567,12 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         <Statistic
           title="贡献者（作者）人数"
           value={roleStats?.developer_count ?? 0}
-          valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }}
+          valueStyle={{ color: 'var(--brand-text, var(--brand-700))', fontVariantNumeric: 'tabular-nums' }}
         />
         <Statistic
           title="评审人人数"
           value={roleStats?.reviewer_count ?? 0}
-          valueStyle={{ color: 'var(--brand-500)', fontVariantNumeric: 'tabular-nums' }}
+          valueStyle={{ color: 'var(--info-text, var(--brand-text, var(--brand-700)))', fontVariantNumeric: 'tabular-nums' }}
         />
         <Statistic
           title="总 PR 数"
@@ -1332,8 +1587,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       </section>
 
       <section
-        className="ws-section-card ws-section-card--flush"
-        style={{ position: 'relative' }}
+        className="ws-section-card ws-section-card--flush cb-relative"
         aria-busy={rankingLoading}
       >
         {rankingLoading && hasLoadedOnce && <RefreshProgress label="正在刷新排行榜" />}
@@ -1348,7 +1602,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
                 placement="bottomLeft"
                 title="统计口径说明"
                 content={
-                  <div style={{ maxWidth: 360 }}>
+                  <div className="cb-methodology-popover">
                     分数与分层按累计贡献计算；代码行只统计 merged PR；Review 为提交次数；Approval 为历史 APPROVED 次数；开放 PR 为当前仍 Open 的 PR；活跃窗口只筛选期间有活动的贡献者
                   </div>
                 }
@@ -1357,19 +1611,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
                   type="button"
                   aria-label="查看排行榜统计口径说明"
                   aria-expanded={methodologyOpen}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    minInlineSize: 24,
-                    minBlockSize: 24,
-                    padding: 0,
-                    border: 0,
-                    background: 'transparent',
-                    color: 'var(--text-tertiary)',
-                    cursor: 'pointer',
-                    borderRadius: 4,
-                  }}
+                  className="cb-info-trigger"
                 >
                   <InfoCircleOutlined aria-hidden="true" />
                 </button>
@@ -1390,13 +1632,13 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
                 setPagination(p => ({ ...p, current: 1 }))
               }}
               allowClear
-              style={{ width: 200 }}
+              className="cb-search-input"
               prefix={<SearchOutlined />}
             />
             <Button
               icon={<SortAscendingOutlined />}
               onClick={handleAddSortRule}
-              style={sortRules.length > 0 ? { borderColor: 'var(--brand-600)', color: 'var(--brand-600)' } : undefined}
+              className={sortRules.length > 0 ? 'cb-sort-btn--active' : undefined}
             >
               排序{sortRuleLabels ? ` (${sortRuleLabels})` : ''}
             </Button>
@@ -1407,7 +1649,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         </div>
         <div className="ws-section-body">
           {rankingError && (
-            <div style={{ padding: '12px 16px 0' }}>
+            <div className="cb-alert-pad">
               <Alert type="error" showIcon message={rankingError} />
             </div>
           )}
@@ -1423,23 +1665,13 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
           ) : (
             <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="贡献者排行榜表格">
               <Table
+                className="cb-ranking-table"
                 columns={rankingColumns}
                 dataSource={displayData}
                 rowKey="login"
                 loading={false}
                 scroll={{ x: 'max-content' }}
-                pagination={{
-                  current: pagination.current,
-                  pageSize: pagination.pageSize,
-                  total: rankingTotal,
-                  pageSizeOptions: [10, 20, 50],
-                  showSizeChanger: true,
-                  showTotal: (total) => `共 ${total} 条`,
-                  showQuickJumper: true,
-                  onChange: (page, size) => {
-                    setPagination({ current: page, pageSize: size })
-                  },
-                }}
+                pagination={tablePagination}
               />
             </div>
           )}
@@ -1456,7 +1688,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       >
         <Form form={form} layout="vertical">
           <Form.Item name="field" label="排序字段" rules={[{ required: true }]}>
-            <Select options={sortableColumns.map(c => ({ label: c.label, value: c.key }))} />
+            <Select options={SORTABLE_COLUMN_OPTIONS} />
           </Form.Item>
           <Form.Item name="order" label="排序方式" initialValue="desc">
             <Radio.Group>
@@ -1467,17 +1699,17 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
         </Form>
 
         {sortRules.length > 0 && (
-          <div style={{ marginTop: 16 }}>
+          <div className="cb-sort-rules-list">
             <Text strong>当前排序规则：</Text>
-            <div style={{ marginTop: 8 }}>
+            <div className="cb-sort-rules-tags">
               {sortRules.map((rule, idx) => (
                 <Tag
                   key={idx}
                   closable
                   onClose={() => handleRemoveSortRule(idx)}
-                  style={{ marginBottom: 4, fontSize: 13 }}
+                  className="cb-sort-rule-tag"
                 >
-                  {idx + 1}. {sortableColumns.find(c => c.key === rule.field)?.label ?? rule.field} {rule.order === 'asc' ? '↑ 升序' : '↓ 降序'}
+                  {idx + 1}. {getSortFieldLabel(rule.field)} {rule.order === 'asc' ? '↑ 升序' : '↓ 降序'}
                 </Tag>
               ))}
             </div>
@@ -1486,7 +1718,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       </Modal>
     </div>
   )
-}
+})
 
 /* ------------------------------------------------------------------ */
 /*                            设置 Tab                                */
@@ -1589,20 +1821,6 @@ function CronModal({ open, cron, onChange, onClose }: {
     onClose()
   }
 
-  const presetCardStyle = (val: string) => ({
-    padding: '8px 14px',
-    borderRadius: 8,
-    border: `1.5px solid ${val === selectedPreset ? 'var(--brand-600)' : 'var(--border-subtle)'}`,
-    background: val === selectedPreset ? 'var(--brand-50)' : 'var(--surface-subtle)',
-    color: val === selectedPreset ? 'var(--brand-600)' : 'var(--text-secondary)',
-    fontWeight: val === selectedPreset ? 600 : 400,
-    cursor: 'pointer',
-    textAlign: 'center' as const,
-    fontSize: 13,
-    transition: 'border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease',
-    userSelect: 'none' as const,
-  })
-
   return (
     <Modal
       title="设置全量同步时间"
@@ -1618,10 +1836,10 @@ function CronModal({ open, cron, onChange, onClose }: {
     >
       <Alert
         message={cronToText(cron)}
-        description={<Text code style={{ fontSize: 11 }}>{cron}</Text>}
+        description={<Text code className="cb-meta-text">{cron}</Text>}
         type="info"
         showIcon
-        style={{ marginBottom: 16, fontSize: 13 }}
+        className="cb-form-field-block"
       />
 
       <Tabs
@@ -1634,13 +1852,13 @@ function CronModal({ open, cron, onChange, onClose }: {
             children: (
               <div>
                 {presetGroups.map(group => (
-                  <div key={group.title} style={{ marginBottom: 14 }}>
-                    <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>{group.title}</Text>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <div key={group.title} className="cb-cron-group">
+                    <Text type="secondary" className="cb-cron-group-title">{group.title}</Text>
+                    <div className="cb-cron-presets">
                       {group.items.map(p => (
                         <div
                           key={p.value}
-                          style={presetCardStyle(p.value)}
+                          className={`cb-cron-preset${p.value === selectedPreset ? ' cb-cron-preset--active' : ''}`}
                           onClick={() => setSelectedPreset(p.value)}
                         >
                           {p.label}
@@ -1657,25 +1875,25 @@ function CronModal({ open, cron, onChange, onClose }: {
             label: '自定义',
             children: (
               <div>
-                <Text type="secondary" style={{ display: 'block', marginBottom: 16, fontSize: 13 }}>
+                <Text type="secondary" className="cb-form-field-block cb-meta-block">
                   每天在固定时间执行全量同步
                 </Text>
-                <div style={{ display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'center' }}>
+                <div className="cb-cron-time-row">
                   <Select
                     value={customHour}
                     onChange={v => setCustomHour(v)}
-                    style={{ width: 100 }}
+                    className="cb-cron-time-select"
                     options={Array.from({ length: 24 }, (_, i) => ({ label: `${i.toString().padStart(2, '0')}`, value: i }))}
                   />
-                  <Text style={{ fontSize: 20, fontWeight: 600 }}>:</Text>
+                  <Text className="cb-cron-colon">:</Text>
                   <Select
                     value={customMinute}
                     onChange={v => setCustomMinute(v)}
-                    style={{ width: 100 }}
+                    className="cb-cron-time-select"
                     options={[{ label: '00', value: 0 }, { label: '15', value: 15 }, { label: '30', value: 30 }, { label: '45', value: 45 }]}
                   />
                 </div>
-                <div style={{ textAlign: 'center', marginTop: 12 }}>
+                <div className="cb-cron-preview">
                   <Tag color="blue">{cronToText(`${customMinute} ${customHour} * * *`)}</Tag>
                 </div>
               </div>
@@ -1686,45 +1904,36 @@ function CronModal({ open, cron, onChange, onClose }: {
             label: '每周指定日',
             children: (
               <div>
-                <Text type="secondary" style={{ display: 'block', marginBottom: 12, fontSize: 13 }}>
+                <Text type="secondary" className="cb-form-field-block cb-meta-block">
                   选择星期几，设定执行时间
                 </Text>
-                <div style={{ display: 'flex', gap: 6, justifyContent: 'center', marginBottom: 16 }}>
+                <div className="cb-cron-weekdays">
                   {weekDayLabels.map((label, idx) => (
                     <div
                       key={idx}
                       onClick={() => toggleWeekDay(idx)}
-                      style={{
-                        width: 32, height: 32, borderRadius: '50%',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: 12, cursor: 'pointer', userSelect: 'none',
-                        border: `1.5px solid ${weekDays.includes(idx) ? 'var(--brand-600)' : 'var(--border-subtle)'}`,
-                        background: weekDays.includes(idx) ? 'var(--brand-50)' : 'var(--surface-subtle)',
-                        color: weekDays.includes(idx) ? 'var(--brand-600)' : 'var(--text-tertiary)',
-                        fontWeight: weekDays.includes(idx) ? 600 : 400,
-                        transition: 'border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease',
-                      }}
+                      className={`cb-cron-weekday${weekDays.includes(idx) ? ' cb-cron-weekday--active' : ''}`}
                     >
                       {label.slice(1)}
                     </div>
                   ))}
                 </div>
-                <div style={{ display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'center' }}>
+                <div className="cb-cron-time-row">
                   <Select
                     value={customHour}
                     onChange={v => setCustomHour(v)}
-                    style={{ width: 100 }}
+                    className="cb-cron-time-select"
                     options={Array.from({ length: 24 }, (_, i) => ({ label: `${i.toString().padStart(2, '0')}`, value: i }))}
                   />
-                  <Text style={{ fontSize: 20, fontWeight: 600 }}>:</Text>
+                  <Text className="cb-cron-colon">:</Text>
                   <Select
                     value={customMinute}
                     onChange={v => setCustomMinute(v)}
-                    style={{ width: 100 }}
+                    className="cb-cron-time-select"
                     options={[{ label: '00', value: 0 }, { label: '15', value: 15 }, { label: '30', value: 30 }, { label: '45', value: 45 }]}
                   />
                 </div>
-                <div style={{ textAlign: 'center', marginTop: 12 }}>
+                <div className="cb-cron-preview">
                   <Tag color="blue">
                     {weekDays.length
                       ? `每周${weekDays.map(d => weekDayLabels[d]).join('、')} ${customHour}:${customMinute.toString().padStart(2, '0')}`
@@ -1867,11 +2076,11 @@ function ContributorBoardSettingsPage() {
         Modal.info({
           title: 'AI 评权分析结果',
           content: (
-            <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
+            <div className="cb-modal-scroll">
               {isMarkdown ? (
                 <MarkdownRenderer content={aiAnalysis} />
               ) : (
-                <Paragraph style={{ whiteSpace: 'pre-wrap', fontSize: 13, marginBottom: 0 }}>{aiAnalysis}</Paragraph>
+                <Paragraph className="cb-pre-wrap">{aiAnalysis}</Paragraph>
               )}
             </div>
           ),
@@ -2081,82 +2290,99 @@ function ContributorBoardSettingsPage() {
     setApplyMode('draft')
   }
 
-  if (loading) return <LoadingState />
+  if (loading) return <LoadingState label="正在加载分析设置..." />
 
-  return (
-    <Spin tip="加载中" spinning={calculating}>
-      <Title level={4} style={{ marginBottom: 16 }}>
-        <SettingOutlined style={{ marginRight: 8, color: 'var(--brand-600)' }} />
-        贡献者分析设置
-      </Title>
+  const enabledLlmProviders = llmProviders.filter(prov => prov.enabled && prov.api_key_configured)
+  const versionSelectOptions = versions.map(v => ({
+    label: `${v.version}（${METHOD_CONFIG[v.method]?.label || v.method}）`,
+    value: v.id,
+  }))
 
-      <Tabs activeKey={activeSubTab} onChange={setActiveSubTab}>
-        {/* Tab 1: 当前权重 */}
-        <Tabs.TabPane tab="当前权重" key="current">
-          <Row gutter={[16, 16]} align="stretch">
-            <Col xs={24} md={12}>
-              <Card title="生效版本信息" size="small" style={{ height: '100%' }}>
+  const settingsTabItems = [
+    {
+      key: 'current',
+      label: '当前权重',
+      children: (
+        <div>
+          <div className="cb-subsection">
+            <div className="cb-two-col-hairline">
+              <div className="cb-col-pane">
+                <div className="ws-section-header ws-section-header--plain">
+                  <div className="ws-section-header__copy">
+                    <div className="ws-section-title">生效版本信息</div>
+                  </div>
+                </div>
                 {activeVersion ? (
-                  <Descriptions column={1} size="small" bordered>
+                  <Descriptions column={1} size="small" className="cb-descriptions">
                     <Descriptions.Item label="版本">{activeVersion.version}</Descriptions.Item>
                     <Descriptions.Item label="确定方式">
-                       <Tag color={METHOD_CONFIG[activeVersion.method]?.color || 'default'}>
-                         {METHOD_CONFIG[activeVersion.method]?.emoji || ''} {METHOD_CONFIG[activeVersion.method]?.label || activeVersion.method}
+                      <Tag color={METHOD_CONFIG[activeVersion.method]?.color || 'default'}>
+                        {METHOD_CONFIG[activeVersion.method]?.emoji || ''} {METHOD_CONFIG[activeVersion.method]?.label || activeVersion.method}
                       </Tag>
                     </Descriptions.Item>
                     <Descriptions.Item label="置信度">
                       {activeVersion.confidence_score ? (
-                        <Progress percent={Math.round(activeVersion.confidence_score * 100)} size="small"
-                          strokeColor={p.brand} trailColor={p.grid} />
-                      ) : <Text type="secondary">暂无</Text>}
+                        <Progress
+                          percent={Math.round(activeVersion.confidence_score * 100)}
+                          size="small"
+                          strokeColor={p.brand}
+                          trailColor={p.grid}
+                        />
+                      ) : EMPTY_CELL}
                     </Descriptions.Item>
-                    <Descriptions.Item label="操作人">{activeVersion.activated_by || '暂无'}</Descriptions.Item>
-                    <Descriptions.Item label="生效时间">{formatTimezone(activeVersion.activated_at)}</Descriptions.Item>
-                    <Descriptions.Item label="说明">{activeVersion.description || '暂无'}</Descriptions.Item>
+                    <Descriptions.Item label="操作人">{activeVersion.activated_by || EMPTY_CELL}</Descriptions.Item>
+                    <Descriptions.Item label="生效时间">{formatTimezone(activeVersion.activated_at) || EMPTY_CELL}</Descriptions.Item>
+                    <Descriptions.Item label="说明">{activeVersion.description || EMPTY_CELL}</Descriptions.Item>
                   </Descriptions>
                 ) : (
-                  <Empty description="暂无生效版本" style={{ padding: '48px 0' }} />
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无生效版本" className="cb-empty-pad" />
                 )}
-              </Card>
-             </Col>
-              <Col xs={24} md={12}>
-               <Card title="权重配置" size="small" style={{ height: '100%' }}
-                 styles={{ body: { height: 'calc(100% - 39px)', overflowY: 'auto' } }}>
-                 {activeVersion ? (() => {
-                    const entries = Object.entries(activeVersion.weights)
-                      .map(([k, v]) => [k, v as number] as [string, number])
-                      .sort((a, b) => b[1] - a[1])
-                    const maxVal = Math.max(...entries.map(([, v]) => Math.abs(v)), 0)
-                    return (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        {entries.map(([key, value]) => (
-                          <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <Text style={{ width: 84, flexShrink: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-                              {WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}
-                            </Text>
-                            <div style={{ flex: 1, background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
-                              <div style={{ width: `${maxVal > 0 ? (Math.abs(value) / maxVal) * 100 : 0}%`, background: 'var(--brand-600)', height: '100%', borderRadius: 4 }} />
-                            </div>
-                            <Text style={{ width: 56, textAlign: 'right', flexShrink: 0, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
-                              {typeof value === 'number' ? `${(value * 100).toFixed(1)}%` : value}
-                            </Text>
-                          </div>
-                        ))}
-                      </div>
-                    )
-                  })() : <Empty style={{ padding: '48px 0' }} />}
-               </Card>
-             </Col>
-           </Row>
+              </div>
 
-          <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-            <Col span={12}>
-              <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              <div className="cb-col-pane">
+                <div className="ws-section-header ws-section-header--plain">
+                  <div className="ws-section-header__copy">
+                    <div className="ws-section-title">权重配置</div>
+                  </div>
+                </div>
+                {activeVersion ? (() => {
+                  const entries = Object.entries(activeVersion.weights)
+                    .map(([k, v]) => [k, v as number] as [string, number])
+                    .sort((a, b) => b[1] - a[1])
+                  const maxVal = Math.max(...entries.map(([, v]) => Math.abs(v)), 0)
+                  return (
+                    <div className="cb-weight-list">
+                      {entries.map(([key, value]) => (
+                        <div key={key} className="cb-weight-row">
+                          <Text className="cb-weight-label">
+                            {WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}
+                          </Text>
+                          <div className="cb-weight-track">
+                            <div
+                              className="cb-weight-fill"
+                              style={{ width: `${maxVal > 0 ? (Math.abs(value) / maxVal) * 100 : 0}%` }}
+                            />
+                          </div>
+                          <Text className="cb-weight-value">
+                            {typeof value === 'number' ? `${(value * 100).toFixed(1)}%` : value}
+                          </Text>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })() : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="cb-empty-pad" />}
+              </div>
+            </div>
+          </div>
+
+          <div className="cb-subsection">
+            <div className="cb-two-col-hairline">
+              <div className="cb-col-pane">
                 <Space wrap>
                   <Button type="primary" onClick={handleAutoWeights} loading={calculating}>
                     自动算权
                   </Button>
-                  <Button onClick={handleAIWeightsClick} loading={aiCalculating} style={{ background: 'var(--brand-50)', borderColor: 'var(--brand-200)', color: 'var(--brand-600)' }}>
+                  <Button onClick={handleAIWeightsClick} loading={aiCalculating} className="cb-accent-soft-btn">
                     AI 评权
                   </Button>
                   <Button onClick={handleRecalculate} danger ghost>
@@ -2166,244 +2392,163 @@ function ContributorBoardSettingsPage() {
                     📑 AI 综合报告
                   </Button>
                 </Space>
-                <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-tertiary)' }}>
+                <div className="cb-helper-copy">
                   自动算权基于熵权法，AI 评权调用大模型分析数据分布，AI 综合报告生成多周期决策分析
                 </div>
-              </Card>
-            </Col>
-            <Col span={12}>
-              <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
+              </div>
+              <div className="cb-col-pane">
                 <Space wrap>
                   <Text strong>当前版本</Text>
-                  <Tag color="green">{activeVersion?.version || 'N/A'}</Tag>
-                  {activeVersion && <Tag color={METHOD_CONFIG[activeVersion.method]?.color}>{METHOD_CONFIG[activeVersion.method]?.emoji} {METHOD_CONFIG[activeVersion.method]?.label}</Tag>}
+                  {activeVersion?.version ? <Tag color="green">{activeVersion.version}</Tag> : EMPTY_CELL}
+                  {activeVersion && (
+                    <Tag color={METHOD_CONFIG[activeVersion.method]?.color}>
+                      {METHOD_CONFIG[activeVersion.method]?.emoji} {METHOD_CONFIG[activeVersion.method]?.label}
+                    </Tag>
+                  )}
                 </Space>
-                <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-tertiary)' }}>
+                <div className="cb-helper-copy">
                   {activeVersion?.activated_at ? `生效于 ${activeVersion.activated_at.slice(0, 10)}` : '尚未生效'}
                 </div>
-              </Card>
-            </Col>
-          </Row>
-
-            {settings && (
-              <Card title="手动调整权重" extra={<Text type="secondary" style={{ fontSize: 12 }}>* 量纲：绝对分值（0-100 分制），所有维度建议合计≈100</Text>} size="small" style={{ marginTop: 16 }}>
-               <Row gutter={[16, 16]}>
-                 {WEIGHT_DIMENSIONS.map(dw => (
-                   <Col span={12} key={dw.key}>
-                     <div style={{ marginBottom: 4 }}>
-                       <Text style={{ fontWeight: 500 }}>{dw.label}权重</Text>
-                       <Text strong style={{ marginLeft: 8, fontSize: 14, fontVariantNumeric: 'tabular-nums' }}>
-                         {manualWeights[dw.key]?.toFixed(2) ?? settings.scoring_weights[dw.key]}
-                       </Text>
-                     </div>
-                     <Slider value={manualWeights[dw.key] ?? settings.scoring_weights[dw.key]} min={dw.min} max={dw.max} step={dw.step}
-                       onChange={v => setManualWeights(prev => ({ ...prev, [dw.key]: v }))}
-                       tooltip={{ formatter: (val) => `${val}` }} />
-                   </Col>
-                 ))}
-               </Row>
-               <div style={{ marginTop: 12, textAlign: 'center' }}>
-                 <Button type="primary" onClick={handleSaveWeights}>
-                   保存修改 — 创建新版本
-                 </Button>
-                 <Text style={{ marginLeft: 16, color: 'var(--text-tertiary)', fontSize: 12 }}>
-                   保存后将创建新的手动权重版本（草稿），可在版本历史中应用生效
-                 </Text>
-               </div>
-             </Card>
-            )}
-
-          <Modal
-            title="确认保存权重"
-            open={applyMode !== null}
-            onCancel={() => setApplyMode(null)}
-            footer={[
-              <Button key="draft" onClick={() => { setApplyMode('draft'); handleConfirmSaveWeights(); }}>仅创建（草稿）</Button>,
-              <Button key="apply" type="primary" onClick={() => { setApplyMode('apply'); handleConfirmSaveWeights(); }} loading={savingWeights}>
-                立即应用
-              </Button>,
-            ]}>
-            <div style={{ marginBottom: 12 }}>
-              <Radio.Group value={applyMode} onChange={e => setApplyMode(e.target.value)}>
-                <Radio.Button value="draft">仅创建 — 新版本保存为草稿，不立即生效</Radio.Button>
-                <Radio.Button value="apply">立即应用 — 新版本立即生效，自动重算所有分数</Radio.Button>
-              </Radio.Group>
+              </div>
             </div>
-            {applyMode === 'draft' ? (
-              <Alert message="仅创建" description="新版本将保存为草稿状态，不会立即生效。您可以在「版本历史」Tab 中对比和应用。" type="info" showIcon />
-            ) : (
-              <Alert message="立即应用" description="新版本将立即成为生效版本，当前版本将被归档。系统将自动重算所有贡献者的分数并生成快照。" type="warning" showIcon />
-            )}
-          </Modal>
+          </div>
 
-          {/* 模型选择弹窗 */}
-          <Modal
-            title={pendingAction === 'ai-weights' ? '选择 AI 模型 - AI 评权' : '选择 AI 模型 - 生成报告'}
-            open={modelSelectOpen}
-            onCancel={() => setModelSelectOpen(false)}
-            footer={[
-              <Button key="cancel" onClick={() => setModelSelectOpen(false)}>取消</Button>,
-              <Button
-                key="confirm"
-                type="primary"
-                loading={pendingAction === 'ai-weights' ? aiCalculating : aiReporting}
-                disabled={!selectedModel && llmProviders.length > 0}
-                onClick={() => {
-                  setModelSelectOpen(false)
-                  // 下拉值格式为 'provider::model'，解析后分别作为 provider/model 传给后端
-                  let parsedModel: string | null = null
-                  let parsedProvider: string | null = null
-                  if (selectedModel) {
-                    const sep = selectedModel.lastIndexOf('::')
-                    parsedProvider = sep > 0 ? selectedModel.slice(0, sep) : null
-                    parsedModel = sep > 0 ? selectedModel.slice(sep + 2) : selectedModel
-                  }
-                  if (pendingAction === 'ai-weights') {
-                    handleAIWeights(parsedModel, parsedProvider)
-                  } else if (pendingAction === 'ai-report') {
-                    handleGenerateAIReport(parsedModel, parsedProvider)
-                  }
-                }}
-              >
-                确认执行
-              </Button>,
-            ]}
-          >
-            <div style={{ marginBottom: 16 }}>
-              <Text type="secondary">选择一个可用的大模型执行操作。未选择时将使用系统默认激活的模型。</Text>
-            </div>
-            {llmProviders.length === 0 ? (
-              <Alert
-                message="无可用的 LLM 提供商"
-                description="请先在「系统配置 → LLM 配置」中添加并启用至少一个 LLM 提供商。"
-                type="warning"
-                showIcon
-              />
-            ) : (
-              <Select
-                style={{ width: '100%' }}
-                placeholder="选择模型（留空使用默认激活模型）"
-                value={selectedModel || undefined}
-                onChange={v => setSelectedModel(v || null)}
-                allowClear
-              >
-                {llmProviders.filter(p => p.enabled && p.api_key_configured).map((p, idx) => (
-                  <Select.Option key={`${p.provider}-${idx}`} value={`${p.provider}::${p.default_model}`}>
-                    <Space>
-                      <Tag color={p.is_active ? 'gold' : 'blue'}>
-                        {p.display_name}
-                      </Tag>
-                      <Text type="secondary">{p.default_model}</Text>
-                      {p.is_active && <Tag color="gold">默认</Tag>}
-                    </Space>
-                  </Select.Option>
+          {settings && (
+            <div className="cb-subsection">
+              <div className="ws-section-header ws-section-header--plain">
+                <div className="ws-section-header__copy">
+                  <div className="ws-section-title">手动调整权重</div>
+                </div>
+                <div className="ws-section-actions">
+                  <Text type="secondary" className="cb-meta-text">
+                    * 量纲：绝对分值（0-100 分制），所有维度建议合计≈100
+                  </Text>
+                </div>
+              </div>
+              <Row gutter={[20, 14]}>
+                {WEIGHT_DIMENSIONS.map(dw => (
+                  <Col xs={24} md={12} key={dw.key}>
+                    <div className="cb-slider-header">
+                      <Text className="cb-slider-label">{dw.label}权重</Text>
+                      <Text strong className="cb-slider-value">
+                        {manualWeights[dw.key]?.toFixed(2) ?? settings.scoring_weights[dw.key]}
+                      </Text>
+                    </div>
+                    <Slider
+                      value={manualWeights[dw.key] ?? settings.scoring_weights[dw.key]}
+                      min={dw.min}
+                      max={dw.max}
+                      step={dw.step}
+                      onChange={v => setManualWeights(prev => ({ ...prev, [dw.key]: v }))}
+                      tooltip={{ formatter: (val) => `${val}` }}
+                    />
+                  </Col>
                 ))}
-              </Select>
-            )}
-            {llmProviders.filter(p => p.enabled && p.api_key_configured).length === 0 && llmProviders.length > 0 && (
-              <Alert
-                message="没有已启用且配置 API Key 的模型"
-                description="所有已配置的模型都未启用或未配置 API Key，请先在「系统配置 → LLM 配置」中完善配置。"
-                type="error"
-                showIcon
-                style={{ marginTop: 12 }}
-              />
-            )}
-          </Modal>
-        </Tabs.TabPane>
-
-        {/* Tab 2: 版本历史 */}
-        <Tabs.TabPane tab="版本历史" key="versions">
-          <Card size="small" style={{ marginBottom: 16 }} styles={{ body: { padding: '12px 16px' } }}>
+              </Row>
+              <div className="cb-save-bar">
+                <Button type="primary" onClick={handleSaveWeights}>
+                  保存修改 — 创建新版本
+                </Button>
+                <Text className="cb-meta-text">
+                  保存后将创建新的手动权重版本（草稿），可在版本历史中应用生效
+                </Text>
+              </div>
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'versions',
+      label: '版本历史',
+      children: (
+        <div>
+          <div className="cb-inline-toolbar">
             <Space wrap>
               <Text type="secondary">基准版本</Text>
-              <Select value={selectedForCompare} placeholder="请选择基准版本" allowClear style={{ width: 200 }}
-                onChange={v => setSelectedForCompare(v)}>
-                {versions.map(v => <Select.Option key={v.id} value={v.id}>{v.version}（{METHOD_CONFIG[v.method]?.label || v.method}）</Select.Option>)}
-              </Select>
-              <Text type="secondary" style={{ marginLeft: 8 }}>对比版本</Text>
-              <Select value={comparingVersion} placeholder="请选择对比版本" allowClear style={{ width: 200 }}
-                onChange={v => setComparingVersion(v)}>
-                {versions.map(v => <Select.Option key={v.id} value={v.id}>{v.version}（{METHOD_CONFIG[v.method]?.label || v.method}）</Select.Option>)}
-              </Select>
+              <Select
+                value={selectedForCompare}
+                placeholder="请选择基准版本"
+                allowClear
+                className="cb-version-select"
+                options={versionSelectOptions}
+                onChange={v => setSelectedForCompare(v)}
+              />
+              <Text type="secondary">对比版本</Text>
+              <Select
+                value={comparingVersion}
+                placeholder="请选择对比版本"
+                allowClear
+                className="cb-version-select"
+                options={versionSelectOptions}
+                onChange={v => setComparingVersion(v)}
+              />
               <Button type="primary" onClick={handleCompare}>开始对比</Button>
             </Space>
-          </Card>
+          </div>
 
           {compareResult && (
-            <Card title={`对比: ${compareResult.version_a.version} vs ${compareResult.version_b.version}`} size="small" style={{ marginBottom: 16 }}
-              extra={<Button size="small" onClick={() => setCompareResult(null)}>关闭</Button>}>
-              <Descriptions column={4} size="small" bordered>
-                  {Object.entries(compareResult.weight_diff).map(([key, diff]) => (
-                    <Descriptions.Item key={key} label={WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || key}>
-                      {diff.from} → {diff.to} ({diff.change_pct > 0 ? '+' : ''}{diff.change_pct.toFixed(1)}%)
-                    </Descriptions.Item>
-                  ))}
+            <div className="cb-subsection">
+              <div className="ws-section-header ws-section-header--plain">
+                <div className="ws-section-header__copy">
+                  <div className="ws-section-title">
+                    {`对比: ${compareResult.version_a.version} vs ${compareResult.version_b.version}`}
+                  </div>
+                </div>
+                <div className="ws-section-actions">
+                  <Button size="small" onClick={() => setCompareResult(null)}>关闭</Button>
+                </div>
+              </div>
+              <Descriptions column={4} size="small" className="cb-descriptions">
+                {Object.entries(compareResult.weight_diff).map(([key, diff]) => (
+                  <Descriptions.Item key={key} label={WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || key}>
+                    {diff.from} → {diff.to} ({diff.change_pct > 0 ? '+' : ''}{diff.change_pct.toFixed(1)}%)
+                  </Descriptions.Item>
+                ))}
               </Descriptions>
               {compareResult.score_impact?.quadrant_changes && compareResult.score_impact.quadrant_changes.length > 0 && (
-                <div style={{ marginTop: 8 }}>
+                <div className="cb-helper-copy">
                   <Text strong>象限变动 ({compareResult.score_impact.quadrant_changes.length} 人):</Text>
-                  <div style={{ marginTop: 4 }}>
+                  <div className="cb-sort-rules-tags">
                     {compareResult.score_impact.quadrant_changes.map((c, i: number) => (
                       <Tag key={i}>{c.login}: {c.from} → {c.to}</Tag>
                     ))}
                   </div>
                 </div>
               )}
-            </Card>
+            </div>
           )}
 
           {versions.length === 0 ? (
-            <Empty description="暂无版本记录" style={{ padding: '48px 0' }} />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无版本记录" className="cb-empty-pad" />
           ) : (
-            <>
-            <style>{`
-              .cb-version-actions .ant-btn { transition: color .18s ease, background-color .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
-              .cb-version-actions .cb-apply-btn:hover {
-                color: var(--brand-700) !important;
-                background: var(--brand-100) !important;
-                border-color: var(--brand-200) !important;
-                transform: translateY(-1px);
-                box-shadow: var(--shadow-card);
-              }
-              .cb-version-actions .cb-apply-btn:active {
-                transform: translateY(0) scale(.98);
-                box-shadow: none;
-              }
-              .cb-version-actions .ant-btn-link {
-                border-radius: 6px !important;
-                padding-inline: 6px;
-                background: transparent;
-              }
-              .cb-version-actions .ant-btn-link:hover,
-              .cb-version-actions .ant-btn-link:focus {
-                color: var(--brand-600) !important;
-                background: color-mix(in srgb, var(--brand-600) 10%, transparent) !important;
-                border-color: transparent !important;
-              }
-              .cb-version-actions .ant-btn-link:active { transform: scale(.96); }
-            `}</style>
             <Timeline
-              style={{ maxWidth: '100%', paddingTop: 4 }}
+              className="cb-timeline"
               items={versions.map(v => ({
                 color: v.status === 'active' ? 'green' : 'gray',
                 children: (
-                  <Card size="small" style={{ width: '100%' }} styles={{ body: { padding: '14px 18px' } }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+                  <div className="cb-timeline-entry">
+                    <div className="cb-timeline-header">
                       <Space wrap size={8}>
-                        <Text strong style={{ fontSize: 15 }}>{v.version}</Text>
+                        <Text strong className="cb-version-name">{v.version}</Text>
                         <Tag color={v.status === 'active' ? 'green' : v.status === 'draft' ? 'orange' : 'default'}>
                           {v.status === 'active' ? '生效中' : v.status === 'draft' ? '草稿' : '已归档'}
                         </Tag>
                         <Tag color={METHOD_CONFIG[v.method]?.color || 'default'}>
                           {METHOD_CONFIG[v.method]?.emoji || ''} {METHOD_CONFIG[v.method]?.label || v.method}
                         </Tag>
-                        {v.confidence_score != null && <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>置信度 {v.confidence_score.toFixed(2)}</Text>}
+                        {v.confidence_score != null && (
+                          <Text type="secondary" className="cb-tabular">置信度 {v.confidence_score.toFixed(2)}</Text>
+                        )}
                       </Space>
                       <Space size="small" className="cb-version-actions">
                         {v.status !== 'active' && (
-                          <Button size="small" className="cb-apply-btn" onClick={() => handleRollback(v.id)} loading={applying === v.id}
-                            style={{ color: 'var(--brand-600)', background: 'var(--brand-50)', borderColor: 'var(--brand-200)', fontWeight: 500 }}>
+                          <Button
+                            size="small"
+                            className="cb-apply-btn"
+                            onClick={() => handleRollback(v.id)}
+                            loading={applying === v.id}
+                          >
                             {v.status === 'draft' ? '应用' : '回滚'}
                           </Button>
                         )}
@@ -2411,13 +2556,13 @@ function ContributorBoardSettingsPage() {
                         <Button size="small" type="link" onClick={() => generateScoreSnapshot(v.id).then(r => { if (r) { message.success('快照生成成功'); loadAll(); } })}>生成快照</Button>
                       </Space>
                     </div>
-                    <div style={{ marginTop: 8, color: 'var(--text-tertiary)', fontSize: 13 }}>
+                    <div className="cb-timeline-meta">
                       创建人：{v.created_by || '系统'}
-                      <span style={{ margin: '0 8px' }}>·</span>
-                      创建时间：{formatTimezone(v.created_at) || '暂无'}
+                      <span className="cb-meta-sep">·</span>
+                      创建时间：{formatTimezone(v.created_at) || '—'}
                       {v.description && (
                         <>
-                          <span style={{ margin: '0 8px' }}>·</span>
+                          <span className="cb-meta-sep">·</span>
                           说明：{v.description}
                         </>
                       )}
@@ -2427,23 +2572,22 @@ function ContributorBoardSettingsPage() {
                       const preview = v.ai_response.slice(0, 80)
                       const hasMore = v.ai_response.length > 80
                       return (
-                        <div style={{ marginTop: 10, padding: '10px 14px', background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderRadius: 6, fontSize: 12 }}>
-                          <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-                            <Text strong style={{ fontSize: 12 }}>AI 分析</Text>
+                        <div className="cb-callout-inline">
+                          <div className="cb-callout-header">
+                            <Text strong className="cb-meta-text">AI 分析</Text>
                             <Button
                               type="link"
                               size="small"
-                              style={{ padding: 0, fontSize: 12 }}
                               onClick={() => {
                                 Modal.info({
                                   title: `AI 分析 — ${v.version}`,
                                   width: 720,
                                   content: (
-                                    <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
+                                    <div className="cb-modal-scroll">
                                       {isMarkdown ? (
                                         <MarkdownRenderer content={v.ai_response!} />
                                       ) : (
-                                        <Paragraph style={{ whiteSpace: 'pre-wrap', fontSize: 13, marginBottom: 0 }}>{v.ai_response}</Paragraph>
+                                        <Paragraph className="cb-pre-wrap">{v.ai_response}</Paragraph>
                                       )}
                                     </div>
                                   ),
@@ -2454,38 +2598,49 @@ function ContributorBoardSettingsPage() {
                             >
                               查看详情 →
                             </Button>
-                          </Space>
-                          <div style={{ marginTop: 4, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                          </div>
+                          <div className="cb-callout-body">
                             {preview}{hasMore ? '…' : ''}
                           </div>
                         </div>
                       )
                     })() : null}
-                  </Card>
+                  </div>
                 ),
               }))}
             />
-            </>
           )}
-        </Tabs.TabPane>
-
-        {/* Tab 3: 分数快照 */}
-        <Tabs.TabPane tab="分数快照" key="snapshots">
-          <Card size="small" title="快照记录"
-            extra={<Button size="small" onClick={() => activeVersion && handleExportByVersion(activeVersion.id, 'pdf')} loading={exporting}>导出 PDF（当前版本）</Button>}
-            styles={{ body: { paddingTop: 8 } }}>
+        </div>
+      ),
+    },
+    {
+      key: 'snapshots',
+      label: '分数快照',
+      children: (
+        <div>
+          <div className="cb-subsection">
+            <div className="ws-section-header ws-section-header--plain">
+              <div className="ws-section-header__copy">
+                <div className="ws-section-title">快照记录</div>
+              </div>
+              <div className="ws-section-actions">
+                <Button size="small" onClick={() => activeVersion && handleExportByVersion(activeVersion.id, 'pdf')} loading={exporting}>
+                  导出 PDF（当前版本）
+                </Button>
+              </div>
+            </div>
             <Table
               dataSource={snapshots}
               rowKey="id"
               size="middle"
               scroll={{ x: 'max-content' }}
-              locale={{ emptyText: <Empty description="暂无快照记录" /> }}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无快照记录" /> }}
               pagination={{ pageSize: 10, showSizeChanger: true, showTotal: t => `共 ${t} 条` }}
               columns={[
-                { title: '快照时间', width: 190, render: (r: ScoreSnapshot) => formatTimezone(r.created_at) || r.snapshot_date || '暂无' },
-                { title: '所属版本', width: 120, render: (r: ScoreSnapshot) => versions.find(v => v.id === r.version_id)?.version || '暂无' },
+                { title: '快照时间', width: 190, render: (r: ScoreSnapshot) => formatTimezone(r.created_at) || r.snapshot_date || EMPTY_CELL },
+                { title: '所属版本', width: 120, render: (r: ScoreSnapshot) => versions.find(v => v.id === r.version_id)?.version || EMPTY_CELL },
                 { title: '贡献者数', dataIndex: 'contributor_count', width: 110, align: 'right' as const, onCell: tabularCell, render: (v: number) => <Text strong>{v ?? 0}</Text> },
-                { title: '分数均值', width: 110, align: 'right' as const, onCell: tabularCell, render: (r: ScoreSnapshot) => r.statistics?.score_mean != null ? <Text strong>{r.statistics.score_mean.toFixed(1)}</Text> : <Text type="secondary">暂无</Text> },
+                { title: '分数均值', width: 110, align: 'right' as const, onCell: tabularCell, render: (r: ScoreSnapshot) => r.statistics?.score_mean != null ? <Text strong>{r.statistics.score_mean.toFixed(1)}</Text> : EMPTY_CELL },
                 { title: '操作人', dataIndex: 'created_by', width: 120, render: (v: string | null) => v || <Text type="secondary">系统</Text> },
                 {
                   title: '操作',
@@ -2496,143 +2651,175 @@ function ContributorBoardSettingsPage() {
                 },
               ]}
             />
-          </Card>
+          </div>
+
           {selectedSnapshot && (
-            <Card title={`快照 ${selectedSnapshot.snapshot_date}`} size="small" style={{ marginTop: 16 }}
-              extra={<Button size="small" onClick={() => setSelectedSnapshot(null)}>关闭</Button>}>
-              <Descriptions column={3} size="small" bordered>
+            <div className="cb-subsection">
+              <div className="ws-section-header ws-section-header--plain">
+                <div className="ws-section-header__copy">
+                  <div className="ws-section-title">{`快照 ${selectedSnapshot.snapshot_date}`}</div>
+                </div>
+                <div className="ws-section-actions">
+                  <Button size="small" onClick={() => setSelectedSnapshot(null)}>关闭</Button>
+                </div>
+              </div>
+              <Descriptions column={3} size="small" className="cb-descriptions">
                 <Descriptions.Item label="贡献者数">{selectedSnapshot.contributor_count}</Descriptions.Item>
                 <Descriptions.Item label="分数均值">
-                  {selectedSnapshot.statistics?.score_mean?.toFixed(1)}
+                  {selectedSnapshot.statistics?.score_mean != null ? selectedSnapshot.statistics.score_mean.toFixed(1) : EMPTY_CELL}
                 </Descriptions.Item>
                 <Descriptions.Item label="四象限分布">
-                  {selectedSnapshot.statistics?.quadrant_distribution &&
+                  {selectedSnapshot.statistics?.quadrant_distribution ? (
                     Object.entries(selectedSnapshot.statistics.quadrant_distribution as Record<string, number>).map(([k, v]) => (
                       <Tag key={k} color={quadrantTagColors[k] || 'default'}>
                         {quadrantLabels[k] || k}: {v}
                       </Tag>
                     ))
-                  }
+                  ) : EMPTY_CELL}
                 </Descriptions.Item>
               </Descriptions>
-              <Divider />
-              <Table
-                dataSource={selectedSnapshot.scores}
-                rowKey="login"
-                size="small"
-                scroll={{ x: 'max-content' }}
-                pagination={{ pageSize: 10 }}
-                columns={[
-                  { title: '用户', dataIndex: 'login', width: 180 },
-                  { title: '分数', dataIndex: 'score', width: 100, align: 'right' as const, onCell: tabularCell, sorter: (a, b) => a.score - b.score, render: (v: number) => Number(v).toFixed(2) },
-                  { title: '错误分', dataIndex: 'error_score', width: 100, align: 'right' as const, onCell: tabularCell },
-                  { title: '象限', dataIndex: 'quadrant', width: 100, render: (q: string) => <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> },
-                ]}
-              />
-            </Card>
+              <div className="cb-subsection">
+                <Table
+                  dataSource={selectedSnapshot.scores}
+                  rowKey="login"
+                  size="small"
+                  scroll={{ x: 'max-content' }}
+                  pagination={{ pageSize: 10 }}
+                  columns={[
+                    { title: '用户', dataIndex: 'login', width: 180 },
+                    { title: '分数', dataIndex: 'score', width: 100, align: 'right' as const, onCell: tabularCell, sorter: (a, b) => a.score - b.score, render: (v: number) => Number(v).toFixed(2) },
+                    { title: '错误分', dataIndex: 'error_score', width: 100, align: 'right' as const, onCell: tabularCell },
+                    { title: '象限', dataIndex: 'quadrant', width: 100, render: (q: string) => <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> },
+                  ]}
+                />
+              </div>
+            </div>
           )}
-        </Tabs.TabPane>
-
-        {/* Tab 4: 审计日志 */}
-        <Tabs.TabPane tab="审计日志" key="audit">
-          <Card size="small" title="操作审计" styles={{ body: { paddingTop: 8 } }}>
-            <Table
-              dataSource={audits}
-              rowKey="id"
-              size="middle"
-              scroll={{ x: 'max-content' }}
-              locale={{ emptyText: <Empty description="暂无审计记录" /> }}
-              pagination={{ pageSize: 10, showSizeChanger: true, showTotal: t => `共 ${t} 条` }}
-              expandable={{
-                rowExpandable: (r: ScoreUpdateAudit) => !!(r.weight_diff && Object.keys(r.weight_diff).length),
-                expandedRowRender: (r: ScoreUpdateAudit) => {
-                  const entries = Object.entries(r.weight_diff || {})
-                  return (
-                    <div style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderRadius: 8, padding: '14px 16px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                        <Text strong style={{ fontSize: 13 }}>权重变动明细</Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>共 {entries.length} 个维度</Text>
-                      </div>
-                      <Row gutter={[16, 12]}>
-                        {entries.map(([key, d]) => {
-                          const change = Number(d.change) * 100
-                          const up = change > 0.001
-                          const down = change < -0.001
-                          return (
-                            <Col xs={24} sm={12} key={key}>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: 'var(--surface-raised)', border: '1px solid var(--border-subtle)', borderRadius: 6, padding: '8px 12px' }}>
-                                <Text style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}</Text>
-                                <Space size={8} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                                  <Text type="secondary" style={{ fontSize: 12 }}>{Number(d.from).toFixed(1)}%</Text>
-                                  <span style={{ color: 'var(--text-tertiary)' }}>→</span>
-                                  <Text style={{ fontSize: 12 }}>{Number(d.to).toFixed(1)}%</Text>
-                                  <Tag color={up ? 'red' : down ? 'green' : 'default'} style={{ marginInlineEnd: 0, minWidth: 58, textAlign: 'center' }}>
-                                    {up ? '+' : ''}{change.toFixed(1)}%
-                                  </Tag>
-                                </Space>
-                              </div>
-                            </Col>
-                          )
-                        })}
-                      </Row>
+        </div>
+      ),
+    },
+    {
+      key: 'audit',
+      label: '审计日志',
+      children: (
+        <div>
+          <div className="ws-section-header ws-section-header--plain">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">操作审计</div>
+            </div>
+          </div>
+          <Table
+            dataSource={audits}
+            rowKey="id"
+            size="middle"
+            scroll={{ x: 'max-content' }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无审计记录" /> }}
+            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: t => `共 ${t} 条` }}
+            expandable={{
+              rowExpandable: (r: ScoreUpdateAudit) => !!(r.weight_diff && Object.keys(r.weight_diff).length),
+              expandedRowRender: (r: ScoreUpdateAudit) => {
+                const entries = Object.entries(r.weight_diff || {})
+                return (
+                  <div className="cb-audit-diff">
+                    <div className="cb-audit-diff-header">
+                      <Text strong className="cb-body-text">权重变动明细</Text>
+                      <Text type="secondary" className="cb-meta-text">共 {entries.length} 个维度</Text>
                     </div>
-                  )
+                    <div className="cb-audit-diff-grid">
+                      {entries.map(([key, d]) => {
+                        const change = Number(d.change) * 100
+                        const up = change > 0.001
+                        const down = change < -0.001
+                        return (
+                          <div key={key} className="cb-audit-diff-row">
+                            <Text className="cb-body-text">
+                              {WEIGHT_LABELS[key as keyof typeof WEIGHT_LABELS] || LEGACY_WEIGHT_LABELS[key] || key}
+                            </Text>
+                            <Space size={8} className="cb-tabular">
+                              <Text type="secondary" className="cb-meta-text">{Number(d.from).toFixed(1)}%</Text>
+                              <span className="cb-empty-cell">→</span>
+                              <Text className="cb-meta-text">{Number(d.to).toFixed(1)}%</Text>
+                              <Tag color={up ? 'red' : down ? 'green' : 'default'} className="cb-audit-delta-tag">
+                                {up ? '+' : ''}{change.toFixed(1)}%
+                              </Tag>
+                            </Space>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              },
+            }}
+            columns={[
+              {
+                title: '操作',
+                dataIndex: 'action',
+                width: 130,
+                render: (a: string) => {
+                  const map: Record<string, { color: string; label: string }> = {
+                    create_version: { color: 'blue', label: '创建版本' },
+                    apply_version: { color: 'green', label: '应用版本' },
+                    rollback_version: { color: 'orange', label: '回滚版本' },
+                    generate_snapshot: { color: 'purple', label: '生成快照' },
+                  }
+                  const info = map[a] || { color: 'default', label: a }
+                  return <Tag color={info.color}>{info.label}</Tag>
                 },
-              }}
-              columns={[
-                { title: '操作', dataIndex: 'action', width: 130, render: (a: string) => {
-                    const map: Record<string, {color: string, label: string}> = {
-                      'create_version': {color: 'blue', label: '创建版本'},
-                      'apply_version': {color: 'green', label: '应用版本'},
-                      'rollback_version': {color: 'orange', label: '回滚版本'},
-                      'generate_snapshot': {color: 'purple', label: '生成快照'},
-                    }
-                    const info = map[a] || {color: 'default', label: a}
-                    return <Tag color={info.color}>{info.label}</Tag>
-                  }},
-                { title: '操作人', dataIndex: 'created_by', width: 120, render: (v: string | null) => v || <Text type="secondary">系统</Text> },
-                { title: '详情', dataIndex: 'summary', ellipsis: true, render: (v: string | null, r: ScoreUpdateAudit) => v || <Text type="secondary">版本 {versions.find(x => x.id === r.version_id)?.version || r.version_id || '暂无'} 的操作记录</Text> },
-                {
-                  title: '最大变动',
-                  dataIndex: 'max_weight_shift',
-                  width: 110,
-                  align: 'right' as const,
-                  onCell: tabularCell,
-                  render: (v: number | null) => v != null
-                    ? <Tag color={v > 30 ? 'red' : v > 15 ? 'orange' : 'green'}>{v.toFixed(1)}%</Tag>
-                    : <Text type="secondary">暂无</Text>,
-                },
-                { title: '时间', dataIndex: 'created_at', render: (v: string) => formatTimezone(v) || '暂无', width: 180 },
-              ]}
-            />
-          </Card>
-        </Tabs.TabPane>
-
-        {/* Tab 5: AI 综合报告 */}
-        <Tabs.TabPane tab="AI 综合报告" key="ai-report">
-          <Card style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-              <div>
-                <Text strong>生成 AI 综合分析报告</Text>
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+              },
+              { title: '操作人', dataIndex: 'created_by', width: 120, render: (v: string | null) => v || <Text type="secondary">系统</Text> },
+              {
+                title: '详情',
+                dataIndex: 'summary',
+                ellipsis: true,
+                render: (v: string | null, r: ScoreUpdateAudit) =>
+                  v || <Text type="secondary">版本 {versions.find(x => x.id === r.version_id)?.version || r.version_id || '—'} 的操作记录</Text>,
+              },
+              {
+                title: '最大变动',
+                dataIndex: 'max_weight_shift',
+                width: 110,
+                align: 'right' as const,
+                onCell: tabularCell,
+                render: (v: number | null) => v != null
+                  ? <Tag color={v > 30 ? 'red' : v > 15 ? 'orange' : 'green'}>{v.toFixed(1)}%</Tag>
+                  : EMPTY_CELL,
+              },
+              { title: '时间', dataIndex: 'created_at', render: (v: string) => formatTimezone(v) || EMPTY_CELL, width: 180 },
+            ]}
+          />
+        </div>
+      ),
+    },
+    {
+      key: 'ai-report',
+      label: 'AI 综合报告',
+      children: (
+        <div>
+          <div className="cb-subsection">
+            <div className="ws-section-header ws-section-header--plain">
+              <div className="ws-section-header__copy">
+                <div className="ws-section-title">生成 AI 综合分析报告</div>
+                <div className="ws-section-subtitle">
                   基于多周期四象限数据，调用大模型生成团队健康度分析和决策建议
                 </div>
               </div>
-              <Space>
-                <Button icon={<FilePdfOutlined style={{ color: 'var(--brand-600)' }} />} onClick={() => setComprehensivePdfOpen(true)}>
+              <div className="ws-section-actions">
+                <Button icon={<FilePdfOutlined className="cb-brand-text" />} onClick={() => setComprehensivePdfOpen(true)}>
                   导出综合 PDF
                 </Button>
                 <Button type="primary" onClick={handleGenerateAIReportClick} loading={aiReporting}>
                   生成新报告
                 </Button>
-              </Space>
+              </div>
             </div>
-          </Card>
+          </div>
 
-          <Spin spinning={reportLoading}>
+          <div className="cb-subsection cb-relative" aria-busy={reportLoading}>
+            {reportLoading && <RefreshProgress label="正在加载报告详情" />}
             {selectedReport ? (
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <div className="cb-report-topbar">
                   <Button size="small" onClick={() => setSelectedReport(null)}>
                     ← 返回列表
                   </Button>
@@ -2650,7 +2837,7 @@ function ContributorBoardSettingsPage() {
                   <Alert
                     type="warning"
                     showIcon
-                    style={{ marginBottom: 12 }}
+                    className="cb-form-field-block"
                     message="报告为降级生成"
                     description={
                       `模型输出未通过完整性校验，本报告由统计快照确定性生成，结论仅作参考。` +
@@ -2661,7 +2848,7 @@ function ContributorBoardSettingsPage() {
                   />
                 )}
 
-                <Descriptions bordered column={3} size="small" style={{ marginBottom: 16 }}>
+                <Descriptions column={3} size="small" className="cb-descriptions">
                   <Descriptions.Item label="报告名称">
                     <Text strong>{selectedReport.report_name}</Text>
                   </Descriptions.Item>
@@ -2669,33 +2856,34 @@ function ContributorBoardSettingsPage() {
                     <Tag>{selectedReport.report_type || 'adhoc'}</Tag>
                   </Descriptions.Item>
                   <Descriptions.Item label="模型">
-                    <Tag color="purple">{selectedReport.llm_model || 'N/A'}</Tag>
+                    {selectedReport.llm_model ? <Tag color="purple">{selectedReport.llm_model}</Tag> : EMPTY_CELL}
                   </Descriptions.Item>
                   <Descriptions.Item label="置信度">
                     {selectedReport.confidence_overall != null ? (
                       <Progress percent={Math.round(selectedReport.confidence_overall * 100)} size="small" />
-                    ) : <Text type="secondary">N/A</Text>}
+                    ) : EMPTY_CELL}
                   </Descriptions.Item>
                   <Descriptions.Item label="操作人">
-                    {selectedReport.generated_by || 'N/A'}
+                    {selectedReport.generated_by || EMPTY_CELL}
                   </Descriptions.Item>
                   <Descriptions.Item label="生成时间">
-                    {formatTimezone(selectedReport.generated_at) || 'N/A'}
+                    {formatTimezone(selectedReport.generated_at) || EMPTY_CELL}
                   </Descriptions.Item>
                 </Descriptions>
 
-                {/* 风险管理 + Executive Summary */}
-                <div style={{ display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+                <div className="cb-report-badges">
                   {selectedReport.risk_level && (
-                    <Tag color={selectedReport.risk_level === 'low' ? 'green' : selectedReport.risk_level === 'medium' ? 'orange' : 'red'}
-                      style={{ fontSize: 14, padding: '4px 12px' }}>
+                    <Tag
+                      color={selectedReport.risk_level === 'low' ? 'green' : selectedReport.risk_level === 'medium' ? 'orange' : 'red'}
+                      className="cb-risk-tag"
+                    >
                       风险等级: {selectedReport.risk_level === 'low' ? '低' : selectedReport.risk_level === 'medium' ? '中' : '高'}
                     </Tag>
                   )}
                   {selectedReport.confidence_overall != null && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <Text type="secondary" style={{ fontSize: 13 }}>置信度</Text>
-                      <Progress percent={Math.round(selectedReport.confidence_overall * 100)} size="small" style={{ width: 80 }} />
+                    <div className="cb-confidence-meter">
+                      <Text type="secondary" className="cb-body-text">置信度</Text>
+                      <Progress percent={Math.round(selectedReport.confidence_overall * 100)} size="small" className="cb-confidence-progress" />
                     </div>
                   )}
                 </div>
@@ -2706,45 +2894,53 @@ function ContributorBoardSettingsPage() {
                     description={selectedReport.executive_summary}
                     type="info"
                     showIcon
-                    style={{ marginBottom: 16 }}
+                    className="cb-form-field-block"
                   />
                 )}
 
-                {/* 5 维结构化分析卡片 */}
                 {(() => {
                   const dimensions: Array<{ key: string; title: string; icon: React.ReactNode; color: string; tagColor: string; data?: AIAnalysisDimension | null }> = [
-                    { key: 'team_health', title: '团队健康度', icon: <HeartOutlined />, color: 'var(--brand-600)', tagColor: 'processing', data: selectedReport.team_health },
+                    { key: 'team_health', title: '团队健康度', icon: <HeartOutlined />, color: 'var(--brand-text, var(--brand-700))', tagColor: 'processing', data: selectedReport.team_health },
                     { key: 'core_contributors', title: '核心贡献者', icon: <TeamOutlined />, color: 'var(--status-success)', tagColor: 'success', data: selectedReport.core_contributors },
-                    { key: 'new_contributors', title: '新晋贡献者', icon: <RocketOutlined />, color: 'var(--brand-500)', tagColor: 'blue', data: selectedReport.new_contributors },
+                    { key: 'new_contributors', title: '新晋贡献者', icon: <RocketOutlined />, color: 'var(--info-text, var(--brand-text, var(--brand-700)))', tagColor: 'blue', data: selectedReport.new_contributors },
                     { key: 'improvement_areas', title: '改进方向', icon: <WarningOutlined />, color: 'var(--status-warning)', tagColor: 'warning', data: selectedReport.improvement_areas },
                   ]
                   const visibleDims = dimensions.filter(d => d.data?.content)
                   return visibleDims.length > 0 ? (
-                    <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-                      {visibleDims.map(dim => (
-                        <Col xs={24} md={12} key={dim.key}>
-                          <Card size="small" style={{ height: '100%', borderTop: `3px solid ${dim.color}` }}
-                            title={<span style={{ color: dim.color }}><Space>{dim.icon}{dim.title}</Space></span>}>
+                    <div className="cb-subsection">
+                      <div className="cb-report-dims-grid">
+                        {visibleDims.map(dim => (
+                          <div key={dim.key} className="cb-report-dim" style={{ borderTopColor: dim.color }}>
+                            <div className="cb-report-dim-title" style={{ color: dim.color }}>
+                              {dim.icon}
+                              <span>{dim.title}</span>
+                            </div>
                             {dim.data!.metrics && Object.keys(dim.data!.metrics).length > 0 && (
-                              <div style={{ marginBottom: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                              <div className="cb-report-dim-metrics">
                                 {Object.entries(dim.data!.metrics).map(([mk, mv]) => (
-                                  <Tag key={mk} color={dim.tagColor} style={{ borderRadius: 4, fontVariantNumeric: 'tabular-nums' }}>
-                                    {mk}: <Text strong style={{ fontSize: 13 }}>{typeof mv === 'number' ? mv : String(mv)}</Text>
+                                  <Tag key={mk} color={dim.tagColor} className="cb-tabular">
+                                    {mk}: <Text strong className="cb-body-text">{typeof mv === 'number' ? mv : String(mv)}</Text>
                                   </Tag>
                                 ))}
                               </div>
                             )}
                             <MarkdownRenderer content={dim.data!.content} maxHeight={200} />
-                          </Card>
-                        </Col>
-                      ))}
-                    </Row>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   ) : null
                 })()}
 
-                {/* Top 贡献者表格 */}
                 {selectedReport.top_contributors && selectedReport.top_contributors.length > 0 && (
-                  <Card title={<span><TrophyOutlined /> Top {selectedReport.top_contributors.length} 贡献者明细</span>} size="small" style={{ marginBottom: 16 }}>
+                  <div className="cb-subsection">
+                    <div className="ws-section-header ws-section-header--plain">
+                      <div className="ws-section-header__copy">
+                        <div className="ws-section-title">
+                          <TrophyOutlined /> Top {selectedReport.top_contributors.length} 贡献者明细
+                        </div>
+                      </div>
+                    </div>
                     <Table
                       dataSource={selectedReport.top_contributors}
                       rowKey="login"
@@ -2755,54 +2951,62 @@ function ContributorBoardSettingsPage() {
                         {
                           title: '排名', width: 60, align: 'center' as const, onCell: tabularCell,
                           render: (_: unknown, __: AITopContributor, idx: number) => (
-                            <span style={{ fontWeight: 'bold', color: idx < 3 ? 'var(--status-warning)' : 'var(--text-tertiary)' }}>#{idx + 1}</span>
+                            <Text strong className={idx < 3 ? 'cb-warning-text' : 'cb-empty-cell'}>#{idx + 1}</Text>
                           ),
                         },
                         { title: '用户', dataIndex: 'login', width: 150, render: (v: string) => <Text strong>{v}</Text> },
                         {
                           title: '分数', dataIndex: 'score', width: 80, align: 'right' as const, onCell: tabularCell,
-                          render: (v: number) => <Text strong style={{ color: v >= 70 ? 'var(--status-success)' : v >= 40 ? 'var(--brand-600)' : 'var(--status-warning)' }}>{v}</Text>,
+                          render: (v: number) => (
+                            <Text strong className={v >= 70 ? 'cb-success-text' : v >= 40 ? 'cb-brand-text' : 'cb-warning-text'}>
+                              {v}
+                            </Text>
+                          ),
                         },
                         {
                           title: '较上期', dataIndex: 'score_change', width: 110, align: 'right' as const, onCell: tabularCell,
                           render: (v: number | null, r: AITopContributor) => {
-                            if (v == null) return <Text type="secondary">-</Text>
+                            if (v == null) return EMPTY_CELL
                             const rank = (r as AITopContributor & { rank_change?: number | null }).rank_change
                             return (
-                              <Space direction="vertical" size={0}>
-                                <Text style={{ color: v > 0 ? 'var(--status-success)' : v < 0 ? 'var(--status-danger)' : 'var(--text-tertiary)', fontSize: 12 }}>
+                              <div className="cb-login-cell">
+                                <Text className={v > 0 ? 'cb-success-text cb-meta-text' : v < 0 ? 'cb-danger-text cb-meta-text' : 'cb-meta-text'}>
                                   {v > 0 ? '+' : ''}{v.toFixed(2)} 分
                                 </Text>
                                 {rank != null && rank !== 0 && (
-                                  <Text type="secondary" style={{ fontSize: 11 }}>
+                                  <Text type="secondary" className="cb-meta-text">
                                     排名 {rank > 0 ? `↑${rank}` : `↓${Math.abs(rank)}`}
                                   </Text>
                                 )}
-                              </Space>
+                              </div>
                             )
                           },
                         },
                         {
                           title: '象限', dataIndex: 'quadrant', width: 100,
-                          render: (q: string) => q ? <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> : '-',
+                          render: (q: string) => q ? <Tag color={quadrantTagColors[q] || 'default'}>{quadrantLabels[q] || q}</Tag> : EMPTY_CELL,
                         },
-                        { title: 'PR', dataIndex: 'pr_merged', width: 60, align: 'right' as const, onCell: tabularCell, render: (v: number | null) => v ?? '-' },
-                        { title: '提交', dataIndex: 'commit_count', width: 60, align: 'right' as const, onCell: tabularCell, render: (v: number | null) => v ?? '-' },
+                        { title: 'PR', dataIndex: 'pr_merged', width: 60, align: 'right' as const, onCell: tabularCell, render: (v: number | null) => v ?? EMPTY_CELL },
+                        { title: '提交', dataIndex: 'commit_count', width: 60, align: 'right' as const, onCell: tabularCell, render: (v: number | null) => v ?? EMPTY_CELL },
                         { title: 'AI 客观评价', dataIndex: 'evaluation', ellipsis: true },
                       ]}
                     />
-                  </Card>
+                  </div>
                 )}
 
-                {/* 四象限分析（兼容旧数据 / LLM 额外返回） */}
                 {selectedReport.quadrant_analysis && (() => {
                   const qa = selectedReport.quadrant_analysis
                   const rows = qa.quadrants ? Object.entries(qa.quadrants).map(([k, v]) => (
-                    { key: k, quadrant: quadrantLabels[k] || k, count: v as number, pct: qa.total ? `${((v as number) / qa.total * 100).toFixed(1)}%` : '-' }
+                    { key: k, quadrant: quadrantLabels[k] || k, count: v as number, pct: qa.total ? `${((v as number) / qa.total * 100).toFixed(1)}%` : '—' }
                   )) : []
                   const trends: Array<{ period: string; distribution: Record<string, number> }> = qa.trends || []
                   return (
-                    <Card title="四象限分析" size="small" style={{ marginBottom: 16 }}>
+                    <div className="cb-subsection">
+                      <div className="ws-section-header ws-section-header--plain">
+                        <div className="ws-section-header__copy">
+                          <div className="ws-section-title">四象限分析</div>
+                        </div>
+                      </div>
                       {qa.summary && <MarkdownRenderer content={qa.summary} />}
                       {rows.length > 0 && (
                         <Table
@@ -2811,7 +3015,6 @@ function ContributorBoardSettingsPage() {
                           size="small"
                           scroll={{ x: 'max-content' }}
                           pagination={false}
-                          style={{ marginTop: 12 }}
                           columns={[
                             { title: '象限', dataIndex: 'quadrant', render: (v: string, r) => <Tag color={quadrantTagColors[r.key] || 'default'}>{v}</Tag> },
                             { title: '人数', dataIndex: 'count', align: 'right' as const, onCell: tabularCell },
@@ -2820,18 +3023,23 @@ function ContributorBoardSettingsPage() {
                         />
                       )}
                       {trends.length > 1 && (
-                        <div style={{ marginTop: 12 }}>
-                          <Text strong style={{ fontSize: 13 }}>趋势变化</Text>
+                        <div className="cb-helper-copy">
+                          <Text strong className="cb-body-text">趋势变化</Text>
                           {trends.map((t, i) => {
                             const total = Object.values(t.distribution).reduce((a: number, b: number) => a + (b || 0), 0)
                             return (
-                              <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 8, fontSize: 12 }}>
-                                <Text type="secondary" style={{ width: 90, flexShrink: 0 }}>{t.period}</Text>
-                                <div style={{ flex: 1, display: 'flex', gap: 3 }}>
+                              <div key={i} className="cb-trend-row">
+                                <Text type="secondary" className="cb-trend-period">{t.period}</Text>
+                                <div className="cb-trend-bars">
                                   {Object.entries(t.distribution).map(([qkey, v]) => {
                                     const pct = total ? (v / total * 100) : 0
                                     return (
-                                      <div key={qkey} title={`${quadrantLabels[qkey] || qkey}: ${v} (${pct.toFixed(1)}%)`} style={{ flex: pct ? Math.max(pct, 4) : 0.5, height: 18, background: quadrantCssColors[qkey] || 'var(--border-strong)', borderRadius: 2, minWidth: 4 }} />
+                                      <div
+                                        key={qkey}
+                                        className="cb-trend-seg"
+                                        title={`${quadrantLabels[qkey] || qkey}: ${v} (${pct.toFixed(1)}%)`}
+                                        style={{ flex: pct ? Math.max(pct, 4) : 0.5, background: quadrantCssColors[qkey] || 'var(--border-strong)' }}
+                                      />
                                     )
                                   })}
                                 </div>
@@ -2840,43 +3048,47 @@ function ContributorBoardSettingsPage() {
                           })}
                         </div>
                       )}
-                    </Card>
+                    </div>
                   )
                 })()}
 
-                {/* 决策建议 */}
                 {selectedReport.recommendations && selectedReport.recommendations.length > 0 && (
-                  <Card title="决策建议" size="small">
-                    {selectedReport.recommendations.map((rec, i) => {
-                      const text = typeof rec === 'string' ? rec : (rec?.description || rec?.title || JSON.stringify(rec))
-                      const isMarkdown = /\n|^- |\*\*|###/.test(text)
-                      return (
-                        <div key={i} style={{ padding: '10px 14px', background: 'var(--brand-50)', border: '1px solid color-mix(in srgb, var(--brand-600) 20%, transparent)', borderRadius: 6, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                          <div style={{
-                            width: 24, height: 24, borderRadius: '50%',
-                            background: 'color-mix(in srgb, var(--brand-600) 16%, transparent)',
-                            border: '1px solid color-mix(in srgb, var(--brand-600) 32%, transparent)',
-                            color: 'var(--brand-600)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            fontSize: 12, fontWeight: 'bold', flexShrink: 0
-                          }}>{i + 1}</div>
-                          <div style={{ flex: 1 }}>
-                            {isMarkdown ? (
-                              <MarkdownRenderer content={text} />
-                            ) : (
-                              <Text style={{ fontSize: 13 }}>{text}</Text>
-                            )}
+                  <div className="cb-subsection">
+                    <div className="ws-section-header ws-section-header--plain">
+                      <div className="ws-section-header__copy">
+                        <div className="ws-section-title">决策建议</div>
+                      </div>
+                    </div>
+                    <div className="cb-recommendation-list">
+                      {selectedReport.recommendations.map((rec, i) => {
+                        const text = typeof rec === 'string' ? rec : (rec?.description || rec?.title || JSON.stringify(rec))
+                        const isMarkdown = /\n|^- |\*\*|###/.test(text)
+                        return (
+                          <div key={i} className="cb-recommendation-item">
+                            <span className="cb-recommendation-index">{String(i + 1).padStart(2, '0')}</span>
+                            <div className="cb-recommendation-body">
+                              {isMarkdown ? (
+                                <MarkdownRenderer content={text} />
+                              ) : (
+                                <Text className="cb-body-text">{text}</Text>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      )
-                    })}
-                  </Card>
+                        )
+                      })}
+                    </div>
+                  </div>
                 )}
 
-                {/* Markdown 完整报告正文（放在最后） */}
                 {selectedReport.report_content && (
-                  <Card title="完整报告正文" size="small" style={{ marginTop: 16 }}>
+                  <div className="cb-subsection">
+                    <div className="ws-section-header ws-section-header--plain">
+                      <div className="ws-section-header__copy">
+                        <div className="ws-section-title">完整报告正文</div>
+                      </div>
+                    </div>
                     <MarkdownRenderer content={selectedReport.report_content} maxHeight={800} />
-                  </Card>
+                  </div>
                 )}
               </div>
             ) : (
@@ -2885,6 +3097,7 @@ function ContributorBoardSettingsPage() {
                 rowKey="id"
                 size="small"
                 scroll={{ x: 'max-content' }}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 AI 综合报告" /> }}
                 pagination={{ pageSize: 10 }}
                 columns={[
                   { title: '报告名称', dataIndex: 'report_name', width: 200 },
@@ -2895,11 +3108,11 @@ function ContributorBoardSettingsPage() {
                     width: 120,
                     render: (v: number | null) => v != null
                       ? <Progress percent={Math.round(v * 100)} size="small" />
-                      : '-',
+                      : EMPTY_CELL,
                   },
-                  { title: '模型', dataIndex: 'llm_model', width: 120 },
-                  { title: '操作人', dataIndex: 'generated_by', width: 100 },
-                  { title: '生成时间', render: (_: unknown, r: AIReportListItem) => formatTimezone(r.generated_at), width: 180 },
+                  { title: '模型', dataIndex: 'llm_model', width: 120, render: (v: string | null) => v || EMPTY_CELL },
+                  { title: '操作人', dataIndex: 'generated_by', width: 100, render: (v: string | null) => v || EMPTY_CELL },
+                  { title: '生成时间', render: (_: unknown, r: AIReportListItem) => formatTimezone(r.generated_at) || EMPTY_CELL, width: 180 },
                   {
                     title: '操作',
                     render: (_: unknown, r: AIReportListItem) => (
@@ -2914,56 +3127,167 @@ function ContributorBoardSettingsPage() {
                 ]}
               />
             )}
-          </Spin>
+          </div>
+        </div>
+      ),
+    },
+  ]
 
-          {/* 综合 PDF 导出 Modal */}
-          <Modal
-            title={<span><FilePdfOutlined style={{ color: 'var(--brand-600)', marginRight: 6 }} />导出综合 PDF 报告</span>}
-            open={comprehensivePdfOpen}
-            onOk={handleExportComprehensivePdf}
-            confirmLoading={comprehensivePdfExporting}
-            onCancel={() => setComprehensivePdfOpen(false)}
-            okText="导出"
-            cancelText="取消"
-            width={480}
+  return (
+    <section className="ws-section-card cb-settings-shell cb-relative" aria-busy={calculating}>
+      {calculating && <RefreshProgress label="正在计算权重" />}
+      <div className="ws-section-header">
+        <div className="ws-section-header__copy">
+          <div className="ws-section-title">
+            <SettingOutlined className="cb-brand-text" />
+            <span>贡献者分析设置</span>
+          </div>
+        </div>
+      </div>
+      <div className="ws-section-body">
+        <Tabs activeKey={activeSubTab} onChange={setActiveSubTab} items={settingsTabItems} />
+      </div>
+
+      <Modal
+        title="确认保存权重"
+        open={applyMode !== null}
+        onCancel={() => setApplyMode(null)}
+        footer={[
+          <Button key="draft" onClick={() => { setApplyMode('draft'); handleConfirmSaveWeights(); }}>仅创建（草稿）</Button>,
+          <Button key="apply" type="primary" onClick={() => { setApplyMode('apply'); handleConfirmSaveWeights(); }} loading={savingWeights}>
+            立即应用
+          </Button>,
+        ]}
+      >
+        <div className="cb-form-field-block">
+          <Radio.Group value={applyMode} onChange={e => setApplyMode(e.target.value)}>
+            <Radio.Button value="draft">仅创建 — 新版本保存为草稿，不立即生效</Radio.Button>
+            <Radio.Button value="apply">立即应用 — 新版本立即生效，自动重算所有分数</Radio.Button>
+          </Radio.Group>
+        </div>
+        {applyMode === 'draft' ? (
+          <Alert message="仅创建" description="新版本将保存为草稿状态，不会立即生效。您可以在「版本历史」Tab 中对比和应用。" type="info" showIcon />
+        ) : (
+          <Alert message="立即应用" description="新版本将立即成为生效版本，当前版本将被归档。系统将自动重算所有贡献者的分数并生成快照。" type="warning" showIcon />
+        )}
+      </Modal>
+
+      <Modal
+        title={pendingAction === 'ai-weights' ? '选择 AI 模型 - AI 评权' : '选择 AI 模型 - 生成报告'}
+        open={modelSelectOpen}
+        onCancel={() => setModelSelectOpen(false)}
+        footer={[
+          <Button key="cancel" onClick={() => setModelSelectOpen(false)}>取消</Button>,
+          <Button
+            key="confirm"
+            type="primary"
+            loading={pendingAction === 'ai-weights' ? aiCalculating : aiReporting}
+            disabled={!selectedModel && llmProviders.length > 0}
+            onClick={() => {
+              setModelSelectOpen(false)
+              let parsedModel: string | null = null
+              let parsedProvider: string | null = null
+              if (selectedModel) {
+                const sep = selectedModel.lastIndexOf('::')
+                parsedProvider = sep > 0 ? selectedModel.slice(0, sep) : null
+                parsedModel = sep > 0 ? selectedModel.slice(sep + 2) : selectedModel
+              }
+              if (pendingAction === 'ai-weights') {
+                handleAIWeights(parsedModel, parsedProvider)
+              } else if (pendingAction === 'ai-report') {
+                handleGenerateAIReport(parsedModel, parsedProvider)
+              }
+            }}
           >
-            <div style={{ padding: '8px 0' }}>
-              <div style={{ marginBottom: 16 }}>
-                <Text strong style={{ display: 'block', marginBottom: 6 }}>时间范围（可选）</Text>
-                <DatePicker.RangePicker
-                  value={pdfPeriodRange}
-                  onChange={(range) => setPdfPeriodRange(range as [dayjs.Dayjs | null, dayjs.Dayjs | null] | null)}
-                  style={{ width: '100%' }}
-                  placeholder={['开始日期', '结束日期']}
-                />
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>留空表示全量数据</div>
-              </div>
-              <div style={{ marginBottom: 16 }}>
-                <Text strong style={{ display: 'block', marginBottom: 6 }}>Top N</Text>
-                <InputNumber
-                  value={pdfTopN}
-                  onChange={(v) => setPdfTopN(v ?? 10)}
-                  min={1}
-                  max={50}
-                  style={{ width: '100%' }}
-                />
-              </div>
-              <div>
-                <Text strong style={{ display: 'block', marginBottom: 6 }}>象限筛选（可选，逗号分隔）</Text>
-                <Input
-                  value={pdfQuadrantFilter}
-                  onChange={(e) => setPdfQuadrantFilter(e.target.value)}
-                  placeholder="如 INCENTIVE,ENCOURAGE；留空表示全部"
-                />
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>
-                  可选值: INCENTIVE / ENCOURAGE / IMPROVE / REPLACE
-                </div>
-              </div>
+            确认执行
+          </Button>,
+        ]}
+      >
+        <div className="cb-form-field-block">
+          <Text type="secondary">选择一个可用的大模型执行操作。未选择时将使用系统默认激活的模型。</Text>
+        </div>
+        {llmProviders.length === 0 ? (
+          <Alert
+            message="无可用的 LLM 提供商"
+            description="请先在「系统配置 → LLM 配置」中添加并启用至少一个 LLM 提供商。"
+            type="warning"
+            showIcon
+          />
+        ) : (
+          <Select
+            className="cb-full-width"
+            placeholder="选择模型（留空使用默认激活模型）"
+            value={selectedModel || undefined}
+            onChange={v => setSelectedModel(v || null)}
+            allowClear
+            options={enabledLlmProviders.map(prov => ({
+              value: `${prov.provider}::${prov.default_model}`,
+              label: (
+                <Space>
+                  <Tag color={prov.is_active ? 'gold' : 'blue'}>{prov.display_name}</Tag>
+                  <Text type="secondary">{prov.default_model}</Text>
+                  {prov.is_active && <Tag color="gold">默认</Tag>}
+                </Space>
+              ),
+            }))}
+          />
+        )}
+        {enabledLlmProviders.length === 0 && llmProviders.length > 0 && (
+          <Alert
+            message="没有已启用且配置 API Key 的模型"
+            description="所有已配置的模型都未启用或未配置 API Key，请先在「系统配置 → LLM 配置」中完善配置。"
+            type="error"
+            showIcon
+            className="cb-sort-rules-list"
+          />
+        )}
+      </Modal>
+
+      <Modal
+        title={<span><FilePdfOutlined className="cb-brand-text cb-icon-gap" />导出综合 PDF 报告</span>}
+        open={comprehensivePdfOpen}
+        onOk={handleExportComprehensivePdf}
+        confirmLoading={comprehensivePdfExporting}
+        onCancel={() => setComprehensivePdfOpen(false)}
+        okText="导出"
+        cancelText="取消"
+        width={480}
+      >
+        <div>
+          <div className="cb-form-field-block">
+            <Text strong className="cb-form-field-label">时间范围（可选）</Text>
+            <DatePicker.RangePicker
+              value={pdfPeriodRange}
+              onChange={(range) => setPdfPeriodRange(range as [dayjs.Dayjs | null, dayjs.Dayjs | null] | null)}
+              className="cb-full-width"
+              placeholder={['开始日期', '结束日期']}
+            />
+            <div className="cb-helper-copy">留空表示全量数据</div>
+          </div>
+          <div className="cb-form-field-block">
+            <Text strong className="cb-form-field-label">Top N</Text>
+            <InputNumber
+              value={pdfTopN}
+              onChange={(v) => setPdfTopN(v ?? 10)}
+              min={1}
+              max={50}
+              className="cb-full-width"
+            />
+          </div>
+          <div>
+            <Text strong className="cb-form-field-label">象限筛选（可选，逗号分隔）</Text>
+            <Input
+              value={pdfQuadrantFilter}
+              onChange={(e) => setPdfQuadrantFilter(e.target.value)}
+              placeholder="如 INCENTIVE,ENCOURAGE；留空表示全部"
+            />
+            <div className="cb-helper-copy">
+              可选值: INCENTIVE / ENCOURAGE / IMPROVE / REPLACE
             </div>
-          </Modal>
-        </Tabs.TabPane>
-      </Tabs>
-    </Spin>
+          </div>
+        </div>
+      </Modal>
+    </section>
   )
 }
 
@@ -3066,276 +3390,233 @@ function ContributorDetailPage() {
     { name: '代码行数', dataKey: 'code_additions', color: p.warning, yAxisIndex: 1 },
   ], [p])
 
-  if (loading) return <LoadingState />
+  if (loading) return <LoadingState label="正在加载贡献者详情..." />
 
   if (!detail) {
-    return <div style={{ padding: '48px 0', textAlign: 'center' }}><Empty description={`未找到贡献者: ${login}`} /></div>
+    return <div className="cb-empty-pad"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`未找到贡献者: ${login}`} /></div>
   }
 
   return (
-    <div>
-      <Row gutter={[16, 0]} style={{ marginBottom: 16 }}>
-        <Col span={22}>
-          <Button onClick={() => {
-            const params = new URLSearchParams()
-            if (referrerTab && referrerTab !== 'quadrant') params.set('tab', referrerTab)
-            if (referrerRepo) params.set('repo', referrerRepo)
-            navigate(`/contributor-board${params.toString() ? '?' + params.toString() : ''}`)
-          }} style={{ marginBottom: 8 }}>← 返回看板</Button>
-        </Col>
-      </Row>
+    <div className="ws-stack">
+      <div>
+        <Button onClick={() => {
+          const params = new URLSearchParams()
+          if (referrerTab && referrerTab !== 'quadrant') params.set('tab', referrerTab)
+          if (referrerRepo) params.set('repo', referrerRepo)
+          navigate(`/contributor-board${params.toString() ? '?' + params.toString() : ''}`)
+        }}>← 返回看板</Button>
+      </div>
 
-      <Card title={<Space><Avatar src={detail.avatar_url} size="large" icon={<GithubOutlined />} /> {detail.login} {detail.is_bot && <Tag color="purple">Bot</Tag>} {detail.company && <Tag color="blue">{detail.company}</Tag>}</Space>}>
-        <Descriptions bordered column={2}>
-          <Descriptions.Item label="姓名">{detail.name || '-'}</Descriptions.Item>
-          <Descriptions.Item label="邮箱">{detail.emails?.[0] || detail.email || '-'}</Descriptions.Item>
-          <Descriptions.Item label="首次贡献">{formatTimezone(detail.first_contribution_at, 'YYYY-MM-DD')}</Descriptions.Item>
-          <Descriptions.Item label="最近贡献">{formatTimezone(detail.last_contribution_at, 'YYYY-MM-DD')}</Descriptions.Item>
-          <Descriptions.Item label="工号">{detail.employee_id ? <Tag color="cyan">{detail.employee_id}</Tag> : '-'}</Descriptions.Item>
-          <Descriptions.Item label="类型">{detail.is_community ? <Tag color="blue">社区贡献者</Tag> : <Tag color="green">内部开发者</Tag>}{detail.is_bot && <Tag color="purple" style={{ marginLeft: 8 }}>机器人</Tag>}</Descriptions.Item>
-          <Descriptions.Item label="角色标签">
-            {detail.role_types && detail.role_types.length > 0 ? (
-              <Space>
-                {detail.role_types.map((role) => (
-                  <Tag key={role} color={roleColors[role] || 'default'}>
-                    {roleLabels[role] || role}
-                  </Tag>
-                ))}
-              </Space>
-            ) : (
-              <Tag color="default">未分配角色</Tag>
-            )}
-          </Descriptions.Item>
-          <Descriptions.Item label="象限">{detail.quadrant ? <Tag color={quadrantTagColors[detail.quadrant] || 'default'}>{quadrantLabels[detail.quadrant] || detail.quadrant}</Tag> : '-'}</Descriptions.Item>
-        </Descriptions>
-      </Card>
+      <section className="ws-section-card">
+        <div className="ws-section-header">
+          <div className="ws-section-title">
+            <Space>
+              <Avatar src={detail.avatar_url} size="large" icon={<GithubOutlined />} />
+              <span>{detail.login}</span>
+              {detail.is_bot && <Tag color="purple">Bot</Tag>}
+              {detail.company && <Tag color="blue">{detail.company}</Tag>}
+            </Space>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <Descriptions column={2} size="small" className="cb-descriptions">
+            <Descriptions.Item label="姓名">{detail.name || EMPTY_CELL}</Descriptions.Item>
+            <Descriptions.Item label="邮箱">{detail.emails?.[0] || detail.email || EMPTY_CELL}</Descriptions.Item>
+            <Descriptions.Item label="首次贡献">{formatTimezone(detail.first_contribution_at, 'YYYY-MM-DD') || EMPTY_CELL}</Descriptions.Item>
+            <Descriptions.Item label="最近贡献">{formatTimezone(detail.last_contribution_at, 'YYYY-MM-DD') || EMPTY_CELL}</Descriptions.Item>
+            <Descriptions.Item label="工号">{detail.employee_id ? <Tag color="cyan">{detail.employee_id}</Tag> : EMPTY_CELL}</Descriptions.Item>
+            <Descriptions.Item label="类型">
+              {detail.is_community ? <Tag color="blue">社区贡献者</Tag> : <Tag color="green">内部开发者</Tag>}
+              {detail.is_bot && <Tag color="purple">机器人</Tag>}
+            </Descriptions.Item>
+            <Descriptions.Item label="角色标签">
+              {detail.role_types && detail.role_types.length > 0 ? (
+                <Space>
+                  {detail.role_types.map((role) => (
+                    <Tag key={role} color={roleColors[role] || 'default'}>
+                      {roleLabels[role] || role}
+                    </Tag>
+                  ))}
+                </Space>
+              ) : (
+                <Tag color="default">未分配角色</Tag>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="象限">
+              {detail.quadrant ? <Tag color={quadrantTagColors[detail.quadrant] || 'default'}>{quadrantLabels[detail.quadrant] || detail.quadrant}</Tag> : EMPTY_CELL}
+            </Descriptions.Item>
+          </Descriptions>
+        </div>
+      </section>
 
-      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-        <Col span={6}>
-          <Card style={{ height: '100%' }}>
-            <Statistic title="合并 PR" value={detail.merged_pr_count} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card style={{ height: '100%' }}>
-            <Statistic title="开放 PR" value={detail.pending_pr_count} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card style={{ height: '100%' }}>
-            <Statistic title="代码添加" value={detail.code_additions} suffix="行" valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card style={{ height: '100%' }}>
-            <Statistic title="代码删除" value={detail.code_deletions} suffix="行" valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card style={{ height: '100%' }}>
-            <Statistic title="Review 数" value={detail.review_count} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card style={{ height: '100%' }}>
-            <Statistic title="贡献分数" value={detail.contribution_score.toFixed(1)} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
-          </Card>
-        </Col>
-      </Row>
+      <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="贡献者核心指标">
+        <Statistic title="合并 PR" value={detail.merged_pr_count} valueStyle={{ color: 'var(--brand-text, var(--brand-700))', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="开放 PR" value={detail.pending_pr_count} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="代码添加" value={detail.code_additions} suffix="行" valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="代码删除" value={detail.code_deletions} suffix="行" valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="Review 数" value={detail.review_count} valueStyle={{ color: 'var(--info-text, var(--brand-text, var(--brand-700)))', fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="贡献分数" value={detail.contribution_score.toFixed(1)} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
+      </section>
 
       {(detail.ci_failure_count || detail.first_review_hours_avg != null || detail.merge_hours_avg != null || detail.ci_duration_hours_avg != null) && (
-        <Card size="small" title={<><ClockCircleOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />PR 效率（来自 PR 流水线）</>} style={{ marginTop: 16, borderRadius: 12 }} styles={{ body: { padding: '16px 20px' } }}>
-          <Row gutter={[16, 16]}>
-            {detail.ci_failure_count != null && (
-              <Col span={6}>
-                <Statistic title="CI 失败" value={detail.ci_failure_count} suffix="次" valueStyle={{ color: detail.ci_failure_count > 0 ? 'var(--status-danger)' : 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
-              </Col>
-            )}
-            {detail.first_review_hours_avg != null && (
-              <Col span={6}>
-                <Statistic title="首次 Review 响应" value={detail.first_review_hours_avg} suffix="h" precision={1} valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
-              </Col>
-            )}
-            {detail.merge_hours_avg != null && (
-              <Col span={6}>
-                <Statistic title="平均合并时长" value={detail.merge_hours_avg} suffix="h" precision={1} valueStyle={{ color: 'var(--brand-500)', fontVariantNumeric: 'tabular-nums' }} />
-              </Col>
-            )}
-            {detail.ci_duration_hours_avg != null && (
-              <Col span={6}>
-                <Statistic title="CI 执行时长" value={detail.ci_duration_hours_avg} suffix="h" precision={2} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
-              </Col>
-            )}
-          </Row>
-        </Card>
+        <section className="ws-section-card">
+          <div className="ws-section-header">
+            <div className="ws-section-title">
+              <ClockCircleOutlined className="cb-brand-text" />
+              <span>PR 效率（来自 PR 流水线）</span>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            <Row gutter={[16, 16]}>
+              {detail.ci_failure_count != null && (
+                <Col xs={12} md={6}>
+                  <Statistic title="CI 失败" value={detail.ci_failure_count} suffix="次" valueStyle={{ color: detail.ci_failure_count > 0 ? 'var(--status-danger)' : 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+                </Col>
+              )}
+              {detail.first_review_hours_avg != null && (
+                <Col xs={12} md={6}>
+                  <Statistic title="首次 Review 响应" value={detail.first_review_hours_avg} suffix="h" precision={1} valueStyle={{ color: 'var(--brand-text, var(--brand-700))', fontVariantNumeric: 'tabular-nums' }} />
+                </Col>
+              )}
+              {detail.merge_hours_avg != null && (
+                <Col xs={12} md={6}>
+                  <Statistic title="平均合并时长" value={detail.merge_hours_avg} suffix="h" precision={1} valueStyle={{ color: 'var(--info-text, var(--brand-text, var(--brand-700)))', fontVariantNumeric: 'tabular-nums' }} />
+                </Col>
+              )}
+              {detail.ci_duration_hours_avg != null && (
+                <Col xs={12} md={6}>
+                  <Statistic title="CI 执行时长" value={detail.ci_duration_hours_avg} suffix="h" precision={2} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
+                </Col>
+              )}
+            </Row>
+          </div>
+        </section>
       )}
 
       {policy && policy.policies.length > 0 && (
-        <>
-          {/* ── 自动化策略面板 ── */}
-          <Card
-            style={{
-              marginTop: 16,
-              borderRadius: 12,
-              borderTop: '3px solid var(--brand-600)',
-              overflow: 'hidden',
-            }}
-            title={
-              <Space>
-                <RocketOutlined style={{ color: 'var(--brand-600)', fontSize: 18 }} />
-                <span style={{ fontWeight: 600, fontSize: 15 }}>自动化策略中心</span>
-                <Tag
-                  color={
-                    policy.has_critical ? 'error' : policy.has_warning ? 'warning' : 'success'
-                  }
-                  style={{ fontWeight: 500 }}
-                >
-                  {policy.has_critical ? '需立即关注' : policy.has_warning ? '有待改进' : '运行良好'}
-                </Tag>
-              </Space>
-            }
-            extra={
-              <Space size="small">
-                <Tag color="blue" style={{ border: 'none' }}>
-                  自动 {policy.auto_count}
-                </Tag>
-                <Tag color="purple" style={{ border: 'none' }}>
-                  建议 {policy.suggestion_count}
-                </Tag>
-                {policy.alert_count > 0 && (
-                  <Tag color="red" style={{ border: 'none' }}>
-                    告警 {policy.alert_count}
-                  </Tag>
-                )}
-              </Space>
-            }
-          >
-            <Space direction="vertical" style={{ width: '100%' }} size="middle">
-              {/* 告警区域 */}
-              {policy.policies.filter(item => item.execution === 'alert').length > 0 && (
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--status-danger)', marginBottom: 6 }}>
-                    <CloseCircleOutlined /> 需关注 ({policy.alert_count})
-                  </div>
-                  <Row gutter={[16, 12]}>
-                    {policy.policies.filter(item => item.execution === 'alert').map((item, i) => (
-                      <Col span={12} key={`alert-${i}`}>
-                        <div style={{
-                          padding: '8px 12px', borderRadius: 6,
-                          background: 'color-mix(in srgb, var(--status-danger) 12%, transparent)',
-                          border: '1px solid color-mix(in srgb, var(--status-danger) 28%, transparent)',
-                        }}>
-                          <Space size={4} style={{ fontSize: 12 }}>
-                            <CloseCircleOutlined style={{ color: 'var(--status-danger)' }} />
-                            <span style={{ fontWeight: 500, flex: 1 }}>{item.description}</span>
-                            <Tag color="error" style={{ fontSize: 10, lineHeight: '16px' }}>{item.impact_level}</Tag>
-                          </Space>
-                          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4, paddingLeft: 18 }}>{item.reason}</div>
-                        </div>
-                      </Col>
-                    ))}
-                  </Row>
-                </div>
+        <section className="ws-section-card">
+          <div className="ws-section-header">
+            <div className="ws-section-title">
+              <RocketOutlined className="cb-brand-text" />
+              <span>自动化策略中心</span>
+              <Tag color={policy.has_critical ? 'error' : policy.has_warning ? 'warning' : 'success'}>
+                {policy.has_critical ? '需立即关注' : policy.has_warning ? '有待改进' : '运行良好'}
+              </Tag>
+            </div>
+            <div className="ws-section-actions">
+              <Tag color="blue" className="cb-tag-flush">自动 {policy.auto_count}</Tag>
+              <Tag color="purple" className="cb-tag-flush">建议 {policy.suggestion_count}</Tag>
+              {policy.alert_count > 0 && (
+                <Tag color="red" className="cb-tag-flush">告警 {policy.alert_count}</Tag>
               )}
+            </div>
+          </div>
+          <div className="ws-section-body">
+            {policy.policies.filter(item => item.execution === 'alert').length > 0 && (
+              <div className="cb-subsection">
+                <div className="cb-policy-group-title cb-danger-text">
+                  <CloseCircleOutlined className="cb-icon-gap" />需关注 ({policy.alert_count})
+                </div>
+                <Row gutter={[16, 12]}>
+                  {policy.policies.filter(item => item.execution === 'alert').map((item, i) => (
+                    <Col xs={24} md={12} key={`alert-${i}`}>
+                      <div className="cb-policy-item cb-policy-item--danger">
+                        <Space size={6} className="cb-meta-text">
+                          <CloseCircleOutlined className="cb-danger-text" />
+                          <Text strong className="cb-body-text">{item.description}</Text>
+                          <Tag color="error" className="cb-tag-flush">{item.impact_level}</Tag>
+                        </Space>
+                        <div className="cb-policy-reason">{item.reason}</div>
+                      </div>
+                    </Col>
+                  ))}
+                </Row>
+              </div>
+            )}
 
-              {/* 自动执行区域 */}
-              {policy.policies.filter(item => item.execution === 'auto').length > 0 && (
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--status-success)', marginBottom: 6 }}>
-                    <CheckCircleOutlined /> 已自动执行 ({policy.auto_count})
-                  </div>
-                  <Row gutter={[16, 12]}>
-                    {policy.policies.filter(item => item.execution === 'auto').map((item, i) => (
-                      <Col span={12} key={`auto-${i}`}>
-                        <div style={{
-                          padding: '8px 12px', borderRadius: 6,
-                          background: 'color-mix(in srgb, var(--status-success) 12%, transparent)',
-                          border: '1px solid color-mix(in srgb, var(--status-success) 28%, transparent)',
-                        }}>
-                          <Space size={4} style={{ fontSize: 12 }}>
-                            <CheckCircleOutlined style={{ color: 'var(--status-success)' }} />
-                            <span style={{ fontWeight: 500, flex: 1 }}>{item.description}</span>
-                            <Tag color="success" style={{ fontSize: 10, lineHeight: '16px' }}>自动</Tag>
-                          </Space>
-                          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4, paddingLeft: 18 }}>{item.reason}</div>
-                        </div>
-                      </Col>
-                    ))}
-                  </Row>
+            {policy.policies.filter(item => item.execution === 'auto').length > 0 && (
+              <div className="cb-subsection">
+                <div className="cb-policy-group-title cb-success-text">
+                  <CheckCircleOutlined className="cb-icon-gap" />已自动执行 ({policy.auto_count})
                 </div>
-              )}
+                <Row gutter={[16, 12]}>
+                  {policy.policies.filter(item => item.execution === 'auto').map((item, i) => (
+                    <Col xs={24} md={12} key={`auto-${i}`}>
+                      <div className="cb-policy-item cb-policy-item--success">
+                        <Space size={6} className="cb-meta-text">
+                          <CheckCircleOutlined className="cb-success-text" />
+                          <Text strong className="cb-body-text">{item.description}</Text>
+                          <Tag color="success" className="cb-tag-flush">自动</Tag>
+                        </Space>
+                        <div className="cb-policy-reason">{item.reason}</div>
+                      </div>
+                    </Col>
+                  ))}
+                </Row>
+              </div>
+            )}
 
-              {/* 建议执行区域 */}
-              {policy.policies.filter(item => item.execution === 'suggestion').length > 0 && (
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--brand-600)', marginBottom: 6 }}>
-                    <FlagOutlined /> 推荐建议 ({policy.suggestion_count})
-                  </div>
-                  <Row gutter={[16, 12]}>
-                    {policy.policies.filter(item => item.execution === 'suggestion').map((item, i) => (
-                      <Col span={12} key={`sug-${i}`}>
-                        <div style={{
-                          padding: '8px 12px', borderRadius: 6,
-                          background: 'color-mix(in srgb, var(--brand-600) 12%, transparent)',
-                          border: '1px solid color-mix(in srgb, var(--brand-600) 28%, transparent)',
-                        }}>
-                          <Space size={4} style={{ fontSize: 12 }}>
-                            <StarOutlined style={{ color: 'var(--brand-600)' }} />
-                            <span style={{ fontWeight: 500, flex: 1 }}>{item.description}</span>
-                            <Tag color={
-                              item.impact_level === '高' ? 'error' : item.impact_level === '中' ? 'warning' : 'default'
-                            } style={{ fontSize: 10, lineHeight: '16px' }}>{item.impact_level}</Tag>
-                            <Tag color="processing" style={{ fontSize: 10, lineHeight: '16px' }}>建议</Tag>
-                          </Space>
-                          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4, paddingLeft: 18 }}>{item.reason}</div>
-                        </div>
-                      </Col>
-                    ))}
-                  </Row>
+            {policy.policies.filter(item => item.execution === 'suggestion').length > 0 && (
+              <div className="cb-subsection">
+                <div className="cb-policy-group-title cb-brand-text">
+                  <FlagOutlined className="cb-icon-gap" />推荐建议 ({policy.suggestion_count})
                 </div>
-              )}
+                <Row gutter={[16, 12]}>
+                  {policy.policies.filter(item => item.execution === 'suggestion').map((item, i) => (
+                    <Col xs={24} md={12} key={`sug-${i}`}>
+                      <div className="cb-policy-item cb-policy-item--brand">
+                        <Space size={6} className="cb-meta-text">
+                          <StarOutlined className="cb-brand-text" />
+                          <Text strong className="cb-body-text">{item.description}</Text>
+                          <Tag
+                            color={item.impact_level === '高' ? 'error' : item.impact_level === '中' ? 'warning' : 'default'}
+                            className="cb-tag-flush"
+                          >
+                            {item.impact_level}
+                          </Tag>
+                          <Tag color="processing" className="cb-tag-flush">建议</Tag>
+                        </Space>
+                        <div className="cb-policy-reason">{item.reason}</div>
+                      </div>
+                    </Col>
+                  ))}
+                </Row>
+              </div>
+            )}
 
-              {/* 兜底 info */}
-              {policy.policies.filter(item => !['alert', 'auto', 'suggestion'].includes(item.execution)).length > 0 && (
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--brand-500)', marginBottom: 6 }}>
-                    <CheckCircleOutlined /> 其他
-                  </div>
-                  <Row gutter={[16, 12]}>
-                    {policy.policies.filter(item => !['alert', 'auto', 'suggestion'].includes(item.execution)).map((item, i) => (
-                      <Col span={12} key={`other-${i}`}>
-                        <div style={{
-                          padding: '8px 12px', borderRadius: 6,
-                          background: 'color-mix(in srgb, var(--brand-500) 12%, transparent)',
-                          border: '1px solid color-mix(in srgb, var(--brand-500) 28%, transparent)',
-                        }}>
-                          <Space size={4} style={{ fontSize: 12 }}>
-                            <CheckCircleOutlined style={{ color: 'var(--brand-500)' }} />
-                            <span style={{ fontWeight: 500, flex: 1 }}>{item.description}</span>
-                            <Tag color="blue" style={{ fontSize: 10, lineHeight: '16px' }}>信息</Tag>
-                          </Space>
-                          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4, paddingLeft: 18 }}>{item.reason}</div>
-                        </div>
-                      </Col>
-                    ))}
-                  </Row>
+            {policy.policies.filter(item => !['alert', 'auto', 'suggestion'].includes(item.execution)).length > 0 && (
+              <div className="cb-subsection">
+                <div className="cb-policy-group-title cb-info-text">
+                  <CheckCircleOutlined className="cb-icon-gap" />其他
                 </div>
-              )}
-            </Space>
-          </Card>
-        </>
+                <Row gutter={[16, 12]}>
+                  {policy.policies.filter(item => !['alert', 'auto', 'suggestion'].includes(item.execution)).map((item, i) => (
+                    <Col xs={24} md={12} key={`other-${i}`}>
+                      <div className="cb-policy-item cb-policy-item--info">
+                        <Space size={6} className="cb-meta-text">
+                          <CheckCircleOutlined className="cb-info-text" />
+                          <Text strong className="cb-body-text">{item.description}</Text>
+                          <Tag color="blue" className="cb-tag-flush">信息</Tag>
+                        </Space>
+                        <div className="cb-policy-reason">{item.reason}</div>
+                      </div>
+                    </Col>
+                  ))}
+                </Row>
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
-      <Divider />
-
       <Row gutter={[16, 16]}>
-        <Col span={12}>
+        <Col xs={24} lg={12}>
           <Card title="提交量趋势">
-            <div style={{ height: 350 }}>
+            <div className="cb-detail-chart-box">
               {trend?.commit_trend && trend.commit_trend.length > 0 ? (
                 <EChartsBarChart data={trend.commit_trend} />
               ) : (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <div className="cb-empty-center">
                   <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                 </div>
               )}
@@ -3343,16 +3624,16 @@ function ContributorDetailPage() {
           </Card>
         </Col>
 
-        <Col span={12}>
+        <Col xs={24} lg={12}>
           <Card title="Review 趋势">
-            <div style={{ height: 350 }}>
+            <div className="cb-detail-chart-box">
               {trend?.review_trend && trend.review_trend.length > 0 ? (
                 <EChartsLineChart
                   data={trend.review_trend}
                   series={reviewTrendSeries}
                 />
               ) : (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <div className="cb-empty-center">
                   <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                 </div>
               )}
@@ -3362,7 +3643,7 @@ function ContributorDetailPage() {
 
         <Col span={24}>
           <Card title="多维分数趋势">
-            <div style={{ height: 350 }}>
+            <div className="cb-detail-chart-box">
               {trend?.score_trend && trend.score_trend.length > 0 ? (
                 <EChartsLineChart
                   data={trend.score_trend}
@@ -3370,7 +3651,7 @@ function ContributorDetailPage() {
                   series={scoreTrendSeries}
                 />
               ) : (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <div className="cb-empty-center">
                   <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                 </div>
               )}
@@ -3379,31 +3660,28 @@ function ContributorDetailPage() {
         </Col>
       </Row>
 
-      {/* ===== 贡献活动热力图 ===== */}
       <Card
         title="贡献活动热力图"
         extra={<Button size="small" onClick={loadHeatmap} loading={heatmapLoading}>刷新</Button>}
-        style={{ marginTop: 16 }}
       >
-        <div style={{ height: 260 }}>
+        <div className="cb-detail-heatmap-box">
           {heatmap?.heatmap_data && heatmap.heatmap_data.length > 0 ? (
             <ContributorHeatmapChart data={heatmap.heatmap_data} />
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+            <div className="cb-empty-center">
               <Empty description="暂无热力图数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
             </div>
           )}
         </div>
       </Card>
 
-      {/* ===== 模块分布 + 提交类型分布 ===== */}
-      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-        <Col span={12}>
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={12}>
           <Card
             title="模块贡献分布"
             extra={<Button size="small" onClick={loadDistribution} loading={distLoading}>刷新</Button>}
           >
-            <div style={{ height: 350 }}>
+            <div className="cb-detail-chart-box">
               {distribution?.modules && distribution.modules.length > 0 ? (
                 <EChartsPieChart
                   data={distribution.modules.map(m => ({
@@ -3412,7 +3690,7 @@ function ContributorDetailPage() {
                   }))}
                 />
               ) : (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <div className="cb-empty-center">
                   <Empty description="暂无模块分布数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                 </div>
               )}
@@ -3420,13 +3698,13 @@ function ContributorDetailPage() {
           </Card>
         </Col>
 
-        <Col span={12}>
+        <Col xs={24} lg={12}>
           <Card title="提交类型分布">
-            <div style={{ height: 350 }}>
+            <div className="cb-detail-chart-box">
               {distribution?.type_distribution && distribution.type_distribution.length > 0 ? (
                 <CommitTypeBarChart data={distribution.type_distribution} />
               ) : (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <div className="cb-empty-center">
                   <Empty description="暂无类型分布数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                 </div>
               )}
@@ -3435,11 +3713,9 @@ function ContributorDetailPage() {
         </Col>
       </Row>
 
-      {/* ===== 贡献时间线 ===== */}
       <Card
         title="最近提交活动 (Timeline)"
         extra={<Button size="small" onClick={loadTimeline} loading={timelineLoading}>刷新</Button>}
-        style={{ marginTop: 16 }}
       >
         {timeline?.commits && timeline.commits.length > 0 ? (
           <Timeline
@@ -3448,29 +3724,27 @@ function ContributorDetailPage() {
               color: classificationColors[c.classification] || 'gray',
               children: (
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                  <div className="cb-detail-timeline-meta">
                     <Tag color={classificationColors[c.classification] || 'default'}>
                       {classificationLabels[c.classification] || c.classification}
                     </Tag>
                     {c.module && <Tag>{c.module}</Tag>}
-                    <Text code style={{ fontSize: 12 }}>{c.commit_hash.slice(0, 8)}</Text>
+                    <Text code className="cb-meta-text">{c.commit_hash.slice(0, 8)}</Text>
                   </div>
                   <Text strong>{c.message}</Text>
-                  <div style={{ marginTop: 4 }}>
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                      {c.committed_at
-                        ? `${formatTimezone(c.committed_at, 'YYYY-MM-DD HH:mm')} · `
-                        : ''}
-                      {c.files_changed > 0 && `${c.files_changed} files · `}
-                      +{c.code_additions}/-{c.code_deletions}
-                    </Text>
+                  <div className="cb-helper-copy">
+                    {c.committed_at
+                      ? `${formatTimezone(c.committed_at, 'YYYY-MM-DD HH:mm')} · `
+                      : ''}
+                    {c.files_changed > 0 && `${c.files_changed} files · `}
+                    +{c.code_additions}/-{c.code_deletions}
                   </div>
                 </div>
               ),
             }))}
           />
         ) : (
-          <Empty description="暂无时间线数据" image={Empty.PRESENTED_IMAGE_SIMPLE} style={{ padding: '48px 0' }} />
+          <Empty description="暂无时间线数据" image={Empty.PRESENTED_IMAGE_SIMPLE} className="cb-empty-pad" />
         )}
       </Card>
     </div>
@@ -3741,17 +4015,9 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
     }
   }
 
-  const cardStyle = {
-    background: 'var(--surface-raised)',
-    borderRadius: 12,
-    boxShadow: 'var(--shadow-card)',
-    border: '1px solid var(--border-subtle)',
-    height: '100%',
-  }
-
-  const itemCards = [
+  const itemGroups = [
     {
-      title: <><CloudUploadOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />同步模式</>,
+      title: <><CloudUploadOutlined className="cb-brand-text cb-icon-gap" />同步模式</>,
       children: (
         <Radio.Group
           value={syncMode}
@@ -3768,15 +4034,15 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
       ),
     },
     {
-      title: <><CalendarOutlined style={{ marginRight: 6, color: 'var(--status-success)' }} />{syncMode === 'incremental' ? '起始日期' : syncMode === 'full' ? '说明' : '时间范围'}</>,
+      title: <><CalendarOutlined className="cb-success-text cb-icon-gap" />{syncMode === 'incremental' ? '起始日期' : syncMode === 'full' ? '说明' : '时间范围'}</>,
       children: syncMode === 'full' ? (
-        <Alert message="从 2024-01-01 开始拉取所有 PR 数据，耗时较长" type="info" showIcon style={{ fontSize: 13 }} />
+        <Alert message="从 2024-01-01 开始拉取所有 PR 数据，耗时较长" type="info" showIcon />
       ) : syncMode === 'incremental' ? (
         <DatePicker
           value={singleDate}
           onChange={setSingleDate}
           placeholder="选择起始日期"
-          style={{ width: 220 }}
+          className="cb-full-width"
           disabledDate={(current) => current && current > dayjs().endOf('day')}
         />
       ) : (
@@ -3784,85 +4050,86 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
           value={dateRange}
           onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
           placeholder={['起始日期', '截止日期']}
-          style={{ width: 340 }}
+          className="cb-full-width"
         />
       ),
     },
     {
-      title: <><GithubOutlined style={{ marginRight: 6, color: 'var(--brand-500)' }} />目标仓库</>,
-      extra: (
-        <Space>
-          <Button
-            danger
-            icon={<DeleteOutlined />}
-            loading={clearing}
-            disabled={isRunning}
-            onClick={handleClearData}
-          >
-            清除并重置
-          </Button>
-          <Button
-            icon={<ClockCircleOutlined />}
-            loading={backfilling}
-            disabled={isRunning}
-            onClick={handleDailyBackfill}
-          >
-            补录日度明细
-          </Button>
-          <Button
-            type="primary"
-            icon={<CloudUploadOutlined />}
-            loading={syncLoading && !currentRecord}
-            disabled={isRunning}
-            onClick={handleSync}
-          >
-            {isRunning ? '同步中' : '开始'}
-          </Button>
-        </Space>
-      ),
+      title: <><GithubOutlined className="cb-info-text cb-icon-gap" />目标仓库</>,
       children: (
-        <Select
-          allowClear
-          placeholder="选择仓库（留空则同步全部）"
-          value={targetRepo}
-          onChange={setTargetRepo}
-          style={{ width: '100%' }}
-          options={repos.map(r => ({ label: r, value: r }))}
-          suffixIcon={<SearchOutlined />}
-        />
+        <>
+          <Select
+            allowClear
+            placeholder="选择仓库（留空则同步全部）"
+            value={targetRepo}
+            onChange={setTargetRepo}
+            className="cb-full-width"
+            options={repos.map(r => ({ label: r, value: r }))}
+            suffixIcon={<SearchOutlined />}
+          />
+          <Space wrap className="cb-sync-actions">
+            <Button
+              type="primary"
+              icon={<CloudUploadOutlined />}
+              loading={syncLoading && !currentRecord}
+              disabled={isRunning}
+              onClick={handleSync}
+            >
+              {isRunning ? '同步中' : '开始'}
+            </Button>
+            <Button
+              icon={<ClockCircleOutlined />}
+              loading={backfilling}
+              disabled={isRunning}
+              onClick={handleDailyBackfill}
+            >
+              补录日度明细
+            </Button>
+            <Button
+              danger
+              icon={<DeleteOutlined />}
+              loading={clearing}
+              disabled={isRunning}
+              onClick={handleClearData}
+            >
+              清除并重置
+            </Button>
+          </Space>
+        </>
       ),
     },
   ]
 
   return (
     <div>
-      <Row gutter={[16, 16]}>
-        {itemCards.map((card, i) => (
-          <Col xs={24} md={8} key={i}>
-            <Card size="small" title={card.title} extra={card.extra} style={cardStyle} styles={{ body: { padding: '16px 20px' } }}>
-              {card.children}
-            </Card>
-          </Col>
+      <div className="cb-sync-grid">
+        {itemGroups.map((group, i) => (
+          <div className="cb-sync-pane" key={i}>
+            <div className="ws-section-header ws-section-header--plain">
+              <div className="ws-section-title">{group.title}</div>
+            </div>
+            {group.children}
+          </div>
         ))}
-      </Row>
+      </div>
 
       {(currentRecord && (currentRecord.status === 'running' || currentRecord.status === 'pending')) && (
-        <Card size="small" style={{ ...cardStyle, height: undefined, marginTop: 16 }} styles={{ body: { padding: '16px 20px' } }}
-          extra={
+        <div className="cb-subsection">
+          <div className="ws-section-header ws-section-header--plain">
+            <Space>
+              {currentRecord.status === 'running'
+                ? <Tag color="processing"><ClockCircleOutlined /> 执行中</Tag>
+                : <Tag color="default"><ClockCircleOutlined /> 等待中</Tag>}
+              {currentRecord.contributors_synced > 0 && (
+                <Text type="secondary" className="cb-meta-text">
+                  {currentRecord.contributors_synced} 贡献者 · {currentRecord.commits_classified} 提交
+                </Text>
+              )}
+            </Space>
             <Button danger size="small" icon={<StopOutlined />} loading={cancelling} onClick={handleCancel}>
               终止同步
             </Button>
-          }>
-          <Space style={{ marginBottom: 6 }}>
-            {currentRecord.status === 'running'
-              ? <Tag color="processing"><ClockCircleOutlined /> 执行中</Tag>
-              : <Tag color="default"><ClockCircleOutlined /> 等待中</Tag>}
-            {currentRecord.contributors_synced > 0 && (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {currentRecord.contributors_synced} 贡献者 · {currentRecord.commits_classified} 提交
-              </Text>
-            )}
-          </Space>
+          </div>
           <Progress
             percent={Math.round(syncProgress)}
             status="active"
@@ -3870,9 +4137,9 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
             size="small"
           />
           {syncProgressMsg && (
-            <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 4 }}>{syncProgressMsg}</Text>
+            <Text type="secondary" className="cb-meta-block">{syncProgressMsg}</Text>
           )}
-        </Card>
+        </div>
       )}
     </div>
   )
@@ -3887,6 +4154,7 @@ function SyncHistoryTab() {
   const [records, setRecords] = useState<SyncRecord[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
+  const [hasLoaded, setHasLoaded] = useState(false)
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 })
   const [filterStatus, setFilterStatus] = useState<string | null>(null)
   const [filterRepo, setFilterRepo] = useState<string | null>(null)
@@ -3919,6 +4187,7 @@ function SyncHistoryTab() {
       setTotal(result.total)
     } catch { /* ignore */ } finally {
       setLoading(false)
+      setHasLoaded(true)
     }
   }, [filterRepo, filterStatus, pagination])
 
@@ -4092,7 +4361,7 @@ function SyncHistoryTab() {
       width: 70,
       align: 'right' as const,
       onCell: tabularCell,
-      render: (v: number) => v || '-',
+      render: (v: number) => v || EMPTY_CELL,
     },
     {
       title: '贡献者',
@@ -4116,7 +4385,7 @@ function SyncHistoryTab() {
       width: 80,
       align: 'right' as const,
       onCell: tabularCell,
-      render: (_: unknown, r: SyncRecord) => r.duration_seconds > 0 ? `${(r.duration_seconds / 60).toFixed(1)}min` : '-',
+      render: (_: unknown, r: SyncRecord) => r.duration_seconds > 0 ? `${(r.duration_seconds / 60).toFixed(1)}min` : EMPTY_CELL,
     },
     {
       title: '时间',
@@ -4134,17 +4403,17 @@ function SyncHistoryTab() {
         return (
           <Space size="small">
             {errors.length > 0 && (
-              <Tag color="blue" style={{ cursor: 'pointer', margin: 0, lineHeight: '22px' }} onClick={() => setDetailRecord(r)}>
+              <Tag color="blue" className="cb-sync-tag-action" onClick={() => setDetailRecord(r)}>
                 <EyeOutlined /> 错误
               </Tag>
             )}
             {(r.status === 'running' || r.status === 'pending') && (
-              <Tag color="red" style={{ cursor: 'pointer', margin: 0, lineHeight: '22px' }} onClick={() => handleCancel(r.id)}>
+              <Tag color="red" className="cb-sync-tag-action" onClick={() => handleCancel(r.id)}>
                 <DeleteOutlined /> 终止
               </Tag>
             )}
             {(r.status === 'failed' || r.status === 'partial') && (
-              <Tag color="orange" style={{ cursor: 'pointer', margin: 0, lineHeight: '22px' }} onClick={() => handleRetry(r)}>
+              <Tag color="orange" className="cb-sync-tag-action" onClick={() => handleRetry(r)}>
                 <ReloadOutlined /> 重试
               </Tag>
             )}
@@ -4155,65 +4424,47 @@ function SyncHistoryTab() {
   ]
 
   return (
-    <div>
-      {/* 统计卡片 */}
+    <div className="cb-relative" aria-busy={loading}>
+      {loading && hasLoaded && <RefreshProgress label="正在刷新同步记录" />}
       {summary && (
-        <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="总同步次数" value={summary.total_syncs} suffix="次" valueStyle={{ color: 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="成功次数" value={summary.completed_count} suffix="次" valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="失败次数" value={summary.failed_count} suffix="次" valueStyle={{ color: summary.failed_count > 0 ? 'var(--status-danger)' : 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="已取消" value={summary.cancelled_count} suffix="次" valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="正在运行" value={summary.running_count} suffix="个" valueStyle={{ color: summary.running_count > 0 ? 'var(--status-warning)' : 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="最近成功扫描 PR" value={summary.total_prs_scanned} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="当前贡献者" value={summary.total_contributors} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="当前提交总数" value={summary.total_commits} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '12px 16px' } }}>
-              <Statistic title="上次同步" value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '无记录'} valueStyle={{ fontSize: 13, color: ['completed', 'partial'].includes(summary.last_sync_status || '') ? 'var(--status-success)' : 'var(--text-tertiary)' }} />
-            </Card>
-          </Col>
-        </Row>
+        <div className="cb-sync-kpi-grid" aria-label="同步统计摘要">
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="总同步次数" value={summary.total_syncs} suffix="次" valueStyle={{ color: 'var(--brand-text, var(--brand-700))', fontVariantNumeric: 'tabular-nums' }} />
+          </div>
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="成功次数" value={summary.completed_count} suffix="次" valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} />
+          </div>
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="失败次数" value={summary.failed_count} suffix="次" valueStyle={{ color: summary.failed_count > 0 ? 'var(--status-danger)' : 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }} />
+          </div>
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="已取消" value={summary.cancelled_count} suffix="次" valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} />
+          </div>
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="正在运行" value={summary.running_count} suffix="个" valueStyle={{ color: summary.running_count > 0 ? 'var(--status-warning)' : 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }} />
+          </div>
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="最近成功扫描 PR" value={summary.total_prs_scanned} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+          </div>
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="当前贡献者" value={summary.total_contributors} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+          </div>
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="当前提交总数" value={summary.total_commits} precision={0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
+          </div>
+          <div className="cb-sync-kpi-cell">
+            <Statistic title="上次同步" value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '无记录'} valueStyle={{ fontSize: 13, color: ['completed', 'partial'].includes(summary.last_sync_status || '') ? 'var(--status-success)' : 'var(--text-tertiary)' }} />
+          </div>
+        </div>
       )}
 
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+      <div className="cb-inline-toolbar">
         <Space wrap align="center">
           <Select
             placeholder="选择仓库"
             allowClear
             showSearch
-            style={{ width: 200 }}
+            className="cb-version-select"
             value={filterRepo}
             onChange={(v) => { setFilterRepo(v); setPagination(p => ({ ...p, current: 1 })) }}
             options={[
@@ -4224,7 +4475,7 @@ function SyncHistoryTab() {
           <Select
             allowClear
             placeholder="状态过滤"
-            style={{ width: 140 }}
+            className="cb-window-select"
             value={filterStatus}
             onChange={(v) => { setFilterStatus(v); setPagination(p => ({ ...p, current: 1 })) }}
             options={[
@@ -4238,20 +4489,21 @@ function SyncHistoryTab() {
           />
           <Text type="secondary">共 {total} 条记录</Text>
         </Space>
-        <Button onClick={() => { loadHistory(); loadSummary() }} icon={<ReloadOutlined />}>刷新</Button>
+        <Button onClick={() => { loadHistory(); loadSummary() }} icon={<ReloadOutlined spin={loading && hasLoaded} />}>刷新</Button>
       </div>
-      {total === 0 && !loading && (
+      {loading && !hasLoaded ? (
+        <LoadingState label="正在加载同步记录..." />
+      ) : total === 0 ? (
         <Empty
           description="暂无同步记录，请先执行数据同步以采集贡献者数据"
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          style={{ padding: '48px 0' }}
+          className="cb-empty-pad"
         />
-      )}
-      {total > 0 && (
+      ) : (
         <Table
           columns={columns}
           dataSource={records}
-          loading={loading}
+          loading={false}
           rowKey="id"
           scroll={{ x: 'max-content' }}
           pagination={{
@@ -4274,7 +4526,7 @@ function SyncHistoryTab() {
       >
         {detailRecord && (
           <div>
-            <Descriptions bordered size="small" column={2}>
+            <Descriptions size="small" column={2} className="cb-descriptions">
               <Descriptions.Item label="状态">
                 {(() => {
                   const cfg = statusConfig[detailRecord.status] || { color: 'default', label: detailRecord.status, icon: null }
@@ -4303,19 +4555,19 @@ function SyncHistoryTab() {
                     : `${formatTimezone(detailRecord.since_date, 'YYYY-MM-DD')} ~ 至今`}
               </Descriptions.Item>
               <Descriptions.Item label="扫描 PR 数">
-                {detailRecord.total_prs_scanned || '-'}
+                {detailRecord.total_prs_scanned || EMPTY_CELL}
               </Descriptions.Item>
               <Descriptions.Item label="创建时间">
-                {formatTimezone(detailRecord.created_at)}
+                {formatTimezone(detailRecord.created_at) || EMPTY_CELL}
               </Descriptions.Item>
               <Descriptions.Item label="开始时间">
-                {formatTimezone(detailRecord.started_at)}
+                {formatTimezone(detailRecord.started_at) || EMPTY_CELL}
               </Descriptions.Item>
               <Descriptions.Item label="完成时间">
-                {formatTimezone(detailRecord.completed_at)}
+                {formatTimezone(detailRecord.completed_at) || EMPTY_CELL}
               </Descriptions.Item>
               <Descriptions.Item label="耗时">
-                {detailRecord.duration_seconds > 0 ? `${(detailRecord.duration_seconds / 60).toFixed(1)} min` : '-'}
+                {detailRecord.duration_seconds > 0 ? `${(detailRecord.duration_seconds / 60).toFixed(1)} min` : EMPTY_CELL}
               </Descriptions.Item>
               <Descriptions.Item label="贡献者数">
                 {detailRecord.contributors_synced}
@@ -4336,11 +4588,11 @@ function SyncHistoryTab() {
               const errors = typeof detailRecord.errors === 'string' ? (detailRecord.errors ? JSON.parse(detailRecord.errors) : []) : (detailRecord.errors || [])
               if (errors.length > 0) {
                 return (
-                  <div style={{ marginTop: 16 }}>
+                  <div className="cb-sort-rules-list">
                     <Text strong>错误信息 ({errors.length})：</Text>
-                    <div style={{ marginTop: 8 }}>
+                    <div className="cb-helper-copy">
                       {errors.map((err: string, i: number) => (
-                        <Alert key={i} message={err} type="error" showIcon style={{ marginBottom: 4 }} />
+                        <Alert key={i} message={err} type="error" showIcon className="cb-form-field-block" />
                       ))}
                     </div>
                   </div>
@@ -4363,6 +4615,7 @@ function ScheduleSettingsPanel() {
   const [scheduleForm] = Form.useForm()
   const [schedule, setSchedule] = useState<ContributorSyncScheduleConfig | null>(null)
   const [scheduleLoading, setScheduleLoading] = useState(true)
+  const [scheduleHasLoaded, setScheduleHasLoaded] = useState(false)
   const [scheduleSaving, setScheduleSaving] = useState(false)
   const [cronModalOpen, setCronModalOpen] = useState(false)
   const watchedFullCron = Form.useWatch('scheduled_full_cron', scheduleForm) || schedule?.full_cron || '0 2 * * *'
@@ -4382,7 +4635,10 @@ function ScheduleSettingsPanel() {
           })
         }
       } catch { /* ignore */ } finally {
-        if (!cancelled) setScheduleLoading(false)
+        if (!cancelled) {
+          setScheduleLoading(false)
+          setScheduleHasLoaded(true)
+        }
       }
     }
     load()
@@ -4415,17 +4671,10 @@ function ScheduleSettingsPanel() {
     }
   }
 
-  const cardStyle = {
-    background: 'var(--surface-raised)',
-    borderRadius: 12,
-    boxShadow: 'var(--shadow-card)',
-    border: '1px solid var(--border-subtle)',
-  }
-
   const cronToText = (expr: string) => {
-    const p = expr.split(' ')
-    if (p.length !== 5) return expr
-    const [min, hour, day, , dow] = p
+    const parts = expr.split(' ')
+    if (parts.length !== 5) return expr
+    const [min, hour, day, , dow] = parts
     if (dow !== '*') {
       const dayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
       const days = dow.split(',').map(n => parseInt(n)).map(n => dayNames[n] || n).join('、')
@@ -4435,9 +4684,14 @@ function ScheduleSettingsPanel() {
     return `每天 ${parseInt(hour)}:${parseInt(min).toString().padStart(2, '0')}`
   }
 
+  if (scheduleLoading && !scheduleHasLoaded) {
+    return <LoadingState label="正在加载定时配置..." />
+  }
+
   return (
-    <Spin spinning={scheduleLoading}>
-      <Form form={scheduleForm} style={{ marginBottom: 0 }}>
+    <div className="cb-relative" aria-busy={scheduleLoading}>
+      {scheduleLoading && <RefreshProgress label="正在刷新定时配置" />}
+      <Form form={scheduleForm}>
         <Form.Item
           name="scheduled_full_cron"
           hidden
@@ -4445,59 +4699,51 @@ function ScheduleSettingsPanel() {
         >
           <Input />
         </Form.Item>
-        <Card size="small" style={cardStyle} styles={{ body: { padding: '24px 32px' } }}
-          title={
-            <Space>
-              <ClockCircleOutlined style={{ color: 'var(--brand-600)', fontSize: 18 }} />
-              <span style={{ fontWeight: 600 }}>定时同步设置</span>
-            </Space>
-          }
-          extra={
-            <Space>
-              <Form.Item name="scheduled_enabled" valuePropName="checked" style={{ marginBottom: 0 }}>
-                <Switch size="small" checkedChildren="开" unCheckedChildren="关" />
-              </Form.Item>
-              <Text type="secondary" style={{ fontSize: 12 }}>启用定时</Text>
-            </Space>
-          }
-        >
-          <Descriptions bordered size="small" column={1}
-            style={{ marginBottom: 0 }}
-          >
-            <Descriptions.Item label={
-              <Space><RocketOutlined style={{ color: 'var(--status-warning)' }} /><span>每日校准时间</span></Space>
-            }>
-              <Space>
-                <Tag color="blue" style={{ padding: '4px 12px', fontSize: 13 }}>{cronToText(watchedFullCron)}</Tag>
-                <Text type="secondary" style={{ fontSize: 11 }}>{watchedFullCron}</Text>
-                <Button type="link" size="small" onClick={() => setCronModalOpen(true)}>修改</Button>
-              </Space>
-            </Descriptions.Item>
-            <Descriptions.Item label={
-              <Space><ReloadOutlined style={{ color: 'var(--brand-500)' }} /><span>增量同步间隔</span></Space>
-            }>
-              <Space>
-                <Form.Item name="scheduled_incremental_interval" style={{ marginBottom: 0, display: 'inline-block' }}>
-                  <InputNumber min={30} max={1440} step={30} style={{ width: 140 }} addonAfter="分钟" />
-                </Form.Item>
-                <Text type="secondary" style={{ fontSize: 11 }}>
-                  当前 {(schedule?.incremental_interval_minutes ?? 360) / 60} 小时
-                </Text>
-              </Space>
-            </Descriptions.Item>
-          </Descriptions>
-
-          <Divider style={{ margin: '16px 0' }} />
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              每日校准与增量同步都只采集新增数据；需要重建全部画像时，请在手动同步中执行“全量”
-            </Text>
-            <Button type="primary" loading={scheduleSaving} onClick={handleScheduleSave}>
-              保存设置
-            </Button>
+        <div className="ws-section-header ws-section-header--plain">
+          <div className="ws-section-title">
+            <ClockCircleOutlined className="cb-brand-text" />
+            <span>定时同步设置</span>
           </div>
-        </Card>
+          <Space>
+            <Form.Item name="scheduled_enabled" valuePropName="checked" noStyle>
+              <Switch size="small" checkedChildren="开" unCheckedChildren="关" />
+            </Form.Item>
+            <Text type="secondary" className="cb-meta-text">启用定时</Text>
+          </Space>
+        </div>
+
+        <Descriptions size="small" column={1} className="cb-descriptions">
+          <Descriptions.Item label={
+            <Space><RocketOutlined className="cb-warning-text" /><span>每日校准时间</span></Space>
+          }>
+            <Space>
+              <Tag color="blue" className="cb-tag-flush">{cronToText(watchedFullCron)}</Tag>
+              <Text type="secondary" className="cb-meta-text">{watchedFullCron}</Text>
+              <Button type="link" size="small" onClick={() => setCronModalOpen(true)}>修改</Button>
+            </Space>
+          </Descriptions.Item>
+          <Descriptions.Item label={
+            <Space><ReloadOutlined className="cb-info-text" /><span>增量同步间隔</span></Space>
+          }>
+            <Space>
+              <Form.Item name="scheduled_incremental_interval" noStyle>
+                <InputNumber min={30} max={1440} step={30} className="cb-window-select" addonAfter="分钟" />
+              </Form.Item>
+              <Text type="secondary" className="cb-meta-text">
+                当前 {(schedule?.incremental_interval_minutes ?? 360) / 60} 小时
+              </Text>
+            </Space>
+          </Descriptions.Item>
+        </Descriptions>
+
+        <div className="cb-schedule-footer">
+          <Text type="secondary" className="cb-meta-text">
+            每日校准与增量同步都只采集新增数据；需要重建全部画像时，请在手动同步中执行“全量”
+          </Text>
+          <Button type="primary" loading={scheduleSaving} onClick={handleScheduleSave}>
+            保存设置
+          </Button>
+        </div>
       </Form>
 
       <CronModal
@@ -4508,7 +4754,7 @@ function ScheduleSettingsPanel() {
         }}
         onClose={() => setCronModalOpen(false)}
       />
-    </Spin>
+    </div>
   )
 }
 
@@ -4518,7 +4764,7 @@ function ScheduleSettingsPanel() {
 
 function SyncTab({ selectedRepo }: { selectedRepo?: string }) {
   return (
-    <Card size="small" variant="borderless" style={{ borderRadius: 12 }} styles={{ body: { padding: 0 } }}>
+    <section className="ws-section-card cb-sync-shell">
       <Tabs
         tabPosition="left"
         items={[
@@ -4539,7 +4785,7 @@ function SyncTab({ selectedRepo }: { selectedRepo?: string }) {
           },
         ]}
       />
-    </Card>
+    </section>
   )
 }
 
@@ -4558,13 +4804,6 @@ function ContributorBoard() {
    )
    const [repos, setRepos] = useState<string[]>([])
 
-   const loadRepos = async () => {
-    try {
-      const data = await getReposList()
-      setRepos(data.repos ?? [])
-    } catch { /* ignore */ }
-  }
-
    const tabRef = useRef(activeTab)
    const [settingsRefreshTrigger, setSettingsRefreshTrigger] = useState(0)
 
@@ -4579,7 +4818,15 @@ function ContributorBoard() {
    }, [])
 
    useEffect(() => {
-    loadRepos()
+    const controller = new AbortController()
+    dedupCbFetch('cb:repos', () => getReposList())
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setRepos(data.repos ?? [])
+        }
+      })
+      .catch(() => { /* ignore */ })
+    return () => { controller.abort() }
    }, [])
 
    useEffect(() => {
@@ -4593,7 +4840,9 @@ function ContributorBoard() {
      }
    }, [activeTab, selectedRepo, navigate])
 
-    const tabItems = [
+   const repoOptions = useMemo(() => repos.map(r => ({ label: r, value: r })), [repos])
+
+   const tabItems = useMemo(() => [
     {
       key: 'quadrant',
       label: <><GithubOutlined /> 贡献分布</>,
@@ -4614,30 +4863,15 @@ function ContributorBoard() {
       label: <><ToolOutlined /> 分析设置</>,
       children: <ContributorBoardSettingsPage />,
     },
-   ]
+   ], [settingsRefreshTrigger, selectedRepo])
 
     return (
-     <div className="stripe-project-page ws-container-scope ws-stack">
-        <div
-          className="stripe-page-header"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '12px 16px',
-            marginBottom: 0,
-          }}
-        >
-          <div>
-            <Title level={3} className="stripe-page-title">
-              <GithubOutlined className="stripe-page-icon" />
-              贡献者与提交分析
-            </Title>
-            <Text className="stripe-page-description">
-              贡献者与提交分析
-            </Text>
-          </div>
+      <div className="stripe-project-page ws-container-scope ws-stack">
+        <header className="ws-page-header cb-page-header">
+          <h1 className="ws-page-title cb-page-title">
+            <GithubOutlined className="cb-page-title-icon" />
+            <span>贡献者与提交分析</span>
+          </h1>
           {repos.length > 0 && (
             <Select
               allowClear
@@ -4645,12 +4879,12 @@ function ContributorBoard() {
               placeholder="选择仓库（影响所有 Tab）"
               value={selectedRepo}
               onChange={setSelectedRepo}
-              style={{ width: 260 }}
-              options={repos.map(r => ({ label: r, value: r }))}
+              className="cb-repo-select"
+              options={repoOptions}
               suffixIcon={<SearchOutlined />}
             />
           )}
-        </div>
+        </header>
 
         {repos.length === 0 && (
           <Result
@@ -4658,17 +4892,17 @@ function ContributorBoard() {
             title="暂无贡献者数据"
             subTitle="首次使用请先执行全量数据同步，采集 GitHub PR/提交数据后即可使用分析功能"
             extra={<Button type="primary" onClick={() => { setActiveTab('sync'); setSelectedRepo(undefined) }}>前往数据同步</Button>}
-            style={{ padding: '40px 0' }}
+            className="cb-empty-result"
           />
         )}
 
-       <Tabs
-        activeKey={activeTab}
-        items={tabItems}
-        onChange={(key) => {
-          setActiveTab(key as typeof activeTab)
-        }}
-       />
+        <Tabs
+          activeKey={activeTab}
+          items={tabItems}
+          onChange={(key) => {
+            setActiveTab(key as typeof activeTab)
+          }}
+        />
       </div>
     )
 }
@@ -4679,20 +4913,22 @@ function ContributorBoard() {
 
 function EChartsBarChart({ data }: { data: Array<{ date: string; merged_pr_count: number; code_additions: number; code_deletions: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
 
-  useEffect(() => {
-    if (!ref.current) return
-    chartRef.current = echarts.init(ref.current)
+  const option = useMemo<echarts.EChartsOption>(() => {
     const dates = data.map(d => d.date)
     const values = data.map(d => d.merged_pr_count)
-    chartRef.current.setOption({
+    return {
+      animationDuration: 200,
+      animationDurationUpdate: 0,
       tooltip: {
         trigger: 'axis',
         backgroundColor: p.tooltipBg,
         borderColor: p.tooltipBorder,
-        textStyle: { color: p.text },
+        borderWidth: 1,
+        textStyle: { color: p.text, fontSize: 12 },
+        extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
       },
       grid: { left: 40, right: 20, top: 30, bottom: 30 },
       xAxis: {
@@ -4700,23 +4936,26 @@ function EChartsBarChart({ data }: { data: Array<{ date: string; merged_pr_count
         data: dates,
         axisLine: { lineStyle: { color: p.axis } },
         axisTick: { show: false },
-        axisLabel: { fontSize: 11, color: p.textTertiary },
+        axisLabel: { fontSize: 12, color: p.textTertiary },
       },
       yAxis: {
         type: 'value',
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: p.textTertiary },
+        axisLabel: { fontSize: 12, color: p.textTertiary },
         splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
       },
       series: [{ type: 'bar', data: values, itemStyle: { color: p.brand, borderRadius: [4, 4, 0, 0] } }],
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
+    }
   }, [data, p])
 
-  return <div ref={ref} style={{ width: '100%', height: '100%' }} />
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    inst.setOption(option, { notMerge: true })
+  }, [instRef, option])
+
+  return <div ref={ref} className="cb-full-box" />
 }
 
 function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
@@ -4725,54 +4964,56 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
   yAxes?: Array<{ name?: string }>
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
 
-  useEffect(() => {
-    if (!ref.current) return
-    chartRef.current = echarts.init(ref.current)
+  const option = useMemo<echarts.EChartsOption>(() => {
     const dates = data.map(d => d.date)
     const hasRightAxis = series.some(s => (s.yAxisIndex ?? 0) === 1)
-    chartRef.current.setOption({
+    return {
+      animationDuration: 200,
+      animationDurationUpdate: 0,
       tooltip: {
         trigger: 'axis',
         backgroundColor: p.tooltipBg,
         borderColor: p.tooltipBorder,
-        textStyle: { color: p.text },
+        borderWidth: 1,
+        textStyle: { color: p.text, fontSize: 12 },
+        extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
       },
-      legend: { data: series.map(s => s.name), top: 0, textStyle: { fontSize: 11, color: p.textSecondary } },
+      legend: { data: series.map(s => s.name), top: 0, textStyle: { fontSize: 12, color: p.textSecondary } },
       grid: { left: 48, right: hasRightAxis ? 56 : 20, top: hasRightAxis ? 45 : 35, bottom: 30 },
       xAxis: {
         type: 'category',
         data: dates,
         axisLine: { lineStyle: { color: p.axis } },
         axisTick: { show: false },
-        axisLabel: { fontSize: 11, color: p.textTertiary },
+        axisLabel: { fontSize: 12, color: p.textTertiary },
       },
       yAxis: hasRightAxis
         ? [
             {
               type: 'value' as const,
               name: yAxes?.[0]?.name,
-              nameTextStyle: { color: p.textTertiary },
+              nameTextStyle: { color: p.textTertiary, fontSize: 12 },
               axisLine: { lineStyle: { color: p.axis } },
-              axisLabel: { color: p.textTertiary },
+              axisLabel: { fontSize: 12, color: p.textTertiary },
               splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
             },
             {
               type: 'value' as const,
               name: yAxes?.[1]?.name,
-              nameTextStyle: { color: p.textTertiary },
+              nameTextStyle: { color: p.textTertiary, fontSize: 12 },
               position: 'right' as const,
               axisLine: { lineStyle: { color: p.axis } },
-              axisLabel: { color: p.textTertiary },
+              axisLabel: { fontSize: 12, color: p.textTertiary },
               splitLine: { show: false },
             },
           ]
         : {
             type: 'value' as const,
             axisLine: { show: false },
-            axisLabel: { color: p.textTertiary },
+            axisLabel: { fontSize: 12, color: p.textTertiary },
             splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
           },
       series: series.map(s => ({
@@ -4784,70 +5025,78 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
         lineStyle: { color: s.color },
         itemStyle: { color: s.color },
       })),
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
+    }
   }, [data, series, yAxes, p])
 
-  return <div ref={ref} style={{ width: '100%', height: '100%' }} />
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    inst.setOption(option, { notMerge: true })
+  }, [instRef, option])
+
+  return <div ref={ref} className="cb-full-box" />
 }
 
 function EChartsPieChart({ data }: { data: Array<{ name: string; value: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
+
+  const option = useMemo<echarts.EChartsOption>(() => ({
+    animationDuration: 200,
+    animationDurationUpdate: 0,
+    color: p.series,
+    tooltip: {
+      trigger: 'item',
+      formatter: '{b}: {c} ({d}%)',
+      backgroundColor: p.tooltipBg,
+      borderColor: p.tooltipBorder,
+      borderWidth: 1,
+      textStyle: { color: p.text, fontSize: 12 },
+      extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
+    },
+    legend: { orient: 'vertical', right: 10, top: 'center', textStyle: { fontSize: 12, color: p.textSecondary } },
+    series: [{
+      type: 'pie' as const,
+      radius: ['35%', '65%'],
+      center: ['40%', '50%'],
+      data,
+      label: { fontSize: 12, color: p.textSecondary },
+    }],
+  }), [data, p])
 
   useEffect(() => {
-    if (!ref.current) return
-    chartRef.current = echarts.init(ref.current)
-    chartRef.current.setOption({
-      color: p.series,
-      tooltip: {
-        trigger: 'item',
-        formatter: '{b}: {c} ({d}%)',
-        backgroundColor: p.tooltipBg,
-        borderColor: p.tooltipBorder,
-        textStyle: { color: p.text },
-      },
-      legend: { orient: 'vertical', right: 10, top: 'center', textStyle: { fontSize: 11, color: p.textSecondary } },
-      series: [{
-        type: 'pie' as const,
-        radius: ['35%', '65%'],
-        center: ['40%', '50%'],
-        data,
-        label: { fontSize: 11, color: p.textSecondary },
-      }],
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
-  }, [data, p])
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    inst.setOption(option, { notMerge: true })
+  }, [instRef, option])
 
-  return <div ref={ref} style={{ width: '100%', height: '100%' }} />
+  return <div ref={ref} className="cb-full-box" />
 }
 
 function CommitTypeBarChart({ data }: { data: Array<{ commit_type: string; count: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
 
-  useEffect(() => {
-    if (!ref.current) return
-    chartRef.current = echarts.init(ref.current)
+  const option = useMemo<echarts.EChartsOption>(() => {
     const sorted = [...data].sort((a, b) => b.count - a.count)
-    chartRef.current.setOption({
+    return {
+      animationDuration: 200,
+      animationDurationUpdate: 0,
       tooltip: {
         trigger: 'axis',
         backgroundColor: p.tooltipBg,
         borderColor: p.tooltipBorder,
-        textStyle: { color: p.text },
+        borderWidth: 1,
+        textStyle: { color: p.text, fontSize: 12 },
+        extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
       },
       grid: { left: 80, right: 20, top: 20, bottom: 30 },
       xAxis: {
         type: 'value',
         axisLine: { show: false },
-        axisLabel: { color: p.textTertiary },
+        axisLabel: { fontSize: 12, color: p.textTertiary },
         splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
       },
       yAxis: {
@@ -4855,33 +5104,35 @@ function CommitTypeBarChart({ data }: { data: Array<{ commit_type: string; count
         data: sorted.map(d => d.commit_type),
         axisLine: { lineStyle: { color: p.axis } },
         axisTick: { show: false },
-        axisLabel: { fontSize: 11, color: p.textTertiary },
+        axisLabel: { fontSize: 12, color: p.textTertiary },
       },
       series: [{
         type: 'bar' as const,
         data: sorted.map(d => d.count),
         itemStyle: { color: p.brand, borderRadius: [0, 4, 4, 0] },
-        label: { show: true, position: 'right' as const, fontSize: 11, color: p.textSecondary },
+        label: { show: true, position: 'right' as const, fontSize: 12, color: p.textSecondary },
       }],
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
+    }
   }, [data, p])
 
-  return <div ref={ref} style={{ width: '100%', height: '100%' }} />
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    inst.setOption(option, { notMerge: true })
+  }, [instRef, option])
+
+  return <div ref={ref} className="cb-full-box" />
 }
 
 const HEATMAP_WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
 function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_count: number; weekDay: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
 
-  useEffect(() => {
-    if (!ref.current || !data.length) return
-    chartRef.current = echarts.init(ref.current)
+  const option = useMemo<echarts.EChartsOption | null>(() => {
+    if (!data.length) return null
     const sorted = [...data].sort((a, b) => a.date.localeCompare(b.date))
     const firstDate = dayjs(sorted[0].date)
     const firstWeekday = (firstDate.day() + 6) % 7 // 0=周一 .. 6=周日
@@ -4907,14 +5158,18 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
       gridStart.add(w * 7, 'day').format('MM/DD'),
     )
 
-    chartRef.current.setOption({
+    return {
+      animation: false,
       tooltip: {
         backgroundColor: p.tooltipBg,
         borderColor: p.tooltipBorder,
-        textStyle: { color: p.text },
-        formatter: (params: { value: [number, number, number]; name?: string }) => {
-          const [weekIdx, wd, cnt] = params.value
-          const dateLabel = params.name || `第 ${weekIdx + 1} 周`
+        borderWidth: 1,
+        textStyle: { color: p.text, fontSize: 12 },
+        extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
+        formatter: (params: unknown) => {
+          const item = params as { value: [number, number, number]; name?: string }
+          const [weekIdx, wd, cnt] = item.value
+          const dateLabel = item.name || `第 ${weekIdx + 1} 周`
           const dayLabel = HEATMAP_WEEKDAY_LABELS[wd] ?? ''
           return `${dateLabel} (${dayLabel})<br/>贡献 ${cnt} 次`
         },
@@ -4926,7 +5181,7 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
         splitArea: { show: false },
         axisLine: { lineStyle: { color: p.axis } },
         axisTick: { show: false },
-        axisLabel: { fontSize: 10, color: p.textTertiary },
+        axisLabel: { fontSize: 12, color: p.textTertiary },
       },
       yAxis: {
         type: 'category' as const,
@@ -4935,7 +5190,7 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
         splitArea: { show: false },
         axisLine: { lineStyle: { color: p.axis } },
         axisTick: { show: false },
-        axisLabel: { fontSize: 10, color: p.textTertiary },
+        axisLabel: { fontSize: 12, color: p.textTertiary },
       },
       visualMap: {
         min: 0,
@@ -4945,7 +5200,7 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
         orient: 'horizontal' as const,
         left: 'center',
         bottom: 0,
-        textStyle: { fontSize: 10, color: p.textTertiary },
+        textStyle: { fontSize: 12, color: p.textTertiary },
         inRange: {
           color: p.isDark
             ? [p.grid, p.brandSoft, p.brand, p.info]
@@ -4962,13 +5217,20 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
           borderRadius: 2,
         },
       }],
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
+    }
   }, [data, p])
 
-  return <div ref={ref} style={{ width: '100%', height: '100%' }} />
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    if (option) {
+      inst.setOption(option, { notMerge: true })
+    } else {
+      inst.clear()
+    }
+  }, [instRef, option])
+
+  return <div ref={ref} className="cb-full-box" />
 }
 
 export { ContributorDetailPage }

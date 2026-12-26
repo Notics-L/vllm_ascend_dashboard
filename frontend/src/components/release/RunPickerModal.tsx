@@ -56,13 +56,13 @@ export default function RunPickerModal({
 
   return (
     <Modal
-      title={<span><SwapOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />{title}</span>}
+      title={<span><SwapOutlined style={{ marginRight: 6, color: 'var(--brand-text, var(--brand-700))' }} />{title}</span>}
       open={open}
       onCancel={onClose}
       footer={null}
       width={980}
       style={{ maxWidth: '95vw', top: 24 }}
-      destroyOnClose
+      destroyOnHidden
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
         <Space wrap size={12}>

@@ -227,7 +227,7 @@ function RunQuickActions({
         : ''
 
   return (
-    <Space size={4} onClick={(e) => e.stopPropagation()}>
+    <Space size={4} wrap onClick={(e) => e.stopPropagation()}>
       <Button
         size="small"
         disabled={isSucceeded}
@@ -302,19 +302,8 @@ function BranchWorkflowRow({
     <div
       className={`ci-branch-wf-item ${expanded ? 'ci-branch-wf-item--expanded' : ''} ${isFullyOfflined ? 'ci-branch-wf-item--offlined' : ''}`}
     >
-      <div
-        className="ci-branch-wf-main"
-        role="button"
-        tabIndex={0}
-        onClick={onToggle}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onToggle()
-          }
-        }}
-      >
-        <div className="ci-branch-wf-left">
+      <div className="ci-branch-wf-main" onClick={onToggle}>
+        <button type="button" className="ci-branch-wf-left" aria-expanded={expanded}>
           <span className="ci-branch-wf-chevron" aria-hidden="true">
             {expanded ? <DownOutlined /> : <RightOutlined />}
           </span>
@@ -334,7 +323,7 @@ function BranchWorkflowRow({
               已下线
             </Tag>
           )}
-        </div>
+        </button>
 
         {activeRun ? (
           <>
@@ -751,7 +740,7 @@ export default function WorkflowBranchCardsView({
                     </Tag>
                   )}
                 </div>
-                <Space size={6} wrap className="ci-branch-card-stats">
+                <Space size={4} wrap className="ci-branch-card-stats">
                   <Tag style={{ marginInlineEnd: 0 }}>{counts.total_workflows} 个</Tag>
                   {counts.success_workflows > 0 && (
                     <Tag color="success" style={{ marginInlineEnd: 0 }}>✓ {counts.success_workflows}</Tag>
@@ -799,6 +788,7 @@ export default function WorkflowBranchCardsView({
                     <div
                       className="ci-branch-card-offlined-toggle"
                       role="button"
+                      aria-expanded={showOfflined}
                       tabIndex={0}
                       onClick={() => toggleOfflinedSection(card.branch)}
                       onKeyDown={(e) => {

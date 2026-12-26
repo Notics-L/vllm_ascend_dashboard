@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { Alert, Card, Col, Empty, Row, Space, Statistic, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Card, Col, Empty, Row, Space, Tag, Tooltip, Typography } from 'antd'
 import { LoadingState } from './LoadingFeedback'
 import { BranchesOutlined } from '@ant-design/icons'
 import { useFailureAnalysisKnowledgeGraph } from '../hooks/useFailureAnalysis'
@@ -81,16 +81,31 @@ export const FailureAnalysisKnowledgeGraph: React.FC<Props> = ({ analysisId }) =
 
   return (
     <div>
-      <Card size="small" style={{ marginBottom: 16 }}>
-        <Space size="large" wrap>
-          <BranchesOutlined />
-          <Statistic title="节点" value={data.stats.nodes || data.nodes.length} />
-          <Statistic title="关系" value={data.stats.edges || data.edges.length} />
-          <Statistic title="假设" value={data.stats.hypotheses || 0} />
-          <Statistic title="证据" value={data.stats.evidence || 0} />
-          <Statistic title="代码引用" value={data.stats.code_refs || 0} />
-        </Space>
-      </Card>
+      <div className="ws-kpi-band ws-kpi-band--cols-5" style={{ marginBottom: 16 }}>
+        <div className="ws-kpi-item">
+          <span className="ws-kpi-label">
+            <BranchesOutlined style={{ marginRight: 4 }} />
+            节点
+          </span>
+          <span className="ws-kpi-value">{data.stats.nodes || data.nodes.length}</span>
+        </div>
+        <div className="ws-kpi-item">
+          <span className="ws-kpi-label">关系</span>
+          <span className="ws-kpi-value">{data.stats.edges || data.edges.length}</span>
+        </div>
+        <div className="ws-kpi-item">
+          <span className="ws-kpi-label">假设</span>
+          <span className="ws-kpi-value">{data.stats.hypotheses || 0}</span>
+        </div>
+        <div className="ws-kpi-item">
+          <span className="ws-kpi-label">证据</span>
+          <span className="ws-kpi-value">{data.stats.evidence || 0}</span>
+        </div>
+        <div className="ws-kpi-item">
+          <span className="ws-kpi-label">代码引用</span>
+          <span className="ws-kpi-value">{data.stats.code_refs || 0}</span>
+        </div>
+      </div>
 
       <Row gutter={[12, 12]}>
         {GROUPS.map(group => {
@@ -100,22 +115,25 @@ export const FailureAnalysisKnowledgeGraph: React.FC<Props> = ({ analysisId }) =
               <Card
                 size="small"
                 title={group.title}
-                bodyStyle={{ padding: 10, maxHeight: 620, overflowY: 'auto' }}
+                styles={{ body: { padding: '4px 12px', maxHeight: 620, overflowY: 'auto' } }}
               >
                 {groupNodes.length === 0 ? (
-                  <Text type="secondary">暂无</Text>
+                  <div style={{ padding: '12px 0' }}>
+                    <Text type="secondary">暂无</Text>
+                  </div>
                 ) : (
-                  <Space direction="vertical" style={{ width: '100%' }} size={8}>
-                    {groupNodes.map(node => (
-                      <GraphNodeCard
+                  <div>
+                    {groupNodes.map((node, index) => (
+                      <GraphNodeItem
                         key={node.id}
                         node={node}
                         outgoing={edgesBySource.get(node.id) || []}
                         incoming={edgesByTarget.get(node.id) || []}
                         nodeById={nodeById}
+                        isLast={index === groupNodes.length - 1}
                       />
                     ))}
-                  </Space>
+                  </div>
                 )}
               </Card>
             </Col>
@@ -126,14 +144,20 @@ export const FailureAnalysisKnowledgeGraph: React.FC<Props> = ({ analysisId }) =
   )
 }
 
-const GraphNodeCard: React.FC<{
+const GraphNodeItem: React.FC<{
   node: FailureAnalysisKnowledgeGraphNode
   outgoing: FailureAnalysisKnowledgeGraphEdge[]
   incoming: FailureAnalysisKnowledgeGraphEdge[]
   nodeById: Map<string, FailureAnalysisKnowledgeGraphNode>
-}> = ({ node, outgoing, incoming, nodeById }) => {
+  isLast: boolean
+}> = ({ node, outgoing, incoming, nodeById, isLast }) => {
   return (
-    <Card size="small" style={{ borderColor: '#e5e7eb' }} bodyStyle={{ padding: 10 }}>
+    <div
+      style={{
+        padding: '10px 0',
+        borderBottom: isLast ? 'none' : '1px solid var(--hairline, var(--border-subtle))',
+      }}
+    >
       <Space direction="vertical" size={4} style={{ width: '100%' }}>
         <Space size={4} wrap>
           <Tag color={TYPE_COLORS[node.type] || 'default'}>{TYPE_LABELS[node.type] || node.type}</Tag>
@@ -160,7 +184,7 @@ const GraphNodeCard: React.FC<{
           </Space>
         )}
       </Space>
-    </Card>
+    </div>
   )
 }
 

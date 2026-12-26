@@ -23,7 +23,7 @@ from infrastructure.db.base import SessionLocal, engine  # noqa: E402
 logger = logging.getLogger("mysql_schema_migration")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-MIGRATION_VERSION = "20260929_02_workflow_auto_failure_analysis"
+MIGRATION_VERSION = "20261226_01_ci_payload_capacity"
 TABLE_COLUMN_MIGRATIONS = {
     "user_login_logs": {
         "ip_address_hashed": "VARCHAR(64) NULL",
@@ -227,6 +227,33 @@ async def _refresh_forwarding_view(db, target: _TableTarget) -> None:
     ))
 
 
+async def _widen_ci_payload(db, table: str) -> None:
+    """Keep full GitHub JSON, including runs with commit messages larger than TEXT."""
+    target = await _resolve_table_target(db, table)
+    schema = target.physical_schema or await _current_schema(db)
+    column = text("""
+        SELECT DATA_TYPE, IS_NULLABLE, CHARACTER_SET_NAME, COLLATION_NAME
+        FROM information_schema.columns
+        WHERE table_schema = :schema AND table_name = :table AND column_name = 'data'
+    """)
+    params = {"schema": schema, "table": target.physical_table}
+    data_type, nullable, charset, collation = (await db.execute(column, params)).one()
+    if data_type in ("mediumtext", "longtext"):
+        return
+    if data_type not in ("tinytext", "text"):
+        raise RuntimeError(f"Unexpected column type for {table}.data: {data_type}")
+
+    physical_name = f"{_quoted_identifier(schema)}.{_quoted_identifier(target.physical_table)}"
+    null_sql = "NULL" if nullable == "YES" else "NOT NULL"
+    logger.info("Widening %s.data from %s to MEDIUMTEXT", physical_name, data_type)
+    await db.execute(text(
+        f"ALTER TABLE {physical_name} MODIFY COLUMN `data` MEDIUMTEXT "
+        f"CHARACTER SET {_quoted_identifier(charset)} COLLATE {_quoted_identifier(collation)} {null_sql}"
+    ))
+    if (await db.execute(column, params)).scalar_one() != "mediumtext":
+        raise RuntimeError(f"Failed to widen {table}.data to MEDIUMTEXT")
+
+
 async def _inspection(
     db, table: str, schema: str | None = None
 ) -> tuple[set[str], set[str]]:
@@ -291,6 +318,9 @@ async def migrate() -> None:
                 if added_to_target:
                     await _refresh_forwarding_view(db, target)
 
+            for table in ("ci_results", "ci_jobs"):
+                await _widen_ci_payload(db, table)
+
             if any(item in added for item in (
                 "test_cases.lifetime_runs", "test_cases.lifetime_failures"
             )):
@@ -351,7 +381,7 @@ async def migrate() -> None:
                 ON DUPLICATE KEY UPDATE description = VALUES(description)
             """), {
                 "version": MIGRATION_VERSION,
-                "description": "Add workflow name matching and automatic failure analysis control",
+                "description": "Widen CI workflow and job JSON payloads to MEDIUMTEXT",
             })
             await db.commit()
 

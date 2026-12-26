@@ -2,15 +2,11 @@ import { useMemo, useState } from 'react'
 import {
   Alert,
   Button,
-  Card,
   Checkbox,
-  Col,
   Empty,
   Input,
-  Row,
   Select,
   Space,
-  Statistic,
   Table,
   Tag,
   Tooltip,
@@ -19,6 +15,7 @@ import {
 import { DownloadOutlined, GithubOutlined } from '@ant-design/icons'
 import { useCoverageSyncStatus, useE2ECoverage } from '../../hooks/useTestBoard'
 import type { E2ETestItem } from '../../services/testBoard'
+import { LoadingState, RefreshProgress } from '../LoadingFeedback'
 
 const { Text } = Typography
 
@@ -89,7 +86,7 @@ interface E2ECoverageTabProps {
 }
 
 export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
-  const { data, isLoading, error } = useE2ECoverage(active)
+  const { data, isLoading, isFetching, error } = useE2ECoverage(active)
   const { data: syncStatus } = useCoverageSyncStatus(active)
   const [search, setSearch] = useState('')
   const [card, setCard] = useState<string>()
@@ -145,6 +142,7 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
       dataIndex: 'filepath',
       key: 'filepath',
       width: 280,
+      fixed: 'left' as const,
       ellipsis: true,
       render: (filepath: string) => {
         const url = sourceUrl(repoCommit, filepath)
@@ -198,98 +196,184 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
   }
 
   return (
-    <div>
-      {error && <Alert type="error" showIcon message="E2E 覆盖率加载失败" description={String(error)} style={{ marginBottom: 16 }} />}
+    <div className="ws-stack">
+      {error && <Alert type="error" showIcon message="E2E 覆盖率加载失败" description={String(error)} />}
 
-      <Row gutter={[16, 16]} className="test-board-kpi-cards">
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="E2E 测试总数" value={summary?.total_tests ?? 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="已标记测试" value={summary?.marked_tests ?? 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="标记覆盖率" value={Math.round((summary?.marked_ratio ?? 0) * 100)} suffix="%" valueStyle={{ color: 'var(--brand-600)' }} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="1 卡" value={summary?.by_card?.['1'] ?? 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="2 卡" value={summary?.by_card?.['2'] ?? 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card loading={isLoading}><Statistic title="4 卡" value={summary?.by_card?.['4'] ?? 0} /></Card></Col>
-      </Row>
-
-      <Card size="small" className="test-board-filter-card">
-        <Space wrap>
-          <Input.Search placeholder="搜索测试名、模型或覆盖标签" allowClear style={{ width: 280 }} value={search} onChange={(event) => setSearch(event.target.value)} />
-          <Select placeholder="卡数" allowClear style={{ width: 110 }} value={card} onChange={setCard} options={[1, 2, 4].map((value) => ({ label: `${value} 卡`, value: String(value) }))} />
-          <Select placeholder="架构" allowClear style={{ width: 150 }} value={arch} onChange={setArch} options={archOptions} />
-          <Select placeholder="图模式" allowClear style={{ width: 160 }} value={graphMode} onChange={setGraphMode} options={graphOptions} />
-          <Checkbox checked={showUnmarked} onChange={(event) => setShowUnmarked(event.target.checked)}>显示未标记</Checkbox>
-          <Button icon={<DownloadOutlined />} onClick={exportCsv} disabled={!explorerFiltered.length}>导出 CSV</Button>
-          <Text type="secondary">最近同步：{lastSync ? new Date(lastSync).toLocaleString() : '-'}</Text>
-        </Space>
-      </Card>
-
-      <Card
-        title="交叉覆盖探索"
-        size="small"
-        style={{ marginBottom: 16 }}
-        extra={<Text type="secondary">已覆盖组合：{explorerRows.length}</Text>}
-      >
-        <Space wrap style={{ marginBottom: 12 }}>
-          {DIM_ORDER.map((dimension) => (
-            <Checkbox
-              key={dimension}
-              checked={explorerDims.includes(dimension)}
-              onChange={(event) => {
-                setComboFilter(null)
-                setExplorerDims(event.target.checked ? [...explorerDims, dimension] : explorerDims.filter((item) => item !== dimension))
-              }}
-            >
-              {DIM_LABEL[dimension]}
-            </Checkbox>
-          ))}
-        </Space>
-        <Space wrap style={{ marginBottom: 12 }}>
-          {Object.entries(DIM_PRESETS).map(([label, dimensions]) => (
-            <Button key={label} size="small" type={dimensions.length === explorerDims.length && dimensions.every((dimension) => explorerDims.includes(dimension)) ? 'primary' : 'default'} onClick={() => { setComboFilter(null); setExplorerDims(dimensions) }}>
-              {label}
-            </Button>
-          ))}
-          {comboFilter && <Tag color="blue" closable onClose={() => setComboFilter(null)}>组合筛选：{Object.entries(comboFilter).map(([dimension, value]) => `${DIM_LABEL[dimension as DimKey] ?? dimension}=${value}`).join(' & ')}</Tag>}
-        </Space>
-        {explorerRows.length ? (
-          <Table<ComboRow>
-            dataSource={explorerRows}
-            rowKey="key"
-            size="small"
-            pagination={{ pageSize: 10, showTotal: (total) => `共 ${total} 个组合` }}
-            scroll={{ x: 600 }}
-            columns={[
-              ...explorerDims.map((dimension, index) => ({
-                title: DIM_LABEL[dimension],
-                key: dimension,
-                render: (_value: unknown, row: ComboRow) => <Tag color={DIM_COLOR[dimension]}>{row.combo[index]}</Tag>,
-              })),
-              {
-                title: '测试数',
-                dataIndex: 'count',
-                key: 'count',
-                render: (count: number, row: ComboRow) => (
-                  <Button type="link" size="small" onClick={() => {
-                    const filter: Record<string, string> = {}
-                    explorerDims.forEach((dimension, index) => { filter[dimension] = row.combo[index] })
-                    setComboFilter(filter)
-                  }}>
-                    {count}
-                  </Button>
-                ),
-              },
-            ]}
-          />
-        ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可用的覆盖组合" />}
-      </Card>
-
-      <Card title={`E2E 覆盖明细（${explorerFiltered.length}）`} size="small">
-        {!data && !isLoading ? <Empty description="暂无 E2E 覆盖数据，请先同步覆盖率" /> : grouped.length ? grouped.map((group) => (
-          <div key={group.card} style={{ marginBottom: 16 }}>
-            <Text strong className="test-board-group-title">{group.card} 卡测试（{group.items.length}）</Text>
-            <Table<E2ETestItem> dataSource={group.items} rowKey={(row) => `${row.filepath}-${row.test_name}`} columns={columns} size="small" pagination={false} scroll={{ x: 1500 }} style={{ marginTop: 8 }} />
+      {isLoading && !data ? (
+        <section className="ws-section-card">
+          <LoadingState layout="section" label="正在加载 E2E 覆盖率" />
+        </section>
+      ) : (
+        <div className="ws-kpi-band ws-kpi-band--cols-6" aria-busy={isFetching}>
+          {isFetching && <RefreshProgress label="正在刷新 E2E 覆盖率" />}
+          <div className="ws-kpi-item">
+            <span className="ws-kpi-label">E2E 测试总数</span>
+            <span className="ws-kpi-value">{summary?.total_tests ?? 0}</span>
           </div>
-        )) : <Empty description="没有匹配的 E2E 测试" />}
-      </Card>
+          <div className="ws-kpi-item">
+            <span className="ws-kpi-label">已标记测试</span>
+            <span className="ws-kpi-value">{summary?.marked_tests ?? 0}</span>
+          </div>
+          <div className="ws-kpi-item ws-kpi-item--brand">
+            <span className="ws-kpi-label">标记覆盖率</span>
+            <span className="ws-kpi-value" style={{ color: 'var(--brand-text, var(--brand-700))' }}>
+              {Math.round((summary?.marked_ratio ?? 0) * 100)}
+              <span style={{ fontSize: '0.7em', color: 'var(--text-tertiary)', marginInlineStart: 2 }}>%</span>
+            </span>
+          </div>
+          <div className="ws-kpi-item">
+            <span className="ws-kpi-label">1 卡</span>
+            <span className="ws-kpi-value">{summary?.by_card?.['1'] ?? 0}</span>
+          </div>
+          <div className="ws-kpi-item">
+            <span className="ws-kpi-label">2 卡</span>
+            <span className="ws-kpi-value">{summary?.by_card?.['2'] ?? 0}</span>
+          </div>
+          <div className="ws-kpi-item">
+            <span className="ws-kpi-label">4 卡</span>
+            <span className="ws-kpi-value">{summary?.by_card?.['4'] ?? 0}</span>
+          </div>
+        </div>
+      )}
+
+      <div className="ws-command-bar ws-command-bar--subtle">
+        <div className="ws-command-bar__start">
+          <Input.Search placeholder="搜索测试名、模型或覆盖标签" allowClear style={{ width: 260 }} value={search} onChange={(event) => setSearch(event.target.value)} />
+          <Select placeholder="卡数" allowClear style={{ width: 104 }} value={card} onChange={setCard} options={[1, 2, 4].map((value) => ({ label: `${value} 卡`, value: String(value) }))} />
+          <Select placeholder="架构" allowClear style={{ width: 140 }} value={arch} onChange={setArch} options={archOptions} />
+          <Select placeholder="图模式" allowClear style={{ width: 150 }} value={graphMode} onChange={setGraphMode} options={graphOptions} />
+          <Checkbox checked={showUnmarked} onChange={(event) => setShowUnmarked(event.target.checked)}>显示未标记</Checkbox>
+        </div>
+        <div className="ws-command-bar__end">
+          <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+            最近同步：{lastSync ? new Date(lastSync).toLocaleString() : '—'}
+          </Text>
+          <span className="ws-command-bar__divider" aria-hidden="true" />
+          <Button icon={<DownloadOutlined />} onClick={exportCsv} disabled={!explorerFiltered.length}>导出 CSV</Button>
+        </div>
+      </div>
+
+      <section className="ws-section-card ws-section-card--flush" aria-busy={isFetching}>
+        {isFetching && !isLoading && <RefreshProgress label="正在刷新交叉覆盖探索" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h3 className="ws-section-title">交叉覆盖探索</h3>
+          </div>
+          <div className="ws-section-actions">
+            <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+              已覆盖组合：{explorerRows.length}
+            </Text>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          <div className="test-coverage-controls">
+            <Space wrap>
+              {DIM_ORDER.map((dimension) => (
+                <Checkbox
+                  key={dimension}
+                  checked={explorerDims.includes(dimension)}
+                  onChange={(event) => {
+                    setComboFilter(null)
+                    setExplorerDims(event.target.checked ? [...explorerDims, dimension] : explorerDims.filter((item) => item !== dimension))
+                  }}
+                >
+                  {DIM_LABEL[dimension]}
+                </Checkbox>
+              ))}
+            </Space>
+            <Space wrap>
+              {Object.entries(DIM_PRESETS).map(([label, dimensions]) => (
+                <Button
+                  key={label}
+                  size="small"
+                  type={dimensions.length === explorerDims.length && dimensions.every((dimension) => explorerDims.includes(dimension)) ? 'primary' : 'default'}
+                  onClick={() => { setComboFilter(null); setExplorerDims(dimensions) }}
+                >
+                  {label}
+                </Button>
+              ))}
+              {comboFilter && (
+                <Tag color="blue" closable onClose={() => setComboFilter(null)}>
+                  组合筛选：{Object.entries(comboFilter).map(([dimension, value]) => `${DIM_LABEL[dimension as DimKey] ?? dimension}=${value}`).join(' & ')}
+                </Tag>
+              )}
+            </Space>
+          </div>
+          {isLoading && !data ? (
+            <LoadingState layout="section" label="正在加载覆盖组合" />
+          ) : explorerRows.length ? (
+            <div className="ws-table-scroll" role="region" tabIndex={0} aria-label="交叉覆盖探索表格">
+              <Table<ComboRow>
+                dataSource={explorerRows}
+                rowKey="key"
+                size="small"
+                pagination={{ pageSize: 10, showTotal: (total) => `共 ${total} 个组合` }}
+                scroll={{ x: 600 }}
+                columns={[
+                  ...explorerDims.map((dimension, index) => ({
+                    title: DIM_LABEL[dimension],
+                    key: dimension,
+                    render: (_value: unknown, row: ComboRow) => <Tag color={DIM_COLOR[dimension]}>{row.combo[index]}</Tag>,
+                  })),
+                  {
+                    title: '测试数',
+                    dataIndex: 'count',
+                    key: 'count',
+                    align: 'right' as const,
+                    render: (count: number, row: ComboRow) => (
+                      <Button type="link" size="small" onClick={() => {
+                        const filter: Record<string, string> = {}
+                        explorerDims.forEach((dimension, index) => { filter[dimension] = row.combo[index] })
+                        setComboFilter(filter)
+                      }}>
+                        {count}
+                      </Button>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          ) : (
+            <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可用的覆盖组合" />
+          )}
+        </div>
+      </section>
+
+      <section className="ws-section-card ws-section-card--flush" aria-busy={isFetching}>
+        {isFetching && !isLoading && <RefreshProgress label="正在刷新 E2E 覆盖明细" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h3 className="ws-section-title">E2E 覆盖明细（{explorerFiltered.length}）</h3>
+          </div>
+        </div>
+        <div className="ws-section-body">
+          {isLoading && !data ? (
+            <LoadingState layout="section" label="正在加载 E2E 覆盖明细" />
+          ) : !data ? (
+            <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 E2E 覆盖数据，请先同步覆盖率" />
+          ) : grouped.length ? (
+            grouped.map((group) => (
+              <div key={group.card} className="test-coverage-group">
+                <div className="test-coverage-group-head">
+                  <Text strong className="test-board-group-title">{group.card} 卡测试（{group.items.length}）</Text>
+                </div>
+                <div className="ws-table-scroll" role="region" tabIndex={0} aria-label={`${group.card} 卡 E2E 测试表格`}>
+                  <Table<E2ETestItem>
+                    dataSource={group.items}
+                    rowKey={(row) => `${row.filepath}-${row.test_name}`}
+                    columns={columns}
+                    size="small"
+                    pagination={false}
+                    scroll={{ x: 1500 }}
+                  />
+                </div>
+              </div>
+            ))
+          ) : (
+            <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的 E2E 测试" />
+          )}
+        </div>
+      </section>
     </div>
   )
 }

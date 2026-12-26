@@ -99,6 +99,27 @@ export function overviewProcessing(data: DailyOverviewData, p: ChartPalette): EC
   }
 }
 
+export interface HardwareDistributionEntry {
+  hardware: string
+  enabled: number
+  disabled: number
+  count: number
+  sharePercent: number
+}
+
+export function buildHardwareDistribution(
+  hardware: DailyOverviewData['hardware'] | undefined,
+): HardwareDistributionEntry[] {
+  const sorted = [...(hardware ?? [])]
+    .map((item) => ({ ...item, count: item.enabled + item.disabled }))
+    .sort((a, b) => b.count - a.count || a.hardware.localeCompare(b.hardware))
+  const total = sorted.reduce((sum, item) => sum + item.count, 0)
+  return sorted.map((item) => ({
+    ...item,
+    sharePercent: total > 0 ? (item.count / total) * 100 : 0,
+  }))
+}
+
 export function overviewRunDurations(
   samples: { id: string; seconds: number }[],
   formatDuration: (seconds: number) => string,

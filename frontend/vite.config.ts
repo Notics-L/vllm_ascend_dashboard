@@ -11,6 +11,22 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    optimizeDeps: {
+      include: [
+        "react",
+        "react-dom",
+        "react-router-dom",
+        "@tanstack/react-query",
+        "antd",
+        "antd/locale/zh_CN",
+        "@ant-design/icons",
+        "@ant-design/pro-components",
+        "recharts",
+        "echarts",
+        "dayjs",
+        "axios",
+      ],
+    },
     resolve: {
       dedupe: ["react", "react-dom"],
       alias: {

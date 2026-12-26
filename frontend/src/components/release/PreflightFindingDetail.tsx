@@ -198,18 +198,8 @@ export function FindingEvidenceView({ evidence }: { evidence?: Record<string, un
   }
   return (
     <pre
-      style={{
-        margin: 0,
-        padding: 10,
-        maxHeight: 320,
-        overflow: 'auto',
-        background: '#fafafa',
-        borderRadius: 6,
-        fontFamily: 'var(--font-mono)',
-        fontSize: 12,
-        whiteSpace: 'pre-wrap',
-        wordBreak: 'break-word',
-      }}
+      className="release-code-block"
+      style={{ maxHeight: 320 }}
     >
       {JSON.stringify(evidence, null, 2)}
     </pre>

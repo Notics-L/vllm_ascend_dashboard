@@ -1,7 +1,7 @@
 /**
  * 每日总结相关的 React Hooks
  */
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as api from '../services/dailySummary'
 
 /**
@@ -22,6 +22,7 @@ export const useDailySummaryList = (project: string, limit: number = 30, offset:
   return useQuery({
     queryKey: ['daily-summary-list', project, limit, offset],
     queryFn: () => api.getDailySummaryList(project, limit, offset),
+    placeholderData: keepPreviousData,
     enabled: !!project,
   })
 }
@@ -203,6 +204,7 @@ export const useDailyData = (project: string, date: string) => {
     queryKey: ['daily-data', project, date],
     queryFn: () => api.getDailyData(project, date),
     enabled: !!project && !!date,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -221,6 +223,7 @@ export const useTrendData = (project: string, days: number = 7) => {
   return useQuery({
     queryKey: ['trend-data', project, days],
     queryFn: () => api.getTrendData(project, days),
+    placeholderData: keepPreviousData,
     enabled: !!project,
   })
 }

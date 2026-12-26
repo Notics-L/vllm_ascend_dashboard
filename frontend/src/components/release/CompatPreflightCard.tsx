@@ -2,12 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Button,
-  Card,
   Empty,
   Input,
   Modal,
   Space,
-  Spin,
   Switch,
   Table,
   Tag,
@@ -17,6 +15,8 @@ import {
 } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons'
+import { LoadingState, RefreshProgress } from '../LoadingFeedback'
+import './ThirdPartyTab.css'
 import {
   listPreflights,
   runPreflight,
@@ -178,13 +178,15 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
   ]
 
   return (
-    <Card
-      bordered={false}
-      size="small"
-      style={{ marginBottom: 16 }}
-      title="配套预检"
-      extra={
-        <Space>
+    <section className="tp-inner-section" aria-label="配套预检" aria-busy={loading}>
+      {loading && Boolean(result) && (
+        <RefreshProgress label="正在刷新配套预检" />
+      )}
+      <div className="ws-section-header ws-section-header--plain tp-inner-section__header">
+        <div className="ws-section-header__copy">
+          <h3 className="ws-section-title">配套预检</h3>
+        </div>
+        <div className="ws-section-actions">
           <Button size="small" icon={<ReloadOutlined />} onClick={loadLatest} disabled={!runId}>
             刷新
           </Button>
@@ -201,31 +203,36 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
           >
             运行预检
           </Button>
-        </Space>
-      }
-    >
-      <Spin spinning={loading}>
-        {!runId ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择构建执行" style={{ padding: '48px 0' }} />
+        </div>
+      </div>
+
+      <div className={loading && result ? 'ws-stale' : undefined}>
+        {loading && !result ? (
+          <LoadingState layout="section" label="正在加载预检结果…" />
+        ) : !runId ? (
+          <div className="ws-empty-state">
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择构建执行" />
+          </div>
         ) : !result ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="暂无预检结果，点击“运行预检”生成"
-            style={{ padding: '48px 0' }}
-          />
+          <div className="ws-empty-state">
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="暂无预检结果，点击“运行预检”生成"
+            />
+          </div>
         ) : (
           <>
             <Alert
               type="info"
               showIcon
-              style={{ marginBottom: 12 }}
+              className="tp-block-gap"
               message="预检说明"
               description="预检 = 用【当前规则库】对这次已执行构建的快照做配套重放校验，不重新执行构建。适合：规则更新后复核历史构建、或对同一 commit 的 PR 做合入前门禁。下方列出命中的规则与结论。"
             />
             <Alert
               type={meta.type}
               showIcon
-              style={{ marginBottom: 12 }}
+              className="tp-block-gap"
               message={
                 <Space wrap>
                   <Text strong>{meta.label}</Text>
@@ -241,7 +248,7 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
               }
             />
             {Object.keys(result.phase_summary || {}).length > 0 && (
-              <Space wrap style={{ marginBottom: 12 }}>
+              <Space wrap className="tp-block-gap">
                 {Object.entries(result.phase_summary).map(([phase, summary]) => (
                   <Tooltip key={phase} title={JSON.stringify(summary)}>
                     <Tag color={STATUS_META[(summary.status as PreflightStatus) || 'pass']?.type === 'success' ? 'green' : summary.status === 'warn' ? 'orange' : 'red'}>
@@ -251,7 +258,7 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
                 ))}
               </Space>
             )}
-            <Space align="center" style={{ marginBottom: 12 }}>
+            <Space align="center" className="tp-block-gap">
               <Switch size="small" checked={showAll} onChange={setShowAll} />
               <Text type="secondary">显示通过/不适用项（共 {allFindings.length} 条规则命中，通过 {result.pass_count}）</Text>
             </Space>
@@ -263,24 +270,27 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
                 description="可通过上方开关查看每条规则的校验结论。"
               />
             ) : (
-              <Table
-                rowKey={(row, index) => `${row.rule_id}-${row.left_component}-${row.right_component}-${index}`}
-                size="small"
-                columns={columns}
-                dataSource={displayedFindings}
-                pagination={false}
-                scroll={{ x: 900 }}
-                expandable={{
-                  rowExpandable: (row) => !!row.evidence && Object.keys(row.evidence).length > 0,
-                  expandedRowRender: (row) => <FindingEvidenceView evidence={row.evidence} />,
-                }}
-              />
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="配套预检命中规则表">
+                <Table
+                  rowKey={(row, index) => `${row.rule_id}-${row.left_component}-${row.right_component}-${index}`}
+                  size="small"
+                  columns={columns}
+                  dataSource={displayedFindings}
+                  pagination={false}
+                  scroll={{ x: 900 }}
+                  expandable={{
+                    rowExpandable: (row) => !!row.evidence && Object.keys(row.evidence).length > 0,
+                    expandedRowRender: (row) => <FindingEvidenceView evidence={row.evidence} />,
+                  }}
+                />
+              </div>
             )}
           </>
         )}
-      </Spin>
+      </div>
 
       <Modal
+        rootClassName="third-party-tab-modal"
         title="环境覆盖（可选）"
         open={envOpen}
         onOk={handleRun}
@@ -300,11 +310,11 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
           placeholder='{"python":"3.11.9","arch":"aarch64","device":"npu"}'
         />
         {commitSha && (
-          <Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
+          <Paragraph type="secondary" className="tp-table-top" style={{ marginBottom: 0 }}>
             当前 commit：<Text code>{commitSha.slice(0, 8)}</Text>
           </Paragraph>
         )}
       </Modal>
-    </Card>
+    </section>
   )
 }

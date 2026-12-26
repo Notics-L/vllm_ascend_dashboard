@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Input, Modal, Tooltip, type InputRef } from 'antd'
 import {
   AlertOutlined,
@@ -83,7 +83,19 @@ function readDomTheme(): 'light' | 'realDark' {
   return document.documentElement.dataset.workspaceTheme === 'realDark' ? 'realDark' : 'light'
 }
 
-function CommandPalette({
+interface OpenState {
+  open: boolean
+  query: string
+  token: number
+}
+
+interface CommandPaletteDialogProps extends CommandPaletteProps {
+  initialQuery: string
+  openToken: number
+  onClose: () => void
+}
+
+function CommandPaletteDialog({
   navigation,
   currentPath,
   navTheme,
@@ -91,17 +103,29 @@ function CommandPalette({
   onNavigate,
   onToggleTheme,
   onOpenAppearance,
-}: CommandPaletteProps) {
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
+  initialQuery,
+  openToken,
+  onClose,
+}: CommandPaletteDialogProps) {
+  const [query, setQuery] = useState(initialQuery)
   const [activeIndex, setActiveIndex] = useState(0)
   const [domTheme, setDomTheme] = useState<'light' | 'realDark'>(() => readDomTheme())
+  const [scrollIndicators, setScrollIndicators] = useState({ top: false, bottom: false })
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null)
   const listboxId = useId()
   const inputRef = useRef<InputRef>(null)
-  const listRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const scrollRafRef = useRef<number | null>(null)
+  const focusRafRef = useRef<number | null>(null)
+  const lastTokenRef = useRef(openToken)
   const pointerPosRef = useRef<{ x: number; y: number } | null>(null)
   const keyboardNavRef = useRef(false)
   const { pinnedPaths, recentPaths, togglePin, isPinned } = useWorkspaceShortcuts()
+
+  const setListRef = useCallback((node: HTMLDivElement | null) => {
+    listRef.current = node
+    setListEl(node)
+  }, [])
 
   const effectiveNavTheme = navTheme ?? domTheme
   const effectiveShortcutsHome =
@@ -122,7 +146,7 @@ function CommandPalette({
       attributeFilter: ['data-workspace-theme'],
     })
     return () => observer.disconnect()
-  }, [navTheme, open])
+  }, [navTheme])
 
   const allEntries = useMemo(() => flattenNavigationCommands(navigation), [navigation])
   const quickActions = useMemo(
@@ -140,54 +164,28 @@ function CommandPalette({
   const normalizedCurrent = normalizeCommandPath(currentPath)
 
   const focusInput = useCallback(() => {
-    window.requestAnimationFrame(() => {
+    if (focusRafRef.current !== null) {
+      window.cancelAnimationFrame(focusRafRef.current)
+    }
+    focusRafRef.current = window.requestAnimationFrame(() => {
+      focusRafRef.current = null
       inputRef.current?.focus({ cursor: 'end' })
     })
   }, [])
 
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        !event.repeat &&
-        event.key.toLowerCase() === 'k'
-      ) {
-        event.preventDefault()
-        setOpen(prev => {
-          const next = !prev
-          if (next) {
-            setQuery('')
-            setActiveIndex(0)
-            pointerPosRef.current = null
-            keyboardNavRef.current = false
-          }
-          return next
-        })
-      }
-    }
-
-    const handleCustomOpen = (event: Event) => {
-      const customEvent = event as CustomEvent<{ query?: string }>
-      setQuery(customEvent.detail?.query ?? '')
-      setActiveIndex(0)
-      pointerPosRef.current = null
-      keyboardNavRef.current = false
-      setOpen(true)
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, handleCustomOpen)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, handleCustomOpen)
-    }
-  }, [])
+    focusInput()
+  }, [focusInput])
 
   useEffect(() => {
-    if (open) focusInput()
-  }, [open, focusInput])
+    if (lastTokenRef.current === openToken) return
+    lastTokenRef.current = openToken
+    setQuery(initialQuery)
+    setActiveIndex(0)
+    pointerPosRef.current = null
+    keyboardNavRef.current = false
+    focusInput()
+  }, [focusInput, initialQuery, openToken])
 
   const groups = useMemo<RenderGroup[]>(() => {
     const trimmed = query.trim()
@@ -329,24 +327,72 @@ function CommandPalette({
     })
   }, [flatRows.length])
 
+  const updateScrollIndicators = useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    const top = el.scrollTop > 4
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 4
+    setScrollIndicators(prev => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }))
+  }, [])
+
+  const scheduleScrollIndicators = useCallback(() => {
+    if (scrollRafRef.current !== null) return
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      updateScrollIndicators()
+    })
+  }, [updateScrollIndicators])
+
   useEffect(() => {
-    if (!open || !listRef.current) return
-    const activeEl = listRef.current.querySelector<HTMLElement>('[data-command-active="true"]')
+    return () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
+      }
+      if (focusRafRef.current !== null) {
+        window.cancelAnimationFrame(focusRafRef.current)
+        focusRafRef.current = null
+      }
+    }
+  }, [])
+
+  // Attach ResizeObserver once while open; never tear down/recreate on query or flatRows changes.
+  useEffect(() => {
+    if (!listEl) return
+    scheduleScrollIndicators()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      scheduleScrollIndicators()
+    })
+    observer.observe(listEl)
+    return () => {
+      observer.disconnect()
+    }
+  }, [listEl, scheduleScrollIndicators])
+
+  useEffect(() => {
+    if (!listEl) return
+    scheduleScrollIndicators()
+  }, [flatRows.length, listEl, query, scheduleScrollIndicators])
+
+  useEffect(() => {
+    if (!listEl) return
+    const activeEl = listEl.querySelector<HTMLElement>('[data-command-active="true"]')
     activeEl?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex, open, query])
+    scheduleScrollIndicators()
+  }, [activeIndex, listEl, query, scheduleScrollIndicators])
 
   // Warm the highlighted route chunk on keyboard navigation and pointer highlight.
   useEffect(() => {
-    if (!open) return
     const targetPath = getRowPreloadPath(flatRows[activeIndex])
     if (targetPath) {
       preloadRoute(targetPath)
     }
-  }, [activeIndex, flatRows, open])
+  }, [activeIndex, flatRows])
 
   const selectRow = useCallback(
     (row: RenderRow) => {
-      setOpen(false)
+      onClose()
       setQuery('')
       if (row.kind === 'entity') {
         onNavigate(row.entity.path)
@@ -373,7 +419,7 @@ function CommandPalette({
       }
       onNavigate(row.entry.path)
     },
-    [onNavigate, onOpenAppearance, onToggleTheme],
+    [onClose, onNavigate, onOpenAppearance, onToggleTheme],
   )
 
   const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -423,8 +469,8 @@ function CommandPalette({
 
   return (
     <Modal
-      open={open}
-      onCancel={() => setOpen(false)}
+      open
+      onCancel={onClose}
       footer={null}
       closable={false}
       width={620}
@@ -453,7 +499,7 @@ function CommandPalette({
             allowClear
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded={open}
+            aria-expanded
             aria-controls={listboxId}
             aria-activedescendant={activeOptionId}
             aria-label="搜索工作台页面、快捷操作或实体 ID"
@@ -462,14 +508,25 @@ function CommandPalette({
           <button
             type="button"
             className="command-palette-esc"
-            onClick={() => setOpen(false)}
+            onClick={onClose}
             aria-label="关闭命令面板"
           >
             Esc
           </button>
         </div>
 
-        <div id={listboxId} className="command-palette-list" ref={listRef} role="listbox">
+        <div
+          className="command-palette-list-wrap"
+          data-scroll-top={scrollIndicators.top ? 'true' : undefined}
+          data-scroll-bottom={scrollIndicators.bottom ? 'true' : undefined}
+        >
+          <div
+            id={listboxId}
+            className="command-palette-list"
+            ref={setListRef}
+            role="listbox"
+            onScroll={scheduleScrollIndicators}
+          >
           {flatRows.length === 0 ? (
             <div className="command-palette-empty">
               <p className="command-palette-empty-title">未找到匹配「{query.trim()}」的页面或操作</p>
@@ -609,6 +666,7 @@ function CommandPalette({
               </div>
             ))
           )}
+          </div>
         </div>
 
         <div className="command-palette-footer">
@@ -627,5 +685,62 @@ function CommandPalette({
     </Modal>
   )
 }
+
+const CommandPalette = memo(function CommandPalette(props: CommandPaletteProps) {
+  const [state, setState] = useState<OpenState>({ open: false, query: '', token: 0 })
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.repeat &&
+        event.key.toLowerCase() === 'k'
+      ) {
+        event.preventDefault()
+        setState(prev =>
+          prev.open
+            ? { open: false, query: '', token: prev.token }
+            : { open: true, query: '', token: prev.token + 1 },
+        )
+      }
+    }
+
+    const handleCustomOpen = (event: Event) => {
+      const customEvent = event as CustomEvent<{ query?: string }>
+      const nextQuery = customEvent.detail?.query ?? ''
+      setState(prev => ({
+        open: true,
+        query: nextQuery,
+        token: prev.token + 1,
+      }))
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, handleCustomOpen)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, handleCustomOpen)
+    }
+  }, [])
+
+  const handleClose = useCallback(() => {
+    setState(prev => (prev.open ? { open: false, query: '', token: prev.token } : prev))
+  }, [])
+
+  if (!state.open) {
+    return null
+  }
+
+  return (
+    <CommandPaletteDialog
+      {...props}
+      initialQuery={state.query}
+      openToken={state.token}
+      onClose={handleClose}
+    />
+  )
+})
 
 export default CommandPalette

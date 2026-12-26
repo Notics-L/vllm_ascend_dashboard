@@ -96,7 +96,7 @@ function WorkflowActionCredential() {
               <Tag>未配置</Tag>
             ))}
           {statusQuery.data?.updated_at && (
-            <span style={{ color: '#52627a' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>
               更新时间：{formatTimezone(statusQuery.data.updated_at)}
             </span>
           )}
@@ -143,7 +143,7 @@ function WorkflowActionCredential() {
             </Button>
           </Popconfirm>
         </Space>
-        <span style={{ color: '#52627a' }}>
+        <span style={{ color: 'var(--text-secondary)' }}>
           Token 仅用于 Actions 操作，加密后存入
           MySQL；页面不会读取已保存的明文或密文。
         </span>

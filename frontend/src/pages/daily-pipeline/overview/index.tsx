@@ -9,6 +9,7 @@ import OverviewChart from './OverviewChart'
 import RecentRuns from './RecentRuns'
 import RunDurationCard from './RunDurationCard'
 import {
+  buildHardwareDistribution,
   getOverviewCategoryColors,
   getProcessingSeries,
   getRunSeries,
@@ -41,8 +42,7 @@ function DailyPipelineOverview() {
     categories: overviewCategories(data, p), processing: overviewProcessing(data, p),
   } : null, [data, activeView, p])
   const summary = data?.summary
-  const ranking = [...(data?.hardware ?? [])].map((item) => ({ ...item, count: item.enabled + item.disabled }))
-    .sort((a, b) => b.count - a.count || a.hardware.localeCompare(b.hardware))
+  const ranking = useMemo(() => buildHardwareDistribution(data?.hardware), [data?.hardware])
   const metrics = summary && charts ? [
     { name: 'Daily 用例', value: formatCount(summary.totalCases), scope: '当前',
       footer: `启用 ${formatCount(summary.enabledCases)} · 禁用 ${formatCount(summary.totalCases - summary.enabledCases)}`,
@@ -180,11 +180,11 @@ function DailyPipelineOverview() {
                       <li key={item.hardware} className="daily-overview-rank-entry">
                         <div><span>{item.hardware.toUpperCase()}</span><strong>{formatCount(item.count)}</strong></div>
                         <Progress
-                          percent={item.enabled / item.count * 100}
+                          percent={item.sharePercent}
                           showInfo={false}
                           size="small"
                           strokeColor={p.brand}
-                          aria-label={`${item.hardware} 启用 ${item.enabled} 条，禁用 ${item.disabled} 条`}
+                          aria-label={`${item.hardware} 共 ${item.count} 条（占 ${Math.round(item.sharePercent)}%），启用 ${item.enabled} 条，禁用 ${item.disabled} 条`}
                         />
                         <small>启用 {formatCount(item.enabled)} · 禁用 {formatCount(item.disabled)}</small>
                       </li>
@@ -212,7 +212,7 @@ function DailyPipelineOverview() {
                       {data.categories.map((item) => (
                         <li key={item.name}>
                           <Badge color={categoryColors[item.name] ?? p.neutral} text={item.name} />
-                          <span className="daily-overview-category-percentage">{Math.round(item.count / data.summary.failedCases * 100)}%</span>
+                          <span className="daily-overview-category-percentage">{data.summary.failedCases > 0 ? Math.round(item.count / data.summary.failedCases * 100) : 0}%</span>
                           <strong>{formatCount(item.count)}</strong>
                         </li>
                       ))}

@@ -212,6 +212,7 @@ export default function RuleCandidatesCard({ onAccepted }: { onAccepted?: () => 
   return (
     <Card
       size="small"
+      variant="borderless"
       title="候选规则（历史挖掘）"
       extra={
         <Space>
@@ -236,33 +237,24 @@ export default function RuleCandidatesCard({ onAccepted }: { onAccepted?: () => 
         </Space>
       }
     >
-      <Table
-        rowKey="id"
-        size="small"
-        loading={loading}
-        columns={columns}
-        dataSource={rows}
-        pagination={false}
-        scroll={{ x: 1000 }}
-        expandable={{
-          expandedRowRender: (row) => (
-            <pre
-              style={{
-                margin: 0,
-                padding: '8px 12px',
-                borderRadius: 6,
-                background: 'var(--surface-subtle)',
-                border: '1px solid var(--border-subtle)',
-                color: 'var(--text-primary)',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-all',
-              }}
-            >
-              {JSON.stringify(row.evidence || {}, null, 2)}
-            </pre>
-          ),
-        }}
-      />
+      <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="候选规则表">
+        <Table
+          rowKey="id"
+          size="small"
+          loading={loading}
+          columns={columns}
+          dataSource={rows}
+          pagination={false}
+          scroll={{ x: 'max-content' }}
+          expandable={{
+            expandedRowRender: (row) => (
+              <pre className="release-code-block">
+                {JSON.stringify(row.evidence || {}, null, 2)}
+              </pre>
+            ),
+          }}
+        />
+      </div>
 
       <Modal
         title="从历史快照挖掘候选规则"
@@ -272,6 +264,7 @@ export default function RuleCandidatesCard({ onAccepted }: { onAccepted?: () => 
         onCancel={() => setModalOpen(false)}
         okText="开始挖掘"
         cancelText="取消"
+        destroyOnHidden
       >
         <Form form={form} layout="vertical">
           <Form.Item name="workflow_id" label="工作流范围（留空=全部）">

@@ -14,6 +14,7 @@ export const usePRPipelineOverview = (days?: number) => {
   return useQuery({
     queryKey: ['pr-pipeline-overview', days],
     queryFn: () => api.getOverview(days),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -21,6 +22,7 @@ export const usePRPipelineKanban = (state?: string, includeDraft?: boolean, limi
   return useQuery({
     queryKey: ['pr-pipeline-kanban', state, includeDraft, limitPerStage],
     queryFn: () => api.getKanban(state, includeDraft, limitPerStage),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -52,6 +54,7 @@ export const usePRPipelineMetrics = (days?: number) => {
   return useQuery({
     queryKey: ['pr-pipeline-metrics', days],
     queryFn: () => api.getMetrics(days),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -59,6 +62,7 @@ export const usePRPipelineContributors = (days?: number, type?: string, skip?: n
   return useQuery({
     queryKey: ['pr-pipeline-contributors', days, type, skip, limit, company, sortBy],
     queryFn: () => api.getContributors(days, type, skip, limit, company, sortBy),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -66,6 +70,7 @@ export const usePRPipelineTrends = (days?: number) => {
   return useQuery({
     queryKey: ['pr-pipeline-trends', days],
     queryFn: () => api.getTrends(days),
+    placeholderData: keepPreviousData,
   })
 }
 

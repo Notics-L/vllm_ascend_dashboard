@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as api from '../services/dailyReport'
 
 export const useReportConfig = () => {
@@ -33,6 +33,7 @@ export const useReportHistory = (limit = 20, offset = 0) => {
   return useQuery({
     queryKey: ['daily-report-history', limit, offset],
     queryFn: () => api.getReportHistory(limit, offset),
+    placeholderData: keepPreviousData,
   })
 }
 

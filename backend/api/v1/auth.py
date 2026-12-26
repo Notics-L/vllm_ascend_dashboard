@@ -5,11 +5,17 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from api.deps import DbSession, get_current_user
 from contracts.schemas import (
+    GitHubOAuthAuthorizeRequest,
+    GitHubOAuthAuthorizeResponse,
+    GitHubOAuthCallbackRequest,
+    GitHubOAuthCallbackResponse,
+    GitHubOAuthStatusResponse,
     LoginRequest,
     Message,
     PasswordChange,
@@ -28,6 +34,23 @@ from infrastructure.core.security import (
     verify_password,
 )
 from infrastructure.persistence.models import TokenBlacklist, User, UserLoginLog
+from services.github_oauth import (
+    bind_github_to_user,
+    build_authorize_url,
+    consume_oauth_state_token,
+    create_oauth_state_token,
+    enforce_allowed_orgs,
+    exchange_code_for_access_token,
+    fetch_github_identity,
+    find_or_create_github_user,
+    generate_pkce_pair,
+    get_user_github_binding,
+    load_github_oauth_config,
+    resolve_redirect_uri,
+    sanitize_next_path,
+    unbind_github_from_user,
+    user_has_local_password,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -111,8 +134,24 @@ async def logout(request: Request, db: DbSession, current_user: User = Depends(g
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_me(current_user: User = Depends(get_current_user)):
-    return current_user
+async def get_me(db: DbSession, current_user: User = Depends(get_current_user)):
+    binding = None
+    try:
+        binding = await get_user_github_binding(db, current_user.id)
+    except Exception as e:
+        logger.debug("Skipped GitHub binding lookup on /auth/me: %s", e)
+    return UserResponse(
+        id=current_user.id,
+        username=current_user.username,
+        email=current_user.email,
+        phone=current_user.phone,
+        role=current_user.role,
+        is_active=current_user.is_active,
+        created_at=current_user.created_at,
+        has_password=user_has_local_password(current_user),
+        github_login=binding.provider_login if binding else None,
+        github_avatar_url=binding.avatar_url if binding else None,
+    )
 
 
 @router.post("/refresh", response_model=Token)
@@ -154,8 +193,203 @@ async def refresh_token(request: Request, db: DbSession):
 
 @router.post("/change-password", response_model=Message)
 async def change_password(db: DbSession, data: PasswordChange, current_user: User = Depends(get_current_user)):
-    if not verify_password(data.old_password, current_user.password_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="当前密码不正确")
+    if user_has_local_password(current_user):
+        if not data.old_password or not verify_password(data.old_password, current_user.password_hash):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="当前密码不正确")
     current_user.password_hash = hash_password(data.new_password)
     await db.commit()
     return {"message": "密码已成功修改"}
+
+
+# ============ GitHub OAuth2 登录与账号绑定 ============
+
+
+@router.get("/github/status", response_model=GitHubOAuthStatusResponse)
+async def github_oauth_status(db: DbSession):
+    """查询 GitHub OAuth 登录是否已启用（公开接口）。"""
+    cfg = await load_github_oauth_config(db)
+    return GitHubOAuthStatusResponse(enabled=cfg.is_ready)
+
+
+@router.post("/github/authorize", response_model=GitHubOAuthAuthorizeResponse)
+async def github_oauth_authorize(
+    request: Request,
+    db: DbSession,
+    data: GitHubOAuthAuthorizeRequest | None = None,
+):
+    """生成 GitHub OAuth 登录授权跳转链接（含 PKCE S256 与一次性签名 state）。"""
+    ip = _client_ip(request)
+    try:
+        check_rate_limit(ip, "oauth_authorize")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
+
+    cfg = await load_github_oauth_config(db)
+    if not cfg.is_ready:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="管理员尚未启用 GitHub 登录",
+        )
+
+    redirect_uri = resolve_redirect_uri(cfg, data.redirect_uri if data else None, request)
+    next_path = sanitize_next_path(data.next_path if data else None)
+    verifier, challenge = generate_pkce_pair()
+    state = create_oauth_state_token(
+        mode="login",
+        redirect_uri=redirect_uri,
+        next_path=next_path,
+        code_verifier=verifier,
+    )
+    return GitHubOAuthAuthorizeResponse(
+        authorize_url=build_authorize_url(
+            cfg,
+            redirect_uri=redirect_uri,
+            state=state,
+            code_challenge=challenge,
+        )
+    )
+
+
+@router.post("/github/bind/authorize", response_model=GitHubOAuthAuthorizeResponse)
+async def github_oauth_bind_authorize(
+    request: Request,
+    db: DbSession,
+    data: GitHubOAuthAuthorizeRequest | None = None,
+    current_user: User = Depends(get_current_user),
+):
+    """为当前已登录用户生成手动绑定 GitHub 的授权跳转链接。"""
+    cfg = await load_github_oauth_config(db)
+    if not cfg.is_ready:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="管理员尚未启用 GitHub 登录",
+        )
+
+    redirect_uri = resolve_redirect_uri(cfg, data.redirect_uri if data else None, request)
+    next_path = sanitize_next_path(data.next_path if data else None)
+    verifier, challenge = generate_pkce_pair()
+    state = create_oauth_state_token(
+        mode="bind",
+        redirect_uri=redirect_uri,
+        next_path=next_path,
+        code_verifier=verifier,
+        bind_user_id=current_user.id,
+    )
+    return GitHubOAuthAuthorizeResponse(
+        authorize_url=build_authorize_url(
+            cfg,
+            redirect_uri=redirect_uri,
+            state=state,
+            code_challenge=challenge,
+        )
+    )
+
+
+@router.post("/github/callback", response_model=GitHubOAuthCallbackResponse)
+async def github_oauth_callback(
+    request: Request,
+    db: DbSession,
+    data: GitHubOAuthCallbackRequest,
+):
+    """校验 state、用 code 换取 GitHub 身份，完成登录（首次自动注册）或手动绑定。"""
+    ip = _client_ip(request)
+    try:
+        check_rate_limit(ip, "oauth_callback")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
+
+    cfg = await load_github_oauth_config(db)
+    if not cfg.is_ready:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="管理员尚未启用 GitHub 登录",
+        )
+
+    state_payload = await consume_oauth_state_token(db, data.state)
+    mode = str(state_payload.get("mode") or "login")
+    redirect_uri = str(state_payload.get("redirect_uri") or "")
+    next_path = sanitize_next_path(state_payload.get("next_path"))  # type: ignore[arg-type]
+    code_verifier = str(state_payload.get("code_verifier") or "")
+
+    bind_user: User | None = None
+    if mode == "bind":
+        auth_header = request.headers.get("Authorization") or ""
+        if not auth_header.startswith("Bearer "):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="绑定 GitHub 需要登录状态，请先登录后重试",
+            )
+        creds = HTTPAuthorizationCredentials(
+            scheme="Bearer",
+            credentials=auth_header.split(" ", 1)[1].strip(),
+        )
+        bind_user = await get_current_user(creds, db)
+        expected_user_id = state_payload.get("bind_user_id")
+        if bind_user.id != expected_user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="绑定请求与当前登录账号不一致，请重新发起绑定",
+            )
+
+    gh_token = await exchange_code_for_access_token(
+        cfg,
+        code=data.code.strip(),
+        redirect_uri=redirect_uri,
+        code_verifier=code_verifier,
+    )
+    identity = await fetch_github_identity(
+        gh_token,
+        fetch_orgs=bool(cfg.allowed_orgs),
+    )
+
+    if mode == "bind":
+        assert bind_user is not None
+        binding = await bind_github_to_user(db, bind_user, identity)
+        logger.info("User %s bound GitHub account @%s", bind_user.username, binding.provider_login)
+        return GitHubOAuthCallbackResponse(
+            mode="bind",
+            next_path=next_path,
+            github_login=binding.provider_login,
+            github_avatar_url=binding.avatar_url,
+        )
+
+    enforce_allowed_orgs(cfg, identity)
+    user, created = await find_or_create_github_user(db, identity)
+    try:
+        db.add(
+            UserLoginLog(
+                user_id=user.id,
+                ip_address=anonymize_ip(ip),
+                ip_address_hashed=hash_ip(ip),
+                user_agent=request.headers.get("User-Agent", "")[:500],
+                login_method="github",
+            )
+        )
+        await db.commit()
+    except Exception as e:
+        logger.warning("Failed to log GitHub login event: %s", e)
+        await db.rollback()
+
+    token_data = {"sub": user.username, "user_id": user.id, "role": user.role}
+    return GitHubOAuthCallbackResponse(
+        mode="login",
+        access_token=create_access_token(data=token_data),
+        refresh_token=create_refresh_token(data=token_data),
+        token_type="bearer",
+        expires_in=86400,
+        next_path=next_path,
+        created=created,
+        github_login=identity.login,
+        github_avatar_url=identity.avatar_url,
+    )
+
+
+@router.delete("/github/bind", response_model=Message)
+async def github_oauth_unbind(
+    db: DbSession,
+    current_user: User = Depends(get_current_user),
+):
+    """解绑当前用户的 GitHub 账号。"""
+    await unbind_github_from_user(db, current_user)
+    logger.info("User %s unbound GitHub account", current_user.username)
+    return {"message": "已成功解绑 GitHub 账号"}

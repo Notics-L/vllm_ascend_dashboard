@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import {
-  Button, Card, Col, Empty, Input, Modal, Popconfirm, Row, Select, Space, Spin, Table, Tag, Tooltip, message,
+  Button, Empty, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, message,
 } from 'antd'
 import {
   ArrowUpOutlined,
@@ -19,6 +19,7 @@ import {
   type Workflow, type WorkflowComparison,
 } from '../../services/releaseManagement'
 import { useChartPalette } from '../../utils/chartPalette'
+import { LoadingState, RefreshProgress } from '../LoadingFeedback'
 
 const { Option } = Select
 
@@ -233,7 +234,7 @@ export default function ComparisonTab() {
   const renderIndicator = (value: number | null, unit: string, isHigh: boolean, wfId: number, metric: string) => {
     const isBest = bestIn[metric]?.includes(wfId)
     return (
-      <span style={{ fontWeight: 700, fontSize: 20, color: isHigh ? 'var(--status-success)' : 'var(--brand-600)', fontVariantNumeric: 'tabular-nums' }}>
+      <span style={{ fontWeight: 700, fontSize: 20, color: isHigh ? 'var(--status-success)' : 'var(--brand-text, var(--brand-700))', fontVariantNumeric: 'tabular-nums' }}>
         {value ?? '-'}{unit}
         {isBest && <Tag color="success" style={{ marginLeft: 4, fontSize: 10 }}>最优</Tag>}
       </span>
@@ -242,9 +243,9 @@ export default function ComparisonTab() {
 
   if (workflows.length === 0) {
     return (
-      <div style={{ textAlign: 'center', padding: '48px 0' }}>
-        <Spin />
-      </div>
+      <section className="ws-section-card">
+        <LoadingState label="正在加载工作流列表…" layout="section" />
+      </section>
     )
   }
 
@@ -266,62 +267,64 @@ export default function ComparisonTab() {
   }
 
   return (
-    <div>
-      <Card bordered={false} style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <Space size={8}>
-            <span style={{ fontWeight: 600, fontSize: 14 }}>对比工作流</span>
-            <Tag color={selectedIds.length >= 2 ? 'processing' : 'default'} style={{ marginInlineEnd: 0 }}>
-              {selectedIds.length} 个
-            </Tag>
-          </Space>
-          <Space size={8} wrap>
-            <span style={{ color: 'var(--text-secondary)' }}>天数</span>
-            <Select value={daysBack} onChange={setDaysBack} style={{ width: 96 }}>
-              <Option value={7}>7 天</Option>
-              <Option value={14}>14 天</Option>
-              <Option value={30}>30 天</Option>
-              <Option value={60}>60 天</Option>
-              <Option value={90}>90 天</Option>
-            </Select>
-            <Button type="primary" icon={<SelectOutlined />} onClick={openPicker}>
-              选择工作流
-            </Button>
-            <Button icon={<ClearOutlined />} disabled={selectedIds.length === 0} onClick={handleClearSelection}>
-              清空
-            </Button>
-          </Space>
-        </div>
-        <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px dashed var(--border-subtle)' }}>
-          {selectedIds.length > 0 ? (
-            <Space wrap size={[6, 6]}>
-              {selectedIds.map((id) => {
-                const w = workflowMap.get(id)
-                const full = w ? workflowLabel(w) : `#${id}`
-                return (
-                  <Tooltip key={id} title={full}>
-                    <Tag
-                      closable
-                      color="blue"
-                      style={{ marginInlineEnd: 0, paddingInline: 8, maxWidth: 300, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                      onClose={() => setSelectedIds((prev) => prev.filter((x) => x !== id))}
-                    >
-                      <span style={{ fontWeight: 500 }}>{w ? w.workflow_name : `#${id}`}</span>
-                      {w && (
-                        <span style={{ marginLeft: 6, color: 'inherit', opacity: 0.75, fontSize: 11 }}>
-                          {workflowPathBase(w.workflow_path)}
-                        </span>
-                      )}
-                    </Tag>
-                  </Tooltip>
-                )
-              })}
+    <div className="ws-stack">
+      <section className="ws-section-card" aria-label="对比工作流筛选">
+        <div className="ws-section-body">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+            <Space size={8}>
+              <span style={{ fontWeight: 600, fontSize: 14 }}>对比工作流</span>
+              <Tag color={selectedIds.length >= 2 ? 'processing' : 'default'} style={{ marginInlineEnd: 0 }}>
+                {selectedIds.length} 个
+              </Tag>
             </Space>
-          ) : (
-            <span style={{ color: 'var(--text-tertiary)' }}>暂未选择对比工作流，点击右上角「选择工作流」添加（至少 2 个）</span>
-          )}
+            <Space size={8} wrap>
+              <span style={{ color: 'var(--text-secondary)' }}>天数</span>
+              <Select value={daysBack} onChange={setDaysBack} style={{ width: 96 }}>
+                <Option value={7}>7 天</Option>
+                <Option value={14}>14 天</Option>
+                <Option value={30}>30 天</Option>
+                <Option value={60}>60 天</Option>
+                <Option value={90}>90 天</Option>
+              </Select>
+              <Button type="primary" icon={<SelectOutlined />} onClick={openPicker}>
+                选择工作流
+              </Button>
+              <Button icon={<ClearOutlined />} disabled={selectedIds.length === 0} onClick={handleClearSelection}>
+                清空
+              </Button>
+            </Space>
+          </div>
+          <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--hairline, var(--border-subtle))' }}>
+            {selectedIds.length > 0 ? (
+              <Space wrap size={[6, 6]}>
+                {selectedIds.map((id) => {
+                  const w = workflowMap.get(id)
+                  const full = w ? workflowLabel(w) : `#${id}`
+                  return (
+                    <Tooltip key={id} title={full}>
+                      <Tag
+                        closable
+                        color="blue"
+                        style={{ marginInlineEnd: 0, paddingInline: 8, maxWidth: 300, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                        onClose={() => setSelectedIds((prev) => prev.filter((x) => x !== id))}
+                      >
+                        <span style={{ fontWeight: 500 }}>{w ? w.workflow_name : `#${id}`}</span>
+                        {w && (
+                          <span style={{ marginLeft: 6, color: 'inherit', opacity: 0.75, fontSize: 11 }}>
+                            {workflowPathBase(w.workflow_path)}
+                          </span>
+                        )}
+                      </Tag>
+                    </Tooltip>
+                  )
+                })}
+              </Space>
+            ) : (
+              <span style={{ color: 'var(--text-tertiary)' }}>暂未选择对比工作流，点击右上角「选择工作流」添加（至少 2 个）</span>
+            )}
+          </div>
         </div>
-      </Card>
+      </section>
 
       <Modal
         title="选择对比工作流"
@@ -333,7 +336,7 @@ export default function ComparisonTab() {
         cancelText="取消"
         width="92vw"
         style={{ maxWidth: 1400, top: 24 }}
-        destroyOnClose
+        destroyOnHidden
       >
         <Space wrap style={{ marginBottom: 12 }}>
           <Input
@@ -359,66 +362,69 @@ export default function ComparisonTab() {
           </Popconfirm>
           <Tag color={draftIds.length >= 2 ? 'blue' : 'default'} style={{ marginInlineEnd: 0 }}>已选 {draftIds.length} 个</Tag>
         </Space>
-        <Table
-          dataSource={pickerWorkflows}
-          rowKey="id"
-          size="small"
-          tableLayout="auto"
-          pagination={{ pageSize: 8, showTotal: (t) => `共 ${t} 个工作流` }}
-          rowSelection={{ selectedRowKeys: draftIds, preserveSelectedRowKeys: true, onChange: (keys) => setDraftIds(keys.map(Number)) }}
-          columns={[
-            {
-              title: '工作流',
-              width: 280,
-              render: (_: unknown, w: Workflow) => (
-                <Space size={8}>
-                  <span style={{
-                    display: 'inline-flex', width: 26, height: 26, borderRadius: 6,
-                    alignItems: 'center', justifyContent: 'center',
-                    background: 'color-mix(in srgb, var(--brand-600) 12%, transparent)',
-                  }}>
-                    <FileTextOutlined style={{ color: 'var(--brand-600)' }} />
-                  </span>
-                  <span style={{ fontWeight: 600 }}>{w.workflow_name}</span>
-                  {!w.enabled && <Tag style={{ marginInlineEnd: 0 }}>停用</Tag>}
-                </Space>
-              ),
-            },
-            {
-              title: '仓库',
-              width: 240,
-              render: (_: unknown, w: Workflow) => (
-                <Tag icon={<GithubOutlined />} style={{ marginInlineEnd: 0 }}>
-                  {w.repo_owner}/{w.repo_name}
-                </Tag>
-              ),
-            },
-            {
-              title: 'Workflow 路径',
-              render: (_: unknown, w: Workflow) => (
-                <Tag
-                  color="geekblue"
-                  style={{
-                    marginInlineEnd: 0, whiteSpace: 'normal', wordBreak: 'break-all',
-                    fontFamily: 'var(--font-mono)', fontSize: 12,
-                  }}
-                >
-                  {w.workflow_path}
-                </Tag>
-              ),
-            },
-            {
-              title: 'ID',
-              width: 140,
-              render: (_: unknown, w: Workflow) => (
-                <Tag color="purple" style={{ marginInlineEnd: 0, fontFamily: 'var(--font-mono)' }}>
-                  #{w.workflow_id}
-                </Tag>
-              ),
-            },
-          ]}
-        />
-        <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
+        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="可选对比工作流表">
+          <Table
+            dataSource={pickerWorkflows}
+            rowKey="id"
+            size="small"
+            tableLayout="auto"
+            scroll={{ x: 'max-content' }}
+            pagination={{ pageSize: 8, showTotal: (t) => `共 ${t} 个工作流` }}
+            rowSelection={{ selectedRowKeys: draftIds, preserveSelectedRowKeys: true, onChange: (keys) => setDraftIds(keys.map(Number)) }}
+            columns={[
+              {
+                title: '工作流',
+                width: 280,
+                render: (_: unknown, w: Workflow) => (
+                  <Space size={8}>
+                    <span style={{
+                      display: 'inline-flex', width: 26, height: 26, borderRadius: 6,
+                      alignItems: 'center', justifyContent: 'center',
+                      background: 'color-mix(in srgb, var(--brand-600) 12%, transparent)',
+                    }}>
+                      <FileTextOutlined style={{ color: 'var(--brand-text, var(--brand-700))' }} />
+                    </span>
+                    <span style={{ fontWeight: 600 }}>{w.workflow_name}</span>
+                    {!w.enabled && <Tag style={{ marginInlineEnd: 0 }}>停用</Tag>}
+                  </Space>
+                ),
+              },
+              {
+                title: '仓库',
+                width: 240,
+                render: (_: unknown, w: Workflow) => (
+                  <Tag icon={<GithubOutlined />} style={{ marginInlineEnd: 0 }}>
+                    {w.repo_owner}/{w.repo_name}
+                  </Tag>
+                ),
+              },
+              {
+                title: 'Workflow 路径',
+                render: (_: unknown, w: Workflow) => (
+                  <Tag
+                    color="geekblue"
+                    style={{
+                      marginInlineEnd: 0, whiteSpace: 'normal', wordBreak: 'break-all',
+                      fontFamily: 'var(--font-mono)', fontSize: 12,
+                    }}
+                  >
+                    {w.workflow_path}
+                  </Tag>
+                ),
+              },
+              {
+                title: 'ID',
+                width: 140,
+                render: (_: unknown, w: Workflow) => (
+                  <Tag color="purple" style={{ marginInlineEnd: 0, fontFamily: 'var(--font-mono)' }}>
+                    #{w.workflow_id}
+                  </Tag>
+                ),
+              },
+            ]}
+          />
+        </div>
+        <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--hairline, var(--border-subtle))' }}>
           <Space wrap>
             <span style={{ color: 'var(--text-secondary)' }}>保存当前选择为常用组合：</span>
             <Input
@@ -436,69 +442,74 @@ export default function ComparisonTab() {
       </Modal>
 
       {selectedIds.length < 2 && (
-        <Empty
-          description="请至少选择 2 个工作流进行对比"
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          style={{ padding: '48px 0' }}
-        />
+        <section className="ws-section-card">
+          <div className="ws-empty-state">
+            <Empty
+              description="请至少选择 2 个工作流进行对比"
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+            />
+          </div>
+        </section>
+      )}
+
+      {selectedIds.length >= 2 && loading && comparison.length < 2 && (
+        <section className="ws-section-card">
+          <LoadingState label="正在加载对比数据…" layout="section" />
+        </section>
       )}
 
       {comparison.length >= 2 && (
-        <Spin spinning={loading}>
-          {/* 统计卡片 — 按 workflow 分列 */}
-          <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
-            {comparison.map((c, idx) => (
-              <Col
-                key={c.workflow_id}
-                span={Math.floor(24 / Math.max(comparison.length, 1))}
-              >
-                <Card
-                  size="small"
-                  style={{ height: '100%' }}
-                  title={
-                    <Space>
-                      <span style={{
-                        display: 'inline-block', width: 12, height: 12, borderRadius: '50%',
-                        background: chartColors[idx % chartColors.length],
-                      }} />
-                      {comparisonLabel(c.workflow_id, c.workflow_name)}
-                    </Space>
-                  }
-                  styles={{ body: { padding: '16px' } }}
-                >
-                  <div style={{ marginBottom: 12 }}>
-                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>总运行次数</div>
-                    <div style={{ fontSize: 28, fontWeight: 700, color: chartColors[idx % chartColors.length], fontVariantNumeric: 'tabular-nums' }}>
-                      {c.stats.total}
-                    </div>
-                  </div>
-                  <div style={{ marginBottom: 12 }}>
-                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>成功率</div>
-                    {renderIndicator(c.stats.success_rate, '%', c.stats.success_rate >= 80, c.workflow_id, 'success_rate')}
-                  </div>
-                  <div style={{ marginBottom: 12 }}>
-                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>平均执行耗时</div>
-                    {renderIndicator(c.stats.avg_exec, '', false, c.workflow_id, 'avg_exec')}
-                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-                      {fmtDuration(c.stats.avg_exec)}
-                    </div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>平均排队耗时</div>
-                    {renderIndicator(c.stats.avg_wait, '', false, c.workflow_id, 'avg_wait')}
-                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-                      {fmtDuration(c.stats.avg_wait)}
-                    </div>
-                  </div>
-                </Card>
-              </Col>
-            ))}
-          </Row>
+        <div className="ws-stack" style={{ position: 'relative' }} aria-busy={loading}>
+          {loading && <RefreshProgress label="正在刷新对比数据" />}
 
-          {/* 共享图表 — 成功率柱状图 */}
-          <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
-            <Col span={12}>
-              <Card bordered={false} title="成功率对比" style={{ height: '100%' }}>
+          {/* 统计对比带 — 单一 L1 面板内 hairline 分列 */}
+          <section className="ws-kpi-band release-compare-band" aria-label="工作流对比指标">
+            {comparison.map((c, idx) => (
+              <div key={c.workflow_id} className="ws-kpi-item release-compare-col">
+                <div className="release-compare-col__title">
+                  <span
+                    className="release-compare-col__dot"
+                    style={{ background: chartColors[idx % chartColors.length] }}
+                  />
+                  <span>{comparisonLabel(c.workflow_id, c.workflow_name)}</span>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>总运行次数</div>
+                  <div style={{ fontSize: 28, fontWeight: 700, color: chartColors[idx % chartColors.length], fontVariantNumeric: 'tabular-nums' }}>
+                    {c.stats.total}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>成功率</div>
+                  {renderIndicator(c.stats.success_rate, '%', c.stats.success_rate >= 80, c.workflow_id, 'success_rate')}
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>平均执行耗时</div>
+                  {renderIndicator(c.stats.avg_exec, '', false, c.workflow_id, 'avg_exec')}
+                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                    {fmtDuration(c.stats.avg_exec)}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>平均排队耗时</div>
+                  {renderIndicator(c.stats.avg_wait, '', false, c.workflow_id, 'avg_wait')}
+                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                    {fmtDuration(c.stats.avg_wait)}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </section>
+
+          {/* 共享图表 — 成功率与执行耗时 */}
+          <section className="ws-bento-2col" aria-label="成功率与执行耗时对比">
+            <div className="ws-section-card">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h2 className="ws-section-title">成功率对比</h2>
+                </div>
+              </div>
+              <div className="ws-section-body">
                 <EChartBox height={280} option={{
                   tooltip: baseTooltip,
                   grid: { left: 50, right: 20, top: 24, bottom: 30 },
@@ -517,10 +528,15 @@ export default function ComparisonTab() {
                     label: { show: true, position: 'top', color: palette.textSecondary, formatter: (p) => `${p.value}%` },
                   }],
                 }} />
-              </Card>
-            </Col>
-            <Col span={12}>
-              <Card bordered={false} title="执行耗时对比（秒）" style={{ height: '100%' }}>
+              </div>
+            </div>
+            <div className="ws-section-card">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h2 className="ws-section-title">执行耗时对比（秒）</h2>
+                </div>
+              </div>
+              <div className="ws-section-body">
                 <EChartBox height={280} option={{
                   tooltip: {
                     ...baseTooltip,
@@ -543,14 +559,19 @@ export default function ComparisonTab() {
                     label: { show: true, position: 'top', color: palette.textSecondary, formatter: (p) => fmtDuration(Number(p.value)) },
                   }],
                 }} />
-              </Card>
-            </Col>
-          </Row>
+              </div>
+            </div>
+          </section>
 
-          {/* 共享图表 — 耗时波动 vs 排队 */}
-          <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
-            <Col span={12}>
-              <Card bordered={false} title="耗时波动系数对比（CV%）" style={{ height: '100%' }}>
+          {/* 共享图表 — 耗时波动 vs 构建次数 */}
+          <section className="ws-bento-2col" aria-label="耗时波动与构建次数对比">
+            <div className="ws-section-card">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h2 className="ws-section-title">耗时波动系数对比（CV%）</h2>
+                </div>
+              </div>
+              <div className="ws-section-body">
                 <EChartBox height={280} option={{
                   tooltip: baseTooltip,
                   grid: { left: 50, right: 20, top: 24, bottom: 30 },
@@ -572,10 +593,15 @@ export default function ComparisonTab() {
                     label: { show: true, position: 'top', color: palette.textSecondary, formatter: (p) => `${p.value}%` },
                   }],
                 }} />
-              </Card>
-            </Col>
-            <Col span={12}>
-              <Card bordered={false} title="构建次数对比" style={{ height: '100%' }}>
+              </div>
+            </div>
+            <div className="ws-section-card">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h2 className="ws-section-title">构建次数对比</h2>
+                </div>
+              </div>
+              <div className="ws-section-body">
                 <EChartBox height={280} option={{
                   tooltip: baseTooltip,
                   grid: { left: 50, right: 20, top: 32, bottom: 30 },
@@ -592,53 +618,62 @@ export default function ComparisonTab() {
                   ],
                   legend: { data: ['成功', '失败', '取消'], top: 0, textStyle: { color: palette.textSecondary } },
                 }} />
-              </Card>
-            </Col>
-          </Row>
+              </div>
+            </div>
+          </section>
 
           {/* 详细数据表格 */}
-          <Card bordered={false} title="详细对比数据">
-            <Table
-              dataSource={comparison.map((c) => ({ ...c.stats, workflow_id: c.workflow_id, workflow_name: c.workflow_name }))}
-              rowKey="workflow_id"
-              size="small"
-              scroll={{ x: 1200 }}
-              pagination={false}
-              columns={[
-                {
-                  title: '工作流',
-                  dataIndex: 'workflow_name',
-                  width: 320,
-                  fixed: 'left' as const,
-                  render: (v: string, r: WorkflowComparison['stats'] & { workflow_id: number; workflow_name: string }) => comparisonLabel(r.workflow_id, v),
-                },
-                {
-                  title: '总次数', dataIndex: 'total', width: 80, align: 'right' as const,
-                  sorter: (a, b) => a.total - b.total,
-                  render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
-                },
-                { title: '成功', dataIndex: 'successful', width: 80, align: 'right' as const, render: (v: number) => <Tag color="success" style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</Tag> },
-                { title: '失败', dataIndex: 'failed', width: 80, align: 'right' as const, render: (v: number) => <Tag color="error" style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</Tag> },
-                { title: '取消', dataIndex: 'cancelled', width: 80, align: 'right' as const, render: (v: number) => <Tag color="default" style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</Tag> },
-                {
-                  title: '成功率', dataIndex: 'success_rate', width: 100, align: 'right' as const,
-                  sorter: (a, b) => a.success_rate - b.success_rate,
-                  render: (v: number) => {
-                    const icon = v >= 90 ? <ArrowUpOutlined /> : v >= 70 ? <MinusOutlined /> : <ArrowDownOutlined />
-                    const color = v >= 90 ? 'var(--status-success)' : v >= 70 ? 'var(--status-warning)' : 'var(--status-danger)'
-                    return <span style={{ color, fontVariantNumeric: 'tabular-nums' }}>{icon} {v}%</span>
-                  },
-                },
-                { title: '平均执行', dataIndex: 'avg_exec', width: 100, align: 'right' as const, sorter: (a, b) => a.avg_exec - b.avg_exec, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
-                { title: '最短执行', dataIndex: 'min_exec', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
-                { title: '最长执行', dataIndex: 'max_exec', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
-                { title: '波动系数', dataIndex: 'cv_exec', width: 100, align: 'right' as const, sorter: (a, b) => a.cv_exec - b.cv_exec, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}%</span> },
-                { title: '平均排队', dataIndex: 'avg_wait', width: 100, align: 'right' as const, sorter: (a, b) => a.avg_wait - b.avg_wait, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
-                { title: '异常慢构建', dataIndex: 'abnormal_count', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v || '-'}</span> },
-              ]}
-            />
-          </Card>
-        </Spin>
+          <section className="ws-section-card ws-section-card--flush release-table-card" aria-label="详细对比数据">
+            <div className="ws-section-header">
+              <div className="ws-section-header__copy">
+                <h2 className="ws-section-title">详细对比数据</h2>
+              </div>
+            </div>
+            <div className="ws-section-body">
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="工作流详细对比表">
+                <Table
+                  dataSource={comparison.map((c) => ({ ...c.stats, workflow_id: c.workflow_id, workflow_name: c.workflow_name }))}
+                  rowKey="workflow_id"
+                  size="small"
+                  scroll={{ x: 'max-content' }}
+                  pagination={false}
+                  columns={[
+                    {
+                      title: '工作流',
+                      dataIndex: 'workflow_name',
+                      width: 320,
+                      fixed: 'left' as const,
+                      render: (v: string, r: WorkflowComparison['stats'] & { workflow_id: number; workflow_name: string }) => comparisonLabel(r.workflow_id, v),
+                    },
+                    {
+                      title: '总次数', dataIndex: 'total', width: 80, align: 'right' as const,
+                      sorter: (a, b) => a.total - b.total,
+                      render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
+                    },
+                    { title: '成功', dataIndex: 'successful', width: 80, align: 'right' as const, render: (v: number) => <Tag color="success" style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</Tag> },
+                    { title: '失败', dataIndex: 'failed', width: 80, align: 'right' as const, render: (v: number) => <Tag color="error" style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</Tag> },
+                    { title: '取消', dataIndex: 'cancelled', width: 80, align: 'right' as const, render: (v: number) => <Tag color="default" style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</Tag> },
+                    {
+                      title: '成功率', dataIndex: 'success_rate', width: 100, align: 'right' as const,
+                      sorter: (a, b) => a.success_rate - b.success_rate,
+                      render: (v: number) => {
+                        const icon = v >= 90 ? <ArrowUpOutlined /> : v >= 70 ? <MinusOutlined /> : <ArrowDownOutlined />
+                        const color = v >= 90 ? 'var(--status-success)' : v >= 70 ? 'var(--status-warning)' : 'var(--status-danger)'
+                        return <span style={{ color, fontVariantNumeric: 'tabular-nums' }}>{icon} {v}%</span>
+                      },
+                    },
+                    { title: '平均执行', dataIndex: 'avg_exec', width: 100, align: 'right' as const, sorter: (a, b) => a.avg_exec - b.avg_exec, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+                    { title: '最短执行', dataIndex: 'min_exec', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+                    { title: '最长执行', dataIndex: 'max_exec', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+                    { title: '波动系数', dataIndex: 'cv_exec', width: 100, align: 'right' as const, sorter: (a, b) => a.cv_exec - b.cv_exec, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}%</span> },
+                    { title: '平均排队', dataIndex: 'avg_wait', width: 100, align: 'right' as const, sorter: (a, b) => a.avg_wait - b.avg_wait, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+                    { title: '异常慢构建', dataIndex: 'abnormal_count', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v || '-'}</span> },
+                  ]}
+                />
+              </div>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   )

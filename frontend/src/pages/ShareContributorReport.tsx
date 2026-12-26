@@ -3,18 +3,17 @@ import { useParams } from 'react-router-dom'
 import { Alert, Button, Card, Col, Descriptions, Divider, Progress, Row, Space, Table, Tag, Typography } from 'antd'
 import { LoadingState } from '../components/LoadingFeedback'
 import { DownloadOutlined, ShareAltOutlined } from '@ant-design/icons'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import MarkdownRenderer from '../components/MarkdownRenderer'
 
 import type { AIReportDetail } from '@/services/contributorBoard'
 
 const { Title, Text } = Typography
 
 const DIMENSIONS = [
-  { key: 'team_health', title: '团队健康度', color: '#1890ff' },
-  { key: 'core_contributors', title: '核心贡献者', color: '#52c41a' },
-  { key: 'new_contributors', title: '新晋贡献者', color: '#722ed1' },
-  { key: 'improvement_areas', title: '改进方向', color: '#faad14' },
+  { key: 'team_health', title: '团队健康度', color: 'var(--info-text, var(--status-info))' },
+  { key: 'core_contributors', title: '核心贡献者', color: 'var(--status-success)' },
+  { key: 'new_contributors', title: '新晋贡献者', color: 'var(--brand-text, var(--brand-700))' },
+  { key: 'improvement_areas', title: '改进方向', color: 'var(--status-warning)' },
 ] as const
 
 export default function ShareContributorReport() {
@@ -99,7 +98,7 @@ export default function ShareContributorReport() {
                     ))}
                   </Space>
                 )}
-                <div style={{ lineHeight: 1.8, color: '#444' }}>{dimension.content}</div>
+                <div style={{ lineHeight: 1.8, color: 'var(--text-primary)' }}>{dimension.content}</div>
               </Card>
             </Col>
           )
@@ -135,8 +134,8 @@ export default function ShareContributorReport() {
 
       {report.report_content && (
         <Card title="完整报告正文" size="small" style={{ marginTop: 16 }}>
-          <div style={{ padding: 16, background: '#fafafa', borderRadius: 8, lineHeight: 1.8 }}>
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.report_content}</ReactMarkdown>
+          <div style={{ padding: 16, background: 'var(--surface-subtle)', borderRadius: 8 }}>
+            <MarkdownRenderer content={report.report_content} />
           </div>
         </Card>
       )}

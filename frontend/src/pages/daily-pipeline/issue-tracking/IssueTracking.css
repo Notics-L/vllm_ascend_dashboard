@@ -1,0 +1,33 @@
+/* Tighten gap between tabs and ProTable query filter; keep inner search flat inside L1 ProCard. */
+.app-content .daily-stable-tabs.daily-issue-tracking-tabs.ant-tabs-top > .ant-tabs-nav {
+  margin-bottom: 12px;
+}
+
+.daily-issue-tracking-tabs .daily-cases-pro-table .ant-pro-table-search {
+  margin-bottom: 12px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.daily-issue-tracking-tabs .daily-cases-pro-table .ant-pro-query-filter.ant-pro-query-filter {
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--hairline, var(--border-divider));
+}
+
+.daily-issue-tracking-tabs .daily-cases-pro-table .ant-pro-query-filter-row {
+  row-gap: 12px;
+}
+
+.daily-issue-tracking-tabs .daily-cases-pro-table .ant-pro-query-filter-collapse-button {
+  color: var(--brand-text, var(--brand-700));
+}
+
+.daily-issue-tracking-tabs .daily-cases-pro-table .ant-pro-table-extra {
+  margin-block-end: 12px;
+}
+
+.daily-issue-tracking-tabs .daily-cases-pro-table .ant-pro-table-list-toolbar-container {
+  padding-block: 0 12px;
+}

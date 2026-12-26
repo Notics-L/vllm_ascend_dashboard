@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Card, Row, Col, Table, Tag, Button, Space, Select,
+  Table, Tag, Button, Space, Select,
   message, Progress, Modal, Descriptions, Empty, Typography, Alert, Tooltip,
 } from 'antd'
 import {
@@ -412,38 +412,21 @@ export default function SyncHistoryTab() {
 
   return (
     <div>
-      {/* 精致聚合统计卡片 — 单行显示 */}
+      {/* 精致聚合统计条 — 扁平 hairline 分隔 */}
       {summary && (
-        <Card size="small" bordered={false}
-          style={{ marginBottom: 16, borderRadius: 8, background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}
-          styles={{ body: { padding: '10px 20px' } }}
-        >
-          <Row gutter={[16, 12]} justify="space-between">
-            <Col>
-              <StatBlock label="总同步" value={summary.total_syncs} color="var(--brand-600)" icon={<FlagOutlined />} />
-            </Col>
-            <Col>
-              <StatBlock label="成功" value={summary.completed_count} color="var(--status-success)" icon={<CheckCircleOutlined />} />
-            </Col>
-            <Col>
-              <StatBlock label="失败" value={summary.failed_count} color={summary.failed_count > 0 ? 'var(--status-danger)' : 'var(--text-tertiary)'} icon={<CloseCircleOutlined />} />
-            </Col>
-            <Col>
-              <StatBlock label="运行中" value={summary.running_count} color={summary.running_count > 0 ? 'var(--status-warning)' : 'var(--text-tertiary)'} icon={<ClockCircleOutlined />} />
-            </Col>
-            <Col>
-              <StatBlock label="采集记录" value={summary.total_collected} color="var(--brand-600)" icon={<CheckCircleOutlined />} />
-            </Col>
-            <Col>
-              <StatBlock
-                label="上次同步"
-                value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '-'}
-                color={summary.last_sync_status === 'completed' ? 'var(--status-success)' : 'var(--text-tertiary)'}
-                icon={<ClockCircleOutlined />}
-              />
-            </Col>
-          </Row>
-        </Card>
+        <div className="release-sync-summary" role="region" aria-label="同步记录统计">
+          <StatBlock label="总同步" value={summary.total_syncs} color="var(--brand-text, var(--brand-700))" icon={<FlagOutlined />} />
+          <StatBlock label="成功" value={summary.completed_count} color="var(--status-success)" icon={<CheckCircleOutlined />} />
+          <StatBlock label="失败" value={summary.failed_count} color={summary.failed_count > 0 ? 'var(--status-danger)' : 'var(--text-tertiary)'} icon={<CloseCircleOutlined />} />
+          <StatBlock label="运行中" value={summary.running_count} color={summary.running_count > 0 ? 'var(--status-warning)' : 'var(--text-tertiary)'} icon={<ClockCircleOutlined />} />
+          <StatBlock label="采集记录" value={summary.total_collected} color="var(--brand-text, var(--brand-700))" icon={<CheckCircleOutlined />} />
+          <StatBlock
+            label="上次同步"
+            value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '-'}
+            color={summary.last_sync_status === 'completed' ? 'var(--status-success)' : 'var(--text-tertiary)'}
+            icon={<ClockCircleOutlined />}
+          />
+        </div>
       )}
 
       {/* 筛选栏 */}
@@ -488,22 +471,24 @@ export default function SyncHistoryTab() {
       )}
 
       {total > 0 && (
-        <Table
-          columns={columns}
-          dataSource={tasks}
-          loading={loading}
-          rowKey="id"
-          onRow={(record) => ({ style: getRowStyle(record) })}
-          pagination={{
-            ...pagination,
-            total,
-            showSizeChanger: true,
-            showTotal: () => `共 ${total} 条`,
-            onChange: (page, size) => setPagination({ current: page, pageSize: size }),
-          }}
-          size="small"
-          scroll={{ x: 1300 }}
-        />
+        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="同步记录表">
+          <Table
+            columns={columns}
+            dataSource={tasks}
+            loading={loading}
+            rowKey="id"
+            onRow={(record) => ({ style: getRowStyle(record) })}
+            pagination={{
+              ...pagination,
+              total,
+              showSizeChanger: true,
+              showTotal: () => `共 ${total} 条`,
+              onChange: (page, size) => setPagination({ current: page, pageSize: size }),
+            }}
+            size="small"
+            scroll={{ x: 1300 }}
+          />
+        </div>
       )}
 
       {/* 详情弹窗 */}

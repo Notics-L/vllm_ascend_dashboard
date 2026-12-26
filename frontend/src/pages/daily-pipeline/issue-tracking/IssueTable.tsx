@@ -36,7 +36,7 @@ const columns: ProColumns<DailyIssueItem>[] = [
     render: (_, row) => row.runId ? <CollectionRunLink runId={row.runId} /> : '—' },
   { title: '链接', dataIndex: 'githubUrl', width: 76, search: false,
     render: (_, row) => collectionGithubLink(row.githubUrl) },
-  { title: '处理进展', key: 'processingProgress', width: 130, search: false, render: (_, row) => <IssueProgressLink issueNumber={row.number} /> },
+  { title: '处理进展', key: 'processingProgress', width: 130, fixed: 'right', search: false, render: (_, row) => <IssueProgressLink issueNumber={row.number} /> },
 ]
 
 function IssueTable({ active }: { active: boolean }) {

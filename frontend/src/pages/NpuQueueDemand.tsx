@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowDownOutlined, ArrowUpOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import {
@@ -16,6 +16,7 @@ import {
   Tag,
   Typography,
 } from "antd";
+import type { ColumnsType } from "antd/es/table";
 import { LoadingState, RefreshProgress } from "../components/LoadingFeedback";
 import {
   Area,
@@ -104,6 +105,72 @@ const waitSeverity = (seconds: number): TaskPod["severity"] => {
 const TIMELINE_MAX_HOURS = 48;
 const TIMELINE_MIN_HOURS = 1;
 
+type PendingPodRow = ResourcePodInfo & { pool: string };
+
+const PENDING_POD_COLUMNS: ColumnsType<PendingPodRow> = [
+  {
+    title: "Pod",
+    dataIndex: "name",
+    render: (value: string) => <strong>{value}</strong>,
+  },
+  { title: "资源池", dataIndex: "pool", width: 180 },
+  { title: "命名空间", dataIndex: "namespace", width: 160 },
+  {
+    title: "状态",
+    dataIndex: "phase",
+    width: 110,
+    render: () => (
+      <Tag className="npu-demand-tag npu-demand-tag--info">Pending</Tag>
+    ),
+  },
+  {
+    title: "申请卡数",
+    key: "cards",
+    width: 130,
+    align: "right",
+    render: (_, pod) => (
+      <strong>{number(pod.requests.npu)} 卡</strong>
+    ),
+  },
+  {
+    title: "创建时间",
+    dataIndex: "created_at",
+    width: 190,
+    render: (value: string | null | undefined) => value || "—",
+  },
+  {
+    title: "关联链接",
+    key: "link",
+    width: 120,
+    render: (_, pod) =>
+      pod.pr_url ? (
+        <a href={pod.pr_url} target="_blank" rel="noreferrer">
+          PR #{pod.pr_number ?? "详情"}
+        </a>
+      ) : (
+        "—"
+      ),
+  },
+];
+
+const TREND_DETAIL_COLUMNS: ColumnsType<QueueTrendPod> = [
+  { title: "Pod", dataIndex: "name" },
+  { title: "资源池", dataIndex: "cluster_name" },
+  { title: "命名空间", dataIndex: "namespace" },
+  {
+    title: "状态",
+    dataIndex: "phase",
+    render: (value: string) => (
+      <Tag
+        className={`npu-demand-tag ${value === "Pending" ? "npu-demand-tag--warning" : "npu-demand-tag--info"}`}
+      >
+        {value}
+      </Tag>
+    ),
+  },
+  { title: "卡数", dataIndex: "npu", align: "right" },
+];
+
 export default function NpuQueueDemand({ active = true }: { active?: boolean } = {}) {
   const ct = useChartTheme();
   const axisProps = rechartsAxisProps(ct);
@@ -113,7 +180,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
     "--npu-bar-wait": ct.warning,
     "--npu-bar-ci-wait": ct.neutral,
     "--npu-bar-run": ct.primary,
-    "--npu-scope-actual": ct.primary,
+    "--npu-scope-actual": "var(--brand-text, var(--brand-700))",
     "--npu-scope-full": ct.series[1],
   } as CSSProperties;
   const [queuePools, setQueuePools] = useState<string[]>([]);
@@ -172,6 +239,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
     enabled: taskPool === "all" || Boolean(clusterConfigQuery.data),
     staleTime: 30_000,
     refetchInterval: active ? 30_000 : false,
+    placeholderData: keepPreviousData,
   });
   const trendQuery = useQuery({
     queryKey: ["npu-queue-trend", trendPool, trendMode],
@@ -181,6 +249,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         trendMode === "current" ? 24 : 168,
       ),
     refetchInterval: active ? 30_000 : false,
+    placeholderData: keepPreviousData,
   });
   const trendDetailQuery = useQuery({
     queryKey: ["npu-queue-trend-detail", selectedPoint?.capturedAt, trendPool],
@@ -189,6 +258,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       trendPool === "all" ? undefined : trendPool,
     ),
     enabled: Boolean(selectedPoint),
+    placeholderData: keepPreviousData,
   });
   const usageQuery = useQuery({
     queryKey: ["npu-pool-usage", sectionPool],
@@ -200,12 +270,14 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
     enabled:
       poolMode === "usage" &&
       (sectionPool === "all" || Boolean(selectedSectionCluster)),
+    placeholderData: keepPreviousData,
   });
   const heatmapQuery = useQuery({
     queryKey: ["npu-node-utilization-heatmap", sectionPool],
     queryFn: () =>
       getNodeUtilizationHeatmap(sectionPool === "all" ? undefined : sectionPool),
     enabled: poolMode === "machines",
+    placeholderData: keepPreviousData,
   });
   const [currentMachineEnd, setCurrentMachineEnd] = useState(() => dayjs().startOf("minute"));
   const currentMachineQuery = useQuery({
@@ -221,6 +293,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       ),
     enabled: poolMode === "current",
     staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
   const costQuery = useQuery({
     queryKey: ["npu-queue-consumption", costPool, costDays],
@@ -231,6 +304,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       }),
     enabled: taskMode === "cost",
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
 
   const data = useMemo(() => {
@@ -635,6 +709,147 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
     (poolMode === "usage" && usageQuery.isFetching && dailyPoolUsage.length > 0) ||
     (poolMode === "machines" && heatmapQuery.isFetching && Boolean(heatmapQuery.data?.nodes.length));
 
+  type PhysicalRow = (typeof physicalRows)[number];
+  const physicalPoolColumns: ColumnsType<PhysicalRow> = useMemo(
+    () => [
+      {
+        title: "资源池",
+        dataIndex: "name",
+        key: "name",
+        render: (value: string) => <strong>{value}</strong>,
+      },
+      {
+        title: "当前卡占用",
+        key: "utilization",
+        width: 340,
+        render: (_, record) =>
+          record.capacity && record.utilization !== null ? (
+            <div className="npu-demand-utilization">
+              <Progress
+                percent={record.utilization}
+                showInfo={false}
+                size="small"
+                strokeColor={ct.primary}
+                trailColor="var(--surface-subtle)"
+              />
+              <span>
+                {record.runningCards} / {record.capacity} 卡 ·{" "}
+                {record.utilization}%
+              </span>
+              <div
+                className="npu-demand-waiting-demand"
+                title={`等待需求 ${number(record.waitingCards)} 卡`}
+              >
+                <Progress
+                  percent={record.waitingUtilization}
+                  showInfo={false}
+                  size="small"
+                  strokeColor={ct.warning}
+                  trailColor="color-mix(in srgb, var(--status-warning) 16%, transparent)"
+                />
+              </div>
+            </div>
+          ) : (
+            <Text type="secondary">未配置物理容量</Text>
+          ),
+      },
+      {
+        title: "空闲卡",
+        dataIndex: "idle",
+        key: "idle",
+        render: (value: number | null) =>
+          value === null ? "—" : `${value} 卡`,
+      },
+      {
+        title: "运行中 Pod",
+        dataIndex: "executingPods",
+        key: "executingPods",
+        render: (value: number, record) => (
+          <span>
+            {value} 个
+            {record.pendingPods ? (
+              <>
+                <br />
+                <Text type="warning">
+                  Pending {record.pendingPods} 个 /{" "}
+                  {number(record.pendingCards)} 卡
+                </Text>
+              </>
+            ) : null}
+          </span>
+        ),
+      },
+      {
+        title: "机器利用率（近 24h）",
+        key: "machineUtilization",
+        width: 190,
+        render: (_, record) => (
+          <div className="npu-demand-machine-summary">
+            <span>{record.machineAverage === null ? "暂无快照" : `平均 ${record.machineAverage}%`}</span>
+            <div className="npu-demand-machine-squares" aria-label="各机器近 24 小时使用率">
+              {record.machineUtilizations.map((value, index) => (
+                <i key={index} aria-hidden="true" style={{ background: heatColor(value) }} />
+              ))}
+            </div>
+          </div>
+        ),
+      },
+    ],
+    [ct.primary, ct.warning],
+  );
+
+  const queueColumns: ColumnsType<QueueItem> = useMemo(
+    () => [
+      {
+        title: "等待时长",
+        dataIndex: "waitMinutes",
+        width: 150,
+        defaultSortOrder: "descend",
+        sorter: (a, b) => b.waitMinutes - a.waitMinutes,
+        render: (value: number, record) => (
+          <Tag
+            className={`npu-demand-tag ${record.state === "short" ? "npu-demand-tag--neutral" : "npu-demand-tag--danger"}`}
+          >
+            {value} 分钟{record.state === "short" ? " · 短暂" : ""}
+          </Tag>
+        ),
+      },
+      {
+        title: "命名空间",
+        dataIndex: "repository",
+        width: 250,
+        render: (value: string) => <Text type="secondary">{value}</Text>,
+      },
+      {
+        title: "申请卡数",
+        dataIndex: "cards",
+        width: 130,
+        align: "right",
+        render: (value: number) => <strong>{value} 卡</strong>,
+      },
+      {
+        title: "等待资源池",
+        dataIndex: "pool",
+        render: (value: string) => <strong>{value}</strong>,
+      },
+      {
+        title: "",
+        key: "detail",
+        width: 100,
+        render: (_, record) => (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setSelectedQueue(record)}
+          >
+            查看详情
+          </Button>
+        ),
+      },
+    ],
+    [],
+  );
+
   if (queueQuery.isLoading)
     return (
       <div className="npu-demand-page ws-container-scope ws-stack" style={themeVars}>
@@ -1037,12 +1252,14 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               <LoadingState layout="section" label="正在加载 Kubernetes 资源快照…" />
             </div>
           ) : (
+          <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="资源池实时容量与占用">
           <Table
             rowKey="key"
             className="npu-demand-pool-table"
             size="middle"
             pagination={false}
             loading={false}
+            scroll={{ x: 960 }}
             locale={{
               emptyText: (
                 <Empty
@@ -1122,91 +1339,9 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                 </div>
               ),
             }}
-            columns={[
-              {
-                title: "资源池",
-                dataIndex: "name",
-                key: "name",
-                render: (value: string) => <strong>{value}</strong>,
-              },
-              {
-                title: "当前卡占用",
-                key: "utilization",
-                width: 340,
-                render: (_, record) =>
-                  record.capacity && record.utilization !== null ? (
-                    <div className="npu-demand-utilization">
-                      <Progress
-                        percent={record.utilization}
-                        showInfo={false}
-                        size="small"
-                        strokeColor={ct.primary}
-                        trailColor="var(--surface-subtle)"
-                      />
-                      <span>
-                        {record.runningCards} / {record.capacity} 卡 ·{" "}
-                        {record.utilization}%
-                      </span>
-                      <div
-                        className="npu-demand-waiting-demand"
-                        title={`等待需求 ${number(record.waitingCards)} 卡`}
-                      >
-                        <Progress
-                          percent={record.waitingUtilization}
-                          showInfo={false}
-                          size="small"
-                          strokeColor={ct.warning}
-                          trailColor="color-mix(in srgb, var(--status-warning) 16%, transparent)"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <Text type="secondary">未配置物理容量</Text>
-                  ),
-              },
-              {
-                title: "空闲卡",
-                dataIndex: "idle",
-                key: "idle",
-                render: (value: number | null) =>
-                  value === null ? "—" : `${value} 卡`,
-              },
-              {
-                title: "运行中 Pod",
-                dataIndex: "executingPods",
-                key: "executingPods",
-                render: (value: number, record) => (
-                  <span>
-                    {value} 个
-                    {record.pendingPods ? (
-                      <>
-                        <br />
-                        <Text type="warning">
-                          Pending {record.pendingPods} 个 /{" "}
-                          {number(record.pendingCards)} 卡
-                        </Text>
-                      </>
-                    ) : null}
-                  </span>
-                ),
-              },
-              {
-                title: "机器利用率（近 24h）",
-                key: "machineUtilization",
-                width: 190,
-                render: (_, record) => (
-                  <div className="npu-demand-machine-summary">
-                    <span>{record.machineAverage === null ? "暂无快照" : `平均 ${record.machineAverage}%`}</span>
-                    <div className="npu-demand-machine-squares" aria-label="各机器近 24 小时使用率">
-                      {record.machineUtilizations.map((value, index) => (
-                        <i key={index} aria-hidden="true" style={{ background: heatColor(value) }} />
-                      ))}
-                    </div>
-                  </div>
-                ),
-              },
-            ]}
+            columns={physicalPoolColumns}
           />
+          </div>
           )
         ) : poolMode === "usage" ? (
           <div className="npu-demand-single-history">
@@ -1362,7 +1497,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
             />
           </div>
         </div>
-        <div className={`npu-demand-section-scroll is-${trendModeDirection}`} key={`${trendPool}:${trendMode}`}>
+        <div className={`npu-demand-section-scroll is-${trendModeDirection}${trendQuery.isPlaceholderData ? " ws-stale" : ""}`}>
         {trendQuery.isLoading && !trend.length ? (
           <div className="npu-demand-state">
             <LoadingState layout="section" label="正在加载排队与运行趋势…" />
@@ -1427,7 +1562,6 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
           <div className="npu-demand-single-history">
             <ResponsiveContainer width="100%" height={280}>
               <LineChart
-                key={`${trendPool}:${trendMode}:${trend[0]?.capturedAt ?? "empty"}`}
                 data={trend}
                 margin={{ top: 18, right: 18, left: -18, bottom: 0 }}
                 onClick={(state: {
@@ -1517,6 +1651,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                 >
                   来自资源快照；当前筛选条件下没有匹配的 Pending Pod。
                 </Text>
+                <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Kubernetes 等待调度 Pod">
                 <Table
                   rowKey={(pod) =>
                     `${pod.cluster_id}/${pod.namespace}/${pod.name}`
@@ -1524,59 +1659,21 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                   className="npu-demand-queue-table"
                   dataSource={pendingPods}
                   pagination={false}
-                  columns={[
-                    {
-                      title: "Pod",
-                      dataIndex: "name",
-                      render: (value: string) => <strong>{value}</strong>,
-                    },
-                    { title: "资源池", dataIndex: "pool", width: 180 },
-                    { title: "命名空间", dataIndex: "namespace", width: 160 },
-                    {
-                      title: "状态",
-                      dataIndex: "phase",
-                      width: 110,
-                      render: () => (
-                        <Tag className="npu-demand-tag npu-demand-tag--info">Pending</Tag>
-                      ),
-                    },
-                    {
-                      title: "申请卡数",
-                      key: "cards",
-                      width: 130,
-                      align: "right",
-                      render: (_, pod) => (
-                        <strong>{number(pod.requests.npu)} 卡</strong>
-                      ),
-                    },
-                    {
-                      title: "创建时间",
-                      dataIndex: "created_at",
-                      width: 190,
-                      render: (value: string | null | undefined) =>
-                        value || "—",
-                    },
-                    {
-                      title: "关联链接",
-                      key: "link",
-                      width: 120,
-                      render: (_, pod) => pod.pr_url ? (
-                        <a href={pod.pr_url} target="_blank" rel="noreferrer">
-                          PR #{pod.pr_number ?? "详情"}
-                        </a>
-                      ) : "—",
-                    },
-                  ]}
+                  scroll={{ x: 1080 }}
+                  columns={PENDING_POD_COLUMNS}
                 />
+                </div>
                 <div style={{ height: 16 }} />
               </>
             ) : null}
             <Text strong>Kubernetes Pending Pod</Text>
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Kubernetes Pending Pod 列表">
             <Table<QueueItem>
               rowKey="key"
               className="npu-demand-queue-table"
               dataSource={queue}
               pagination={false}
+              scroll={{ x: 820 }}
               locale={{
                 emptyText: (
                   <Empty
@@ -1585,60 +1682,12 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                   />
                 ),
               }}
-              columns={[
-                {
-                  title: "等待时长",
-                  dataIndex: "waitMinutes",
-                  width: 150,
-                  defaultSortOrder: "descend",
-                  sorter: (a, b) => b.waitMinutes - a.waitMinutes,
-                  render: (value: number, record) => (
-                    <Tag
-                      className={`npu-demand-tag ${record.state === "short" ? "npu-demand-tag--neutral" : "npu-demand-tag--danger"}`}
-                    >
-                      {value} 分钟{record.state === "short" ? " · 短暂" : ""}
-                    </Tag>
-                  ),
-                },
-                {
-                  title: "命名空间",
-                  dataIndex: "repository",
-                  width: 250,
-                  render: (value: string) => (
-                    <Text type="secondary">{value}</Text>
-                  ),
-                },
-                {
-                  title: "申请卡数",
-                  dataIndex: "cards",
-                  width: 130,
-                  align: "right",
-                  render: (value: number) => <strong>{value} 卡</strong>,
-                },
-                {
-                  title: "等待资源池",
-                  dataIndex: "pool",
-                  render: (value: string) => <strong>{value}</strong>,
-                },
-                {
-                  title: "",
-                  key: "detail",
-                  width: 100,
-                  render: (_, record) => (
-                    <Button
-                      type="link"
-                      size="small"
-                      onClick={() => setSelectedQueue(record)}
-                    >
-                      查看详情
-                    </Button>
-                  ),
-                },
-              ]}
+              columns={queueColumns}
             />
+            </div>
           </>
         ) : (
-          <div className="npu-demand-cost-view">
+          <div className={`npu-demand-cost-view${costQuery.isPlaceholderData ? " ws-stale" : ""}`}>
             <div className="ws-command-bar ws-command-bar--subtle npu-demand-toolbar npu-demand-cost-toolbar">
               <div className="ws-command-bar__start npu-demand-toolbar-filters npu-demand-cost-filter">
                 <Select
@@ -1737,7 +1786,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                     width={260}
                     tick={({ x, y, payload }: { x: number; y: number; payload: { value: string } }) => {
                       const record = costByBranch.get(payload.value);
-                      const text = <text x={x} y={y} textAnchor="end" fill={record?.detailUrl ? ct.primary : ct.textSecondary} fontSize={12}>{payload.value}</text>;
+                      const text = <text x={x} y={y} textAnchor="end" fill={record?.detailUrl ? "var(--brand-text, var(--brand-700))" : ct.textSecondary} fontSize={12}>{payload.value}</text>;
                       return record?.detailUrl ? (
                         <a href={record.detailUrl} target="_blank" rel="noreferrer">{text}</a>
                       ) : text;
@@ -1772,7 +1821,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                         formatter={(value: number) =>
                           value ? number(value) : ""
                         }
-                        fill={ct.primary}
+                        fill="var(--brand-text, var(--brand-700))"
                         fontSize={11}
                       />
                     </Bar>
@@ -1845,28 +1894,13 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                 }
                 dataSource={trendDetailQuery.data.pods}
                 pagination={false}
+                scroll={{ x: 640 }}
                 locale={{
                   emptyText: (
                     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该时点暂无 Pod 明细" />
                   ),
                 }}
-                columns={[
-                  { title: "Pod", dataIndex: "name" },
-                  { title: "资源池", dataIndex: "cluster_name" },
-                  { title: "命名空间", dataIndex: "namespace" },
-                  {
-                    title: "状态",
-                    dataIndex: "phase",
-                    render: (value) => (
-                      <Tag
-                        className={`npu-demand-tag ${value === "Pending" ? "npu-demand-tag--warning" : "npu-demand-tag--info"}`}
-                      >
-                        {value}
-                      </Tag>
-                    ),
-                  },
-                  { title: "卡数", dataIndex: "npu", align: "right" },
-                ]}
+                columns={TREND_DETAIL_COLUMNS}
               />
             </div>
           </div>

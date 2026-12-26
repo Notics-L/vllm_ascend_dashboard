@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as faApi from '../services/failureAnalysis'
 
 type FailureAnalysisListOptions = {
@@ -26,6 +26,7 @@ export const useFailureAnalysisList = (params?: {
   return useQuery({
     queryKey: ['failure-analysis-list', params],
     queryFn: () => faApi.listFailureAnalyses(params),
+    placeholderData: keepPreviousData,
     enabled,
     // Workflow detail pages also need to discover a scheduler-created row.
     // Such a row does not exist until the Collector starts the queued task,

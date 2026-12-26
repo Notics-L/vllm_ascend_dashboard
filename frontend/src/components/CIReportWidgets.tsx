@@ -2,7 +2,6 @@ import type { ReactNode } from 'react'
 import {
   Badge,
   Button,
-  Card,
   Col,
   Empty,
   Progress,
@@ -36,6 +35,7 @@ import { chartTooltipStyle, useChartPalette, type ChartPalette } from '../utils/
 import CIBuildDurationChart from './CIBuildDurationChart'
 import {
   formatDuration,
+  truncateText,
   type DimTab,
   type DistTab,
   type TrendMode,
@@ -119,7 +119,7 @@ export function NonCiCategoryTrendTooltip({
         <strong>{total} 条</strong>
       </div>
       {catRows.length > 0 && (
-        <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 5, marginTop: 4 }}>
+        <div style={{ borderTop: '1px solid var(--hairline, var(--border-subtle))', paddingTop: 5, marginTop: 4 }}>
           {catRows.map(({ cat, value }) => (
             <div key={cat} className="ci-report-tooltip-row">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -192,123 +192,117 @@ export function CIReportKpiRow({
   const evalUnlocPct = evalCounted > 0 ? Math.max(0, 100 - evalAccPct - evalInaccPct) : 0
 
   return (
-    <Row gutter={[16, 16]}>
-      <Col xs={24} md={8}>
-        <Card className="ci-report-kpi-card" bordered={false}>
-          <div className="ci-report-kpi-head">
-            <span>Workflow 成功率</span>
-            <small>共 {wfTotal.toLocaleString('zh-CN')} 次运行</small>
-          </div>
-          <div className="ci-report-kpi-main">
-            <div
-              className="ci-report-kpi-value"
-              style={{ color: wfSuccessRate >= 85 ? 'var(--status-success)' : wfSuccessRate >= 65 ? 'var(--status-warning)' : 'var(--status-danger)' }}
-            >
-              {wfTotal > 0 ? `${wfSuccessRate}%` : '—'}
-            </div>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              均耗 {formatDuration(summary?.avg_duration_seconds)}
-            </Text>
-          </div>
-          <div className="ci-report-split-bar" title={`成功 ${wfPassed} / 失败 ${wfFailed} / 进行中 ${wfRunning}`}>
-            {wfPassPct > 0 && <div style={{ width: `${wfPassPct}%`, background: 'var(--status-success)' }} />}
-            {wfFailPct > 0 && <div style={{ width: `${wfFailPct}%`, background: 'var(--status-danger)' }} />}
-            {wfRunPct > 0 && <div style={{ width: `${wfRunPct}%`, background: 'var(--status-warning)' }} />}
-          </div>
-          <div className="ci-report-kpi-footer">
-            <Badge color="var(--status-success)" text={`成功 ${wfPassed}`} />
-            <Badge color="var(--status-danger)" text={`失败 ${wfFailed}`} />
-            {wfRunning > 0 && <Badge color="var(--status-warning)" text={`运行中 ${wfRunning}`} />}
-            <span style={{ marginLeft: 'auto' }}>P90 {formatDuration(summary?.p90_duration_seconds)}</span>
-          </div>
-        </Card>
-      </Col>
-
-      <Col xs={24} md={8}>
-        <Card className="ci-report-kpi-card" bordered={false}>
-          <div className="ci-report-kpi-head">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              用例执行通过率
-              <Tooltip title="仅统计开启失败跟踪的流水线中成功与失败的用例，跳过的用例以及仅收集不跟踪的流水线（如镜像构建）不参与统计">
-                <QuestionCircleOutlined style={{ color: 'var(--text-tertiary)', fontSize: 12 }} />
-              </Tooltip>
-            </span>
-            <small>共 {caseExecuted.toLocaleString('zh-CN')} 例</small>
-          </div>
-          <div className="ci-report-kpi-main">
-            <div
-              className="ci-report-kpi-value"
-              style={{ color: caseExecuted === 0 ? 'var(--text-tertiary)' : casePassRate >= 90 ? 'var(--status-success)' : casePassRate >= 75 ? 'var(--status-warning)' : 'var(--status-danger)' }}
-            >
-              {caseExecuted > 0 ? `${casePassRate}%` : '—'}
-            </div>
-            {trackedRunsCount > 0 && (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                跟踪流水线 {trackedRunsCount} 次
-              </Text>
-            )}
-          </div>
-          <div className="ci-report-split-bar" title={`成功 ${casePassed} / 失败 ${caseFailed}`}>
-            {casePassPct > 0 && <div style={{ width: `${casePassPct}%`, background: 'var(--status-success)' }} />}
-            {caseFailPct > 0 && <div style={{ width: `${caseFailPct}%`, background: 'var(--status-danger)' }} />}
-          </div>
-          <div className="ci-report-kpi-footer">
-            <Badge color="var(--status-success)" text={`成功 ${casePassed}`} />
-            <Badge color="var(--status-danger)" text={`失败 ${caseFailed}`} />
-          </div>
-        </Card>
-      </Col>
-
-      <Col xs={24} md={8}>
-        <Card className="ci-report-kpi-card" bordered={false}>
-          <div className="ci-report-kpi-head">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              Agent 分析准确率
-              <Tooltip title="口径来自「Agent 评价」：代码问题需分类与具体 PR 均准确才计正确；未能分类、未定位到 PR 或分析失败自动计为失败">
-                <QuestionCircleOutlined style={{ color: 'var(--text-tertiary)', fontSize: 12 }} />
-              </Tooltip>
-            </span>
-            <small>
-              {evalCounted > 0 ? `准确 ${evalAccurate} / ${evalCounted}` : '暂无评价'}
-            </small>
-          </div>
-          <div className="ci-report-kpi-main">
-            <div
-              className="ci-report-kpi-value"
-              style={{
-                color: evalAccuracyRate === null
-                  ? 'var(--text-tertiary)'
-                  : evalAccuracyRate >= 80
-                    ? 'var(--status-success)'
-                    : evalAccuracyRate >= 60
-                      ? 'var(--brand-600)'
-                      : 'var(--status-warning)',
-              }}
-            >
-              {evalAccuracyRate !== null ? `${evalAccuracyRate}%` : '—'}
-            </div>
-            {evalPending > 0 && (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                待评价 {evalPending} 条
-              </Text>
-            )}
-          </div>
+    <div className="ws-kpi-band ws-kpi-band--cols-3" aria-label="CI 综合报告核心指标">
+      <div className="ws-kpi-item" style={{ justifyContent: 'space-between', gap: 10, padding: '16px 20px' }}>
+        <div className="ci-report-kpi-head">
+          <span>Workflow 成功率</span>
+          <small>共 {wfTotal.toLocaleString('zh-CN')} 次运行</small>
+        </div>
+        <div className="ci-report-kpi-main">
           <div
-            className="ci-report-split-bar"
-            title={`准确 ${evalAccurate} / 不准确 ${evalInaccurate} / 未定位失败 ${evalUnlocated}`}
+            className="ci-report-kpi-value"
+            style={{ color: wfSuccessRate >= 85 ? 'var(--status-success)' : wfSuccessRate >= 65 ? 'var(--status-warning)' : 'var(--status-danger)' }}
           >
-            {evalAccPct > 0 && <div style={{ width: `${evalAccPct}%`, background: 'var(--status-success)' }} />}
-            {evalInaccPct > 0 && <div style={{ width: `${evalInaccPct}%`, background: 'var(--status-danger)' }} />}
-            {evalUnlocPct > 0 && <div style={{ width: `${evalUnlocPct}%`, background: 'var(--status-warning)' }} />}
+            {wfTotal > 0 ? `${wfSuccessRate}%` : '—'}
           </div>
-          <div className="ci-report-kpi-footer">
-            <Badge color="var(--status-success)" text={`准确 ${evalAccurate}`} />
-            <Badge color="var(--status-danger)" text={`不准确 ${evalInaccurate}`} />
-            <Badge color="var(--status-warning)" text={`未定位 ${evalUnlocated}`} />
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            均耗 {formatDuration(summary?.avg_duration_seconds)}
+          </Text>
+        </div>
+        <div className="ci-report-split-bar" title={`成功 ${wfPassed} / 失败 ${wfFailed} / 进行中 ${wfRunning}`}>
+          {wfPassPct > 0 && <div style={{ width: `${wfPassPct}%`, background: 'var(--status-success)' }} />}
+          {wfFailPct > 0 && <div style={{ width: `${wfFailPct}%`, background: 'var(--status-danger)' }} />}
+          {wfRunPct > 0 && <div style={{ width: `${wfRunPct}%`, background: 'var(--status-warning)' }} />}
+        </div>
+        <div className="ci-report-kpi-footer">
+          <Badge color="var(--status-success)" text={`成功 ${wfPassed}`} />
+          <Badge color="var(--status-danger)" text={`失败 ${wfFailed}`} />
+          {wfRunning > 0 && <Badge color="var(--status-warning)" text={`运行中 ${wfRunning}`} />}
+          <span style={{ marginLeft: 'auto' }}>P90 {formatDuration(summary?.p90_duration_seconds)}</span>
+        </div>
+      </div>
+
+      <div className="ws-kpi-item" style={{ justifyContent: 'space-between', gap: 10, padding: '16px 20px' }}>
+        <div className="ci-report-kpi-head">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            用例执行通过率
+            <Tooltip title="仅统计开启失败跟踪的流水线中成功与失败的用例，跳过的用例以及仅收集不跟踪的流水线（如镜像构建）不参与统计">
+              <QuestionCircleOutlined style={{ color: 'var(--text-tertiary)', fontSize: 12 }} />
+            </Tooltip>
+          </span>
+          <small>共 {caseExecuted.toLocaleString('zh-CN')} 例</small>
+        </div>
+        <div className="ci-report-kpi-main">
+          <div
+            className="ci-report-kpi-value"
+            style={{ color: caseExecuted === 0 ? 'var(--text-tertiary)' : casePassRate >= 90 ? 'var(--status-success)' : casePassRate >= 75 ? 'var(--status-warning)' : 'var(--status-danger)' }}
+          >
+            {caseExecuted > 0 ? `${casePassRate}%` : '—'}
           </div>
-        </Card>
-      </Col>
-    </Row>
+          {trackedRunsCount > 0 && (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              跟踪流水线 {trackedRunsCount} 次
+            </Text>
+          )}
+        </div>
+        <div className="ci-report-split-bar" title={`成功 ${casePassed} / 失败 ${caseFailed}`}>
+          {casePassPct > 0 && <div style={{ width: `${casePassPct}%`, background: 'var(--status-success)' }} />}
+          {caseFailPct > 0 && <div style={{ width: `${caseFailPct}%`, background: 'var(--status-danger)' }} />}
+        </div>
+        <div className="ci-report-kpi-footer">
+          <Badge color="var(--status-success)" text={`成功 ${casePassed}`} />
+          <Badge color="var(--status-danger)" text={`失败 ${caseFailed}`} />
+        </div>
+      </div>
+
+      <div className="ws-kpi-item" style={{ justifyContent: 'space-between', gap: 10, padding: '16px 20px' }}>
+        <div className="ci-report-kpi-head">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            Agent 分析准确率
+            <Tooltip title="口径来自「Agent 评价」：代码问题需分类与具体 PR 均准确才计正确；未能分类、未定位到 PR 或分析失败自动计为失败">
+              <QuestionCircleOutlined style={{ color: 'var(--text-tertiary)', fontSize: 12 }} />
+            </Tooltip>
+          </span>
+          <small>
+            {evalCounted > 0 ? `准确 ${evalAccurate} / ${evalCounted}` : '暂无评价'}
+          </small>
+        </div>
+        <div className="ci-report-kpi-main">
+          <div
+            className="ci-report-kpi-value"
+            style={{
+              color: evalAccuracyRate === null
+                ? 'var(--text-tertiary)'
+                : evalAccuracyRate >= 80
+                  ? 'var(--status-success)'
+                  : evalAccuracyRate >= 60
+                    ? 'var(--brand-text, var(--brand-700))'
+                    : 'var(--status-warning)',
+            }}
+          >
+            {evalAccuracyRate !== null ? `${evalAccuracyRate}%` : '—'}
+          </div>
+          {evalPending > 0 && (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              待评价 {evalPending} 条
+            </Text>
+          )}
+        </div>
+        <div
+          className="ci-report-split-bar"
+          title={`准确 ${evalAccurate} / 不准确 ${evalInaccurate} / 未定位失败 ${evalUnlocated}`}
+        >
+          {evalAccPct > 0 && <div style={{ width: `${evalAccPct}%`, background: 'var(--status-success)' }} />}
+          {evalInaccPct > 0 && <div style={{ width: `${evalInaccPct}%`, background: 'var(--status-danger)' }} />}
+          {evalUnlocPct > 0 && <div style={{ width: `${evalUnlocPct}%`, background: 'var(--status-warning)' }} />}
+        </div>
+        <div className="ci-report-kpi-footer">
+          <Badge color="var(--status-success)" text={`准确 ${evalAccurate}`} />
+          <Badge color="var(--status-danger)" text={`不准确 ${evalInaccurate}`} />
+          <Badge color="var(--status-warning)" text={`未定位 ${evalUnlocated}`} />
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -341,30 +335,30 @@ export function CIReportTrendCard({
 }) {
   const p = useChartPalette()
   return (
-    <Card
-      className="ci-report-chart-card"
-      bordered={false}
-      title="每日质量与失败趋势"
-      extra={(
-        <Segmented
-          size="small"
-          value={trendMode}
-          onChange={(v) => {
-            const next = v as TrendMode
-            setTrendMode(next)
-            if (next !== 'failures') {
-              setNonCiDrill(false)
-              setFocusedNonCiCat(null)
-            }
-          }}
-          options={[
-            { label: 'Workflow 运行情况', value: 'duration' },
-            { label: '失败与 CI 归因', value: 'failures' },
-            { label: '通过率走势', value: 'pass_rate' },
-          ]}
-        />
-      )}
-    >
+    <section className="ws-section-card">
+      <header className="ws-section-header">
+        <h3 className="ws-section-title">每日质量与失败趋势</h3>
+        <div className="ws-section-actions">
+          <Segmented
+            size="small"
+            value={trendMode}
+            onChange={(v) => {
+              const next = v as TrendMode
+              setTrendMode(next)
+              if (next !== 'failures') {
+                setNonCiDrill(false)
+                setFocusedNonCiCat(null)
+              }
+            }}
+            options={[
+              { label: 'Workflow 运行情况', value: 'duration' },
+              { label: '失败与 CI 归因', value: 'failures' },
+              { label: '通过率走势', value: 'pass_rate' },
+            ]}
+          />
+        </div>
+      </header>
+      <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column' }}>
       {trendMode === 'duration' ? (
         <CIBuildDurationChart
           runs={durationRuns}
@@ -598,7 +592,8 @@ export function CIReportTrendCard({
           </ResponsiveContainer>
         </div>
       )}
-    </Card>
+      </div>
+    </section>
   )
 }
 
@@ -656,22 +651,22 @@ export function CIReportBreakdownRow({
   return (
     <Row gutter={[16, 16]}>
       <Col xs={24} xl={9}>
-        <Card
-          className="ci-report-chart-card"
-          bordered={false}
-          title={distTab === 'category' ? '问题分类分布' : 'CI 问题占比'}
-          extra={(
-            <Segmented
-              size="small"
-              value={distTab}
-              onChange={(v) => setDistTab(v as DistTab)}
-              options={[
-                { label: '问题分类', value: 'category' },
-                { label: 'CI 占比', value: 'ci' },
-              ]}
-            />
-          )}
-        >
+        <section className="ws-section-card" style={{ height: '100%' }}>
+          <header className="ws-section-header">
+            <h3 className="ws-section-title">{distTab === 'category' ? '问题分类分布' : 'CI 问题占比'}</h3>
+            <div className="ws-section-actions">
+              <Segmented
+                size="small"
+                value={distTab}
+                onChange={(v) => setDistTab(v as DistTab)}
+                options={[
+                  { label: '问题分类', value: 'category' },
+                  { label: 'CI 占比', value: 'ci' },
+                ]}
+              />
+            </div>
+          </header>
+          <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column' }}>
           {distItems.length === 0 ? (
             <div style={{ height: 344, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Empty
@@ -718,7 +713,7 @@ export function CIReportBreakdownRow({
                           </span>
                           <span className="ci-report-dist-count">{item.value} 次 ({pct}%)</span>
                         </div>
-                        <Progress percent={pct} showInfo={false} size="small" strokeColor={item.color} trailColor="var(--border-subtle)" />
+                        <Progress percent={pct} showInfo={false} size="small" strokeColor={item.color} trailColor="var(--hairline, var(--border-subtle))" />
                       </div>
                     )
                   })}
@@ -726,27 +721,30 @@ export function CIReportBreakdownRow({
               </Col>
             </Row>
           )}
-        </Card>
+          </div>
+        </section>
       </Col>
 
       <Col xs={24} lg={12} xl={7}>
-        <Card
-          className="ci-report-chart-card"
-          bordered={false}
-          title={dimTab === 'hardware' ? '覆盖机型分布' : dimTab === 'branch' ? '来源分支分布' : '模型 FO 分布'}
-          extra={(
-            <Segmented
-              size="small"
-              value={dimTab}
-              onChange={(v) => setDimTab(v as DimTab)}
-              options={[
-                { label: '机型', value: 'hardware' },
-                { label: '分支', value: 'branch' },
-                { label: '模型 FO', value: 'fo' },
-              ]}
-            />
-          )}
-        >
+        <section className="ws-section-card" style={{ height: '100%' }}>
+          <header className="ws-section-header">
+            <h3 className="ws-section-title">
+              {dimTab === 'hardware' ? '覆盖机型分布' : dimTab === 'branch' ? '来源分支分布' : '模型 FO 分布'}
+            </h3>
+            <div className="ws-section-actions">
+              <Segmented
+                size="small"
+                value={dimTab}
+                onChange={(v) => setDimTab(v as DimTab)}
+                options={[
+                  { label: '机型', value: 'hardware' },
+                  { label: '分支', value: 'branch' },
+                  { label: '模型 FO', value: 'fo' },
+                ]}
+              />
+            </div>
+          </header>
+          <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column' }}>
           {activeDimData.length === 0 ? (
             <div style={{ height: 344, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
@@ -796,11 +794,16 @@ export function CIReportBreakdownRow({
               </div>
             </div>
           )}
-        </Card>
+          </div>
+        </section>
       </Col>
 
       <Col xs={24} lg={12} xl={8}>
-        <Card className="ci-report-chart-card" bordered={false} title="高频失败用例 Top 10">
+        <section className="ws-section-card" style={{ height: '100%' }}>
+          <header className="ws-section-header">
+            <h3 className="ws-section-title">高频失败用例 Top 10</h3>
+          </header>
+          <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column' }}>
           {caseRankData.length === 0 ? (
             <div style={{ height: 344, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无失败用例" />
@@ -812,16 +815,17 @@ export function CIReportBreakdownRow({
                   <BarChart
                     data={caseRankData}
                     layout="vertical"
-                    margin={{ top: 6, right: 20, left: 2, bottom: 2 }}
+                    margin={{ top: 6, right: 16, left: 4, bottom: 2 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke={p.grid} horizontal={false} />
                     <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: p.textTertiary }} tickLine={false} axisLine={false} />
                     <YAxis
                       type="category"
                       dataKey="name"
-                      width={162}
+                      width={184}
                       padding={{ top: caseYAxisPadding, bottom: caseYAxisPadding }}
                       tick={{ fontSize: 11.5, fill: p.textSecondary }}
+                      tickFormatter={(value: string) => truncateText(String(value), 20)}
                       tickLine={false}
                       axisLine={false}
                     />
@@ -836,7 +840,8 @@ export function CIReportBreakdownRow({
               </div>
             </div>
           )}
-        </Card>
+          </div>
+        </section>
       </Col>
     </Row>
   )

@@ -2141,37 +2141,39 @@ void main() {
 `
 
 function createEngine(): GlassEngine | null {
-  const glCanvas = document.createElement('canvas')
-  const gl = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
-  if (!gl) return null
-  const compile = (type: number, src: string) => {
-    const s = gl.createShader(type)
-    if (!s) return null
-    gl.shaderSource(s, src)
-    gl.compileShader(s)
-    return s
-  }
   /** A program of the glass, and what is kept of it: where its uniforms are and what they hold. */
   type Drawing = { program: WebGLProgram; at: Map<string, WebGLUniformLocation | null>; held: Map<string, [number, number, number, number]>; frostPassAt: WebGLUniformLocation | null; frostPassHeld: number }
-  const vs = compile(gl.VERTEX_SHADER, VERTEX)
-  const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT)
-  const program = gl.createProgram()
-  if (!vs || !fs || !program) return null
-  gl.attachShader(program, vs)
-  gl.attachShader(program, fs)
-  gl.linkProgram(program)
-  // A shader's own status is asked for only when linking fails: every such question waits for
-  // the GPU, and a program that linked has answered it.
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    for (const s of [vs, fs]) if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.warn('[liquid-glass] shader failed to compile', gl.getShaderInfoLog(s))
-    return null
+  /** A picture on the GPU, and the size its storage was made for (0 = none yet). */
+  type Picture = { tex: WebGLTexture | null; w: number; h: number }
+  /** A part of a picture, in its px, the top row first. */
+  type Part = { x: number; y: number; w: number; h: number }
+  type ParallelCompileExt = { COMPLETION_STATUS_KHR: number }
+  type MixerState = { program: WebGLProgram; at: WebGLUniformLocation | null; fbo: WebGLFramebuffer; sure: boolean }
+
+  // WebGL2 context and shader programs are created lazily only when a paintable
+  // GlassLens actually draws, and linked asynchronously via KHR_parallel_shader_compile
+  // so pages like /login never block the main thread during mount.
+  let glCanvas: HTMLCanvasElement | null = null
+  let gl: WebGL2RenderingContext | null = null
+  let parallelCompile: ParallelCompileExt | null = null
+  let vs: WebGLShader | null = null
+  const attr = 0
+  let plainStarted: WebGLProgram | null = null
+  let plain: Drawing | null = null
+  let drawing: Drawing | null = null
+  let blank: { back: WebGLTexture | null; front: WebGLTexture | null } | null = null
+  let glInitFailed = false
+  let facedRequested = false
+  let compileTimer = 0
+  const waitingCompile = new Set<GlassView>()
+
+  const compile = (ctx: WebGL2RenderingContext, type: number, src: string) => {
+    const s = ctx.createShader(type)
+    if (!s) return null
+    ctx.shaderSource(s, src)
+    ctx.compileShader(s)
+    return s
   }
-  gl.useProgram(program)
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-  const attr = gl.getAttribLocation(program, 'a')
-  gl.enableVertexAttribArray(attr)
-  gl.vertexAttribPointer(attr, 2, gl.FLOAT, false, 0, 0)
 
   // Shared canvases for textured lenses: what lies beneath, and what rides on top.
   // Each view keeps its own pair of textures, so a frame that only moves the light re-uses them.
@@ -2179,37 +2181,35 @@ function createEngine(): GlassEngine | null {
     const canvas = document.createElement('canvas')
     return { canvas, ctx: canvas.getContext('2d') }
   }
-  const filters = (mipmapped: boolean) => {
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mipmapped ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
+  type Layer = ReturnType<typeof layer>
+  const filters = (ctx: WebGL2RenderingContext, mipmapped: boolean) => {
+    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_WRAP_S, ctx.CLAMP_TO_EDGE)
+    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_WRAP_T, ctx.CLAMP_TO_EDGE)
+    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MAG_FILTER, ctx.LINEAR)
+    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MIN_FILTER, mipmapped ? ctx.LINEAR_MIPMAP_LINEAR : ctx.LINEAR)
   }
-  const texture = (mipmapped: boolean) => {
-    const tex = gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, tex)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
-    filters(mipmapped)
-    if (mipmapped) gl.generateMipmap(gl.TEXTURE_2D)
+  const texture = (ctx: WebGL2RenderingContext, mipmapped: boolean) => {
+    const tex = ctx.createTexture()
+    ctx.bindTexture(ctx.TEXTURE_2D, tex)
+    ctx.texImage2D(ctx.TEXTURE_2D, 0, ctx.RGBA, 1, 1, 0, ctx.RGBA, ctx.UNSIGNED_BYTE, new Uint8Array(4))
+    filters(ctx, mipmapped)
+    if (mipmapped) ctx.generateMipmap(ctx.TEXTURE_2D)
     return tex
   }
-  /** A picture on the GPU, and the size its storage was made for (0 = none yet). */
-  type Picture = { tex: WebGLTexture | null; w: number; h: number }
-  /** A part of a picture, in its px, the top row first. */
-  type Part = { x: number; y: number; w: number; h: number }
-  /** The part to upload, copied out of its canvas pixel for pixel (see `upload`). */
-  const strip = layer()
+  /** The part to upload, copied out of its canvas pixel for pixel (see `upload`), created lazily. */
+  let stripLayer: Layer | null = null
+  const getStrip = () => (stripLayer ??= layer())
   /** Binds a picture on the texture unit that is active, with storage for this size: true when that storage is new (and empty). */
-  const room = (to: Picture, w: number, h: number, mipmapped: boolean) => {
+  const room = (ctx: WebGL2RenderingContext, to: Picture, w: number, h: number, mipmapped: boolean) => {
     if (to.tex && to.w === w && to.h === h) {
-      gl.bindTexture(gl.TEXTURE_2D, to.tex)
+      ctx.bindTexture(ctx.TEXTURE_2D, to.tex)
       return false
     }
-    if (to.tex) gl.deleteTexture(to.tex)
-    to.tex = gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, to.tex)
-    filters(mipmapped)
-    gl.texStorage2D(gl.TEXTURE_2D, mipmapped ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1, gl.RGBA8, w, h)
+    if (to.tex) ctx.deleteTexture(to.tex)
+    to.tex = ctx.createTexture()
+    ctx.bindTexture(ctx.TEXTURE_2D, to.tex)
+    filters(ctx, mipmapped)
+    ctx.texStorage2D(ctx.TEXTURE_2D, mipmapped ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1, ctx.RGBA8, w, h)
     to.w = w
     to.h = h
     return true
@@ -2224,40 +2224,44 @@ function createEngine(): GlassEngine | null {
    * that one is uploaded: browsers do not agree on which part of a canvas a sub-rectangle upload
    * takes once it is flipped, as these are.)
    */
-  const upload = (to: Picture, from: HTMLCanvasElement, mipmapped: boolean, part?: Part | null): Part | null => {
+  const upload = (ctx: WebGL2RenderingContext, to: Picture, from: HTMLCanvasElement, mipmapped: boolean, part?: Part | null): Part | null => {
     const w = from.width
     const h = from.height
-    if (room(to, w, h, mipmapped)) part = null
-    if (part && strip.ctx) {
-      // The canvas it is copied into only grows (a canvas given a new size is made anew): a part
-      // smaller than it is widened to its size, more of the picture and never less.
-      const sw = Math.min(w, Math.max(strip.canvas.width, part.w))
-      const sh = Math.min(h, Math.max(strip.canvas.height, part.h))
-      if (strip.canvas.width !== sw || strip.canvas.height !== sh) {
-        strip.canvas.width = sw
-        strip.canvas.height = sh
+    if (room(ctx, to, w, h, mipmapped)) part = null
+    if (part) {
+      const strip = getStrip()
+      if (strip.ctx) {
+        // The canvas it is copied into only grows (a canvas given a new size is made anew): a part
+        // smaller than it is widened to its size, more of the picture and never less.
+        const sw = Math.min(w, Math.max(strip.canvas.width, part.w))
+        const sh = Math.min(h, Math.max(strip.canvas.height, part.h))
+        if (strip.canvas.width !== sw || strip.canvas.height !== sh) {
+          strip.canvas.width = sw
+          strip.canvas.height = sh
+        }
+        part = { x: Math.min(part.x, w - sw), y: Math.min(part.y, h - sh), w: sw, h: sh }
+        const c = strip.ctx
+        c.globalCompositeOperation = 'copy'
+        c.imageSmoothingEnabled = false
+        c.drawImage(from, part.x, part.y, part.w, part.h, 0, 0, part.w, part.h)
+        // Flipped, the part's bottom row lands as many rows up as there are beneath it.
+        ctx.texSubImage2D(ctx.TEXTURE_2D, 0, part.x, h - part.y - part.h, ctx.RGBA, ctx.UNSIGNED_BYTE, strip.canvas)
+      } else {
+        part = null
+        ctx.texSubImage2D(ctx.TEXTURE_2D, 0, 0, 0, ctx.RGBA, ctx.UNSIGNED_BYTE, from)
       }
-      part = { x: Math.min(part.x, w - sw), y: Math.min(part.y, h - sh), w: sw, h: sh }
-      const c = strip.ctx
-      c.globalCompositeOperation = 'copy'
-      c.imageSmoothingEnabled = false
-      c.drawImage(from, part.x, part.y, part.w, part.h, 0, 0, part.w, part.h)
-      // Flipped, the part's bottom row lands as many rows up as there are beneath it.
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, part.x, h - part.y - part.h, gl.RGBA, gl.UNSIGNED_BYTE, strip.canvas)
     } else {
       part = null
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, from)
+      ctx.texSubImage2D(ctx.TEXTURE_2D, 0, 0, 0, ctx.RGBA, ctx.UNSIGNED_BYTE, from)
     }
-    if (mipmapped) gl.generateMipmap(gl.TEXTURE_2D)
+    if (mipmapped) ctx.generateMipmap(ctx.TEXTURE_2D)
     return part ?? null
   }
-  const back = layer()
-  const front = layer()
-  if (!back.ctx || !front.ctx) return null
+  let frontFallback: Layer | null = null
+  const getFrontFallback = () => (frontFallback ??= layer())
   // The pair is kept per size, for the sizes last drawn: one pair sized to every view in turn was
   // given a new backing store for each of them, on every frame. The front canvas is made when a
   // painter first asks for one.
-  type Layer = ReturnType<typeof layer>
   type Layers = { back: Layer; front: Layer | null; used: number }
   const LAYER_SIZES = 12
   const layersOf = new Map<string, Layers>()
@@ -2306,10 +2310,9 @@ function createEngine(): GlassEngine | null {
   /** `held`: what of the page's picture its texture holds (refraction.part), null = all of it. */
   type Painted = { back: Picture; front: Picture; w: number; h: number; skip: number; at: number; held: Part | null; near: number }
   const painted = new Map<GlassView, Painted>()
-  // A third, small one for what surrounds a lens (its reflection), and each view's own texture of it:
-  // where the picture was taken (the canvas's box then, CSS px) and how far past it it reaches.
-  const around = layer()
-  if (!around.ctx) return null
+  // A third, small one for what surrounds a lens (its reflection), created lazily when first used.
+  let aroundLayer: Layer | null = null
+  const getAround = () => (aroundLayer ??= layer())
   /**
    * `busy`: a picture is due (or was taken) while something on the page moved or was lit: it is taken once all is still.
    * `pic` is the picture the glass reads. While the rim goes over to a new one (MIRROR.fade) it is
@@ -2354,15 +2357,19 @@ function createEngine(): GlassEngine | null {
    */
   const GLANCE = 0.25
   const GLANCE_APART = 2
-  const glance = document.createElement('canvas')
-  const glanceCtx = glance.getContext('2d', { willReadFrequently: true })
+  let glanceCanvas: HTMLCanvasElement | null = null
+  let glanceCtx: CanvasRenderingContext2D | null = null
   const glanceOf = (from: HTMLCanvasElement) => {
+    if (!glanceCanvas) {
+      glanceCanvas = document.createElement('canvas')
+      glanceCtx = glanceCanvas.getContext('2d', { willReadFrequently: true })
+    }
     if (!glanceCtx) return null
     const w = Math.max(1, Math.round(from.width * GLANCE))
     const h = Math.max(1, Math.round(from.height * GLANCE))
-    if (glance.width < w || glance.height < h) {
-      glance.width = Math.max(glance.width, w)
-      glance.height = Math.max(glance.height, h)
+    if (glanceCanvas.width < w || glanceCanvas.height < h) {
+      glanceCanvas.width = Math.max(glanceCanvas.width, w)
+      glanceCanvas.height = Math.max(glanceCanvas.height, h)
     }
     glanceCtx.globalCompositeOperation = 'copy'
     glanceCtx.imageSmoothingQuality = 'high'
@@ -2378,27 +2385,36 @@ function createEngine(): GlassEngine | null {
   /**
    * What mixes two pictures of the surroundings into a third (MIX), made when glass first takes
    * such a picture: a program of a few lines and the framebuffer it draws through. null = it could not be
-   * made, and a new picture takes the old one's place at once, as it did.
+   * made (or is still compiling asynchronously), and a new picture takes the old one's place at once.
    */
-  let mixer: { program: WebGLProgram; at: WebGLUniformLocation | null; fbo: WebGLFramebuffer; sure: boolean } | null | undefined
-  const mixerOf = () => {
-    if (mixer !== undefined) return mixer
-    mixer = null
-    const shader = compile(gl.FRAGMENT_SHADER, MIX)
-    const mixing = gl.createProgram()
-    const fbo = gl.createFramebuffer()
-    if (!shader || !mixing || !fbo) return null
-    gl.attachShader(mixing, vs)
-    gl.attachShader(mixing, shader)
-    // The one triangle both programs draw is read from the same place.
-    gl.bindAttribLocation(mixing, attr, 'a')
-    gl.linkProgram(mixing)
-    if (!gl.getProgramParameter(mixing, gl.LINK_STATUS)) return null
-    gl.useProgram(mixing)
-    gl.uniform1i(gl.getUniformLocation(mixing, 'uWas'), 4)
-    gl.uniform1i(gl.getUniformLocation(mixing, 'uNext'), 5)
-    gl.useProgram(drawing.program)
-    return (mixer = { program: mixing, at: gl.getUniformLocation(mixing, 'uMix'), fbo, sure: false })
+  let mixer: { started: WebGLProgram; fbo: WebGLFramebuffer; ready?: MixerState } | null | undefined
+  const mixerOf = (ctx: WebGL2RenderingContext): MixerState | null => {
+    if (mixer === undefined) {
+      mixer = null
+      if (!vs) return null
+      const shader = compile(ctx, ctx.FRAGMENT_SHADER, MIX)
+      const mixing = ctx.createProgram()
+      const fbo = ctx.createFramebuffer()
+      if (!shader || !mixing || !fbo) return null
+      ctx.attachShader(mixing, vs)
+      ctx.attachShader(mixing, shader)
+      // The one triangle both programs draw is read from the same place.
+      ctx.bindAttribLocation(mixing, attr, 'a')
+      ctx.linkProgram(mixing)
+      mixer = { started: mixing, fbo }
+    }
+    if (!mixer) return null
+    if (mixer.ready) return mixer.ready
+    if (parallelCompile && !ctx.getProgramParameter(mixer.started, parallelCompile.COMPLETION_STATUS_KHR)) return null
+    if (!ctx.getProgramParameter(mixer.started, ctx.LINK_STATUS)) {
+      mixer = null
+      return null
+    }
+    ctx.useProgram(mixer.started)
+    ctx.uniform1i(ctx.getUniformLocation(mixer.started, 'uWas'), 4)
+    ctx.uniform1i(ctx.getUniformLocation(mixer.started, 'uNext'), 5)
+    if (drawing) ctx.useProgram(drawing.program)
+    return (mixer.ready = { program: mixer.started, at: ctx.getUniformLocation(mixer.started, 'uMix'), fbo: mixer.fbo, sure: false })
   }
   /** A fade that has run its time: the new picture is the one the glass reads. */
   const settle = (a: Mirrored) => {
@@ -2410,34 +2426,34 @@ function createEngine(): GlassEngine | null {
    * it bound on the texture unit of the surroundings. The pictures are a few thousand texels:
    * this is the whole cost of a frame of the fade, whatever the size of the glass.
    */
-  const mix = (a: Mirrored, share: number, devW: number, devH: number) => {
-    const m = mixerOf()
+  const mix = (ctx: WebGL2RenderingContext, a: Mirrored, share: number, devW: number, devH: number) => {
+    const m = mixerOf(ctx)
     if (!m) return settle(a)
-    gl.activeTexture(gl.TEXTURE4)
-    gl.bindTexture(gl.TEXTURE_2D, a.was.tex)
-    gl.activeTexture(gl.TEXTURE5)
-    gl.bindTexture(gl.TEXTURE_2D, a.next.tex)
-    gl.activeTexture(gl.TEXTURE2)
-    room(a.pic, a.w, a.h, true)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, m.fbo)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, a.pic.tex, 0)
+    ctx.activeTexture(ctx.TEXTURE4)
+    ctx.bindTexture(ctx.TEXTURE_2D, a.was.tex)
+    ctx.activeTexture(ctx.TEXTURE5)
+    ctx.bindTexture(ctx.TEXTURE_2D, a.next.tex)
+    ctx.activeTexture(ctx.TEXTURE2)
+    room(ctx, a.pic, a.w, a.h, true)
+    ctx.bindFramebuffer(ctx.FRAMEBUFFER, m.fbo)
+    ctx.framebufferTexture2D(ctx.FRAMEBUFFER, ctx.COLOR_ATTACHMENT0, ctx.TEXTURE_2D, a.pic.tex, 0)
     // Asked once: the answer waits for the GPU, and a picture of this kind can always be drawn into.
     if (!m.sure) {
       m.sure = true
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      if (ctx.checkFramebufferStatus(ctx.FRAMEBUFFER) !== ctx.FRAMEBUFFER_COMPLETE) {
+        ctx.bindFramebuffer(ctx.FRAMEBUFFER, null)
         mixer = null
         return settle(a)
       }
     }
-    gl.viewport(0, 0, a.w, a.h)
-    gl.useProgram(m.program)
-    gl.uniform4f(m.at, a.dx, a.dy, share, 0)
-    gl.drawArrays(gl.TRIANGLES, 0, 3)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.useProgram(drawing.program)
-    gl.viewport(0, 0, devW, devH)
-    gl.generateMipmap(gl.TEXTURE_2D)
+    ctx.viewport(0, 0, a.w, a.h)
+    ctx.useProgram(m.program)
+    ctx.uniform4f(m.at, a.dx, a.dy, share, 0)
+    ctx.drawArrays(ctx.TRIANGLES, 0, 3)
+    ctx.bindFramebuffer(ctx.FRAMEBUFFER, null)
+    if (drawing) ctx.useProgram(drawing.program)
+    ctx.viewport(0, 0, devW, devH)
+    ctx.generateMipmap(ctx.TEXTURE_2D)
   }
   /** It is taken again this often, at most (ms). */
   const AROUND_EVERY = 400
@@ -2450,12 +2466,6 @@ function createEngine(): GlassEngine | null {
   /** Something on the page moved or was lit on the last frame, or so far on this one. */
   let busy = false
   let ranLast = false
-  // What a lens without layers samples (and ignores): a texture unit is never left empty.
-  const blank = { back: texture(true), front: texture(false) }
-  // (The frost's picture has a texture unit of its own, never left empty either.)
-  gl.activeTexture(gl.TEXTURE3)
-  gl.bindTexture(gl.TEXTURE_2D, blank.front)
-  gl.activeTexture(gl.TEXTURE0)
   /** The page behind a still lens is read again this often while only the light moves (ms). */
   const REPAINT_EVERY = 120
   /**
@@ -2465,8 +2475,6 @@ function createEngine(): GlassEngine | null {
    * (ms: a hover's way out, once the pointer has gone).
    */
   const POINTER_NEAR = { reach: 48, after: 600 }
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
   /**
    * The frost's own pass. Frost is 32 readings of the page for every pixel of the glass, most of
    * what the GPU does for a frosted card. From `area` device px of glass up, and where the frost
@@ -2481,39 +2489,152 @@ function createEngine(): GlassEngine | null {
   const FROST_PASS = { area: 150_000, sigma: 5, texel: 2.5, most: 3 }
   const frostPic = { tex: null as WebGLTexture | null, fbo: null as WebGLFramebuffer | null, w: 0, h: 0, broken: false }
   /** Makes room in the frost's picture for w × h texels (it only grows). False where this GPU cannot draw into it. */
-  const frostRoom = (w: number, h: number) => {
+  const frostRoom = (ctx: WebGL2RenderingContext, w: number, h: number) => {
     if (frostPic.broken) return false
     if (frostPic.tex && frostPic.w >= w && frostPic.h >= h) return true
     const tw = Math.max(frostPic.w, w)
     const th = Math.max(frostPic.h, h)
-    if (frostPic.tex) gl.deleteTexture(frostPic.tex)
-    frostPic.tex = gl.createTexture()
-    gl.activeTexture(gl.TEXTURE3)
-    gl.bindTexture(gl.TEXTURE_2D, frostPic.tex)
-    filters(false)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, tw, th)
-    frostPic.fbo ??= gl.createFramebuffer()
-    gl.bindFramebuffer(gl.FRAMEBUFFER, frostPic.fbo)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, frostPic.tex, 0)
+    if (frostPic.tex) ctx.deleteTexture(frostPic.tex)
+    frostPic.tex = ctx.createTexture()
+    ctx.activeTexture(ctx.TEXTURE3)
+    ctx.bindTexture(ctx.TEXTURE_2D, frostPic.tex)
+    filters(ctx, false)
+    ctx.texStorage2D(ctx.TEXTURE_2D, 1, ctx.RGBA8, tw, th)
+    frostPic.fbo ??= ctx.createFramebuffer()
+    ctx.bindFramebuffer(ctx.FRAMEBUFFER, frostPic.fbo)
+    ctx.framebufferTexture2D(ctx.FRAMEBUFFER, ctx.COLOR_ATTACHMENT0, ctx.TEXTURE_2D, frostPic.tex, 0)
     // Asked once for each size the picture grows to: the answer waits for the GPU.
-    frostPic.broken = gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    frostPic.broken = ctx.checkFramebufferStatus(ctx.FRAMEBUFFER) !== ctx.FRAMEBUFFER_COMPLETE
+    ctx.bindFramebuffer(ctx.FRAMEBUFFER, null)
     frostPic.w = tw
     frostPic.h = th
     return !frostPic.broken
   }
   /** Puts a program that has linked in use, and tells it once which texture unit holds what. */
-  const drawingOf = (of: WebGLProgram): Drawing => {
-    gl.useProgram(of)
-    gl.uniform1i(gl.getUniformLocation(of, 'uBack'), 0)
-    gl.uniform1i(gl.getUniformLocation(of, 'uFront'), 1)
-    gl.uniform1i(gl.getUniformLocation(of, 'uAround'), 2)
-    gl.uniform1i(gl.getUniformLocation(of, 'uFrostPic'), 3)
-    return { program: of, at: new Map(), held: new Map(), frostPassAt: gl.getUniformLocation(of, 'uFrostPass'), frostPassHeld: 0 }
+  const drawingOf = (ctx: WebGL2RenderingContext, of: WebGLProgram): Drawing => {
+    ctx.useProgram(of)
+    ctx.uniform1i(ctx.getUniformLocation(of, 'uBack'), 0)
+    ctx.uniform1i(ctx.getUniformLocation(of, 'uFront'), 1)
+    ctx.uniform1i(ctx.getUniformLocation(of, 'uAround'), 2)
+    ctx.uniform1i(ctx.getUniformLocation(of, 'uFrostPic'), 3)
+    return { program: of, at: new Map(), held: new Map(), frostPassAt: ctx.getUniformLocation(of, 'uFrostPass'), frostPassHeld: 0 }
   }
-  /** The kit's own glass, and the one in use now (it, or the one below). */
-  const plain = drawingOf(program)
-  let drawing = plain
+  const scheduleCompilePoll = () => {
+    if (compileTimer || dead || !views.size) return
+    compileTimer = window.setTimeout(() => {
+      compileTimer = 0
+      if (dead || !views.size) return
+      for (const w of waitingCompile) w.dirty = true
+      waitingCompile.clear()
+      wake()
+    }, 32)
+  }
+  const failGl = () => {
+    glInitFailed = true
+    dead = true
+    if (compileTimer) {
+      clearTimeout(compileTimer)
+      compileTimer = 0
+    }
+    waitingCompile.clear()
+    for (const v of views) {
+      v.lost()
+      v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
+    }
+    for (const [v, p] of pulls) {
+      const host = hostOf(v)
+      v.held = false
+      if (host && p.moved) host.style.translate = ''
+      if (host && p.scaled) host.style.scale = ''
+    }
+    pulls.clear()
+    detachListeners()
+    startCoast()
+    engine = null
+  }
+  const ensureGl = (): WebGL2RenderingContext | null => {
+    if (gl) return gl
+    if (glInitFailed || dead) return null
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
+    if (!ctx) {
+      failGl()
+      return null
+    }
+    glCanvas = canvas
+    gl = ctx
+    parallelCompile = ctx.getExtension('KHR_parallel_shader_compile') as ParallelCompileExt | null
+    vs = compile(ctx, ctx.VERTEX_SHADER, VERTEX)
+    const fs = compile(ctx, ctx.FRAGMENT_SHADER, FRAGMENT)
+    const program = ctx.createProgram()
+    if (!vs || !fs || !program) {
+      failGl()
+      return null
+    }
+    ctx.attachShader(program, vs)
+    ctx.attachShader(program, fs)
+    // Binding attrib 0 ahead of linkProgram avoids blocking on getAttribLocation / LINK_STATUS.
+    ctx.bindAttribLocation(program, attr, 'a')
+    ctx.linkProgram(program)
+    plainStarted = program
+
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, ctx.createBuffer())
+    ctx.bufferData(ctx.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), ctx.STATIC_DRAW)
+    ctx.enableVertexAttribArray(attr)
+    ctx.vertexAttribPointer(attr, 2, ctx.FLOAT, false, 0, 0)
+
+    blank = { back: texture(ctx, true), front: texture(ctx, false) }
+    ctx.activeTexture(ctx.TEXTURE3)
+    ctx.bindTexture(ctx.TEXTURE_2D, blank.front)
+    ctx.activeTexture(ctx.TEXTURE0)
+    ctx.pixelStorei(ctx.UNPACK_FLIP_Y_WEBGL, true)
+    ctx.pixelStorei(ctx.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+
+    canvas.addEventListener('webglcontextlost', () => {
+      dead = true
+      if (compileTimer) {
+        clearTimeout(compileTimer)
+        compileTimer = 0
+      }
+      waitingCompile.clear()
+      for (const v of views) {
+        v.lost()
+        v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
+      }
+      // No frame comes after this: the hosts get back what the engine wrote on them.
+      for (const [v, p] of pulls) {
+        const host = hostOf(v)
+        v.held = false
+        if (host && p.moved) host.style.translate = ''
+        if (host && p.scaled) host.style.scale = ''
+      }
+      pulls.clear()
+      detachListeners()
+      startCoast()
+      engine = undefined
+    })
+
+    if (facedRequested) prepare()
+    return ctx
+  }
+  const plainOf = (ctx: WebGL2RenderingContext): Drawing | null => {
+    if (plain) return plain
+    if (!plainStarted) return null
+    if (parallelCompile && !ctx.getProgramParameter(plainStarted, parallelCompile.COMPLETION_STATUS_KHR)) {
+      scheduleCompilePoll()
+      return null
+    }
+    if (!ctx.getProgramParameter(plainStarted, ctx.LINK_STATUS)) {
+      for (const s of ctx.getAttachedShaders(plainStarted) ?? []) {
+        if (!ctx.getShaderParameter(s, ctx.COMPILE_STATUS)) console.warn('[liquid-glass] shader failed to compile', ctx.getShaderInfoLog(s))
+      }
+      failGl()
+      return null
+    }
+    plain = drawingOf(ctx, plainStarted)
+    drawing = plain
+    return plain
+  }
   /**
    * The program with the frosted face and the tab bar's lens in it (FACE in FRAGMENT): a page with
    * neither never compiles it. `prepare` starts on it ahead of its first frame, off the main thread
@@ -2521,9 +2642,10 @@ function createEngine(): GlassEngine | null {
    */
   let faced: { started: WebGLProgram; ready?: Drawing } | null | undefined
   const prepare = () => {
-    if (faced !== undefined) return
+    facedRequested = true
+    if (!gl || !vs || faced !== undefined) return
     faced = null
-    const shader = compile(gl.FRAGMENT_SHADER, FRAGMENT.replace('\n', '\n#define FACE\n'))
+    const shader = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT.replace('\n', '\n#define FACE\n'))
     const started = gl.createProgram()
     if (!shader || !started) return
     gl.attachShader(started, vs)
@@ -2532,18 +2654,22 @@ function createEngine(): GlassEngine | null {
     gl.linkProgram(started)
     faced = { started }
   }
-  const facedOf = () => {
+  const facedOf = (ctx: WebGL2RenderingContext): Drawing | null => {
     prepare()
-    if (!faced) return plain
+    if (!faced) return plainOf(ctx)
     if (faced.ready) return faced.ready
-    if (gl.getProgramParameter(faced.started, gl.LINK_STATUS)) return (faced.ready = drawing = drawingOf(faced.started))
-    console.warn('[liquid-glass] the frosted surface failed to compile', gl.getAttachedShaders(faced.started)?.map((s) => gl.getShaderInfoLog(s)).join(' '))
+    if (parallelCompile && !ctx.getProgramParameter(faced.started, parallelCompile.COMPLETION_STATUS_KHR)) {
+      scheduleCompilePoll()
+      return null
+    }
+    if (ctx.getProgramParameter(faced.started, ctx.LINK_STATUS)) return (faced.ready = drawing = drawingOf(ctx, faced.started))
+    console.warn('[liquid-glass] the frosted surface failed to compile', ctx.getAttachedShaders(faced.started)?.map((s) => ctx.getShaderInfoLog(s)).join(' '))
     faced = null
-    return plain
+    return plainOf(ctx)
   }
-  const u = (name: string) => {
-    const { at } = drawing
-    if (!at.has(name)) at.set(name, gl.getUniformLocation(drawing.program, name))
+  const u = (ctx: WebGL2RenderingContext, active: Drawing, name: string) => {
+    const { at } = active
+    if (!at.has(name)) at.set(name, ctx.getUniformLocation(active.program, name))
     return at.get(name) ?? null
   }
   // Every uniform of a frame goes through `set`, which keeps the values: a view whose frame
@@ -2558,8 +2684,8 @@ function createEngine(): GlassEngine | null {
     sizes.push(b === undefined ? 1 : c === undefined ? 2 : d === undefined ? 3 : 4)
     sent.push(a, b ?? 0, c ?? 0, d ?? 0)
   }
-  const send = () => {
-    const { held } = drawing
+  const send = (ctx: WebGL2RenderingContext, active: Drawing) => {
+    const { held } = active
     for (let i = 0; i < names.length; i++) {
       const at = i * 4
       const a = sent[at]
@@ -2570,11 +2696,11 @@ function createEngine(): GlassEngine | null {
       if (h && h[0] === a && h[1] === b && h[2] === c && h[3] === d) continue
       if (!h) held.set(names[i], (h = [a, b, c, d]))
       else [h[0], h[1], h[2], h[3]] = [a, b, c, d]
-      const to = u(names[i])
-      if (sizes[i] === 1) gl.uniform1f(to, a)
-      else if (sizes[i] === 2) gl.uniform2f(to, a, b)
-      else if (sizes[i] === 3) gl.uniform3f(to, a, b, c)
-      else gl.uniform4f(to, a, b, c, d)
+      const to = u(ctx, active, names[i])
+      if (sizes[i] === 1) ctx.uniform1f(to, a)
+      else if (sizes[i] === 2) ctx.uniform2f(to, a, b)
+      else if (sizes[i] === 3) ctx.uniform3f(to, a, b, c)
+      else ctx.uniform4f(to, a, b, c, d)
     }
   }
   /** What a view's canvas shows now: its uniforms (empty = nothing usable) and its CSS box. */
@@ -2584,16 +2710,23 @@ function createEngine(): GlassEngine | null {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let dead = false
 
-  // Colour resolving: paint any CSS colour into a 1×1 canvas and read it back.
-  const probeCanvas = document.createElement('canvas')
-  probeCanvas.width = probeCanvas.height = 1
-  const probe = probeCanvas.getContext('2d', { willReadFrequently: true })
+  // Colour resolving: paint any CSS colour into a lazy 1×1 canvas and read it back.
+  let probe: CanvasRenderingContext2D | null | undefined
+  const getProbe = () => {
+    if (probe === undefined) {
+      const probeCanvas = document.createElement('canvas')
+      probeCanvas.width = probeCanvas.height = 1
+      probe = probeCanvas.getContext('2d', { willReadFrequently: true })
+    }
+    return probe
+  }
   // A colour that means the same on every page and in every theme is resolved once: a scroll
   // or a hover asks for the same few again and again, and asking touches the DOM.
   const ABSOLUTE = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|black|white|transparent)$/i
   const resolved = new Map<string, Rgba>()
   const resolveColor = (css: string): Rgba => {
-    if (!probe) return [1, 1, 1, 1]
+    const p = getProbe()
+    if (!p) return [1, 1, 1, 1]
     const fixed = ABSOLUTE.test(css) && !/currentcolor/i.test(css)
     const known = fixed ? resolved.get(css) : undefined
     if (known) return [known[0], known[1], known[2], known[3]]
@@ -2603,10 +2736,10 @@ function createEngine(): GlassEngine | null {
     document.body.appendChild(span)
     const computed = getComputedStyle(span).color
     span.remove()
-    probe.clearRect(0, 0, 1, 1)
-    probe.fillStyle = computed
-    probe.fillRect(0, 0, 1, 1)
-    const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data
+    p.clearRect(0, 0, 1, 1)
+    p.fillStyle = computed
+    p.fillRect(0, 0, 1, 1)
+    const [r, g, b, a] = p.getImageData(0, 0, 1, 1).data
     if (fixed) {
       if (resolved.size > 400) resolved.clear()
       resolved.set(css, [r / 255, g / 255, b / 255, a / 255])
@@ -3143,6 +3276,13 @@ function createEngine(): GlassEngine | null {
       on.sent.length = 0
       return
     }
+    const ctx = ensureGl()
+    if (!ctx || !glCanvas || !blank) return
+    const wanted = m.face || m.refraction?.tab || m.frame ? facedOf(ctx) : plainOf(ctx)
+    if (!wanted) {
+      waitingCompile.add(v)
+      return
+    }
     // The canvas's box is written only when it changes.
     const box = `${m.left}|${m.top}|${m.width}|${m.height}`
     if (box !== on.box) {
@@ -3202,7 +3342,8 @@ function createEngine(): GlassEngine | null {
           l.front.ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
         }
         // A painter that says nothing changed keeps the textures it already has.
-        fresh = r.paint(l.back.ctx!, (l.front ?? front).ctx!) === false && sized && held
+        const fallbackFront = getFrontFallback()
+        fresh = r.paint(l.back.ctx!, (l.front ?? fallbackFront).ctx!) === false && sized && held
         if (!fresh) {
           layers = l
           p.w = devW
@@ -3245,7 +3386,7 @@ function createEngine(): GlassEngine | null {
       if (!a) {
         // What mixes two pictures is made with the first picture, as the glass comes in, and
         // not on the frame a neighbour first changes colour.
-        if (MIRROR.fade > 0) mixerOf()
+        if (MIRROR.fade > 0) mixerOf(ctx)
         mirrored.set(
           v,
           (a = {
@@ -3296,11 +3437,13 @@ function createEngine(): GlassEngine | null {
           )
       } else if (a.due) {
         a.due = false
+        const around = getAround()
+        if (!around.ctx) return
         if (around.canvas.width !== aw || around.canvas.height !== ah) {
           around.canvas.width = aw
           around.canvas.height = ah
         }
-        const c = around.ctx!
+        const c = around.ctx
         c.setTransform(1, 0, 0, 1, 0, 0)
         c.clearRect(0, 0, aw, ah)
         c.setTransform(AROUND_SCALE, 0, 0, AROUND_SCALE, reach * AROUND_SCALE, reach * AROUND_SCALE)
@@ -3314,7 +3457,7 @@ function createEngine(): GlassEngine | null {
         const over = Math.max(0, f.live ? Math.min(MIRROR.fade, AROUND_EVERY) : MIRROR.fade)
         const same = a.pic.tex !== null && a.w === aw && a.h === ah && a.reach === reach
         const glanced = over > 0 ? glanceOf(around.canvas) : null
-        if (same && glanced && a.glance && unlike(glanced, a.glance) && mixerOf()) {
+        if (same && glanced && a.glance && unlike(glanced, a.glance) && mixerOf(ctx)) {
           begun = true
           a.since = now
           a.over = over
@@ -3518,75 +3661,74 @@ function createEngine(): GlassEngine | null {
       glCanvas.width = Math.max(glCanvas.width, devW)
       glCanvas.height = Math.max(glCanvas.height, devH)
     }
-    gl.viewport(0, 0, devW, devH)
+    ctx.viewport(0, 0, devW, devH)
     // What lies beneath, what rides on top and what surrounds the glass: the pictures taken on
     // this frame are uploaded, the others are the ones this view already has.
-    gl.activeTexture(gl.TEXTURE0)
-    if (p && layers) p.held = upload(p.back, layers.back.canvas, true, part)
-    else gl.bindTexture(gl.TEXTURE_2D, p?.back.tex ?? blank.back)
-    gl.activeTexture(gl.TEXTURE1)
-    if (p && layers?.front && fronted) upload(p.front, layers.front.canvas, false)
-    else gl.bindTexture(gl.TEXTURE_2D, (fronted && p?.front.tex) || blank.front)
+    ctx.activeTexture(ctx.TEXTURE0)
+    if (p && layers) p.held = upload(ctx, p.back, layers.back.canvas, true, part)
+    else ctx.bindTexture(ctx.TEXTURE_2D, p?.back.tex ?? blank.back)
+    ctx.activeTexture(ctx.TEXTURE1)
+    if (p && layers?.front && fronted) upload(ctx, p.front, layers.front.canvas, false)
+    else ctx.bindTexture(ctx.TEXTURE_2D, (fronted && p?.front.tex) || blank.front)
     // A new picture of the surroundings that shows what the last one did takes its place; one
     // that shows something new is mixed into what the glass reads, a little more on every frame.
     if (picture && begun) {
       // What the glass read until now is where the fade starts from.
       [picture.pic, picture.was] = [picture.was, picture.pic]
-      gl.activeTexture(gl.TEXTURE5)
-      upload(picture.next, around.canvas, true)
+      ctx.activeTexture(ctx.TEXTURE5)
+      upload(ctx, picture.next, getAround().canvas, true)
     } else if (picture) {
-      gl.activeTexture(picture.since ? gl.TEXTURE5 : gl.TEXTURE2)
-      upload(picture.since ? picture.next : picture.pic, around.canvas, true)
+      ctx.activeTexture(picture.since ? ctx.TEXTURE5 : ctx.TEXTURE2)
+      upload(ctx, picture.since ? picture.next : picture.pic, getAround().canvas, true)
     }
     if (seen?.since) {
       if (share >= 1) settle(seen)
-      else mix(seen, share, devW, devH)
+      else mix(ctx, seen, share, devW, devH)
     }
-    gl.activeTexture(gl.TEXTURE2)
-    gl.bindTexture(gl.TEXTURE_2D, seen?.pic.tex || blank.back)
-    const wanted = face || r?.tab || m.frame ? facedOf() : plain
+    ctx.activeTexture(ctx.TEXTURE2)
+    ctx.bindTexture(ctx.TEXTURE_2D, seen?.pic.tex || blank.back)
     if (drawing !== wanted) {
       drawing = wanted
-      gl.useProgram(wanted.program)
+      ctx.useProgram(wanted.program)
     }
-    send()
+    send(ctx, wanted)
     // The frost's own pass (FROST_PASS): on large, softly frosted glass the frost is drawn first,
     // into a smaller picture that the glass then reads.
     const sigma = r && !blob?.material ? Math.max(0, r.blur ?? 0) * Math.min(1, Math.max(0.05, k.frostEdge ?? 1)) * dpr : 0
     const texel = sigma >= FROST_PASS.sigma && 4 * m.hx * m.hy * dpr * dpr >= FROST_PASS.area ? Math.min(FROST_PASS.most, Math.floor(sigma / FROST_PASS.texel)) : 0
     const fw = texel >= 2 ? Math.ceil(devW / texel) + 1 : 0
     const fh = texel >= 2 ? Math.ceil(devH / texel) + 1 : 0
-    if (texel >= 2 && frostRoom(fw, fh)) {
+    if (texel >= 2 && frostRoom(ctx, fw, fh)) {
       const sx = 1 / (texel * frostPic.w)
       const sy = 1 / (texel * frostPic.h)
       // The picture is not bound while it is drawn into.
-      gl.activeTexture(gl.TEXTURE3)
-      gl.bindTexture(gl.TEXTURE_2D, blank.front)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, frostPic.fbo)
+      ctx.activeTexture(ctx.TEXTURE3)
+      ctx.bindTexture(ctx.TEXTURE_2D, blank.front)
+      ctx.bindFramebuffer(ctx.FRAMEBUFFER, frostPic.fbo)
       // Nothing of what it held is kept: a GPU that draws in tiles need not load it back.
-      gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0])
-      gl.viewport(0, 0, fw, fh)
-      gl.uniform4f(drawing.frostPassAt, 1, texel, sx, sy)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.viewport(0, 0, devW, devH)
-      gl.bindTexture(gl.TEXTURE_2D, frostPic.tex)
-      gl.uniform4f(drawing.frostPassAt, 2, texel, sx, sy)
-      drawing.frostPassHeld = 2
-    } else if (drawing.frostPassHeld) {
-      gl.uniform4f(drawing.frostPassAt, 0, 1, 0, 0)
-      drawing.frostPassHeld = 0
+      ctx.invalidateFramebuffer(ctx.FRAMEBUFFER, [ctx.COLOR_ATTACHMENT0])
+      ctx.viewport(0, 0, fw, fh)
+      ctx.uniform4f(wanted.frostPassAt, 1, texel, sx, sy)
+      ctx.drawArrays(ctx.TRIANGLES, 0, 3)
+      ctx.bindFramebuffer(ctx.FRAMEBUFFER, null)
+      ctx.viewport(0, 0, devW, devH)
+      ctx.bindTexture(ctx.TEXTURE_2D, frostPic.tex)
+      ctx.uniform4f(wanted.frostPassAt, 2, texel, sx, sy)
+      wanted.frostPassHeld = 2
+    } else if (wanted.frostPassHeld) {
+      ctx.uniform4f(wanted.frostPassAt, 0, 1, 0, 0)
+      wanted.frostPassHeld = 0
     }
     // Only where this frame is anything but empty (see `shownOf`): the rest of the canvas is cleared.
     const only = shownOf(m, dpr, devW, devH, count, !!glow?.halo)
     if (only) {
-      gl.enable(gl.SCISSOR_TEST)
-      gl.scissor(only.x, devH - only.y - only.h, only.w, only.h)
+      ctx.enable(ctx.SCISSOR_TEST)
+      ctx.scissor(only.x, devH - only.y - only.h, only.w, only.h)
     }
-    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    ctx.drawArrays(ctx.TRIANGLES, 0, 3)
     v.ctx.clearRect(0, 0, devW, devH)
     if (only) {
-      gl.disable(gl.SCISSOR_TEST)
+      ctx.disable(ctx.SCISSOR_TEST)
       v.ctx.drawImage(glCanvas, only.x, glCanvas.height - devH + only.y, only.w, only.h, only.x, only.y, only.w, only.h)
     } else v.ctx.drawImage(glCanvas, 0, glCanvas.height - devH, devW, devH, 0, 0, devW, devH)
     v.drawn?.()
@@ -3736,9 +3878,10 @@ function createEngine(): GlassEngine | null {
     if (turning.size || waiting) wake()
   }
   const wake = () => {
-    if (!raf && !dead) raf = requestAnimationFrame(frame)
+    if (!raf && !dead && (views.size > 0 || drivers.size > 0)) raf = requestAnimationFrame(frame)
   }
   const invalidateAll = () => {
+    if (!views.size) return
     for (const v of views) v.dirty = true
     wake()
   }
@@ -3771,91 +3914,75 @@ function createEngine(): GlassEngine | null {
     scrolling.beside.clear()
     if (any) wake()
   }
-  window.addEventListener(
-    'scroll',
-    (e) => {
-      const box = e.target instanceof Element ? e.target : null
-      if (!box || !mirrored.size) return
-      if (!scrolling.boxes.has(box)) {
-        scrolling.boxes.add(box)
-        let b: DOMRect | undefined
-        for (const [v, a] of mirrored) {
-          if (!v.visible || !a.w || scrolling.beside.has(v) || box.contains(v.canvas)) continue
-          b ??= box.getBoundingClientRect()
-          const c = v.canvas.getBoundingClientRect()
-          if (!(b.right > c.left - a.reach && b.left < c.right + a.reach && b.bottom > c.top - a.reach && b.top < c.bottom + a.reach)) continue
-          scrolling.beside.add(v)
-          v.around = 'moving'
-        }
+  const onWindowScroll = (e: Event) => {
+    const box = e.target instanceof Element ? e.target : null
+    if (!box || !mirrored.size) return
+    if (!scrolling.boxes.has(box)) {
+      scrolling.boxes.add(box)
+      let b: DOMRect | undefined
+      for (const [v, a] of mirrored) {
+        if (!v.visible || !a.w || scrolling.beside.has(v) || box.contains(v.canvas)) continue
+        b ??= box.getBoundingClientRect()
+        const c = v.canvas.getBoundingClientRect()
+        if (!(b.right > c.left - a.reach && b.left < c.right + a.reach && b.bottom > c.top - a.reach && b.top < c.bottom + a.reach)) continue
+        scrolling.beside.add(v)
+        v.around = 'moving'
       }
-      // (The event's own time; the wait runs for the boxes too, so that each is measured again on its next run.)
-      scrolling.at = e.timeStamp
-      if (!scrolling.timer) scrolling.timer = window.setTimeout(rested, AROUND_REST)
-    },
-    { passive: true, capture: true },
-  )
+    }
+    // (The event's own time; the wait runs for the boxes too, so that each is measured again on its next run.)
+    scrolling.at = e.timeStamp
+    if (!scrolling.timer) scrolling.timer = window.setTimeout(rested, AROUND_REST)
+  }
 
-  window.addEventListener(
-    'pointermove',
-    (e) => {
-      if (e.pointerType !== 'mouse') return
-      pointer.x = e.clientX
-      pointer.y = e.clientY
-      pointer.active = true
-      pointer.moved = true
-      wake()
-    },
-    { passive: true },
-  )
-  document.documentElement.addEventListener('pointerleave', () => {
+  const onWindowPointerMove = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse') return
+    pointer.x = e.clientX
+    pointer.y = e.clientY
+    pointer.active = true
+    pointer.moved = true
+    wake()
+  }
+  const onRootPointerLeave = () => {
     pointer.active = false
     pointer.moved = true
     wake()
-  })
+  }
   // Pull (PULL): a press holds the innermost glass under it that asks to be pulled, and it is
   // followed over the whole window until it lets go.
-  window.addEventListener(
-    'pointerdown',
-    (e) => {
-      if (!PULL.on || e.button !== 0 || reduced.matches || !(e.target instanceof Node) || HANDED_ON.has(e)) return
-      let held: GlassView | null = null
-      let heldHost: HTMLElement | null = null
-      for (const v of views) {
-        const host = hostOf(v)
-        if (v.pull !== true || !host || !host.contains(e.target) || host.matches(':disabled, [data-disabled], [aria-disabled="true"]')) continue
-        if (pulls.get(v)?.by) return
-        if (!heldHost || heldHost.contains(host)) {
-          held = v
-          heldHost = host
-        }
+  const onPullPointerDown = (e: PointerEvent) => {
+    if (!PULL.on || e.button !== 0 || reduced.matches || !(e.target instanceof Node) || HANDED_ON.has(e)) return
+    let held: GlassView | null = null
+    let heldHost: HTMLElement | null = null
+    for (const v of views) {
+      const host = hostOf(v)
+      if (v.pull !== true || !host || !host.contains(e.target) || host.matches(':disabled, [data-disabled], [aria-disabled="true"]')) continue
+      if (pulls.get(v)?.by) return
+      if (!heldHost || heldHost.contains(host)) {
+        held = v
+        heldHost = host
       }
-      if (!held || !heldHost) return
-      const p = pulledOf(held)
-      // The host's own translate is read while the pull's is off it.
-      if (!p.moved) {
-        const own = getComputedStyle(heldHost).translate
-        p.own = !own || own === 'none' ? null : own.split(' ')
-      }
-      const at = restOf(heldHost, p)
-      p.by = { id: e.pointerId, x: e.clientX, y: e.clientY, nowX: e.clientX, nowY: e.clientY, cx: at.x, cy: at.y, lastX: at.x, lastY: at.y, size: Math.max(heldHost.offsetWidth, heldHost.offsetHeight) }
-      p.driftX = p.driftY = 0
-      held.held = true
+    }
+    if (!held || !heldHost) return
+    const p = pulledOf(held)
+    // The host's own translate is read while the pull's is off it.
+    if (!p.moved) {
+      const own = getComputedStyle(heldHost).translate
+      p.own = !own || own === 'none' ? null : own.split(' ')
+    }
+    const at = restOf(heldHost, p)
+    p.by = { id: e.pointerId, x: e.clientX, y: e.clientY, nowX: e.clientX, nowY: e.clientY, cx: at.x, cy: at.y, lastX: at.x, lastY: at.y, size: Math.max(heldHost.offsetWidth, heldHost.offsetHeight) }
+    p.driftX = p.driftY = 0
+    held.held = true
+    wake()
+  }
+  const onPullPointerMove = (e: PointerEvent) => {
+    for (const p of pulls.values()) {
+      if (p.by?.id !== e.pointerId) continue
+      p.by.nowX = e.clientX
+      p.by.nowY = e.clientY
       wake()
-    },
-    { passive: true, capture: true },
-  )
-  window.addEventListener(
-    'pointermove',
-    (e) => {
-      for (const p of pulls.values()) {
-        if (p.by?.id !== e.pointerId) continue
-        p.by.nowX = e.clientX
-        p.by.nowY = e.clientY
-        wake()
-      }
-    },
-    { passive: true, capture: true },
-  )
+    }
+  }
   const unhold = (e: PointerEvent) => {
     for (const [v, p] of pulls) {
       if (p.by?.id !== e.pointerId) continue
@@ -3863,72 +3990,56 @@ function createEngine(): GlassEngine | null {
       wake()
     }
   }
-  window.addEventListener('pointerup', unhold, { passive: true, capture: true })
-  window.addEventListener('pointercancel', unhold, { passive: true, capture: true })
   // Pointer light (LIGHT): where the lighting pointer is, what it is over and whether it is held.
   // Which glass that lights is decided when each glass is drawn, so every change asks for a frame.
   const lightMoved = () => {
     pointer.moved = true
     wake()
   }
-  window.addEventListener(
-    'pointermove',
-    (e) => {
-      // Only the held pointer counts (a lens may come under it): one that moves over the page without pressing asks for nothing.
-      if (!LIGHT.on || e.pointerId !== beam.id) return
-      beam.x = e.clientX
-      beam.y = e.clientY
-      beam.over = e.target
-      lightMoved()
-    },
-    { passive: true, capture: true },
-  )
-  window.addEventListener(
-    'pointerdown',
-    (e) => {
-      if (!LIGHT.on || e.button !== 0 || HANDED_ON.has(e)) return
-      beam.x = e.clientX
-      beam.y = e.clientY
-      beam.over = e.target
-      beam.id = e.pointerId
-      lightMoved()
-    },
-    { passive: true, capture: true },
-  )
+  const onLightPointerMove = (e: PointerEvent) => {
+    // Only the held pointer counts (a lens may come under it): one that moves over the page without pressing asks for nothing.
+    if (!LIGHT.on || e.pointerId !== beam.id) return
+    beam.x = e.clientX
+    beam.y = e.clientY
+    beam.over = e.target
+    lightMoved()
+  }
+  const onLightPointerDown = (e: PointerEvent) => {
+    if (!LIGHT.on || e.button !== 0 || HANDED_ON.has(e)) return
+    beam.x = e.clientX
+    beam.y = e.clientY
+    beam.over = e.target
+    beam.id = e.pointerId
+    lightMoved()
+  }
   const lift = (e: PointerEvent) => {
     if (e.pointerId !== beam.id) return
     beam.id = -1
     for (const s of lights.values()) s.press = false
     lightMoved()
   }
-  window.addEventListener('pointerup', lift, { passive: true, capture: true })
-  window.addEventListener('pointercancel', lift, { passive: true, capture: true })
   // A button's flash (GLOW): a press lights the innermost button under it where it lands, and
   // holds it until that pointer lets go; Space or Enter lights the focused button's centre.
-  window.addEventListener(
-    'pointerdown',
-    (e) => {
-      if (e.button !== 0 || HANDED_ON.has(e) || !(e.target instanceof Node)) return
-      // A choice pressed inside a surface lights that surface around it.
-      const choice = e.target instanceof Element ? e.target.closest<HTMLElement>(CHOICES) : null
-      const chosen = choice && !choice.matches('[data-disabled], [aria-disabled="true"]') ? choice : null
-      let hit: GlassView | null = null
-      let hitHost: HTMLElement | null = null
-      for (const v of views) {
-        const host = hostOf(v)
-        if (!host || host.matches(':disabled, [data-disabled], [aria-disabled="true"]')) continue
-        const button = v.button === true || !!v.flash
-        if (button ? !(v.pressArea ?? host).contains(e.target) : !chosen || v.choices === false || !v.visible || !host.contains(chosen)) continue
-        if (!hitHost || hitHost.contains(host)) {
-          hit = v
-          hitHost = host
-        }
+  const onFlashPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || HANDED_ON.has(e) || !(e.target instanceof Node)) return
+    // A choice pressed inside a surface lights that surface around it.
+    const choice = e.target instanceof Element ? e.target.closest<HTMLElement>(CHOICES) : null
+    const chosen = choice && !choice.matches('[data-disabled], [aria-disabled="true"]') ? choice : null
+    let hit: GlassView | null = null
+    let hitHost: HTMLElement | null = null
+    for (const v of views) {
+      const host = hostOf(v)
+      if (!host || host.matches(':disabled, [data-disabled], [aria-disabled="true"]')) continue
+      const button = v.button === true || !!v.flash
+      if (button ? !(v.pressArea ?? host).contains(e.target) : !chosen || v.choices === false || !v.visible || !host.contains(chosen)) continue
+      if (!hitHost || hitHost.contains(host)) {
+        hit = v
+        hitHost = host
       }
-      const f = hit && flash(hit, e.clientX, e.clientY, hit.button === true || hit.flash ? undefined : (chosen ?? undefined))
-      if (f) f.by = e.pointerId
-    },
-    { passive: true, capture: true },
-  )
+    }
+    const f = hit && flash(hit, e.clientX, e.clientY, hit.button === true || hit.flash ? undefined : (chosen ?? undefined))
+    if (f) f.by = e.pointerId
+  }
   const unflash = (e: PointerEvent) => {
     for (const f of flashes.values()) {
       if (f.by !== e.pointerId) continue
@@ -3936,8 +4047,6 @@ function createEngine(): GlassEngine | null {
       wake()
     }
   }
-  window.addEventListener('pointerup', unflash, { passive: true, capture: true })
-  window.addEventListener('pointercancel', unflash, { passive: true, capture: true })
   const flashKey = (e: KeyboardEvent) => {
     if (e.key !== ' ' && e.key !== 'Enter') return
     const down = e.type === 'keydown'
@@ -3972,16 +4081,10 @@ function createEngine(): GlassEngine | null {
     }
     wake()
   }
-  window.addEventListener('keydown', flashKey, true)
-  window.addEventListener('keyup', flashKey, true)
-  window.addEventListener(
-    'focusout',
-    () => {
-      for (const f of flashes.values()) f.key = false
-      wake()
-    },
-    true,
-  )
+  const onFlashFocusOut = () => {
+    for (const f of flashes.values()) f.key = false
+    wake()
+  }
   // Space or Enter on the focused control lights the middle of its glass while the key is down.
   const key = (e: KeyboardEvent) => {
     if (e.key !== ' ' && e.key !== 'Enter') return
@@ -3998,59 +4101,103 @@ function createEngine(): GlassEngine | null {
     }
     wake()
   }
-  window.addEventListener('keydown', key, true)
-  window.addEventListener('keyup', key, true)
-  window.addEventListener(
-    'focusout',
-    () => {
-      for (const s of lights.values()) s.key = false
-      wake()
-    },
-    true,
-  )
-  // Theme switches (class="dark", data-theme, color-scheme) re-read every colour.
-  new MutationObserver(invalidateAll).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['class', 'data-theme', 'style'],
-  })
-  new MutationObserver(invalidateAll).observe(document.body, { attributes: true, attributeFilter: ['data-theme'], subtree: true })
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', invalidateAll)
-  // A radial bend scales with the viewport.
-  window.addEventListener('resize', invalidateAll, { passive: true })
-  glCanvas.addEventListener('webglcontextlost', () => {
-    dead = true
-    for (const v of views) {
-      v.lost()
-      v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
+  const onKeyFocusOut = () => {
+    for (const s of lights.values()) s.key = false
+    wake()
+  }
+
+  // Reference-counted global listener & MutationObserver lifecycle:
+  // attach only while at least one glass surface is mounted, and cleanly detach
+  // everything once active surfaces drop to 0 (prevents post-/login SPA leaks).
+  const rootObserver = new MutationObserver(invalidateAll)
+  const bodyObserver = new MutationObserver(invalidateAll)
+  const darkSchemeMedia = window.matchMedia('(prefers-color-scheme: dark)')
+  let attached = false
+  const attachListeners = () => {
+    if (attached || dead) return
+    attached = true
+    window.addEventListener('scroll', onWindowScroll, { passive: true, capture: true })
+    window.addEventListener('pointermove', onWindowPointerMove, { passive: true })
+    document.documentElement.addEventListener('pointerleave', onRootPointerLeave)
+    window.addEventListener('pointerdown', onPullPointerDown, { passive: true, capture: true })
+    window.addEventListener('pointermove', onPullPointerMove, { passive: true, capture: true })
+    window.addEventListener('pointerup', unhold, { passive: true, capture: true })
+    window.addEventListener('pointercancel', unhold, { passive: true, capture: true })
+    window.addEventListener('pointermove', onLightPointerMove, { passive: true, capture: true })
+    window.addEventListener('pointerdown', onLightPointerDown, { passive: true, capture: true })
+    window.addEventListener('pointerup', lift, { passive: true, capture: true })
+    window.addEventListener('pointercancel', lift, { passive: true, capture: true })
+    window.addEventListener('pointerdown', onFlashPointerDown, { passive: true, capture: true })
+    window.addEventListener('pointerup', unflash, { passive: true, capture: true })
+    window.addEventListener('pointercancel', unflash, { passive: true, capture: true })
+    window.addEventListener('keydown', flashKey, true)
+    window.addEventListener('keyup', flashKey, true)
+    window.addEventListener('focusout', onFlashFocusOut, true)
+    window.addEventListener('keydown', key, true)
+    window.addEventListener('keyup', key, true)
+    window.addEventListener('focusout', onKeyFocusOut, true)
+    window.addEventListener('resize', invalidateAll, { passive: true })
+    darkSchemeMedia.addEventListener('change', invalidateAll)
+    rootObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme', 'data-workspace-theme', 'style'],
+    })
+    if (document.body) {
+      bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['data-theme'], subtree: true })
     }
-    // No frame comes after this: the hosts get back what the engine wrote on them.
-    for (const [v, p] of pulls) {
-      const host = hostOf(v)
-      v.held = false
-      if (host && p.moved) host.style.translate = ''
-      if (host && p.scaled) host.style.scale = ''
+  }
+  const detachListeners = () => {
+    if (!attached) return
+    attached = false
+    window.removeEventListener('scroll', onWindowScroll, true)
+    window.removeEventListener('pointermove', onWindowPointerMove)
+    document.documentElement.removeEventListener('pointerleave', onRootPointerLeave)
+    window.removeEventListener('pointerdown', onPullPointerDown, true)
+    window.removeEventListener('pointermove', onPullPointerMove, true)
+    window.removeEventListener('pointerup', unhold, true)
+    window.removeEventListener('pointercancel', unhold, true)
+    window.removeEventListener('pointermove', onLightPointerMove, true)
+    window.removeEventListener('pointerdown', onLightPointerDown, true)
+    window.removeEventListener('pointerup', lift, true)
+    window.removeEventListener('pointercancel', lift, true)
+    window.removeEventListener('pointerdown', onFlashPointerDown, true)
+    window.removeEventListener('pointerup', unflash, true)
+    window.removeEventListener('pointercancel', unflash, true)
+    window.removeEventListener('keydown', flashKey, true)
+    window.removeEventListener('keyup', flashKey, true)
+    window.removeEventListener('focusout', onFlashFocusOut, true)
+    window.removeEventListener('keydown', key, true)
+    window.removeEventListener('keyup', key, true)
+    window.removeEventListener('focusout', onKeyFocusOut, true)
+    window.removeEventListener('resize', invalidateAll)
+    darkSchemeMedia.removeEventListener('change', invalidateAll)
+    rootObserver.disconnect()
+    bodyObserver.disconnect()
+    if (scrolling.timer) {
+      clearTimeout(scrolling.timer)
+      scrolling.timer = 0
     }
-    pulls.clear()
-    startCoast()
-    engine = undefined
-  })
+    scrolling.boxes.clear()
+    scrolling.beside.clear()
+    pointer.active = false
+    pointer.moved = false
+    beam.id = -1
+    beam.over = null
+  }
 
   return {
     prepare,
     add: (v) => {
       views.add(v)
+      attachListeners()
       meltsChanged = true
       wake()
     },
     remove: (v) => {
       views.delete(v)
+      waitingCompile.delete(v)
       lights.delete(v)
       flashes.delete(v)
-      // The glass that melted into it lets go.
-      if (v.button === true) {
-        meltsChanged = true
-        wake()
-      }
       nears.delete(v)
       shownButtons.delete(v)
       v.near = undefined
@@ -4067,15 +4214,40 @@ function createEngine(): GlassEngine | null {
         mirrored.delete(v)
         turning.delete(v)
         clearTimeout(a.timer)
-        gl.deleteTexture(a.pic.tex)
-        gl.deleteTexture(a.was.tex)
-        gl.deleteTexture(a.next.tex)
+        if (gl) {
+          gl.deleteTexture(a.pic.tex)
+          gl.deleteTexture(a.was.tex)
+          gl.deleteTexture(a.next.tex)
+        }
       }
       const p = painted.get(v)
-      if (!p) return
-      painted.delete(v)
-      gl.deleteTexture(p.back.tex)
-      gl.deleteTexture(p.front.tex)
+      if (p) {
+        painted.delete(v)
+        if (gl) {
+          gl.deleteTexture(p.back.tex)
+          gl.deleteTexture(p.front.tex)
+        }
+      }
+      if (views.size === 0) {
+        detachListeners()
+        if (compileTimer) {
+          clearTimeout(compileTimer)
+          compileTimer = 0
+        }
+        waitingCompile.clear()
+        pictured.length = 0
+        busy = false
+        ranLast = false
+        if (!drivers.size && raf) {
+          cancelAnimationFrame(raf)
+          raf = 0
+          last = 0
+        }
+      } else if (v.button === true) {
+        // The glass that melted into it lets go.
+        meltsChanged = true
+        wake()
+      }
     },
     wake,
     light: (v, how) => {

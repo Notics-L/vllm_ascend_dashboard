@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useState, useTransition } from 'react'
 import {
-  Table, Space, Statistic, Typography, Tabs, Tag, Button, message, Modal, Input, Select, Progress, Tooltip, Empty, InputNumber, Form, Checkbox, Switch, Spin,
+  Table, Space, Statistic, Typography, Tabs, Tag, Button, message, Modal, Input, Select, Progress, Tooltip, Empty, InputNumber, Form, Checkbox, Switch,
 } from 'antd'
 import type { TableProps } from 'antd'
 import { responseErrorText } from '../utils/requestError'
@@ -9,12 +9,21 @@ import {
   SyncOutlined, DashboardOutlined, EditOutlined,
   PercentageOutlined, TableOutlined, ExclamationCircleOutlined, FieldTimeOutlined,
 } from '@ant-design/icons'
-import { RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, ResponsiveContainer } from 'recharts'
+import {
+  RadarChart,
+  Radar,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+} from 'recharts'
 import { useTestOverview, useTestCases, useFlakyCases, useFailureBreakdown, useOwnerMatrix, useModuleHealth, useTriggerSync, useTestSuites, useFilterOptions, useUpdateCase, useTriggerCoverageSync } from '../hooks/useTestBoard'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import type { TestCaseItem, FlakyCaseDetail, OwnerMatrixItem, ModuleHealthItem, TestSuiteItem } from '../services/testBoard'
 import TestCaseFeatureMatrixTab from '../components/TestCaseFeatureMatrixTab'
-import { useChartTheme } from '../components/charts/chartTheme'
+import { rechartsTooltipProps, useChartTheme } from '../components/charts/chartTheme'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import UTCoverageTab from '../components/coverage/UTCoverageTab'
 import E2ECoverageTab from '../components/coverage/E2ECoverageTab'
 import NightlyGanttTab from '../components/NightlyGanttTab'
@@ -40,10 +49,42 @@ const TAB_ITEMS = [
 
 function getHealthColor(level: string | null): string {
   if (level === 'A') return 'var(--status-success)'
-  if (level === 'B') return 'var(--brand-600)'
+  if (level === 'B') return 'var(--brand-text, var(--brand-700))'
   if (level === 'C') return 'var(--status-warning)'
   if (level === 'D') return 'var(--status-danger)'
   return 'var(--text-tertiary)'
+}
+
+function getResultMeta(result: string | null): { label: string; glyph: string; toneClass: string } {
+  if (result === 'passed') return { label: '通过', glyph: '✓', toneClass: 'is-passed' }
+  if (result === 'failed') return { label: '失败', glyph: '×', toneClass: 'is-failed' }
+  if (result === 'error') return { label: '错误', glyph: '!', toneClass: 'is-error' }
+  if (result === 'skipped') return { label: '跳过', glyph: '–', toneClass: 'is-skipped' }
+  return { label: result || '未知', glyph: '?', toneClass: 'is-other' }
+}
+
+function renderRecentResultChips(results: string[]) {
+  const capped = results.slice(0, 10)
+  if (capped.length === 0) return <Text type="secondary">—</Text>
+  const summary = capped.map((r, idx) => `#${idx + 1} ${getResultMeta(r).label}`).join(' · ')
+  return (
+    <Tooltip title={`最近 ${capped.length} 次结果（最新在前）：${summary}`}>
+      <div className="test-result-chips" aria-label={`最近 ${capped.length} 次结果`}>
+        {capped.map((r, idx) => {
+          const meta = getResultMeta(r)
+          return (
+            <span
+              key={`${idx}-${r}`}
+              className={`test-result-chip ${meta.toneClass}`}
+              aria-label={meta.label}
+            >
+              {meta.glyph}
+            </span>
+          )
+        })}
+      </div>
+    </Tooltip>
+  )
 }
 
 function getResultTag(result: string | null, key?: number) {
@@ -90,12 +131,12 @@ const CASE_SORT_FIELD_MAP: Record<string, string> = {
 }
 
 const SUITE_COLUMNS = [
-  { title: '套件', dataIndex: 'suite_name', key: 'suite_name', width: 200 },
-  { title: '硬件', dataIndex: 'hardware', key: 'hardware', width: 80, render: (hw: string | null) => hw ? <Tag>{hw}</Tag> : '-' },
-  { title: '用例数', dataIndex: 'total_cases', key: 'total_cases', width: 80 },
-  { title: '通过率', dataIndex: 'pass_rate', key: 'pass_rate', width: 80, render: (r: number | null) => r != null ? `${Math.round(r * 100)}%` : '-' },
-  { title: '健康分', dataIndex: 'health_score', key: 'health_score', width: 80, render: (s: number | null, record: TestSuiteItem) => <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>{s != null ? Math.round(s) : '-'}</span> },
-  { title: 'Flaky', dataIndex: 'flaky_cases', key: 'flaky_cases', width: 80, render: (c: number) => c > 0 ? <Tag color="volcano">{c}</Tag> : '0' },
+  { title: '套件', dataIndex: 'suite_name', key: 'suite_name', width: 200, ellipsis: true },
+  { title: '硬件', dataIndex: 'hardware', key: 'hardware', width: 80, render: (hw: string | null) => hw ? <Tag>{hw}</Tag> : '—' },
+  { title: '用例数', dataIndex: 'total_cases', key: 'total_cases', width: 80, align: 'right' as const },
+  { title: '通过率', dataIndex: 'pass_rate', key: 'pass_rate', width: 80, align: 'right' as const, render: (r: number | null) => r != null ? `${Math.round(r * 100)}%` : '—' },
+  { title: '健康分', dataIndex: 'health_score', key: 'health_score', width: 80, align: 'right' as const, render: (s: number | null, record: TestSuiteItem) => <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>{s != null ? Math.round(s) : '—'}</span> },
+  { title: 'Flaky', dataIndex: 'flaky_cases', key: 'flaky_cases', width: 80, align: 'right' as const, render: (c: number) => c > 0 ? <Tag color="volcano">{c}</Tag> : '0' },
 ]
 
 const FLAKY_COLUMNS = [
@@ -104,6 +145,7 @@ const FLAKY_COLUMNS = [
     dataIndex: 'test_name',
     key: 'test_name',
     width: 240,
+    fixed: 'left' as const,
     ellipsis: true,
   },
   {
@@ -111,12 +153,13 @@ const FLAKY_COLUMNS = [
     dataIndex: 'test_suite',
     key: 'test_suite',
     width: 150,
+    ellipsis: true,
   },
   {
     title: '翻转率',
     dataIndex: 'flip_rate',
     key: 'flip_rate',
-    width: 100,
+    width: 110,
     sorter: true,
     render: (rate: number) => (
       <Progress
@@ -131,24 +174,22 @@ const FLAKY_COLUMNS = [
     title: '翻转次数',
     dataIndex: 'flip_count',
     key: 'flip_count',
-    width: 80,
+    width: 90,
+    align: 'right' as const,
   },
   {
     title: '总运行',
     dataIndex: 'total_runs',
     key: 'total_runs',
-    width: 80,
+    width: 90,
+    align: 'right' as const,
   },
   {
     title: '最近结果',
     dataIndex: 'recent_results',
     key: 'recent_results',
-    width: 200,
-    render: (results: string[]) => (
-      <Space size={2}>
-        {results.slice(0, 10).map((r, idx) => getResultTag(r, idx))}
-      </Space>
-    ),
+    width: 268,
+    render: (results: string[]) => renderRecentResultChips(results),
   },
   {
     title: '建议',
@@ -166,6 +207,8 @@ const FLAKY_COLUMNS = [
     dataIndex: 'owner',
     key: 'owner',
     width: 100,
+    ellipsis: true,
+    render: (owner: string | null) => owner || <Text type="secondary">—</Text>,
   },
 ]
 
@@ -182,26 +225,29 @@ const OWNER_COLUMNS = [
     dataIndex: 'modules',
     key: 'modules',
     width: 200,
-    render: (mods: string[]) => <Space>{mods.map(m => <Tag key={m}>{m}</Tag>)}</Space>,
+    render: (mods: string[]) => <Space size={[4, 4]} wrap>{mods.map(m => <Tag key={m}>{m}</Tag>)}</Space>,
   },
   {
     title: '用例数',
     dataIndex: 'total_cases',
     key: 'total_cases',
     width: 80,
+    align: 'right' as const,
   },
   {
     title: '7天通过率',
     dataIndex: 'pass_rate_7d',
     key: 'pass_rate_7d',
     width: 100,
-    render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '-',
+    align: 'right' as const,
+    render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '—',
   },
   {
     title: 'Flaky',
     dataIndex: 'flaky_cases',
     key: 'flaky_cases',
     width: 80,
+    align: 'right' as const,
     render: (count: number) => count > 0 ? <Tag color="volcano">{count}</Tag> : <Tag>0</Tag>,
   },
   {
@@ -209,6 +255,7 @@ const OWNER_COLUMNS = [
     dataIndex: 'pending_failures',
     key: 'pending_failures',
     width: 80,
+    align: 'right' as const,
     render: (count: number) => count > 0 ? <Tag color="error">{count}</Tag> : <Tag>0</Tag>,
   },
 ]
@@ -219,6 +266,7 @@ const MODULE_COLUMNS = [
     dataIndex: 'module_name',
     key: 'module_name',
     width: 150,
+    ellipsis: true,
   },
   {
     title: '负责人',
@@ -232,22 +280,25 @@ const MODULE_COLUMNS = [
     dataIndex: 'total_cases',
     key: 'total_cases',
     width: 80,
+    align: 'right' as const,
   },
   {
     title: '7天通过率',
     dataIndex: 'pass_rate_7d',
     key: 'pass_rate_7d',
     width: 100,
-    render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '-',
+    align: 'right' as const,
+    render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '—',
   },
   {
     title: '健康分',
     dataIndex: 'health_score',
     key: 'health_score',
     width: 80,
+    align: 'right' as const,
     render: (score: number | null, record: ModuleHealthItem) => (
       <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>
-        {score != null ? Math.round(score) : '-'}
+        {score != null ? Math.round(score) : '—'}
       </span>
     ),
   },
@@ -256,6 +307,7 @@ const MODULE_COLUMNS = [
     dataIndex: 'flaky_count',
     key: 'flaky_count',
     width: 80,
+    align: 'right' as const,
     render: (count: number) => count > 0 ? <Tag color="volcano">{count}</Tag> : '0',
   },
   {
@@ -263,6 +315,7 @@ const MODULE_COLUMNS = [
     dataIndex: 'pending_failures',
     key: 'pending_failures',
     width: 80,
+    align: 'right' as const,
     render: (count: number) => count > 0 ? <Tag color="error">{count}</Tag> : '0',
   },
 ]
@@ -287,8 +340,8 @@ interface TabActiveProps {
 }
 
 const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
-  const { data: overview, isLoading: overviewLoading } = useTestOverview(7, active)
-  const { data: suites, isLoading: suitesLoading } = useTestSuites(active)
+  const { data: overview, isLoading: overviewLoading, isFetching: overviewFetching } = useTestOverview(7, active)
+  const { data: suites, isLoading: suitesLoading, isFetching: suitesFetching } = useTestSuites(active)
   const chart = useChartTheme()
 
   const radarData = useMemo(() => {
@@ -325,8 +378,16 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
 
   return (
     <div className="ws-stack">
-      <Spin spinning={overviewLoading}>
-        <div className="ws-kpi-band ws-kpi-band--cols-7 test-overview-kpi-band">
+      {overviewLoading && !overview ? (
+        <section className="ws-section-card">
+          <LoadingState layout="section" label="正在加载测试概览" />
+        </section>
+      ) : (
+        <div
+          className="ws-kpi-band ws-kpi-band--cols-7 test-overview-kpi-band"
+          aria-busy={overviewFetching}
+        >
+          {overviewFetching && <RefreshProgress label="正在刷新测试概览" />}
           <Statistic
             title="健康评分"
             value={overview?.health_score?.overall != null ? Math.round(overview.health_score.overall) : 0}
@@ -364,10 +425,11 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
             valueStyle={{ color: (overview?.stale_case_count ?? 0) > 0 ? 'var(--status-warning)' : 'var(--status-success)' }}
           />
         </div>
-      </Spin>
+      )}
 
-      <div className="ws-bento-5-7">
-        <section className="ws-section-card test-health-card">
+      <div className="ws-bento-5-7 ws-bento-align-start">
+        <section className="ws-section-card test-health-card" aria-busy={overviewFetching}>
+          {overviewFetching && overview && <RefreshProgress label="正在刷新健康度雷达图" />}
           <div className="ws-section-header">
             <div className="ws-section-header__copy">
               <h3 className="ws-section-title">
@@ -394,12 +456,24 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
 
           <div className="ws-section-body test-health-body">
             <div className="ws-chart-stage test-radar-stage">
-              {radarData ? (
-                <ResponsiveContainer width="100%" height={250}>
-                  <RadarChart data={radarData} outerRadius="72%">
+              {overviewLoading && !overview ? (
+                <LoadingState layout="section" label="正在加载健康度数据" />
+              ) : radarData ? (
+                <ResponsiveContainer width="100%" height={224}>
+                  <RadarChart data={radarData} outerRadius="74%">
                     <PolarGrid stroke={chart.grid} />
-                    <PolarAngleAxis dataKey="metric" tick={{ fill: chart.textSecondary }} />
-                    <PolarRadiusAxis angle={54} domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fill: chart.textSecondary }} axisLine={false} />
+                    <PolarAngleAxis dataKey="metric" tick={{ fill: chart.textSecondary, fontSize: 12 }} />
+                    <PolarRadiusAxis
+                      angle={90}
+                      domain={[0, 100]}
+                      tickCount={5}
+                      tick={false}
+                      axisLine={false}
+                    />
+                    <RechartsTooltip
+                      {...rechartsTooltipProps(chart)}
+                      formatter={(val: number) => [`${val}%`, '健康度']}
+                    />
                     <Radar name="健康度" dataKey="value" stroke={chart.primary} strokeWidth={2} fill={chart.primary} fillOpacity={0.18} dot={{ r: 3, fill: chart.primary, strokeWidth: 0 }} isAnimationActive={false} />
                   </RadarChart>
                 </ResponsiveContainer>
@@ -458,7 +532,8 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
           </div>
         </section>
 
-        <section className="ws-section-card ws-section-card--flush test-suites-card">
+        <section className="ws-section-card ws-section-card--flush test-suites-card" aria-busy={suitesFetching}>
+          {suitesFetching && !suitesLoading && <RefreshProgress label="正在刷新套件分布" />}
           <div className="ws-section-header">
             <div className="ws-section-header__copy">
               <h3 className="ws-section-title">套件分布</h3>
@@ -473,11 +548,12 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
             ) : null}
           </div>
           <div className="ws-section-body">
-            {suites?.length || suitesLoading ? (
-              <div className="ws-table-scroll" tabIndex={0} aria-label="套件分布表格">
+            {suitesLoading && !suites ? (
+              <LoadingState layout="section" label="正在加载套件分布" />
+            ) : suites?.length ? (
+              <div className="ws-table-scroll" role="region" tabIndex={0} aria-label="套件分布表格">
                 <Table
-                  dataSource={suites || []}
-                  loading={suitesLoading}
+                  dataSource={suites}
                   rowKey={(r: TestSuiteItem) => `${r.suite_name}-${r.hardware}`}
                   pagination={false}
                   columns={SUITE_COLUMNS}
@@ -505,7 +581,7 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
   const [includeStale, setIncludeStale] = useState(false)
   const [caseSortKey, setCaseSortKey] = useState<string | undefined>(undefined)
   const [caseSortOrder, setCaseSortOrder] = useState<'ascend' | 'descend' | undefined>(undefined)
-  const { data: casesData, isLoading: casesLoading } = useTestCases({
+  const { data: casesData, isLoading: casesLoading, isFetching: casesFetching } = useTestCases({
     ...caseFilters,
     sort: caseSortKey && caseSortOrder ? (CASE_SORT_FIELD_MAP[caseSortKey] ?? caseSortKey) : undefined,
     order: caseSortOrder ? (caseSortOrder === 'ascend' ? 'asc' : 'desc') : undefined,
@@ -568,6 +644,7 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
       dataIndex: 'test_name',
       key: 'test_name',
       width: 240,
+      fixed: 'left' as const,
       ellipsis: true,
       render: (name: string, record: TestCaseItem) => (
         <Space size={4}>
@@ -618,12 +695,13 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
       dataIndex: 'health_score',
       key: 'health_score',
       width: 80,
+      align: 'right' as const,
       sorter: true,
       sortOrder: caseSortKey === 'health_score' ? caseSortOrder ?? null : null,
       render: (score: number | null, record: TestCaseItem) => (
         <Tooltip title={`等级: ${record.health_level || '-'}`}>
           <span style={{ color: getHealthColor(record.health_level), fontWeight: 600 }}>
-            {score != null ? Math.round(score) : '-'}
+            {score != null ? Math.round(score) : '—'}
           </span>
         </Tooltip>
       ),
@@ -633,13 +711,15 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
       dataIndex: 'pass_rate_7d',
       key: 'pass_rate_7d',
       width: 80,
-      render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '-',
+      align: 'right' as const,
+      render: (rate: number | null) => rate != null ? `${Math.round(rate * 100)}%` : '—',
     },
     {
       title: 'Flaky率',
       dataIndex: 'flaky_rate',
       key: 'flaky_rate',
       width: 80,
+      align: 'right' as const,
       render: (rate: number) => rate > 0 ? <span style={{ color: 'var(--status-danger)' }}>{Math.round(rate * 100)}%</span> : '0%',
     },
     {
@@ -670,6 +750,7 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
       dataIndex: 'last_pass_duration_seconds',
       key: 'last_pass_duration_seconds',
       width: 110,
+      align: 'right' as const,
       render: (seconds: number | null) => {
         if (seconds == null) return <Text type="secondary">—</Text>
         if (seconds < 60) return `${Math.round(seconds)}s`
@@ -682,6 +763,7 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
       dataIndex: 'lifetime_runs',
       key: 'lifetime_runs',
       width: 90,
+      align: 'right' as const,
       sorter: true,
       sortOrder: caseSortKey === 'lifetime_runs' ? caseSortOrder ?? null : null,
       render: (runs: number, record: TestCaseItem) => (
@@ -695,6 +777,7 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
       dataIndex: 'lifetime_failures',
       key: 'lifetime_failures',
       width: 90,
+      align: 'right' as const,
       sorter: true,
       sortOrder: caseSortKey === 'lifetime_failures' ? caseSortOrder ?? null : null,
       render: (failures: number, record: TestCaseItem) => {
@@ -712,6 +795,7 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
       dataIndex: 'effective_issues_found',
       key: 'effective_issues_found',
       width: 110,
+      align: 'right' as const,
       sorter: true,
       sortOrder: caseSortKey === 'effective_issues_found' ? caseSortOrder ?? null : null,
       render: (count: number, record: TestCaseItem) => {
@@ -730,6 +814,7 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
       dataIndex: 'effective_suspected_test_issue_count',
       key: 'effective_suspected_test_issue_count',
       width: 120,
+      align: 'right' as const,
       sorter: true,
       sortOrder: caseSortKey === 'effective_suspected_test_issue_count' ? caseSortOrder ?? null : null,
       render: (count: number) => {
@@ -848,7 +933,8 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
         </div>
       </div>
 
-      <section className="ws-section-card ws-section-card--flush">
+      <section className="ws-section-card ws-section-card--flush" aria-busy={casesFetching}>
+        {casesFetching && !casesLoading && <RefreshProgress label="正在刷新测试用例" />}
         <div className="ws-section-header">
           <div className="ws-section-header__copy">
             <h3 className="ws-section-title">测试用例列表</h3>
@@ -862,22 +948,25 @@ const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
           )}
         </div>
         <div className="ws-section-body">
-          <div className="ws-table-scroll" tabIndex={0} aria-label="测试用例列表">
-            <Table
-              dataSource={casesData?.items || []}
-              loading={casesLoading}
-              rowKey="id"
-              columns={caseColumns}
-              onChange={handleCasesTableChange}
-              pagination={{
-                current: casePage,
-                total: casesData?.total || 0,
-                pageSize: 20,
-                showTotal: (total) => `共 ${total} 条`,
-              }}
-              scroll={{ x: 1830 }}
-            />
-          </div>
+          {casesLoading && !casesData ? (
+            <LoadingState layout="section" label="正在加载测试用例" />
+          ) : (
+            <div className={casesFetching ? 'ws-table-scroll ws-stale' : 'ws-table-scroll'} role="region" tabIndex={0} aria-label="测试用例列表">
+              <Table
+                dataSource={casesData?.items || []}
+                rowKey="id"
+                columns={caseColumns}
+                onChange={handleCasesTableChange}
+                pagination={{
+                  current: casePage,
+                  total: casesData?.total || 0,
+                  pageSize: 20,
+                  showTotal: (total) => `共 ${total} 条`,
+                }}
+                scroll={{ x: 1830 }}
+              />
+            </div>
+          )}
         </div>
       </section>
 
@@ -979,7 +1068,7 @@ const FlakyTab = memo(function FlakyTab({ active }: TabActiveProps) {
   const [flakyPage, setFlakyPage] = useState(1)
   const [flakySortKey, setFlakySortKey] = useState<string | undefined>(undefined)
   const [flakySortOrder, setFlakySortOrder] = useState<'ascend' | 'descend' | undefined>(undefined)
-  const { data: flakyData, isLoading: flakyLoading } = useFlakyCases({
+  const { data: flakyData, isLoading: flakyLoading, isFetching: flakyFetching } = useFlakyCases({
     sort: flakySortKey && flakySortOrder ? flakySortKey : undefined,
     order: flakySortOrder ? (flakySortOrder === 'ascend' ? 'asc' : 'desc') : undefined,
     page: flakyPage,
@@ -1010,7 +1099,8 @@ const FlakyTab = memo(function FlakyTab({ active }: TabActiveProps) {
   }, [])
 
   return (
-    <section className="ws-section-card ws-section-card--flush">
+    <section className="ws-section-card ws-section-card--flush" aria-busy={flakyFetching}>
+      {flakyFetching && !flakyLoading && <RefreshProgress label="正在刷新 Flaky 用例" />}
       <div className="ws-section-header">
         <div className="ws-section-header__copy">
           <h3 className="ws-section-title">Flaky 用例</h3>
@@ -1024,31 +1114,34 @@ const FlakyTab = memo(function FlakyTab({ active }: TabActiveProps) {
         )}
       </div>
       <div className="ws-section-body">
-        <div className="ws-table-scroll" tabIndex={0} aria-label="Flaky 用例列表">
-          <Table
-            dataSource={flakyData?.items || []}
-            loading={flakyLoading}
-            rowKey={(r: FlakyCaseDetail) => r.test_name}
-            columns={flakyColumns}
-            onChange={handleFlakyTableChange}
-            pagination={{
-              current: flakyPage,
-              total: flakyData?.total || 0,
-              pageSize: 20,
-              showTotal: (total) => `共 ${total} 条`,
-            }}
-            scroll={{ x: 1200 }}
-          />
-        </div>
+        {flakyLoading && !flakyData ? (
+          <LoadingState layout="section" label="正在加载 Flaky 用例" />
+        ) : (
+          <div className={flakyFetching ? 'ws-table-scroll ws-stale' : 'ws-table-scroll'} role="region" tabIndex={0} aria-label="Flaky 用例列表">
+            <Table
+              dataSource={flakyData?.items || []}
+              rowKey={(r: FlakyCaseDetail) => r.test_name}
+              columns={flakyColumns}
+              onChange={handleFlakyTableChange}
+              pagination={{
+                current: flakyPage,
+                total: flakyData?.total || 0,
+                pageSize: 20,
+                showTotal: (total) => `共 ${total} 条`,
+              }}
+              scroll={{ x: 1120 }}
+            />
+          </div>
+        )}
       </div>
     </section>
   )
 })
 
 const FailuresTab = memo(function FailuresTab({ active }: TabActiveProps) {
-  const { data: breakdown, isLoading: breakdownLoading } = useFailureBreakdown({ days: 30 }, active)
-  const { data: owners, isLoading: ownersLoading } = useOwnerMatrix(active)
-  const { data: modules, isLoading: modulesLoading } = useModuleHealth(active)
+  const { data: breakdown, isLoading: breakdownLoading, isFetching: breakdownFetching } = useFailureBreakdown({ days: 30 }, active)
+  const { data: owners, isLoading: ownersLoading, isFetching: ownersFetching } = useOwnerMatrix(active)
+  const { data: modules, isLoading: modulesLoading, isFetching: modulesFetching } = useModuleHealth(active)
 
   return (
     <div className="ws-stack">
@@ -1059,41 +1152,45 @@ const FailuresTab = memo(function FailuresTab({ active }: TabActiveProps) {
             <p className="ws-section-subtitle">近 30 天测试失败归因分布与噪音评估</p>
           </div>
         </div>
-        <Spin spinning={breakdownLoading}>
-          {breakdown ? (
-            <div className="ws-kpi-band ws-kpi-band--cols-4 test-failures-kpi-band">
-              <Statistic
-                title="开发代码Bug"
-                value={breakdown.product_bug}
-                suffix={` (${Math.round(breakdown.product_bug_ratio * 100)}%)`}
-                valueStyle={{ color: 'var(--status-danger)' }}
-              />
-              <Statistic
-                title="基础设施"
-                value={breakdown.infrastructure}
-                suffix={` (${Math.round(breakdown.infrastructure_ratio * 100)}%)`}
-                valueStyle={{ color: 'var(--status-warning)' }}
-              />
-              <Statistic title="测试Bug" value={breakdown.test_bug} />
-              <Statistic
-                title="噪音率"
-                value={Math.round(breakdown.noise_ratio * 100)}
-                suffix="%"
-                valueStyle={{ color: breakdown.noise_ratio > 0.5 ? 'var(--status-danger)' : 'var(--status-success)' }}
-              />
+        {breakdownLoading && !breakdown ? (
+          <section className="ws-section-card">
+            <LoadingState layout="section" label="正在加载失败分类" />
+          </section>
+        ) : breakdown ? (
+          <div className="ws-kpi-band ws-kpi-band--cols-4 test-failures-kpi-band" aria-busy={breakdownFetching}>
+            {breakdownFetching && <RefreshProgress label="正在刷新失败分类" />}
+            <Statistic
+              title="开发代码Bug"
+              value={breakdown.product_bug}
+              suffix={` (${Math.round(breakdown.product_bug_ratio * 100)}%)`}
+              valueStyle={{ color: 'var(--status-danger)' }}
+            />
+            <Statistic
+              title="基础设施"
+              value={breakdown.infrastructure}
+              suffix={` (${Math.round(breakdown.infrastructure_ratio * 100)}%)`}
+              valueStyle={{ color: 'var(--status-warning)' }}
+            />
+            <Statistic title="测试Bug" value={breakdown.test_bug} />
+            <Statistic
+              title="噪音率"
+              value={Math.round(breakdown.noise_ratio * 100)}
+              suffix="%"
+              valueStyle={{ color: breakdown.noise_ratio > 0.5 ? 'var(--status-danger)' : 'var(--status-success)' }}
+            />
+          </div>
+        ) : (
+          <section className="ws-section-card">
+            <div className="ws-section-body">
+              <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
             </div>
-          ) : (
-            <section className="ws-section-card">
-              <div className="ws-section-body">
-                <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
-              </div>
-            </section>
-          )}
-        </Spin>
+          </section>
+        )}
       </div>
 
-      <div className="ws-bento-2col">
-        <section className="ws-section-card ws-section-card--flush">
+      <div className="ws-bento-2col ws-bento-align-start">
+        <section className="ws-section-card ws-section-card--flush" aria-busy={ownersFetching}>
+          {ownersFetching && !ownersLoading && <RefreshProgress label="正在刷新责任矩阵" />}
           <div className="ws-section-header">
             <div className="ws-section-header__copy">
               <h3 className="ws-section-title">责任矩阵</h3>
@@ -1108,20 +1205,24 @@ const FailuresTab = memo(function FailuresTab({ active }: TabActiveProps) {
             ) : null}
           </div>
           <div className="ws-section-body">
-            <div className="ws-table-scroll" tabIndex={0} aria-label="责任矩阵表格">
-              <Table
-                dataSource={owners || []}
-                loading={ownersLoading}
-                rowKey={(r: OwnerMatrixItem) => r.owner || 'unassigned'}
-                columns={OWNER_COLUMNS}
-                pagination={false}
-                scroll={{ x: 660 }}
-              />
-            </div>
+            {ownersLoading && !owners ? (
+              <LoadingState layout="section" label="正在加载责任矩阵" />
+            ) : (
+              <div className="ws-table-scroll" role="region" tabIndex={0} aria-label="责任矩阵表格">
+                <Table
+                  dataSource={owners || []}
+                  rowKey={(r: OwnerMatrixItem) => r.owner || 'unassigned'}
+                  columns={OWNER_COLUMNS}
+                  pagination={false}
+                  scroll={{ x: 660 }}
+                />
+              </div>
+            )}
           </div>
         </section>
 
-        <section className="ws-section-card ws-section-card--flush">
+        <section className="ws-section-card ws-section-card--flush" aria-busy={modulesFetching}>
+          {modulesFetching && !modulesLoading && <RefreshProgress label="正在刷新模块健康度" />}
           <div className="ws-section-header">
             <div className="ws-section-header__copy">
               <h3 className="ws-section-title">模块健康度</h3>
@@ -1136,16 +1237,19 @@ const FailuresTab = memo(function FailuresTab({ active }: TabActiveProps) {
             ) : null}
           </div>
           <div className="ws-section-body">
-            <div className="ws-table-scroll" tabIndex={0} aria-label="模块健康度表格">
-              <Table
-                dataSource={modules || []}
-                loading={modulesLoading}
-                rowKey={(r: ModuleHealthItem) => r.module_name}
-                columns={MODULE_COLUMNS}
-                pagination={false}
-                scroll={{ x: 690 }}
-              />
-            </div>
+            {modulesLoading && !modules ? (
+              <LoadingState layout="section" label="正在加载模块健康度" />
+            ) : (
+              <div className="ws-table-scroll" role="region" tabIndex={0} aria-label="模块健康度表格">
+                <Table
+                  dataSource={modules || []}
+                  rowKey={(r: ModuleHealthItem) => r.module_name}
+                  columns={MODULE_COLUMNS}
+                  pagination={false}
+                  scroll={{ x: 690 }}
+                />
+              </div>
+            )}
           </div>
         </section>
       </div>

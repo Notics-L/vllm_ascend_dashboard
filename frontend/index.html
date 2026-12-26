@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>vLLM Ascend Dashboard</title>
 
     <script>
@@ -34,19 +35,21 @@
       /* Apply font-feature-settings globally */
       html {
         font-feature-settings: "ss01" on;
+        color-scheme: light;
+        background-color: #f4f7fb;
       }
 
       html[data-workspace-theme="realDark"] {
         color-scheme: dark;
-        background-color: #101724;
-        --surface-canvas: #101724;
-        --surface-raised: #1d293e;
-        --surface-subtle: #243046;
-        --text-primary: #f0f5ff;
-        --text-secondary: #c4d2e8;
-        --text-tertiary: #a1b2cf;
-        --border-subtle: #ffffff1c;
-        --border-strong: #ffffff38;
+        background-color: #0f1624;
+        --surface-canvas: #0f1624;
+        --surface-raised: #192538;
+        --surface-subtle: #202f46;
+        --text-primary: #eef4ff;
+        --text-secondary: #c1cfe5;
+        --text-tertiary: #93a6c4;
+        --border-subtle: rgba(255, 255, 255, 0.11);
+        --border-strong: rgba(255, 255, 255, 0.21);
       }
     </style>
   </head>
