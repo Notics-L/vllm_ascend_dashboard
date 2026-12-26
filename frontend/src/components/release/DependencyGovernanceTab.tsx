@@ -19,6 +19,7 @@ import {
   SafetyOutlined,
 } from '@ant-design/icons'
 import {
+  backfillPythonConstraints,
   getDependencyGovernance,
   type DependencyGovernanceResult,
   type DependencyGovernanceRow,
@@ -30,6 +31,7 @@ const { Text } = Typography
 interface DependencyGovernanceTabProps {
   workflowId?: number
   branch?: string
+  onOpenGovernance?: () => void
 }
 
 const statusColor: Record<string, string> = {
@@ -56,8 +58,10 @@ const downloadCsv = (filename: string, rows: Array<Array<unknown>>) => {
 export default function DependencyGovernanceTab({
   workflowId,
   branch,
+  onOpenGovernance,
 }: DependencyGovernanceTabProps) {
   const [loading, setLoading] = useState(false)
+  const [backfilling, setBackfilling] = useState(false)
   const [data, setData] = useState<DependencyGovernanceResult | null>(null)
   const [statusFilter, setStatusFilter] = useState<string | undefined>()
 
@@ -137,6 +141,30 @@ export default function DependencyGovernanceTab({
     )
   }
 
+  const handleBackfill = async () => {
+    if (!workflowId) return
+    setBackfilling(true)
+    try {
+      const result = await backfillPythonConstraints({
+        workflow_id: workflowId,
+        days: 90,
+        limit: 100,
+      })
+      if (result.error) {
+        message.warning(result.error)
+      } else {
+        message.success(
+          `Python 约束回填完成：更新 ${result.updated} 条，重算预检 ${result.recomputed} 条，跳过 ${result.skipped} 条，失败 ${result.failed} 条`,
+        )
+      }
+      await load()
+    } catch {
+      message.error('Python 约束回填失败')
+    } finally {
+      setBackfilling(false)
+    }
+  }
+
   if (!workflowId) {
     return (
       <Card bordered={false}>
@@ -192,6 +220,18 @@ export default function DependencyGovernanceTab({
         title={<span><SafetyOutlined /> 版本矩阵与声明基线{branch ? `（${branch}）` : ''}</span>}
         extra={
           <Space>
+            <Button
+              size="small"
+              loading={backfilling}
+              onClick={handleBackfill}
+            >
+              回填历史 Python 约束
+            </Button>
+            {onOpenGovernance && (
+              <Button size="small" onClick={onOpenGovernance}>
+                前往基线治理
+              </Button>
+            )}
             <Select
               size="small"
               allowClear
@@ -290,6 +330,26 @@ export default function DependencyGovernanceTab({
                 </Text>
               ),
             },
+            {
+              title: '关联预检 finding',
+              width: 240,
+              render: (_, row) => {
+                const related = row.related_findings || []
+                if (related.length === 0) {
+                  return <Text type="secondary">—</Text>
+                }
+                return (
+                  <Space direction="vertical" size={2}>
+                    <Tag color={related.some((item) => item.severity === 'block') ? 'red' : 'orange'}>
+                      {related.length} 项
+                    </Tag>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {related[0].message || related[0].rule_name || '—'}
+                    </Text>
+                  </Space>
+                )
+              },
+            },
           ]}
         />
       </Card>
@@ -338,6 +398,16 @@ export default function DependencyGovernanceTab({
               },
               { title: '原因', dataIndex: 'reason' },
               { title: '建议', dataIndex: 'suggested_action', width: 180 },
+              {
+                title: '关联 finding',
+                width: 220,
+                render: (_, row: DependencyGovernanceResult['upgrade_candidates'][number]) => {
+                  const related = row.related_findings || []
+                  return related.length
+                    ? <Text style={{ fontSize: 12 }}>{related[0].message || related[0].rule_name || '—'}</Text>
+                    : <Text type="secondary">—</Text>
+                },
+              },
             ]}
           />
         )}

@@ -1965,6 +1965,14 @@ export interface DependencyGovernanceRow {
   resolved_versions: string[]
   status: string
   reasons: string[]
+  related_findings?: Array<{
+    rule_name?: string | null
+    severity?: string | null
+    status?: string | null
+    message?: string | null
+    left_component?: string | null
+    right_component?: string | null
+  }>
 }
 
 export interface DependencyGovernanceResult {
@@ -1980,6 +1988,7 @@ export interface DependencyGovernanceResult {
     approved_versions: string[]
     reason: string
     suggested_action: string
+    related_findings?: DependencyGovernanceRow['related_findings']
   }>
   exemptions: Array<{
     id: string
@@ -2000,6 +2009,14 @@ export interface DependencyGovernanceResult {
     commit_sha?: string
     generated_at?: string | null
   } | null
+  latest_preflight?: {
+    id: number
+    status: string
+    commit_sha?: string
+    created_at?: string | null
+    findings_count: number
+  } | null
+  python_version_findings?: DependencyGovernanceRow['related_findings']
 }
 
 export const getDependencyGovernance = async (
@@ -2011,5 +2028,23 @@ export const getDependencyGovernance = async (
     '/release-management/third-party/dependency-governance',
     { params: { workflow_id: workflowId, branch, days } },
   )
+  return response.data
+}
+
+export const backfillPythonConstraints = async (params: {
+  workflow_id?: number
+  days?: number
+  limit?: number
+} = {}) => {
+  const response = await api.post<{
+    candidates: number
+    updated: number
+    recomputed: number
+    skipped: number
+    failed: number
+    error?: string | null
+  }>('/release-management/third-party/backfill-python-constraints', null, {
+    params,
+  })
   return response.data
 }

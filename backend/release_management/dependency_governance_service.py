@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
@@ -10,11 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
     ReleaseBuildRun,
+    ReleasePreflightResult,
     ReleaseSnapshot,
     ReleaseSnapshotItem,
     ReleaseSnapshotItemSource,
     ReleaseThirdPartyBaseline,
     ReleaseThirdPartyDependency,
+    ReleaseWorkflow,
 )
 from release_management.release_exemption_store import list_exemptions
 
@@ -158,6 +161,46 @@ async def get_dependency_governance(
         })
 
     names = sorted(set(baseline_map) | set(declared_by) | set(resolved_by))
+    preflight_stmt = select(ReleasePreflightResult).where(
+        ReleasePreflightResult.workflow_id == workflow_id
+    )
+    if branch:
+        preflight_stmt = preflight_stmt.where(
+            ReleasePreflightResult.branch == branch
+        )
+    latest_preflight = (await db.execute(
+        preflight_stmt.order_by(ReleasePreflightResult.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    report_findings = (
+        (latest_preflight.report or {}).get("findings") or []
+        if latest_preflight else []
+    )
+    compact_findings: list[dict[str, Any]] = []
+    findings_by_component: dict[str, list[dict[str, Any]]] = {}
+    python_version_findings: list[dict[str, Any]] = []
+    for finding in report_findings:
+        if not isinstance(finding, dict):
+            continue
+        compact = {
+            "rule_name": finding.get("rule_name"),
+            "severity": finding.get("severity"),
+            "status": finding.get("status"),
+            "message": finding.get("message"),
+            "left_component": finding.get("left_component"),
+            "right_component": finding.get("right_component"),
+        }
+        compact_findings.append(compact)
+        if compact["rule_name"] == "python-version-mismatch":
+            python_version_findings.append(compact)
+        for component in (
+            finding.get("left_component"),
+            finding.get("right_component"),
+        ):
+            if component:
+                findings_by_component.setdefault(
+                    str(component).lower(), []
+                ).append(compact)
+
     matrix: list[dict[str, Any]] = []
     upgrade_candidates: list[dict[str, Any]] = []
     for name in names:
@@ -204,6 +247,11 @@ async def get_dependency_governance(
             "resolved_versions": resolved_versions,
             "status": status,
             "reasons": reasons,
+            "related_findings": (
+                python_version_findings
+                if name.lower() == "python"
+                else findings_by_component.get(name.lower(), [])
+            ),
         }
         matrix.append(row)
         if status == "超出基线":
@@ -219,6 +267,7 @@ async def get_dependency_governance(
                     f"评估升级至 {suggested}" if suggested
                     else "更新组件基线或调整当前版本"
                 ),
+                "related_findings": findings_by_component.get(name.lower(), []),
             })
 
     exemptions = await list_exemptions(db, include_expired=True)
@@ -229,6 +278,18 @@ async def get_dependency_governance(
         "matrix": matrix,
         "upgrade_candidates": upgrade_candidates,
         "exemptions": exemptions,
+        "latest_preflight": (
+            {
+                "id": latest_preflight.id,
+                "status": latest_preflight.status,
+                "commit_sha": latest_preflight.commit_sha,
+                "created_at": latest_preflight.created_at.isoformat()
+                if latest_preflight.created_at else None,
+                "findings_count": len(compact_findings),
+            }
+            if latest_preflight else None
+        ),
+        "python_version_findings": python_version_findings,
         "latest_declared": (
             {
                 "commit_sha": declared_snapshot.commit_sha,
@@ -245,4 +306,108 @@ async def get_dependency_governance(
             }
             if resolved_snapshot else None
         ),
+    }
+
+
+async def backfill_python_constraints(
+    db: AsyncSession,
+    *,
+    workflow_id: int | None = None,
+    days: int = 90,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """为历史声明快照补充 pyproject/build.sh Python 约束并重算预检。"""
+    from infrastructure.clients.github_client import GitHubClient
+    from infrastructure.core.github_credentials import global_github_configured
+    from release_management.collector import select_dependency_files
+    from release_management.dependency_parser import (
+        extract_python_version_constraints,
+    )
+    from release_management.preflight_service import PreflightService
+
+    if not global_github_configured():
+        return {
+            "candidates": 0,
+            "updated": 0,
+            "recomputed": 0,
+            "skipped": 0,
+            "failed": 0,
+            "error": "未配置 GitHub 凭证",
+        }
+    since = datetime.now(UTC) - timedelta(days=max(1, days))
+    stmt = select(ReleaseSnapshot).where(
+        ReleaseSnapshot.phase == "declared",
+        ReleaseSnapshot.generated_at >= since,
+    )
+    if workflow_id is not None:
+        stmt = stmt.where(ReleaseSnapshot.workflow_id == workflow_id)
+    snapshots = list((await db.execute(
+        stmt.order_by(ReleaseSnapshot.generated_at.desc()).limit(limit)
+    )).scalars().all())
+    clients: dict[tuple[str, str], GitHubClient] = {}
+    updated_snapshots: list[ReleaseSnapshot] = []
+    skipped = 0
+    failed = 0
+    try:
+        for snapshot in snapshots:
+            env = snapshot.env_context if isinstance(snapshot.env_context, dict) else {}
+            if env.get("python_constraints"):
+                skipped += 1
+                continue
+            workflow = await db.get(ReleaseWorkflow, snapshot.workflow_id)
+            if not workflow or not workflow.repo_owner or not workflow.repo_name:
+                skipped += 1
+                continue
+            key = (workflow.repo_owner, workflow.repo_name)
+            client = clients.get(key)
+            if client is None:
+                client = GitHubClient(owner=key[0], repo=key[1])
+                clients[key] = client
+            try:
+                paths = await client.list_repository_tree(snapshot.commit_sha)
+                target_paths = [
+                    path for path in paths
+                    if select_dependency_files([path])
+                ]
+                files: dict[str, str] = {}
+                for path in target_paths[:10]:
+                    files[path] = await client.get_repository_file_content(
+                        path, snapshot.commit_sha
+                    )
+                constraints = extract_python_version_constraints(files)
+            except Exception:  # noqa: BLE001
+                failed += 1
+                continue
+            if not constraints:
+                skipped += 1
+                continue
+            new_env = dict(env)
+            new_env["python_constraints"] = constraints
+            snapshot.env_context = new_env
+            snapshot.updated_at = datetime.now(UTC)
+            updated_snapshots.append(snapshot)
+        await db.commit()
+    finally:
+        for client in clients.values():
+            await client.close()
+
+    recomputed = 0
+    for snapshot in updated_snapshots:
+        try:
+            result = await PreflightService(db).preflight_by_commit(
+                workflow_id=snapshot.workflow_id,
+                commit_sha=snapshot.commit_sha,
+                created_by="backfill:python-constraints",
+            )
+            if result:
+                recomputed += 1
+        except Exception:  # noqa: BLE001
+            failed += 1
+    return {
+        "candidates": len(snapshots),
+        "updated": len(updated_snapshots),
+        "recomputed": recomputed,
+        "skipped": skipped,
+        "failed": failed,
+        "error": None,
     }

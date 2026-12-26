@@ -4664,7 +4664,11 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       key: 'dependency-governance',
       label: <span><FolderOpenOutlined /> 依赖治理</span>,
       children: (
-        <DependencyGovernanceTab workflowId={wfId} branch={branch} />
+        <DependencyGovernanceTab
+          workflowId={wfId}
+          branch={branch}
+          onOpenGovernance={() => setActiveTab('governance')}
+        />
       ),
     },
   ]

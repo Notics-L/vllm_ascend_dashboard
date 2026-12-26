@@ -918,6 +918,23 @@ async def get_third_party_dependency_governance(
     )
 
 
+@router.post("/release-management/third-party/backfill-python-constraints")
+async def backfill_third_party_python_constraints(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int | None = Query(None),
+    days: int = Query(90, ge=1, le=365),
+    limit: int = Query(100, ge=1, le=1000),
+):
+    from release_management.dependency_governance_service import (
+        backfill_python_constraints,
+    )
+
+    return await backfill_python_constraints(
+        db, workflow_id=workflow_id, days=days, limit=limit
+    )
+
+
 @router.get("/release-management/third-party/baselines/auto")
 async def list_auto_baselines(
     db: DbSession,
