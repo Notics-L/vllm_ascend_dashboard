@@ -13,7 +13,7 @@ from contributor_board.scoring_engine import (
 )
 from contributor_board.service import ContributorBoardService
 from contributor_board.policy_engine import PolicyAction, evaluate_policy
-from collector.contributor_sync import ContributorSyncCollector
+from collector.contributor_sync import ContributorSyncCollector, _ensure_utc
 from scheduler.service import _next_incremental_since
 
 
@@ -191,3 +191,12 @@ def test_multi_sort_applies_all_rules_in_order():
     )
     assert [row.review_count for row in rows] == [9, 5, 5]
     assert [row.pr_merged for row in rows] == [0, 1, 3]
+
+
+def test_naive_since_is_normalized_before_comparison_with_github_timestamps():
+    naive = datetime(2026, 12, 10, 0, 0)
+    aware = _ensure_utc(naive)
+    github_time = datetime(2026, 12, 11, 8, 30, tzinfo=UTC)
+    assert aware is not None
+    assert aware.tzinfo is not None
+    assert aware < github_time

@@ -97,6 +97,15 @@ def _max_dt(left, right):
     return max(left, right)
 
 
+def _ensure_utc(value: datetime | None) -> datetime | None:
+    """统一成 UTC aware，避免与 GitHub 返回的 aware 时间直接比较时报错。"""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 def _empty_profile() -> dict[str, Any]:
     """新建一个空的贡献者画像聚合桶。"""
     return {
@@ -184,6 +193,8 @@ class ContributorSyncCollector:
             since = datetime(2025, 1, 1, tzinfo=UTC)
         if until is None:
             until = datetime.now(UTC)
+        since = _ensure_utc(since)
+        until = _ensure_utc(until)
 
         self._profile_since = None if full_resync else since
         self._full_sync = bool(full_resync)
@@ -1692,7 +1703,7 @@ class ContributorSyncCollector:
         if not dt_string:
             return None
         try:
-            return datetime.fromisoformat(str(dt_string).replace("Z", "+00:00"))
+            return _ensure_utc(datetime.fromisoformat(str(dt_string).replace("Z", "+00:00")))
         except (ValueError, TypeError) as e:
             logger.warning("Failed to parse datetime '%s': %s", dt_string, e)
             return None
