@@ -649,6 +649,8 @@ export default function CompatGateTab() {
               placeholder="不配置则依赖冲突与指标异常仅告警"
               options={[
                 { value: 'dependency-conflict', label: '依赖约束冲突（dependency-conflict）' },
+                { value: 'baseline-version', label: '组件版本超出基线（baseline-version）' },
+                { value: 'python-version-mismatch', label: 'Python 版本校验不一致（python-version-mismatch）' },
                 { value: 'metric-anomaly', label: '指标异常（metric-anomaly）' },
                 { value: 'stage-consistency', label: '阶段一致性（stage-consistency）' },
               ]}

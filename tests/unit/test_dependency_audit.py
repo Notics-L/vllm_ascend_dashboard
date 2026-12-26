@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from release_management.dependency_audit import (
+    audit_baseline_versions,
     audit_dependency_constraints,
     audit_python_version_consistency,
     build_declared_roots,
@@ -304,3 +305,32 @@ class TestPythonVersionConsistency:
         assert len(findings) == 1
         assert findings[0]["rule_name"] == "python-version-mismatch"
         assert findings[0]["left_component"] == "python"
+
+
+class TestBaselineVersionAudit:
+    def test_version_outside_baseline_is_flagged(self):
+        baselines = [
+            SimpleNamespace(
+                component_name="CANN",
+                approved_versions="9.1,9.2",
+                min_version="9.1",
+                max_version="9.2",
+                is_active=True,
+            ),
+        ]
+        findings = audit_baseline_versions(baselines, {"CANN": "8.5"})
+        assert len(findings) == 1
+        assert findings[0]["rule_name"] == "baseline-version"
+        assert findings[0]["left_component"] == "CANN"
+
+    def test_version_inside_baseline_passes(self):
+        baselines = [
+            SimpleNamespace(
+                component_name="CANN",
+                approved_versions="9.1,9.2",
+                min_version="9.1",
+                max_version="9.2",
+                is_active=True,
+            ),
+        ]
+        assert audit_baseline_versions(baselines, {"CANN": "9.2"}) == []

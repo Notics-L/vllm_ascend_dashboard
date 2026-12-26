@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -21,6 +22,7 @@ from release_management.dependency_resolver import to_pypi_name
 
 RULE_NAME = "dependency-conflict"
 PYTHON_VERSION_RULE_NAME = "python-version-mismatch"
+BASELINE_RULE_NAME = "baseline-version"
 
 
 def normalize_package_name(raw: str | None) -> str | None:
@@ -198,6 +200,90 @@ def audit_python_version_consistency(items: list[Any]) -> list[dict[str, Any]]:
                 confidence=0.85,
                 rule_name=PYTHON_VERSION_RULE_NAME,
             ))
+    return findings
+
+
+def _baseline_allowed(
+    version: str,
+    *,
+    approved: list[str],
+    min_version: str | None,
+    max_version: str | None,
+) -> tuple[bool, str | None]:
+    if not approved and not min_version and not max_version:
+        return True, None
+    if approved and version in approved:
+        return True, None
+    try:
+        parsed = Version(version)
+    except InvalidVersion:
+        return True, None
+    if min_version:
+        try:
+            if parsed < Version(min_version):
+                return False, f"低于基线最低版本 {min_version}"
+        except InvalidVersion:
+            pass
+    if max_version:
+        try:
+            if parsed > Version(max_version):
+                return False, f"高于基线最高版本 {max_version}"
+        except InvalidVersion:
+            pass
+    if approved:
+        return False, "当前版本不在 approved_versions 列表内"
+    return True, None
+
+
+def audit_baseline_versions(
+    baselines: list[Any],
+    versions: dict[str, str],
+) -> list[dict[str, Any]]:
+    """检查实际组件版本是否超出启用状态的组件基线。"""
+    findings: list[dict[str, Any]] = []
+    for baseline in baselines:
+        if not _get(baseline, "is_active", True):
+            continue
+        component = _get(baseline, "component_name")
+        if not component:
+            continue
+        actual = versions.get(str(component))
+        if not actual:
+            continue
+        raw_approved = str(_get(baseline, "approved_versions") or "")
+        approved = [
+            part for part in re.split(r"[,;，；\s]+", raw_approved.strip())
+            if part
+        ]
+        min_version = _get(baseline, "min_version")
+        max_version = _get(baseline, "max_version")
+        allowed, reason = _baseline_allowed(
+            str(actual),
+            approved=approved,
+            min_version=min_version,
+            max_version=max_version,
+        )
+        if allowed:
+            continue
+        findings.append(_finding(
+            package=str(component),
+            right="baseline",
+            message=(
+                f"{component} 当前版本 {actual} 超出基线范围："
+                f"{reason or '未匹配允许版本'}"
+            ),
+            evidence={
+                "kind": "baseline_version",
+                "component": component,
+                "actual_version": actual,
+                "approved_versions": approved,
+                "min_version": min_version,
+                "max_version": max_version,
+                "reason": reason,
+            },
+            confidence=0.9,
+            rule_name=BASELINE_RULE_NAME,
+        ))
     return findings
 
 

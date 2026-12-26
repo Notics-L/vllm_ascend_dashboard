@@ -17,6 +17,7 @@ from infrastructure.persistence.models import (
     ReleasePreflightResult,
     ReleaseSnapshot,
     ReleaseSnapshotItem,
+    ReleaseThirdPartyBaseline,
     ReleaseWorkflow,
 )
 from release_management.compat_engine import (
@@ -26,6 +27,7 @@ from release_management.compat_engine import (
     summarize,
 )
 from release_management.dependency_audit import (
+    audit_baseline_versions,
     audit_dependency_constraints,
     build_declared_roots,
 )
@@ -284,6 +286,12 @@ class PreflightService:
         matrix_findings = evaluate_matrix(
             await load_matrix_entries(self.db), versions
         )
+        baseline_rows = list((await self.db.execute(
+            select(ReleaseThirdPartyBaseline).where(
+                ReleaseThirdPartyBaseline.is_active.is_(True)
+            )
+        )).scalars().all())
+        baseline_findings = audit_baseline_versions(baseline_rows, versions)
         repo_owner, repo_name = await self._workflow_repo(workflow_id)
         rules = await self._active_rules(repo_owner, repo_name)
 
@@ -301,8 +309,10 @@ class PreflightService:
                 extra_findings.extend(matrix_findings)
                 if "resolved" not in items_by_phase:
                     extra_findings.extend(dependency_findings)
+                    extra_findings.extend(baseline_findings)
             if snapshot.phase == "resolved":
                 extra_findings.extend(dependency_findings)
+                extra_findings.extend(baseline_findings)
             metric_phase = (
                 "observed" if "observed" in items_by_phase
                 else "resolved" if "resolved" in items_by_phase

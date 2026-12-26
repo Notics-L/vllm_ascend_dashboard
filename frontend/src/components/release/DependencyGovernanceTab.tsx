@@ -4,10 +4,14 @@ import {
   Card,
   Col,
   Empty,
+  Form,
+  Input,
+  Modal,
   Row,
   Select,
   Space,
   Statistic,
+  Switch,
   Table,
   Tag,
   Typography,
@@ -20,6 +24,7 @@ import {
 } from '@ant-design/icons'
 import {
   backfillPythonConstraints,
+  createOrUpdateBaseline,
   getDependencyGovernance,
   type DependencyGovernanceResult,
   type DependencyGovernanceRow,
@@ -64,6 +69,10 @@ export default function DependencyGovernanceTab({
   const [backfilling, setBackfilling] = useState(false)
   const [data, setData] = useState<DependencyGovernanceResult | null>(null)
   const [statusFilter, setStatusFilter] = useState<string | undefined>()
+  const [baselineModalOpen, setBaselineModalOpen] = useState(false)
+  const [editingComponent, setEditingComponent] = useState<string | null>(null)
+  const [savingBaseline, setSavingBaseline] = useState(false)
+  const [baselineForm] = Form.useForm()
 
   const load = useCallback(async () => {
     if (!workflowId) {
@@ -141,6 +150,74 @@ export default function DependencyGovernanceTab({
     )
   }
 
+  const handleExportReport = () => {
+    if (!data) return
+    const sections: unknown[][] = [
+      ['## 治理摘要'],
+      ['工作流', data.workflow_id],
+      ['分支', data.branch || '全部'],
+      ['组件矩阵数', data.matrix.length],
+      ['升级候选数', data.upgrade_candidates.length],
+      ['生效豁免数', data.exemptions.filter((item) => item.active).length],
+      ['最近预检状态', data.latest_preflight?.status || '—'],
+      [],
+      ['## 版本矩阵'],
+      ['组件', '状态', '解析版本', '声明约束', '基线最低', '基线最高', '允许版本', '关联 finding', '说明'],
+      ...data.matrix.map((row) => [
+        row.component_name,
+        row.status,
+        row.resolved_versions.join('; '),
+        row.declared_constraints
+          .map((item) => `${item.version_constraint || item.public_version || item.raw_version || ''} (${(item.source_files || []).join('; ')})`)
+          .join(' | '),
+        row.min_version || '',
+        row.max_version || '',
+        row.approved_versions.join('; '),
+        (row.related_findings || [])
+          .map((item) => `${item.rule_name || ''}: ${item.message || ''}`)
+          .join(' | '),
+        row.reasons.join('；') || row.notes || '',
+      ]),
+      [],
+      ['## 升级候选'],
+      ['组件', '当前版本', '基线范围', '原因', '建议', '关联 finding'],
+      ...data.upgrade_candidates.map((item) => [
+        item.component_name,
+        item.current_versions.join('; '),
+        `${item.min_version || '—'} ~ ${item.max_version || '—'}`,
+        item.reason,
+        item.suggested_action,
+        (item.related_findings || [])
+          .map((finding) => `${finding.rule_name || ''}: ${finding.message || ''}`)
+          .join(' | '),
+      ]),
+      [],
+      ['## Python 版本校验 finding'],
+      ['规则', '级别', '消息'],
+      ...(data.python_version_findings || []).map((finding) => [
+        finding.rule_name || '',
+        finding.severity || '',
+        finding.message || '',
+      ]),
+      [],
+      ['## 门禁例外清单'],
+      ['状态', '范围', '作用域值', '规则', '原因', '审批人', '到期'],
+      ...data.exemptions.map((item) => [
+        item.active ? '生效中' : '已过期',
+        item.scope_type,
+        item.scope_value,
+        item.rule || '整条',
+        item.reason,
+        item.approved_by,
+        item.expires_at || '',
+      ]),
+    ]
+    downloadCsv(
+      `dependency_governance_report_${branch || 'all'}_${new Date().toISOString().slice(0, 10)}.csv`,
+      sections,
+    )
+  }
+
   const handleBackfill = async () => {
     if (!workflowId) return
     setBackfilling(true)
@@ -162,6 +239,51 @@ export default function DependencyGovernanceTab({
       message.error('Python 约束回填失败')
     } finally {
       setBackfilling(false)
+    }
+  }
+
+  const openBaselineModal = (row?: DependencyGovernanceRow) => {
+    setEditingComponent(row?.component_name || null)
+    baselineForm.setFieldsValue({
+      component_name: row?.component_name || '',
+      component_category: row?.component_category || '',
+      approved_versions: (row?.approved_versions || []).join(', '),
+      min_version: row?.min_version || '',
+      max_version: row?.max_version || '',
+      notes: row?.notes || '',
+      is_active: row?.baseline_active ?? true,
+    })
+    setBaselineModalOpen(true)
+  }
+
+  const handleSaveBaseline = async () => {
+    let values: Record<string, unknown>
+    try {
+      values = await baselineForm.validateFields()
+    } catch {
+      return
+    }
+    setSavingBaseline(true)
+    try {
+      await createOrUpdateBaseline({
+        component_name: String(values.component_name || '').trim(),
+        component_category: String(values.component_category || '').trim() || undefined,
+        approved_versions: String(values.approved_versions || '')
+          .split(/[,;，；\s]+/)
+          .map((item) => item.trim())
+          .filter(Boolean),
+        min_version: String(values.min_version || '').trim() || null,
+        max_version: String(values.max_version || '').trim() || null,
+        notes: String(values.notes || '').trim() || null,
+        is_active: Boolean(values.is_active),
+      })
+      message.success('基线保存成功')
+      setBaselineModalOpen(false)
+      await load()
+    } catch {
+      message.error('基线保存失败')
+    } finally {
+      setSavingBaseline(false)
     }
   }
 
@@ -222,6 +344,13 @@ export default function DependencyGovernanceTab({
           <Space>
             <Button
               size="small"
+              type="primary"
+              onClick={() => openBaselineModal()}
+            >
+              新建基线
+            </Button>
+            <Button
+              size="small"
               loading={backfilling}
               onClick={handleBackfill}
             >
@@ -243,6 +372,9 @@ export default function DependencyGovernanceTab({
             />
             <Button size="small" icon={<DownloadOutlined />} onClick={handleExportMatrix}>
               导出矩阵 CSV
+            </Button>
+            <Button size="small" icon={<DownloadOutlined />} onClick={handleExportReport}>
+              导出治理报告
             </Button>
             <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
               刷新
@@ -349,6 +481,20 @@ export default function DependencyGovernanceTab({
                   </Space>
                 )
               },
+            },
+            {
+              title: '操作',
+              width: 100,
+              render: (_, row) => (
+                <Button
+                  size="small"
+                  type="link"
+                  style={{ paddingInline: 0 }}
+                  onClick={() => openBaselineModal(row)}
+                >
+                  编辑基线
+                </Button>
+              ),
             },
           ]}
         />
@@ -457,6 +603,54 @@ export default function DependencyGovernanceTab({
           />
         )}
       </Card>
+
+      <Modal
+        title={editingComponent ? `编辑基线：${editingComponent}` : '新建基线'}
+        open={baselineModalOpen}
+        onCancel={() => setBaselineModalOpen(false)}
+        onOk={() => void handleSaveBaseline()}
+        confirmLoading={savingBaseline}
+        okText="保存"
+        destroyOnClose
+      >
+        <Form
+          form={baselineForm}
+          layout="vertical"
+          initialValues={{ is_active: true }}
+        >
+          <Form.Item
+            name="component_name"
+            label="组件名称"
+            rules={[{ required: true, message: '请输入组件名称' }]}
+          >
+            <Input disabled={Boolean(editingComponent)} placeholder="例如 CANN" />
+          </Form.Item>
+          <Form.Item name="component_category" label="组件分类">
+            <Input placeholder="例如 core / framework" />
+          </Form.Item>
+          <Form.Item name="approved_versions" label="允许版本列表">
+            <Input placeholder="逗号分隔，例如 8.5, 9.1, 9.2" />
+          </Form.Item>
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item name="min_version" label="最低版本">
+                <Input placeholder="例如 8.5" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="max_version" label="最高版本">
+                <Input placeholder="例如 9.3" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="notes" label="备注">
+            <Input.TextArea rows={2} placeholder="例外原因、适用分支或计划升级时间" />
+          </Form.Item>
+          <Form.Item name="is_active" label="启用基线" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   )
 }
