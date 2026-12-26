@@ -1107,6 +1107,7 @@ async def get_third_party_metrics_trend(
     days: int = Query(30, ge=1, le=180),
     status: str | None = Query(None),
     event: str | None = Query(None),
+    offset_days: int = Query(0, ge=0, le=365),
 ):
     """镜像体积 / 构建时长 / 依赖体积趋势与异常点。"""
     from release_management.release_metric_service import metrics_trend
@@ -1118,6 +1119,7 @@ async def get_third_party_metrics_trend(
         days=days,
         run_status=status,
         event=event,
+        offset_days=offset_days,
     )
 
 

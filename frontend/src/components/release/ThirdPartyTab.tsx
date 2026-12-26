@@ -1268,6 +1268,12 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
   const [trendStatus, setTrendStatus] = useState<string | undefined>()
   const [trendEvent, setTrendEvent] = useState<string | undefined>()
   const [repairingDurations, setRepairingDurations] = useState(false)
+  const [compareBranch, setCompareBranch] = useState<string | undefined>()
+  const [compareMetrics, setCompareMetrics] = useState<MetricsTrendResult | null>(null)
+  const [prevMetrics, setPrevMetrics] = useState<MetricsTrendResult | null>(null)
+  const [compareMetric, setCompareMetric] = useState<
+    'image_size' | 'duration' | 'dependency_size'
+  >('duration')
   const [riskDimensionType, setRiskDimensionType] = useState<'all' | 'rule' | 'component'>('all')
   const [riskDimensionName, setRiskDimensionName] = useState('')
   const [inspectionPanels, setInspectionPanels] = useState<string[]>([])
@@ -1383,6 +1389,39 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       .then(setMetricsTrend)
       .catch(() => setMetricsTrend(null))
   }, [wfId, branch, trendDays, trendStatus, trendEvent])
+
+  useEffect(() => {
+    if (!wfId) {
+      setPrevMetrics(null)
+      return
+    }
+    getThirdPartyMetricsTrend(
+      wfId,
+      branch,
+      trendDays,
+      trendStatus,
+      trendEvent,
+      trendDays,
+    )
+      .then(setPrevMetrics)
+      .catch(() => setPrevMetrics(null))
+  }, [wfId, branch, trendDays, trendStatus, trendEvent])
+
+  useEffect(() => {
+    if (!wfId || !compareBranch) {
+      setCompareMetrics(null)
+      return
+    }
+    getThirdPartyMetricsTrend(
+      wfId,
+      compareBranch,
+      trendDays,
+      trendStatus,
+      trendEvent,
+    )
+      .then(setCompareMetrics)
+      .catch(() => setCompareMetrics(null))
+  }, [wfId, compareBranch, trendDays, trendStatus, trendEvent])
 
   useEffect(() => {
     getReleaseRuntimeConfig()
@@ -3413,6 +3452,70 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
     }))
     : (metricsTrend?.preflight_trend || [])
 
+  const branchCompareData = useMemo(() => {
+    if (!metricsTrend || !compareMetrics) return []
+    const aggregate = (points: Array<{ date: string; value: number | null }>) => {
+      const buckets = new Map<string, { sum: number; count: number }>()
+      for (const point of points) {
+        if (point.value == null) continue
+        const day = point.date.slice(0, 5)
+        const bucket = buckets.get(day) || { sum: 0, count: 0 }
+        bucket.sum += point.value
+        bucket.count += 1
+        buckets.set(day, bucket)
+      }
+      return new Map(
+        Array.from(buckets.entries()).map(([day, bucket]) => [
+          day,
+          bucket.sum / bucket.count,
+        ]),
+      )
+    }
+    const currentSeries = metricsTrend[compareMetric] || []
+    const compareSeries = compareMetrics[compareMetric] || []
+    const currentByDay = aggregate(currentSeries)
+    const compareByDay = aggregate(compareSeries)
+    const convert = (value: number | undefined) => {
+      if (value == null) return null
+      if (compareMetric === 'duration') return Math.round((value / 60) * 10) / 10
+      if (compareMetric === 'image_size') {
+        return Math.round((value / 1024 / 1024 / 1024) * 100) / 100
+      }
+      return Math.round((value / 1024 / 1024) * 10) / 10
+    }
+    const days = Array.from(
+      new Set([...currentByDay.keys(), ...compareByDay.keys()])
+    ).sort()
+    return days.map((day) => ({
+      date: day,
+      current: convert(currentByDay.get(day)),
+      compare: convert(compareByDay.get(day)),
+    }))
+  }, [metricsTrend, compareMetrics, compareMetric])
+
+  const wowSummary = useMemo(() => {
+    const current = metricsTrend?.summary
+    const previous = prevMetrics?.summary
+    if (!current || !previous) return null
+    const successDelta = (
+      current.success_rate != null && previous.success_rate != null
+    )
+      ? (current.success_rate - previous.success_rate) * 100
+      : null
+    const durationDelta = (
+      current.avg_duration_seconds != null
+      && previous.avg_duration_seconds != null
+    )
+      ? current.avg_duration_seconds - previous.avg_duration_seconds
+      : null
+    return {
+      successDelta,
+      durationDelta,
+      blockDelta: current.preflight_block - previous.preflight_block,
+      warnDelta: current.preflight_warn - previous.preflight_warn,
+    }
+  }, [metricsTrend, prevMetrics])
+
   const healthTrendTab = (
     <div>
       <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
@@ -3531,6 +3634,103 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               />
             </Col>
           </Row>
+        </Card>
+      )}
+      {wowSummary && (
+        <Card bordered={false} size="small" style={{ marginBottom: 16 }}>
+          <Space wrap size={24}>
+            <Text strong>环比上期（近 {trendDays} 天）</Text>
+            <Text>
+              成功率{' '}
+              {wowSummary.successDelta == null
+                ? '—'
+                : `${wowSummary.successDelta >= 0 ? '+' : ''}${wowSummary.successDelta.toFixed(1)} 个百分点`}
+            </Text>
+            <Text>
+              平均构建时长{' '}
+              {wowSummary.durationDelta == null
+                ? '—'
+                : `${wowSummary.durationDelta >= 0 ? '+' : ''}${Math.round(wowSummary.durationDelta / 60)} 分钟`}
+            </Text>
+            <Text>
+              预检阻断 {wowSummary.blockDelta >= 0 ? '+' : ''}{wowSummary.blockDelta}
+            </Text>
+            <Text>
+              预检告警 {wowSummary.warnDelta >= 0 ? '+' : ''}{wowSummary.warnDelta}
+            </Text>
+          </Space>
+        </Card>
+      )}
+      {sharedBranches.length > 1 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><BranchesOutlined /> 分支对比</span>}
+          extra={
+            <Space>
+              <Select
+                size="small"
+                allowClear
+                value={compareBranch}
+                onChange={setCompareBranch}
+                placeholder="选择对比分支"
+                style={{ width: 180 }}
+                options={sharedBranches
+                  .filter((item) => item.name !== branch)
+                  .map((item) => ({ value: item.name, label: item.name }))}
+              />
+              <Select
+                size="small"
+                value={compareMetric}
+                onChange={setCompareMetric}
+                style={{ width: 130 }}
+                options={[
+                  { value: 'image_size', label: '镜像体积' },
+                  { value: 'duration', label: '构建时长' },
+                  { value: 'dependency_size', label: '依赖体积' },
+                ]}
+              />
+            </Space>
+          }
+        >
+          {!compareBranch ? (
+            <Text type="secondary">选择另一个分支后，按天对比同一指标变化。</Text>
+          ) : branchCompareData.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无对比数据" />
+          ) : (
+            <div style={{ height: 260 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={branchCompareData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="date" fontSize={12} />
+                  <YAxis
+                    fontSize={12}
+                    unit={{
+                      image_size: 'GB',
+                      duration: 'min',
+                      dependency_size: 'MB',
+                    }[compareMetric]}
+                  />
+                  <RechartsTooltip />
+                  <Line
+                    type="monotone"
+                    dataKey="current"
+                    name={branch || '当前分支'}
+                    stroke="#5B50F5"
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="compare"
+                    name={compareBranch}
+                    stroke="#FA8C16"
+                    connectNulls
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </Card>
       )}
       {metricsTrend && (metricsTrend.image_size.length > 0 || metricsTrend.dependency_size.length > 0) && (
@@ -4222,6 +4422,60 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
               </BarChart>
             </ResponsiveContainer>
           </div>
+        </Card>
+      )}
+      {metricsTrend?.combined_risk_runs && metricsTrend.combined_risk_runs.length > 0 && (
+        <Card
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          title={<span><ExclamationCircleOutlined /> 指标异常且预检阻断的构建</span>}
+        >
+          <Table
+            size="small"
+            pagination={false}
+            rowKey="run_id"
+            dataSource={metricsTrend.combined_risk_runs}
+            columns={[
+              { title: '时间', dataIndex: 'date', width: 130 },
+              {
+                title: '指标异常',
+                dataIndex: 'anomaly_metrics',
+                render: (metrics: string[]) => (
+                  <Space size={4} wrap>
+                    {metrics.map((metric) => (
+                      <Tag key={metric} color="red">
+                        {{
+                          image_size: '镜像体积',
+                          duration: '构建时长',
+                          dependency_size: '依赖总体积',
+                        }[metric] || metric}
+                      </Tag>
+                    ))}
+                  </Space>
+                ),
+              },
+              {
+                title: '预检',
+                dataIndex: 'preflight_status',
+                width: 80,
+                render: (status: string) => <Tag color="red">{status}</Tag>,
+              },
+              {
+                title: '操作',
+                width: 120,
+                render: (_: unknown, record: { run_id: number }) => (
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => handleTrendDrill(record.run_id)}
+                  >
+                    查看该次体检
+                  </Button>
+                ),
+              },
+            ]}
+          />
         </Card>
       )}
       {metricsTrend && metricsTrend.anomalies.length > 0 && (

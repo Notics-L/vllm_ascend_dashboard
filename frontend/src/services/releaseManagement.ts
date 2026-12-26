@@ -1441,6 +1441,13 @@ export interface MetricsTrendResult {
     avg_duration_seconds: number | null
     avg_image_size: number | null
   }>
+  combined_risk_runs?: Array<{
+    run_id: number
+    github_run_id: number
+    date: string
+    anomaly_metrics: string[]
+    preflight_status: string
+  }>
   anomalies: Array<{
     run_id: number
     github_run_id: number
@@ -1460,11 +1467,13 @@ export const getThirdPartyMetricsTrend = async (
   days = 30,
   status?: string,
   event?: string,
+  offsetDays = 0,
 ) => {
   const params: Record<string, unknown> = { workflow_id: workflowId, days }
   if (branch) params.branch = branch
   if (status) params.status = status
   if (event) params.event = event
+  if (offsetDays) params.offset_days = offsetDays
   const response = await api.get<MetricsTrendResult>('/release-management/third-party/metrics-trend', { params })
   return response.data
 }

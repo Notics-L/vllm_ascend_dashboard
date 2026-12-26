@@ -175,7 +175,7 @@ export default function ReleaseManagement() {
   const [jobPageSize, setJobPageSize] = useState(10)
   const [jobStatusFilter, setJobStatusFilter] = useState('all')
   const [jobKeyword, setJobKeyword] = useState('')
-  const [activeTab, setActiveTab] = useState('sync-manage')
+  const [activeTab, setActiveTab] = useState('third-party')
   const activeTabRef = useRef(activeTab)
   activeTabRef.current = activeTab
 
@@ -520,7 +520,8 @@ export default function ReleaseManagement() {
         activeKey={activeTab}
         onChange={setActiveTab}
         size="large"
-        items={[
+        items={(() => {
+          const items = [
           /* 1. 同步管理 — 数据仓库同步入口（含子Tab） */
           {
             key: 'sync-manage',
@@ -888,7 +889,13 @@ export default function ReleaseManagement() {
           { key: 'comparison', label: <><GlobalOutlined /> 多工作流对比</>, children: <ComparisonTab /> },
           { key: 'third-party', label: <><SafetyOutlined /> 三方件监控</>, children: <ThirdPartyTab selectedIds={selectedWfId ? [selectedWfId] : null} workflows={workflows} /> },
           { key: 'ai-evaluation', label: <><ExperimentOutlined /> AI 评估</>, children: <AIEvaluationTab selectedIds={selectedWfId ? [selectedWfId] : null} workflows={workflows} /> },
-        ]}
+          ]
+          const order = ['third-party', 'build', 'comparison', 'ai-evaluation', 'sync-manage']
+          const orderMap = new Map(order.map((key, index) => [key, index]))
+          return [...items].sort(
+            (a, b) => (orderMap.get(String(a.key)) ?? 99) - (orderMap.get(String(b.key)) ?? 99),
+          )
+        })()}
       />
 
       {/* Run Detail Modal */}
