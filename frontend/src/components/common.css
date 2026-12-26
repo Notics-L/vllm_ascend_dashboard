@@ -44,7 +44,7 @@
 
 /* Page Header */
 .stripe-page-header {
-  margin-bottom: 20px;
+  margin-bottom: var(--ws-gap, 16px);
   text-align: left;
 }
 
@@ -58,12 +58,13 @@
 
 .stripe-page-header .stripe-page-title {
   font-family: var(--font-primary);
-  font-size: 24px;
+  font-size: var(--fs-page);
   font-weight: 600;
+  line-height: 28px;
   color: var(--text-primary);
-  margin: 0 0 4px !important;
+  margin: 0 0 2px !important;
   font-feature-settings: "ss01" on;
-  letter-spacing: var(--tracking-section);
+  letter-spacing: -0.01em;
   display: flex;
   align-items: center;
   gap: var(--space-10);
@@ -82,10 +83,64 @@
 .stripe-page-header .stripe-page-description {
   display: block;
   font-family: var(--font-primary);
-  font-size: 14px;
+  font-size: var(--fs-table);
   font-weight: var(--weight-regular);
+  line-height: 20px;
   color: var(--text-tertiary);
   font-feature-settings: "ss01" on;
+}
+
+/* Canonical page header: sits directly on the canvas (no panel), title + meta left, actions right. */
+.ws-page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-inline-size: 0;
+}
+
+.ws-page-header__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  flex: 1 1 280px;
+}
+
+.ws-page-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font: 600 var(--fs-page)/28px var(--font-primary);
+  letter-spacing: -0.01em;
+}
+
+.ws-page-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+/* Keep previous data visible while refetching; dim it calmly instead of blanking. */
+.ws-stale {
+  opacity: 0.72;
+  transition: opacity var(--motion-fast) ease;
 }
 
 /* Page Content */
@@ -281,12 +336,14 @@
   text-decoration: underline;
 }
 
-.stripe-action-link .anticon {
-  transition: transform 150ms ease;
-}
+@media (prefers-reduced-motion: no-preference) {
+  .stripe-action-link .anticon {
+    transition: transform var(--motion-base) ease;
+  }
 
-.stripe-action-link:hover .anticon {
-  transform: translateX(2px);
+  .stripe-action-link:hover .anticon {
+    transform: translateX(2px);
+  }
 }
 
 /* Card Grid */
@@ -445,7 +502,7 @@
   }
 
   .stripe-page-header .stripe-page-title {
-    font-size: 20px;
+    font-size: 18px;
   }
 }
 
@@ -494,16 +551,16 @@
   inline-size: 100%;
   min-inline-size: 0;
   padding: 10px 14px;
-  border-radius: var(--ws-radius-md, 12px);
+  border-radius: var(--ws-radius-md, 10px);
   background: var(--ws-band-surface);
   border: 1px solid var(--panel-border);
   box-shadow: var(--glass-shadow);
-  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+  transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 
 .ws-command-bar--subtle {
   background: var(--surface-subtle);
-  border-color: var(--border-subtle);
+  border-color: var(--hairline);
   box-shadow: none;
 }
 
@@ -511,7 +568,7 @@
   position: sticky;
   inset-block-start: var(--ws-sticky-top, 70px);
   z-index: 25;
-  background: var(--surface-raised);
+  background: var(--surface-elevated);
   border-color: var(--border-subtle);
   box-shadow: var(--shadow-md);
 }
@@ -531,13 +588,9 @@
 
   @container ws-sticky scroll-state(stuck: top) {
     .ws-command-bar {
-      background: var(--surface-raised);
+      background: var(--surface-elevated);
       border-color: var(--border-strong);
       box-shadow: var(--shadow-md);
-    }
-
-    [data-workspace-theme="realDark"] .ws-command-bar {
-      background: var(--surface-elevated);
     }
   }
 }
@@ -565,7 +618,7 @@
 .ws-command-bar__divider {
   inline-size: 0;
   block-size: 20px;
-  border-inline-start: 1px solid var(--border-subtle);
+  border-inline-start: 1px solid var(--hairline);
   flex: none;
 }
 
@@ -722,7 +775,7 @@
   min-inline-size: 0;
   background: var(--ws-band-surface);
   border: 1px solid var(--panel-border);
-  border-radius: var(--ws-radius, 16px);
+  border-radius: var(--ws-radius, 12px);
   box-shadow: var(--glass-shadow);
   overflow: clip;
 }
@@ -757,7 +810,7 @@
 button.ws-kpi-item {
   cursor: pointer;
   min-block-size: 44px;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 @media (hover: hover) {
@@ -767,7 +820,7 @@ button.ws-kpi-item {
 }
 
 :is(.ws-kpi-item--interactive, button.ws-kpi-item):focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -3px;
   z-index: 1;
 }
@@ -800,7 +853,7 @@ button.ws-kpi-item {
 .ws-kpi-value {
   color: var(--ws-kpi-value-color, var(--text-primary));
   font-family: var(--font-numeric);
-  font-size: 24px;
+  font-size: var(--fs-kpi);
   font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.02em;
@@ -919,33 +972,40 @@ button.ws-kpi-item {
   min-inline-size: 0;
   background: var(--panel-surface);
   border: 1px solid var(--panel-border);
-  border-radius: var(--ws-radius, 16px);
+  border-radius: var(--ws-radius, 12px);
   box-shadow: var(--glass-shadow);
   overflow: clip;
   contain: style;
 }
 
+/* Clickable panels: the edge sharpens on hover; the surface never lifts. */
 .ws-card-interactive {
-  transition: border-color 160ms ease-out, box-shadow 180ms ease-out, background-color 140ms ease-out;
+  transition: border-color var(--motion-fast) ease-out, background-color var(--motion-fast) ease-out;
 }
 
 @media (hover: hover) {
   .ws-card-interactive:hover {
     border-color: var(--brand-200);
-    box-shadow: var(--shadow-md);
   }
 }
 
 .ws-card-interactive:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-.ws-section-card--subtle,
-.ws-section-card .ws-section-card {
+/* L1-inner: a section inside a section shares the parent surface. */
+.ws-section-card--subtle {
   background: var(--surface-subtle);
-  border-color: var(--border-subtle);
-  border-radius: var(--ws-radius-md, 12px);
+  border-color: var(--hairline);
+  border-radius: var(--ws-radius-md, 10px);
+  box-shadow: none;
+}
+
+.ws-section-card .ws-section-card {
+  background: transparent;
+  border-color: var(--hairline);
+  border-radius: var(--ws-radius-md, 10px);
   box-shadow: none;
 }
 
@@ -956,7 +1016,7 @@ button.ws-kpi-item {
   flex-wrap: wrap;
   gap: 8px 16px;
   min-inline-size: 0;
-  padding: 14px 20px;
+  padding: 12px 20px;
   border-block-end: 1px solid var(--border-divider);
 }
 
@@ -980,7 +1040,7 @@ button.ws-kpi-item {
   gap: 8px;
   min-inline-size: 0;
   color: var(--text-primary);
-  font-size: 15px;
+  font-size: var(--fs-section);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -1058,7 +1118,7 @@ button.ws-kpi-item {
 }
 
 .ws-table-scroll:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -1097,96 +1157,43 @@ button.ws-kpi-item {
   color: var(--text-tertiary);
   cursor: pointer;
   vertical-align: middle;
-  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
 @media (hover: hover) {
   .ws-toolbar-info-trigger:hover {
-    color: var(--brand-600);
+    color: var(--brand-text);
     background: var(--brand-50);
-    border-color: color-mix(in srgb, var(--brand-500) 24%, transparent);
+    border-color: color-mix(in srgb, var(--brand-500) 28%, transparent);
   }
 }
 
 .ws-toolbar-info-trigger:focus-visible {
-  color: var(--brand-600);
+  color: var(--brand-text);
   background: var(--brand-50);
-  outline: 2px solid var(--brand-600);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .ws-card-interactive {
-    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 160ms ease-out, box-shadow 180ms ease-out, background-color 140ms ease-out;
-  }
-
-  @media (hover: hover) {
-    .ws-card-interactive:hover {
-      transform: translateY(-1px);
-    }
-  }
-
-  .ws-card-interactive:active {
-    transform: translateY(0) scale(0.992);
-    transition-duration: 70ms;
-  }
-
-  .ws-kpi-item--interactive,
-  button.ws-kpi-item {
-    transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-  }
-
-  :is(.ws-kpi-item--interactive, button.ws-kpi-item):active {
-    transform: scale(0.985);
-    transition-duration: 60ms;
-  }
-
-  .ws-toolbar-info-trigger {
-    transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms ease, background-color 140ms ease, border-color 140ms ease;
-  }
-
-  .ws-toolbar-info-trigger:active {
-    transform: scale(0.94);
-    transition-duration: 60ms;
-  }
-}
+/* Motion policy: no hover lift and no press scale on panels, KPI cells or icon
+   triggers. Feedback is tonal (edge/background), so nothing needs gating here. */
 
 /* ---------- Theme, Contrast & Pointer Safeguards ---------- */
 
-[data-workspace-theme="realDark"] .ws-command-bar--sticky {
-  background: var(--surface-elevated);
-  border-color: var(--border-subtle);
-}
-
 [data-workspace-theme="realDark"] .ws-card-interactive:hover {
   border-color: color-mix(in srgb, var(--brand-500) 42%, transparent);
-  box-shadow: var(--shadow-md);
-}
-
-[data-workspace-theme="realDark"] .ws-card-interactive:focus-visible,
-[data-workspace-theme="realDark"] .ws-toolbar-info-trigger:focus-visible {
-  outline-color: color-mix(in srgb, var(--brand-500, #7cb3ff) 85%, #ffffff);
 }
 
 [data-workspace-theme="realDark"] .ws-toolbar-info-trigger:hover,
 [data-workspace-theme="realDark"] .ws-toolbar-info-trigger:focus-visible {
-  color: var(--brand-700);
   background: var(--brand-100);
   border-color: color-mix(in srgb, var(--brand-500) 34%, transparent);
-}
-
-[data-workspace-theme="realDark"] :is(.ws-kpi-item--interactive, button.ws-kpi-item):focus-visible {
-  outline-color: color-mix(in srgb, var(--brand-500, #7cb3ff) 85%, #ffffff);
 }
 
 [data-workspace-theme="realDark"] .ws-kpi-item.is-active,
 [data-workspace-theme="realDark"] .ws-kpi-item[aria-pressed="true"] {
   background: var(--brand-100);
   box-shadow: inset 0 -2px 0 var(--brand-500);
-}
-
-[data-workspace-theme="realDark"] .ws-section-card .ws-section-card {
-  background: color-mix(in srgb, var(--surface-canvas) 42%, var(--surface-raised));
 }
 
 [data-workspace-theme="realDark"] .ws-section-footer {

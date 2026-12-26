@@ -1,88 +1,43 @@
-/* System Config (/admin/system-config) */
+/* System Config (/admin/system) */
 
 .sysconf-page {
   display: flex;
   flex-direction: column;
 }
 
-/* ---------- Page header ---------- */
-
-.sysconf-page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px 24px;
-  padding: 18px 22px;
-  margin-bottom: 20px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--brand-500) 5%, transparent) 0%, transparent 60%),
-    var(--surface-raised);
-  box-shadow: var(--shadow-card);
-}
-
-.sysconf-page-heading-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-}
-
-.sysconf-page-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  color: var(--brand-600);
-  background: var(--brand-100);
-  flex: none;
-}
-
-.sysconf-page-heading {
-  min-width: 0;
-}
-
-.sysconf-page-title.ant-typography {
-  margin: 0;
-  color: var(--text-primary);
-}
-
-.sysconf-page-subtitle {
-  display: block;
-  margin-top: 4px;
-  color: var(--text-tertiary);
-}
-
 .sysconf-status-alert {
-  margin-bottom: 20px;
+  margin-bottom: 0;
 }
 
-/* ---------- Cards, sections, and dividers ---------- */
-
-.sysconf-card.ant-card {
-  border-color: var(--border-subtle);
+.sysconf-accent-icon {
+  color: var(--brand-text, var(--brand-700));
 }
 
-.sysconf-card .ant-card-head-title .anticon {
-  color: var(--brand-600);
+.sysconf-muted-empty {
+  color: var(--text-tertiary);
+  user-select: none;
 }
+
+/* ---------- Hairline sections & dividers inside L1 panels ---------- */
 
 .sysconf-stack {
   width: 100%;
 }
 
 .sysconf-desc-section {
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline, var(--border-subtle));
 }
 
 .sysconf-desc-section:last-child {
   padding-bottom: 0;
   border-bottom: none;
+}
+
+.sysconf-subsection {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline, var(--border-subtle));
 }
 
 .sysconf-section-header {
@@ -97,37 +52,49 @@
 .sysconf-section-title.ant-typography {
   margin: 0;
   color: var(--text-primary);
+  font-size: var(--fs-section, 15px);
 }
 
 .sysconf-section-title .anticon {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
 }
 
 .sysconf-divider.ant-divider {
   margin: 16px 0;
-  border-block-start-color: var(--border-subtle);
+  border-block-start-color: var(--hairline, var(--border-subtle));
 }
 
-/* ---------- Descriptions & Tables ---------- */
+/* ---------- Hairline Descriptions & Tables ---------- */
 
-.sysconf-descriptions .ant-descriptions-title {
-  color: var(--text-primary);
+.sysconf-descriptions .ant-descriptions-header {
   margin-bottom: 10px;
 }
 
+.sysconf-descriptions .ant-descriptions-title {
+  color: var(--text-primary);
+  font-size: var(--fs-body, 14px);
+  font-weight: 600;
+}
+
+.sysconf-descriptions .ant-descriptions-row > th,
+.sysconf-descriptions .ant-descriptions-row > td {
+  padding-block: 7px;
+  border-bottom: 1px solid var(--hairline, var(--border-subtle));
+}
+
+.sysconf-descriptions .ant-descriptions-row:last-child > th,
+.sysconf-descriptions .ant-descriptions-row:last-child > td {
+  border-bottom: none;
+}
+
 .sysconf-descriptions .ant-descriptions-item-label {
-  background: var(--surface-subtle);
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
+  font-weight: 400;
 }
 
 .sysconf-descriptions .ant-descriptions-item-content {
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
-}
-
-.sysconf-table .ant-table-thead > tr > th {
-  background: var(--surface-subtle);
-  color: var(--text-secondary);
 }
 
 .sysconf-table .ant-table-tbody > tr > td {
@@ -145,69 +112,82 @@
 }
 
 .sysconf-sub-tabs.ant-tabs-top > .ant-tabs-nav::before {
-  border-bottom-color: var(--border-subtle);
+  border-bottom-color: var(--hairline, var(--border-subtle));
 }
 
 .sysconf-sub-tabs.ant-tabs-top > .ant-tabs-nav .ant-tabs-tab {
   padding: 8px 12px;
-  border-radius: 8px 8px 0 0;
 }
 
-/* ---------- Prompt preview & Skill viewer ---------- */
+/* ---------- Prompt preview & Skill viewer (flat hairline L1-inner) ---------- */
 
 .sysconf-prompt-collapse.ant-collapse {
-  background: var(--surface-subtle);
-  border-color: var(--border-subtle);
-  border-radius: 10px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--hairline, var(--border-subtle));
+  border-radius: 0;
 }
 
 .sysconf-prompt-collapse.ant-collapse > .ant-collapse-item {
-  border-bottom-color: var(--border-subtle);
+  border-bottom-color: var(--hairline, var(--border-subtle));
 }
 
 .sysconf-prompt-collapse.ant-collapse > .ant-collapse-item > .ant-collapse-content {
-  background: var(--surface-raised);
-  border-top-color: var(--border-subtle);
+  background: transparent;
+  border-top-color: var(--hairline, var(--border-subtle));
 }
 
 .sysconf-prompt-preview {
   max-height: 200px;
   overflow: auto;
-  padding: 12px 14px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  padding: 10px 14px;
+  border-inline-start: 2px solid var(--hairline-strong, var(--border-strong));
+  background: transparent;
   white-space: pre-wrap;
   color: var(--text-primary);
+  font-size: var(--fs-table, 13px);
 }
 
 .sysconf-skill-content {
-  padding: 16px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  padding: 14px 16px;
+  background: var(--surface-sunken);
+  border-top: 1px solid var(--hairline, var(--border-subtle));
+  border-bottom: 1px solid var(--hairline, var(--border-subtle));
   max-height: 500px;
   overflow-y: auto;
-  font-size: 13px;
-  font-family: monospace;
+  font-size: var(--fs-table, 13px);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
   line-height: 1.6;
   color: var(--text-primary);
 }
 
-/* ---------- Git repo cache cards & action bar ---------- */
+/* ---------- Git repo cache hairline split (L1-inner, zero nested cards) ---------- */
 
-.sysconf-repo-card.ant-card {
-  height: 100%;
-  border-color: var(--border-subtle);
-  background: var(--surface-subtle);
-  border-radius: 12px;
+.sysconf-repo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
 }
 
-.sysconf-repo-card > .ant-card-head {
-  background: transparent;
-  border-bottom-color: var(--border-subtle);
-  min-height: 44px;
+.sysconf-repo-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 4px 20px 4px 0;
+}
+
+.sysconf-repo-item + .sysconf-repo-item {
+  padding: 4px 0 4px 20px;
+  border-inline-start: 1px solid var(--hairline, var(--border-subtle));
+}
+
+.sysconf-repo-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .sysconf-commit-row {
@@ -240,44 +220,21 @@
   margin-bottom: 0;
   margin-top: 20px;
   padding-top: 16px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--hairline, var(--border-subtle));
 }
 
-/* ---------- Soft-tinted tag harmony ---------- */
+/* ---------- Soft-tinted tag harmony (Light + realDark + custom accent) ---------- */
 
 .sysconf-page .ant-tag-default {
   background: var(--surface-subtle);
-  border-color: var(--border-subtle);
+  border-color: var(--hairline, var(--border-subtle));
   color: var(--text-secondary);
 }
 
 .sysconf-page .ant-tag-cyan {
   background: color-mix(in srgb, var(--brand-500) 10%, var(--surface-raised));
   border-color: color-mix(in srgb, var(--brand-500) 24%, var(--border-subtle));
-  color: var(--brand-700);
-}
-
-/* ---------- realDark parity ---------- */
-
-[data-workspace-theme="realDark"] .sysconf-page-header {
-  background: var(--panel-surface);
-  box-shadow: var(--glass-shadow);
-}
-
-[data-workspace-theme="realDark"] .sysconf-page-icon {
-  color: var(--brand-700);
-}
-
-[data-workspace-theme="realDark"] .sysconf-descriptions .ant-descriptions-view,
-[data-workspace-theme="realDark"] .sysconf-descriptions .ant-descriptions-row,
-[data-workspace-theme="realDark"] .sysconf-descriptions .ant-descriptions-item-label,
-[data-workspace-theme="realDark"] .sysconf-descriptions .ant-descriptions-item-content {
-  border-color: var(--border-subtle);
-}
-
-[data-workspace-theme="realDark"] .sysconf-repo-card.ant-card {
-  background: var(--surface-subtle);
-  border-color: var(--border-subtle);
+  color: var(--brand-text, var(--brand-700));
 }
 
 [data-workspace-theme="realDark"] .sysconf-page .ant-tag-purple {
@@ -288,11 +245,21 @@
 [data-workspace-theme="realDark"] .sysconf-page .ant-tag-cyan {
   background: color-mix(in srgb, var(--brand-500) 14%, var(--surface-raised));
   border-color: color-mix(in srgb, var(--brand-500) 32%, var(--border-subtle));
-  color: var(--brand-700);
+  color: var(--brand-text, var(--brand-700));
 }
 
 @media (max-width: 760px) {
-  .sysconf-page-header {
-    padding: 16px;
+  .sysconf-repo-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sysconf-repo-item {
+    padding: 0 0 14px;
+  }
+
+  .sysconf-repo-item + .sysconf-repo-item {
+    padding: 14px 0 0;
+    border-inline-start: 0;
+    border-top: 1px solid var(--hairline, var(--border-subtle));
   }
 }

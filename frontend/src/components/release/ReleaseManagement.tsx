@@ -6,7 +6,6 @@ import './ReleaseManagement.css'
 import {
   Alert,
   Button,
-  Card,
   Collapse,
   DatePicker,
   Descriptions,
@@ -598,8 +597,8 @@ export default function ReleaseManagement() {
                       label: <span><CloudUploadOutlined /> 手动同步</span>,
                       children: (
                         <div className="release-sync-manual ws-stack">
-                          <section className="ws-command-bar ws-command-bar--subtle" aria-label="手动同步配置">
-                            <div className="ws-command-bar__start">
+                          <div className="release-sync-toolbar" role="region" aria-label="手动同步配置">
+                            <div className="release-sync-toolbar__controls">
                               <Radio.Group
                                 value={syncMode}
                                 onChange={(e) => { if (!hasActiveTask) setSyncMode(e.target.value) }}
@@ -649,7 +648,7 @@ export default function ReleaseManagement() {
                                 {workflows.filter((w) => w.enabled).map((w) => (<Option key={w.id} value={w.id} label={w.workflow_name}>{w.workflow_name}</Option>))}
                               </Select>
                             </div>
-                            <div className="ws-command-bar__end">
+                            <div className="release-sync-toolbar__actions">
                               <Button
                                 icon={<GlobalOutlined />}
                                 type={workflows.length > 1 ? 'default' : 'link'}
@@ -670,31 +669,29 @@ export default function ReleaseManagement() {
                                 {activeSyncTask ? '同步中' : '开始'}
                               </Button>
                             </div>
-                          </section>
+                          </div>
 
                           {syncMode === 'full' && (
                             <Alert message="拉取该工作流的全部历史构建记录，耗时较长" type="info" showIcon style={{ fontSize: 13 }} />
                           )}
 
                           {activeSyncTask && (
-                            <section className="ws-section-card ws-section-card--subtle ws-section-card--compact" aria-label="同步任务进度">
-                              <div className="ws-section-body">
-                                <Space style={{ marginBottom: 6 }}>
-                                  {(activeSyncTask.status === 'running' || activeSyncTask.status === 'pending')
-                                    ? <Tag color="processing"><ClockCircleOutlined /> 执行中</Tag>
-                                    : <Tag color="default"><ClockCircleOutlined /> 等待中</Tag>}
-                                  <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-                                    {activeSyncTask.processed_items}/{activeSyncTask.total_items} 构建记录
-                                  </Text>
-                                </Space>
-                                <Progress
-                                  percent={activeSyncTask.progress || 0}
-                                  status={activeSyncTask.status === 'failed' ? 'exception' : 'active'}
-                                  strokeColor={{ '0%': chartPalette.brand, '100%': chartPalette.success }}
-                                  size="small"
-                                />
-                              </div>
-                            </section>
+                            <div className="release-sync-progress" role="region" aria-label="同步任务进度">
+                              <Space style={{ marginBottom: 6 }}>
+                                {(activeSyncTask.status === 'running' || activeSyncTask.status === 'pending')
+                                  ? <Tag color="processing"><ClockCircleOutlined /> 执行中</Tag>
+                                  : <Tag color="default"><ClockCircleOutlined /> 等待中</Tag>}
+                                <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                                  {activeSyncTask.processed_items}/{activeSyncTask.total_items} 构建记录
+                                </Text>
+                              </Space>
+                              <Progress
+                                percent={activeSyncTask.progress || 0}
+                                status={activeSyncTask.status === 'failed' ? 'exception' : 'active'}
+                                strokeColor={{ '0%': chartPalette.brand, '100%': chartPalette.success }}
+                                size="small"
+                              />
+                            </div>
                           )}
 
                           {!selectedWfId && configCheck?.github_configured && (
@@ -706,7 +703,11 @@ export default function ReleaseManagement() {
                     {
                       key: 'history',
                       label: <span><ReloadOutlined /> 同步记录</span>,
-                      children: <SyncHistoryTab />,
+                      children: (
+                        <div className="release-sync-history">
+                          <SyncHistoryTab />
+                        </div>
+                      ),
                     },
                     {
                       key: 'schedule',
@@ -734,7 +735,7 @@ export default function ReleaseManagement() {
                   <RefreshProgress label="正在刷新构建分析数据" />
                 )}
 
-                <section className="ws-command-bar" aria-label="构建分析筛选工具栏">
+                <section className="ws-command-bar release-analysis-bar" aria-label="构建分析筛选工具栏">
                   <div className="ws-command-bar__start">
                     <Space className="release-analysis-filters" wrap size={12} align="center">
                       <Text strong>工作流:</Text>
@@ -809,7 +810,7 @@ export default function ReleaseManagement() {
                       <KPIItem
                         label="总运行次数"
                         value={displayOverview.stats.total}
-                        color="var(--brand-600)"
+                        color="var(--brand-text, var(--brand-700))"
                         sub={`成功 ${displayOverview.stats.successful} / 失败 ${displayOverview.stats.failed}`}
                       />
                       <KPIItem
@@ -821,7 +822,7 @@ export default function ReleaseManagement() {
                       <KPIItem
                         label="平均执行耗时"
                         value={fmtDuration(displayOverview.stats.avg_exec)}
-                        color="var(--brand-600)"
+                        color="var(--brand-text, var(--brand-700))"
                         sub={`最短 ${fmtDuration(displayOverview.stats.min_exec)} / 最长 ${fmtDuration(displayOverview.stats.max_exec)}`}
                       />
                       <KPIItem
@@ -918,7 +919,6 @@ export default function ReleaseManagement() {
                                   rowKey="name"
                                   size="small"
                                   pagination={false}
-                                  bordered
                                   scroll={displayOverview.phase_data.length > 0 ? { x: 320 } : undefined}
                                   columns={[
                                     { title: 'Phase', dataIndex: 'name', key: 'name', render: (v: string) => <Text strong style={{ fontSize: 12 }}>{v}</Text> },
@@ -1189,28 +1189,22 @@ export default function ReleaseManagement() {
               </section>
 
               {runDetailData.run.conclusion_summary && Object.keys(runDetailData.run.conclusion_summary).length > 0 && (
-                <section className="ws-section-card ws-section-card--compact" aria-label="结果汇总">
-                  <div className="ws-section-header">
-                    <div className="ws-section-header__copy">
-                      <h3 className="ws-section-title">结果汇总</h3>
-                    </div>
+                <section className="release-inner-section" aria-label="结果汇总">
+                  <div className="release-inner-section__header">
+                    <h3 className="release-inner-section__title">结果汇总</h3>
                   </div>
-                  <div className="ws-section-body">
-                    <Space wrap>
-                      {Object.entries(runDetailData.run.conclusion_summary).map(([key, val]) => (
-                        <Tag key={key} color={statusPresetColor(key)}>{key}: {val}</Tag>
-                      ))}
-                    </Space>
-                  </div>
+                  <Space wrap>
+                    {Object.entries(runDetailData.run.conclusion_summary).map(([key, val]) => (
+                      <Tag key={key} color={statusPresetColor(key)}>{key}: {val}</Tag>
+                    ))}
+                  </Space>
                 </section>
               )}
 
               {runGroups.length > 0 ? (
-                <section className="ws-section-card" aria-label="Jobs 列表">
-                  <div className="ws-section-header">
-                    <div className="ws-section-header__copy">
-                      <h3 className="ws-section-title">Jobs ({filteredRunGroups.length}/{runGroups.length})</h3>
-                    </div>
+                <section className="release-inner-section" aria-label="Jobs 列表">
+                  <div className="release-inner-section__header">
+                    <h3 className="release-inner-section__title">Jobs ({filteredRunGroups.length}/{runGroups.length})</h3>
                     <div className="ws-section-actions">
                       <Select
                         size="small"
@@ -1236,7 +1230,7 @@ export default function ReleaseManagement() {
                       />
                     </div>
                   </div>
-                  <div className="ws-section-body">
+                  <div>
                     {pagedRunGroups.length > 0 ? (
                       <Collapse
                         key={`jobs-page-${jobPage}-${jobStatusFilter}`}
@@ -1345,27 +1339,32 @@ export default function ReleaseManagement() {
           </Form.Item>
         </Form>
         {discoveredWorkflows.length > 0 && (
-          <Card size="small" variant="outlined" title={`工作流列表 (${discoveredWorkflows.length})`} style={{ marginTop: 16, maxHeight: 360, overflow: 'auto' }}>
-            {discoveredWorkflows.map((w, i) => (
-              <div key={w.id ?? i} style={{ marginBottom: 8, padding: '4px 0', borderBottom: i < discoveredWorkflows.length - 1 ? '1px solid var(--border-subtle)' : 'none' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {w.enabled ? <Tag color="success">已启用</Tag> : <Tag color="default">已禁用</Tag>}
-                  <Tag color="blue">{w.workflow_type || 'other'}</Tag>
-                  <Text strong style={{ fontSize: 13 }}>{w.workflow_name}</Text>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                  <Text type="secondary" style={{ fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {w.workflow_path}
-                  </Text>
-                  {w.last_sync_at && (
-                    <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto', whiteSpace: 'nowrap' }}>
-                      同步: {formatTimezone(w.last_sync_at)}
+          <div className="release-inner-section" style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--hairline, var(--border-subtle))' }}>
+            <div className="release-inner-section__header">
+              <h4 className="release-inner-section__title">工作流列表 ({discoveredWorkflows.length})</h4>
+            </div>
+            <div style={{ maxHeight: 360, overflow: 'auto' }}>
+              {discoveredWorkflows.map((w, i) => (
+                <div key={w.id ?? i} className="release-hairline-row">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {w.enabled ? <Tag color="success">已启用</Tag> : <Tag color="default">已禁用</Tag>}
+                    <Tag color="blue">{w.workflow_type || 'other'}</Tag>
+                    <Text strong style={{ fontSize: 13 }}>{w.workflow_name}</Text>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                    <Text type="secondary" style={{ fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {w.workflow_path}
                     </Text>
-                  )}
+                    {w.last_sync_at && (
+                      <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto', whiteSpace: 'nowrap' }}>
+                        同步: {formatTimezone(w.last_sync_at)}
+                      </Text>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </Card>
+              ))}
+            </div>
+          </div>
         )}
       </Modal>
     </div>

@@ -11,14 +11,18 @@
   color-scheme: light;
   accent-color: var(--brand-600);
 
-  /* Product semantic tokens — Brand & Accent */
+  /* Product semantic tokens — Brand & Accent.
+     Every brand step derives from --accent-base, so a custom accent (set on
+     <html> by appearance.ts / index.html) re-tints the whole product. */
   --accent-base: #1163d8;
-  --brand-50: #f0f6ff;
-  --brand-100: #dfedff;
-  --brand-200: #bfd9ff;
-  --brand-500: #3484f2;
-  --brand-600: #1163d8;
-  --brand-700: #084fb7;
+  --brand-50: color-mix(in srgb, var(--accent-base) 7%, var(--surface-raised));
+  --brand-100: color-mix(in srgb, var(--accent-base) 14%, var(--surface-raised));
+  --brand-200: color-mix(in srgb, var(--accent-base) 26%, var(--surface-raised));
+  --brand-500: color-mix(in srgb, var(--accent-base) 80%, white);
+  --brand-600: var(--accent-base);
+  --brand-700: color-mix(in srgb, var(--accent-base) 87%, black);
+  --on-accent: #fff;
+  --focus-ring: var(--brand-600);
 
   /* Surface scale (Light) */
   --surface-canvas: #f4f7fb;
@@ -28,28 +32,81 @@
   --surface-elevated: #ffffff;
   --surface-hover: #f2f6fc;
   --surface-active: var(--brand-50);
-  --panel-surface: linear-gradient(135deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.80) 52%, rgba(250, 252, 255, 0.92));
-  --panel-border: rgba(255, 255, 255, 0.9);
-  --field-surface: linear-gradient(176deg, rgba(238, 244, 252, 0.55), rgba(255, 255, 255, 0.92) 72%);
-  --glass-blur: blur(18px) saturate(145%);
-  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 0 0 1px rgba(36, 69, 114, 0.095),
-    0 6px 20px -8px rgba(24, 52, 92, 0.10);
-  --action-blue: linear-gradient(165deg, #3887fc, #1062df 48%, #0951c2);
-  --action-shadow: inset 0 1px 1.5px rgba(255, 255, 255, 0.55), inset 0 -2px 5px rgba(128, 202, 255, 0.36),
-    0 1px 2px rgba(17, 88, 196, 0.18), 0 4px 10px rgba(37, 102, 210, 0.16);
+
+  /* L1 panel: one solid surface, one visible hairline edge, one soft shadow. */
+  --panel-surface: var(--surface-raised);
+  --panel-border: var(--border-subtle);
+  --field-surface: var(--surface-raised);
+  --field-shadow: inset 0 1px 1px rgb(18 42 78 / 4%);
+  --glass-blur: blur(14px) saturate(140%);
+  --glass-shadow: 0 1px 2px rgb(18 42 78 / 4%), 0 2px 8px -4px rgb(18 42 78 / 6%);
+
+  /* Hairlines (crisp 1px separation inside surfaces) */
+  --hairline: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --hairline-strong: color-mix(in srgb, var(--text-primary) 16%, transparent);
+
+  /* Chrome glass: reserved for the fixed header (content scrolls beneath it). */
+  --chrome-surface: color-mix(in srgb, var(--surface-raised) 80%, transparent);
+  --chrome-blur: blur(14px) saturate(140%);
+  --sider-surface: color-mix(in srgb, var(--surface-raised) 72%, var(--surface-canvas));
+
+  /* Controls: default buttons, header pills, search triggers. */
+  --control-surface: var(--surface-raised);
+  --control-surface-hover: var(--surface-hover);
+  --control-border: var(--border-subtle);
+  --control-border-hover: var(--border-strong);
+  --control-shadow: 0 1px 1px rgb(18 42 78 / 4%);
+
+  /* Segmented controls and pill tab strips. */
+  --track-surface: var(--surface-sunken);
+  --thumb-surface: var(--surface-raised);
+  --thumb-shadow: 0 0 0 1px var(--hairline), 0 1px 2px rgb(18 42 78 / 8%);
+
+  /* Canvas wash follows the accent so every palette tints the shell correctly. */
+  --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0,
+    color-mix(in srgb, var(--accent-base) 7%, transparent), transparent 70%);
+  --overlay-mask: rgb(15 23 42 / 38%);
+
+  --action-blue: linear-gradient(165deg,
+    color-mix(in srgb, var(--accent-base) 80%, white),
+    var(--accent-base) 48%,
+    color-mix(in srgb, var(--accent-base) 88%, black));
+  --action-shadow: inset 0 1px 1px rgb(255 255 255 / 32%),
+    0 1px 2px color-mix(in srgb, var(--accent-base) 24%, transparent),
+    0 2px 6px color-mix(in srgb, var(--accent-base) 14%, transparent);
+
+  /* Motion */
+  --motion-fast: 120ms;
+  --motion-base: 160ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Dashboard type scale */
+  --fs-meta: 12px;
+  --fs-table: 13px;
+  --fs-body: 14px;
+  --fs-section: 15px;
+  --fs-page: 20px;
+  --fs-kpi: 24px;
+  --fs-kpi-hero: 30px;
 
   /* Text scale */
   --text-primary: #12233f;
   --text-secondary: #415575;
   --text-tertiary: #5f718b;
 
-  /* Status colors + matching soft surfaces & borders */
-  --status-info: var(--brand-600);
+  /* Status colors + matching soft surfaces & borders.
+     Info/running is a fixed semantic blue, decoupled from the user accent, so a
+     rose or orange accent never makes "running" read like "failed". */
+  --info-500: #3484f2;
+  --info-600: #1163d8;
+  --info-text: #084fb7;
+  --brand-text: var(--brand-700);
+  --status-info: var(--info-600);
   --status-success: #107451;
   --status-warning: #a85a06;
   --status-danger: #c53748;
-  --info-surface: var(--brand-50);
-  --info-border: var(--brand-200);
+  --info-surface: #f0f6ff;
+  --info-border: #bfd9ff;
   --success-surface: #ecfdf5;
   --success-border: #bce8d5;
   --warning-surface: #fff8eb;
@@ -155,16 +212,16 @@
   --space-56: 56px;
   --space-64: 64px;
 
-  /* Border Radius (coherent 8 / 12 / 16 scale + preserved legacy aliases) */
+  /* Border Radius (crisp 6 / 8 / 10 / 12 scale + preserved legacy aliases) */
   --radius-micro: 1px;
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-standard: 8px;
-  --radius-comfortable: 10px;
-  --radius-md: 12px;
-  --radius-relaxed: 12px;
-  --radius-lg: 16px;
-  --radius-large: 16px;
+  --radius-comfortable: 8px;
+  --radius-md: 10px;
+  --radius-relaxed: 10px;
+  --radius-lg: 12px;
+  --radius-large: 12px;
   --radius-pill: 999px;
 
   /* Typography Sizes */
@@ -216,9 +273,42 @@
   --surface-elevated: #22324b;
   --surface-hover: rgba(255, 255, 255, 0.048);
   --surface-active: var(--brand-100);
-  --panel-surface: linear-gradient(145deg, rgba(31, 46, 70, 0.86), rgba(24, 36, 55, 0.92));
-  --panel-border: rgba(255, 255, 255, 0.095);
-  --field-surface: linear-gradient(170deg, rgba(13, 21, 36, 0.62), rgba(27, 40, 62, 0.72));
+  --panel-surface: var(--surface-raised);
+  --panel-border: var(--border-subtle);
+  --field-surface: color-mix(in srgb, var(--surface-sunken) 55%, var(--surface-raised));
+  --field-shadow: inset 0 1px 2px rgb(2 6 16 / 24%);
+
+  /* Accent derivations on dark surfaces */
+  --brand-50: color-mix(in srgb, var(--accent-base) 12%, var(--surface-raised));
+  --brand-100: color-mix(in srgb, var(--accent-base) 20%, var(--surface-raised));
+  --brand-200: color-mix(in srgb, var(--accent-base) 34%, var(--surface-raised));
+  --brand-500: color-mix(in srgb, var(--accent-base) 62%, white);
+  --brand-600: color-mix(in srgb, var(--accent-base) 48%, white);
+  --brand-700: color-mix(in srgb, var(--accent-base) 34%, white);
+  --brand-text: var(--brand-700);
+  --focus-ring: color-mix(in srgb, var(--brand-500) 85%, white);
+  --action-blue: linear-gradient(165deg,
+    color-mix(in srgb, var(--accent-base) 82%, white),
+    var(--accent-base) 50%,
+    color-mix(in srgb, var(--accent-base) 86%, black));
+  --action-shadow: inset 0 1px 1px rgb(255 255 255 / 22%), inset 0 -2px 5px rgb(0 0 0 / 22%),
+    0 2px 10px color-mix(in srgb, var(--accent-base) 30%, transparent);
+
+  --hairline: rgb(255 255 255 / 8%);
+  --hairline-strong: rgb(255 255 255 / 15%);
+  --chrome-surface: color-mix(in srgb, var(--surface-canvas) 82%, transparent);
+  --sider-surface: color-mix(in srgb, var(--surface-canvas) 70%, var(--surface-raised));
+  --control-surface: #253650;
+  --control-surface-hover: #2e4363;
+  --control-border: rgb(255 255 255 / 17%);
+  --control-border-hover: rgb(255 255 255 / 28%);
+  --control-shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(2 6 16 / 26%);
+  --track-surface: color-mix(in srgb, var(--surface-sunken) 70%, var(--surface-raised));
+  --thumb-surface: color-mix(in srgb, var(--accent-base) 18%, var(--surface-subtle));
+  --thumb-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-500) 30%, transparent), 0 1px 2px rgb(2 6 16 / 30%);
+  --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0,
+    color-mix(in srgb, var(--accent-base) 14%, transparent), transparent 70%);
+  --overlay-mask: rgb(4 9 18 / 64%);
 
   /* Text scale (Dark) */
   --text-primary: #eef4ff;
@@ -245,14 +335,17 @@
   --ws-band-divider: var(--border-subtle);
 
   /* Status colors + matching soft surfaces & borders (Dark) */
-  --status-info: var(--brand-600);
+  --info-500: #7cb3ff;
+  --info-600: #6aa6f8;
+  --info-text: #a9cbff;
+  --status-info: var(--info-text);
   --status-success: #56ddb9;
   --status-warning: #ffbf71;
   --status-danger: #ff8995;
   --success-green: var(--status-success);
   --success-text: var(--status-success);
-  --info-surface: color-mix(in srgb, var(--brand-500) 14%, var(--surface-raised));
-  --info-border: color-mix(in srgb, var(--brand-500) 34%, transparent);
+  --info-surface: color-mix(in srgb, var(--info-500) 14%, var(--surface-raised));
+  --info-border: color-mix(in srgb, var(--info-500) 34%, transparent);
   --success-surface: color-mix(in srgb, var(--status-success) 13%, var(--surface-raised));
   --success-border: color-mix(in srgb, var(--status-success) 32%, transparent);
   --warning-surface: color-mix(in srgb, var(--status-warning) 14%, var(--surface-raised));
@@ -267,7 +360,7 @@
   --shadow-card: var(--shadow-sm);
   --shadow-card-hover: var(--shadow-md);
   --shadow-overlay: var(--shadow-lg);
-  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 8px 26px -6px rgba(2, 6, 16, 0.42);
+  --glass-shadow: 0 1px 2px rgb(2 6 16 / 36%), 0 4px 14px -6px rgb(2 6 16 / 40%);
 }
 
 /* Strengthen subtle borders and scrollbars when user requests higher contrast. */
@@ -276,6 +369,10 @@
     --border-divider: #b6c4d8;
     --border-subtle: #8fa3bf;
     --border-strong: #4e6485;
+    --hairline: #8fa3bf;
+    --hairline-strong: #4e6485;
+    --control-border: #6c82a3;
+    --control-border-hover: #354c6e;
     --scrollbar-thumb: #2b3e5c;
     --scrollbar-thumb-hover: #12233f;
     --scrollbar-track: #e6edf6;
@@ -285,6 +382,10 @@
     --border-divider: rgba(255, 255, 255, 0.22);
     --border-subtle: rgba(255, 255, 255, 0.34);
     --border-strong: rgba(255, 255, 255, 0.56);
+    --hairline: rgba(255, 255, 255, 0.28);
+    --hairline-strong: rgba(255, 255, 255, 0.48);
+    --control-border: rgba(255, 255, 255, 0.38);
+    --control-border-hover: rgba(255, 255, 255, 0.62);
     --scrollbar-thumb: #c4d6f0;
     --scrollbar-thumb-hover: #ffffff;
     --scrollbar-track: #0b111d;
@@ -522,7 +623,7 @@ body {
   gap: var(--space-8);
   padding: var(--space-8) var(--space-16);
   background: var(--action-blue);
-  color: #ffffff;
+  color: var(--on-accent);
   border: 1px solid transparent;
   border-radius: var(--radius-comfortable);
   box-shadow: var(--action-shadow);
@@ -761,9 +862,9 @@ body {
   position: sticky;
   top: 0;
   z-index: 100;
-  background-color: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border-default);
+  background-color: var(--chrome-surface);
+  backdrop-filter: var(--chrome-blur);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .stripe-nav-container {
@@ -812,15 +913,15 @@ body {
 /* Dark Brand Section */
 .stripe-section-dark {
   background-color: var(--brand-dark);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .stripe-section-dark .stripe-sub-heading {
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .stripe-section-dark .stripe-body {
-  color: rgba(255, 255, 255, 0.7);
+  color: color-mix(in srgb, var(--on-accent) 70%, transparent);
 }
 
 /* ============================================
@@ -919,7 +1020,7 @@ body {
 
 /* Background Colors */
 .bg-white {
-  background-color: #ffffff;
+  background-color: var(--surface-raised);
 }
 
 .bg-brand-dark {

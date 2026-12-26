@@ -110,10 +110,42 @@
   padding-block-end: 16px;
 }
 
+.daily-cases-pro-table .daily-cases-table .ant-table-content {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
 .daily-cases-pro-table .daily-cases-table .ant-table-body {
   max-height: var(--daily-case-body-height);
   overflow-y: auto !important;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.daily-cases-pro-table .daily-cases-table .ant-table-ping-right .ant-table-cell-fix-right-first {
+  border-inline-start: 1px solid var(--hairline-strong, var(--border-strong));
+}
+
+.daily-cases-pro-table .daily-cases-table .ant-table-ping-right .ant-table-cell-fix-right-first::after {
+  box-shadow: inset -12px 0 10px -8px color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+
+[data-workspace-theme="realDark"] .daily-cases-pro-table .daily-cases-table .ant-table-ping-right .ant-table-cell-fix-right-first::after {
+  box-shadow: inset -14px 0 12px -6px color-mix(in srgb, var(--surface-sunken) 88%, transparent);
+}
+
+.daily-cases-pro-table .daily-cases-table .ant-table-ping-left:not(.ant-table-has-fix-left) .ant-table-container::before {
+  box-shadow: inset 12px 0 10px -8px color-mix(in srgb, var(--text-primary) 16%, transparent);
+}
+
+[data-workspace-theme="realDark"] .daily-cases-pro-table .daily-cases-table .ant-table-ping-left:not(.ant-table-has-fix-left) .ant-table-container::before {
+  box-shadow: inset 14px 0 12px -6px color-mix(in srgb, var(--surface-sunken) 88%, transparent);
+}
+
+.nightly-fo-cell:hover {
+  background: var(--surface-hover);
 }
 
 .daily-cases-pro-table .ant-pagination,

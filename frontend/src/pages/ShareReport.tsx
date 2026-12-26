@@ -4,8 +4,7 @@ import { useParams } from 'react-router-dom'
 import { Alert, Typography, Button, Space, Tag, Divider, Descriptions } from 'antd'
 import { LoadingState } from '../components/LoadingFeedback'
 import { DownloadOutlined, ShareAltOutlined } from '@ant-design/icons'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import MarkdownRenderer from '../components/MarkdownRenderer'
 
 const { Title, Text } = Typography
 
@@ -89,25 +88,8 @@ export default function ShareReport() {
       <Divider />
 
       {report ? (
-        <div style={{ padding: 20, background: '#fafafa', borderRadius: 8, color: '#333', fontSize: 14, lineHeight: 1.8 }}>
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            components={{
-              table: ({ node: _node, ...props }) => (
-                <div style={{ overflowX: 'auto', marginBottom: 16 }}>
-                  <table style={{ borderCollapse: 'collapse', width: '100%' }} {...props} />
-                </div>
-              ),
-              th: ({ node: _node, ...props }) => (
-                <th style={{ border: '1px solid #d9d9d9', padding: '8px 12px', background: '#f5f5f5', textAlign: 'left' }} {...props} />
-              ),
-              td: ({ node: _node, ...props }) => (
-                <td style={{ border: '1px solid #d9d9d9', padding: '8px 12px', verticalAlign: 'top' }} {...props} />
-              ),
-            }}
-          >
-            {report}
-          </ReactMarkdown>
+        <div style={{ padding: 20, background: 'var(--surface-subtle)', borderRadius: 8 }}>
+          <MarkdownRenderer content={report} />
         </div>
       ) : (
         <div style={{ padding: 20 }}>
@@ -120,7 +102,7 @@ export default function ShareReport() {
         </div>
       )}
 
-      <div style={{ textAlign: 'center', marginTop: 40, color: '#999', fontSize: 12 }}>
+      <div style={{ textAlign: 'center', marginTop: 40, color: 'var(--text-tertiary)', fontSize: 12 }}>
         Powered by vLLM Ascend Dashboard
       </div>
     </div>

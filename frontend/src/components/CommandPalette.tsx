@@ -96,6 +96,7 @@ function CommandPalette({
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [domTheme, setDomTheme] = useState<'light' | 'realDark'>(() => readDomTheme())
+  const [scrollIndicators, setScrollIndicators] = useState({ top: false, bottom: false })
   const listboxId = useId()
   const inputRef = useRef<InputRef>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -329,11 +330,35 @@ function CommandPalette({
     })
   }, [flatRows.length])
 
+  const updateScrollIndicators = useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    const top = el.scrollTop > 4
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 4
+    setScrollIndicators(prev => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }))
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    const frameId = window.requestAnimationFrame(updateScrollIndicators)
+    const el = listRef.current
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return () => window.cancelAnimationFrame(frameId)
+    }
+    const observer = new ResizeObserver(updateScrollIndicators)
+    observer.observe(el)
+    return () => {
+      window.cancelAnimationFrame(frameId)
+      observer.disconnect()
+    }
+  }, [flatRows.length, open, query, updateScrollIndicators])
+
   useEffect(() => {
     if (!open || !listRef.current) return
     const activeEl = listRef.current.querySelector<HTMLElement>('[data-command-active="true"]')
     activeEl?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex, open, query])
+    updateScrollIndicators()
+  }, [activeIndex, open, query, updateScrollIndicators])
 
   // Warm the highlighted route chunk on keyboard navigation and pointer highlight.
   useEffect(() => {
@@ -469,7 +494,18 @@ function CommandPalette({
           </button>
         </div>
 
-        <div id={listboxId} className="command-palette-list" ref={listRef} role="listbox">
+        <div
+          className="command-palette-list-wrap"
+          data-scroll-top={scrollIndicators.top ? 'true' : undefined}
+          data-scroll-bottom={scrollIndicators.bottom ? 'true' : undefined}
+        >
+          <div
+            id={listboxId}
+            className="command-palette-list"
+            ref={listRef}
+            role="listbox"
+            onScroll={updateScrollIndicators}
+          >
           {flatRows.length === 0 ? (
             <div className="command-palette-empty">
               <p className="command-palette-empty-title">未找到匹配「{query.trim()}」的页面或操作</p>
@@ -609,6 +645,7 @@ function CommandPalette({
               </div>
             ))
           )}
+          </div>
         </div>
 
         <div className="command-palette-footer">

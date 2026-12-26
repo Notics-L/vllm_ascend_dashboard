@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowDownOutlined, ArrowUpOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import {
@@ -113,7 +113,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
     "--npu-bar-wait": ct.warning,
     "--npu-bar-ci-wait": ct.neutral,
     "--npu-bar-run": ct.primary,
-    "--npu-scope-actual": ct.primary,
+    "--npu-scope-actual": "var(--brand-text, var(--brand-700))",
     "--npu-scope-full": ct.series[1],
   } as CSSProperties;
   const [queuePools, setQueuePools] = useState<string[]>([]);
@@ -172,6 +172,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
     enabled: taskPool === "all" || Boolean(clusterConfigQuery.data),
     staleTime: 30_000,
     refetchInterval: active ? 30_000 : false,
+    placeholderData: keepPreviousData,
   });
   const trendQuery = useQuery({
     queryKey: ["npu-queue-trend", trendPool, trendMode],
@@ -181,6 +182,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         trendMode === "current" ? 24 : 168,
       ),
     refetchInterval: active ? 30_000 : false,
+    placeholderData: keepPreviousData,
   });
   const trendDetailQuery = useQuery({
     queryKey: ["npu-queue-trend-detail", selectedPoint?.capturedAt, trendPool],
@@ -189,6 +191,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       trendPool === "all" ? undefined : trendPool,
     ),
     enabled: Boolean(selectedPoint),
+    placeholderData: keepPreviousData,
   });
   const usageQuery = useQuery({
     queryKey: ["npu-pool-usage", sectionPool],
@@ -200,12 +203,14 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
     enabled:
       poolMode === "usage" &&
       (sectionPool === "all" || Boolean(selectedSectionCluster)),
+    placeholderData: keepPreviousData,
   });
   const heatmapQuery = useQuery({
     queryKey: ["npu-node-utilization-heatmap", sectionPool],
     queryFn: () =>
       getNodeUtilizationHeatmap(sectionPool === "all" ? undefined : sectionPool),
     enabled: poolMode === "machines",
+    placeholderData: keepPreviousData,
   });
   const [currentMachineEnd, setCurrentMachineEnd] = useState(() => dayjs().startOf("minute"));
   const currentMachineQuery = useQuery({
@@ -221,6 +226,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       ),
     enabled: poolMode === "current",
     staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
   const costQuery = useQuery({
     queryKey: ["npu-queue-consumption", costPool, costDays],
@@ -231,6 +237,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       }),
     enabled: taskMode === "cost",
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
 
   const data = useMemo(() => {
@@ -1037,12 +1044,14 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               <LoadingState layout="section" label="正在加载 Kubernetes 资源快照…" />
             </div>
           ) : (
+          <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="资源池实时容量与占用">
           <Table
             rowKey="key"
             className="npu-demand-pool-table"
             size="middle"
             pagination={false}
             loading={false}
+            scroll={{ x: 960 }}
             locale={{
               emptyText: (
                 <Empty
@@ -1207,6 +1216,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               },
             ]}
           />
+          </div>
           )
         ) : poolMode === "usage" ? (
           <div className="npu-demand-single-history">
@@ -1362,7 +1372,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
             />
           </div>
         </div>
-        <div className={`npu-demand-section-scroll is-${trendModeDirection}`} key={`${trendPool}:${trendMode}`}>
+        <div className={`npu-demand-section-scroll is-${trendModeDirection}${trendQuery.isPlaceholderData ? " ws-stale" : ""}`} key={trendMode}>
         {trendQuery.isLoading && !trend.length ? (
           <div className="npu-demand-state">
             <LoadingState layout="section" label="正在加载排队与运行趋势…" />
@@ -1517,6 +1527,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                 >
                   来自资源快照；当前筛选条件下没有匹配的 Pending Pod。
                 </Text>
+                <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Kubernetes 等待调度 Pod">
                 <Table
                   rowKey={(pod) =>
                     `${pod.cluster_id}/${pod.namespace}/${pod.name}`
@@ -1524,6 +1535,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                   className="npu-demand-queue-table"
                   dataSource={pendingPods}
                   pagination={false}
+                  scroll={{ x: 1080 }}
                   columns={[
                     {
                       title: "Pod",
@@ -1568,15 +1580,18 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                     },
                   ]}
                 />
+                </div>
                 <div style={{ height: 16 }} />
               </>
             ) : null}
             <Text strong>Kubernetes Pending Pod</Text>
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="Kubernetes Pending Pod 列表">
             <Table<QueueItem>
               rowKey="key"
               className="npu-demand-queue-table"
               dataSource={queue}
               pagination={false}
+              scroll={{ x: 820 }}
               locale={{
                 emptyText: (
                   <Empty
@@ -1636,9 +1651,10 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                 },
               ]}
             />
+            </div>
           </>
         ) : (
-          <div className="npu-demand-cost-view">
+          <div className={`npu-demand-cost-view${costQuery.isPlaceholderData ? " ws-stale" : ""}`}>
             <div className="ws-command-bar ws-command-bar--subtle npu-demand-toolbar npu-demand-cost-toolbar">
               <div className="ws-command-bar__start npu-demand-toolbar-filters npu-demand-cost-filter">
                 <Select
@@ -1737,7 +1753,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                     width={260}
                     tick={({ x, y, payload }: { x: number; y: number; payload: { value: string } }) => {
                       const record = costByBranch.get(payload.value);
-                      const text = <text x={x} y={y} textAnchor="end" fill={record?.detailUrl ? ct.primary : ct.textSecondary} fontSize={12}>{payload.value}</text>;
+                      const text = <text x={x} y={y} textAnchor="end" fill={record?.detailUrl ? "var(--brand-text, var(--brand-700))" : ct.textSecondary} fontSize={12}>{payload.value}</text>;
                       return record?.detailUrl ? (
                         <a href={record.detailUrl} target="_blank" rel="noreferrer">{text}</a>
                       ) : text;
@@ -1772,7 +1788,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                         formatter={(value: number) =>
                           value ? number(value) : ""
                         }
-                        fill={ct.primary}
+                        fill="var(--brand-text, var(--brand-700))"
                         fontSize={11}
                       />
                     </Bar>
@@ -1845,6 +1861,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                 }
                 dataSource={trendDetailQuery.data.pods}
                 pagination={false}
+                scroll={{ x: 640 }}
                 locale={{
                   emptyText: (
                     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该时点暂无 Pod 明细" />

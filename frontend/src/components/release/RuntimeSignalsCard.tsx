@@ -2,13 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Button,
-  Card,
   Empty,
   Input,
   message,
   Modal,
   Space,
-  Spin,
   Table,
   Tag,
   Tooltip,
@@ -16,6 +14,8 @@ import {
 } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { LoadingState, RefreshProgress } from '../LoadingFeedback'
+import './ThirdPartyTab.css'
 import {
   getRuntimeSignals,
   recomputeRuntimeSignals,
@@ -98,7 +98,7 @@ export default function RuntimeSignalsCard({ runId }: { runId?: number }) {
       render: (value: string | null) =>
         value ? (
           <Tooltip title={value}>
-            <Text code style={{ fontSize: 12 }}>{value}</Text>
+            <Text code className="tp-mono-sm">{value}</Text>
           </Tooltip>
         ) : (
           '—'
@@ -121,13 +121,15 @@ export default function RuntimeSignalsCard({ runId }: { runId?: number }) {
   ]
 
   return (
-    <Card
-      bordered={false}
-      size="small"
-      style={{ marginBottom: 16 }}
-      title="运行期信号"
-      extra={
-        <Space>
+    <section className="tp-inner-section" aria-label="运行期信号" aria-busy={loading}>
+      {loading && rows.length > 0 && (
+        <RefreshProgress label="正在刷新运行期信号" />
+      )}
+      <div className="ws-section-header ws-section-header--plain tp-inner-section__header">
+        <div className="ws-section-header__copy">
+          <h3 className="ws-section-title">运行期信号</h3>
+        </div>
+        <div className="ws-section-actions">
           <Button size="small" icon={<ReloadOutlined />} onClick={load} disabled={!runId}>
             刷新
           </Button>
@@ -139,24 +141,29 @@ export default function RuntimeSignalsCard({ runId }: { runId?: number }) {
           >
             从日志检测
           </Button>
-        </Space>
-      }
-    >
-      <Spin spinning={loading}>
-        {!runId ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择构建执行" style={{ padding: '48px 0' }} />
+        </div>
+      </div>
+
+      <div className={loading && rows.length > 0 ? 'ws-stale' : undefined}>
+        {loading && rows.length === 0 ? (
+          <LoadingState layout="section" label="正在加载运行期信号…" />
+        ) : !runId ? (
+          <div className="ws-empty-state">
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择构建执行" />
+          </div>
         ) : rows.length === 0 ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="暂无运行期信号（采集日志后自动检测）"
-            style={{ padding: '48px 0' }}
-          />
+          <div className="ws-empty-state">
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="暂无运行期信号（采集日志后自动检测）"
+            />
+          </div>
         ) : (
           <>
             <Alert
               type={predictedCount > 0 ? 'warning' : 'info'}
               showIcon
-              style={{ marginBottom: 12 }}
+              className="tp-block-gap"
               message={
                 <Space wrap>
                   <Text strong>共 {rows.length} 条信号</Text>
@@ -169,24 +176,27 @@ export default function RuntimeSignalsCard({ runId }: { runId?: number }) {
                 </Space>
               }
             />
-            <Table
-              rowKey="id"
-              size="small"
-              columns={columns}
-              dataSource={rows}
-              pagination={{
-                pageSize: 10,
-                showSizeChanger: true,
-                pageSizeOptions: [10, 20, 50],
-                showTotal: (total) => `共 ${total} 条信号`,
-              }}
-              scroll={{ x: 900 }}
-            />
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="运行期信号列表">
+              <Table
+                rowKey="id"
+                size="small"
+                columns={columns}
+                dataSource={rows}
+                pagination={{
+                  pageSize: 10,
+                  showSizeChanger: true,
+                  pageSizeOptions: [10, 20, 50],
+                  showTotal: (total) => `共 ${total} 条信号`,
+                }}
+                scroll={{ x: 900 }}
+              />
+            </div>
           </>
         )}
-      </Spin>
+      </div>
 
       <Modal
+        rootClassName="third-party-tab-modal"
         title="从日志检测运行期信号"
         open={modalOpen}
         onOk={handleRecompute}
@@ -202,6 +212,6 @@ export default function RuntimeSignalsCard({ runId }: { runId?: number }) {
           placeholder="粘贴构建日志片段，例如 No matching distribution / undefined symbol 等"
         />
       </Modal>
-    </Card>
+    </section>
   )
 }

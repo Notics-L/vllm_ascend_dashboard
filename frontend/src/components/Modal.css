@@ -14,19 +14,20 @@
 /* Modal Header */
 .stripe-modal .ant-modal-header {
   background: transparent;
-  border-bottom: 1px solid var(--border-divider);
+  border-bottom: 1px solid var(--hairline);
   padding: 0 0 var(--space-12) 0;
   margin-bottom: var(--space-16);
-  border-radius: var(--radius-large) var(--radius-large) 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
 .stripe-modal .ant-modal-title {
   font-family: var(--font-primary);
-  font-size: var(--text-sub-heading-lg);
-  font-weight: var(--weight-regular);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
   color: var(--text-primary);
   font-feature-settings: "ss01" on;
-  letter-spacing: var(--tracking-sub-lg);
+  letter-spacing: -0.01em;
 }
 
 /* Modal Body (AntD v5 .ant-modal-content already provides outer padding) */
@@ -36,10 +37,10 @@
 
 /* Modal Footer */
 .stripe-modal .ant-modal-footer {
-  border-top: 1px solid var(--border-divider);
+  border-top: 1px solid var(--hairline);
   padding: var(--space-12) 0 0 0;
   margin-top: var(--space-16);
-  border-radius: 0 0 var(--radius-large) var(--radius-large);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 
 .stripe-modal .ant-modal-footer .ant-btn {
@@ -165,11 +166,12 @@
   border-radius: var(--radius-standard);
 }
 
-/* Card in Modal */
+/* Card in Modal: L1-inner flat treatment (no nested surface box inside a modal). */
 .stripe-modal .ant-card {
-  background-color: var(--surface-subtle);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
+  background-color: transparent;
+  border-radius: 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
   box-shadow: none;
 }
 
@@ -182,7 +184,7 @@
 }
 
 .stripe-modal .ant-typography strong {
-  font-weight: var(--weight-regular);
+  font-weight: 600;
   color: var(--text-primary);
 }
 
@@ -194,6 +196,6 @@
   }
 
   .stripe-modal .ant-modal-title {
-    font-size: var(--text-sub-heading);
+    font-size: 15px;
   }
 }

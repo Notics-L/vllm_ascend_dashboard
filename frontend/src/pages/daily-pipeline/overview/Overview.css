@@ -138,8 +138,8 @@
 }
 
 .daily-overview-recent-runs .ant-table {
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border: none;
+  border-radius: 0;
   background: transparent;
 }
 
@@ -268,18 +268,9 @@
   }
 }
 
-/* Run Duration Card (harmonized with .ws-section-card) */
-.daily-overview-duration.ant-card {
-  background: var(--panel-surface);
-  border: 1px solid var(--panel-border);
-  border-radius: var(--ws-radius, 16px);
-  box-shadow: var(--glass-shadow);
-  overflow: clip;
+/* Run Duration Card (.ws-section-card) */
+.daily-overview-duration {
   container: daily-duration / inline-size;
-}
-
-.daily-overview-duration .ant-card-body {
-  padding: 16px 20px;
 }
 
 .daily-overview-duration-count {
@@ -331,19 +322,9 @@
 }
 
 /* Dark theme zero-glare parity */
-[data-workspace-theme="realDark"] .daily-overview-recent-runs .ant-table {
-  border-color: var(--border-subtle);
-  background: transparent;
-}
-
 [data-workspace-theme="realDark"] .daily-overview-recent-runs .ant-table-thead > tr > th {
   background: var(--surface-subtle);
-  border-bottom-color: var(--border-divider);
-}
-
-[data-workspace-theme="realDark"] .daily-overview-duration.ant-card {
-  background: var(--panel-surface);
-  border-color: var(--panel-border);
+  border-bottom-color: var(--hairline, var(--border-divider));
 }
 
 [data-workspace-theme="realDark"] .daily-overview .ant-progress-inner {

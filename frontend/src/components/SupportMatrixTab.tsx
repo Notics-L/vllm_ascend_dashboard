@@ -1,17 +1,18 @@
 import { useMemo, useState } from 'react'
-import { Card, Table, Space, Select, Tag, Tooltip, Button, Alert, Empty, message, Typography } from 'antd'
+import { Table, Space, Select, Tag, Tooltip, Button, Alert, Empty, message, Typography } from 'antd'
 import { SyncOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
 import { getSupportMatrix, getSyncStatus, triggerUpstreamSync } from '../services/models'
 import type { SupportMatrixModel, FeatureColumn } from '../types/models'
 import { formatTimezone } from '../utils/timezone'
+import { LoadingState, RefreshProgress } from './LoadingFeedback'
 
 const { Text } = Typography
 
 const STATUS_CONFIG: Record<string, { color: string; label: string }> = {
   supported: { color: 'var(--status-success)', label: '✅' },
-  experimental: { color: 'var(--brand-600)', label: '🔵' },
+  experimental: { color: 'var(--brand-text, var(--brand-700))', label: '🔵' },
   not_supported: { color: 'var(--status-danger)', label: '❌' },
   untested: { color: 'var(--status-warning)', label: '🟡' },
   unmarked: { color: 'var(--text-tertiary)', label: '-' },
@@ -60,7 +61,7 @@ export default function SupportMatrixTab({ active = true }: SupportMatrixTabProp
   const serverStatus = statusFilter.length === 1 ? statusFilter[0] : undefined
   const serverTier = tierFilter.length === 1 ? tierFilter[0] : undefined
 
-  const { data: matrixData, isLoading } = useQuery({
+  const { data: matrixData, isLoading, isFetching } = useQuery({
     queryKey: ['support-matrix', { model_type: serverModelType, support_status: serverStatus, tier: serverTier }],
     queryFn: () => getSupportMatrix({
       model_type: serverModelType,
@@ -139,7 +140,9 @@ export default function SupportMatrixTab({ active = true }: SupportMatrixTabProp
       title: '类型',
       dataIndex: 'model_type',
       key: 'model_type',
-      width: 90,
+      width: 100,
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+      onCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       filters: [
         { text: '文本生成', value: 'text_generative' },
         { text: '池化', value: 'pooling' },
@@ -152,14 +155,17 @@ export default function SupportMatrixTab({ active = true }: SupportMatrixTabProp
       title: 'Tier',
       dataIndex: 'tier',
       key: 'tier',
-      width: 80,
-      render: (tier: string) => tier ? <Tag>{TIER_LABELS[tier] || tier}</Tag> : '-',
+      width: 90,
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+      render: (tier: string) => tier ? <Tag>{TIER_LABELS[tier] || tier}</Tag> : '—',
     },
     {
       title: '状态',
       dataIndex: 'support_status',
       key: 'support_status',
-      width: 70,
+      width: 72,
+      align: 'center' as const,
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       render: (status: string) => {
         const config = STATUS_CONFIG[status] || STATUS_CONFIG.unmarked
         return <span style={{ fontSize: '16px' }}>{config.label}</span>
@@ -169,21 +175,32 @@ export default function SupportMatrixTab({ active = true }: SupportMatrixTabProp
       title: '硬件',
       dataIndex: 'supported_hardware',
       key: 'supported_hardware',
-      width: 100,
-      render: (hw: string[] | null) => hw ? hw.join('/') : '-',
+      width: 108,
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+      onCell: () => ({ style: { wordBreak: 'normal', overflowWrap: 'normal' } }),
+      render: (hw: string[] | null) => hw ? hw.join(' / ') : '—',
     },
     {
       title: '权重',
       dataIndex: 'weight_formats',
       key: 'weight_formats',
-      width: 90,
-      render: (wf: string[] | null) => wf ? wf.join('/') : '-',
+      width: 116,
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+      onCell: () => ({ style: { wordBreak: 'normal', overflowWrap: 'normal' } }),
+      render: (wf: string[] | null) => wf ? wf.join(' / ') : '—',
     },
     ...featureColumns.map((col: FeatureColumn) => ({
       title: col.title,
       key: col.key,
-      width: 70,
+      width: 104,
       align: 'center' as const,
+      onHeaderCell: () => ({
+        style: {
+          wordBreak: 'normal' as const,
+          overflowWrap: 'normal' as const,
+          lineHeight: 1.35,
+        },
+      }),
       render: (_: unknown, record: SupportMatrixModel) =>
         renderFeatureCell(record.features[col.key], record.verified_features[col.key]),
     })),
@@ -214,12 +231,11 @@ export default function SupportMatrixTab({ active = true }: SupportMatrixTabProp
   const syncTime = syncStatus?.last_sync_at
 
   return (
-    <div>
+    <div className="ws-stack">
       {syncTime && (
         <Alert
           type={syncSuccess === false ? 'error' : 'success'}
           showIcon
-          className="models-section-gap"
           message={
             syncSuccess === false
               ? `⚠ 同步失败 ${formatTimezone(syncTime, 'YYYY-MM-DD HH:mm')} · ${syncStatus?.error || ''}`
@@ -229,94 +245,109 @@ export default function SupportMatrixTab({ active = true }: SupportMatrixTabProp
         />
       )}
 
-      <Card size="small" className="models-toolbar-card">
-        <div className="models-toolbar">
-          <Space size={10} wrap align="center">
-            <Select
-              mode="multiple"
-              placeholder="模型类型"
-              style={{ minWidth: 150 }}
-              value={modelTypeFilter}
-              onChange={setModelTypeFilter}
-              options={[
-                { label: '文本生成', value: 'text_generative' },
-                { label: '池化', value: 'pooling' },
-                { label: '多模态生成', value: 'multimodal_generative' },
-              ]}
-              allowClear
-            />
-            <Select
-              mode="multiple"
-              placeholder="支持状态"
-              style={{ minWidth: 130 }}
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={[
-                { label: '✅ 支持', value: 'supported' },
-                { label: '🔵 实验', value: 'experimental' },
-                { label: '🟡 待测', value: 'untested' },
-                { label: '❌ 不支持', value: 'not_supported' },
-              ]}
-              allowClear
-            />
-            <Select
-              mode="multiple"
-              placeholder="Tier"
-              style={{ minWidth: 120 }}
-              value={tierFilter}
-              onChange={setTierFilter}
-              options={[
-                { label: 'Core', value: 'core' },
-                { label: 'Extended', value: 'extended' },
-              ]}
-              allowClear
-            />
-          </Space>
-          <Space size={10} wrap align="center">
-            <Button
-              type="primary"
-              icon={<SyncOutlined spin={syncing} />}
-              loading={syncing}
-              onClick={() => handleSync(false)}
-            >
-              同步上游
-            </Button>
-            <Button onClick={() => handleSync(true)} disabled={syncing}>
-              Dry-run 预览
-            </Button>
-          </Space>
+      <section className="ws-command-bar ws-command-bar--subtle" aria-label="支持矩阵筛选工具栏">
+        <div className="ws-command-bar__start">
+          <Select
+            mode="multiple"
+            placeholder="模型类型"
+            style={{ minWidth: 150 }}
+            value={modelTypeFilter}
+            onChange={setModelTypeFilter}
+            options={[
+              { label: '文本生成', value: 'text_generative' },
+              { label: '池化', value: 'pooling' },
+              { label: '多模态生成', value: 'multimodal_generative' },
+            ]}
+            allowClear
+          />
+          <Select
+            mode="multiple"
+            placeholder="支持状态"
+            style={{ minWidth: 130 }}
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { label: '✅ 支持', value: 'supported' },
+              { label: '🔵 实验', value: 'experimental' },
+              { label: '🟡 待测', value: 'untested' },
+              { label: '❌ 不支持', value: 'not_supported' },
+            ]}
+            allowClear
+          />
+          <Select
+            mode="multiple"
+            placeholder="Tier"
+            style={{ minWidth: 120 }}
+            value={tierFilter}
+            onChange={setTierFilter}
+            options={[
+              { label: 'Core', value: 'core' },
+              { label: 'Extended', value: 'extended' },
+            ]}
+            allowClear
+          />
         </div>
-      </Card>
+        <div className="ws-command-bar__end">
+          <Button
+            type="primary"
+            icon={<SyncOutlined spin={syncing} />}
+            loading={syncing}
+            onClick={() => handleSync(false)}
+          >
+            同步上游
+          </Button>
+          <Button onClick={() => handleSync(true)} disabled={syncing}>
+            Dry-run 预览
+          </Button>
+        </div>
+      </section>
 
-      {stats && (
-        <Card size="small" className="models-section-gap">
-          <Space size={[20, 8]} wrap style={{ fontVariantNumeric: 'tabular-nums' }}>
-            <Text type="secondary">总模型 <Text strong>{stats.total_models}</Text></Text>
-            {Object.entries(stats.by_type).map(([k, v]) => (
-              <Text key={k} type="secondary">{MODEL_TYPE_LABELS[k] || k} <Text strong>{v}</Text></Text>
-            ))}
-            {Object.entries(stats.by_status).map(([k, v]) => {
-              const config = STATUS_CONFIG[k] || {}
-              return <Text key={k} type="secondary">{config.label || k} <Text strong>{v}</Text></Text>
-            })}
-          </Space>
-        </Card>
-      )}
-
-      <Card>
-        <Table
-          columns={columns}
-          dataSource={models}
-          loading={isLoading}
-          rowKey="id"
-          pagination={{ pageSize: 50, showSizeChanger: false, showTotal: (total) => `共 ${total} 个模型` }}
-          scroll={{ x: 1200 }}
-          size="small"
-          locale={{
-            emptyText: <Empty className="models-empty-state" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无支持矩阵数据" />,
-          }}
-        />
-      </Card>
+      <section
+        className="ws-section-card ws-section-card--flush models-table-card"
+        style={{ position: 'relative' }}
+        aria-busy={isFetching}
+      >
+        {isFetching && !isLoading && <RefreshProgress label="正在刷新支持矩阵" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h2 className="ws-section-title">模型支持矩阵</h2>
+          </div>
+          {stats && (
+            <div className="ws-section-actions">
+              <Space size={[16, 4]} wrap style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12 }}>
+                <Text type="secondary">总模型 <Text strong>{stats.total_models}</Text></Text>
+                {Object.entries(stats.by_type).map(([k, v]) => (
+                  <Text key={k} type="secondary">{MODEL_TYPE_LABELS[k] || k} <Text strong>{v}</Text></Text>
+                ))}
+                {Object.entries(stats.by_status).map(([k, v]) => {
+                  const config = STATUS_CONFIG[k] || {}
+                  return <Text key={k} type="secondary">{config.label || k} <Text strong>{v}</Text></Text>
+                })}
+              </Space>
+            </div>
+          )}
+        </div>
+        <div className="ws-section-body">
+          {isLoading && !matrixData ? (
+            <LoadingState layout="section" label="正在加载支持矩阵" />
+          ) : (
+            <div className={isFetching ? 'ws-table-scroll ws-stale' : 'ws-table-scroll'} role="region" tabIndex={0} aria-label="模型支持矩阵表格">
+              <Table
+                columns={columns}
+                dataSource={models}
+                rowKey="id"
+                pagination={{ pageSize: 50, showSizeChanger: false, showTotal: (total) => `共 ${total} 个模型` }}
+                scroll={{ x: 'max-content' }}
+                size="small"
+                className="workspace-table"
+                locale={{
+                  emptyText: <Empty className="models-empty-state" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无支持矩阵数据" />,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   )
 }

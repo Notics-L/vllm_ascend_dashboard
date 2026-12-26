@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as testBoardApi from '../services/testBoard'
 
 export const useTestOverview = (days: number = 7, enabled = true) => {
@@ -6,6 +6,7 @@ export const useTestOverview = (days: number = 7, enabled = true) => {
     queryKey: ['test-board-overview', days],
     queryFn: () => testBoardApi.getOverview(days),
     enabled,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -36,6 +37,7 @@ export const useTestCases = (params?: {
     queryKey: ['test-board-cases', params],
     queryFn: () => testBoardApi.getCases(params),
     enabled,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -69,6 +71,7 @@ export const useTestRuns = (params?: {
     queryKey: ['test-board-runs', params],
     queryFn: () => testBoardApi.getRuns(params),
     enabled,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -86,6 +89,7 @@ export const useFlakyCases = (params?: {
     queryKey: ['test-board-flaky', params],
     queryFn: () => testBoardApi.getFlakyCases(params),
     enabled,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -98,6 +102,7 @@ export const useFailureBreakdown = (params?: {
     queryKey: ['test-board-failures', params],
     queryFn: () => testBoardApi.getFailureBreakdown(params),
     enabled,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -108,6 +113,7 @@ export const useDurationAnalysis = (params?: {
   return useQuery({
     queryKey: ['test-board-duration', params],
     queryFn: () => testBoardApi.getDurationAnalysis(params),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -138,6 +144,7 @@ export const useTestTrends = (days: number = 30) => {
   return useQuery({
     queryKey: ['test-board-trends', days],
     queryFn: () => testBoardApi.getTrends(days),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -152,6 +159,7 @@ export const useCoverageBreadth = (params?: {
     queryKey: ['test-board-coverage-breadth', params],
     queryFn: () => testBoardApi.getCoverageBreadth(params),
     enabled: active,
+    placeholderData: keepPreviousData,
     refetchInterval: active ? 600000 : false,
   })
 }
@@ -166,6 +174,7 @@ export const useCoverageLines = (params?: {
     queryKey: ['test-board-coverage-lines', params],
     queryFn: () => testBoardApi.getCoverageLines(params),
     enabled: active,
+    placeholderData: keepPreviousData,
     refetchInterval: active ? 600000 : false,
   })
 }

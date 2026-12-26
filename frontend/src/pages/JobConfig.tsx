@@ -321,7 +321,7 @@ function JobConfig() {
       key: 'notes',
       width: 200,
       ellipsis: true,
-      render: (text: string | null) => text || '-',
+      render: (text: string | null) => text || '—',
     },
     {
       title: '操作',
@@ -349,25 +349,25 @@ function JobConfig() {
 
   return (
     <div>
-      {/* 统计卡片 */}
-      <Space size="large" style={{ marginBottom: 16 }}>
-        <div>
-          <div style={{ fontSize: 24, fontWeight: 'bold' }}>{stats.total}</div>
-          <div style={{ color: '#999' }}>总 Job 数</div>
+      {/* 统计指标带 */}
+      <div className="ws-kpi-band ws-kpi-band--cols-4" style={{ marginBottom: 16 }}>
+        <div className="ws-kpi-item">
+          <span className="ws-kpi-label">总 Job 数</span>
+          <span className="ws-kpi-value">{stats.total}</span>
         </div>
-        <div>
-          <div style={{ fontSize: 24, fontWeight: 'bold', color: '#52c41a' }}>{stats.visible}</div>
-          <div style={{ color: '#999' }}>已显示</div>
+        <div className="ws-kpi-item ws-kpi-item--success">
+          <span className="ws-kpi-label">已显示</span>
+          <span className="ws-kpi-value">{stats.visible}</span>
         </div>
-        <div>
-          <div style={{ fontSize: 24, fontWeight: 'bold', color: '#8c8c8c' }}>{stats.hidden}</div>
-          <div style={{ color: '#999' }}>已隐藏</div>
+        <div className="ws-kpi-item">
+          <span className="ws-kpi-label">已隐藏</span>
+          <span className="ws-kpi-value" style={{ color: 'var(--text-tertiary)' }}>{stats.hidden}</span>
         </div>
-        <div>
-          <div style={{ fontSize: 24, fontWeight: 'bold', color: '#1890ff' }}>{stats.configured}</div>
-          <div style={{ color: '#999' }}>已配置责任人</div>
+        <div className="ws-kpi-item ws-kpi-item--brand">
+          <span className="ws-kpi-label">已配置责任人</span>
+          <span className="ws-kpi-value">{stats.configured}</span>
         </div>
-      </Space>
+      </div>
 
       {/* 操作栏 */}
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>

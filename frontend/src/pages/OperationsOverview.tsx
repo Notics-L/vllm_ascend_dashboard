@@ -3,12 +3,11 @@ import { Button, Empty, Tag } from 'antd'
 import {
   AlertOutlined, AppstoreOutlined, ArrowRightOutlined, CheckCircleOutlined,
   ClockCircleOutlined, ExperimentOutlined, GithubOutlined, IssuesCloseOutlined,
-  PullRequestOutlined, ReloadOutlined, ScheduleOutlined, SearchOutlined,
+  PullRequestOutlined, ReloadOutlined, ScheduleOutlined,
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import { useMemo, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { isApplePlatform, openCommandPalette } from '../components/commandShortcuts'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import { QueryFailure } from '../components/QueryFailure'
 import { useDailyData } from '../hooks/useDailySummary'
@@ -33,22 +32,26 @@ function Metric({ title, value, note, to, tone = '' }: {
   return (
     <Link
       to={to}
-      className={`ws-section-card ops-metric ${tone}`}
+      className={`ws-kpi-item ws-kpi-item--interactive ops-metric ${tone}`.trim()}
       onMouseEnter={() => preloadRoute(to)}
       onFocus={() => preloadRoute(to)}
     >
-      <span>{title}</span>
-      <strong>{value}</strong>
-      <small>{note}</small>
-      <ArrowRightOutlined aria-hidden />
+      <span className="ws-kpi-label ops-metric-label">
+        {tone && <span className="ws-kpi-dot ops-metric-dot" aria-hidden />}
+        <span>{title}</span>
+        <ArrowRightOutlined className="ops-metric-arrow" aria-hidden />
+      </span>
+      <strong className="ws-kpi-value ops-metric-value">{value}</strong>
+      <small className="ws-kpi-meta ops-metric-note">{note}</small>
     </Link>
   )
 }
 
-function Results<T>({ query, subject, empty, render }: {
+function Results<T>({ query, subject, empty, gridClassName, render }: {
   query: UseQueryResult<T[]>
   subject: string
   empty: string
+  gridClassName?: string
   render: (item: T) => ReactNode
 }) {
   if (query.isLoading) return (
@@ -64,7 +67,7 @@ function Results<T>({ query, subject, empty, render }: {
           retrying={query.isFetching} onRetry={() => query.refetch()} />
       )}
       {query.data && (query.data.length > 0 ? (
-        <div className="ops-grid ops-results">{query.data.map(render)}</div>
+        <div className={`ops-grid ops-results ${gridClassName ?? ''}`.trim()}>{query.data.map(render)}</div>
       ) : (
         <div className="ws-section-card ops-empty">
           <Empty description={empty} image={Empty.PRESENTED_IMAGE_SIMPLE} />
@@ -89,8 +92,9 @@ function WorkflowCard({ result }: { result: WorkflowLatestResult }) {
     : run.conclusion === 'success' ? 'is-pass' : run.conclusion === 'cancelled' ? 'is-warn' : 'is-active'
   const runPath = run ? `/ci/runs/${run.run_id}` : undefined
   return (
-    <article className={`ws-section-card ops-result ${tone}`}>
+    <article className={`ws-section-card ops-result ${tone}`.trim()}>
       <header>
+        <span className="ops-status-dot" aria-hidden />
         <h3>
           {runPath ? (
             <Link
@@ -102,15 +106,17 @@ function WorkflowCard({ result }: { result: WorkflowLatestResult }) {
             </Link>
           ) : name}
         </h3>
-        {hardware && hardware !== 'unknown' && <Tag>{hardware}</Tag>}
+        {hardware && hardware !== 'unknown' && <Tag className="ops-hw-tag">{hardware}</Tag>}
         {run && <RunLink url={run.github_html_url} name={name} />}
       </header>
       {run ? (
         <>
           <div className="ops-outcome">
-            {run.status && renderStatusTag(run.status)}
-            {run.conclusion && renderConclusionTag(run.conclusion)}
-            <span>#{run.run_id}</span>
+            <div className="ops-outcome-tags">
+              {run.status && renderStatusTag(run.status)}
+              {run.conclusion && renderConclusionTag(run.conclusion)}
+            </div>
+            <span className="ops-run-id">#{run.run_id}</span>
           </div>
           <footer>
             <span>耗时 {run.duration_seconds === 0 ? '0s' : formatDuration(run.duration_seconds)}</span>
@@ -128,8 +134,9 @@ function ModelCard({ model }: { model: ModelLatestResult }) {
     : status === 'running' ? 'is-active' : ''
   const modelPath = `/models/${model.model_id}`
   return (
-    <article className={`ws-section-card ops-result ${tone}`}>
+    <article className={`ws-section-card ops-result ${tone}`.trim()}>
       <header>
+        <span className="ops-status-dot" aria-hidden />
         <h3>
           <Link
             to={modelPath}
@@ -142,9 +149,11 @@ function ModelCard({ model }: { model: ModelLatestResult }) {
         <RunLink url={model.github_html_url} name={name} />
       </header>
       <div className="ops-outcome">
-        {status === 'running' ? renderStatusTag('in_progress') : status ? renderConclusionTag(status)
-          : <Tag>{model.report_id == null ? '暂无报告' : '未判定'}</Tag>}
-        {model.series && <span>系列：{model.series}</span>}
+        <div className="ops-outcome-tags">
+          {status === 'running' ? renderStatusTag('in_progress') : status ? renderConclusionTag(status)
+            : <Tag>{model.report_id == null ? '暂无报告' : '未判定'}</Tag>}
+        </div>
+        {model.series && <span className="ops-series">系列：{model.series}</span>}
       </div>
       <dl className="ops-values">
         {model.accuracy != null && <div><dt>准确率</dt><dd>{(model.accuracy * 100).toFixed(2)}%</dd></div>}
@@ -179,7 +188,7 @@ function ActivityCard({ project, title, query }: {
         retrying={isFetching} onRetry={() => query.refetch()} />}
       {isFetching && <RefreshProgress label={`正在加载${title} 项目动态`} />}
       {counts ? (data.has_data || counts.prs || counts.issues || counts.commits ? (
-        <dl className="ops-values">
+        <dl className="ops-values ops-values--activity">
           <div><dt><PullRequestOutlined /> 新增 PR</dt><dd>{counts.prs}</dd></div>
           <div><dt><IssuesCloseOutlined /> 新增 Issue</dt><dd>{counts.issues}</dd></div>
           <div><dt><CheckCircleOutlined /> Commit</dt><dd>{counts.commits}</dd></div>
@@ -201,7 +210,6 @@ export default function OperationsOverview() {
   const queries = [ci, models, system, ascend, vllm]
   const initialLoad = queries.every(q => q.isLoading)
   const refreshing = queries.some(q => q.isRefetching)
-  const shortcutHint = useMemo(() => (isApplePlatform() ? '⌘K' : 'Ctrl K'), [])
 
   const runs = (ci.data ?? []).flatMap(item => item.latest_run ? [item.latest_run] : [])
   const total = ci.data?.length ?? 0
@@ -225,6 +233,7 @@ export default function OperationsOverview() {
   const syncNote = !scheduler ? '同步计划未知' : !scheduler.running ? '调度已暂停' :
     nextSync ? `下次同步 ${formatTimezone(nextSync, 'HH:mm')}` : '等待同步计划'
   const successRate = total && runs.length ? `${Math.round(passed / total * 100)}%` : '—'
+  const ciHealthTone = runs.length > 0 && risks === 0 && passed === total ? 'is-ok' : 'is-brand'
   const attentionPath = risks ? '/issue-diagnosis' : '/pr-pipeline'
 
   return (
@@ -232,12 +241,11 @@ export default function OperationsOverview() {
       className="stripe-dashboard-page ws-container-scope ws-stack ws-stack--lg ops-overview"
       aria-busy={refreshing || undefined}
     >
-      <header className="ws-command-bar ops-hero">
-        {refreshing && <RefreshProgress label="正在刷新运营总览" />}
+      <header className="ws-page-header ops-hero">
         <div className="ops-hero-lead">
-          <h1>社区运营总览</h1>
+          <h1 className="ws-page-title">社区运营总览</h1>
           {system.data && (
-            <div className="ops-meta">
+            <div className="ws-page-meta ops-meta">
               <span className={`workspace-status-pill ${statusTone}`}>
                 {healthy ? <CheckCircleOutlined /> : <AlertOutlined />}
                 {!system.data.database.connected ? '数据库异常' : healthy ? '核心服务正常' : '调度已暂停'}
@@ -249,16 +257,6 @@ export default function OperationsOverview() {
           )}
         </div>
         <div className="ws-section-actions ops-hero-actions">
-          <button
-            type="button"
-            className="ops-search-trigger"
-            onClick={() => openCommandPalette()}
-            aria-label={`打开全局命令面板 (${shortcutHint})`}
-          >
-            <SearchOutlined aria-hidden />
-            <span className="ops-search-label">快速搜索</span>
-            <kbd className="ops-kbd">{shortcutHint}</kbd>
-          </button>
           <Link
             to="/?view=shortcuts"
             className="ops-shortcut"
@@ -267,8 +265,13 @@ export default function OperationsOverview() {
           >
             <AppstoreOutlined /> 快捷工作台
           </Link>
-          <Button icon={<ReloadOutlined />} disabled={queries.some(q => q.isLoading)}
-            loading={refreshing} onClick={() => queries.forEach(q => void q.refetch())}>
+          <Button
+            className="ops-refresh-btn"
+            icon={<ReloadOutlined />}
+            disabled={queries.some(q => q.isLoading)}
+            loading={refreshing}
+            onClick={() => queries.forEach(q => void q.refetch())}
+          >
             刷新
           </Button>
         </div>
@@ -277,8 +280,9 @@ export default function OperationsOverview() {
         retrying={system.isFetching} onRetry={() => system.refetch()} />}
       {initialLoad ? <LoadingState layout="page" label="正在加载运营总览" /> : (
         <>
-          <section className="ops-grid ops-summary" aria-label="关键运营指标">
-            <Metric title="CI 健康度" tone="is-primary" value={successRate} to="/ci/workflow-status"
+          <section className="ws-kpi-band ws-kpi-band--cols-4 ops-summary" aria-label="关键运营指标">
+            {refreshing && <RefreshProgress label="正在刷新运营总览" />}
+            <Metric title="CI 健康度" tone={ciHealthTone} value={successRate} to="/ci/workflow-status"
               note={runs.length ? `${passed}/${total} 个 Workflow 最近运行成功` : total ? `已启用 ${total} 个 Workflow` : ciNote} />
             <Metric title="需要关注" tone={risks ? 'is-risk' : runs.length ? 'is-ok' : ''} value={runs.length ? risks : '—'}
               note={runs.length ? '失败或阻塞的 CI 运行' : ciNote} to="/ci/workflow-status" />
@@ -289,7 +293,7 @@ export default function OperationsOverview() {
               note={modelNote}
               value={hasReports ? <>{verified}<small> / {modelTotal}</small></> : '—'}
             />
-            <Metric title="运行态" tone={running > 0 ? 'is-active' : ''} to="/ci/workflow-status"
+            <Metric title="运行态" tone={running > 0 ? 'is-running' : ''} to="/ci/workflow-status"
               value={runs.length ? running : '—'} note={syncNote} />
           </section>
 
@@ -338,6 +342,7 @@ export default function OperationsOverview() {
               </Link>
             </div>
             <Results query={ci} subject="CI 最新结果" empty="暂无已启用的 Workflow"
+              gridClassName="ops-results--ci"
               render={item => <WorkflowCard key={item.workflow_name} result={item} />} />
           </section>
 
@@ -370,6 +375,7 @@ export default function OperationsOverview() {
               </Link>
             </div>
             <Results query={models} subject="模型最新结果" empty="暂无模型数据"
+              gridClassName="ops-results--models"
               render={item => <ModelCard key={item.model_id} model={item} />} />
           </section>
 

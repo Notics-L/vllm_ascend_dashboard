@@ -61,7 +61,7 @@ import {
   useChartTheme,
 } from '../components/charts/chartTheme'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 
 const formatCpu = (value: number) => `${value.toFixed(2)} 核`
 const formatMemory = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GiB`
@@ -69,6 +69,7 @@ const formatNpu = (value: number) => `${value.toFixed(0)} 卡`
 
 const percent = (used: number, total: number) => (total > 0 ? Math.round(Math.min((used / total) * 100, 100)) : 0)
 const usageColor = (value: number, ct: ChartTheme) => (value >= 90 ? ct.danger : value >= 50 ? ct.primary : ct.success)
+const usageTextColor = (value: number) => (value >= 90 ? 'var(--status-danger)' : value >= 50 ? 'var(--brand-text, var(--brand-700))' : 'var(--status-success)')
 const buildNodePalette = (ct: ChartTheme) => (
   ct.isDark
     ? [...ct.series, '#6bb89e', '#d9a473', '#8ca8e6']
@@ -761,7 +762,7 @@ function NpuTrendTab({ active }: { active: boolean }) {
                       value={cs.cluster_avg}
                       precision={1}
                       suffix="%"
-                      valueStyle={{ color: avgColor, fontSize: 32, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+                      valueStyle={{ color: usageTextColor(cs.cluster_avg), fontSize: 32, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
                     />
                   </Col>
                   <Col xs={12} sm={12}>
@@ -1097,7 +1098,6 @@ function NpuTrendTab({ active }: { active: boolean }) {
 
 function RealtimeDashboardTab({ active }: { active: boolean }) {
   const navigate = useNavigate()
-  const ct = useChartTheme()
   const [selectedClusters, setSelectedClusters] = useState<number[]>([])
   const [appliedFilters, setAppliedFilters] = useState({ clusterIds: [] as number[] })
   const [selectedClusterSummary, setSelectedClusterSummary] = useState<ClusterResourceSummary | null>(null)
@@ -1283,7 +1283,7 @@ function RealtimeDashboardTab({ active }: { active: boolean }) {
       <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="全局算力汇总">
         <Statistic title="运行实例" value={overall.running_instances} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
         <Statistic title="执行中 Pod" value={overall.executing_pods_count} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
-        <Statistic title="可用 NPU" value={formatNpu(overall.available.npu)} valueStyle={{ color: ct.primary, fontVariantNumeric: 'tabular-nums' }} />
+        <Statistic title="可用 NPU" value={formatNpu(overall.available.npu)} valueStyle={{ color: 'var(--brand-text, var(--brand-700))', fontVariantNumeric: 'tabular-nums' }} />
         <Statistic title="CPU 总量" value={formatCpu(overall.total.cpu_cores)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
         <Statistic title="内存总量" value={formatMemory(overall.total.memory_bytes)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
         <Statistic title="NPU 总量" value={formatNpu(overall.total.npu)} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} />
@@ -1386,17 +1386,17 @@ function ResourceDashboard() {
 
   return (
     <div className="stripe-page-container ws-container-scope ws-stack">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <header className="ws-page-header">
         <div>
-          <Title level={2} style={{ margin: '0 0 4px' }}>资源看板</Title>
-          <Text type="secondary">查看多个 Kubernetes 资源池的 CPU、内存和 NPU 分配情况</Text>
+          <h1 className="ws-page-title">资源看板</h1>
+          <div className="ws-page-meta">Kubernetes 资源池 CPU · 内存 · NPU 分配</div>
         </div>
-      </div>
+      </header>
 
       <Tabs
+        className="workspace-tabs"
         activeKey={activeTab}
         onChange={setActiveTab}
-        type="card"
         items={[
           {
             key: 'realtime',

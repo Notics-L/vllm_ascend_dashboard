@@ -1,5 +1,7 @@
 import { useState, useEffect, type ReactNode } from 'react'
-import { Card, Tabs, Table, Statistic, Row, Col, Tag, Empty, Typography, Select, Spin, message, Button, Input, Space, Alert, Modal, Breadcrumb, Tooltip, Popover } from 'antd'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Tabs, Table, Statistic, Row, Col, Tag, Empty, Typography, Select, message, Button, Input, Space, Alert, Modal, Breadcrumb, Tooltip, Popover } from 'antd'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import { CodeOutlined, DownloadOutlined, SyncOutlined, ArrowRightOutlined, ThunderboltOutlined, FileTextOutlined, FunctionOutlined, BarsOutlined, GithubOutlined, LinkOutlined } from '@ant-design/icons'
 import {
   RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
@@ -12,10 +14,9 @@ import {
   getDerivedMetrics, getAlerts, getCICorrelation, triggerCollection,
   getFileComplexity, getFileHeatmapDetail,
   listFiles, listFunctions, getDrilldown,
-  type CodeMetricsOverview, type ComplexityItem, type DuplicationItem,
+  type ComplexityItem, type DuplicationItem,
   type HeatmapItem, type TrendItem, type CompareResult,
-  type DerivedMetrics, type CodeMetricsAlert, type CICorrelationItem,
-  type FileAggItem, type FunctionDetailItem, type DrilldownResult,
+  type FileAggItem, type FunctionDetailItem,
 } from '../services/codeMetrics'
 import {
   rechartsAxisProps,
@@ -281,6 +282,7 @@ function LocBreakdownView({
               dataSource={langRows}
               rowKey="name"
               size="small"
+              scroll={{ x: 380 }}
               pagination={false}
               onRow={(r) => ({ onClick: () => onDrillLanguage(r.name), style: { cursor: 'pointer' } })}
               columns={[
@@ -322,6 +324,7 @@ function LocBreakdownView({
               dataSource={modRows}
               rowKey="name"
               size="small"
+              scroll={{ x: 400 }}
               pagination={false}
               onRow={(r) => ({ onClick: () => onDrillModule(r.name), style: { cursor: 'pointer' } })}
               columns={[
@@ -350,48 +353,50 @@ function FilesListView({
   onOpenFile: (fp: string) => void
 }) {
   const [search, setSearch] = useState(initialSearch || '')
-  const [data, setData] = useState<FileAggItem[]>([])
-  const [total, setTotal] = useState(0)
+  const [appliedSearch, setAppliedSearch] = useState(initialSearch || '')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const [loading, setLoading] = useState(false)
 
-  const fetchData = async (p: number, ps: number, s: string) => {
-    setLoading(true)
-    try {
-      const r = await listFiles({
-        language,
-        module,
-        search: s || undefined,
-        limit: ps,
-        offset: (p - 1) * ps,
-      })
-      setData(r.items)
-      setTotal(r.total)
-    } catch (e) {
-      console.error(e)
-      message.error('加载文件列表失败')
-    } finally {
-      setLoading(false)
-    }
-  }
+  const filesQuery = useQuery({
+    queryKey: ['code-metrics-files', { language, module, search: appliedSearch, page, pageSize }],
+    queryFn: () => listFiles({
+      language,
+      module,
+      search: appliedSearch || undefined,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    }),
+    placeholderData: keepPreviousData,
+  })
 
   useEffect(() => {
-    fetchData(page, pageSize, search)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, pageSize, language, module])
+    if (filesQuery.isError) {
+      message.error('加载文件列表失败')
+    }
+  }, [filesQuery.isError])
+
+  const data = filesQuery.data?.items ?? []
+  const total = filesQuery.data?.total ?? 0
 
   return (
-    <div className="ws-stack ws-stack--sm">
+    <div className="ws-stack ws-stack--sm" style={{ position: 'relative' }} aria-busy={filesQuery.isFetching || undefined}>
+      {filesQuery.isFetching && !filesQuery.isLoading && <RefreshProgress label="正在刷新文件列表" />}
       <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="文件列表搜索">
         <div className="ws-command-bar__start">
           <Input.Search
             placeholder="搜索文件路径"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value
+              setSearch(v)
+              if (!v) {
+                setPage(1)
+                setAppliedSearch('')
+              }
+            }}
             onSearch={(v) => {
               setPage(1)
-              fetchData(1, pageSize, v)
+              setAppliedSearch(v)
             }}
             style={{ width: 320, maxWidth: '100%' }}
             allowClear
@@ -406,13 +411,15 @@ function FilesListView({
           <Text type="secondary" className="cm-tabular">共 {total} 个文件</Text>
         </div>
       </div>
-      <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="文件列表表格">
-        <Table
-          dataSource={data}
-          rowKey="file_path"
-          loading={loading}
-          size="small"
-          scroll={data.length > 0 ? { x: 760 } : undefined}
+      {filesQuery.isLoading && !filesQuery.data ? (
+        <LoadingState layout="section" label="正在加载文件列表…" />
+      ) : (
+        <div className={`ws-table-scroll${filesQuery.isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="文件列表表格">
+          <Table
+            dataSource={data}
+            rowKey="file_path"
+            size="small"
+            scroll={data.length > 0 ? { x: 760 } : undefined}
           pagination={{
             current: page,
             pageSize,
@@ -472,6 +479,7 @@ function FilesListView({
           ]}
         />
       </div>
+      )}
     </div>
   )
 }
@@ -490,50 +498,52 @@ function FunctionsListView({
   min_complexity?: number
 }) {
   const [search, setSearch] = useState(initialSearch || '')
-  const [data, setData] = useState<FunctionDetailItem[]>([])
-  const [total, setTotal] = useState(0)
+  const [appliedSearch, setAppliedSearch] = useState(initialSearch || '')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const [loading, setLoading] = useState(false)
 
-  const fetchData = async (p: number, ps: number, s: string) => {
-    setLoading(true)
-    try {
-      const r = await listFunctions({
-        language,
-        module,
-        file_path,
-        search: s || undefined,
-        min_complexity,
-        limit: ps,
-        offset: (p - 1) * ps,
-      })
-      setData(r.items)
-      setTotal(r.total)
-    } catch (e) {
-      console.error(e)
-      message.error('加载函数列表失败')
-    } finally {
-      setLoading(false)
-    }
-  }
+  const functionsQuery = useQuery({
+    queryKey: ['code-metrics-functions', { language, module, file_path, search: appliedSearch, min_complexity, page, pageSize }],
+    queryFn: () => listFunctions({
+      language,
+      module,
+      file_path,
+      search: appliedSearch || undefined,
+      min_complexity,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    }),
+    placeholderData: keepPreviousData,
+  })
 
   useEffect(() => {
-    fetchData(page, pageSize, search)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, pageSize, language, module, file_path, min_complexity])
+    if (functionsQuery.isError) {
+      message.error('加载函数列表失败')
+    }
+  }, [functionsQuery.isError])
+
+  const data = functionsQuery.data?.items ?? []
+  const total = functionsQuery.data?.total ?? 0
 
   return (
-    <div className="ws-stack ws-stack--sm">
+    <div className="ws-stack ws-stack--sm" style={{ position: 'relative' }} aria-busy={functionsQuery.isFetching || undefined}>
+      {functionsQuery.isFetching && !functionsQuery.isLoading && <RefreshProgress label="正在刷新函数列表" />}
       <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="函数列表搜索">
         <div className="ws-command-bar__start">
           <Input.Search
             placeholder="搜索函数名或文件路径"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value
+              setSearch(v)
+              if (!v) {
+                setPage(1)
+                setAppliedSearch('')
+              }
+            }}
             onSearch={(v) => {
               setPage(1)
-              fetchData(1, pageSize, v)
+              setAppliedSearch(v)
             }}
             style={{ width: 320, maxWidth: '100%' }}
             allowClear
@@ -550,7 +560,7 @@ function FunctionsListView({
         </div>
       </div>
       {file_path && (
-        <Card size="small" style={{ background: 'var(--surface-subtle)' }}>
+        <div className="ws-command-bar ws-command-bar--subtle" role="region" aria-label="当前文件快捷操作">
           <Space wrap>
             <GithubOutlined />
             <Text strong>当前文件：</Text>
@@ -578,15 +588,17 @@ function FunctionsListView({
               复制链接
             </Button>
           </Space>
-        </Card>
+        </div>
       )}
-      <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="函数明细表格">
-        <Table
-          dataSource={data}
-          rowKey={(r) => `${r.file_path}:${r.function_name}:${r.start_line ?? ''}`}
-          loading={loading}
-          size="small"
-          scroll={data.length > 0 ? { x: 840 } : undefined}
+      {functionsQuery.isLoading && !functionsQuery.data ? (
+        <LoadingState layout="section" label="正在加载函数列表…" />
+      ) : (
+        <div className={`ws-table-scroll${functionsQuery.isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="函数明细表格">
+          <Table
+            dataSource={data}
+            rowKey={(r) => `${r.file_path}:${r.function_name}:${r.start_line ?? ''}`}
+            size="small"
+            scroll={data.length > 0 ? { x: 840 } : undefined}
           pagination={{
             current: page,
             pageSize,
@@ -642,6 +654,7 @@ function FunctionsListView({
           ]}
         />
       </div>
+      )}
     </div>
   )
 }
@@ -659,24 +672,24 @@ function DrilldownView({
   onViewFunctions: () => void
   onOpenFile: (fp: string) => void
 }) {
-  const [data, setData] = useState<DrilldownResult | null>(null)
-  const [loading, setLoading] = useState(false)
+  const drilldownQuery = useQuery({
+    queryKey: ['code-metrics-drilldown', language, module],
+    queryFn: () => getDrilldown(language, module, 10),
+    placeholderData: keepPreviousData,
+  })
 
   useEffect(() => {
-    setLoading(true)
-    getDrilldown(language, module, 10)
-      .then(setData)
-      .catch((e) => {
-        console.error(e)
-        message.error('加载维度聚合失败')
-      })
-      .finally(() => setLoading(false))
-  }, [language, module])
+    if (drilldownQuery.isError) {
+      message.error('加载维度聚合失败')
+    }
+  }, [drilldownQuery.isError])
 
-  if (loading) {
+  const data = drilldownQuery.data
+
+  if (drilldownQuery.isLoading && !data) {
     return (
       <div className="cm-center-state">
-        <Spin />
+        <LoadingState layout="section" label="正在加载维度聚合…" />
       </div>
     )
   }
@@ -690,7 +703,8 @@ function DrilldownView({
 
   const dim = language ? `语言: ${language}` : module ? `模块: ${module}` : '全量'
   return (
-    <div>
+    <div style={{ position: 'relative' }} aria-busy={drilldownQuery.isFetching || undefined} className={drilldownQuery.isPlaceholderData ? 'ws-stale' : undefined}>
+      {drilldownQuery.isFetching && !drilldownQuery.isLoading && <RefreshProgress label="正在刷新维度聚合" />}
       <Alert
         type="info"
         showIcon
@@ -727,6 +741,7 @@ function DrilldownView({
                 dataSource={data.top_files}
                 rowKey="file_path"
                 size="small"
+                scroll={{ x: 520 }}
                 pagination={false}
                 onRow={(r) => ({ onClick: () => onOpenFile(r.file_path), style: { cursor: 'pointer' } })}
                 columns={[
@@ -771,6 +786,7 @@ function DrilldownView({
                 dataSource={data.top_functions}
                 rowKey={(r) => `${r.file_path}:${r.function_name}:${r.start_line ?? ''}`}
                 size="small"
+                scroll={{ x: 640 }}
                 pagination={false}
                 onRow={(r) => ({ onClick: () => onOpenFile(r.file_path), style: { cursor: 'pointer' } })}
                 columns={[
@@ -891,32 +907,97 @@ function DrillModal({
 function CodeMetricsBoard() {
   const ct = useChartTheme()
   const axisProps = rechartsAxisProps(ct)
+  const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState('overview')
   const [period, setPeriod] = useState(30)
-  const [loading, setLoading] = useState(false)
-
-  const [overview, setOverview] = useState<CodeMetricsOverview | null>(null)
-  const [complexity, setComplexity] = useState<ComplexityItem[]>([])
-  const [duplication, setDuplication] = useState<DuplicationItem[]>([])
-  const [heatmap, setHeatmap] = useState<HeatmapItem[]>([])
-  const [trends, setTrends] = useState<TrendItem[]>([])
 
   const [compareResult, setCompareResult] = useState<CompareResult | null>(null)
   const [tagA, setTagA] = useState('')
   const [tagB, setTagB] = useState('')
   const [comparing, setComparing] = useState(false)
-  const [tabLoading, setTabLoading] = useState(false)
   const [syncing, setSyncing] = useState(false)
-
-  const [derived, setDerived] = useState<DerivedMetrics | null>(null)
-  const [alerts, setAlerts] = useState<CodeMetricsAlert[]>([])
-  const [ciCorrelation, setCICorrelation] = useState<CICorrelationItem[]>([])
   const [triggering, setTriggering] = useState(false)
 
   const [detailModal, setDetailModal] = useState<{ visible: boolean; title: string; content: ReactNode }>({ visible: false, title: '', content: null })
   const [drillState, setDrillState] = useState<DrillState>(initialDrill)
   const [expandedFile, setExpandedFile] = useState<string | null>(null)
   const [fileFunctions, setFileFunctions] = useState<Awaited<ReturnType<typeof getFileComplexity>>['items']>([])
+
+  const alertsQuery = useQuery({
+    queryKey: ['code-metrics-alerts'],
+    queryFn: () => getAlerts().then(r => r.alerts),
+  })
+  const overviewQuery = useQuery({
+    queryKey: ['code-metrics-overview', period],
+    queryFn: () => getOverview(period),
+    enabled: activeTab === 'overview',
+    placeholderData: keepPreviousData,
+  })
+  const derivedQuery = useQuery({
+    queryKey: ['code-metrics-derived', period],
+    queryFn: () => getDerivedMetrics(period),
+    enabled: activeTab === 'overview',
+    placeholderData: keepPreviousData,
+  })
+  const complexityQuery = useQuery({
+    queryKey: ['code-metrics-complexity'],
+    queryFn: () => getComplexity(100).then(r => r.items),
+    enabled: activeTab === 'complexity',
+    placeholderData: keepPreviousData,
+  })
+  const duplicationQuery = useQuery({
+    queryKey: ['code-metrics-duplication'],
+    queryFn: () => getDuplication(100).then(r => r.items),
+    enabled: activeTab === 'duplication',
+    placeholderData: keepPreviousData,
+  })
+  const heatmapQuery = useQuery({
+    queryKey: ['code-metrics-heatmap'],
+    queryFn: () => getHeatmap(50).then(r => r.items),
+    enabled: activeTab === 'heatmap',
+    placeholderData: keepPreviousData,
+  })
+  const trendsQuery = useQuery({
+    queryKey: ['code-metrics-trends', period],
+    queryFn: () => getTrends(period).then(r => r.items),
+    enabled: activeTab === 'trends',
+    placeholderData: keepPreviousData,
+  })
+  const ciCorrelationQuery = useQuery({
+    queryKey: ['code-metrics-ci-correlation', period],
+    queryFn: () => getCICorrelation(period).then(r => r.items),
+    enabled: activeTab === 'ci-correlation',
+    placeholderData: keepPreviousData,
+  })
+
+  useEffect(() => {
+    if (
+      overviewQuery.isError ||
+      complexityQuery.isError ||
+      duplicationQuery.isError ||
+      heatmapQuery.isError ||
+      trendsQuery.isError ||
+      ciCorrelationQuery.isError
+    ) {
+      message.error('加载数据失败')
+    }
+  }, [
+    overviewQuery.isError,
+    complexityQuery.isError,
+    duplicationQuery.isError,
+    heatmapQuery.isError,
+    trendsQuery.isError,
+    ciCorrelationQuery.isError,
+  ])
+
+  const alerts = alertsQuery.data ?? []
+  const overview = overviewQuery.data ?? null
+  const derived = derivedQuery.data ?? null
+  const complexity = complexityQuery.data ?? []
+  const duplication = duplicationQuery.data ?? []
+  const heatmap = heatmapQuery.data ?? []
+  const trends = trendsQuery.data ?? []
+  const ciCorrelation = ciCorrelationQuery.data ?? []
 
   const openDrill = (title: string, view: DrillView) => setDrillState({ open: true, title, stack: [view] })
 
@@ -946,63 +1027,25 @@ function CodeMetricsBoard() {
   }
 
   const ensureComplexity = async () => {
-    if (complexity.length > 0) return complexity
     try {
-      const r = await getComplexity(100)
-      setComplexity(r.items)
-      return r.items
+      return await queryClient.ensureQueryData({
+        queryKey: ['code-metrics-complexity'],
+        queryFn: () => getComplexity(100).then(r => r.items),
+      })
     } catch {
       return complexity
     }
   }
   const ensureDuplication = async () => {
-    if (duplication.length > 0) return duplication
     try {
-      const r = await getDuplication(100)
-      setDuplication(r.items)
-      return r.items
+      return await queryClient.ensureQueryData({
+        queryKey: ['code-metrics-duplication'],
+        queryFn: () => getDuplication(100).then(r => r.items),
+      })
     } catch {
       return duplication
     }
   }
-
-
-  useEffect(() => {
-    getAlerts().then(r => setAlerts(r.alerts)).catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    const loadOverview = async (d: number) => {
-      setLoading(true)
-      try { setOverview(await getOverview(d)) } catch (e) { console.error('Overview failed:', e); message.error('加载数据失败') }
-      finally { setLoading(false) }
-      getDerivedMetrics(period).then(r => setDerived(r)).catch(() => {})
-    }
-    if (activeTab === 'overview') loadOverview(period)
-    else if (activeTab === 'complexity') {
-      setTabLoading(true)
-      getComplexity(100).then(r => setComplexity(r.items)).catch(e => { console.error(e); message.error('加载数据失败') }).finally(() => setTabLoading(false))
-    }
-    else if (activeTab === 'duplication') {
-      setTabLoading(true)
-      getDuplication(100).then(r => setDuplication(r.items)).catch(e => { console.error(e); message.error('加载数据失败') }).finally(() => setTabLoading(false))
-    }
-    else if (activeTab === 'heatmap') {
-      setTabLoading(true)
-      getHeatmap(50).then(r => setHeatmap(r.items)).catch(e => { console.error(e); message.error('加载数据失败') }).finally(() => setTabLoading(false))
-    }
-    else if (activeTab === 'trends') {
-      setTabLoading(true)
-      getTrends(period).then(r => setTrends(r.items)).catch(e => { console.error(e); message.error('加载数据失败') }).finally(() => setTabLoading(false))
-    }
-    else if (activeTab === 'compare') {
-      // no auto-load, wait for user input
-    }
-    else if (activeTab === 'ci-correlation') {
-      setTabLoading(true)
-      getCICorrelation(period).then(r => setCICorrelation(r.items)).catch(e => { console.error(e); message.error('加载失败') }).finally(() => setTabLoading(false))
-    }
-  }, [activeTab, period])
 
   const radarData = overview?.health_scores ? [
     { dimension: '复杂度', score: overview.health_scores.complexity || 0 },
@@ -1029,8 +1072,13 @@ function CodeMetricsBoard() {
       key: 'overview',
       label: '总览',
       children: (
-        <Spin spinning={loading}>
-          {!overview?.has_data ? (
+        <div style={{ position: 'relative' }} aria-busy={overviewQuery.isFetching || undefined}>
+          {overviewQuery.isFetching && Boolean(overview) && <RefreshProgress label="正在刷新代码度量总览" />}
+          {overviewQuery.isLoading && !overview ? (
+            <section className="ws-section-card">
+              <LoadingState layout="section" label="正在加载代码度量总览…" />
+            </section>
+          ) : !overview?.has_data ? (
             <section className="ws-section-card">
               <div className="ws-empty-state">
                 <Empty
@@ -1040,7 +1088,7 @@ function CodeMetricsBoard() {
               </div>
             </section>
           ) : (
-            <div className="ws-stack">
+            <div className={`ws-stack${overviewQuery.isPlaceholderData ? ' ws-stale' : ''}`}>
               <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="代码度量核心指标">
                 <div className="ws-kpi-item">
                   <Statistic
@@ -1094,6 +1142,7 @@ function CodeMetricsBoard() {
                           <Table
                             dataSource={items}
                             rowKey={(r) => `${r.file_path}:${r.function_name}`}
+                            scroll={{ x: 640 }}
                             columns={[
                               { title: '函数', dataIndex: 'function_name', width: 200 },
                               { title: '文件', dataIndex: 'file_path', ellipsis: true },
@@ -1125,6 +1174,7 @@ function CodeMetricsBoard() {
                           <Table
                             dataSource={items}
                             rowKey={(r) => `${r.file_a}:${r.file_b}`}
+                            scroll={{ x: 760 }}
                             columns={[
                               { title: '文件 A', dataIndex: 'file_a', ellipsis: true },
                               { title: '文件 B', dataIndex: 'file_b', ellipsis: true },
@@ -1363,45 +1413,53 @@ function CodeMetricsBoard() {
               </div>
             </div>
           )}
-        </Spin>
+        </div>
       ),
     },
     {
       key: 'complexity',
       label: '复杂度',
       children: (
-        <Spin spinning={tabLoading}>
-          <section className="ws-section-card ws-section-card--flush">
-            <div className="ws-section-body">
-              {complexity.length === 0 ? (
-                <div className="ws-empty-state">
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无复杂度数据" />
-                </div>
-              ) : (
-                <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="函数圈复杂度列表">
-                  <Table
-                    dataSource={complexity}
-                    rowKey={(r) => `${r.file_path}:${r.function_name}`}
-                    size="small"
-                    scroll={{ x: 880 }}
-                    expandable={{
-                      expandedRowKeys: expandedFile ? [expandedFile] : [],
-                      onExpand: async (expanded: boolean, record: ComplexityItem) => {
-                        if (expanded) {
-                          setExpandedFile(`${record.file_path}:${record.function_name}`)
-                          try {
-                            const r = await getFileComplexity(record.file_path)
-                            setFileFunctions(r.items)
-                          } catch { setFileFunctions([]) }
-                        } else {
-                          setExpandedFile(null)
-                        }
-                      },
-                      expandedRowRender: () => (
+        <section
+          className="ws-section-card ws-section-card--flush"
+          style={{ position: 'relative' }}
+          aria-busy={complexityQuery.isFetching || undefined}
+        >
+          {complexityQuery.isFetching && !complexityQuery.isLoading && <RefreshProgress label="正在刷新复杂度数据" />}
+          <div className="ws-section-body">
+            {complexityQuery.isLoading && complexity.length === 0 ? (
+              <LoadingState layout="section" label="正在加载复杂度数据…" />
+            ) : complexity.length === 0 ? (
+              <div className="ws-empty-state">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无复杂度数据" />
+              </div>
+            ) : (
+              <div className={`ws-table-scroll${complexityQuery.isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="函数圈复杂度列表">
+                <Table
+                  dataSource={complexity}
+                  rowKey={(r) => `${r.file_path}:${r.function_name}`}
+                  size="small"
+                  scroll={{ x: 880 }}
+                  expandable={{
+                    expandedRowKeys: expandedFile ? [expandedFile] : [],
+                    onExpand: async (expanded: boolean, record: ComplexityItem) => {
+                      if (expanded) {
+                        setExpandedFile(`${record.file_path}:${record.function_name}`)
+                        try {
+                          const r = await getFileComplexity(record.file_path)
+                          setFileFunctions(r.items)
+                        } catch { setFileFunctions([]) }
+                      } else {
+                        setExpandedFile(null)
+                      }
+                    },
+                    expandedRowRender: () => (
+                      <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="文件内函数复杂度列表">
                         <Table
                           dataSource={fileFunctions}
                           rowKey="function_name"
                           size="small"
+                          scroll={{ x: 570 }}
                           columns={[
                             { title: '函数', dataIndex: 'function_name', width: 250 },
                             { title: '复杂度', dataIndex: 'cyclomatic_complexity', width: 80 },
@@ -1411,155 +1469,165 @@ function CodeMetricsBoard() {
                           ]}
                           pagination={false}
                         />
-                      ),
-                    }}
-                    columns={[
-                      { title: '函数', dataIndex: 'function_name', width: 200 },
-                      { title: '文件', dataIndex: 'file_path', width: 300, ellipsis: true },
-                      { title: '语言', dataIndex: 'language', width: 80, render: (v: string) => v ? <Tag color={v === 'Python' ? 'processing' : 'warning'}>{v}</Tag> : '-' },
-                      { title: '圈复杂度', dataIndex: 'cyclomatic_complexity', width: 100, sorter: (a: ComplexityItem, b: ComplexityItem) => (a.cyclomatic_complexity || 0) - (b.cyclomatic_complexity || 0), render: (v: number) => <Tag color={(v || 0) > 20 ? 'error' : (v || 0) > 15 ? 'warning' : 'success'}>{v}</Tag> },
-                      { title: '嵌套深度', dataIndex: 'max_nesting_depth', width: 100 },
-                      { title: '函数行数', dataIndex: 'function_lines', width: 100 },
-                    ]}
-                    pagination={{ pageSize: 20 }}
-                  />
-                </div>
-              )}
-            </div>
-          </section>
-        </Spin>
+                      </div>
+                    ),
+                  }}
+                  columns={[
+                    { title: '函数', dataIndex: 'function_name', width: 200 },
+                    { title: '文件', dataIndex: 'file_path', width: 300, ellipsis: true },
+                    { title: '语言', dataIndex: 'language', width: 80, render: (v: string) => v ? <Tag color={v === 'Python' ? 'processing' : 'warning'}>{v}</Tag> : '—' },
+                    { title: '圈复杂度', dataIndex: 'cyclomatic_complexity', width: 100, sorter: (a: ComplexityItem, b: ComplexityItem) => (a.cyclomatic_complexity || 0) - (b.cyclomatic_complexity || 0), render: (v: number) => <Tag color={(v || 0) > 20 ? 'error' : (v || 0) > 15 ? 'warning' : 'success'}>{v}</Tag> },
+                    { title: '嵌套深度', dataIndex: 'max_nesting_depth', width: 100 },
+                    { title: '函数行数', dataIndex: 'function_lines', width: 100 },
+                  ]}
+                  pagination={{ pageSize: 20 }}
+                />
+              </div>
+            )}
+          </div>
+        </section>
       ),
     },
     {
       key: 'duplication',
       label: '重复率',
       children: (
-        <Spin spinning={tabLoading}>
-          <section className="ws-section-card ws-section-card--flush">
-            <div className="ws-section-body">
-              {duplication.length === 0 ? (
-                <div className="ws-empty-state">
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无重复率数据" />
-                </div>
-              ) : (
-                <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="代码重复率列表">
-                  <Table
-                    dataSource={duplication}
-                    rowKey={(r) => `${r.file_a}:${r.file_b}`}
-                    size="small"
-                    scroll={{ x: 760 }}
-                    columns={[
-                      { title: '文件 A', dataIndex: 'file_a', ellipsis: true },
-                      { title: '文件 B', dataIndex: 'file_b', ellipsis: true },
-                      { title: '重复行数', dataIndex: 'lines', width: 100, sorter: (a: DuplicationItem, b: DuplicationItem) => a.lines - b.lines },
-                      { title: '代码片段', dataIndex: 'fragment', ellipsis: true, width: 300 },
-                    ]}
-                    pagination={{ pageSize: 20 }}
-                  />
-                </div>
-              )}
-            </div>
-          </section>
-        </Spin>
+        <section
+          className="ws-section-card ws-section-card--flush"
+          style={{ position: 'relative' }}
+          aria-busy={duplicationQuery.isFetching || undefined}
+        >
+          {duplicationQuery.isFetching && !duplicationQuery.isLoading && <RefreshProgress label="正在刷新重复率数据" />}
+          <div className="ws-section-body">
+            {duplicationQuery.isLoading && duplication.length === 0 ? (
+              <LoadingState layout="section" label="正在加载重复率数据…" />
+            ) : duplication.length === 0 ? (
+              <div className="ws-empty-state">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无重复率数据" />
+              </div>
+            ) : (
+              <div className={`ws-table-scroll${duplicationQuery.isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="代码重复率列表">
+                <Table
+                  dataSource={duplication}
+                  rowKey={(r) => `${r.file_a}:${r.file_b}`}
+                  size="small"
+                  scroll={{ x: 760 }}
+                  columns={[
+                    { title: '文件 A', dataIndex: 'file_a', ellipsis: true },
+                    { title: '文件 B', dataIndex: 'file_b', ellipsis: true },
+                    { title: '重复行数', dataIndex: 'lines', width: 100, sorter: (a: DuplicationItem, b: DuplicationItem) => a.lines - b.lines },
+                    { title: '代码片段', dataIndex: 'fragment', ellipsis: true, width: 300 },
+                  ]}
+                  pagination={{ pageSize: 20 }}
+                />
+              </div>
+            )}
+          </div>
+        </section>
       ),
     },
     {
       key: 'heatmap',
       label: '热力图',
       children: (
-        <Spin spinning={tabLoading}>
-          <div className="ws-stack">
-            <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="热力图操作栏">
-              <div className="ws-command-bar__start">
-                <Text type="secondary">按近期 PR 变更频次统计热点文件，点击行可查看详情</Text>
-              </div>
-              <div className="ws-command-bar__end">
-                <Button icon={<SyncOutlined />} loading={syncing} onClick={async () => {
-                  setSyncing(true)
-                  try {
-                    const r = await syncHeatmap(30)
-                    message.success(`同步完成: ${r.updated} 个文件`)
-                    const h = await getHeatmap(50)
-                    setHeatmap(h.items)
-                  } catch { message.error('同步失败') }
-                  finally { setSyncing(false) }
-                }}>从 PR 数据同步热力图</Button>
-              </div>
+        <div className="ws-stack" style={{ position: 'relative' }} aria-busy={heatmapQuery.isFetching || undefined}>
+          {heatmapQuery.isFetching && !heatmapQuery.isLoading && <RefreshProgress label="正在刷新热力图数据" />}
+          <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="热力图操作栏">
+            <div className="ws-command-bar__start">
+              <Text type="secondary">按近期 PR 变更频次统计热点文件，点击行可查看详情</Text>
             </div>
-            <section className="ws-section-card ws-section-card--flush">
-              <div className="ws-section-body">
-                {heatmap.length === 0 ? (
-                  <div className="ws-empty-state">
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无热力图数据" />
-                  </div>
-                ) : (
-                  <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="代码变更热力图表格">
-                    <Table
-                      dataSource={heatmap}
-                      rowKey="file_path"
-                      size="small"
-                      scroll={{ x: 720 }}
-                      columns={[
-                        { title: '文件路径', dataIndex: 'file_path', ellipsis: true },
-                        { title: '变更次数', dataIndex: 'change_count', width: 100, sorter: (a: HeatmapItem, b: HeatmapItem) => a.change_count - b.change_count, render: (v: number) => <Tag color={v > 20 ? 'error' : v > 10 ? 'warning' : 'processing'}>{v}</Tag> },
-                        { title: 'Bug 修复次数', dataIndex: 'bug_fix_count', width: 120 },
-                        { title: '最后变更', dataIndex: 'last_changed', width: 180 },
-                      ]}
-                      onRow={(record: HeatmapItem) => ({
-                        style: { cursor: 'pointer' },
-                        onClick: async () => {
-                          try {
-                            const detail = await getFileHeatmapDetail(record.file_path)
-                            setDetailModal({
-                              visible: true,
-                              title: `文件变更详情: ${record.file_path}`,
-                              content: (
-                                <div className="ws-kpi-band ws-kpi-band--cols-3">
-                                  <Statistic title="变更次数" value={detail.change_count || 0} />
-                                  <Statistic title="Bug修复次数" value={detail.bug_fix_count || 0} />
-                                  <Statistic title="最后变更" value={detail.last_changed || 'N/A'} />
-                                </div>
-                              ),
-                            })
-                          } catch { message.error('加载详情失败') }
-                        },
-                      })}
-                      pagination={{ pageSize: 20 }}
-                    />
-                  </div>
-                )}
-              </div>
-            </section>
+            <div className="ws-command-bar__end">
+              <Button icon={<SyncOutlined />} loading={syncing} onClick={async () => {
+                setSyncing(true)
+                try {
+                  const r = await syncHeatmap(30)
+                  message.success(`同步完成: ${r.updated} 个文件`)
+                  await queryClient.invalidateQueries({ queryKey: ['code-metrics-heatmap'] })
+                } catch { message.error('同步失败') }
+                finally { setSyncing(false) }
+              }}>从 PR 数据同步热力图</Button>
+            </div>
           </div>
-        </Spin>
+          <section className="ws-section-card ws-section-card--flush">
+            <div className="ws-section-body">
+              {heatmapQuery.isLoading && heatmap.length === 0 ? (
+                <LoadingState layout="section" label="正在加载热力图数据…" />
+              ) : heatmap.length === 0 ? (
+                <div className="ws-empty-state">
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无热力图数据" />
+                </div>
+              ) : (
+                <div className={`ws-table-scroll${heatmapQuery.isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="代码变更热力图表格">
+                  <Table
+                    dataSource={heatmap}
+                    rowKey="file_path"
+                    size="small"
+                    scroll={{ x: 720 }}
+                    columns={[
+                      { title: '文件路径', dataIndex: 'file_path', ellipsis: true },
+                      { title: '变更次数', dataIndex: 'change_count', width: 100, sorter: (a: HeatmapItem, b: HeatmapItem) => a.change_count - b.change_count, render: (v: number) => <Tag color={v > 20 ? 'error' : v > 10 ? 'warning' : 'processing'}>{v}</Tag> },
+                      { title: 'Bug 修复次数', dataIndex: 'bug_fix_count', width: 120 },
+                      { title: '最后变更', dataIndex: 'last_changed', width: 180 },
+                    ]}
+                    onRow={(record: HeatmapItem) => ({
+                      style: { cursor: 'pointer' },
+                      onClick: async () => {
+                        try {
+                          const detail = await getFileHeatmapDetail(record.file_path)
+                          setDetailModal({
+                            visible: true,
+                            title: `文件变更详情: ${record.file_path}`,
+                            content: (
+                              <div className="ws-kpi-band ws-kpi-band--cols-3">
+                                <Statistic title="变更次数" value={detail.change_count || 0} />
+                                <Statistic title="Bug修复次数" value={detail.bug_fix_count || 0} />
+                                <Statistic title="最后变更" value={detail.last_changed || 'N/A'} />
+                              </div>
+                            ),
+                          })
+                        } catch { message.error('加载详情失败') }
+                      },
+                    })}
+                    pagination={{ pageSize: 20 }}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
       ),
     },
     {
       key: 'trends',
       label: '趋势',
       children: (
-        <Spin spinning={tabLoading}>
-          <div className="ws-stack">
-            <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="趋势周期筛选">
-              <div className="ws-command-bar__start">
-                <Select
-                  aria-label="趋势统计周期"
-                  value={period}
-                  onChange={setPeriod}
-                  style={{ width: 130 }}
-                  options={[
-                    { label: '近 30 天', value: 30 },
-                    { label: '近 90 天', value: 90 },
-                    { label: '近 180 天', value: 180 },
-                    { label: '近 365 天', value: 365 },
-                  ]}
-                />
-              </div>
-              <div className="ws-command-bar__end">
-                <Text type="secondary">点击图表数据点查看快照详情</Text>
-              </div>
+        <div className="ws-stack" style={{ position: 'relative' }} aria-busy={trendsQuery.isFetching || undefined}>
+          {trendsQuery.isFetching && !trendsQuery.isLoading && <RefreshProgress label="正在刷新代码趋势" />}
+          <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="趋势周期筛选">
+            <div className="ws-command-bar__start">
+              <Select
+                aria-label="趋势统计周期"
+                value={period}
+                onChange={setPeriod}
+                style={{ width: 130 }}
+                options={[
+                  { label: '近 30 天', value: 30 },
+                  { label: '近 90 天', value: 90 },
+                  { label: '近 180 天', value: 180 },
+                  { label: '近 365 天', value: 365 },
+                ]}
+              />
             </div>
-            <div className="ws-bento-2col">
+            <div className="ws-command-bar__end">
+              <Text type="secondary">点击图表数据点查看快照详情</Text>
+            </div>
+          </div>
+          {trendsQuery.isLoading && trends.length === 0 ? (
+            <section className="ws-section-card">
+              <LoadingState layout="section" label="正在加载代码趋势…" />
+            </section>
+          ) : (
+            <div className={`ws-bento-2col${trendsQuery.isPlaceholderData ? ' ws-stale' : ''}`}>
               <section className="ws-section-card">
                 <div className="ws-section-header">
                   <div className="ws-section-header__copy">
@@ -1628,8 +1696,8 @@ function CodeMetricsBoard() {
                 </div>
               </section>
             </div>
-          </div>
-        </Spin>
+          )}
+        </div>
       ),
     },
     {
@@ -1728,15 +1796,20 @@ function CodeMetricsBoard() {
       key: 'ci-correlation',
       label: 'CI 关联',
       children: (
-        <Spin spinning={tabLoading}>
-          {ciCorrelation.length === 0 ? (
+        <div style={{ position: 'relative' }} aria-busy={ciCorrelationQuery.isFetching || undefined}>
+          {ciCorrelationQuery.isFetching && !ciCorrelationQuery.isLoading && <RefreshProgress label="正在刷新 CI 关联数据" />}
+          {ciCorrelationQuery.isLoading && ciCorrelation.length === 0 ? (
+            <section className="ws-section-card">
+              <LoadingState layout="section" label="正在加载 CI 关联数据…" />
+            </section>
+          ) : ciCorrelation.length === 0 ? (
             <section className="ws-section-card">
               <div className="ws-empty-state">
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无关联数据" />
               </div>
             </section>
           ) : (
-            <div className="ws-bento-2col">
+            <div className={`ws-bento-2col${ciCorrelationQuery.isPlaceholderData ? ' ws-stale' : ''}`}>
               <section className="ws-section-card">
                 <div className="ws-section-header">
                   <div className="ws-section-header__copy">
@@ -1785,7 +1858,7 @@ function CodeMetricsBoard() {
               </section>
             </div>
           )}
-        </Spin>
+        </div>
       ),
     },
   ]
@@ -1841,7 +1914,7 @@ function CodeMetricsBoard() {
           showIcon
         />
       )}
-      <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
+      <Tabs className="workspace-tabs" activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
       <Modal
         open={detailModal.visible}
         title={detailModal.title}

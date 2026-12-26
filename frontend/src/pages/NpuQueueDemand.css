@@ -149,13 +149,14 @@
   color: var(--text-secondary);
 }
 
-/* Section 01: Resource pressure KPI band */
+/* Section 01: Resource pressure KPI band (L1-inner hairline strip) */
 .npu-demand-pressure-metrics {
   margin-top: 16px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-radius: var(--ws-radius-md, 12px);
-  background: var(--surface-subtle);
-  border-color: var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--hairline, var(--border-subtle));
   box-shadow: none;
 }
 
@@ -296,7 +297,7 @@
 }
 
 .npu-demand-task-toolbar .npu-demand-toolbar-actions > .ant-btn:hover {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
   background: var(--brand-50);
   border-color: var(--brand-200);
 }
@@ -339,8 +340,8 @@
   color: var(--text-tertiary);
   font-size: 11px;
   background: var(--surface-raised);
-  border-bottom: 1px solid var(--border-subtle);
-  box-shadow: 0 4px 12px rgb(15 23 42 / 4%);
+  border-bottom: 1px solid var(--hairline, var(--border-subtle));
+  box-shadow: var(--shadow-sm, var(--glass-shadow));
 }
 
 .npu-demand-timeline-axis > span {
@@ -372,7 +373,7 @@
 }
 
 .npu-demand-timeline-nav .ant-btn:hover {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
   background: var(--brand-50);
 }
 
@@ -446,7 +447,7 @@
 
 .npu-demand-timeline-links a {
   flex: 0 0 auto;
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
 }
 
 .npu-demand-timeline-hover-card {
@@ -484,7 +485,7 @@
 }
 
 .npu-demand-timeline-hover-card a {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
 }
 
 .npu-demand-timeline-hover-card span {
@@ -607,33 +608,39 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-gutter: stable;
-  animation: npu-demand-section-enter-forward .45s cubic-bezier(.16, 1, .3, 1);
-}
-
-.npu-demand-section-scroll.is-backward {
-  animation-name: npu-demand-section-enter-backward;
 }
 
 .npu-demand-section-scroll > * {
   min-width: 760px;
 }
 
-.npu-demand-section-scroll > .ant-table-wrapper {
-  min-width: 1080px;
+.npu-demand-section-scroll > .ant-table-wrapper,
+.npu-demand-section-scroll > .ws-table-scroll {
+  min-width: 0;
 }
 
 .npu-demand-section-scroll > .npu-demand-state {
   min-width: 0;
 }
 
-@keyframes npu-demand-section-enter-forward {
-  from { opacity: .35; transform: translateX(-20px); }
-  to { opacity: 1; transform: translateX(0); }
-}
+@media (prefers-reduced-motion: no-preference) {
+  .npu-demand-section-scroll {
+    animation: npu-demand-section-enter-forward .32s var(--ease-out, cubic-bezier(.16, 1, .3, 1));
+  }
 
-@keyframes npu-demand-section-enter-backward {
-  from { opacity: .35; transform: translateX(20px); }
-  to { opacity: 1; transform: translateX(0); }
+  .npu-demand-section-scroll.is-backward {
+    animation-name: npu-demand-section-enter-backward;
+  }
+
+  @keyframes npu-demand-section-enter-forward {
+    from { opacity: .45; transform: translateX(-12px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes npu-demand-section-enter-backward {
+    from { opacity: .45; transform: translateX(12px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
 }
 
 .npu-demand-section-heading {
@@ -693,7 +700,7 @@
 }
 
 .npu-demand-pool-table .npu-occupancy-expand {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
 }
 
 .npu-demand-pool-table .npu-occupancy-expand-dot {
@@ -702,7 +709,7 @@
 
 .npu-demand-pool-table .npu-occupancy-expand-arrow,
 .npu-demand-pool-table .npu-occupancy-expand.is-expanded {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
 }
 
 .npu-demand-pool-table .npu-occupancy-expand:hover {
@@ -767,10 +774,16 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
   cursor: pointer;
   font-size: 14px;
-  transition: background-color .18s ease, transform .18s ease;
+  transition: background-color var(--motion-fast, 120ms) ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .npu-demand-pool-expand {
+    transition: background-color var(--motion-fast, 120ms) ease, transform var(--motion-fast, 120ms) ease;
+  }
 }
 
 .npu-demand-pool-expand:hover {
@@ -792,9 +805,8 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   padding: 12px 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-standard, 8px);
-  background: var(--surface-subtle);
+  border-top: 1px solid var(--hairline, var(--border-subtle));
+  background: transparent;
 }
 
 .npu-demand-pool-details h4 {
@@ -849,7 +861,7 @@
 }
 
 .npu-demand-pod-links a {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
 }
 
 .npu-demand-pod-links span {
@@ -861,10 +873,9 @@
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 3px 10px;
   margin: 0 0 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: var(--surface-raised);
+  padding: 6px 10px;
+  border-inline-start: 2px solid var(--hairline-strong, var(--border-strong));
+  background: transparent;
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.5;
@@ -979,7 +990,7 @@
 }
 
 .npu-machine-heatmap-summary > span {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
   font-size: 24px;
 }
 
@@ -1092,7 +1103,7 @@
 }
 
 .npu-demand-cost-toggle button.npu-demand-scope-actual {
-  color: var(--npu-scope-actual, var(--brand-600));
+  color: var(--npu-scope-actual, var(--brand-text, var(--brand-700)));
 }
 
 .npu-demand-cost-toggle button.npu-demand-scope-full {
@@ -1140,9 +1151,9 @@
 .npu-demand-tooltip {
   padding: 10px 12px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-comfortable, 10px);
-  background: var(--surface-raised);
-  box-shadow: 0 10px 28px rgba(18, 35, 63, 0.1);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-elevated, var(--surface-raised));
+  box-shadow: var(--shadow-md, var(--shadow-card-hover));
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.6;
@@ -1247,7 +1258,7 @@
 }
 
 [data-workspace-theme="realDark"] .npu-demand-card {
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+  box-shadow: var(--glass-shadow);
 }
 
 [data-workspace-theme="realDark"] .npu-demand-page .ant-tag.npu-demand-tag--success,
@@ -1286,8 +1297,8 @@
 }
 
 [data-workspace-theme="realDark"] .npu-demand-pressure-metrics {
-  background: color-mix(in srgb, var(--surface-canvas) 45%, var(--surface-raised));
-  border-color: var(--border-subtle);
+  background: transparent;
+  border-color: var(--hairline, var(--border-subtle));
 }
 
 [data-workspace-theme="realDark"] .npu-demand-kpi-tile--alert {
@@ -1316,16 +1327,16 @@
 }
 
 [data-workspace-theme="realDark"] .npu-demand-timeline-axis {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--shadow-sm, var(--glass-shadow));
 }
 
 [data-workspace-theme="realDark"] .npu-demand-timeline-axis .npu-demand-timeline-nav {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-sm, var(--glass-shadow));
 }
 
 [data-workspace-theme="realDark"] .npu-demand-task-toolbar .npu-demand-toolbar-actions > .ant-btn:hover,
 [data-workspace-theme="realDark"] .npu-demand-timeline-nav .ant-btn:hover {
-  color: var(--brand-700);
+  color: var(--brand-text, var(--brand-700));
   background: color-mix(in srgb, var(--brand-500) 16%, transparent);
   border-color: color-mix(in srgb, var(--brand-500) 34%, transparent);
 }
@@ -1333,13 +1344,7 @@
 [data-workspace-theme="realDark"] .npu-demand-timeline-hover-card,
 [data-workspace-theme="realDark"] .npu-demand-wait-analysis {
   border-color: var(--border-strong);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
-}
-
-[data-workspace-theme="realDark"] .npu-demand-timeline-links a,
-[data-workspace-theme="realDark"] .npu-demand-timeline-hover-card a,
-[data-workspace-theme="realDark"] .npu-demand-pod-links a {
-  color: var(--brand-600);
+  box-shadow: var(--shadow-lg, var(--shadow-card-hover));
 }
 
 [data-workspace-theme="realDark"] .npu-demand-pool-table .npu-occupancy-expand:hover,
@@ -1349,5 +1354,5 @@
 
 [data-workspace-theme="realDark"] .npu-demand-tooltip {
   border-color: var(--border-strong);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-md, var(--shadow-card-hover));
 }

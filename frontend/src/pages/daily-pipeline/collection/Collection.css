@@ -39,7 +39,7 @@
 }
 
 .daily-collection-history-link {
-  color: var(--brand-600);
+  color: var(--brand-text, var(--brand-700));
   font-size: 13px;
   font-weight: 400;
 }

@@ -630,7 +630,7 @@ function Workspace({
             <AppearanceSettings settings={settings} onChange={onChange} />
             <Dropdown menu={{ items: userMenuItems }} placement="bottomRight" arrow trigger={['click']} autoFocus>
               <Button type="text" className="user-menu-trigger" aria-label="打开用户菜单" aria-haspopup="menu">
-                <Avatar size={28} className="user-avatar">
+                <Avatar size={26} className="user-avatar">
                   {(currentUser?.username || 'U').charAt(0).toUpperCase()}
                 </Avatar>
                 <span className="user-copy">

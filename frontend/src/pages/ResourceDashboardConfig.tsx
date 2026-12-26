@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
   Button,
-  Card,
   Col,
   Collapse,
   Divider,
@@ -18,9 +17,10 @@ import {
   Typography,
   message,
 } from 'antd'
-import { CloudServerOutlined, DeleteOutlined, EditOutlined, ExperimentOutlined, PlusOutlined } from '@ant-design/icons'
+import { DeleteOutlined, EditOutlined, ExperimentOutlined, PlusOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import {
   KubernetesCluster,
   KubernetesClusterCreate,
@@ -35,9 +35,10 @@ import { useResourceMetricsConfig, useUpdateResourceMetricsConfig } from '../hoo
 import './ResourceDashboardConfig.css'
 
 const { TextArea } = Input
-const { Title, Text } = Typography
+const { Text } = Typography
 
 const HARDWARE_CLUSTER_NAME_HINT = 'A2 资源池、A3 资源池、A5 资源池、A3-560T 资源池'
+const MutedDash = () => <Text type="secondary">—</Text>
 
 function ResourceDashboardConfig() {
   const queryClient = useQueryClient()
@@ -46,7 +47,7 @@ function ResourceDashboardConfig() {
   const [editingCluster, setEditingCluster] = useState<KubernetesCluster | null>(null)
   const [metricsForm] = Form.useForm()
 
-  const { data = [], isLoading } = useQuery({
+  const { data = [], isLoading, isFetching } = useQuery({
     queryKey: ['resource-clusters-admin'],
     queryFn: listResourceClusters,
   })
@@ -169,7 +170,7 @@ function ResourceDashboardConfig() {
 
   const columns: ColumnsType<KubernetesCluster> = [
     { title: '名称', dataIndex: 'name', width: 160 },
-    { title: '描述', dataIndex: 'description', render: value => value || '-' },
+    { title: '描述', dataIndex: 'description', render: value => value || <MutedDash /> },
     {
       title: '台账集群',
       dataIndex: 'inventory_cluster_names',
@@ -179,7 +180,7 @@ function ResourceDashboardConfig() {
             {value.split(',').map((item: string) => item.trim()).filter(Boolean).map((item: string) => <Tag key={item}>{item}</Tag>)}
           </Space>
         )
-        : '-',
+        : <MutedDash />,
     },
     {
       title: '状态',
@@ -196,11 +197,11 @@ function ResourceDashboardConfig() {
             {value.split(',').map((namespace: string) => namespace.trim()).filter(Boolean).map((namespace: string) => <Tag key={namespace}>{namespace}</Tag>)}
           </Space>
         )
-        : '-',
+        : <MutedDash />,
     },
-    { title: 'Label Selector', dataIndex: 'default_label_selector', render: value => value || '-' },
+    { title: 'Label Selector', dataIndex: 'default_label_selector', render: value => value || <MutedDash /> },
     { title: 'NPU 资源名', dataIndex: 'npu_resource_name', width: 180 },
-    { title: '排序', dataIndex: 'display_order', width: 80, className: 'rc-num-cell' },
+    { title: '排序', dataIndex: 'display_order', width: 80, align: 'right', className: 'rc-num-cell' },
     {
       title: 'Kubeconfig',
       dataIndex: 'kubeconfig_configured',
@@ -224,71 +225,81 @@ function ResourceDashboardConfig() {
   ]
 
   return (
-    <div className="stripe-page-container resource-config-page">
-      <div className="rc-page-header">
-        <div className="rc-page-heading-row">
-          <span className="rc-page-icon" aria-hidden="true">
-            <CloudServerOutlined />
-          </span>
-          <div className="rc-page-heading">
-            <Title level={4} className="rc-page-title">资源看板配置</Title>
-            <Text type="secondary" className="rc-page-subtitle">配置 Kubernetes 集群、命名空间、Label 过滤和 NPU 资源名</Text>
-          </div>
+    <div className="stripe-page-container ws-container-scope resource-config-page">
+      <header className="ws-page-header">
+        <div>
+          <h1 className="ws-page-title">资源看板配置</h1>
+          <div className="ws-page-meta">配置 Kubernetes 集群、命名空间、Label 过滤和 NPU 资源名</div>
         </div>
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>新增集群</Button>
-      </div>
+      </header>
 
-      <Card className="rc-card">
-        <Table<KubernetesCluster>
-          className="rc-table"
-          rowKey="id"
-          loading={isLoading}
-          dataSource={data}
-          columns={columns}
-          scroll={{ x: 1200 }}
-        />
-      </Card>
+      <section
+        className="ws-section-card ws-section-card--flush"
+        aria-label="集群配置列表"
+        aria-busy={isFetching || undefined}
+        style={{ position: 'relative' }}
+      >
+        {isFetching && !isLoading && <RefreshProgress label="正在刷新集群配置" />}
+        <div className="ws-section-body">
+          {isLoading && data.length === 0 ? (
+            <LoadingState layout="section" label="正在加载集群配置" />
+          ) : (
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="集群配置列表">
+              <Table<KubernetesCluster>
+                className="workspace-table rc-table"
+                rowKey="id"
+                dataSource={data}
+                columns={columns}
+                scroll={{ x: 1200 }}
+              />
+            </div>
+          )}
+        </div>
+      </section>
 
-      <Card className="rc-card rc-metrics-card">
-        <Collapse
-          ghost
-          className="rc-collapse"
-          items={[
-            {
-              key: 'metrics',
-              label: '数据采集配置',
-              children: (
-                <Form
-                  form={metricsForm}
-                  layout="vertical"
-                  className="rc-metrics-form"
-                  initialValues={{
-                    interval_minutes: metricsConfig?.interval_minutes ?? 1,
-                    retention_days: metricsConfig?.retention_days ?? 30,
-                  }}
-                >
-                  <Row gutter={[20, 0]}>
-                    <Col xs={24} sm={12}>
-                      <Form.Item name="interval_minutes" label="采集间隔（分钟）" rules={[{ required: true }]} extra="NPU 指标采集频率，1-60 分钟">
-                        <InputNumber min={1} max={60} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={12}>
-                      <Form.Item name="retention_days" label="数据保留天数" rules={[{ required: true }]} extra="超过保留期的历史数据将自动清理，1-365 天">
-                        <InputNumber min={1} max={365} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                  <Divider className="rc-divider" />
-                  <Form.Item className="rc-form-submit">
-                    <Button type="primary" onClick={saveMetricsConfig} loading={updateMetricsMutation.isPending}>保存配置</Button>
-                  </Form.Item>
-                </Form>
-              ),
-            },
-          ]}
-        />
-      </Card>
+      <section className="ws-section-card ws-section-card--compact" aria-label="数据采集配置">
+        <div className="ws-section-body">
+          <Collapse
+            ghost
+            className="rc-collapse"
+            items={[
+              {
+                key: 'metrics',
+                label: '数据采集配置',
+                children: (
+                  <Form
+                    form={metricsForm}
+                    layout="vertical"
+                    className="rc-metrics-form"
+                    initialValues={{
+                      interval_minutes: metricsConfig?.interval_minutes ?? 1,
+                      retention_days: metricsConfig?.retention_days ?? 30,
+                    }}
+                  >
+                    <Row gutter={[20, 0]}>
+                      <Col xs={24} sm={12}>
+                        <Form.Item name="interval_minutes" label="采集间隔（分钟）" rules={[{ required: true }]} extra="NPU 指标采集频率，1-60 分钟">
+                          <InputNumber min={1} max={60} style={{ width: '100%' }} />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} sm={12}>
+                        <Form.Item name="retention_days" label="数据保留天数" rules={[{ required: true }]} extra="超过保留期的历史数据将自动清理，1-365 天">
+                          <InputNumber min={1} max={365} style={{ width: '100%' }} />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                    <Divider className="rc-divider" />
+                    <Form.Item className="rc-form-submit">
+                      <Button type="primary" onClick={saveMetricsConfig} loading={updateMetricsMutation.isPending}>保存配置</Button>
+                    </Form.Item>
+                  </Form>
+                ),
+              },
+            ]}
+          />
+        </div>
+      </section>
 
       <Modal
         className="rc-cluster-modal"
@@ -298,7 +309,7 @@ function ResourceDashboardConfig() {
         onOk={submitForm}
         confirmLoading={createMutation.isPending || updateMutation.isPending}
         width={760}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical">
           <div className="rc-modal-hint">

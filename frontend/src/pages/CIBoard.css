@@ -1244,13 +1244,15 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
   }
 }
 
-.ci-branch-wf-main:focus-visible,
+.ci-branch-wf-left:focus-visible,
 .ci-branch-card-offlined-toggle:focus-visible {
   outline: 2px solid var(--brand-600);
   outline-offset: -2px;
 }
 
 .ci-branch-card {
+  container: ci-branch / inline-size;
+  min-width: 0;
   border-radius: 12px;
   border: 1px solid var(--border-subtle) !important;
   border-top-width: 3px !important;
@@ -1277,10 +1279,11 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 
 .ci-branch-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 6px;
+  padding: 10px 12px;
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -1288,8 +1291,9 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 .ci-branch-card-title-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .ci-branch-card-icon {
@@ -1299,12 +1303,14 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 }
 
 .ci-branch-card-branch {
-  font-size: 15px;
+  min-width: 0;
+  font-size: 14px;
   color: var(--text-primary);
 }
 
 .ci-branch-card-stats {
-  flex-shrink: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
 }
 
 .ci-branch-card-body {
@@ -1321,14 +1327,13 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 }
 
 .ci-branch-wf-main {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 5px 12px;
   padding: 9px 12px;
   cursor: pointer;
   transition: background-color 0.15s ease;
-  flex-wrap: nowrap;
 }
 
 .ci-branch-wf-main:hover {
@@ -1349,7 +1354,15 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex: 1 1 120px;
+}
+
+button.ci-branch-wf-left {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
 .ci-branch-wf-chevron {
@@ -1386,6 +1399,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 }
 
 .ci-branch-wf-name {
+  min-width: 0;
   font-size: 13px;
   color: var(--text-primary);
   overflow: hidden;
@@ -1396,9 +1410,9 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 .ci-branch-wf-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  gap: 4px 10px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .ci-branch-wf-run-id {
@@ -1408,10 +1422,18 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 }
 
 .ci-branch-wf-cases {
+  min-width: 0;
   white-space: nowrap;
 }
 
+.ci-branch-wf-cases > .ant-space,
+.ci-branch-wf-history-cases > .ant-space {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
 .ci-branch-wf-time {
+  margin-inline-start: auto;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1419,8 +1441,9 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 
 .ci-branch-wf-actions {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .ci-branch-wf-actions .ant-btn-sm,
@@ -1448,16 +1471,62 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
   background: var(--surface-subtle);
 }
 
-@media (max-width: 1280px) {
+/* A three-column desktop grid can have narrower cards than a tablet.
+   Keep actions next to the name and give run details their own line. */
+@container ci-branch (min-width: 480px) {
+  .ci-branch-card-header {
+    flex-wrap: nowrap;
+  }
+
+  .ci-branch-card-stats {
+    flex-shrink: 0;
+  }
+
   .ci-branch-wf-main {
-    flex-wrap: wrap;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ci-branch-wf-actions {
+    grid-area: 1 / 2;
+  }
+
+  .ci-branch-wf-meta {
+    grid-column: 1 / -1;
+    padding-inline-start: 32px;
+  }
+
+  .ci-branch-wf-main--readonly .ci-branch-wf-meta {
+    padding-inline-start: 14px;
+  }
+}
+
+/* Archived runs have no action group and fit on one line sooner. */
+@container ci-branch (min-width: 640px) {
+  .ci-branch-wf-main--readonly .ci-branch-wf-meta {
+    grid-column: 2;
+    padding-inline-start: 0;
+  }
+}
+
+@container ci-branch (min-width: 860px) {
+  .ci-branch-wf-main {
+    grid-template-columns: minmax(200px, 1fr) minmax(0, max-content) auto;
+  }
+
+  .ci-branch-wf-actions {
+    grid-column: 3;
+  }
+
+  .ci-branch-wf-main .ci-branch-wf-meta {
+    grid-column: 2;
+    padding-inline-start: 0;
   }
 }
 
 .ci-branch-wf-history {
   background: var(--surface-subtle);
   border-top: 1px dashed var(--border-subtle);
-  padding: 6px 16px 8px 36px;
+  padding: 6px 12px 8px clamp(12px, 6cqi, 36px);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1466,8 +1535,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 .ci-branch-wf-history-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 6px 10px;
   padding: 6px 10px;
   border-radius: 6px;
   background: var(--surface-raised);
@@ -1489,6 +1557,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 
 .ci-branch-wf-history-id {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 12px;
@@ -1498,6 +1567,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 
 .ci-branch-wf-history-cases {
   min-width: 78px;
+  max-width: 100%;
 }
 
 .ci-branch-wf-history-time {
@@ -1506,7 +1576,8 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 }
 
 .ci-branch-wf-history-actions {
-  margin-left: auto;
+  min-width: 0;
+  margin-inline-start: auto;
 }
 
 .ci-branch-wf-history-more {
@@ -1514,6 +1585,21 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
   color: var(--text-tertiary);
   text-align: right;
   padding-top: 2px;
+}
+
+@container ci-branch (min-width: 480px) and (max-width: 859px) {
+  .ci-branch-wf-history-row {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+  }
+
+  .ci-branch-wf-history-time {
+    grid-column: 1;
+  }
+
+  .ci-branch-wf-history-actions {
+    grid-column: 2 / -1;
+  }
 }
 
 .ci-branch-wf-main--readonly {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Card, Drawer, Empty, Input, Popover, Progress, Select, Space, Statistic, Tag, Typography, message } from 'antd'
 import dayjs from 'dayjs'
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import CIBuildTimeRange, { type CIBuildTimeRangeValue } from '../components/CIBuildTimeRange'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import { rechartsAxisProps, rechartsGridProps, useChartTheme } from '../components/charts/chartTheme'
@@ -76,7 +76,7 @@ function OccupancyTooltip({ active, payload }: { active?: boolean; payload?: { p
       }}
     >
       <Text strong>{dayjs(point.timestamp).format('MM-DD HH:mm')}</Text>
-      <div style={{ color: 'var(--brand-600)', marginTop: 4, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>占用：{formatCards(point.occupied_cards)}</div>
+      <div style={{ color: 'var(--brand-text, var(--brand-700))', marginTop: 4, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>占用：{formatCards(point.occupied_cards)}</div>
     </div>
   )
 }
@@ -104,12 +104,12 @@ export default function NpuOccupancyTrend() {
   // The chart stays an all-pool trend. Filters below belong to range analysis only.
   const chartParams = useMemo(() => ({ dimension: 'pool' as OccupancyView, names: [], start: timeRange.start.toISOString(), end: timeRange.end.toISOString() }), [timeRange])
   const analysisParams = useMemo(() => ({ dimension: view, names: selectedNames, start: timeRange.start.toISOString(), end: timeRange.end.toISOString() }), [view, selectedNames, timeRange])
-  const optionsQuery = useQuery({ queryKey: ['npu-occupancy-options', view], queryFn: () => getOccupancyOptions(view), staleTime: OCCUPANCY_CACHE_STALE_TIME, refetchOnWindowFocus: false })
-  const trendQuery = useQuery({ queryKey: ['npu-occupancy-trend', chartParams], queryFn: () => getOccupancyTrend(chartParams), staleTime: OCCUPANCY_CACHE_STALE_TIME, refetchOnWindowFocus: false })
+  const optionsQuery = useQuery({ queryKey: ['npu-occupancy-options', view], queryFn: () => getOccupancyOptions(view), staleTime: OCCUPANCY_CACHE_STALE_TIME, refetchOnWindowFocus: false, placeholderData: keepPreviousData })
+  const trendQuery = useQuery({ queryKey: ['npu-occupancy-trend', chartParams], queryFn: () => getOccupancyTrend(chartParams), staleTime: OCCUPANCY_CACHE_STALE_TIME, refetchOnWindowFocus: false, placeholderData: keepPreviousData })
   // A first analysis response may be returned before the asynchronous workflow
   // metadata backfill commits.  Do not reuse that incomplete response when the
   // user returns to this page: re-read the local persisted aggregation once.
-  const analysisQuery = useQuery({ queryKey: ['npu-occupancy-analysis', analysisParams], queryFn: () => getOccupancyAnalysis(analysisParams), enabled: trendQuery.isSuccess, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: false })
+  const analysisQuery = useQuery({ queryKey: ['npu-occupancy-analysis', analysisParams], queryFn: () => getOccupancyAnalysis(analysisParams), enabled: trendQuery.isSuccess, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: false, placeholderData: keepPreviousData })
   const refreshMutation = useMutation({
     mutationFn: () => refreshOccupancySnapshot({ start: chartParams.start, end: chartParams.end }),
     onMutate: () => setRefreshStatus('正在同步占用快照…'),
@@ -131,6 +131,7 @@ export default function NpuOccupancyTrend() {
     queryKey: ['npu-occupancy-details', drillTime, detailsParams, drawerGroupBy],
     queryFn: () => getOccupancyDetails({ ...detailsParams, timestamp: drillTime!, group_by: drawerGroupBy }),
     enabled: Boolean(drillTime),
+    placeholderData: keepPreviousData,
   })
   const [loadingSeconds, setLoadingSeconds] = useState(0)
   useEffect(() => {
@@ -274,9 +275,9 @@ export default function NpuOccupancyTrend() {
       ) : trendQuery.isError ? (
         <Alert type="error" showIcon message="NPU 占用数据加载失败" description="无法从 pod-history-api 获取完整数据，请缩小时间范围后重试。" />
       ) : <>
-      <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="NPU 占用核心指标">
+      <section className={`ws-kpi-band ws-kpi-band--cols-4${trendQuery.isPlaceholderData ? ' ws-stale' : ''}`} aria-label="NPU 占用核心指标">
         <div className="ws-kpi-item">
-          <Statistic title="当前范围峰值占用" value={trend?.metrics.peak ?? 0} suffix="卡" valueStyle={{ color: ct.primary, fontVariantNumeric: 'tabular-nums' }} />
+          <Statistic title="当前范围峰值占用" value={trend?.metrics.peak ?? 0} suffix="卡" valueStyle={{ color: 'var(--brand-text, var(--brand-700))', fontVariantNumeric: 'tabular-nums' }} />
           <Text type="secondary">2 分钟采样最高值</Text>
         </div>
         <div className="ws-kpi-item">
@@ -309,7 +310,7 @@ export default function NpuOccupancyTrend() {
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前范围暂无 NPU 占用记录" />
             </div>
           ) : (
-            <div className="ws-chart-stage">
+            <div className={`ws-chart-stage${trendQuery.isPlaceholderData ? ' ws-stale' : ''}`}>
               <ResponsiveContainer width="100%" height={370}>
                 <LineChart data={chartData} onClick={(state) => state?.activePayload?.[0]?.payload?.timestamp && setDrillTime(state.activePayload[0].payload.timestamp)}>
                   <CartesianGrid {...gridProps} />

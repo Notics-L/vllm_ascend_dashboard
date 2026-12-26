@@ -322,6 +322,19 @@ export function InlineMultiTagSelect({
   )
 }
 
+function isCompactTableViewport(): boolean {
+  if (typeof window === 'undefined') return false
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(max-width: 1440px)').matches
+  }
+  return window.innerWidth <= 1440
+}
+
+const STICKY_GROUP_LABEL_STYLE = {
+  position: 'sticky' as const,
+  top: 52,
+}
+
 export function buildJobColumns(
   pageRowSpans: PageRowSpans,
   groupRowIds: GroupRowIds,
@@ -338,6 +351,7 @@ export function buildJobColumns(
   onUpdateField: (record: DailyFailureRow, patch: InlineRowUpdates) => void,
   isAdmin = false,
 ) {
+  const isCompactViewport = isCompactTableViewport()
   const groupCellProps = (
     span: number,
     ids: number[],
@@ -346,6 +360,7 @@ export function buildJobColumns(
     const allSelected = ids.length > 0 && ids.every(id => selectedIdSet.has(id))
     return {
       rowSpan: span,
+      style: { verticalAlign: 'top' as const },
       className: allSelected
         ? `ci-failure-date-cell ${groupClass} ci-failure-date-cell-selected`
         : `ci-failure-date-cell ${groupClass}`,
@@ -362,7 +377,7 @@ export function buildJobColumns(
       title: '日期',
       dataIndex: '_date',
       key: '_date',
-      width: 112,
+      width: 100,
       fixed: 'left' as const,
       onCell: (record: DailyFailureRow, index?: number) => {
         const span = index !== undefined ? (pageRowSpans.date[index] ?? 1) : 1
@@ -370,8 +385,10 @@ export function buildJobColumns(
         return groupCellProps(span, ids, 'ci-failure-group-date')
       },
       render: (date: string) => (
-        <div className="ci-failure-date-label">
-          <Text strong>{date.replace(/-/g, '/')}</Text>
+        <div className="ci-failure-date-label" style={STICKY_GROUP_LABEL_STYLE}>
+          <Text strong style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+            {date.replace(/-/g, '/')}
+          </Text>
         </div>
       ),
     },
@@ -379,8 +396,8 @@ export function buildJobColumns(
       title: '分支',
       dataIndex: 'branch',
       key: 'branch',
-      width: 96,
-      fixed: 'left' as const,
+      width: isCompactViewport ? 84 : 96,
+      fixed: isCompactViewport ? undefined : ('left' as const),
       onCell: (record: DailyFailureRow, index?: number) => {
         const span = index !== undefined ? (pageRowSpans.branch[index] ?? 1) : 1
         const key = `${record._date}::${resolveBranch(record) || ''}`
@@ -389,15 +406,19 @@ export function buildJobColumns(
       },
       render: (_: unknown, record: DailyFailureJob) => {
         const branch = resolveBranch(record)
-        return branch ? <Tag color="blue" style={{ marginInlineEnd: 0, whiteSpace: 'normal' }}>{branch}</Tag> : <Text type="secondary">-</Text>
+        return (
+          <div className="ci-failure-date-label" style={STICKY_GROUP_LABEL_STYLE}>
+            {branch ? <Tag color="blue" style={{ marginInlineEnd: 0, whiteSpace: 'normal' }}>{branch}</Tag> : <Text type="secondary">-</Text>}
+          </div>
+        )
       },
     },
     {
       title: 'Run ID',
       dataIndex: 'run_id',
       key: 'run_id',
-      width: 156,
-      fixed: 'left' as const,
+      width: isCompactViewport ? 148 : 156,
+      fixed: isCompactViewport ? undefined : ('left' as const),
       onCell: (record: DailyFailureRow, index?: number) => {
         const span = index !== undefined ? (pageRowSpans.run[index] ?? 1) : 1
         const key = `${record._date}::${resolveBranch(record) || ''}::${record.run_id}`
@@ -405,7 +426,7 @@ export function buildJobColumns(
         return groupCellProps(span, ids, 'ci-failure-group-run')
       },
       render: (runId: number, record: DailyFailureJob) => (
-        <div className="ci-failure-date-label">
+        <div className="ci-failure-date-label" style={STICKY_GROUP_LABEL_STYLE}>
           <a
             href={`https://github.com/vllm-project/vllm-ascend/actions/runs/${runId}`}
             target="_blank"
@@ -431,7 +452,7 @@ export function buildJobColumns(
       title: '测试内容（yaml）',
       dataIndex: 'job_name',
       key: 'test_yaml',
-      width: 320,
+      width: isCompactViewport ? 270 : 320,
       render: (_: unknown, record: DailyFailureJob) => (
         <div className="ci-failure-wrap-text">
           <Text>{record.test_yaml || record.job_name}</Text>
@@ -452,7 +473,7 @@ export function buildJobColumns(
       title: '覆盖机型',
       dataIndex: 'hardware',
       key: 'hardware',
-      width: 120,
+      width: 112,
       render: (_: unknown, record: DailyFailureJob) => {
         const info = resolveHardwareInfo(record)
         return info ? <Tag color={info.color} style={{ marginInlineEnd: 0 }}>{info.label}</Tag> : <Text type="secondary">-</Text>
@@ -670,7 +691,7 @@ export function buildJobColumns(
         if (!owner) return <Text type="secondary">-</Text>
         return (
           <Space size={4}>
-            <UserOutlined style={{ color: 'var(--brand-600)' }} />
+            <UserOutlined style={{ color: 'var(--brand-text, var(--brand-700))' }} />
             <Text>{owner}</Text>
           </Space>
         )
@@ -693,7 +714,7 @@ export function buildJobColumns(
     {
       title: '操作',
       key: 'actions',
-      width: 158,
+      width: 148,
       fixed: 'right' as const,
       render: (_: unknown, record: DailyFailureRow) => {
         const analysis = record.job_id ? analysisByJobId.get(record.job_id) : undefined

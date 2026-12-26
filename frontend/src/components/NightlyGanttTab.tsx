@@ -1,9 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Card, Col, Empty, InputNumber, Row, Select, Space, Statistic, Table, Tooltip, Button, message } from 'antd'
 import { DownloadOutlined, FieldTimeOutlined, SearchOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { useNightlyGantt, useRuns } from '../hooks/useCI'
 import type { CIResult, NightlyGanttItem } from '../services/ci'
+import { useChartPalette } from '../utils/chartPalette'
+import { LoadingState } from './LoadingFeedback'
 import { HOUR, fmtHour, fmtTime, fmtSpan, buildNightlyCsv } from './nightlyGanttUtils'
 import './NightlyGanttTab.css'
 
@@ -237,12 +239,18 @@ function GanttView({ rows, phases }: GanttViewProps) {
 }
 
 function NightlyGanttTab() {
+  const palette = useChartPalette()
   const [runInput, setRunInput] = useState<number | null>(null)
   const [runNumber, setRunNumber] = useState<number | null>(null)
   const [hardware, setHardware] = useState<string>('a3')
   const { data, isLoading, error, isFetching } = useNightlyGantt(runNumber, hardware)
   const workflowName = HARDWARE_TO_WORKFLOW[hardware] || 'Nightly-A3'
   const { data: recentRuns } = useRuns({ workflow_name: workflowName, limit: 20 })
+
+  const ganttVars = useMemo(() => ({
+    '--g-phase-multi': palette.series[1],
+    '--g-phase-single': palette.series[2],
+  } as CSSProperties), [palette])
 
   const onSearch = () => {
     if (!runInput || runInput <= 0) {
@@ -300,12 +308,12 @@ function NightlyGanttTab() {
   }
 
   return (
-    <div className="nightly-gantt-page">
+    <div className="nightly-gantt-page" style={ganttVars}>
       <Card size="small" className="nightly-gantt-toolbar-card">
         <div className="nightly-gantt-toolbar">
           <Space size={10} wrap align="center">
             <span style={{ fontWeight: 600, fontSize: 15 }}>
-              <FieldTimeOutlined style={{ marginRight: 6, color: 'var(--brand-600)' }} />
+              <FieldTimeOutlined style={{ marginRight: 6, color: 'var(--brand-text, var(--brand-700))' }} />
               Nightly 执行甘特图
             </span>
             <InputNumber
@@ -369,7 +377,11 @@ function NightlyGanttTab() {
         </Card>
       )}
 
-      {isLoading && <Card loading />}
+      {isLoading && (
+        <Card style={{ marginBottom: 16 }}>
+          <LoadingState label="正在加载 Nightly 执行甘特图…" layout="section" />
+        </Card>
+      )}
 
       {!data && !isLoading && !error && (
         <Card>

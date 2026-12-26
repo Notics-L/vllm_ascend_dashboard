@@ -5,8 +5,7 @@ import { errorText, responseErrorText } from '../utils/requestError'
 import React, { useEffect } from 'react'
 import { Empty, Button, Alert, Space, Tag, message } from 'antd'
 import { LoadingState } from './LoadingFeedback'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import MarkdownRenderer from './MarkdownRenderer'
 import { RobotOutlined, ReloadOutlined, DownloadOutlined } from '@ant-design/icons'
 import { useDailySummary, useRegenerateDailySummary } from '../hooks/useDailySummary'
 import dayjs from 'dayjs'
@@ -186,31 +185,15 @@ ${data.summary_markdown}
           )}
         </Space>
       </div>
-      <div className="summary-content" style={{ 
-        padding: 20, 
-        background: '#fafafa',
-        borderRadius: 8,
-        maxHeight: '600px',
-        overflowY: 'auto'
-      }}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          components={{
-            table: ({ node: _node, ...props }) => (
-              <div style={{ overflowX: 'auto', marginBottom: 16 }}>
-                <table style={{ borderCollapse: 'collapse', width: '100%' }} {...props} />
-              </div>
-            ),
-            th: ({ node: _node, ...props }) => (
-              <th style={{ border: '1px solid #d9d9d9', padding: '8px 12px', background: '#f5f5f5', textAlign: 'left' }} {...props} />
-            ),
-            td: ({ node: _node, ...props }) => (
-              <td style={{ border: '1px solid #d9d9d9', padding: '8px 12px', verticalAlign: 'top' }} {...props} />
-            ),
-          }}
-        >
-          {data.summary_markdown}
-        </ReactMarkdown>
+      <div
+        className="summary-content"
+        style={{
+          padding: 20,
+          background: 'var(--surface-subtle)',
+          borderRadius: 8,
+        }}
+      >
+        <MarkdownRenderer content={data.summary_markdown} maxHeight={600} />
       </div>
     </div>
   )

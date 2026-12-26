@@ -25,6 +25,7 @@ export const useRuns = (params?: {
   return useQuery({
     queryKey: ['ci-runs', params],
     queryFn: () => ciApi.getRuns(params),
+    placeholderData: keepPreviousData,
     enabled,
   })
 }
@@ -194,6 +195,7 @@ export const useCIStats = (params?: {
   return useQuery({
     queryKey: ['ci-stats', params],
     queryFn: () => ciApi.getStats(params),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -208,6 +210,7 @@ export const useCITrends = (params: {
   return useQuery({
     queryKey: ['ci-trends', params],
     queryFn: () => ciApi.getTrends(params),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -235,6 +238,7 @@ export const useJobs = (params?: {
   return useQuery({
     queryKey: ['ci-jobs-list', params],
     queryFn: () => ciApi.getJobs(params),
+    placeholderData: keepPreviousData,
     enabled,
   })
 }
@@ -307,6 +311,7 @@ export const useDailyFailures = (params?: {
   return useQuery({
     queryKey: ['daily-failures', params],
     queryFn: () => ciApi.getDailyFailures(params),
+    placeholderData: keepPreviousData,
     staleTime: 0,
     refetchOnMount: 'always',
     enabled,
@@ -396,6 +401,7 @@ export const useNightlyTestCases = (params?: {
   return useQuery({
     queryKey: ['nightly-test-cases', params],
     queryFn: () => ciApi.getNightlyTestCases(params),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -449,6 +455,7 @@ export const useNightlyGantt = (runNumber: number | null, hardware: string = 'a3
     queryKey: ['nightly-gantt', runNumber, hardware],
     queryFn: () => runNumber ? ciApi.getNightlyGantt(runNumber, hardware) : Promise.resolve(null),
     enabled: !!runNumber && runNumber > 0,
+    placeholderData: keepPreviousData,
     staleTime: 5 * 60 * 1000,
   })
 }
@@ -469,6 +476,7 @@ export const useComprehensiveReport = (params?: {
   return useQuery({
     queryKey: ['ci-comprehensive-report', params],
     queryFn: () => ciApi.getComprehensiveReport(params),
+    placeholderData: keepPreviousData,
     enabled,
     staleTime: 60 * 1000,
     refetchInterval: (query) => {
@@ -491,6 +499,7 @@ export const useModelFoMasters = (params?: {
   return useQuery({
     queryKey: ['model-fo-masters', params],
     queryFn: () => ciApi.getModelFoMasters(params),
+    placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
   })
 }

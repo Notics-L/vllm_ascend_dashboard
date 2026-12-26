@@ -381,6 +381,7 @@ export default function CompatGateTab() {
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Card
         size="small"
+        variant="borderless"
         title="门禁配置"
         extra={
           <Space>
@@ -403,19 +404,22 @@ export default function CompatGateTab() {
           </Space>
         }
       >
-        <Table
-          rowKey="id"
-          size="small"
-          loading={loading}
-          columns={configColumns}
-          dataSource={configs}
-          pagination={false}
-          scroll={{ x: 1000 }}
-        />
+        <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="门禁配置表">
+          <Table
+            rowKey="id"
+            size="small"
+            loading={loading}
+            columns={configColumns}
+            dataSource={configs}
+            pagination={false}
+            scroll={{ x: 1000 }}
+          />
+        </div>
       </Card>
 
       <Card
         size="small"
+        variant="borderless"
         title="决策演练"
         extra={
           <Space>
@@ -536,6 +540,7 @@ export default function CompatGateTab() {
 
       <Card
         size="small"
+        variant="borderless"
         title="最近决策"
         extra={
           <Button size="small" icon={<ReloadOutlined />} onClick={loadDecisions}>
@@ -544,37 +549,30 @@ export default function CompatGateTab() {
         }
       >
         {decisions.length === 0 && !decisionLoading ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无门禁决策记录" style={{ padding: '48px 0' }} />
+          <div className="ws-empty-state">
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无门禁决策记录" />
+          </div>
         ) : (
-          <Table
-            rowKey="id"
-            size="small"
-            loading={decisionLoading}
-            columns={decisionColumns}
-            dataSource={decisions}
-            pagination={false}
-            scroll={{ x: 1000 }}
-            expandable={{
-              expandedRowRender: (row) => (
-                <Paragraph style={{ margin: 0 }}>
-                  <pre
-                    style={{
-                      margin: 0,
-                      padding: '8px 12px',
-                      borderRadius: 6,
-                      background: 'var(--surface-subtle)',
-                      border: '1px solid var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-all',
-                    }}
-                  >
-                    {JSON.stringify(row.details || {}, null, 2)}
-                  </pre>
-                </Paragraph>
-              ),
-            }}
-          />
+          <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="最近门禁决策表">
+            <Table
+              rowKey="id"
+              size="small"
+              loading={decisionLoading}
+              columns={decisionColumns}
+              dataSource={decisions}
+              pagination={false}
+              scroll={{ x: 1000 }}
+              expandable={{
+                expandedRowRender: (row) => (
+                  <Paragraph style={{ margin: 0 }}>
+                    <pre className="release-code-block">
+                      {JSON.stringify(row.details || {}, null, 2)}
+                    </pre>
+                  </Paragraph>
+                ),
+              }}
+            />
+          </div>
         )}
       </Card>
 
@@ -589,7 +587,7 @@ export default function CompatGateTab() {
         cancelButtonProps={{ disabled: saving }}
         okText="保存"
         cancelText="取消"
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical">
           <Row gutter={12}>

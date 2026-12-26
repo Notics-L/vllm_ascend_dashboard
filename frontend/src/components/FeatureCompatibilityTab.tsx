@@ -1,8 +1,9 @@
-import { Card, Spin, Typography, Tag, Tooltip, Empty, Space } from 'antd'
+import { Typography, Tag, Tooltip, Empty, Space } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { getFeatureCompatibility } from '../services/models'
 import type { FeatureCompatEntry } from '../types/models'
 import { formatTimezone } from '../utils/timezone'
+import { LoadingState, RefreshProgress } from './LoadingFeedback'
 
 const { Text } = Typography
 
@@ -28,18 +29,16 @@ const COMPAT_SYMBOLS: Record<string, string> = {
 }
 
 export default function FeatureCompatibilityTab() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isFetching } = useQuery({
     queryKey: ['feature-compatibility'],
     queryFn: getFeatureCompatibility,
   })
 
-  if (isLoading) {
+  if (isLoading && !data) {
     return (
-      <Card>
-        <div className="models-loading-state">
-          <Spin />
-        </div>
-      </Card>
+      <section className="ws-section-card">
+        <LoadingState layout="section" label="正在加载特性互操作矩阵" />
+      </section>
     )
   }
 
@@ -48,9 +47,11 @@ export default function FeatureCompatibilityTab() {
 
   if (features.length === 0) {
     return (
-      <Card>
-        <Empty className="models-empty-state" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无特性互操作数据，请先执行上游同步" />
-      </Card>
+      <section className="ws-section-card">
+        <div className="ws-section-body">
+          <Empty className="models-empty-state" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无特性互操作数据，请先执行上游同步" />
+        </div>
+      </section>
     )
   }
 
@@ -67,26 +68,35 @@ export default function FeatureCompatibilityTab() {
   const headerHeight = 100
 
   return (
-    <div>
-      <Card size="small" className="models-toolbar-card">
-        <div className="models-toolbar">
+    <div className="ws-stack">
+      <section className="ws-command-bar ws-command-bar--subtle" aria-label="特性互操作图例">
+        <div className="ws-command-bar__start">
           <Space size={8} wrap>
             {data?.legend && Object.entries(data.legend).map(([key, label]) => (
-              <Tag key={key} style={{ fontSize: '13px' }}>
+              <Tag key={key} style={{ fontSize: '13px', marginInlineEnd: 0 }}>
                 <span style={{ color: COMPAT_COLORS[key] }}>{COMPAT_SYMBOLS[key]}</span> {label}
               </Tag>
             ))}
           </Space>
-          {data?.synced_at && (
-            <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+        </div>
+        {data?.synced_at && (
+          <div className="ws-command-bar__end">
+            <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
               同步时间: {formatTimezone(data.synced_at, 'YYYY-MM-DD HH:mm')}
             </Text>
-          )}
-        </div>
-      </Card>
+          </div>
+        )}
+      </section>
 
-      <Card title="Feature × Feature 互操作矩阵" styles={{ body: { overflowX: 'auto' } }}>
-        <div style={{ minWidth: labelWidth + features.length * (cellSize + 2) + 20 }}>
+      <section className="ws-section-card" style={{ position: 'relative' }} aria-busy={isFetching}>
+        {isFetching && !isLoading && <RefreshProgress label="正在刷新特性互操作矩阵" />}
+        <div className="ws-section-header">
+          <div className="ws-section-header__copy">
+            <h2 className="ws-section-title">Feature × Feature 互操作矩阵</h2>
+          </div>
+        </div>
+        <div className="ws-section-body" style={{ overflowX: 'auto' }}>
+          <div style={{ minWidth: labelWidth + features.length * (cellSize + 2) + 20 }}>
           {/* Header row */}
           <div style={{ display: 'flex', gap: 2, height: headerHeight, marginBottom: 6 }}>
             <div className="models-compat-row-label" style={{ width: labelWidth, flexShrink: 0 }} />
@@ -165,7 +175,21 @@ export default function FeatureCompatibilityTab() {
                       <div>
                         <div>{rowFeat} × {colFeat}</div>
                         <div>{COMPAT_SYMBOLS[compat]} {compat}</div>
-                        {entry?.footnote && <div style={{ marginTop: 4, color: '#fcd34d' }}>{entry.footnote}</div>}
+                        {entry?.footnote && (
+                          <div
+                            style={{
+                              marginTop: 6,
+                              padding: '4px 8px',
+                              borderRadius: 6,
+                              background: 'var(--warning-surface)',
+                              border: '1px solid var(--warning-border)',
+                              color: 'var(--status-warning)',
+                              fontSize: 12,
+                            }}
+                          >
+                            {entry.footnote}
+                          </div>
+                        )}
                       </div>
                     }
                   >
@@ -190,8 +214,9 @@ export default function FeatureCompatibilityTab() {
               })}
             </div>
           ))}
+          </div>
         </div>
-      </Card>
+      </section>
     </div>
   )
 }

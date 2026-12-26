@@ -27,6 +27,7 @@ import type { ModelConfig } from '../types/models'
 import { formatTimezone } from '../utils/timezone'
 import SupportMatrixTab from '../components/SupportMatrixTab'
 import FeatureCompatibilityTab from '../components/FeatureCompatibilityTab'
+import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import './Models.css'
 
 const { Title, Text } = Typography
@@ -189,7 +190,7 @@ function Models() {
   }
 
   // 获取模型列表（单选系列/状态走服务端筛选，多选在客户端补充精确过滤）
-  const { data: fetchedModels = [], isLoading } = useQuery({
+  const { data: fetchedModels = [], isLoading, isFetching } = useQuery({
     queryKey: [
       'models',
       {
@@ -390,7 +391,7 @@ function Models() {
       title: '模型名称',
       dataIndex: 'model_name',
       key: 'model_name',
-      width: 300,
+      width: 210,
       sorter: (a, b) => a.model_name.localeCompare(b.model_name),
       render: (text: string, record: ModelConfig) => (
         <Space direction="vertical" size={0} className="stripe-model-name-cell">
@@ -404,7 +405,7 @@ function Models() {
     {
       title: '官方文档',
       key: 'official_doc_url',
-      width: 150,
+      width: 112,
       render: (_: unknown, record: ModelConfig) => {
         if (!record.official_doc_url) return <span className="stripe-empty-text">-</span>
         return (
@@ -424,7 +425,7 @@ function Models() {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 100,
+      width: 88,
       filters: [
         { text: '活跃', value: 'active' },
         { text: '未激活', value: 'inactive' },
@@ -444,10 +445,12 @@ function Models() {
       title: '更新时间',
       dataIndex: 'updated_at',
       key: 'updated_at',
-      width: 180,
+      width: 176,
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+      onCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       sorter: (a, b) => new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime(),
       render: (date: string) => (
-        <span className="stripe-date-text">
+        <span className="stripe-date-text" style={{ whiteSpace: 'nowrap' }}>
           {formatTimezone(date)}
         </span>
       ),
@@ -571,7 +574,8 @@ function Models() {
           {/* 3. Main 8/4 Asymmetric Bento Band */}
           <section className="ws-bento-8-4 ws-bento-align-start models-main-band">
             {/* Left 8 Cols: Framed Models Table */}
-            <div className="ws-section-card ws-section-card--flush models-table-card">
+            <div className="ws-section-card ws-section-card--flush models-table-card" style={{ position: 'relative' }} aria-busy={isFetching}>
+              {isFetching && !isLoading && <RefreshProgress label="正在刷新模型列表" />}
               <div className="ws-section-header">
                 <div className="ws-section-header__copy">
                   <h2 className="ws-section-title">模型列表</h2>
@@ -584,46 +588,49 @@ function Models() {
               </div>
 
               <div className="ws-section-body">
-                <div className="ws-table-scroll" tabIndex={0} aria-label="模型验证列表">
-                  <Table
-                    columns={columns}
-                    dataSource={models}
-                    loading={isLoading}
-                    rowKey="id"
-                    onChange={handleTableChange}
-                    locale={{
-                      emptyText: hasActiveFilters ? (
-                        <Empty
-                          className="models-empty-state"
-                          image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="当前筛选条件下暂无匹配模型"
-                        >
-                          <Button type="primary" size="small" onClick={handleResetFilters}>
-                            清空筛选条件
-                          </Button>
-                        </Empty>
-                      ) : (
-                        <Empty
-                          className="models-empty-state"
-                          image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="暂无模型数据"
-                        />
-                      ),
-                    }}
-                    pagination={{
-                      pageSize: 20,
-                      showSizeChanger: false,
-                      hideOnSinglePage: true,
-                      showTotal: (total) => `共 ${total} 个模型`,
-                    }}
-                    scroll={{ x: 730 }}
-                    className="workspace-table"
-                    onRow={(record) => ({
-                      onClick: () => navigate(`/models/${record.id}`),
-                      style: { cursor: 'pointer' },
-                    })}
-                  />
-                </div>
+                {isLoading && fetchedModels.length === 0 ? (
+                  <LoadingState layout="section" label="正在加载模型列表" />
+                ) : (
+                  <div className={isFetching ? 'ws-table-scroll ws-stale' : 'ws-table-scroll'} role="region" tabIndex={0} aria-label="模型验证列表">
+                    <Table
+                      columns={columns}
+                      dataSource={models}
+                      rowKey="id"
+                      onChange={handleTableChange}
+                      locale={{
+                        emptyText: hasActiveFilters ? (
+                          <Empty
+                            className="models-empty-state"
+                            image={Empty.PRESENTED_IMAGE_SIMPLE}
+                            description="当前筛选条件下暂无匹配模型"
+                          >
+                            <Button type="primary" size="small" onClick={handleResetFilters}>
+                              清空筛选条件
+                            </Button>
+                          </Empty>
+                        ) : (
+                          <Empty
+                            className="models-empty-state"
+                            image={Empty.PRESENTED_IMAGE_SIMPLE}
+                            description="暂无模型数据"
+                          />
+                        ),
+                      }}
+                      pagination={{
+                        pageSize: 20,
+                        showSizeChanger: false,
+                        hideOnSinglePage: true,
+                        showTotal: (total) => `共 ${total} 个模型`,
+                      }}
+                      scroll={{ x: 'max-content' }}
+                      className="workspace-table"
+                      onRow={(record) => ({
+                        onClick: () => navigate(`/models/${record.id}`),
+                        style: { cursor: 'pointer' },
+                      })}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as api from '../services/notifications'
 
 export const useContacts = () =>
@@ -17,6 +17,7 @@ export const useDeliveries = (params: {
   useQuery({
     queryKey: ['notification-deliveries', params],
     queryFn: () => api.listDeliveries(params),
+    placeholderData: keepPreviousData,
   })
 
 const useInvalidate = () => {
@@ -107,6 +108,7 @@ export const useInbox = (params: { channel?: 'sms' | 'voice'; page: number; page
   useQuery({
     queryKey: ['notification-inbox', params.channel ?? 'all', params.page, params.page_size],
     queryFn: () => api.listInbox(params),
+    placeholderData: keepPreviousData,
   })
 
 export const usePolicy = () =>
@@ -121,4 +123,8 @@ export const useUpdatePolicy = () => {
 }
 
 export const useMetrics = (days = 7) =>
-  useQuery({ queryKey: ['notification-metrics', days], queryFn: () => api.getMetrics(days) })
+  useQuery({
+    queryKey: ['notification-metrics', days],
+    queryFn: () => api.getMetrics(days),
+    placeholderData: keepPreviousData,
+  })

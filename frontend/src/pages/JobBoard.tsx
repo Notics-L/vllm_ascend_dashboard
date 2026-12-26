@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, Table, Space, Tag, Select, Typography, Button, Tooltip, Row, Col, Statistic } from 'antd'
+import { Card, Table, Space, Tag, Select, Typography, Button, Tooltip } from 'antd'
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -15,8 +15,6 @@ import { formatTimezone } from '../utils/timezone'
 import type { JobStats } from '../services/jobOwners'
 
 const { Text } = Typography
-
-const { Title } = Typography
 
 type JobBoardPreferences = {
   daysFilter?: number | 'all'
@@ -130,7 +128,7 @@ function JobBoard() {
             <Space direction="vertical" size={0}>
               <Text strong ellipsis>{text}</Text>
               {record.display_name && (
-                <Text style={{ fontSize: 12, color: '#1890ff', fontWeight: 500 }} ellipsis>
+                <Text style={{ fontSize: 12, color: 'var(--brand-text, var(--brand-700))', fontWeight: 500 }} ellipsis>
                   {record.display_name}
                 </Text>
               )}
@@ -169,8 +167,9 @@ function JobBoard() {
       dataIndex: 'total_runs',
       key: 'total_runs',
       width: 100,
+      align: 'right' as const,
       sorter: (a: JobStats, b: JobStats) => a.total_runs - b.total_runs,
-      render: (totalRuns: number) => <Text strong>{totalRuns}</Text>,
+      render: (totalRuns: number) => <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{totalRuns}</Text>,
     },
     {
       title: '成功/失败',
@@ -192,12 +191,16 @@ function JobBoard() {
       dataIndex: 'success_rate',
       key: 'success_rate',
       width: 100,
+      align: 'right' as const,
       sorter: (a: JobStats, b: JobStats) => a.success_rate - b.success_rate,
       render: (successRate: number) => {
-        const color = successRate >= 90 ? '#52c41a' :
-                      successRate >= 70 ? '#1890ff' : '#ff4d4f'
+        const color = successRate >= 90
+          ? 'var(--status-success)'
+          : successRate >= 70
+            ? 'var(--info-text, var(--status-info))'
+            : 'var(--status-danger)'
         return (
-          <Text strong style={{ color }}>
+          <Text strong style={{ color, fontVariantNumeric: 'tabular-nums' }}>
             {successRate.toFixed(1)}%
           </Text>
         )
@@ -208,9 +211,12 @@ function JobBoard() {
       dataIndex: 'avg_duration_seconds',
       key: 'avg_duration_seconds',
       width: 100,
+      align: 'right' as const,
       sorter: (a: JobStats, b: JobStats) =>
         (a.avg_duration_seconds || 0) - (b.avg_duration_seconds || 0),
-      render: (avgDuration: number | null) => formatDuration(avgDuration),
+      render: (avgDuration: number | null) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatDuration(avgDuration)}</span>
+      ),
     },
     {
       title: '最小/最大时长',
@@ -230,7 +236,7 @@ function JobBoard() {
       key: 'last_run_at',
       width: 160,
       render: (lastRunAt: string | null) => {
-        if (!lastRunAt) return '-'
+        if (!lastRunAt) return '—'
         return (
           <Space direction="vertical" size={0}>
             <Text>{formatTimezone(lastRunAt, 'YYYY-MM-DD')}</Text>
@@ -262,7 +268,7 @@ function JobBoard() {
         return record.last_conclusion === value
       },
       render: (_: unknown, record: JobStats) => {
-        if (!record.last_conclusion) return '-'
+        if (!record.last_conclusion) return '—'
         return renderConclusionTag(record.last_conclusion)
       },
     },
@@ -273,8 +279,8 @@ function JobBoard() {
       render: (_: unknown, record: JobStats) => {
         const key = `${record.workflow_name}-${record.job_name}`
         const category = categoryMap.get(key)
-        if (!category) return '-'
-        const catInfo = PROBLEM_CATEGORY_MAP[category] || { color: '#64748d', label: category }
+        if (!category) return '—'
+        const catInfo = PROBLEM_CATEGORY_MAP[category] || { color: 'default', label: category }
         return <Tag color={catInfo.color}>{catInfo.label}</Tag>
       },
     },
@@ -283,14 +289,9 @@ function JobBoard() {
   return (
     <div>
       {/* 页面标题和操作区 */}
-      <div style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="ws-page-header" style={{ marginBottom: 16 }}>
         <div>
-          <Title level={3} style={{ margin: 0 }}>
-            Job 运行统计
-          </Title>
-          <Text type="secondary">
-            展示各 Job 的运行情况和成功率统计
-          </Text>
+          <h1 className="ws-page-title">Job 运行统计</h1>
         </div>
         <Space>
           <Select
@@ -313,54 +314,56 @@ function JobBoard() {
         </Space>
       </div>
 
-      {/* 汇总卡片 */}
+      {/* 汇总指标带 */}
       {(() => {
         const longestJob = filteredJobStats.length > 0
           ? filteredJobStats.reduce((max, j) => (j.max_duration_seconds || 0) > (max?.max_duration_seconds || 0) ? j : max, filteredJobStats[0])
           : undefined
         const avgSumMinutes = Math.round(filteredJobStats.reduce((sum, j) => sum + (j.avg_duration_seconds || 0), 0) / 60)
         return (
-      <Row gutter={16} style={{ marginBottom: 24 }}>
-        <Col span={6}>
-          <Card>
-            <Statistic title="Job 总数" value={filteredJobStats.length} suffix="个" />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card>
-            <Statistic
-              title="有耗时数据"
-              value={filteredJobStats.filter(j => j.avg_duration_seconds != null).length}
-              suffix="个"
-            />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card>
-            <Statistic
-              title={
-                <Tooltip title="各 Job 平均时长的累加值，反映总计算负载，非流水线壁钟时长">
-                  <span style={{ cursor: 'help', borderBottom: '1px dashed #bbb' }}>平均时长之和 <InfoCircleOutlined style={{ fontSize: 12, color: '#999' }} /></span>
-                </Tooltip>
-              }
-              value={avgSumMinutes}
-              suffix="分钟"
-            />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card>
-            <Statistic
-              title="最长 Job"
-              value={longestJob?.job_name || '—'}
-              valueStyle={{ fontSize: 14 }}
-            />
-            <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
-              {longestJob ? formatDuration(longestJob.max_duration_seconds) : '—'}
+          <div className="ws-kpi-band ws-kpi-band--cols-4" style={{ marginBottom: 16 }}>
+            <div className="ws-kpi-item">
+              <span className="ws-kpi-label">Job 总数</span>
+              <span className="ws-kpi-value">
+                {filteredJobStats.length}
+                <span style={{ fontSize: '0.6em', fontWeight: 500, color: 'var(--text-tertiary)', marginLeft: 4 }}>个</span>
+              </span>
             </div>
-          </Card>
-        </Col>
-      </Row>
+            <div className="ws-kpi-item">
+              <span className="ws-kpi-label">有耗时数据</span>
+              <span className="ws-kpi-value">
+                {filteredJobStats.filter(j => j.avg_duration_seconds != null).length}
+                <span style={{ fontSize: '0.6em', fontWeight: 500, color: 'var(--text-tertiary)', marginLeft: 4 }}>个</span>
+              </span>
+            </div>
+            <div className="ws-kpi-item">
+              <span className="ws-kpi-label">
+                <Tooltip title="各 Job 平均时长的累加值，反映总计算负载，非流水线壁钟时长">
+                  <span style={{ cursor: 'help', borderBottom: '1px dashed var(--border-strong)' }}>
+                    平均时长之和 <InfoCircleOutlined style={{ fontSize: 12, color: 'var(--text-tertiary)' }} />
+                  </span>
+                </Tooltip>
+              </span>
+              <span className="ws-kpi-value">
+                {avgSumMinutes}
+                <span style={{ fontSize: '0.6em', fontWeight: 500, color: 'var(--text-tertiary)', marginLeft: 4 }}>分钟</span>
+              </span>
+            </div>
+            <div className="ws-kpi-item">
+              <span className="ws-kpi-label">最长 Job</span>
+              <Tooltip title={longestJob?.job_name}>
+                <span
+                  className="ws-kpi-value"
+                  style={{ fontSize: 15, lineHeight: '28px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block', maxWidth: '100%' }}
+                >
+                  {longestJob?.job_name || '—'}
+                </span>
+              </Tooltip>
+              <span className="ws-kpi-meta">
+                {longestJob ? formatDuration(longestJob.max_duration_seconds) : '—'}
+              </span>
+            </div>
+          </div>
         )
       })()}
 

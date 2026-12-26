@@ -20,6 +20,7 @@ import { failedCaseDisplayName, failedCaseProcessingResult } from './failedCaseF
 import type { FailedCaseFilters } from './failedCaseFilters'
 import '../collection/Collection.css'
 import '../shared/DailyStableTabs.css'
+import './IssueTracking.css'
 
 const processingResultColors = {
   已结束: 'var(--text-tertiary)',
@@ -79,7 +80,7 @@ function buildColumns(
       } },
     { title: '链接', dataIndex: 'githubUrl', width: 76, search: false,
       render: (_, row) => collectionGithubLink(row.githubUrl) },
-    { title: '处理进展', dataIndex: 'processingProgress', key: 'processingProgress', width: 188, valueType: 'select', order: 3,
+    { title: '处理进展', dataIndex: 'processingProgress', key: 'processingProgress', width: 188, fixed: 'right', valueType: 'select', order: 3,
       fieldProps: selectField(options.processingProgress, '全部进展'),
       render: (_, row) => {
         const shared = (row.processFlowSize ?? row.versionFlowSize ?? 1) > 1
@@ -215,7 +216,7 @@ function DailyPipelineIssueTracking() {
   }
   useDailyQueryError(failedCases, '失败用例加载失败', showFailures)
   return <DailyCasePage>
-    <Tabs className="daily-stable-tabs" size="small" animated={false} activeKey={activeTab}
+    <Tabs className="daily-stable-tabs daily-issue-tracking-tabs" size="small" animated={false} activeKey={activeTab}
       onChange={(key) => setSearchParams((current) => {
         const next = new URLSearchParams(current)
         next.set('tab', key)
@@ -235,6 +236,7 @@ function DailyPipelineIssueTracking() {
         </Button>
       </div> : undefined}
       rowSelection={canShare ? {
+        columnWidth: 48,
         preserveSelectedRowKeys: true,
         selectedRowKeys: selectedIds,
         onChange: (keys) => setSelectedIds(keys.map(String)),
@@ -293,7 +295,7 @@ function DailyPipelineIssueTracking() {
         pageSizeOptions: ['10', '20', '50'],
         showSizeChanger: true,
       }, failedCases)}
-      scroll={{ x: 1244 }}
+      scroll={{ x: 1560 }}
     />
     <Modal title="共用处理流程" open={shareOpen} okText="确认共用" cancelText="取消"
       okButtonProps={{ disabled: !target || selectedIds.length < 2, size: 'small', icon: <CheckOutlined /> }}
@@ -307,7 +309,7 @@ function DailyPipelineIssueTracking() {
         }))} />
     </Modal>
       </> },
-      { key: 'issues', label: 'issue', forceRender: true, children: <IssueTable active={activeTab === 'issues'} /> },
+      { key: 'issues', label: 'Issue', forceRender: true, children: <IssueTable active={activeTab === 'issues'} /> },
     ]} />
   </DailyCasePage>
 }

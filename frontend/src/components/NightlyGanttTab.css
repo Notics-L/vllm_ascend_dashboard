@@ -1,41 +1,34 @@
 /* Nightly 执行甘特图 — 双段条形(wait+run) / 三态 / 行内小时网格 / sticky / 跟随鼠标 tooltip / 深色 */
 .nightly-gantt-page {
-  --g-bg: var(--surface-canvas, #f5f8fc);
-  --g-card: var(--surface-raised, #ffffff);
-  --g-row: var(--surface-raised, #ffffff);
-  --g-row-alt: var(--surface-subtle, #f8fafc);
+  --g-bg: var(--surface-canvas);
+  --g-card: var(--surface-raised);
+  --g-row: var(--surface-raised);
+  --g-row-alt: var(--surface-subtle);
   --g-hover: color-mix(in srgb, var(--brand-600) 7%, var(--surface-raised));
-  --g-text: var(--text-primary, #12233f);
-  --g-text-dim: var(--text-secondary, #415575);
-  --g-text-muted: var(--text-tertiary, #5f718b);
-  --g-border: var(--border-subtle, #e3e9f1);
-  --g-grid: color-mix(in srgb, var(--border-subtle) 65%, transparent);
-  --g-grid-hour: var(--border-subtle, #e3e9f1);
-  --g-ok: var(--status-success, #107451);
-  --g-ok-bg: color-mix(in srgb, var(--status-success, #107451) 82%, transparent);
-  --g-err: var(--status-danger, #c53748);
-  --g-err-bg: color-mix(in srgb, var(--status-danger, #c53748) 82%, transparent);
-  --g-cancel: var(--status-warning, #a85a06);
-  --g-cancel-bg: color-mix(in srgb, var(--status-warning, #a85a06) 80%, transparent);
-  --g-tip-bg: #162134;
-  --g-tip-text: #eef3fb;
-  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --g-text: var(--text-primary);
+  --g-text-dim: var(--text-secondary);
+  --g-text-muted: var(--text-tertiary);
+  --g-border: var(--hairline, var(--border-subtle));
+  --g-grid: color-mix(in srgb, var(--hairline, var(--border-subtle)) 65%, transparent);
+  --g-grid-hour: var(--hairline, var(--border-subtle));
+  --g-ok: var(--status-success);
+  --g-ok-bg: color-mix(in srgb, var(--status-success) 82%, transparent);
+  --g-err: var(--status-danger);
+  --g-err-bg: color-mix(in srgb, var(--status-danger) 82%, transparent);
+  --g-cancel: var(--status-warning);
+  --g-cancel-bg: color-mix(in srgb, var(--status-warning) 80%, transparent);
+  --g-tip-bg: var(--surface-elevated);
+  --g-tip-text: var(--text-primary);
+  --g-wait-stripe-a: color-mix(in srgb, var(--text-tertiary) 18%, transparent);
+  --g-wait-stripe-b: color-mix(in srgb, var(--text-tertiary) 32%, transparent);
+  --g-wait-edge: color-mix(in srgb, var(--text-tertiary) 55%, transparent);
+  font-family: var(--font-primary);
   color: var(--g-text);
 }
 [data-workspace-theme="realDark"] .nightly-gantt-page {
-  --g-bg: var(--surface-canvas, #101724);
-  --g-card: var(--surface-raised, #1d293e);
-  --g-row: var(--surface-raised, #1d293e);
-  --g-row-alt: var(--surface-subtle, #243046);
   --g-hover: color-mix(in srgb, var(--brand-500) 14%, var(--surface-raised));
-  --g-text: var(--text-primary, #f0f5ff);
-  --g-text-dim: var(--text-secondary, #c4d2e8);
-  --g-text-muted: var(--text-tertiary, #a1b2cf);
-  --g-border: var(--border-subtle, #ffffff1c);
-  --g-grid: rgba(255, 255, 255, 0.05);
-  --g-grid-hour: rgba(255, 255, 255, 0.10);
-  --g-tip-bg: #152033;
-  --g-tip-text: var(--text-primary, #f0f5ff);
+  --g-grid: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --g-grid-hour: var(--hairline, var(--border-subtle));
 }
 
 .nightly-gantt-toolbar-card {
@@ -110,13 +103,13 @@
   pointer-events: none;
   background: var(--g-tip-bg);
   color: var(--g-tip-text);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
   padding: 10px 12px;
   font-size: 12px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+  box-shadow: var(--shadow-md);
   min-width: 190px;
-  font-family: 'SF Mono', 'Cascadia Code', Consolas, monospace;
+  font-family: var(--font-mono);
 }
 .gantt-tooltip .tt-name {
   font-weight: 600;
@@ -130,7 +123,7 @@
   gap: 12px;
   line-height: 1.7;
 }
-.gantt-tooltip .tt-label { color: #9eb0cb; }
+.gantt-tooltip .tt-label { color: var(--g-text-muted); }
 .gantt-tooltip .tt-val { font-variant-numeric: tabular-nums; }
 .gantt-tooltip .tt-status {
   padding: 1px 8px;
@@ -138,9 +131,9 @@
   font-size: 11px;
   font-weight: 600;
 }
-.gantt-tooltip .tt-status.ok { background: var(--g-ok-bg); color: #fff; }
-.gantt-tooltip .tt-status.err { background: var(--g-err-bg); color: #fff; }
-.gantt-tooltip .tt-status.cancelled { background: var(--g-cancel-bg); color: #fff; }
+.gantt-tooltip .tt-status.ok { background: var(--success-surface); color: var(--status-success); }
+.gantt-tooltip .tt-status.err { background: var(--danger-surface); color: var(--status-danger); }
+.gantt-tooltip .tt-status.cancelled { background: var(--warning-surface); color: var(--status-warning); }
 
 /* 阶段分区 */
 .gantt-section { border-bottom: 1px solid var(--g-border); }
@@ -163,12 +156,18 @@
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
-.b-multi { background: color-mix(in srgb, #0e7c6b 12%, transparent); color: #0e7c6b; }
-.b-double { background: color-mix(in srgb, var(--brand-600) 12%, transparent); color: var(--brand-600); }
-.b-single { background: color-mix(in srgb, #7c3aed 12%, transparent); color: #6d28d9; }
-[data-workspace-theme="realDark"] .b-multi { background: rgba(45, 212, 191, 0.16); color: #5eead4; }
-[data-workspace-theme="realDark"] .b-double { background: rgba(96, 165, 250, 0.18); color: #93c5fd; }
-[data-workspace-theme="realDark"] .b-single { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; }
+.b-multi {
+  background: color-mix(in srgb, var(--g-phase-multi, var(--status-success)) 14%, transparent);
+  color: var(--g-phase-multi, var(--status-success));
+}
+.b-double {
+  background: color-mix(in srgb, var(--brand-500) 14%, transparent);
+  color: var(--brand-text, var(--brand-700));
+}
+.b-single {
+  background: color-mix(in srgb, var(--g-phase-single, var(--brand-500)) 14%, transparent);
+  color: var(--g-phase-single, var(--brand-500));
+}
 
 /* 图表区：横向滚动，时间轴与名称列 sticky */
 .gantt-chart-area { overflow-x: auto; }
@@ -252,12 +251,12 @@
 .gantt-bar.wait {
   background: repeating-linear-gradient(
     -45deg,
-    rgba(150, 150, 150, 0.18),
-    rgba(150, 150, 150, 0.18) 3px,
-    rgba(150, 150, 150, 0.32) 3px,
-    rgba(150, 150, 150, 0.32) 6px
+    var(--g-wait-stripe-a),
+    var(--g-wait-stripe-a) 3px,
+    var(--g-wait-stripe-b) 3px,
+    var(--g-wait-stripe-b) 6px
   );
-  border-left: 2px solid rgba(150, 150, 150, 0.55);
+  border-left: 2px solid var(--g-wait-edge);
 }
 .gantt-bar.run.ok { background: var(--g-ok-bg); }
 .gantt-bar.run.err { background: var(--g-err-bg); }
@@ -291,11 +290,11 @@
 .gantt-legend .lg-sw.wait {
   background: repeating-linear-gradient(
     -45deg,
-    rgba(150, 150, 150, 0.18),
-    rgba(150, 150, 150, 0.18) 3px,
-    rgba(150, 150, 150, 0.32) 3px,
-    rgba(150, 150, 150, 0.32) 6px
+    var(--g-wait-stripe-a),
+    var(--g-wait-stripe-a) 3px,
+    var(--g-wait-stripe-b) 3px,
+    var(--g-wait-stripe-b) 6px
   );
-  border-left: 2px solid rgba(150, 150, 150, 0.55);
+  border-left: 2px solid var(--g-wait-edge);
 }
 .gantt-legend .lg-note { margin-left: auto; color: var(--g-text-muted); }

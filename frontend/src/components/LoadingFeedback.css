@@ -139,7 +139,7 @@
 
 .ant-spin-nested-loading > .ant-spin-container,
 .ant-spin-nested-loading > .ant-spin-container::after {
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--motion-fast) ease-out;
 }
 
 .ant-spin-nested-loading > .ant-spin-blur,
@@ -151,7 +151,7 @@
 .ant-spin-spinning .loading-ring,
 .ant-spin-spinning .ant-spin-text,
 .refresh-progress {
-  animation: loading-feedback-in 120ms ease-out var(--loading-feedback-delay) backwards;
+  animation: loading-feedback-in var(--motion-fast) ease-out var(--loading-feedback-delay) backwards;
 }
 
 @keyframes loading-feedback-in {

@@ -3,8 +3,7 @@ import React, { useEffect, useState } from 'react'
 import { Drawer, Modal, Alert, Space, Tag, Descriptions, Button, Typography, message, Tabs } from 'antd'
 import { LoadingState } from './LoadingFeedback'
 import { QueryFailure } from './QueryFailure'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import MarkdownRenderer from './MarkdownRenderer'
 import { ReloadOutlined, FileSearchOutlined, ShareAltOutlined, DownloadOutlined, CloseCircleOutlined } from '@ant-design/icons'
 import {
   useFailureAnalysis,
@@ -82,33 +81,22 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
   const statusInfo = currentAnalysis ? getAnalysisStatusInfo(currentAnalysis) : null
 
   const categoryInfo = currentAnalysis?.problem_category
-    ? PROBLEM_CATEGORY_MAP[currentAnalysis.problem_category] || { color: '#64748d', label: currentAnalysis.problem_category }
+    ? PROBLEM_CATEGORY_MAP[currentAnalysis.problem_category] || { color: 'default', label: currentAnalysis.problem_category }
     : null
 
   const errorInfo = currentAnalysis?.error_category
-    ? ERROR_CATEGORY_MAP[currentAnalysis.error_category] || { color: '#64748d', label: currentAnalysis.error_category }
+    ? ERROR_CATEGORY_MAP[currentAnalysis.error_category] || { color: 'default', label: currentAnalysis.error_category }
     : null
 
   const renderMarkdownContent = (content: string) => (
-    <div style={{ padding: 20, background: '#fafafa', borderRadius: 8, maxHeight: displayMode === 'drawer' ? 'calc(100vh - 340px)' : '600px', overflowY: 'auto' }}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          table: ({ node: _node, ...props }) => (
-            <div style={{ overflowX: 'auto', marginBottom: 16 }}>
-              <table style={{ borderCollapse: 'collapse', width: '100%' }} {...props} />
-            </div>
-          ),
-          th: ({ node: _node, ...props }) => (
-            <th style={{ border: '1px solid #d9d9d9', padding: '8px 12px', background: '#f5f5f5', textAlign: 'left' }} {...props} />
-          ),
-          td: ({ node: _node, ...props }) => (
-            <td style={{ border: '1px solid #d9d9d9', padding: '8px 12px', verticalAlign: 'top' }} {...props} />
-          ),
+    <div style={{ padding: 20, background: 'var(--surface-subtle)', borderRadius: 8 }}>
+      <MarkdownRenderer
+        content={content}
+        style={{
+          maxHeight: displayMode === 'drawer' ? 'calc(100vh - 380px)' : 600,
+          overflowY: 'auto',
         }}
-      >
-        {content}
-      </ReactMarkdown>
+      />
     </div>
   )
 

@@ -14,7 +14,7 @@ const columns: TableColumnsType<RecentRun> = [
   },
   { title: '开始时间', dataIndex: 'startedAt', render: formatCollectionTime },
   { title: '结果', dataIndex: 'result', render: executionResult },
-  { title: '耗时', render: (_, run) => <CollectionDuration run={run} /> },
+  { title: '耗时', align: 'right', render: (_, run) => <CollectionDuration run={run} /> },
   { title: 'Issue', dataIndex: 'issue', render: (issue: RecentRun['issue']) => issue ? `#${issue.number}` : '—' },
 ]
 

@@ -4,19 +4,17 @@
 
 /* Activity Card */
 .stripe-activity-card {
-  background: var(--surface-raised);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-comfortable);
-  box-shadow: var(--shadow-card);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--glass-shadow);
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
   height: 100%;
   cursor: pointer;
 }
 
 .stripe-activity-card:hover {
   border-color: var(--brand-200);
-  box-shadow: var(--shadow-card-hover);
-  transform: translateY(-2px);
 }
 
 .stripe-activity-card .ant-card-head {
@@ -45,12 +43,21 @@
 
 .stripe-activity-arrow {
   color: var(--text-tertiary);
-  transition: color 0.2s ease, transform 0.2s ease;
+  transition: color var(--motion-fast) ease;
 }
 
 .stripe-activity-card:hover .stripe-activity-arrow {
-  color: var(--brand-600);
-  transform: translateX(4px);
+  color: var(--brand-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stripe-activity-arrow {
+    transition: color var(--motion-fast) ease, transform var(--motion-base) var(--ease-out);
+  }
+
+  .stripe-activity-card:hover .stripe-activity-arrow {
+    transform: translateX(2px);
+  }
 }
 
 /* Activity Row */
@@ -170,7 +177,7 @@
 }
 
 .stripe-activity-stat-icon-pr {
-  color: var(--brand-600);
+  color: var(--brand-text);
 }
 
 .stripe-activity-stat-icon-issue {
@@ -192,7 +199,7 @@
 }
 
 .stripe-activity-stat-value-pr {
-  color: var(--brand-600);
+  color: var(--brand-text);
 }
 
 .stripe-activity-stat-value-issue {
@@ -220,10 +227,10 @@
 
 /* Error Card */
 .stripe-error-card {
-  background: var(--surface-raised);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-comfortable);
-  box-shadow: var(--shadow-card);
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--glass-shadow);
 }
 
 .stripe-error-card .ant-card-body {

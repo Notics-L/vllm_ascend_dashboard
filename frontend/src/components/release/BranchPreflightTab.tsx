@@ -36,6 +36,7 @@ import {
   FindingEvidenceView,
   sortPreflightFindings,
 } from './PreflightFindingDetail'
+import { LoadingState } from '../LoadingFeedback'
 
 const { Text } = Typography
 
@@ -166,8 +167,8 @@ export default function BranchPreflightTab({
   const branchNames = new Set(branches.map((item) => item.name))
 
   return (
-    <div>
-      <Card bordered={false} style={{ marginBottom: 16 }}>
+    <div className="ws-stack">
+      <Card variant="borderless">
         <Space wrap size={12}>
           <Button
             type="primary"
@@ -201,29 +202,34 @@ export default function BranchPreflightTab({
       </Card>
 
       {!result ? (
-        <Card bordered={false} loading={loadingOverview}>
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={
-              workflowId && branch
-                ? '暂无该分支的概览数据'
-                : '请先在上方选择工作流与分支'
-            }
-          />
+        <Card variant="borderless">
+          {loadingOverview ? (
+            <LoadingState label="正在加载分支概览…" layout="section" />
+          ) : (
+            <div className="ws-empty-state">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  workflowId && branch
+                    ? '暂无该分支的概览数据'
+                    : '请先在上方选择工作流与分支'
+                }
+              />
+            </div>
+          )}
         </Card>
       ) : (
-        <div>
+        <div className="ws-stack">
           {result.notice && (
-            <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={result.notice} />
+            <Alert type="warning" showIcon message={result.notice} />
           )}
           {result.error && (
-            <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={result.error} />
+            <Alert type="warning" showIcon message={result.error} />
           )}
 
           <Card
-            bordered={false}
+            variant="borderless"
             size="small"
-            style={{ marginBottom: 16 }}
             title={<span><BranchesOutlined /> 分支最新提交</span>}
           >
             <Descriptions size="small" column={2}>
@@ -267,9 +273,8 @@ export default function BranchPreflightTab({
                       maxHeight: 380,
                       overflowY: 'auto',
                       padding: '8px 12px',
-                      border: '1px solid #f0f0f0',
-                      borderRadius: 8,
-                      background: '#fff',
+                      borderInlineStart: '2px solid var(--hairline, var(--border-subtle))',
+                      background: 'transparent',
                     }}
                   >
                     <MarkdownRenderer content={result.head.message} />
@@ -299,9 +304,8 @@ export default function BranchPreflightTab({
           </Card>
 
           <Card
-            bordered={false}
+            variant="borderless"
             size="small"
-            style={{ marginBottom: 16 }}
             title="分支关联 PR 风险筛查"
             extra={
               <Space>
@@ -332,50 +336,43 @@ export default function BranchPreflightTab({
             <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
               默认只筛查以当前分支为 base 的待合入 PR；开启“包含近 1 天已合入”后追加近 24 小时已合入 PR。筛查会读取对应提交的依赖快照并执行预检。
             </Text>
-            <Table
-              size="small"
-              rowKey={(record) => `${record.number}-${record.target_sha}`}
-              dataSource={sortPrCandidates(result.pr_candidates || [])}
-              pagination={false}
-              locale={{ emptyText: '暂无关联 PR' }}
-              scroll={{ x: 1000 }}
-              expandable={{
-                rowExpandable: (record) => (record.preflight?.findings?.length || 0) > 0,
-                expandedRowRender: (record) => (
-                  <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                    {(record.preflight?.findings || []).map((finding, index) => (
-                      <div
-                        key={index}
-                        style={{
-                          border: '1px solid #f0f0f0',
-                          borderRadius: 8,
-                          padding: '8px 10px',
-                          background: '#fff',
-                        }}
-                      >
-                        <Space wrap size={6}>
-                          <Tag
-                            color={
-                              finding.severity === 'block'
-                                ? 'red'
-                                : finding.severity === 'warn'
-                                  ? 'orange'
-                                  : 'blue'
-                            }
-                          >
-                            {finding.severity || finding.status || 'info'}
-                          </Tag>
-                          <FindingComponentCell finding={finding} />
-                          <Text style={{ fontSize: 13 }}>{finding.message || '—'}</Text>
-                        </Space>
-                        <div style={{ marginTop: 6 }}>
-                          <FindingEvidenceView evidence={finding.evidence} />
+            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="分支关联 PR 风险筛查表">
+              <Table
+                size="small"
+                rowKey={(record) => `${record.number}-${record.target_sha}`}
+                dataSource={sortPrCandidates(result.pr_candidates || [])}
+                pagination={false}
+                locale={{ emptyText: '暂无关联 PR' }}
+                scroll={{ x: 'max-content' }}
+                expandable={{
+                  rowExpandable: (record) => (record.preflight?.findings?.length || 0) > 0,
+                  expandedRowRender: (record) => (
+                    <div style={{ width: '100%' }}>
+                      {(record.preflight?.findings || []).map((finding, index) => (
+                        <div key={index} className="release-hairline-row">
+                          <Space wrap size={6}>
+                            <Tag
+                              color={
+                                finding.severity === 'block'
+                                  ? 'red'
+                                  : finding.severity === 'warn'
+                                    ? 'orange'
+                                    : 'blue'
+                              }
+                            >
+                              {finding.severity || finding.status || 'info'}
+                            </Tag>
+                            <FindingComponentCell finding={finding} />
+                            <Text style={{ fontSize: 13 }}>{finding.message || '—'}</Text>
+                          </Space>
+                          <div style={{ marginTop: 6 }}>
+                            <FindingEvidenceView evidence={finding.evidence} />
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </Space>
-                ),
-              }}
+                      ))}
+                    </div>
+                  ),
+                }}
               columns={[
                 {
                   title: 'PR',
@@ -478,11 +475,12 @@ export default function BranchPreflightTab({
                 },
               ]}
             />
+            </div>
           </Card>
 
           {preflight ? (
             <Card
-              bordered={false}
+              variant="borderless"
               size="small"
               title={
                 <span>
@@ -499,47 +497,52 @@ export default function BranchPreflightTab({
               }
             >
               <Row gutter={16} style={{ marginBottom: 16 }}>
-                <Col xs={12} md={6}><Statistic title="阻断" value={preflight.summary?.block ?? 0} valueStyle={{ color: '#cf1322' }} /></Col>
-                <Col xs={12} md={6}><Statistic title="告警" value={preflight.summary?.warn ?? 0} valueStyle={{ color: '#d46b08' }} /></Col>
-                <Col xs={12} md={6}><Statistic title="提示" value={preflight.summary?.info ?? 0} /></Col>
-                <Col xs={12} md={6}><Statistic title="通过" value={preflight.summary?.pass ?? 0} valueStyle={{ color: '#389e0d' }} /></Col>
+                <Col xs={12} md={6}><Statistic title="阻断" value={preflight.summary?.block ?? 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Col>
+                <Col xs={12} md={6}><Statistic title="告警" value={preflight.summary?.warn ?? 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} /></Col>
+                <Col xs={12} md={6}><Statistic title="提示" value={preflight.summary?.info ?? 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Col>
+                <Col xs={12} md={6}><Statistic title="通过" value={preflight.summary?.pass ?? 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Col>
               </Row>
-              <Table
-                size="small"
-                rowKey={(_, index) => String(index)}
-                dataSource={findings}
-                pagination={false}
-                locale={{ emptyText: '未发现阻断/告警项' }}
-                expandable={{
-                  rowExpandable: (row) => !!row.evidence && Object.keys(row.evidence).length > 0,
-                  expandedRowRender: (row) => <FindingEvidenceView evidence={row.evidence} />,
-                }}
-                columns={[
-                  {
-                    title: '组件',
-                    width: 240,
-                    render: (_: unknown, r) => <FindingComponentCell finding={r} />,
-                  },
-                  {
-                    title: '级别',
-                    width: 90,
-                    render: (_: unknown, r) => (
-                      <Tag color={r.severity === 'block' || r.status === 'block' ? 'red' : 'orange'}>
-                        {r.severity || r.status || 'warn'}
-                      </Tag>
-                    ),
-                  },
-                  { title: '说明', render: (_: unknown, r) => r.message || '—' },
-                ]}
-              />
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="提前预检风险项表">
+                <Table
+                  size="small"
+                  rowKey={(_, index) => String(index)}
+                  dataSource={findings}
+                  pagination={false}
+                  scroll={{ x: 'max-content' }}
+                  locale={{ emptyText: '未发现阻断/告警项' }}
+                  expandable={{
+                    rowExpandable: (row) => !!row.evidence && Object.keys(row.evidence).length > 0,
+                    expandedRowRender: (row) => <FindingEvidenceView evidence={row.evidence} />,
+                  }}
+                  columns={[
+                    {
+                      title: '组件',
+                      width: 240,
+                      render: (_: unknown, r) => <FindingComponentCell finding={r} />,
+                    },
+                    {
+                      title: '级别',
+                      width: 90,
+                      render: (_: unknown, r) => (
+                        <Tag color={r.severity === 'block' || r.status === 'block' ? 'red' : 'orange'}>
+                          {r.severity || r.status || 'warn'}
+                        </Tag>
+                      ),
+                    },
+                    { title: '说明', render: (_: unknown, r) => r.message || '—' },
+                  ]}
+                />
+              </div>
             </Card>
           ) : (
             !result.error && (
-              <Card bordered={false}>
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="该提交尚无预检结论，点击「开始提前预检」生成"
-                />
+              <Card variant="borderless">
+                <div className="ws-empty-state">
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="该提交尚无预检结论，点击「开始提前预检」生成"
+                  />
+                </div>
               </Card>
             )
           )}

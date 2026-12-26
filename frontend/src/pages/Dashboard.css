@@ -1,6 +1,6 @@
 .workspace-home {
-  max-width: 1320px;
-  margin: 0 auto;
+  width: 100%;
+  min-width: 0;
   padding-top: 4px;
 }
 
@@ -265,10 +265,10 @@
   align-items: center;
   gap: 4px;
   padding-right: 8px;
-  border-radius: 12px;
+  border-radius: var(--radius-md, 10px);
   border: 1px solid var(--border-subtle);
   background: var(--surface-subtle);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease, background-color 0.16s ease;
+  transition: border-color var(--motion-fast, 120ms) ease, background-color var(--motion-fast, 120ms) ease;
 }
 
 .workspace-shortcut-link {
@@ -279,7 +279,7 @@
   gap: 10px;
   padding: 11px 6px 11px 12px;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--radius-sm, 8px);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -288,8 +288,6 @@
 .workspace-shortcut-card:hover {
   border-color: var(--brand-200);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-card-hover);
-  transform: translateY(-1px);
 }
 
 .workspace-shortcut-icon {
@@ -376,7 +374,7 @@
 .workspace-recent-pin.is-pinned,
 .workspace-domain-pin.is-pinned,
 .workspace-domain-chip-pin.is-pinned {
-  color: #e6a100;
+  color: var(--status-warning);
   opacity: 1;
 }
 
@@ -866,13 +864,13 @@
 [data-workspace-theme="realDark"] .workspace-home-search-trigger {
   background: color-mix(in srgb, var(--surface-sunken) 52%, var(--surface-raised));
   border-color: var(--border-subtle);
-  box-shadow: inset 0 1px 2px rgba(2, 6, 16, 0.28);
+  box-shadow: var(--field-shadow, none);
 }
 
 [data-workspace-theme="realDark"] .workspace-home-search-trigger:hover {
   background: color-mix(in srgb, var(--surface-sunken) 30%, var(--surface-raised));
   border-color: color-mix(in srgb, var(--brand-500) 55%, transparent);
-  box-shadow: 0 4px 16px rgba(2, 6, 16, 0.36);
+  box-shadow: var(--shadow-sm);
 }
 
 [data-workspace-theme="realDark"] .workspace-hint-chip {
@@ -905,14 +903,13 @@
   background: color-mix(in srgb, var(--surface-sunken) 58%, transparent);
 }
 
-[data-workspace-theme="realDark"] .workspace-pin-button.is-pinned,
-[data-workspace-theme="realDark"] .workspace-recent-pin.is-pinned,
-[data-workspace-theme="realDark"] .workspace-domain-pin.is-pinned,
-[data-workspace-theme="realDark"] .workspace-domain-chip-pin.is-pinned {
-  color: #f6c445;
+/* Container-aware responsive breakpoints */
+@container ws-home-command (min-width: 1040px) {
+  .workspace-shortcut-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
-/* Container-aware responsive breakpoints */
 @container ws-home-command (max-width: 620px) {
   .workspace-shortcut-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -922,12 +919,6 @@
 @container ws-home-command (max-width: 420px) {
   .workspace-shortcut-grid {
     grid-template-columns: 1fr;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .workspace-shortcut-card:hover {
-    transform: none;
   }
 }
 
