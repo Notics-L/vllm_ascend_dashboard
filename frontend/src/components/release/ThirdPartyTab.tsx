@@ -3423,7 +3423,51 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
       ]
     })
     const escape = (value: unknown) => `"${String(value).replace(/"/g, '""')}"`
-    const csv = [header, ...rows]
+    const sections: unknown[][] = [[], ['## 摘要'], ['指标', '值']]
+    const summary = metricsTrend.summary
+    if (summary) {
+      sections.push(
+        ['构建成功率', summary.success_rate],
+        ['平均构建时长(秒)', summary.avg_duration_seconds],
+        ['最近镜像体积(字节)', summary.latest_image_size],
+        ['预检阻断 finding', summary.preflight_block],
+        ['预检告警 finding', summary.preflight_warn],
+        ['历史耗时不一致记录', summary.duration_inconsistent_runs ?? 0],
+      )
+    }
+    sections.push(
+      [],
+      ['## 事件类型对比'],
+      ['事件', '构建数', '成功数', '失败数', '成功率', '平均时长(秒)', '平均镜像体积(字节)'],
+      ...(metricsTrend.event_breakdown || []).map((item) => [
+        item.event,
+        item.total,
+        item.success,
+        item.failure,
+        item.success_rate,
+        item.avg_duration_seconds,
+        item.avg_image_size,
+      ]),
+      [],
+      ['## 风险 Top 规则'],
+      ['规则', '阻断', '告警', '合计'],
+      ...(metricsTrend.risk_top_rules || []).map((item) => [
+        item.name,
+        item.block,
+        item.warn,
+        item.total,
+      ]),
+      [],
+      ['## 风险 Top 组件'],
+      ['组件', '阻断', '告警', '合计'],
+      ...(metricsTrend.risk_top_components || []).map((item) => [
+        item.name,
+        item.block,
+        item.warn,
+        item.total,
+      ]),
+    )
+    const csv = [header, ...rows, ...sections]
       .map((row) => row.map(escape).join(','))
       .join('\n')
     const blob = new Blob([`\ufeff${csv}`], {
@@ -3601,6 +3645,17 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
           <Text type="secondary" style={{ fontSize: 12 }}>
             历史耗时不一致 {metricsTrend?.summary?.duration_inconsistent_runs ?? 0} 条
           </Text>
+          {metricsTrend?.summary?.last_duration_repair && (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              上次修复
+              {metricsTrend.summary.last_duration_repair.finished_at
+                ? ` ${formatTimezone(metricsTrend.summary.last_duration_repair.finished_at)}`
+                : ''}
+              ：修复 {metricsTrend.summary.last_duration_repair.repaired} / 跳过{' '}
+              {metricsTrend.summary.last_duration_repair.skipped} / 失败{' '}
+              {metricsTrend.summary.last_duration_repair.failed}
+            </Text>
+          )}
           <Text type="secondary" style={{ fontSize: 12 }}>
             趋势基于顶部所选工作流与分支近 {trendDays} 天构建；异常标记来自后端中位数与 MAD 基线
             {branch ? `（当前分支：${branch}）` : ''}

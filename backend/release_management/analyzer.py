@@ -42,6 +42,13 @@ def normalized_run_durations(run: Any) -> tuple[float, float, float]:
     return wait, exec_duration, wall
 
 
+def run_duration_inconsistent(run: Any) -> bool:
+    wait = float(getattr(run, "wait_duration", 0) or 0)
+    exec_duration = float(getattr(run, "exec_duration", 0) or 0)
+    wall = float(getattr(run, "wall_duration", 0) or 0)
+    return wall > 0 and abs(wall - (wait + exec_duration)) > 2
+
+
 class ReleaseAnalyzer:
     """发布件构建分析器"""
 
@@ -209,6 +216,7 @@ class ReleaseAnalyzer:
                 "exec": exec_duration,
                 "wall": wall,
                 "jobs": int(run.num_jobs or 0),
+                "duration_inconsistent": run_duration_inconsistent(run),
             })
         return timeline
 
@@ -300,6 +308,7 @@ class ReleaseAnalyzer:
                 "exec": exec_duration,
                 "wall": wall,
                 "jobs": run.num_jobs,
+                "duration_inconsistent": run_duration_inconsistent(run),
             })
         items.sort(key=lambda item: item["wall"], reverse=True)
         return items[:15]
@@ -333,6 +342,7 @@ class ReleaseAnalyzer:
             "wait_duration": wait,
             "exec_duration": exec_duration,
             "wall_duration": wall,
+            "duration_inconsistent": run_duration_inconsistent(r),
             "num_jobs": r.num_jobs,
             "conclusion_summary": json.loads(r.conclusion_summary) if r.conclusion_summary else {},
         }

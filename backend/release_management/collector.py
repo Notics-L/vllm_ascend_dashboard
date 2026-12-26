@@ -137,13 +137,22 @@ async def repair_run_durations(
     finally:
         for client in clients.values():
             await client.close()
-    return {
+    result = {
         "repaired": repaired,
         "failed": failed,
         "skipped": skipped,
         "candidates": len(runs),
         "error": None,
+        "finished_at": datetime.now(UTC).isoformat(),
+        "workflow_id": workflow_id,
     }
+    try:
+        from release_management.release_config_store import save_last_repair_result
+
+        await save_last_repair_result(db, result)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Save last duration repair result failed: %s", exc)
+    return result
 
 
 FAILED_RUN_STATUSES = {"failure", "timed_out", "startup_failure"}

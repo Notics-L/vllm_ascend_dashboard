@@ -1372,6 +1372,12 @@ async def metrics_trend(
             ) > 2
         ),
     }
+    try:
+        from release_management.release_config_store import get_last_repair_result
+
+        summary["last_duration_repair"] = await get_last_repair_result(db)
+    except Exception:  # noqa: BLE001
+        summary["last_duration_repair"] = None
 
     return {
         "workflow_id": workflow_id,

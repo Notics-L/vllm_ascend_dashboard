@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infrastructure.persistence.models import ProjectDashboardConfig
 
 CONFIG_KEY = "release_management_runtime"
+REPAIR_RESULT_KEY = "release_duration_repair_last"
 PUBLIC_FIELDS = {"webhook_async"}
 
 
@@ -65,3 +66,34 @@ async def save_runtime_config(
         row.config_value = stored
     await db.commit()
     return merge_runtime_config(stored, default_runtime_config())
+
+
+async def get_last_repair_result(db: AsyncSession) -> dict[str, Any] | None:
+    row = (await db.execute(
+        select(ProjectDashboardConfig).where(
+            ProjectDashboardConfig.config_key == REPAIR_RESULT_KEY
+        )
+    )).scalar_one_or_none()
+    if not row or not isinstance(row.config_value, dict):
+        return None
+    return dict(row.config_value)
+
+
+async def save_last_repair_result(
+    db: AsyncSession, payload: dict[str, Any]
+) -> None:
+    row = (await db.execute(
+        select(ProjectDashboardConfig).where(
+            ProjectDashboardConfig.config_key == REPAIR_RESULT_KEY
+        )
+    )).scalar_one_or_none()
+    value = dict(payload)
+    if row is None:
+        db.add(ProjectDashboardConfig(
+            config_key=REPAIR_RESULT_KEY,
+            config_value=value,
+            description="发布件历史耗时最近一次修复结果",
+        ))
+    else:
+        row.config_value = value
+    await db.commit()

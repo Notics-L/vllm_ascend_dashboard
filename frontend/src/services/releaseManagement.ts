@@ -29,6 +29,7 @@ export interface BuildRun {
   wait_duration: number
   exec_duration: number
   wall_duration: number
+  duration_inconsistent?: boolean
   num_jobs: number
   conclusion_summary: Record<string, number>
 }
@@ -93,6 +94,7 @@ export interface TimelinePoint {
   exec: number
   wall: number
   jobs: number
+  duration_inconsistent?: boolean
 }
 
 export interface PhaseData {
@@ -135,6 +137,7 @@ export interface RunBreakdown {
   exec: number
   wall: number
   jobs: number
+  duration_inconsistent?: boolean
 }
 
 export interface ConfigCheckResult {
@@ -1389,6 +1392,14 @@ export interface MetricsTrendResult {
     preflight_warn: number
     latest_preflight_status: string | null
     duration_inconsistent_runs?: number
+    last_duration_repair?: {
+      repaired: number
+      failed: number
+      skipped: number
+      candidates: number
+      finished_at?: string | null
+      workflow_id?: number | null
+    } | null
   }
   risk_top_rules?: Array<{ name: string; block: number; warn: number; total: number }>
   risk_top_components?: Array<{ name: string; block: number; warn: number; total: number }>
