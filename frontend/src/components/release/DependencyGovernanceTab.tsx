@@ -25,6 +25,7 @@ import {
 import {
   backfillPythonConstraints,
   createOrUpdateBaseline,
+  exportDependencyGovernance,
   getDependencyGovernance,
   type DependencyGovernanceResult,
   type DependencyGovernanceRow,
@@ -76,6 +77,7 @@ export default function DependencyGovernanceTab({
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [editingComponent, setEditingComponent] = useState<string | null>(null)
   const [savingBaseline, setSavingBaseline] = useState(false)
+  const [exportingFormat, setExportingFormat] = useState<'xlsx' | 'pdf' | null>(null)
   const [baselineForm] = Form.useForm()
 
   const load = useCallback(async () => {
@@ -246,6 +248,34 @@ export default function DependencyGovernanceTab({
     }
   }
 
+  const handleExportFile = async (format: 'xlsx' | 'pdf') => {
+    if (!workflowId) return
+    setExportingFormat(format)
+    try {
+      const blob = await exportDependencyGovernance({
+        workflow_id: workflowId,
+        branch,
+        days: 90,
+        format,
+      })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `dependency_governance_${branch || 'all'}_${new Date().toISOString().slice(0, 10)}.${format}`
+      link.click()
+      URL.revokeObjectURL(url)
+      message.success(`${format.toUpperCase()} 报告导出成功`)
+    } catch {
+      message.error(
+        format === 'pdf'
+          ? 'PDF 导出失败，请确认服务端已安装 PDF 依赖'
+          : 'Excel 报告导出失败',
+      )
+    } finally {
+      setExportingFormat(null)
+    }
+  }
+
   const openBaselineModal = (row?: DependencyGovernanceRow) => {
     setEditingComponent(row?.component_name || null)
     baselineForm.setFieldsValue({
@@ -379,6 +409,22 @@ export default function DependencyGovernanceTab({
             </Button>
             <Button size="small" icon={<DownloadOutlined />} onClick={handleExportReport}>
               导出治理报告
+            </Button>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              loading={exportingFormat === 'xlsx'}
+              onClick={() => void handleExportFile('xlsx')}
+            >
+              导出 Excel
+            </Button>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              loading={exportingFormat === 'pdf'}
+              onClick={() => void handleExportFile('pdf')}
+            >
+              导出 PDF
             </Button>
             <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
               刷新

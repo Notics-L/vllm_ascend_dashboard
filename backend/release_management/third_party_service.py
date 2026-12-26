@@ -733,20 +733,44 @@ class ThirdPartyService:
         )).scalars().all())
 
         promoted: list[str] = []
+        promoted_changes: list[tuple[str, dict[str, Any]]] = []
         for name, info in sorted(promotable.items()):
             if name in existing:
                 continue
+            notes = f"由最近 {info['runs']}/{len(history_ids)} 次绿色构建自动晋级"
             self.db.add(ReleaseThirdPartyBaseline(
                 component_name=name,
                 approved_versions=json.dumps([info["version"]]),
-                notes=(
-                    f"由最近 {info['runs']}/{len(history_ids)} 次绿色构建自动晋级"
-                ),
+                notes=notes,
                 is_active=True,
             ))
             promoted.append(name)
+            promoted_changes.append((name, {
+                "component_name": name,
+                "component_category": None,
+                "approved_versions": [info["version"]],
+                "min_version": None,
+                "max_version": None,
+                "notes": notes,
+                "is_active": True,
+            }))
         if promoted:
             await self.db.commit()
+            try:
+                from release_management.baseline_history_store import (
+                    record_baseline_change,
+                )
+
+                for name, after in promoted_changes:
+                    await record_baseline_change(
+                        self.db,
+                        component_name=name,
+                        before=None,
+                        after=after,
+                        changed_by="auto-promote",
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Record auto-promote baseline history failed: %s", exc)
         return promoted
 
     async def create_or_update_baseline(

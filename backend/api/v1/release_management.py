@@ -15,6 +15,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     UploadFile,
 )
 from sqlalchemy import func, select
@@ -932,6 +933,43 @@ async def backfill_third_party_python_constraints(
 
     return await backfill_python_constraints(
         db, workflow_id=workflow_id, days=days, limit=limit
+    )
+
+
+@router.get("/release-management/third-party/dependency-governance/export")
+async def export_third_party_dependency_governance(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str | None = Query(None),
+    days: int = Query(90, ge=1, le=365),
+    format: str = Query("xlsx", pattern="^(xlsx|pdf)$"),
+):
+    from release_management.dependency_governance_service import (
+        build_governance_excel,
+        build_governance_pdf,
+        get_dependency_governance,
+    )
+
+    data = await get_dependency_governance(
+        db, workflow_id=workflow_id, branch=branch, days=days
+    )
+    filename = f"dependency_governance_{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
+    if format == "pdf":
+        try:
+            content = build_governance_pdf(data)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(503, f"生成 PDF 失败：{exc}") from exc
+        return Response(
+            content=content,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}.pdf"'},
+        )
+    content = build_governance_excel(data)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.xlsx"'},
     )
 
 

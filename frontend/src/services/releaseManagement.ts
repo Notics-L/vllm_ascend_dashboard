@@ -2059,3 +2059,16 @@ export const backfillPythonConstraints = async (params: {
   })
   return response.data
 }
+
+export const exportDependencyGovernance = async (params: {
+  workflow_id: number
+  branch?: string
+  days?: number
+  format: 'xlsx' | 'pdf'
+}): Promise<Blob> => {
+  const response = await api.get('/release-management/third-party/dependency-governance/export', {
+    params,
+    responseType: 'blob' as const,
+  })
+  return response.data as Blob
+}

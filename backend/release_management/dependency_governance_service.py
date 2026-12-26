@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
+from html import escape
+from io import BytesIO
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
@@ -416,3 +418,145 @@ async def backfill_python_constraints(
         "failed": failed,
         "error": None,
     }
+
+
+def _governance_export_tables(
+    data: dict[str, Any],
+) -> dict[str, list[list[Any]]]:
+    matrix_rows: list[list[Any]] = [
+        ["组件", "状态", "解析版本", "声明约束", "基线最低", "基线最高", "允许版本", "关联 finding", "说明"],
+    ]
+    for row in data.get("matrix", []):
+        matrix_rows.append([
+            row.get("component_name"),
+            row.get("status"),
+            "; ".join(row.get("resolved_versions") or []),
+            " | ".join(
+                f"{item.get('version_constraint') or item.get('public_version') or item.get('raw_version') or ''} "
+                f"({','.join(item.get('source_files') or [])})"
+                for item in (row.get("declared_constraints") or [])
+            ),
+            row.get("min_version") or "",
+            row.get("max_version") or "",
+            "; ".join(row.get("approved_versions") or []),
+            " | ".join(
+                f"{item.get('rule_name') or ''}: {item.get('message') or ''}"
+                for item in (row.get("related_findings") or [])
+            ),
+            "；".join(row.get("reasons") or []) or row.get("notes") or "",
+        ])
+    upgrade_rows: list[list[Any]] = [
+        ["组件", "当前版本", "基线最低", "基线最高", "允许版本", "原因", "建议", "关联 finding"],
+    ]
+    for row in data.get("upgrade_candidates", []):
+        upgrade_rows.append([
+            row.get("component_name"),
+            "; ".join(row.get("current_versions") or []),
+            row.get("min_version") or "",
+            row.get("max_version") or "",
+            "; ".join(row.get("approved_versions") or []),
+            row.get("reason") or "",
+            row.get("suggested_action") or "",
+            " | ".join(
+                f"{item.get('rule_name') or ''}: {item.get('message') or ''}"
+                for item in (row.get("related_findings") or [])
+            ),
+        ])
+    python_rows: list[list[Any]] = [["规则", "级别", "消息"]]
+    for row in data.get("python_version_findings", []):
+        python_rows.append([
+            row.get("rule_name"), row.get("severity"), row.get("message"),
+        ])
+    history_rows: list[list[Any]] = [["时间", "组件", "操作人", "变更字段", "变更后"]]
+    for row in data.get("baseline_history", []):
+        after = row.get("after") or {}
+        history_rows.append([
+            row.get("changed_at"),
+            row.get("component_name"),
+            row.get("changed_by"),
+            ", ".join(row.get("changed_fields") or []),
+            f"版本:{';'.join(after.get('approved_versions') or [])} "
+            f"范围:{after.get('min_version') or '—'}~{after.get('max_version') or '—'} "
+            f"启用:{'是' if after.get('is_active') else '否'}",
+        ])
+    exemption_rows: list[list[Any]] = [["状态", "范围", "作用域值", "规则", "原因", "审批人", "到期"]]
+    for row in data.get("exemptions", []):
+        exemption_rows.append([
+            "生效中" if row.get("active") else "已过期",
+            row.get("scope_type"),
+            row.get("scope_value"),
+            row.get("rule") or "整条",
+            row.get("reason"),
+            row.get("approved_by"),
+            row.get("expires_at"),
+        ])
+    summary_rows = [
+        ["项目", "值"],
+        ["工作流", data.get("workflow_id")],
+        ["分支", data.get("branch") or "全部"],
+        ["组件矩阵数", len(data.get("matrix", []))],
+        ["升级候选数", len(data.get("upgrade_candidates", []))],
+        ["生效豁免数", sum(1 for item in data.get("exemptions", []) if item.get("active"))],
+        ["最近预检状态", (data.get("latest_preflight") or {}).get("status") or "—"],
+    ]
+    return {
+        "摘要": summary_rows,
+        "版本矩阵": matrix_rows,
+        "升级候选": upgrade_rows,
+        "Python校验": python_rows,
+        "基线变更记录": history_rows,
+        "门禁例外": exemption_rows,
+    }
+
+
+def build_governance_excel(data: dict[str, Any]) -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    header_fill = PatternFill("solid", fgColor="0B2A4A")
+    header_font = Font(color="FFFFFF", bold=True)
+    for sheet_name, rows in _governance_export_tables(data).items():
+        sheet = workbook.create_sheet(sheet_name)
+        for row in rows:
+            sheet.append(row)
+        if rows:
+            for cell in sheet[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+            for column in sheet.columns:
+                width = min(
+                    max(len(str(cell.value or "")) for cell in column) + 2, 60
+                )
+                sheet.column_dimensions[column[0].column_letter].width = width
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def build_governance_pdf(data: dict[str, Any]) -> bytes:
+    from weasyprint import HTML
+
+    tables = _governance_export_tables(data)
+    parts = [
+        "<html><head><meta charset='utf-8'/><style>"
+        "body{font-family:'Microsoft YaHei',sans-serif;font-size:11px;color:#1f2937;}"
+        "h1{font-size:20px;color:#0B2A4A;}h2{font-size:14px;color:#0B2A4A;margin-top:18px;}"
+        "table{border-collapse:collapse;width:100%;margin-top:6px;}"
+        "th{background:#0B2A4A;color:#fff;padding:5px;text-align:left;}"
+        "td{border:1px solid #dce4ee;padding:4px;vertical-align:top;}"
+        "</style></head><body>",
+        f"<h1>组件依赖治理报告</h1><p>分支：{escape(str(data.get('branch') or '全部'))} · 近 {data.get('days', 90)} 天</p>",
+    ]
+    for name, rows in tables.items():
+        parts.append(f"<h2>{escape(name)}</h2><table>")
+        if rows:
+            parts.append("<thead><tr>" + "".join(f"<th>{escape(str(cell))}</th>" for cell in rows[0]) + "</tr></thead>")
+            parts.append("<tbody>")
+            for row in rows[1:]:
+                parts.append("<tr>" + "".join(f"<td>{escape(str(cell or ''))}</td>" for cell in row) + "</tr>")
+            parts.append("</tbody>")
+        parts.append("</table>")
+    parts.append("</body></html>")
+    return HTML(string="".join(parts)).write_pdf()
