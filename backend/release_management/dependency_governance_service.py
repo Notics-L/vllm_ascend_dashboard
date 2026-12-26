@@ -22,6 +22,7 @@ from infrastructure.persistence.models import (
     ReleaseThirdPartyDependency,
     ReleaseWorkflow,
 )
+from release_management.baseline_approval_store import list_approval_requests
 from release_management.baseline_history_store import list_baseline_history
 from release_management.release_exemption_store import list_exemptions
 
@@ -278,6 +279,9 @@ async def get_dependency_governance(
 
     exemptions = await list_exemptions(db, include_expired=True)
     baseline_history = await list_baseline_history(db, limit=50)
+    pending_approvals = await list_approval_requests(
+        db, status="pending", limit=50
+    )
     return {
         "workflow_id": workflow_id,
         "branch": branch,
@@ -286,6 +290,7 @@ async def get_dependency_governance(
         "upgrade_candidates": upgrade_candidates,
         "exemptions": exemptions,
         "baseline_history": baseline_history,
+        "pending_baseline_approvals": pending_approvals,
         "latest_preflight": (
             {
                 "id": latest_preflight.id,

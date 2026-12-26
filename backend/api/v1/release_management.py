@@ -993,6 +993,83 @@ async def rollback_third_party_baseline_history(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/release-management/third-party/baseline-approvals")
+async def list_third_party_baseline_approvals(
+    db: DbSession,
+    current_user: CurrentUser,
+    status: str | None = Query(None),
+):
+    from release_management.baseline_approval_store import (
+        list_approval_requests,
+    )
+
+    return await list_approval_requests(db, status=status)
+
+
+@router.post("/release-management/third-party/baseline-approvals")
+async def create_third_party_baseline_approval(
+    db: DbSession,
+    current_user: CurrentUser,
+    data: dict = Body(...),
+):
+    from release_management.baseline_approval_store import (
+        create_approval_request,
+    )
+
+    try:
+        return await create_approval_request(
+            db,
+            data=data,
+            requested_by=getattr(current_user, "username", None),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/release-management/third-party/baseline-approvals/{request_id}/approve")
+async def approve_third_party_baseline_approval(
+    db: DbSession,
+    current_user: CurrentUser,
+    request_id: str,
+    data: dict = Body(default_factory=dict),
+):
+    from release_management.baseline_approval_store import (
+        approve_approval_request,
+    )
+
+    try:
+        return await approve_approval_request(
+            db,
+            request_id=request_id,
+            reviewed_by=getattr(current_user, "username", None),
+            review_note=(data or {}).get("review_note"),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/release-management/third-party/baseline-approvals/{request_id}/reject")
+async def reject_third_party_baseline_approval(
+    db: DbSession,
+    current_user: CurrentUser,
+    request_id: str,
+    data: dict = Body(default_factory=dict),
+):
+    from release_management.baseline_approval_store import (
+        reject_approval_request,
+    )
+
+    try:
+        return await reject_approval_request(
+            db,
+            request_id=request_id,
+            reviewed_by=getattr(current_user, "username", None),
+            review_note=(data or {}).get("review_note"),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/release-management/third-party/baseline-subscriptions")
 async def list_third_party_baseline_subscriptions(
     db: DbSession,

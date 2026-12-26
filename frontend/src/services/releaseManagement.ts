@@ -2014,6 +2014,26 @@ export interface DependencyGovernanceResult {
     before?: Record<string, unknown> | null
     after?: Record<string, unknown> | null
   }>
+  pending_baseline_approvals?: Array<{
+    id: string
+    component_name: string
+    payload: {
+      component_name: string
+      component_category?: string | null
+      approved_versions?: string[]
+      min_version?: string | null
+      max_version?: string | null
+      notes?: string | null
+      is_active?: boolean
+      workflow_id?: number | null
+    }
+    requested_by: string
+    requested_at: string
+    status: string
+    reviewed_by?: string | null
+    reviewed_at?: string | null
+    review_note?: string | null
+  }>
   latest_declared?: {
     commit_sha?: string
     generated_at?: string | null
@@ -2078,6 +2098,45 @@ export const exportDependencyGovernance = async (params: {
 export const rollbackBaselineHistory = async (historyId: string) => {
   const response = await api.post(
     `/release-management/third-party/baseline-history/${historyId}/rollback`,
+  )
+  return response.data
+}
+
+export const createBaselineApproval = async (data: {
+  component_name: string
+  component_category?: string | null
+  approved_versions: string[]
+  min_version?: string | null
+  max_version?: string | null
+  notes?: string | null
+  is_active: boolean
+  workflow_id?: number
+}) => {
+  const response = await api.post(
+    '/release-management/third-party/baseline-approvals',
+    data,
+  )
+  return response.data
+}
+
+export const approveBaselineApproval = async (
+  requestId: string,
+  reviewNote?: string,
+) => {
+  const response = await api.post(
+    `/release-management/third-party/baseline-approvals/${requestId}/approve`,
+    { review_note: reviewNote || null },
+  )
+  return response.data
+}
+
+export const rejectBaselineApproval = async (
+  requestId: string,
+  reviewNote?: string,
+) => {
+  const response = await api.post(
+    `/release-management/third-party/baseline-approvals/${requestId}/reject`,
+    { review_note: reviewNote || null },
   )
   return response.data
 }

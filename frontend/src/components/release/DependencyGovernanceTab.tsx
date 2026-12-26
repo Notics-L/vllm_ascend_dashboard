@@ -24,14 +24,17 @@ import {
   SafetyOutlined,
 } from '@ant-design/icons'
 import {
+  approveBaselineApproval,
   archiveDependencyGovernance,
   backfillPythonConstraints,
+  createBaselineApproval,
   createBaselineSubscription,
   createOrUpdateBaseline,
   deleteBaselineSubscription,
   exportDependencyGovernance,
   getBaselineSubscriptions,
   getDependencyGovernance,
+  rejectBaselineApproval,
   rollbackBaselineHistory,
   type BaselineSubscription,
   type DependencyGovernanceResult,
@@ -84,6 +87,7 @@ export default function DependencyGovernanceTab({
   const [baselineModalOpen, setBaselineModalOpen] = useState(false)
   const [editingComponent, setEditingComponent] = useState<string | null>(null)
   const [savingBaseline, setSavingBaseline] = useState(false)
+  const [savingApproval, setSavingApproval] = useState(false)
   const [exportingFormat, setExportingFormat] = useState<'xlsx' | 'pdf' | null>(null)
   const [archiving, setArchiving] = useState(false)
   const [subscriptions, setSubscriptions] = useState<BaselineSubscription[]>([])
@@ -410,6 +414,58 @@ export default function DependencyGovernanceTab({
       message.error('基线保存失败')
     } finally {
       setSavingBaseline(false)
+    }
+  }
+
+  const handleSubmitApproval = async () => {
+    let values: Record<string, unknown>
+    try {
+      values = await baselineForm.validateFields()
+    } catch {
+      return
+    }
+    setSavingApproval(true)
+    try {
+      await createBaselineApproval({
+        component_name: String(values.component_name || '').trim(),
+        component_category: String(values.component_category || '').trim() || null,
+        approved_versions: String(values.approved_versions || '')
+          .split(/[,;，；\s]+/)
+          .map((item) => item.trim())
+          .filter(Boolean),
+        min_version: String(values.min_version || '').trim() || null,
+        max_version: String(values.max_version || '').trim() || null,
+        notes: String(values.notes || '').trim() || null,
+        is_active: Boolean(values.is_active),
+        workflow_id: workflowId,
+      })
+      message.success('基线变更已提交审批')
+      setBaselineModalOpen(false)
+      await load()
+    } catch {
+      message.error('提交审批失败')
+    } finally {
+      setSavingApproval(false)
+    }
+  }
+
+  const handleApprove = async (requestId: string) => {
+    try {
+      await approveBaselineApproval(requestId)
+      message.success('审批通过，基线已生效')
+      await load()
+    } catch {
+      message.error('审批失败')
+    }
+  }
+
+  const handleReject = async (requestId: string) => {
+    try {
+      await rejectBaselineApproval(requestId)
+      message.success('审批已驳回')
+      await load()
+    } catch {
+      message.error('驳回失败')
     }
   }
 
@@ -789,6 +845,69 @@ export default function DependencyGovernanceTab({
         bordered={false}
         size="small"
         style={{ marginTop: 16 }}
+        title="待审批基线变更"
+      >
+        {(data?.pending_baseline_approvals || []).length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待审批基线变更" />
+        ) : (
+          <Table
+            size="small"
+            rowKey="id"
+            pagination={false}
+            dataSource={data?.pending_baseline_approvals || []}
+            columns={[
+              { title: '组件', dataIndex: 'component_name', width: 160 },
+              { title: '提交人', dataIndex: 'requested_by', width: 120 },
+              {
+                title: '提交时间',
+                dataIndex: 'requested_at',
+                width: 170,
+                render: (value: string) => (value ? formatTimezone(value) : '—'),
+              },
+              {
+                title: '变更内容',
+                render: (_, row) => (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {[
+                      `版本: ${(row.payload.approved_versions || []).join(', ') || '—'}`,
+                      `范围: ${row.payload.min_version || '—'} ~ ${row.payload.max_version || '—'}`,
+                      `启用: ${row.payload.is_active ? '是' : '否'}`,
+                    ].join('；')}
+                  </Text>
+                ),
+              },
+              {
+                title: '操作',
+                width: 150,
+                render: (_, row) => (
+                  <Space size={4}>
+                    <Button
+                      size="small"
+                      type="primary"
+                      onClick={() => void handleApprove(row.id)}
+                    >
+                      通过
+                    </Button>
+                    <Popconfirm
+                      title="确认驳回该基线变更？"
+                      onConfirm={() => void handleReject(row.id)}
+                    >
+                      <Button size="small" danger>
+                        驳回
+                      </Button>
+                    </Popconfirm>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        )}
+      </Card>
+
+      <Card
+        bordered={false}
+        size="small"
+        style={{ marginTop: 16 }}
         title="基线变更记录"
       >
         {(data?.baseline_history || []).length === 0 ? (
@@ -941,9 +1060,24 @@ export default function DependencyGovernanceTab({
         title={editingComponent ? `编辑基线：${editingComponent}` : '新建基线'}
         open={baselineModalOpen}
         onCancel={() => setBaselineModalOpen(false)}
-        onOk={() => void handleSaveBaseline()}
-        confirmLoading={savingBaseline}
-        okText="保存"
+        footer={
+          <Space>
+            <Button onClick={() => setBaselineModalOpen(false)}>取消</Button>
+            <Button
+              loading={savingApproval}
+              onClick={() => void handleSubmitApproval()}
+            >
+              提交审批
+            </Button>
+            <Button
+              type="primary"
+              loading={savingBaseline}
+              onClick={() => void handleSaveBaseline()}
+            >
+              保存并生效
+            </Button>
+          </Space>
+        }
         destroyOnClose
       >
         <Form
