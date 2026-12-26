@@ -555,7 +555,7 @@
   background: var(--ws-band-surface);
   border: 1px solid var(--panel-border);
   box-shadow: var(--glass-shadow);
-  transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, background-color var(--motion-fast) ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 
 .ws-command-bar--subtle {
@@ -768,6 +768,7 @@
 
 .ws-kpi-band {
   container: ws-kpi-band / inline-size;
+  contain: layout style;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(156px, 100%), 1fr));
   gap: 0;
@@ -975,7 +976,7 @@ button.ws-kpi-item {
   border-radius: var(--ws-radius, 12px);
   box-shadow: var(--glass-shadow);
   overflow: clip;
-  contain: style;
+  contain: layout style;
 }
 
 /* Clickable panels: the edge sharpens on hover; the surface never lifts. */
@@ -1164,7 +1165,7 @@ button.ws-kpi-item {
   .ws-toolbar-info-trigger:hover {
     color: var(--brand-text);
     background: var(--brand-50);
-    border-color: color-mix(in srgb, var(--brand-500) 28%, transparent);
+    border-color: var(--accent-hover-border);
   }
 }
 
@@ -1181,13 +1182,13 @@ button.ws-kpi-item {
 /* ---------- Theme, Contrast & Pointer Safeguards ---------- */
 
 [data-workspace-theme="realDark"] .ws-card-interactive:hover {
-  border-color: color-mix(in srgb, var(--brand-500) 42%, transparent);
+  border-color: var(--accent-hover-border);
 }
 
 [data-workspace-theme="realDark"] .ws-toolbar-info-trigger:hover,
 [data-workspace-theme="realDark"] .ws-toolbar-info-trigger:focus-visible {
   background: var(--brand-100);
-  border-color: color-mix(in srgb, var(--brand-500) 34%, transparent);
+  border-color: var(--accent-hover-border);
 }
 
 [data-workspace-theme="realDark"] .ws-kpi-item.is-active,
@@ -1197,7 +1198,7 @@ button.ws-kpi-item {
 }
 
 [data-workspace-theme="realDark"] .ws-section-footer {
-  background: color-mix(in srgb, var(--surface-sunken) 48%, var(--surface-raised));
+  background: #121b2b;
 }
 
 @media (pointer: coarse) {

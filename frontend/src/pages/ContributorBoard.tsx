@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import { responseErrorText } from '../utils/requestError'
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+import {memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import * as echarts from 'echarts'
 import {useNavigate, useParams} from 'react-router-dom'
@@ -148,6 +148,69 @@ const { Text, Paragraph } = Typography
 const EMPTY_CELL = <span className="cb-empty-cell">—</span>
 
 const ECHARTS_TOOLTIP_EXTRA_CSS = 'border-radius: 8px; box-shadow: var(--shadow-md);'
+
+const EMPTY_LOGIN_SET = new Set<string>()
+
+const inFlightCbRequests = new Map<string, Promise<unknown>>()
+
+function dedupCbFetch<T>(key: string, fetcher: () => Promise<T>, force = false): Promise<T> {
+  if (!force) {
+    const existing = inFlightCbRequests.get(key)
+    if (existing) return existing as Promise<T>
+  }
+  const promise = fetcher().finally(() => {
+    if (inFlightCbRequests.get(key) === promise) {
+      inFlightCbRequests.delete(key)
+    }
+  })
+  inFlightCbRequests.set(key, promise)
+  return promise
+}
+
+function useEChartsInstance(
+  containerRef: RefObject<HTMLDivElement | null>,
+  onInit?: (inst: echarts.ECharts) => void,
+) {
+  const instRef = useRef<echarts.ECharts | null>(null)
+  const onInitRef = useRef(onInit)
+  onInitRef.current = onInit
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+
+    const inst = echarts.init(el)
+    instRef.current = inst
+    onInitRef.current?.(inst)
+
+    let rafId = 0
+    const safeResize = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        if (!inst.isDisposed() && el.clientWidth > 0 && el.clientHeight > 0) {
+          inst.resize()
+        }
+      })
+    }
+
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(safeResize)
+      : null
+    observer?.observe(el)
+    window.addEventListener('resize', safeResize)
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      observer?.disconnect()
+      window.removeEventListener('resize', safeResize)
+      inst.dispose()
+      instRef.current = null
+    }
+  }, [containerRef])
+
+  return instRef
+}
 
 const LEGACY_WEIGHT_LABELS: Record<string, string> = {
   bugfix_weight: '缺陷修复',
@@ -566,6 +629,7 @@ function buildScatterOption(
   }
 
   const option: echarts.EChartsOption = {
+    animation: false,
     tooltip: {
       trigger: 'item',
       backgroundColor: palette.tooltipBg,
@@ -680,6 +744,10 @@ function SingleChart({
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
+  const navigateRef = useRef(navigate)
+  navigateRef.current = navigate
+  const sourceTabRef = useRef(sourceTab)
+  sourceTabRef.current = sourceTab
   const [disabledQuads, setDisabledQuads] = useState<Set<string>>(() => new Set())
   const p = useChartPalette()
 
@@ -688,15 +756,11 @@ function SingleChart({
     [data, yLabel, yMetricKey, highlightedLogins, p, disabledQuads],
   )
 
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-
-    const inst = echarts.init(el)
-    if (option) inst.setOption(option, true)
-
+  const instRef = useEChartsInstance(containerRef, (inst) => {
     inst.on('click', (params) => {
-      if (isScatterDatum(params.data) && params.data.login) navigateToDetail(navigate, params.data.login, sourceTab, undefined)
+      if (isScatterDatum(params.data) && params.data.login) {
+        navigateToDetail(navigateRef.current, params.data.login, sourceTabRef.current, undefined)
+      }
     })
 
     inst.on('legendselectchanged', (params) => {
@@ -708,17 +772,24 @@ function SingleChart({
           newDisabled.add(q)
         }
       }
-      setDisabledQuads(newDisabled)
+      setDisabledQuads((prev) => {
+        if (prev.size === newDisabled.size && Array.from(prev).every(q => newDisabled.has(q))) {
+          return prev
+        }
+        return newDisabled
+      })
     })
+  })
 
-    const onResize = () => inst.resize()
-    window.addEventListener('resize', onResize)
-
-    return () => {
-      window.removeEventListener('resize', onResize)
-      inst.dispose()
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    if (option) {
+      inst.setOption(option, { notMerge: true })
+    } else {
+      inst.clear()
     }
-  }, [option, navigate, sourceTab])
+  }, [instRef, option])
 
   return (
     <div>
@@ -747,26 +818,28 @@ function QuadSubChart({
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
+  const navigateRef = useRef(navigate)
+  navigateRef.current = navigate
+  const titleRef = useRef(title)
+  titleRef.current = title
+
+  const instRef = useEChartsInstance(containerRef, (inst) => {
+    inst.on('click', (params) => {
+      if (isScatterDatum(params.data) && params.data.login) {
+        navigateToDetail(navigateRef.current, params.data.login, titleRef.current.toLowerCase(), undefined)
+      }
+    })
+  })
 
   useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-
-    const inst = echarts.init(el)
-    if (option) inst.setOption(option, true)
-
-    inst.on('click', (params) => {
-      if (isScatterDatum(params.data) && params.data.login) navigateToDetail(navigate, params.data.login, title.toLowerCase(), undefined)
-    })
-
-    const onResize = () => inst.resize()
-    window.addEventListener('resize', onResize)
-
-    return () => {
-      window.removeEventListener('resize', onResize)
-      inst.dispose()
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    if (option) {
+      inst.setOption(option, { notMerge: true })
+    } else {
+      inst.clear()
     }
-  }, [option, navigate, title])
+  }, [instRef, option])
 
   return (
     <div className="cb-quad-cell">
@@ -780,9 +853,10 @@ function QuadSubChart({
   )
 }
 
-function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; selectedRepo?: string }) {
+const QuadrantTab = memo(function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; selectedRepo?: string }) {
   const p = useChartPalette()
   const [searchLogin, setSearchLogin] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [quadrantData, setQuadrantData] = useState<QuadrantData | null>(null)
   const [quadrantLoading, setQuadrantLoading] = useState(true)
   const [quadrantHasLoaded, setQuadrantHasLoaded] = useState(false)
@@ -791,51 +865,65 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
   const [viewMode, setViewMode] = useState<ViewMode>('single')
 
   useEffect(() => {
-    let cancelled = false
+    const trimmed = searchLogin.trim()
+    if (!trimmed) {
+      setDebouncedSearch('')
+      return
+    }
+    const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 200)
+    return () => window.clearTimeout(timer)
+  }, [searchLogin])
+
+  useEffect(() => {
+    const controller = new AbortController()
     const loadSettings = async () => {
       try {
-        const data = await getContributorBoardSettings()
-        if (!cancelled && data.quadrant_config?.y_axis_type) {
+        const data = await dedupCbFetch('cb:settings', () => getContributorBoardSettings())
+        if (!controller.signal.aborted && data.quadrant_config?.y_axis_type) {
           setYAxisType(data.quadrant_config.y_axis_type)
         }
       } catch { /* ignore */ }
     }
     loadSettings()
-    return () => { cancelled = true }
+    return () => { controller.abort() }
   }, [])
 
   useEffect(() => {
-    let cancelled = false
+    if (!refreshKey || refreshKey <= 0) return
+    const controller = new AbortController()
     const reloadAxis = async () => {
       try {
-        const data = await getContributorBoardSettings()
-        if (!cancelled && data.quadrant_config?.y_axis_type) {
+        const data = await dedupCbFetch('cb:settings', () => getContributorBoardSettings(), true)
+        if (!controller.signal.aborted && data.quadrant_config?.y_axis_type) {
           setYAxisType(data.quadrant_config.y_axis_type)
         }
       } catch { /* ignore */ }
     }
-    if (refreshKey && refreshKey > 0) reloadAxis()
-    return () => { cancelled = true }
+    reloadAxis()
+    return () => { controller.abort() }
   }, [refreshKey])
 
-  const loadQuadrant = useCallback(async (axis: string, repo: string | undefined) => {
+  useEffect(() => {
+    const controller = new AbortController()
     setQuadrantLoading(true)
     setQuadrantError(null)
-    try {
-      const data = await getQuadrantData({ y_axis_type: axis, repo_name: repo || null })
-      await new Promise(r => setTimeout(r, 400))
-      setQuadrantData(data)
-    } catch {
-      setQuadrantError('贡献分布加载失败，请稍后重试')
-    } finally {
-      setQuadrantLoading(false)
-      setQuadrantHasLoaded(true)
-    }
-  }, [])
-
-  useEffect(() => {
-    loadQuadrant(yAxisType, selectedRepo)
-  }, [yAxisType, selectedRepo, loadQuadrant])
+    const key = `cb:quadrant:${yAxisType}:${selectedRepo ?? ''}`
+    dedupCbFetch(key, () => getQuadrantData({ y_axis_type: yAxisType, repo_name: selectedRepo || null }))
+      .then((data) => {
+        if (controller.signal.aborted) return
+        setQuadrantData(data)
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setQuadrantError('贡献分布加载失败，请稍后重试')
+      })
+      .finally(() => {
+        if (controller.signal.aborted) return
+        setQuadrantLoading(false)
+        setQuadrantHasLoaded(true)
+      })
+    return () => { controller.abort() }
+  }, [yAxisType, selectedRepo])
 
   const scatterData: ScatterDataPoint[] = useMemo(() => {
     const deduped = new Map<string, ScatterDataPoint>()
@@ -851,16 +939,15 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
     return Array.from(deduped.values())
   }, [quadrantData])
 
-  const isHighlightedPoint = useCallback((login: string) => {
-    if (!searchLogin.trim()) return false
-    return login.toLowerCase().includes(searchLogin.trim().toLowerCase())
-  }, [searchLogin])
-
   const highlightedLogins = useMemo(() => {
+    const query = debouncedSearch.trim().toLowerCase()
+    if (!query) return EMPTY_LOGIN_SET
     const s = new Set<string>()
-    scatterData.forEach(pt => { if (isHighlightedPoint(pt.login)) s.add(pt.login) })
+    scatterData.forEach(pt => {
+      if (pt.login.toLowerCase().includes(query)) s.add(pt.login)
+    })
     return s
-  }, [scatterData, isHighlightedPoint])
+  }, [scatterData, debouncedSearch])
 
   const selectAxisOptions = useMemo(() => {
     if (baseAxisOptions.some(opt => opt.value === yAxisType)) {
@@ -876,14 +963,18 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
   const yLabel = axisLabels[activeYMetricKey] || axisLabels[yAxisType] || 'Y 轴指标'
 
   const quadOptions = useMemo(() => {
+    if (viewMode !== 'quad') return []
     return quadOrder.map(q =>
       buildScatterOption(scatterData, yLabel, activeYMetricKey, highlightedLogins, p, { quadFilter: q }).option,
     )
-  }, [scatterData, yLabel, activeYMetricKey, highlightedLogins, p])
+  }, [viewMode, scatterData, yLabel, activeYMetricKey, highlightedLogins, p])
 
   const handleLocate = () => {
-    if (!searchLogin.trim()) return
-    const found = scatterData.filter(pt => pt.login.toLowerCase().includes(searchLogin.trim().toLowerCase()))
+    const trimmed = searchLogin.trim()
+    if (!trimmed) return
+    setDebouncedSearch(trimmed)
+    const lower = trimmed.toLowerCase()
+    const found = scatterData.filter(pt => pt.login.toLowerCase().includes(lower))
     if (found.length > 0) {
       message.success(`找到 ${found.length} 位贡献者: ${found.map(pt => pt.login).join(', ')} (点击散点查看详情)`)
     } else {
@@ -983,7 +1074,7 @@ function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; select
       </section>
     </div>
   )
-}
+})
 
 type SortRule = { field: string; order: 'asc' | 'desc' }
 
@@ -999,6 +1090,18 @@ const sortableColumns: { key: string; label: string }[] = [
   { key: 'login', label: '用户名' },
 ]
 
+const SORTABLE_COLUMN_OPTIONS = sortableColumns.map(c => ({ label: c.label, value: c.key }))
+
+const RANKING_DAYS_OPTIONS = [
+  { label: '近 7 天', value: 7 },
+  { label: '近 30 天', value: 30 },
+  { label: '近 60 天', value: 60 },
+  { label: '近 90 天', value: 90 },
+  { label: '近 180 天', value: 180 },
+  { label: '近 365 天', value: 365 },
+  { label: '全部时间', value: 3650 },
+]
+
 const sortFieldLabelMap: Record<string, string> = {
   ...Object.fromEntries(sortableColumns.map(c => [c.key, c.label])),
   score: '贡献分数',
@@ -1009,7 +1112,7 @@ function getSortFieldLabel(field: string): string {
   return sortFieldLabelMap[field] ?? field
 }
 
-function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRepo: string | undefined }) {
+const RankingTab = memo(function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRepo: string | undefined }) {
   const navigate = useNavigate()
   const [roleType, setRoleType] = useState('author')
   const [rankings, setRankings] = useState<RankingItem[]>([])
@@ -1051,61 +1154,70 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
     return () => clearTimeout(timer)
   }, [searchText])
 
-  const fetchRanking = useCallback(async (page: number, size: number) => {
+  const fetchRanking = useCallback(async (page: number, size: number, force = false, signal?: AbortSignal) => {
     const seq = ++fetchSeqRef.current
     setRankingLoading(true)
     setRankingError(null)
     try {
       const sortField = sortRules.length > 0 ? sortRules[0].field : 'contribution_score'
       const sortDir = sortRules.length > 0 ? sortRules[0].order : 'desc'
-      const data = await getRanking(roleType, size, {
-        repo_name: selectedRepo || null,
-        sort_by: sortField,
-        sort_order: sortDir,
-        offset: (page - 1) * size,
-        quadrant: quadrantFilter || undefined,
-        // 排行榜不再使用 Y 轴判定
-        days: rankingDays,
-        search: debouncedSearch || undefined,
-        sort_rules: sortRules,
-      })
-      if (seq !== fetchSeqRef.current) return
+      const key = `cb:ranking:${roleType}:${size}:${page}:${selectedRepo ?? ''}:${sortField}:${sortDir}:${quadrantFilter}:${rankingDays}:${debouncedSearch}:${JSON.stringify(sortRules)}`
+      const data = await dedupCbFetch(
+        key,
+        () => getRanking(roleType, size, {
+          repo_name: selectedRepo || null,
+          sort_by: sortField,
+          sort_order: sortDir,
+          offset: (page - 1) * size,
+          quadrant: quadrantFilter || undefined,
+          // 排行榜不再使用 Y 轴判定
+          days: rankingDays,
+          search: debouncedSearch || undefined,
+          sort_rules: sortRules,
+        }),
+        force,
+      )
+      if (signal?.aborted || seq !== fetchSeqRef.current) return
       setRankings(data.rankings)
       setRankingTotal(data.total)
       setRankingSyncedAt(data.last_synced_at || null)
       setHasLoadedOnce(true)
     } catch {
-      if (seq !== fetchSeqRef.current) return
+      if (signal?.aborted || seq !== fetchSeqRef.current) return
       setRankingError('排行榜加载失败，请稍后重试')
     } finally {
-      if (seq === fetchSeqRef.current) {
+      if (!signal?.aborted && seq === fetchSeqRef.current) {
         setRankingLoading(false)
         setHasLoadedOnce(true)
       }
     }
   }, [roleType, selectedRepo, sortRules, quadrantFilter, rankingDays, debouncedSearch])
 
-  useEffect(() => {
-    fetchRanking(pagination.current, pagination.pageSize)
-  }, [fetchRanking, pagination.current, pagination.pageSize])
+  const { current: currentPage, pageSize } = pagination
 
-  // 异步加载 stats 和 settings（不阻塞排行榜表格）
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
+    void fetchRanking(currentPage, pageSize, false, controller.signal)
+    return () => { controller.abort() }
+  }, [fetchRanking, currentPage, pageSize])
+
+  // 异步加载 stats（不阻塞排行榜表格）
+  useEffect(() => {
+    const controller = new AbortController()
     const loadStats = async () => {
       try {
-        const [_roleStats] = await Promise.all([
-          getRoleStats({ repo_name: selectedRepo || undefined, days: rankingDays }),
-          getContributorBoardSettings().catch(() => null),
-        ])
-        if (!cancelled) {
-          setRoleStats(_roleStats)
-          // settings 加载仅用于显示权重/配置面板，排行榜 Y 轴已固定为 error_score
+        const key = `cb:roleStats:${selectedRepo ?? ''}:${rankingDays}`
+        const nextRoleStats = await dedupCbFetch(
+          key,
+          () => getRoleStats({ repo_name: selectedRepo || undefined, days: rankingDays }),
+        )
+        if (!controller.signal.aborted) {
+          setRoleStats(nextRoleStats)
         }
       } catch { /* ignore */ }
     }
     loadStats()
-    return () => { cancelled = true }
+    return () => { controller.abort() }
   }, [selectedRepo, rankingDays])
 
   const applySort = useCallback((data: RankingItem[], rules: SortRule[]) => {
@@ -1212,7 +1324,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
     setPagination(p => ({ ...p, current: 1 }))
   }
 
-  const rankingColumns = [
+  const rankingColumns = useMemo(() => [
     {
       title: '排名',
       dataIndex: 'rank',
@@ -1346,11 +1458,25 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       width: 92,
       render: (r: string | null) => r ? <Tag color={roleColors[r]}>{roleLabels[r] || r}</Tag> : EMPTY_CELL,
     },
-  ]
+  ], [navigate, selectedRepo])
 
-  const sortRuleLabels = sortRules.map(r =>
-    `${getSortFieldLabel(r.field)} ${r.order === 'asc' ? '↑' : '↓'}`
-  ).join(' → ')
+  const sortRuleLabels = useMemo(
+    () => sortRules.map(r => `${getSortFieldLabel(r.field)} ${r.order === 'asc' ? '↑' : '↓'}`).join(' → '),
+    [sortRules],
+  )
+
+  const tablePagination = useMemo(() => ({
+    current: currentPage,
+    pageSize,
+    total: rankingTotal,
+    pageSizeOptions: [10, 20, 50],
+    showSizeChanger: true,
+    showTotal: (total: number) => `共 ${total} 条`,
+    showQuickJumper: true,
+    onChange: (page: number, size: number) => {
+      setPagination({ current: page, pageSize: size })
+    },
+  }), [currentPage, pageSize, rankingTotal])
 
   return (
     <div className="ws-stack">
@@ -1384,15 +1510,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
               value={rankingDays}
               onChange={(v) => { setRankingDays(v); setPagination(p => ({ ...p, current: 1 })) }}
               className="cb-window-select"
-              options={[
-                { label: '近 7 天', value: 7 },
-                { label: '近 30 天', value: 30 },
-                { label: '近 60 天', value: 60 },
-                { label: '近 90 天', value: 90 },
-                { label: '近 180 天', value: 180 },
-                { label: '近 365 天', value: 365 },
-                { label: '全部时间', value: 3650 },
-              ]}
+              options={RANKING_DAYS_OPTIONS}
             />
           </div>
           <span className="ws-command-bar__divider" role="separator" aria-orientation="vertical" aria-hidden="true" />
@@ -1435,7 +1553,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
           </Tag>
           <Button
             icon={<ReloadOutlined spin={rankingLoading && hasLoadedOnce} />}
-            onClick={() => { fetchRanking(pagination.current, pagination.pageSize) }}
+            onClick={() => { void fetchRanking(pagination.current, pagination.pageSize, true) }}
           >
             刷新数据
           </Button>
@@ -1553,18 +1671,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
                 rowKey="login"
                 loading={false}
                 scroll={{ x: 'max-content' }}
-                pagination={{
-                  current: pagination.current,
-                  pageSize: pagination.pageSize,
-                  total: rankingTotal,
-                  pageSizeOptions: [10, 20, 50],
-                  showSizeChanger: true,
-                  showTotal: (total) => `共 ${total} 条`,
-                  showQuickJumper: true,
-                  onChange: (page, size) => {
-                    setPagination({ current: page, pageSize: size })
-                  },
-                }}
+                pagination={tablePagination}
               />
             </div>
           )}
@@ -1581,7 +1688,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       >
         <Form form={form} layout="vertical">
           <Form.Item name="field" label="排序字段" rules={[{ required: true }]}>
-            <Select options={sortableColumns.map(c => ({ label: c.label, value: c.key }))} />
+            <Select options={SORTABLE_COLUMN_OPTIONS} />
           </Form.Item>
           <Form.Item name="order" label="排序方式" initialValue="desc">
             <Radio.Group>
@@ -1611,7 +1718,7 @@ function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRe
       </Modal>
     </div>
   )
-}
+})
 
 /* ------------------------------------------------------------------ */
 /*                            设置 Tab                                */
@@ -4697,13 +4804,6 @@ function ContributorBoard() {
    )
    const [repos, setRepos] = useState<string[]>([])
 
-   const loadRepos = async () => {
-    try {
-      const data = await getReposList()
-      setRepos(data.repos ?? [])
-    } catch { /* ignore */ }
-  }
-
    const tabRef = useRef(activeTab)
    const [settingsRefreshTrigger, setSettingsRefreshTrigger] = useState(0)
 
@@ -4718,7 +4818,15 @@ function ContributorBoard() {
    }, [])
 
    useEffect(() => {
-    loadRepos()
+    const controller = new AbortController()
+    dedupCbFetch('cb:repos', () => getReposList())
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setRepos(data.repos ?? [])
+        }
+      })
+      .catch(() => { /* ignore */ })
+    return () => { controller.abort() }
    }, [])
 
    useEffect(() => {
@@ -4732,7 +4840,9 @@ function ContributorBoard() {
      }
    }, [activeTab, selectedRepo, navigate])
 
-    const tabItems = [
+   const repoOptions = useMemo(() => repos.map(r => ({ label: r, value: r })), [repos])
+
+   const tabItems = useMemo(() => [
     {
       key: 'quadrant',
       label: <><GithubOutlined /> 贡献分布</>,
@@ -4753,7 +4863,7 @@ function ContributorBoard() {
       label: <><ToolOutlined /> 分析设置</>,
       children: <ContributorBoardSettingsPage />,
     },
-   ]
+   ], [settingsRefreshTrigger, selectedRepo])
 
     return (
       <div className="stripe-project-page ws-container-scope ws-stack">
@@ -4770,7 +4880,7 @@ function ContributorBoard() {
               value={selectedRepo}
               onChange={setSelectedRepo}
               className="cb-repo-select"
-              options={repos.map(r => ({ label: r, value: r }))}
+              options={repoOptions}
               suffixIcon={<SearchOutlined />}
             />
           )}
@@ -4803,15 +4913,15 @@ function ContributorBoard() {
 
 function EChartsBarChart({ data }: { data: Array<{ date: string; merged_pr_count: number; code_additions: number; code_deletions: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
 
-  useEffect(() => {
-    if (!ref.current) return
-    chartRef.current = echarts.init(ref.current)
+  const option = useMemo<echarts.EChartsOption>(() => {
     const dates = data.map(d => d.date)
     const values = data.map(d => d.merged_pr_count)
-    chartRef.current.setOption({
+    return {
+      animationDuration: 200,
+      animationDurationUpdate: 0,
       tooltip: {
         trigger: 'axis',
         backgroundColor: p.tooltipBg,
@@ -4836,11 +4946,14 @@ function EChartsBarChart({ data }: { data: Array<{ date: string; merged_pr_count
         splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
       },
       series: [{ type: 'bar', data: values, itemStyle: { color: p.brand, borderRadius: [4, 4, 0, 0] } }],
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
+    }
   }, [data, p])
+
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    inst.setOption(option, { notMerge: true })
+  }, [instRef, option])
 
   return <div ref={ref} className="cb-full-box" />
 }
@@ -4851,15 +4964,15 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
   yAxes?: Array<{ name?: string }>
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
 
-  useEffect(() => {
-    if (!ref.current) return
-    chartRef.current = echarts.init(ref.current)
+  const option = useMemo<echarts.EChartsOption>(() => {
     const dates = data.map(d => d.date)
     const hasRightAxis = series.some(s => (s.yAxisIndex ?? 0) === 1)
-    chartRef.current.setOption({
+    return {
+      animationDuration: 200,
+      animationDurationUpdate: 0,
       tooltip: {
         trigger: 'axis',
         backgroundColor: p.tooltipBg,
@@ -4912,61 +5025,65 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
         lineStyle: { color: s.color },
         itemStyle: { color: s.color },
       })),
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
+    }
   }, [data, series, yAxes, p])
+
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    inst.setOption(option, { notMerge: true })
+  }, [instRef, option])
 
   return <div ref={ref} className="cb-full-box" />
 }
 
 function EChartsPieChart({ data }: { data: Array<{ name: string; value: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
+
+  const option = useMemo<echarts.EChartsOption>(() => ({
+    animationDuration: 200,
+    animationDurationUpdate: 0,
+    color: p.series,
+    tooltip: {
+      trigger: 'item',
+      formatter: '{b}: {c} ({d}%)',
+      backgroundColor: p.tooltipBg,
+      borderColor: p.tooltipBorder,
+      borderWidth: 1,
+      textStyle: { color: p.text, fontSize: 12 },
+      extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
+    },
+    legend: { orient: 'vertical', right: 10, top: 'center', textStyle: { fontSize: 12, color: p.textSecondary } },
+    series: [{
+      type: 'pie' as const,
+      radius: ['35%', '65%'],
+      center: ['40%', '50%'],
+      data,
+      label: { fontSize: 12, color: p.textSecondary },
+    }],
+  }), [data, p])
 
   useEffect(() => {
-    if (!ref.current) return
-    chartRef.current = echarts.init(ref.current)
-    chartRef.current.setOption({
-      color: p.series,
-      tooltip: {
-        trigger: 'item',
-        formatter: '{b}: {c} ({d}%)',
-        backgroundColor: p.tooltipBg,
-        borderColor: p.tooltipBorder,
-        borderWidth: 1,
-        textStyle: { color: p.text, fontSize: 12 },
-        extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
-      },
-      legend: { orient: 'vertical', right: 10, top: 'center', textStyle: { fontSize: 12, color: p.textSecondary } },
-      series: [{
-        type: 'pie' as const,
-        radius: ['35%', '65%'],
-        center: ['40%', '50%'],
-        data,
-        label: { fontSize: 12, color: p.textSecondary },
-      }],
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
-  }, [data, p])
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    inst.setOption(option, { notMerge: true })
+  }, [instRef, option])
 
   return <div ref={ref} className="cb-full-box" />
 }
 
 function CommitTypeBarChart({ data }: { data: Array<{ commit_type: string; count: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
 
-  useEffect(() => {
-    if (!ref.current) return
-    chartRef.current = echarts.init(ref.current)
+  const option = useMemo<echarts.EChartsOption>(() => {
     const sorted = [...data].sort((a, b) => b.count - a.count)
-    chartRef.current.setOption({
+    return {
+      animationDuration: 200,
+      animationDurationUpdate: 0,
       tooltip: {
         trigger: 'axis',
         backgroundColor: p.tooltipBg,
@@ -4995,11 +5112,14 @@ function CommitTypeBarChart({ data }: { data: Array<{ commit_type: string; count
         itemStyle: { color: p.brand, borderRadius: [0, 4, 4, 0] },
         label: { show: true, position: 'right' as const, fontSize: 12, color: p.textSecondary },
       }],
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
+    }
   }, [data, p])
+
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    inst.setOption(option, { notMerge: true })
+  }, [instRef, option])
 
   return <div ref={ref} className="cb-full-box" />
 }
@@ -5008,12 +5128,11 @@ const HEATMAP_WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五'
 
 function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_count: number; weekDay: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
   const p = useChartPalette()
+  const instRef = useEChartsInstance(ref)
 
-  useEffect(() => {
-    if (!ref.current || !data.length) return
-    chartRef.current = echarts.init(ref.current)
+  const option = useMemo<echarts.EChartsOption | null>(() => {
+    if (!data.length) return null
     const sorted = [...data].sort((a, b) => a.date.localeCompare(b.date))
     const firstDate = dayjs(sorted[0].date)
     const firstWeekday = (firstDate.day() + 6) % 7 // 0=周一 .. 6=周日
@@ -5039,16 +5158,18 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
       gridStart.add(w * 7, 'day').format('MM/DD'),
     )
 
-    chartRef.current.setOption({
+    return {
+      animation: false,
       tooltip: {
         backgroundColor: p.tooltipBg,
         borderColor: p.tooltipBorder,
         borderWidth: 1,
         textStyle: { color: p.text, fontSize: 12 },
         extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
-        formatter: (params: { value: [number, number, number]; name?: string }) => {
-          const [weekIdx, wd, cnt] = params.value
-          const dateLabel = params.name || `第 ${weekIdx + 1} 周`
+        formatter: (params: unknown) => {
+          const item = params as { value: [number, number, number]; name?: string }
+          const [weekIdx, wd, cnt] = item.value
+          const dateLabel = item.name || `第 ${weekIdx + 1} 周`
           const dayLabel = HEATMAP_WEEKDAY_LABELS[wd] ?? ''
           return `${dateLabel} (${dayLabel})<br/>贡献 ${cnt} 次`
         },
@@ -5096,11 +5217,18 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
           borderRadius: 2,
         },
       }],
-    })
-    const onResize = () => chartRef.current?.resize()
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize); chartRef.current?.dispose(); chartRef.current = null }
+    }
   }, [data, p])
+
+  useEffect(() => {
+    const inst = instRef.current
+    if (!inst || inst.isDisposed()) return
+    if (option) {
+      inst.setOption(option, { notMerge: true })
+    } else {
+      inst.clear()
+    }
+  }, [instRef, option])
 
   return <div ref={ref} className="cb-full-box" />
 }

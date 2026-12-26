@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
@@ -140,7 +140,28 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-function DailyTrendChart({
+const TREND_DETAIL_COLUMNS: ColumnsType<{ date: string; count: number }> = [
+  {
+    title: '日期',
+    dataIndex: 'date',
+    render: (v: string) => (
+      <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>
+    ),
+  },
+  {
+    title: '活跃请求次数',
+    dataIndex: 'count',
+    align: 'right',
+    sorter: (a, b) => a.count - b.count,
+    render: (v: number) => (
+      <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+        {v.toLocaleString()}
+      </span>
+    ),
+  },
+]
+
+const DailyTrendChart = memo(function DailyTrendChart({
   data,
   days,
 }: {
@@ -148,10 +169,14 @@ function DailyTrendChart({
   days: PeriodDays
 }) {
   const ct = useChartTheme()
-  const axisProps = rechartsAxisProps(ct)
-  const gridProps = rechartsGridProps(ct)
-  const tooltipProps = rechartsTooltipProps(ct)
-  const reduceMotion = prefersReducedMotion()
+  const axisProps = useMemo(() => rechartsAxisProps(ct), [ct])
+  const gridProps = useMemo(() => rechartsGridProps(ct), [ct])
+  const tooltipProps = useMemo(() => rechartsTooltipProps(ct), [ct])
+  const reduceMotion = useMemo(() => prefersReducedMotion(), [])
+  const totalInRange = useMemo(
+    () => data.reduce((acc, item) => acc + item.count, 0),
+    [data],
+  )
 
   if (!data.length) {
     return (
@@ -162,7 +187,6 @@ function DailyTrendChart({
   }
 
   const minTickGap = days >= 60 ? 44 : days >= 20 ? 30 : 16
-  const totalInRange = data.reduce((acc, item) => acc + item.count, 0)
 
   return (
     <div
@@ -213,7 +237,7 @@ function DailyTrendChart({
       </ResponsiveContainer>
     </div>
   )
-}
+})
 
 function UserStats() {
   const [days, setDays] = useState<PeriodDays>(30)
@@ -247,14 +271,21 @@ function UserStats() {
     return responseErrorText(err) || errorText(err) || '请稍后重试'
   }, [loginQuery.error, usageQuery.error])
 
-  const handleRefresh = () => {
-    void loginQuery.refetch()
-    void usageQuery.refetch()
-  }
+  const refetchLogin = loginQuery.refetch
+  const refetchUsage = usageQuery.refetch
+  const handleRefresh = useCallback(() => {
+    void refetchLogin()
+    void refetchUsage()
+  }, [refetchLogin, refetchUsage])
 
   const trendData = useMemo(
     () => usageStats?.daily_trend ?? loginStats?.login_trend ?? [],
     [usageStats?.daily_trend, loginStats?.login_trend],
+  )
+
+  const reversedTrendData = useMemo(
+    () => [...trendData].reverse(),
+    [trendData],
   )
 
   const trendSummary = useMemo(() => {
@@ -581,32 +612,13 @@ function UserStats() {
                 <Table
                   size="small"
                   rowKey="date"
-                  dataSource={[...trendData].reverse()}
+                  dataSource={reversedTrendData}
                   pagination={
                     trendData.length > 8
                       ? { pageSize: 8, showSizeChanger: false }
                       : false
                   }
-                  columns={[
-                    {
-                      title: '日期',
-                      dataIndex: 'date',
-                      render: (v: string) => (
-                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>
-                      ),
-                    },
-                    {
-                      title: '活跃请求次数',
-                      dataIndex: 'count',
-                      align: 'right',
-                      sorter: (a, b) => a.count - b.count,
-                      render: (v: number) => (
-                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {v.toLocaleString()}
-                        </span>
-                      ),
-                    },
-                  ]}
+                  columns={TREND_DETAIL_COLUMNS}
                 />
               </div>
             )}

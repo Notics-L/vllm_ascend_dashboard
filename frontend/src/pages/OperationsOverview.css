@@ -332,10 +332,7 @@
   height: 100%;
   gap: 12px;
   padding: 15px 16px;
-}
-
-.ops-result {
-  container: ops-card / inline-size;
+  contain: layout style;
 }
 
 .ops-status-dot {
@@ -409,7 +406,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px 8px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-inline-size: 0;
 }
 
@@ -440,15 +437,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-inline-size: 0;
-}
-
-/* Uniform stacked alignment on compact 6-col cards so 1-tag and 2-tag cards share exact baseline */
-@container ops-card (max-width: 320px) {
-  .ops-outcome {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
 }
 
 .ops-result footer {
@@ -532,17 +520,21 @@
 }
 
 /* Understated Linear hover: hairline border emphasis only, zero vertical lift */
-.ops-overview :is(.ops-activity, .ops-result:has(h3 a)) {
+.ops-overview :is(.ops-activity, .ops-result) {
   transition: border-color var(--motion-fast, 120ms) ease;
 }
 
 @media (hover: hover) {
-  .ops-overview :is(.ops-activity, .ops-result:has(h3 a)):hover {
+  .ops-overview :is(.ops-activity, .ops-result):hover {
     border-color: var(--brand-200);
   }
 }
 
-.ops-overview :is(.ops-activity, .ops-result):has(h3 a:focus-visible) {
+.ops-overview :is(.ops-activity, .ops-result) h3 a:focus-visible {
+  outline: none;
+}
+
+.ops-overview :is(.ops-activity, .ops-result) h3 a:focus-visible::after {
   outline: 2px solid var(--focus-ring, var(--brand-600));
   outline-offset: 2px;
 }
@@ -576,7 +568,7 @@
 
 [data-workspace-theme="realDark"] .ops-shortcut:hover {
   background: var(--brand-100);
-  border-color: color-mix(in srgb, var(--brand-500) 44%, transparent);
+  border-color: var(--accent-hover-border);
   color: var(--brand-text, var(--brand-700));
 }
 
@@ -600,8 +592,8 @@
 }
 
 @media (hover: hover) {
-  [data-workspace-theme="realDark"] .ops-overview :is(.ops-activity, .ops-result:has(h3 a)):hover {
-    border-color: color-mix(in srgb, var(--brand-500) 44%, transparent);
+  [data-workspace-theme="realDark"] .ops-overview :is(.ops-activity, .ops-result):hover {
+    border-color: var(--accent-hover-border);
   }
 }
 
@@ -621,67 +613,16 @@
   }
 }
 
-/* ---------- Container-Query Responsive Grid Balance ---------- */
+/* ---------- Responsive Grid Balance (native auto-fit, zero :has(:nth-child) cascades) ---------- */
 
-/* Models grid: balanced 3-col cap (expands to 4 when exactly 4 models on wide screens, 2 when 2) — zero 900px dead void at 1920px */
+/* Models grid: 1-4 columns adapting cleanly to both container width and item count */
 .ops-results--models {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
 }
 
-.ops-results--models:has(> :nth-child(2)):not(:has(> :nth-child(3))) {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-@container (min-width: 1400px) {
-  .ops-results--models:has(> :nth-child(4)):not(:has(> :nth-child(5))) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-/* CI grid: full-width density across 1280/1440/1920 without orphaned trailing voids */
-@container (min-width: 1650px) {
-  .ops-results--ci {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .ops-results--ci:has(> :nth-child(5)):not(:has(> :nth-child(6))) {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-
-  .ops-results--ci:has(> :nth-child(4)):not(:has(> :nth-child(5))) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .ops-results--ci:has(> :nth-child(3)):not(:has(> :nth-child(4))) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .ops-results--ci:has(> :nth-child(2)):not(:has(> :nth-child(3))) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container (min-width: 850px) and (max-width: 1649px) {
-  .ops-results--ci:has(> :nth-child(5)):not(:has(> :nth-child(7))),
-  .ops-results--ci:has(> :nth-child(3)):not(:has(> :nth-child(4))) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .ops-results--ci:has(> :nth-child(2)):not(:has(> :nth-child(3))) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container (max-width: 1119px) {
-  .ops-results--ci {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container (max-width: 1040px) {
-  .ops-results--models {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+/* CI grid: 2-6 columns adapting cleanly across 850-1920px without orphaned trailing voids */
+.ops-results--ci {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
 }
 
 @container (max-width: 849px) {

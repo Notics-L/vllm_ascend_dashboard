@@ -129,19 +129,19 @@
 }
 
 .daily-cases-pro-table .daily-cases-table .ant-table-ping-right .ant-table-cell-fix-right-first::after {
-  box-shadow: inset -12px 0 10px -8px color-mix(in srgb, var(--text-primary) 18%, transparent);
+  box-shadow: inset -12px 0 10px -8px rgba(18, 35, 63, 0.18);
 }
 
 [data-workspace-theme="realDark"] .daily-cases-pro-table .daily-cases-table .ant-table-ping-right .ant-table-cell-fix-right-first::after {
-  box-shadow: inset -14px 0 12px -6px color-mix(in srgb, var(--surface-sunken) 88%, transparent);
+  box-shadow: inset -14px 0 12px -6px rgba(11, 17, 29, 0.88);
 }
 
 .daily-cases-pro-table .daily-cases-table .ant-table-ping-left:not(.ant-table-has-fix-left) .ant-table-container::before {
-  box-shadow: inset 12px 0 10px -8px color-mix(in srgb, var(--text-primary) 16%, transparent);
+  box-shadow: inset 12px 0 10px -8px rgba(18, 35, 63, 0.16);
 }
 
 [data-workspace-theme="realDark"] .daily-cases-pro-table .daily-cases-table .ant-table-ping-left:not(.ant-table-has-fix-left) .ant-table-container::before {
-  box-shadow: inset 14px 0 12px -6px color-mix(in srgb, var(--surface-sunken) 88%, transparent);
+  box-shadow: inset 14px 0 12px -6px rgba(11, 17, 29, 0.88);
 }
 
 .nightly-fo-cell:hover {
@@ -379,7 +379,7 @@
 .function-status-switch.ant-switch.ant-switch-checked:not(.ant-switch-disabled):hover,
 .daily-case-edit-form .daily-case-edit-status.ant-switch-checked:not(.ant-switch-disabled):hover,
 .daily-cases-table .daily-case-table-status.ant-switch-checked:not(.ant-switch-disabled):hover {
-  background: color-mix(in srgb, var(--status-success) 82%, white);
+  background: var(--status-success-hover);
 }
 
 .ant-tag.daily-case-business-tag {

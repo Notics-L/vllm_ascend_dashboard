@@ -147,9 +147,11 @@ export function countActiveSuperAdmins(users: readonly Pick<User, 'role' | 'is_a
 export function isLastActiveSuperAdmin(
   target: Pick<User, 'id' | 'role' | 'is_active'>,
   allUsers: readonly Pick<User, 'id' | 'role' | 'is_active'>[],
+  activeSuperAdminCount?: number,
 ): boolean {
   if (target.role !== 'super_admin' || !target.is_active) return false
-  return countActiveSuperAdmins(allUsers) <= 1
+  const count = activeSuperAdminCount ?? countActiveSuperAdmins(allUsers)
+  return count <= 1
 }
 
 export interface UserActionGuards {
@@ -173,10 +175,11 @@ export function getUserActionGuards(
   target: Pick<User, 'id' | 'role' | 'is_active'>,
   currentUser: Pick<User, 'id' | 'role'> | null | undefined,
   allUsers: readonly Pick<User, 'id' | 'role' | 'is_active'>[],
+  activeSuperAdminCount?: number,
 ): UserActionGuards {
   const isSelf = currentUser != null && currentUser.id === target.id
   const isActorSuperAdmin = currentUser?.role === 'super_admin'
-  const lastSuper = isLastActiveSuperAdmin(target, allUsers)
+  const lastSuper = isLastActiveSuperAdmin(target, allUsers, activeSuperAdminCount)
 
   const canEdit = isActorSuperAdmin || target.role !== 'super_admin'
   const editDisabledReason = canEdit ? null : '仅超级管理员可编辑超级管理员账号'
@@ -271,8 +274,10 @@ export function canSaveUserChanges(
   draft: { role: string; is_active: boolean },
   currentUser: Pick<User, 'id' | 'role'> | null | undefined,
   allUsers: readonly Pick<User, 'id' | 'role' | 'is_active'>[],
+  activeSuperAdminCount?: number,
 ): GuardCheckResult {
-  const guards = getUserActionGuards(target, currentUser, allUsers)
+  const superAdminCount = activeSuperAdminCount ?? countActiveSuperAdmins(allUsers)
+  const guards = getUserActionGuards(target, currentUser, allUsers, superAdminCount)
   if (!guards.canEdit) {
     return { allowed: false, reason: guards.editDisabledReason }
   }
@@ -289,7 +294,7 @@ export function canSaveUserChanges(
     target.role === 'super_admin' &&
     target.is_active &&
     (draft.role !== 'super_admin' || !draft.is_active) &&
-    countActiveSuperAdmins(allUsers) <= 1
+    superAdminCount <= 1
   ) {
     return { allowed: false, reason: '系统至少需保留一位正常启用的超级管理员' }
   }

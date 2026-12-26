@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import dayjs from 'dayjs'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -76,7 +76,9 @@ import {
   type AlertDetail,
   type MonitorTarget,
   type RunAnalysis,
+  type RunAttempt,
   type TargetPayload,
+  type TargetRun,
 } from '../services/imageBuildMonitor'
 
 const { Text } = Typography
@@ -240,6 +242,1098 @@ function describeCron(values: {
   }
 }
 
+const DAYS_OPTIONS = [
+  { value: 1, label: '近 1 天' },
+  { value: 7, label: '近 7 天' },
+  { value: 14, label: '近 14 天' },
+  { value: 30, label: '近 30 天' },
+]
+
+const ALERT_TYPE_OPTIONS = Object.entries(ALERT_TYPE_ZH).map(([value, label]) => ({ value, label }))
+const STATUS_OPTIONS = Object.entries(STATUS_ZH).map(([value, label]) => ({ value, label }))
+const ALERT_PAGE_SIZE_OPTIONS = [5, 10, 20, 50].map((size) => ({ value: size, label: `${size} 条/页` }))
+
+const IMAGE_BUILD_MONITOR_STYLE = `
+  .help-tip-icon {
+    color: var(--status-warning);
+    font-size: 15px;
+    cursor: help;
+    transition: color 0.2s ease, transform 0.2s ease, filter 0.2s ease;
+    filter: drop-shadow(0 1px 3px color-mix(in srgb, var(--status-warning) 35%, transparent));
+  }
+  .help-tip-icon:hover {
+    color: var(--status-warning);
+    transform: translateY(-1px) scale(1.12);
+    filter: brightness(1.08) drop-shadow(0 2px 6px color-mix(in srgb, var(--status-warning) 48%, transparent));
+  }
+  .severity-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    line-height: 1;
+    cursor: help;
+    transition: transform 0.2s ease, filter 0.2s ease;
+  }
+  .severity-icon .anticon {
+    filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-primary) 20%, transparent));
+  }
+  .severity-critical {
+    color: var(--status-danger);
+    filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--status-danger) 35%, transparent));
+  }
+  .severity-warning {
+    color: var(--status-warning);
+    filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--status-warning) 34%, transparent));
+  }
+  .severity-unknown {
+    color: var(--text-tertiary);
+    filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--text-tertiary) 28%, transparent));
+  }
+  .severity-icon:hover {
+    transform: translateY(-1px) scale(1.18);
+    filter: brightness(1.08) drop-shadow(0 3px 7px color-mix(in srgb, var(--text-primary) 24%, transparent));
+  }
+  .image-build-alert-actions .ant-btn {
+    padding-inline: 6px;
+    border-radius: 6px;
+    transition: background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+  }
+  .image-build-alert-actions .ant-btn:hover {
+    text-decoration: none;
+    transform: translateY(-1px);
+  }
+  .image-build-alert-actions .alert-action-run:hover {
+    background: color-mix(in srgb, var(--brand-600) 12%, transparent);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 20%, transparent);
+  }
+  .image-build-alert-actions .alert-action-ack:hover {
+    background: color-mix(in srgb, var(--status-warning) 12%, transparent);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--status-warning) 20%, transparent);
+  }
+  .image-build-alert-actions .alert-action-resolve:hover {
+    background: color-mix(in srgb, var(--status-success) 12%, transparent);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--status-success) 20%, transparent);
+  }
+  .image-build-alert-actions .alert-action-renotify:hover {
+    background: color-mix(in srgb, var(--brand-600) 12%, transparent);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 20%, transparent);
+  }
+`
+
+interface AnalysisTarget {
+  targetId: number
+  githubRunId: number
+  attempt: number
+}
+
+function renderAnalysisCell(
+  targetId: number,
+  githubRunId: number,
+  attempt: number,
+  status: string | null | undefined,
+  analysis: RunAnalysis | null | undefined,
+  onOpenAnalysis: (target: AnalysisTarget) => void,
+  onStartAnalysis: (vars: AnalysisTarget & { force?: boolean }) => void,
+) {
+  if (!FAILED_RUN_STATUSES.has(status || '')) {
+    return <Text type="secondary">-</Text>
+  }
+  const openAnalysis = () => onOpenAnalysis({ targetId, githubRunId, attempt })
+  if (analysis?.status === 'completed') {
+    return (
+      <Button
+        size="small"
+        type="link"
+        icon={<RobotOutlined />}
+        style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+        onClick={openAnalysis}
+      >
+        查看AI分析
+      </Button>
+    )
+  }
+  if (analysis?.status === 'pending' || analysis?.status === 'analyzing') {
+    return (
+      <Button
+        size="small"
+        type="link"
+        icon={<SyncOutlined spin />}
+        style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+        onClick={openAnalysis}
+      >
+        分析中
+      </Button>
+    )
+  }
+  if (analysis?.status === 'failed') {
+    return (
+      <Tooltip title={analysis.error || '分析失败，可重试'}>
+        <Button
+          size="small"
+          type="link"
+          danger
+          icon={<ReloadOutlined />}
+          style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+          onClick={() => onStartAnalysis({ targetId, githubRunId, attempt, force: true })}
+        >
+          重试分析
+        </Button>
+      </Tooltip>
+    )
+  }
+  return (
+    <Button
+      size="small"
+      type="link"
+      icon={<RobotOutlined />}
+      style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+      onClick={() => onStartAnalysis({ targetId, githubRunId, attempt })}
+    >
+      AI分析
+    </Button>
+  )
+}
+
+const TargetRunsDrawer = memo(function TargetRunsDrawer({
+  runTarget,
+  onClose,
+  onOpenAttempts,
+  onOpenAnalysis,
+  onStartAnalysis,
+  onRefreshParent,
+}: {
+  runTarget: MonitorTarget | null
+  onClose: () => void
+  onOpenAttempts: (attempt: { github_run_id: number; run_attempt: number }) => void
+  onOpenAnalysis: (target: AnalysisTarget) => void
+  onStartAnalysis: (vars: AnalysisTarget & { force?: boolean }) => void
+  onRefreshParent: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [runBranch, setRunBranch] = useState<string | undefined>()
+  const [runPage, setRunPage] = useState(1)
+  const [runPageSize, setRunPageSize] = useState(20)
+
+  useEffect(() => {
+    if (runTarget) {
+      setRunBranch(undefined)
+      setRunPage(1)
+    }
+  }, [runTarget])
+
+  const runsQuery = useQuery({
+    queryKey: ['image-build-monitor-runs', runTarget?.id, runBranch, runPage, runPageSize],
+    queryFn: () =>
+      getTargetRuns(runTarget!.id, {
+        branch: runBranch,
+        page: runPage,
+        page_size: runPageSize,
+      }),
+    enabled: !!runTarget,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? []
+      return items.some(
+        (item) => item.analysis?.status === 'pending' || item.analysis?.status === 'analyzing',
+      )
+        ? 5000
+        : false
+    },
+  })
+
+  const refreshRunsMutation = useMutation({
+    mutationFn: () =>
+      refreshTargetRuns(runTarget!.id, {
+        branch: runBranch,
+        page: runPage,
+        page_size: runPageSize,
+      }),
+    onSuccess: (res) => {
+      queryClient.setQueryData(
+        ['image-build-monitor-runs', runTarget?.id, runBranch, runPage, runPageSize],
+        res,
+      )
+      message.success(`已同步 ${res.synced_runs} 条最新运行记录`)
+      onRefreshParent()
+    },
+    onError: (e: Error) => message.error(`刷新失败：${e.message}`),
+  })
+
+  const branchOptions = useMemo(
+    () => (runsQuery.data?.branches ?? []).map((b) => ({ value: b, label: b })),
+    [runsQuery.data?.branches],
+  )
+
+  const targetId = runTarget?.id
+  const runColumns: TableColumnsType<TargetRun> = useMemo(
+    () => [
+      {
+        title: 'Run',
+        key: 'run',
+        width: 220,
+        render: (_, r) => (
+          <div style={{ whiteSpace: 'nowrap' }}>
+            <Space size={4}>
+              <Text strong>#{r.github_run_id}</Text>
+              {r.url && (
+                <Button
+                  size="small"
+                  type="link"
+                  icon={<LinkOutlined />}
+                  href={r.url}
+                  target="_blank"
+                >
+                  GitHub
+                </Button>
+              )}
+            </Space>
+            {r.commit_sha && (
+              <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                {r.commit_sha.slice(0, 8)}
+              </div>
+            )}
+            {r.is_rerun && (
+              <div style={{ marginTop: 2 }}>
+                <Tag color="warning" style={{ marginRight: 4 }}>
+                  重跑 #{r.run_attempt}
+                </Tag>
+                <Button
+                  size="small"
+                  type="link"
+                  style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                  onClick={() =>
+                    onOpenAttempts({
+                      github_run_id: r.github_run_id,
+                      run_attempt: r.run_attempt,
+                    })
+                  }
+                >
+                  重跑记录
+                </Button>
+              </div>
+            )}
+          </div>
+        ),
+      },
+      {
+        title: '状态',
+        dataIndex: 'status',
+        width: 100,
+        render: (v: string) => (
+          <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>
+            {RUN_STATUS_ZH[v || ''] ?? v ?? '-'}
+          </Tag>
+        ),
+      },
+      {
+        title: 'AI 分析',
+        key: 'analysis',
+        width: 120,
+        render: (_, r) =>
+          targetId !== undefined
+            ? renderAnalysisCell(
+                targetId,
+                r.github_run_id,
+                r.run_attempt,
+                r.status,
+                r.analysis,
+                onOpenAnalysis,
+                onStartAnalysis,
+              )
+            : '-',
+      },
+      {
+        title: '事件',
+        dataIndex: 'event',
+        width: 150,
+        render: (v: string) => (
+          <Tag color={v === 'schedule' ? 'blue' : 'default'}>{v || '-'}</Tag>
+        ),
+      },
+      {
+        title: '分支',
+        dataIndex: 'branch',
+        width: 190,
+        ellipsis: { showTitle: true },
+        render: (v: string) => (
+          <Tooltip title={v || '-'}>
+            <Tag color={(v || '').startsWith('releases/') ? 'processing' : 'default'}>
+              {v || '-'}
+            </Tag>
+          </Tooltip>
+        ),
+      },
+      {
+        title: '创建时间',
+        dataIndex: 'created_at',
+        width: 140,
+        render: (v: string) => (
+          <Text style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtTime(v)}</Text>
+        ),
+      },
+      {
+        title: '完成时间',
+        dataIndex: 'completed_at',
+        width: 140,
+        render: (v: string) => (
+          <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+            {fmtTime(v)}
+          </Text>
+        ),
+      },
+      {
+        title: 'Job 统计',
+        key: 'job_summary',
+        width: 260,
+        render: (_, r) => {
+          const s = r.job_summary ?? {}
+          const chip = (icon: string, value: number | undefined, color: string, label: string) => (
+            <Tooltip title={label}>
+              <span
+                style={{
+                  display: 'inline-block',
+                  padding: '0 5px',
+                  borderRadius: 4,
+                  background: `color-mix(in srgb, ${color} 12%, transparent)`,
+                  color,
+                  fontWeight: 600,
+                  fontVariantNumeric: 'tabular-nums',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {icon} {value ?? 0}
+              </span>
+            </Tooltip>
+          )
+          return (
+            <Space size={6} style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+              {chip('📦', s.total, 'var(--text-secondary)', '总 Job')}
+              {chip('✅', s.success, 'var(--status-success)', '成功')}
+              {chip('❌', s.failure, 'var(--status-danger)', '失败')}
+              {chip('⏭', s.skipped, 'var(--text-tertiary)', '跳过')}
+              {chip('➖', s.other, 'var(--status-warning)', '其他')}
+            </Space>
+          )
+        },
+      },
+      {
+        title: '耗时',
+        dataIndex: 'wall_duration',
+        width: 90,
+        render: (v: number) => (
+          <Text style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text>
+        ),
+      },
+    ],
+    [onOpenAnalysis, onOpenAttempts, onStartAnalysis, targetId],
+  )
+
+  const handleRunRow = useCallback(
+    (r: TargetRun) => ({
+      style:
+        r.status === 'failure' ||
+        r.status === 'timed_out' ||
+        r.status === 'startup_failure'
+          ? { background: 'color-mix(in srgb, var(--status-danger) 12%, transparent)' }
+          : undefined,
+    }),
+    [],
+  )
+
+  return (
+    <Drawer
+      title={
+        <span style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {runTarget ? `${runTarget.workflow_name} · 最近运行` : '最近运行'}
+        </span>
+      }
+      open={!!runTarget}
+      onClose={onClose}
+      width="min(1440px, calc(100vw - 32px))"
+      extra={
+        <Button
+          size="small"
+          icon={<SyncOutlined />}
+          loading={refreshRunsMutation.isPending}
+          onClick={() => refreshRunsMutation.mutate()}
+        >
+          立即刷新
+        </Button>
+      }
+    >
+      {runTarget && (
+        <Descriptions
+          size="small"
+          column={2}
+          bordered
+          style={{ marginBottom: 16 }}
+          labelStyle={{ width: 96, whiteSpace: 'nowrap', background: 'var(--surface-subtle)' }}
+          contentStyle={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+        >
+          <Descriptions.Item label="仓库">
+            <Tag color="blue">{runTarget.repo_owner}/{runTarget.repo_name}</Tag>
+          </Descriptions.Item>
+          <Descriptions.Item label="期望调度">
+            <Tag color={runTarget.schedule_cron ? 'processing' : 'default'}>
+              {runTarget.schedule_cron || '未配置'}
+            </Tag>
+            <Text type="secondary" style={{ marginLeft: 8 }}>{runTarget.timezone}</Text>
+          </Descriptions.Item>
+          <Descriptions.Item label="最近检测">{fmtTime(runTarget.last_checked_at)}</Descriptions.Item>
+          <Descriptions.Item label="未恢复告警">
+            <Tag color={runTarget.open_alert_count > 0 ? 'error' : 'success'} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {runTarget.open_alert_count}
+            </Tag>
+          </Descriptions.Item>
+        </Descriptions>
+      )}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 12,
+          marginBottom: 12,
+          flexWrap: 'wrap',
+        }}
+      >
+        <Space>
+          <Text type="secondary">分支</Text>
+          <Select
+            allowClear
+            showSearch
+            placeholder="全部分支"
+            style={{ width: 260 }}
+            value={runBranch}
+            onChange={(value) => {
+              setRunBranch(value)
+              setRunPage(1)
+            }}
+            options={branchOptions}
+          />
+        </Space>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          共 {runsQuery.data?.total ?? 0} 条运行记录，按创建时间倒序
+        </Text>
+      </div>
+      <Table
+        rowKey="id"
+        size="small"
+        loading={runsQuery.isLoading}
+        dataSource={runsQuery.data?.items ?? []}
+        onRow={handleRunRow}
+        pagination={{
+          current: runPage,
+          pageSize: runPageSize,
+          total: runsQuery.data?.total ?? 0,
+          showSizeChanger: true,
+          pageSizeOptions: [10, 20, 50, 100],
+          showTotal: (total) => `共 ${total} 条`,
+          onChange: (page, pageSize) => {
+            setRunPage(page)
+            setRunPageSize(pageSize)
+          },
+        }}
+        scroll={{ x: 1360 }}
+        columns={runColumns}
+      />
+    </Drawer>
+  )
+})
+
+const AlertDetailDrawer = memo(function AlertDetailDrawer({
+  detailAlertId,
+  onClose,
+}: {
+  detailAlertId: number | null
+  onClose: () => void
+}) {
+  const alertDetailQuery = useQuery({
+    queryKey: ['image-build-monitor-alert-detail', detailAlertId],
+    queryFn: () => getAlertDetail(detailAlertId!),
+    enabled: !!detailAlertId,
+  })
+
+  const detail: AlertDetail | undefined = alertDetailQuery.data
+  const summary = detail?.job_summary || {}
+  const run = detail?.run
+
+  return (
+    <Drawer
+      title="告警详情"
+      open={!!detailAlertId}
+      onClose={onClose}
+      width={760}
+    >
+      {alertDetailQuery.isFetching && !detail ? (
+        <div style={{ padding: '48px 0', textAlign: 'center' }}>
+          <Spin />
+        </div>
+      ) : !detail ? (
+        <div style={{ padding: '48px 0', textAlign: 'center' }}>
+          <Empty description="暂无详情" />
+        </div>
+      ) : (
+        <div>
+          <Descriptions
+            size="small"
+            column={2}
+            bordered
+            style={{ marginBottom: 16 }}
+            labelStyle={{ width: 96, whiteSpace: 'nowrap', background: 'var(--surface-subtle)' }}
+            contentStyle={{ fontVariantNumeric: 'tabular-nums' }}
+          >
+            <Descriptions.Item label="类型">
+              <Tag color={ALERT_TYPE_COLOR[detail.alert_type] || 'default'}>
+                {ALERT_TYPE_ZH[detail.alert_type] || detail.alert_type}
+              </Tag>
+            </Descriptions.Item>
+            <Descriptions.Item label="状态">
+              <Tag color={STATUS_COLOR[detail.status] || 'default'}>
+                {STATUS_ZH[detail.status] || detail.status}
+              </Tag>
+            </Descriptions.Item>
+            <Descriptions.Item label="Workflow" span={2}>{detail.workflow_name}</Descriptions.Item>
+            <Descriptions.Item label="仓库" span={2}>{detail.repo_owner}/{detail.repo_name}</Descriptions.Item>
+            <Descriptions.Item label="分支">{detail.branch || '-'}</Descriptions.Item>
+            <Descriptions.Item label="Event">{detail.event || '-'}</Descriptions.Item>
+            <Descriptions.Item label="首次发现">{fmtTime(detail.first_detected_at)}</Descriptions.Item>
+            <Descriptions.Item label="最近检测">{fmtTime(detail.last_detected_at)}</Descriptions.Item>
+            {run && (
+              <>
+                <Descriptions.Item label="Run">
+                  <Space size={4}>
+                    <Text strong>#{run.github_run_id}</Text>
+                    {run.url && (
+                      <Button size="small" type="link" icon={<LinkOutlined />} href={run.url} target="_blank">
+                        GitHub
+                      </Button>
+                    )}
+                  </Space>
+                </Descriptions.Item>
+                <Descriptions.Item label="运行状态">
+                  <Tag color={RUN_STATUS_COLOR[run.status || ''] || 'default'}>
+                    {RUN_STATUS_ZH[run.status || ''] ?? run.status ?? '-'}
+                  </Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="创建时间">{fmtTime(run.created_at)}</Descriptions.Item>
+                <Descriptions.Item label="耗时">{fmtDuration(run.wall_duration)}</Descriptions.Item>
+              </>
+            )}
+          </Descriptions>
+
+          {!!Object.keys(summary).length && (
+            <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
+              {([
+                ['total', '总 Job', 'var(--brand-600)'],
+                ['success', '成功', 'var(--status-success)'],
+                ['failure', '失败', 'var(--status-danger)'],
+                ['skipped', '跳过', 'var(--text-tertiary)'],
+                ['other', '其他', 'var(--status-warning)'],
+              ] as const).map(([key, label, color]) => (
+                <Card size="small" key={key} style={{ flex: 1, height: '100%', textAlign: 'center' }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{label}</div>
+                  <div style={{ fontSize: 20, fontWeight: 600, color, fontVariantNumeric: 'tabular-nums' }}>{summary[key] ?? 0}</div>
+                </Card>
+              ))}
+            </div>
+          )}
+
+          {detail.alert_type === 'failure' ? (
+            detail.failed_jobs.length ? (
+              <div>
+                <Typography.Title level={5} style={{ marginTop: 0 }}>
+                  失败 Job（{detail.failed_jobs.length}）
+                </Typography.Title>
+                {detail.failed_jobs.map((job, index) => (
+                  <Card key={`${job.name}-${index}`} size="small" style={{ marginBottom: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <Space size={6} wrap>
+                        <Text strong>{job.name}</Text>
+                        {(job.target || job.os || job.architecture) && (
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            {[job.target, job.os, job.architecture].filter(Boolean).join(' / ')}
+                          </Text>
+                        )}
+                      </Space>
+                      <Space size={4}>
+                        <Tag color={RUN_STATUS_COLOR[job.status || ''] || 'default'}>
+                          {RUN_STATUS_ZH[job.status || ''] ?? job.status ?? '-'}
+                        </Tag>
+                        {job.url && (
+                          <Button size="small" type="link" icon={<LinkOutlined />} href={job.url} target="_blank">
+                            打开
+                          </Button>
+                        )}
+                      </Space>
+                    </div>
+                    {job.failed_steps.length ? (
+                      <div style={{ marginTop: 8 }}>
+                        <Text type="secondary" style={{ fontSize: 12 }}>失败步骤：</Text>
+                        <Space size={4} wrap>
+                          {job.failed_steps.map((step, stepIndex) => (
+                            <Tag key={`${step.name}-${stepIndex}`} color="error">
+                              {step.name || '-'} {step.status ? `(${step.status})` : ''}
+                            </Tag>
+                          ))}
+                        </Space>
+                      </div>
+                    ) : (
+                      <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
+                        未记录失败步骤，可点击「打开」查看 GitHub 日志。
+                      </Text>
+                    )}
+                  </Card>
+                ))}
+              </div>
+            ) : (
+              <Alert
+                type="info"
+                showIcon
+                message="暂无 Job 明细"
+                description="该运行可能尚未同步 Job 数据，可点击上方 Run 链接到 GitHub 查看具体失败 Job 与日志。"
+              />
+            )
+          ) : (
+            <Alert
+              type="warning"
+              showIcon
+              message={ALERT_TYPE_ZH[detail.alert_type] || detail.alert_type}
+              description={detail.message || '-'}
+            />
+          )}
+        </div>
+      )}
+    </Drawer>
+  )
+})
+
+const CronBuilderModal = memo(function CronBuilderModal({
+  open,
+  initialCron,
+  onCancel,
+  onApply,
+}: {
+  open: boolean
+  initialCron: string
+  onCancel: () => void
+  onApply: (cron: string) => void
+}) {
+  const [cronForm] = Form.useForm()
+  const cronFrequency = Form.useWatch('frequency', cronForm)
+  const cronValues = Form.useWatch([], cronForm)
+
+  useEffect(() => {
+    if (!open) return
+    cronForm.setFieldsValue({
+      frequency: initialCron ? 'custom' : 'daily',
+      minute: 0,
+      time: dayjs().hour(2).minute(0).second(0),
+      weekdays: [1, 2, 3, 4, 5],
+      day: 1,
+      custom: initialCron,
+    })
+  }, [cronForm, initialCron, open])
+
+  const handleOk = async () => {
+    const values = await cronForm.validateFields()
+    const cron = buildCron(values)
+    if (!cron) {
+      message.warning('请填写 cron 表达式')
+      return
+    }
+    onApply(cron)
+  }
+
+  return (
+    <Modal
+      title="可视化配置 Cron"
+      open={open}
+      onCancel={onCancel}
+      onOk={handleOk}
+      okText="应用"
+      destroyOnClose
+    >
+      <Form form={cronForm} layout="vertical" onValuesChange={() => cronForm.validateFields().catch(() => undefined)}>
+        <Form.Item name="frequency" label="执行频率" rules={[{ required: true }]}>
+          <Select
+            options={[
+              { value: 'hourly', label: '每小时' },
+              { value: 'daily', label: '每天' },
+              { value: 'weekly', label: '每周' },
+              { value: 'monthly', label: '每月' },
+              { value: 'custom', label: '自定义表达式' },
+            ]}
+          />
+        </Form.Item>
+
+        {cronFrequency === 'hourly' && (
+          <Form.Item name="minute" label="每小时第几分钟">
+            <InputNumber min={0} max={59} style={{ width: '100%' }} />
+          </Form.Item>
+        )}
+
+        {['daily', 'weekly', 'monthly'].includes(cronFrequency) && (
+          <Form.Item name="time" label="执行时间" rules={[{ required: true, message: '请选择执行时间' }]}>
+            <TimePicker format="HH:mm" style={{ width: '100%' }} minuteStep={5} />
+          </Form.Item>
+        )}
+
+        {cronFrequency === 'weekly' && (
+          <Form.Item name="weekdays" label="每周执行日" rules={[{ required: true, message: '请选择星期' }]}>
+            <Select mode="multiple" options={WEEKDAY_OPTIONS} />
+          </Form.Item>
+        )}
+
+        {cronFrequency === 'monthly' && (
+          <Form.Item name="day" label="每月几号" rules={[{ required: true }]}>
+            <InputNumber min={1} max={28} style={{ width: '100%' }} />
+          </Form.Item>
+        )}
+
+        {cronFrequency === 'custom' && (
+          <Form.Item
+            name="custom"
+            label="5 段 Cron 表达式"
+            rules={[{ required: true, message: '请输入 cron 表达式' }]}
+          >
+            <Input placeholder="分 时 日 月 周，例如 0 2 * * *" />
+          </Form.Item>
+        )}
+
+        <Alert
+          type="info"
+          showIcon
+          message={`将生成：${buildCron(cronValues || { frequency: cronFrequency }) || '-'}`}
+          description={cronValues ? describeCron(cronValues) : undefined}
+        />
+      </Form>
+    </Modal>
+  )
+})
+
+const RunAnalysisModal = memo(function RunAnalysisModal({
+  analysisTarget,
+  onClose,
+  isStarting,
+  onRetry,
+}: {
+  analysisTarget: AnalysisTarget | null
+  onClose: () => void
+  isStarting: boolean
+  onRetry: (target: AnalysisTarget & { force?: boolean }) => void
+}) {
+  const analysisQuery = useQuery({
+    queryKey: [
+      'image-build-monitor-run-analysis',
+      analysisTarget?.targetId,
+      analysisTarget?.githubRunId,
+      analysisTarget?.attempt,
+    ],
+    queryFn: () =>
+      getRunAnalysis(
+        analysisTarget!.targetId,
+        analysisTarget!.githubRunId,
+        analysisTarget!.attempt,
+      ),
+    enabled: !!analysisTarget,
+    refetchInterval: (query) => {
+      const analysis = query.state.data
+      return analysis && (analysis.status === 'pending' || analysis.status === 'analyzing')
+        ? 2000
+        : false
+    },
+  })
+
+  const analysis = analysisQuery.data
+  const result = analysis?.result
+
+  return (
+    <Modal
+      title={`AI 分析 · #${analysisTarget?.githubRunId ?? ''} Attempt #${analysisTarget?.attempt ?? ''}`}
+      open={!!analysisTarget}
+      onCancel={onClose}
+      footer={null}
+      width={780}
+      zIndex={1100}
+      destroyOnClose
+    >
+      {analysisQuery.isLoading && !analysis ? (
+        <div style={{ padding: 32, textAlign: 'center' }}>
+          <Spin />
+        </div>
+      ) : !analysis ? (
+        <Alert
+          type="info"
+          showIcon
+          message="暂无 AI 分析记录"
+          description="点击失败记录上的「AI分析」发起分析，分析完成后可在这里查看定位结论。"
+        />
+      ) : analysis.status === 'pending' || analysis.status === 'analyzing' ? (
+        <Alert
+          type="info"
+          showIcon
+          icon={<Spin size="small" />}
+          message="AI 分析中"
+          description="分析任务已在后台执行，可以关闭此窗口稍后回来查看结果，列表会自动刷新状态。"
+        />
+      ) : analysis.status === 'failed' ? (
+        <div>
+          <Alert
+            type="error"
+            showIcon
+            message="AI 分析失败"
+            description={analysis.error || '未知错误'}
+          />
+          <Button
+            type="primary"
+            icon={<ReloadOutlined />}
+            style={{ marginTop: 12 }}
+            loading={isStarting}
+            onClick={() => analysisTarget && onRetry({ ...analysisTarget, force: true })}
+          >
+            重新分析
+          </Button>
+        </div>
+      ) : !result ? (
+        <Alert type="warning" showIcon message="分析已完成，但没有返回结果内容" />
+      ) : (
+        <div>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-start',
+              gap: 12,
+              marginBottom: 12,
+            }}
+          >
+            <Typography.Title level={5} style={{ margin: 0 }}>
+              {result.headline || 'AI 分析结果'}
+            </Typography.Title>
+            <Space size={4} style={{ flexShrink: 0 }}>
+              {result.category && (
+                <Tag color="blue">
+                  {ANALYSIS_CATEGORY_ZH[result.category] || result.category}
+                </Tag>
+              )}
+              {result.confidence && (
+                <Tag
+                  color={
+                    result.confidence === 'high'
+                      ? 'green'
+                      : result.confidence === 'low'
+                        ? 'orange'
+                        : 'gold'
+                  }
+                >
+                  {ANALYSIS_CONFIDENCE_ZH[result.confidence] || result.confidence}
+                </Tag>
+              )}
+            </Space>
+          </div>
+          <Card size="small" title="根因定位" style={{ marginBottom: 12 }}>
+            <Text style={{ whiteSpace: 'pre-wrap' }}>{result.root_cause || '-'}</Text>
+            <Descriptions
+              size="small"
+              column={1}
+              style={{ marginTop: 12 }}
+              labelStyle={{ width: 84, whiteSpace: 'nowrap' }}
+            >
+              {result.failed_job && (
+                <Descriptions.Item label="失败 Job">{result.failed_job}</Descriptions.Item>
+              )}
+              {result.failed_step && (
+                <Descriptions.Item label="失败步骤">{result.failed_step}</Descriptions.Item>
+              )}
+              {result.error_signal && (
+                <Descriptions.Item label="关键报错">
+                  <Text type="danger" style={{ whiteSpace: 'pre-wrap' }}>
+                    {result.error_signal}
+                  </Text>
+                </Descriptions.Item>
+              )}
+            </Descriptions>
+          </Card>
+          {!!result.evidence?.length && (
+            <Card size="small" title="证据" style={{ marginBottom: 12 }}>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {result.evidence.map((item, index) => (
+                  <li key={`evidence-${index}`} style={{ marginBottom: 4 }}>
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {!!result.suggestions?.length && (
+            <Card size="small" title="处理建议">
+              <ol style={{ margin: 0, paddingLeft: 18 }}>
+                {result.suggestions.map((item, index) => (
+                  <li key={`suggestion-${index}`} style={{ marginBottom: 4 }}>
+                    {item}
+                  </li>
+                ))}
+              </ol>
+            </Card>
+          )}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              marginTop: 12,
+            }}
+          >
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {analysis.model ? `模型：${analysis.model}` : ''}
+              {analysis.updated_at ? ` · 更新于 ${fmtTime(analysis.updated_at)}` : ''}
+            </Text>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={isStarting}
+              onClick={() => analysisTarget && onRetry({ ...analysisTarget, force: true })}
+            >
+              重新分析
+            </Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  )
+})
+
+const RunAttemptsModal = memo(function RunAttemptsModal({
+  targetId,
+  attemptRun,
+  onClose,
+  onOpenAnalysis,
+  onStartAnalysis,
+}: {
+  targetId: number | undefined
+  attemptRun: { github_run_id: number; run_attempt: number } | null
+  onClose: () => void
+  onOpenAnalysis: (target: AnalysisTarget) => void
+  onStartAnalysis: (vars: AnalysisTarget & { force?: boolean }) => void
+}) {
+  const attemptsQuery = useQuery({
+    queryKey: ['image-build-monitor-run-attempts', targetId, attemptRun?.github_run_id],
+    queryFn: () => getRunAttempts(targetId!, attemptRun!.github_run_id),
+    enabled: !!targetId && !!attemptRun,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? []
+      return items.some(
+        (item) => item.analysis?.status === 'pending' || item.analysis?.status === 'analyzing',
+      )
+        ? 5000
+        : false
+    },
+  })
+
+  const sortedAttempts = useMemo(
+    () => [...(attemptsQuery.data?.items ?? [])].sort((a, b) => b.attempt - a.attempt),
+    [attemptsQuery.data?.items],
+  )
+
+  const githubRunId = attemptRun?.github_run_id
+  const attemptColumns: TableColumnsType<RunAttempt> = useMemo(
+    () => [
+      {
+        title: '尝试次数',
+        dataIndex: 'attempt',
+        width: 140,
+        render: (v: number, r) => (
+          <Space size={4} style={{ whiteSpace: 'nowrap' }}>
+            <Text strong>Attempt #{v}</Text>
+            {r.is_current && <Tag color="blue">当前</Tag>}
+          </Space>
+        ),
+      },
+      {
+        title: '状态',
+        dataIndex: 'conclusion',
+        width: 90,
+        render: (v: string | null) => (
+          <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>
+            {RUN_STATUS_ZH[v || ''] ?? v ?? '-'}
+          </Tag>
+        ),
+      },
+      {
+        title: '开始时间',
+        dataIndex: 'started_at',
+        width: 150,
+        render: (v: string | null) => (
+          <Text style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtTime(v)}</Text>
+        ),
+      },
+      {
+        title: '完成时间',
+        dataIndex: 'completed_at',
+        width: 150,
+        render: (v: string | null) => (
+          <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+            {fmtTime(v)}
+          </Text>
+        ),
+      },
+      {
+        title: 'AI 分析',
+        key: 'analysis',
+        width: 120,
+        render: (_, r) =>
+          targetId !== undefined && githubRunId !== undefined
+            ? renderAnalysisCell(
+                targetId,
+                githubRunId,
+                r.attempt,
+                r.conclusion,
+                r.analysis,
+                onOpenAnalysis,
+                onStartAnalysis,
+              )
+            : '-',
+      },
+      {
+        title: '链接',
+        dataIndex: 'url',
+        width: 90,
+        render: (v: string | null) =>
+          v ? (
+            <Button size="small" type="link" href={v} target="_blank" icon={<LinkOutlined />}>
+              GitHub
+            </Button>
+          ) : (
+            '-'
+          ),
+      },
+    ],
+    [githubRunId, onOpenAnalysis, onStartAnalysis, targetId],
+  )
+
+  return (
+    <Modal
+      title={`重跑记录 · #${attemptRun?.github_run_id ?? ''}`}
+      open={!!attemptRun}
+      onCancel={onClose}
+      footer={null}
+      width={860}
+      destroyOnClose
+    >
+      <Table
+        size="small"
+        rowKey="attempt"
+        loading={attemptsQuery.isFetching}
+        dataSource={sortedAttempts}
+        pagination={false}
+        scroll={{ x: 760 }}
+        columns={attemptColumns}
+      />
+    </Modal>
+  )
+})
+
 export default function ImageBuildMonitor() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -247,17 +1341,10 @@ export default function ImageBuildMonitor() {
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<MonitorTarget | null>(null)
   const [runTarget, setRunTarget] = useState<MonitorTarget | null>(null)
-  const [runBranch, setRunBranch] = useState<string | undefined>()
-  const [runPage, setRunPage] = useState(1)
-  const [runPageSize, setRunPageSize] = useState(20)
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null)
   const [detailAlertId, setDetailAlertId] = useState<number | null>(null)
   const [attemptRun, setAttemptRun] = useState<{ github_run_id: number; run_attempt: number } | null>(null)
-  const [analysisTarget, setAnalysisTarget] = useState<{
-    targetId: number
-    githubRunId: number
-    attempt: number
-  } | null>(null)
+  const [analysisTarget, setAnalysisTarget] = useState<AnalysisTarget | null>(null)
   const [alertStatus, setAlertStatus] = useState<string | undefined>('unresolved')
   const [alertType, setAlertType] = useState<string | undefined>()
   const [alertPage, setAlertPage] = useState(1)
@@ -266,12 +1353,10 @@ export default function ImageBuildMonitor() {
     [dayjs.Dayjs | null, dayjs.Dayjs | null] | null
   >(null)
   const [cronOpen, setCronOpen] = useState(false)
+  const [cronInitialValue, setCronInitialValue] = useState('')
   const [emailOpen, setEmailOpen] = useState(false)
   const [form] = Form.useForm()
-  const [cronForm] = Form.useForm()
   const [emailForm] = Form.useForm()
-  const cronFrequency = Form.useWatch('frequency', cronForm)
-  const cronValues = Form.useWatch([], cronForm)
 
   const overviewQuery = useQuery({
     queryKey: ['image-build-monitor-overview', days],
@@ -302,63 +1387,6 @@ export default function ImageBuildMonitor() {
         page_size: alertPageSize,
       }),
   })
-  const runsQuery = useQuery({
-    queryKey: ['image-build-monitor-runs', runTarget?.id, runBranch, runPage, runPageSize],
-    queryFn: () =>
-      getTargetRuns(runTarget!.id, {
-        branch: runBranch,
-        page: runPage,
-        page_size: runPageSize,
-    }),
-    enabled: !!runTarget,
-    refetchInterval: (query) => {
-      const items = query.state.data?.items ?? []
-      return items.some(
-        (item) => item.analysis?.status === 'pending' || item.analysis?.status === 'analyzing',
-      )
-        ? 5000
-        : false
-    },
-  })
-  const alertDetailQuery = useQuery({
-    queryKey: ['image-build-monitor-alert-detail', detailAlertId],
-    queryFn: () => getAlertDetail(detailAlertId!),
-    enabled: !!detailAlertId,
-  })
-  const attemptsQuery = useQuery({
-    queryKey: ['image-build-monitor-run-attempts', runTarget?.id, attemptRun?.github_run_id],
-    queryFn: () => getRunAttempts(runTarget!.id, attemptRun!.github_run_id),
-    enabled: !!runTarget && !!attemptRun,
-    refetchInterval: (query) => {
-      const items = query.state.data?.items ?? []
-      return items.some(
-        (item) => item.analysis?.status === 'pending' || item.analysis?.status === 'analyzing',
-      )
-        ? 5000
-        : false
-    },
-  })
-  const analysisQuery = useQuery({
-    queryKey: [
-      'image-build-monitor-run-analysis',
-      analysisTarget?.targetId,
-      analysisTarget?.githubRunId,
-      analysisTarget?.attempt,
-    ],
-    queryFn: () =>
-      getRunAnalysis(
-        analysisTarget!.targetId,
-        analysisTarget!.githubRunId,
-        analysisTarget!.attempt,
-      ),
-    enabled: !!analysisTarget,
-    refetchInterval: (query) => {
-      const analysis = query.state.data
-      return analysis && (analysis.status === 'pending' || analysis.status === 'analyzing')
-        ? 2000
-        : false
-    },
-  })
 
   const startAnalysisMutation = useMutation({
     mutationFn: (vars: {
@@ -384,13 +1412,19 @@ export default function ImageBuildMonitor() {
     onError: (e: Error) => message.error(`AI 分析提交失败：${e.message}`),
   })
 
-  const refreshAll = () => {
+  const { mutate: startAnalysisMutate } = startAnalysisMutation
+  const handleStartAnalysis = useCallback(
+    (vars: AnalysisTarget & { force?: boolean }) => startAnalysisMutate(vars),
+    [startAnalysisMutate],
+  )
+
+  const refreshAll = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['image-build-monitor-overview'] })
     queryClient.invalidateQueries({ queryKey: ['image-build-monitor-targets'] })
     queryClient.invalidateQueries({ queryKey: ['image-build-monitor-candidates'] })
     queryClient.invalidateQueries({ queryKey: ['image-build-monitor-alerts'] })
     queryClient.invalidateQueries({ queryKey: ['image-build-monitor-github-status'] })
-  }
+  }, [queryClient])
 
   const saveMutation = useMutation({
     mutationFn: async (values: TargetPayload & { id?: number }) => {
@@ -465,24 +1499,6 @@ export default function ImageBuildMonitor() {
     onError: (e: Error) => message.error(`删除失败：${e.message}`),
   })
 
-  const refreshRunsMutation = useMutation({
-    mutationFn: () =>
-      refreshTargetRuns(runTarget!.id, {
-        branch: runBranch,
-        page: runPage,
-        page_size: runPageSize,
-      }),
-    onSuccess: (res) => {
-      queryClient.setQueryData(
-        ['image-build-monitor-runs', runTarget?.id, runBranch, runPage, runPageSize],
-        res,
-      )
-      message.success(`已同步 ${res.synced_runs} 条最新运行记录`)
-      refreshAll()
-    },
-    onError: (e: Error) => message.error(`刷新失败：${e.message}`),
-  })
-
   const previewMutation = useMutation({
     mutationFn: (targetId?: number) => previewTestEmail({ target_id: targetId }),
     onSuccess: (res) => setPreview({ subject: res.subject, html: res.html }),
@@ -490,79 +1506,16 @@ export default function ImageBuildMonitor() {
   })
 
   const overview = overviewQuery.data
-  const targets = targetsQuery.data ?? []
-  const alerts = alertsQuery.data?.items ?? []
-
-  const renderAnalysisCell = (
-    targetId: number,
-    githubRunId: number,
-    attempt: number,
-    status: string | null | undefined,
-    analysis?: RunAnalysis | null,
-  ) => {
-    if (!FAILED_RUN_STATUSES.has(status || '')) {
-      return <Text type="secondary">-</Text>
-    }
-    const openAnalysis = () =>
-      setAnalysisTarget({ targetId, githubRunId, attempt })
-    if (analysis?.status === 'completed') {
-      return (
-        <Button
-          size="small"
-          type="link"
-          icon={<RobotOutlined />}
-          style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
-          onClick={openAnalysis}
-        >
-          查看AI分析
-        </Button>
-      )
-    }
-    if (analysis?.status === 'pending' || analysis?.status === 'analyzing') {
-      return (
-        <Button
-          size="small"
-          type="link"
-          icon={<SyncOutlined spin />}
-          style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
-          onClick={openAnalysis}
-        >
-          分析中
-        </Button>
-      )
-    }
-    if (analysis?.status === 'failed') {
-      return (
-        <Tooltip title={analysis.error || '分析失败，可重试'}>
-          <Button
-            size="small"
-            type="link"
-            danger
-            icon={<ReloadOutlined />}
-            style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
-            onClick={() =>
-              startAnalysisMutation.mutate({ targetId, githubRunId, attempt, force: true })
-            }
-          >
-            重试分析
-          </Button>
-        </Tooltip>
-      )
-    }
-    return (
-      <Button
-        size="small"
-        type="link"
-        icon={<RobotOutlined />}
-        style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
-        onClick={() =>
-          startAnalysisMutation.mutate({ targetId, githubRunId, attempt })
-        }
-      >
-        AI分析
-      </Button>
-    )
-  }
+  const targets = useMemo(() => targetsQuery.data ?? [], [targetsQuery.data])
+  const alerts = useMemo(() => alertsQuery.data?.items ?? [], [alertsQuery.data?.items])
+  const emailTargetOptions = useMemo(
+    () =>
+      targets.map((t) => ({
+        value: t.id,
+        label: `${t.repo_name} · ${t.workflow_name}`,
+      })),
+    [targets],
+  )
 
   const candidateOptions = useMemo(() => {
     const items = (candidatesQuery.data ?? []).filter(
@@ -614,7 +1567,7 @@ export default function ImageBuildMonitor() {
     }))
   }, [candidatesQuery.data, editing])
 
-  const openCreate = () => {
+  const openCreate = useCallback(() => {
     setEditing(null)
     form.resetFields()
     form.setFieldsValue({
@@ -633,15 +1586,14 @@ export default function ImageBuildMonitor() {
       cooldown_minutes: 60,
     })
     setModalOpen(true)
-  }
+  }, [form])
 
-  const openRuns = (row: MonitorTarget) => {
-    setRunBranch(undefined)
-    setRunPage(1)
+  const openRuns = useCallback((row: MonitorTarget) => {
     setRunTarget(row)
-  }
+  }, [])
 
-  const openEdit = (row: MonitorTarget) => {    setEditing(row)
+  const openEdit = useCallback((row: MonitorTarget) => {
+    setEditing(row)
     form.setFieldsValue({
       release_workflow_id: row.release_workflow_id,
       enabled: row.enabled,
@@ -660,382 +1612,317 @@ export default function ImageBuildMonitor() {
       cooldown_minutes: row.cooldown_minutes,
     })
     setModalOpen(true)
-  }
+  }, [form])
 
-  const openCronBuilder = () => {
+  const openCronBuilder = useCallback(() => {
     const current = (form.getFieldValue('schedule_cron') as string | undefined) || ''
-    cronForm.setFieldsValue({
-      frequency: current ? 'custom' : 'daily',
-      minute: 0,
-      time: dayjs().hour(2).minute(0).second(0),
-      weekdays: [1, 2, 3, 4, 5],
-      day: 1,
-      custom: current,
-    })
+    setCronInitialValue(current)
     setCronOpen(true)
-  }
+  }, [form])
 
-  const applyCron = async () => {
-    const values = await cronForm.validateFields()
-    const cron = buildCron(values)
-    if (!cron) {
-      message.warning('请填写 cron 表达式')
-      return
-    }
+  const applyCron = useCallback((cron: string) => {
     form.setFieldValue('schedule_cron', cron)
     setCronOpen(false)
-  }
+  }, [form])
 
-  const openEmailTest = () => {
+  const openEmailTest = useCallback(() => {
     const firstTarget = targets[0]
     emailForm.setFieldsValue({
       recipients: firstTarget?.notify_emails ?? [],
       target_id: firstTarget?.id,
     })
     setEmailOpen(true)
-  }
+  }, [emailForm, targets])
 
-  const targetColumns: TableColumnsType<MonitorTarget> = [
-    {
-      title: 'Workflow',
-      key: 'workflow',
-      render: (_, r) => (
-        <div>
-          <div style={{ fontWeight: 600 }}>{r.workflow_name}</div>
-          <Text type="secondary" style={{ fontSize: 12 }}>{r.workflow_path}</Text>
-        </div>
-      ),
-    },
-    {
-      title: '仓库',
-      key: 'repo',
-      render: (_, r) => `${r.repo_owner}/${r.repo_name}`,
-    },
-    {
-      title: '期望调度',
-      key: 'cron',
-      render: (_, r) => (
-        <div>
-          <Tag color={r.schedule_cron ? 'processing' : 'default'}>{r.schedule_cron || '未配置'}</Tag>
-          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>容忍 {r.grace_minutes} 分钟 · {r.timezone}</div>
-          <div style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-            监控窗口：{r.notify_window_enabled ? `${r.notify_window_start}-${r.notify_window_end}` : '全天'}
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: '收件人',
-      dataIndex: 'notify_emails',
-      render: (v: string[]) =>
-        v?.length ? (
-          <Tooltip title={v.join(', ')}>
-            <Tag icon={<MailOutlined />}>{v.length} 人</Tag>
-          </Tooltip>
-        ) : (
-          <Text type="secondary">未配置</Text>
-        ),
-    },
-    {
-      title: '最近运行',
-      key: 'latest',
-      render: (_, r) => {
-        if (!r.latest_run) return <Text type="secondary">暂无运行</Text>
-        return (
+  const { mutate: deleteTargetMutate } = deleteMutation
+  const targetColumns: TableColumnsType<MonitorTarget> = useMemo(
+    () => [
+      {
+        title: 'Workflow',
+        key: 'workflow',
+        render: (_, r) => (
           <div>
-            <Tag color={RUN_STATUS_COLOR[r.latest_run.status || ''] || 'default'}>
-              {RUN_STATUS_ZH[r.latest_run.status || ''] ?? r.latest_run.status ?? '-'}
-            </Tag>
+            <div style={{ fontWeight: 600 }}>{r.workflow_name}</div>
+            <Text type="secondary" style={{ fontSize: 12 }}>{r.workflow_path}</Text>
+          </div>
+        ),
+      },
+      {
+        title: '仓库',
+        key: 'repo',
+        render: (_, r) => `${r.repo_owner}/${r.repo_name}`,
+      },
+      {
+        title: '期望调度',
+        key: 'cron',
+        render: (_, r) => (
+          <div>
+            <Tag color={r.schedule_cron ? 'processing' : 'default'}>{r.schedule_cron || '未配置'}</Tag>
+            <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>容忍 {r.grace_minutes} 分钟 · {r.timezone}</div>
             <div style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-              {fmtTime(r.latest_run.created_at)} · {fmtDuration(r.latest_run.wall_duration)}
+              监控窗口：{r.notify_window_enabled ? `${r.notify_window_start}-${r.notify_window_end}` : '全天'}
             </div>
           </div>
-        )
+        ),
       },
-    },
-    {
-      title: '未恢复告警',
-      dataIndex: 'open_alert_count',
-      render: (v: number) => (
-        <Tag color={v > 0 ? 'error' : 'success'} style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {v}
-        </Tag>
-      ),
-    },
-    {
-      title: '状态',
-      dataIndex: 'enabled',
-      render: (v: boolean, r) => (
-        <Tooltip
-          title={
-            r.last_check_error
-              ? `最近检测异常：${r.last_check_error}`
-              : `最近成功：${fmtTime(r.last_check_success_at)}`
-          }
-        >
-          <Tag color={r.last_check_error ? 'warning' : v ? 'success' : 'default'}>
-            {r.last_check_error ? '检测异常' : v ? '监控中' : '已停用'}
+      {
+        title: '收件人',
+        dataIndex: 'notify_emails',
+        render: (v: string[]) =>
+          v?.length ? (
+            <Tooltip title={v.join(', ')}>
+              <Tag icon={<MailOutlined />}>{v.length} 人</Tag>
+            </Tooltip>
+          ) : (
+            <Text type="secondary">未配置</Text>
+          ),
+      },
+      {
+        title: '最近运行',
+        key: 'latest',
+        render: (_, r) => {
+          if (!r.latest_run) return <Text type="secondary">暂无运行</Text>
+          return (
+            <div>
+              <Tag color={RUN_STATUS_COLOR[r.latest_run.status || ''] || 'default'}>
+                {RUN_STATUS_ZH[r.latest_run.status || ''] ?? r.latest_run.status ?? '-'}
+              </Tag>
+              <div style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                {fmtTime(r.latest_run.created_at)} · {fmtDuration(r.latest_run.wall_duration)}
+              </div>
+            </div>
+          )
+        },
+      },
+      {
+        title: '未恢复告警',
+        dataIndex: 'open_alert_count',
+        render: (v: number) => (
+          <Tag color={v > 0 ? 'error' : 'success'} style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {v}
           </Tag>
-        </Tooltip>
-      ),
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      render: (_, r) => (
-        <Space size={4}>
-          <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => openRuns(r)}>
-            运行
-          </Button>
-          <Button size="small" type="link" icon={<EditOutlined />} onClick={() => openEdit(r)}>
-            编辑
-          </Button>
-          <Popconfirm
-            title="删除后历史告警也会一并删除，确认？"
-            onConfirm={() => deleteMutation.mutate(r.id)}
-          >
-            <Button size="small" type="link" danger icon={<DeleteOutlined />}>
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ]
-
-  const alertColumns: TableColumnsType<MonitorAlert> = [
-    {
-      title: '类型',
-      dataIndex: 'alert_type',
-      width: 110,
-      render: (v: string) => <Tag color={ALERT_TYPE_COLOR[v] || 'default'}>{ALERT_TYPE_ZH[v] || v}</Tag>,
-    },
-    {
-      title: '级别',
-      dataIndex: 'severity',
-      width: 80,
-      align: 'center',
-      render: (v: string) => {
-        const meta = SEVERITY_META[v] ?? {
-          icon: <InfoCircleOutlined />,
-          color: 'var(--text-tertiary)',
-          label: v || '未知',
-          desc: '未识别的告警级别',
-        }
-        return (
-          <Tooltip title={`${meta.label}（${v || '-'}）：${meta.desc}`}>
-            <span className={`severity-icon severity-${SEVERITY_META[v] ? v : 'unknown'}`}>
-              {meta.icon}
-            </span>
-          </Tooltip>
-        )
+        ),
       },
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 90,
-      render: (v: string) => <Tag color={STATUS_COLOR[v] || 'default'}>{STATUS_ZH[v] || v}</Tag>,
-    },
-    {
-      title: 'Workflow',
-      key: 'workflow',
-      width: 280,
-      ellipsis: { showTitle: true },
-      render: (_, r) => (
-        <div style={{ minWidth: 0 }}>
-          <Tooltip title={r.workflow_name}>
+      {
+        title: '状态',
+        dataIndex: 'enabled',
+        render: (v: boolean, r) => (
+          <Tooltip
+            title={
+              r.last_check_error
+                ? `最近检测异常：${r.last_check_error}`
+                : `最近成功：${fmtTime(r.last_check_success_at)}`
+            }
+          >
+            <Tag color={r.last_check_error ? 'warning' : v ? 'success' : 'default'}>
+              {r.last_check_error ? '检测异常' : v ? '监控中' : '已停用'}
+            </Tag>
+          </Tooltip>
+        ),
+      },
+      {
+        title: '操作',
+        key: 'actions',
+        render: (_, r) => (
+          <Space size={4}>
+            <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => openRuns(r)}>
+              运行
+            </Button>
+            <Button size="small" type="link" icon={<EditOutlined />} onClick={() => openEdit(r)}>
+              编辑
+            </Button>
+            <Popconfirm
+              title="删除后历史告警也会一并删除，确认？"
+              onConfirm={() => deleteTargetMutate(r.id)}
+            >
+              <Button size="small" type="link" danger icon={<DeleteOutlined />}>
+                删除
+              </Button>
+            </Popconfirm>
+          </Space>
+        ),
+      },
+    ],
+    [deleteTargetMutate, openEdit, openRuns],
+  )
+
+  const { mutate: alertActionMutate } = actionMutation
+  const alertColumns: TableColumnsType<MonitorAlert> = useMemo(
+    () => [
+      {
+        title: '类型',
+        dataIndex: 'alert_type',
+        width: 110,
+        render: (v: string) => <Tag color={ALERT_TYPE_COLOR[v] || 'default'}>{ALERT_TYPE_ZH[v] || v}</Tag>,
+      },
+      {
+        title: '级别',
+        dataIndex: 'severity',
+        width: 80,
+        align: 'center',
+        render: (v: string) => {
+          const meta = SEVERITY_META[v] ?? {
+            icon: <InfoCircleOutlined />,
+            color: 'var(--text-tertiary)',
+            label: v || '未知',
+            desc: '未识别的告警级别',
+          }
+          return (
+            <Tooltip title={`${meta.label}（${v || '-'}）：${meta.desc}`}>
+              <span className={`severity-icon severity-${SEVERITY_META[v] ? v : 'unknown'}`}>
+                {meta.icon}
+              </span>
+            </Tooltip>
+          )
+        },
+      },
+      {
+        title: '状态',
+        dataIndex: 'status',
+        width: 90,
+        render: (v: string) => <Tag color={STATUS_COLOR[v] || 'default'}>{STATUS_ZH[v] || v}</Tag>,
+      },
+      {
+        title: 'Workflow',
+        key: 'workflow',
+        width: 280,
+        ellipsis: { showTitle: true },
+        render: (_, r) => (
+          <div style={{ minWidth: 0 }}>
+            <Tooltip title={r.workflow_name}>
+              <div
+                style={{
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {r.workflow_name}
+              </div>
+            </Tooltip>
             <div
               style={{
-                fontWeight: 600,
+                fontSize: 12,
+                color: 'var(--text-tertiary)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}
             >
-              {r.workflow_name}
+              {r.repo_owner}/{r.repo_name}
             </div>
-          </Tooltip>
-          <div
-            style={{
-              fontSize: 12,
-              color: 'var(--text-tertiary)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {r.repo_owner}/{r.repo_name}
           </div>
-        </div>
-      ),
-    },
-    {
-      title: '告警内容',
-      key: 'title',
-      width: 100,
-      align: 'center',
-      render: (_, r) => (
-        <Button
-          size="small"
-          type="link"
-          icon={<InfoCircleOutlined />}
-          onClick={() => setDetailAlertId(r.id)}
-        >
-          详情
-        </Button>
-      ),
-    },
-    {
-      title: '首次发现',
-      dataIndex: 'first_detected_at',
-      width: 150,
-      render: (v: string) => fmtTime(v),
-    },
-    {
-      title: '通知',
-      key: 'notification',
-      width: 100,
-      render: (_, r) => {
-        if (!r.last_notified_at) return <Text type="secondary">未发送</Text>
-        return r.notification_success ? (
-          <Tooltip title={fmtTime(r.last_notified_at)}>
-            <Tag color="success">已发送</Tag>
-          </Tooltip>
-        ) : (
-          <Tooltip title={r.notification_error || '发送失败'}>
-            <Tag color="error">失败</Tag>
-          </Tooltip>
-        )
+        ),
       },
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 280,
-      render: (_, r) => (
-        <Space size={2} className="image-build-alert-actions">
-          {r.run_url && (
-            <Button
-              size="small"
-              type="link"
-              className="alert-action-run"
-              style={{ color: 'var(--brand-600)' }}
-              icon={<LinkOutlined />}
-              href={r.run_url}
-              target="_blank"
-            >
-              Run
-            </Button>
-          )}
-          {r.status === 'open' && (
-            <Button
-              size="small"
-              type="link"
-              className="alert-action-ack"
-              style={{ color: 'var(--status-warning)' }}
-              icon={<CheckOutlined />}
-              onClick={() => actionMutation.mutate({ action: 'ack', id: r.id })}
-            >
-              已知晓
-            </Button>
-          )}
-          {r.status !== 'resolved' && (
-            <Button
-              size="small"
-              type="link"
-              className="alert-action-resolve"
-              style={{ color: 'var(--status-success)' }}
-              icon={<CheckCircleOutlined />}
-              onClick={() => actionMutation.mutate({ action: 'resolve', id: r.id })}
-            >
-              恢复
-            </Button>
-          )}
+      {
+        title: '告警内容',
+        key: 'title',
+        width: 100,
+        align: 'center',
+        render: (_, r) => (
           <Button
             size="small"
             type="link"
-            className="alert-action-renotify"
-            style={{ color: 'var(--brand-600)' }}
-            icon={<BellOutlined />}
-            onClick={() => actionMutation.mutate({ action: 'renotify', id: r.id })}
+            icon={<InfoCircleOutlined />}
+            onClick={() => setDetailAlertId(r.id)}
           >
-            重发
+            详情
           </Button>
-        </Space>
-      ),
-    },
-  ]
+        ),
+      },
+      {
+        title: '首次发现',
+        dataIndex: 'first_detected_at',
+        width: 150,
+        render: (v: string) => fmtTime(v),
+      },
+      {
+        title: '通知',
+        key: 'notification',
+        width: 100,
+        render: (_, r) => {
+          if (!r.last_notified_at) return <Text type="secondary">未发送</Text>
+          return r.notification_success ? (
+            <Tooltip title={fmtTime(r.last_notified_at)}>
+              <Tag color="success">已发送</Tag>
+            </Tooltip>
+          ) : (
+            <Tooltip title={r.notification_error || '发送失败'}>
+              <Tag color="error">失败</Tag>
+            </Tooltip>
+          )
+        },
+      },
+      {
+        title: '操作',
+        key: 'actions',
+        width: 280,
+        render: (_, r) => (
+          <Space size={2} className="image-build-alert-actions">
+            {r.run_url && (
+              <Button
+                size="small"
+                type="link"
+                className="alert-action-run"
+                style={{ color: 'var(--brand-600)' }}
+                icon={<LinkOutlined />}
+                href={r.run_url}
+                target="_blank"
+              >
+                Run
+              </Button>
+            )}
+            {r.status === 'open' && (
+              <Button
+                size="small"
+                type="link"
+                className="alert-action-ack"
+                style={{ color: 'var(--status-warning)' }}
+                icon={<CheckOutlined />}
+                onClick={() => alertActionMutate({ action: 'ack', id: r.id })}
+              >
+                已知晓
+              </Button>
+            )}
+            {r.status !== 'resolved' && (
+              <Button
+                size="small"
+                type="link"
+                className="alert-action-resolve"
+                style={{ color: 'var(--status-success)' }}
+                icon={<CheckCircleOutlined />}
+                onClick={() => alertActionMutate({ action: 'resolve', id: r.id })}
+              >
+                恢复
+              </Button>
+            )}
+            <Button
+              size="small"
+              type="link"
+              className="alert-action-renotify"
+              style={{ color: 'var(--brand-600)' }}
+              icon={<BellOutlined />}
+              onClick={() => alertActionMutate({ action: 'renotify', id: r.id })}
+            >
+              重发
+            </Button>
+          </Space>
+        ),
+      },
+    ],
+    [alertActionMutate],
+  )
+
+  const handleCloseRunTarget = useCallback(() => setRunTarget(null), [])
+  const handleCloseDetailAlert = useCallback(() => setDetailAlertId(null), [])
+  const handleCloseCron = useCallback(() => setCronOpen(false), [])
+  const handleCloseAnalysis = useCallback(() => setAnalysisTarget(null), [])
+  const handleCloseAttemptRun = useCallback(() => setAttemptRun(null), [])
 
   return (
     <div>
-      <style>{`
-        .help-tip-icon {
-          color: var(--status-warning);
-          font-size: 15px;
-          cursor: help;
-          transition: color 0.2s ease, transform 0.2s ease, filter 0.2s ease;
-          filter: drop-shadow(0 1px 3px color-mix(in srgb, var(--status-warning) 35%, transparent));
-        }
-        .help-tip-icon:hover {
-          color: var(--status-warning);
-          transform: translateY(-1px) scale(1.12);
-          filter: brightness(1.08) drop-shadow(0 2px 6px color-mix(in srgb, var(--status-warning) 48%, transparent));
-        }
-        .severity-icon {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 16px;
-          line-height: 1;
-          cursor: help;
-          transition: transform 0.2s ease, filter 0.2s ease;
-        }
-        .severity-icon .anticon {
-          filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-primary) 20%, transparent));
-        }
-        .severity-critical {
-          color: var(--status-danger);
-          filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--status-danger) 35%, transparent));
-        }
-        .severity-warning {
-          color: var(--status-warning);
-          filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--status-warning) 34%, transparent));
-        }
-        .severity-unknown {
-          color: var(--text-tertiary);
-          filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--text-tertiary) 28%, transparent));
-        }
-        .severity-icon:hover {
-          transform: translateY(-1px) scale(1.18);
-          filter: brightness(1.08) drop-shadow(0 3px 7px color-mix(in srgb, var(--text-primary) 24%, transparent));
-        }
-        .image-build-alert-actions .ant-btn {
-          padding-inline: 6px;
-          border-radius: 6px;
-          transition: background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
-        }
-        .image-build-alert-actions .ant-btn:hover {
-          text-decoration: none;
-          transform: translateY(-1px);
-        }
-        .image-build-alert-actions .alert-action-run:hover {
-          background: color-mix(in srgb, var(--brand-600) 12%, transparent);
-          box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 20%, transparent);
-        }
-        .image-build-alert-actions .alert-action-ack:hover {
-          background: color-mix(in srgb, var(--status-warning) 12%, transparent);
-          box-shadow: 0 2px 6px color-mix(in srgb, var(--status-warning) 20%, transparent);
-        }
-        .image-build-alert-actions .alert-action-resolve:hover {
-          background: color-mix(in srgb, var(--status-success) 12%, transparent);
-          box-shadow: 0 2px 6px color-mix(in srgb, var(--status-success) 20%, transparent);
-        }
-        .image-build-alert-actions .alert-action-renotify:hover {
-          background: color-mix(in srgb, var(--brand-600) 12%, transparent);
-          box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 20%, transparent);
-        }
-      `}</style>
+      <style>{IMAGE_BUILD_MONITOR_STYLE}</style>
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <Typography.Title level={4} style={{ margin: 0 }}>镜像构建监控</Typography.Title>
@@ -1055,12 +1942,7 @@ export default function ImageBuildMonitor() {
             value={days}
             style={{ width: 120 }}
             onChange={setDays}
-            options={[
-              { value: 1, label: '近 1 天' },
-              { value: 7, label: '近 7 天' },
-              { value: 14, label: '近 14 天' },
-              { value: 30, label: '近 30 天' },
-            ]}
+            options={DAYS_OPTIONS}
           />
           <Button icon={<ReloadOutlined />} loading={overviewQuery.isRefetching} onClick={refreshAll}>刷新</Button>
           <Button
@@ -1269,7 +2151,7 @@ export default function ImageBuildMonitor() {
                 setAlertType(value)
                 setAlertPage(1)
               }}
-              options={Object.entries(ALERT_TYPE_ZH).map(([value, label]) => ({ value, label }))}
+              options={ALERT_TYPE_OPTIONS}
             />
             <Select
               allowClear
@@ -1280,7 +2162,7 @@ export default function ImageBuildMonitor() {
                 setAlertStatus(value)
                 setAlertPage(1)
               }}
-              options={Object.entries(STATUS_ZH).map(([value, label]) => ({ value, label }))}
+              options={STATUS_OPTIONS}
             />
             <Button size="small" icon={<ReloadOutlined />} loading={alertsQuery.isRefetching} disabled={alertsQuery.isLoading} onClick={() => alertsQuery.refetch()}>刷新</Button>
           </Space>
@@ -1309,7 +2191,7 @@ export default function ImageBuildMonitor() {
             style={{ width: 100 }}
             value={alertPageSize}
             showSearch={false}
-            options={[5, 10, 20, 50].map((size) => ({ value: size, label: `${size} 条/页` }))}
+            options={ALERT_PAGE_SIZE_OPTIONS}
             onChange={(value) => {
               setAlertPageSize(Number(value))
               setAlertPage(1)
@@ -1520,489 +2402,26 @@ export default function ImageBuildMonitor() {
         </Form>
       </Modal>
 
-      <Drawer
-        title={
-          <span style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {runTarget ? `${runTarget.workflow_name} · 最近运行` : '最近运行'}
-          </span>
-        }
-        open={!!runTarget}
-        onClose={() => setRunTarget(null)}
-        width="min(1440px, calc(100vw - 32px))"
-        extra={
-          <Button
-            size="small"
-            icon={<SyncOutlined />}
-            loading={refreshRunsMutation.isPending}
-            onClick={() => refreshRunsMutation.mutate()}
-          >
-            立即刷新
-          </Button>
-        }
-      >
-        {runTarget && (
-          <Descriptions
-            size="small"
-            column={2}
-            bordered
-            style={{ marginBottom: 16 }}
-            labelStyle={{ width: 96, whiteSpace: 'nowrap', background: 'var(--surface-subtle)' }}
-            contentStyle={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
-          >
-            <Descriptions.Item label="仓库">
-              <Tag color="blue">{runTarget.repo_owner}/{runTarget.repo_name}</Tag>
-            </Descriptions.Item>
-            <Descriptions.Item label="期望调度">
-              <Tag color={runTarget.schedule_cron ? 'processing' : 'default'}>
-                {runTarget.schedule_cron || '未配置'}
-              </Tag>
-              <Text type="secondary" style={{ marginLeft: 8 }}>{runTarget.timezone}</Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="最近检测">{fmtTime(runTarget.last_checked_at)}</Descriptions.Item>
-            <Descriptions.Item label="未恢复告警">
-              <Tag color={runTarget.open_alert_count > 0 ? 'error' : 'success'} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {runTarget.open_alert_count}
-              </Tag>
-            </Descriptions.Item>
-          </Descriptions>
-        )}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 12,
-            marginBottom: 12,
-            flexWrap: 'wrap',
-          }}
-        >
-          <Space>
-            <Text type="secondary">分支</Text>
-            <Select
-              allowClear
-              showSearch
-              placeholder="全部分支"
-              style={{ width: 260 }}
-              value={runBranch}
-              onChange={(value) => {
-                setRunBranch(value)
-                setRunPage(1)
-              }}
-              options={(runsQuery.data?.branches ?? []).map((b) => ({
-                value: b,
-                label: b,
-              }))}
-            />
-          </Space>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            共 {runsQuery.data?.total ?? 0} 条运行记录，按创建时间倒序
-          </Text>
-        </div>
-        <Table
-          rowKey="id"
-          size="small"
-          loading={runsQuery.isLoading}
-          dataSource={runsQuery.data?.items ?? []}
-          onRow={(r) => ({
-            style:
-              r.status === 'failure' ||
-              r.status === 'timed_out' ||
-              r.status === 'startup_failure'
-                ? { background: 'color-mix(in srgb, var(--status-danger) 12%, transparent)' }
-                : undefined,
-          })}
-          pagination={{
-            current: runPage,
-            pageSize: runPageSize,
-            total: runsQuery.data?.total ?? 0,
-            showSizeChanger: true,
-            pageSizeOptions: [10, 20, 50, 100],
-            showTotal: (total) => `共 ${total} 条`,
-            onChange: (page, pageSize) => {
-              setRunPage(page)
-              setRunPageSize(pageSize)
-            },
-          }}
-          scroll={{ x: 1360 }}
-          columns={[
-            {
-              title: 'Run',
-              key: 'run',
-              width: 220,
-              render: (_, r) => (
-                <div style={{ whiteSpace: 'nowrap' }}>
-                  <Space size={4}>
-                    <Text strong>#{r.github_run_id}</Text>
-                    {r.url && (
-                      <Button
-                        size="small"
-                        type="link"
-                        icon={<LinkOutlined />}
-                        href={r.url}
-                        target="_blank"
-                      >
-                        GitHub
-                      </Button>
-                    )}
-                  </Space>
-                  {r.commit_sha && (
-                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-                      {r.commit_sha.slice(0, 8)}
-                    </div>
-                  )}
-                  {r.is_rerun && (
-                    <div style={{ marginTop: 2 }}>
-                      <Tag color="warning" style={{ marginRight: 4 }}>
-                        重跑 #{r.run_attempt}
-                      </Tag>
-                      <Button
-                        size="small"
-                        type="link"
-                        style={{ padding: 0, height: 'auto', fontSize: 12 }}
-                        onClick={() =>
-                          setAttemptRun({
-                            github_run_id: r.github_run_id,
-                            run_attempt: r.run_attempt,
-                          })
-                        }
-                      >
-                        重跑记录
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ),
-            },
-            {
-              title: '状态',
-              dataIndex: 'status',
-              width: 100,
-              render: (v: string) => (
-                <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>
-                  {RUN_STATUS_ZH[v || ''] ?? v ?? '-'}
-                </Tag>
-              ),
-            },
-            {
-              title: 'AI 分析',
-              key: 'analysis',
-              width: 120,
-              render: (_, r) =>
-                renderAnalysisCell(
-                  runTarget!.id,
-                  r.github_run_id,
-                  r.run_attempt,
-                  r.status,
-                  r.analysis,
-                ),
-            },
-            {
-              title: '事件',
-              dataIndex: 'event',
-              width: 150,
-              render: (v: string) => (
-                <Tag color={v === 'schedule' ? 'blue' : 'default'}>{v || '-'}</Tag>
-              ),
-            },
-            {
-              title: '分支',
-              dataIndex: 'branch',
-              width: 190,
-              ellipsis: { showTitle: true },
-              render: (v: string) => (
-                <Tooltip title={v || '-'}>
-                  <Tag color={(v || '').startsWith('releases/') ? 'processing' : 'default'}>
-                    {v || '-'}
-                  </Tag>
-                </Tooltip>
-              ),
-            },
-            {
-              title: '创建时间',
-              dataIndex: 'created_at',
-              width: 140,
-              render: (v: string) => (
-                <Text style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtTime(v)}</Text>
-              ),
-            },
-            {
-              title: '完成时间',
-              dataIndex: 'completed_at',
-              width: 140,
-              render: (v: string) => (
-                <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-                  {fmtTime(v)}
-                </Text>
-              ),
-            },
-            {
-              title: 'Job 统计',
-              key: 'job_summary',
-              width: 260,
-              render: (_, r) => {
-                const s = r.job_summary ?? {}
-                const chip = (icon: string, value: number | undefined, color: string, label: string) => (
-                  <Tooltip title={label}>
-                    <span
-                      style={{
-                        display: 'inline-block',
-                        padding: '0 5px',
-                        borderRadius: 4,
-                        background: `color-mix(in srgb, ${color} 12%, transparent)`,
-                        color,
-                        fontWeight: 600,
-                        fontVariantNumeric: 'tabular-nums',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {icon} {value ?? 0}
-                    </span>
-                  </Tooltip>
-                )
-                return (
-                  <Space size={6} style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                    {chip('📦', s.total, 'var(--text-secondary)', '总 Job')}
-                    {chip('✅', s.success, 'var(--status-success)', '成功')}
-                    {chip('❌', s.failure, 'var(--status-danger)', '失败')}
-                    {chip('⏭', s.skipped, 'var(--text-tertiary)', '跳过')}
-                    {chip('➖', s.other, 'var(--status-warning)', '其他')}
-                  </Space>
-                )
-              },
-            },
-            {
-              title: '耗时',
-              dataIndex: 'wall_duration',
-              width: 90,
-              render: (v: number) => (
-                <Text style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text>
-              ),
-            },
-          ]}
-        />
-      </Drawer>
+      <TargetRunsDrawer
+        runTarget={runTarget}
+        onClose={handleCloseRunTarget}
+        onOpenAttempts={setAttemptRun}
+        onOpenAnalysis={setAnalysisTarget}
+        onStartAnalysis={handleStartAnalysis}
+        onRefreshParent={refreshAll}
+      />
 
-      <Drawer
-        title="告警详情"
-        open={!!detailAlertId}
-        onClose={() => setDetailAlertId(null)}
-        width={760}
-      >
-        {(() => {
-          const detail: AlertDetail | undefined = alertDetailQuery.data
-          if (alertDetailQuery.isFetching && !detail) {
-            return (
-              <div style={{ padding: '48px 0', textAlign: 'center' }}>
-                <Spin />
-              </div>
-            )
-          }
-          if (!detail) {
-            return (
-              <div style={{ padding: '48px 0', textAlign: 'center' }}>
-                <Empty description="暂无详情" />
-              </div>
-            )
-          }
-          const summary = detail.job_summary || {}
-          const run = detail.run
-          return (
-            <div>
-              <Descriptions
-                size="small"
-                column={2}
-                bordered
-                style={{ marginBottom: 16 }}
-                labelStyle={{ width: 96, whiteSpace: 'nowrap', background: 'var(--surface-subtle)' }}
-                contentStyle={{ fontVariantNumeric: 'tabular-nums' }}
-              >
-                <Descriptions.Item label="类型">
-                  <Tag color={ALERT_TYPE_COLOR[detail.alert_type] || 'default'}>
-                    {ALERT_TYPE_ZH[detail.alert_type] || detail.alert_type}
-                  </Tag>
-                </Descriptions.Item>
-                <Descriptions.Item label="状态">
-                  <Tag color={STATUS_COLOR[detail.status] || 'default'}>
-                    {STATUS_ZH[detail.status] || detail.status}
-                  </Tag>
-                </Descriptions.Item>
-                <Descriptions.Item label="Workflow" span={2}>{detail.workflow_name}</Descriptions.Item>
-                <Descriptions.Item label="仓库" span={2}>{detail.repo_owner}/{detail.repo_name}</Descriptions.Item>
-                <Descriptions.Item label="分支">{detail.branch || '-'}</Descriptions.Item>
-                <Descriptions.Item label="Event">{detail.event || '-'}</Descriptions.Item>
-                <Descriptions.Item label="首次发现">{fmtTime(detail.first_detected_at)}</Descriptions.Item>
-                <Descriptions.Item label="最近检测">{fmtTime(detail.last_detected_at)}</Descriptions.Item>
-                {run && (
-                  <>
-                    <Descriptions.Item label="Run">
-                      <Space size={4}>
-                        <Text strong>#{run.github_run_id}</Text>
-                        {run.url && (
-                          <Button size="small" type="link" icon={<LinkOutlined />} href={run.url} target="_blank">
-                            GitHub
-                          </Button>
-                        )}
-                      </Space>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="运行状态">
-                      <Tag color={RUN_STATUS_COLOR[run.status || ''] || 'default'}>
-                        {RUN_STATUS_ZH[run.status || ''] ?? run.status ?? '-'}
-                      </Tag>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="创建时间">{fmtTime(run.created_at)}</Descriptions.Item>
-                    <Descriptions.Item label="耗时">{fmtDuration(run.wall_duration)}</Descriptions.Item>
-                  </>
-                )}
-              </Descriptions>
+      <AlertDetailDrawer
+        detailAlertId={detailAlertId}
+        onClose={handleCloseDetailAlert}
+      />
 
-              {!!Object.keys(summary).length && (
-                <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
-                  {([
-                    ['total', '总 Job', 'var(--brand-600)'],
-                    ['success', '成功', 'var(--status-success)'],
-                    ['failure', '失败', 'var(--status-danger)'],
-                    ['skipped', '跳过', 'var(--text-tertiary)'],
-                    ['other', '其他', 'var(--status-warning)'],
-                  ] as const).map(([key, label, color]) => (
-                    <Card size="small" key={key} style={{ flex: 1, height: '100%', textAlign: 'center' }}>
-                      <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{label}</div>
-                      <div style={{ fontSize: 20, fontWeight: 600, color, fontVariantNumeric: 'tabular-nums' }}>{summary[key] ?? 0}</div>
-                    </Card>
-                  ))}
-                </div>
-              )}
-
-              {detail.alert_type === 'failure' ? (
-                detail.failed_jobs.length ? (
-                  <div>
-                    <Typography.Title level={5} style={{ marginTop: 0 }}>
-                      失败 Job（{detail.failed_jobs.length}）
-                    </Typography.Title>
-                    {detail.failed_jobs.map((job, index) => (
-                      <Card key={`${job.name}-${index}`} size="small" style={{ marginBottom: 10 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                          <Space size={6} wrap>
-                            <Text strong>{job.name}</Text>
-                            {(job.target || job.os || job.architecture) && (
-                              <Text type="secondary" style={{ fontSize: 12 }}>
-                                {[job.target, job.os, job.architecture].filter(Boolean).join(' / ')}
-                              </Text>
-                            )}
-                          </Space>
-                          <Space size={4}>
-                            <Tag color={RUN_STATUS_COLOR[job.status || ''] || 'default'}>
-                              {RUN_STATUS_ZH[job.status || ''] ?? job.status ?? '-'}
-                            </Tag>
-                            {job.url && (
-                              <Button size="small" type="link" icon={<LinkOutlined />} href={job.url} target="_blank">
-                                打开
-                              </Button>
-                            )}
-                          </Space>
-                        </div>
-                        {job.failed_steps.length ? (
-                          <div style={{ marginTop: 8 }}>
-                            <Text type="secondary" style={{ fontSize: 12 }}>失败步骤：</Text>
-                            <Space size={4} wrap>
-                              {job.failed_steps.map((step, stepIndex) => (
-                                <Tag key={`${step.name}-${stepIndex}`} color="error">
-                                  {step.name || '-'} {step.status ? `(${step.status})` : ''}
-                                </Tag>
-                              ))}
-                            </Space>
-                          </div>
-                        ) : (
-                          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
-                            未记录失败步骤，可点击「打开」查看 GitHub 日志。
-                          </Text>
-                        )}
-                      </Card>
-                    ))}
-                  </div>
-                ) : (
-                  <Alert
-                    type="info"
-                    showIcon
-                    message="暂无 Job 明细"
-                    description="该运行可能尚未同步 Job 数据，可点击上方 Run 链接到 GitHub 查看具体失败 Job 与日志。"
-                  />
-                )
-              ) : (
-                <Alert
-                  type="warning"
-                  showIcon
-                  message={ALERT_TYPE_ZH[detail.alert_type] || detail.alert_type}
-                  description={detail.message || '-'}
-                />
-              )}
-            </div>
-          )
-        })()}
-      </Drawer>
-
-      <Modal
-        title="可视化配置 Cron"
+      <CronBuilderModal
         open={cronOpen}
-        onCancel={() => setCronOpen(false)}
-        onOk={applyCron}
-        okText="应用"
-        destroyOnClose
-      >
-        <Form form={cronForm} layout="vertical" onValuesChange={() => cronForm.validateFields().catch(() => undefined)}>
-          <Form.Item name="frequency" label="执行频率" rules={[{ required: true }]}>
-            <Select
-              options={[
-                { value: 'hourly', label: '每小时' },
-                { value: 'daily', label: '每天' },
-                { value: 'weekly', label: '每周' },
-                { value: 'monthly', label: '每月' },
-                { value: 'custom', label: '自定义表达式' },
-              ]}
-            />
-          </Form.Item>
-
-          {cronFrequency === 'hourly' && (
-            <Form.Item name="minute" label="每小时第几分钟">
-              <InputNumber min={0} max={59} style={{ width: '100%' }} />
-            </Form.Item>
-          )}
-
-          {['daily', 'weekly', 'monthly'].includes(cronFrequency) && (
-            <Form.Item name="time" label="执行时间" rules={[{ required: true, message: '请选择执行时间' }]}>
-              <TimePicker format="HH:mm" style={{ width: '100%' }} minuteStep={5} />
-            </Form.Item>
-          )}
-
-          {cronFrequency === 'weekly' && (
-            <Form.Item name="weekdays" label="每周执行日" rules={[{ required: true, message: '请选择星期' }]}>
-              <Select mode="multiple" options={WEEKDAY_OPTIONS} />
-            </Form.Item>
-          )}
-
-          {cronFrequency === 'monthly' && (
-            <Form.Item name="day" label="每月几号" rules={[{ required: true }]}>
-              <InputNumber min={1} max={28} style={{ width: '100%' }} />
-            </Form.Item>
-          )}
-
-          {cronFrequency === 'custom' && (
-            <Form.Item
-              name="custom"
-              label="5 段 Cron 表达式"
-              rules={[{ required: true, message: '请输入 cron 表达式' }]}
-            >
-              <Input placeholder="分 时 日 月 周，例如 0 2 * * *" />
-            </Form.Item>
-          )}
-
-          <Alert
-            type="info"
-            showIcon
-            message={`将生成：${buildCron(cronValues || { frequency: cronFrequency }) || '-'}`}
-            description={cronValues ? describeCron(cronValues) : undefined}
-          />
-        </Form>
-      </Modal>
+        initialCron={cronInitialValue}
+        onCancel={handleCloseCron}
+        onApply={applyCron}
+      />
 
       <Modal
         title="发送测试告警邮件"
@@ -2042,10 +2461,7 @@ export default function ImageBuildMonitor() {
           <Form.Item name="target_id" label="邮件中的 Workflow（可选）">
             <Select
               allowClear
-              options={targets.map((t) => ({
-                value: t.id,
-                label: `${t.repo_name} · ${t.workflow_name}`,
-              }))}
+              options={emailTargetOptions}
               placeholder="不选择则使用默认仓库信息"
             />
           </Form.Item>
@@ -2087,270 +2503,20 @@ export default function ImageBuildMonitor() {
         />
       </Modal>
 
-      <Modal
-        title={`AI 分析 · #${analysisTarget?.githubRunId ?? ''} Attempt #${analysisTarget?.attempt ?? ''}`}
-        open={!!analysisTarget}
-        onCancel={() => setAnalysisTarget(null)}
-        footer={null}
-        width={780}
-        zIndex={1100}
-        destroyOnClose
-      >
-        {(() => {
-          const analysis = analysisQuery.data
-          if (analysisQuery.isLoading && !analysis) {
-            return (
-              <div style={{ padding: 32, textAlign: 'center' }}>
-                <Spin />
-              </div>
-            )
-          }
-          if (!analysis) {
-            return (
-              <Alert
-                type="info"
-                showIcon
-                message="暂无 AI 分析记录"
-                description="点击失败记录上的「AI分析」发起分析，分析完成后可在这里查看定位结论。"
-              />
-            )
-          }
-          if (analysis.status === 'pending' || analysis.status === 'analyzing') {
-            return (
-              <Alert
-                type="info"
-                showIcon
-                icon={<Spin size="small" />}
-                message="AI 分析中"
-                description="分析任务已在后台执行，可以关闭此窗口稍后回来查看结果，列表会自动刷新状态。"
-              />
-            )
-          }
-          if (analysis.status === 'failed') {
-            return (
-              <div>
-                <Alert
-                  type="error"
-                  showIcon
-                  message="AI 分析失败"
-                  description={analysis.error || '未知错误'}
-                />
-                <Button
-                  type="primary"
-                  icon={<ReloadOutlined />}
-                  style={{ marginTop: 12 }}
-                  loading={startAnalysisMutation.isPending}
-                  onClick={() =>
-                    analysisTarget &&
-                    startAnalysisMutation.mutate({ ...analysisTarget, force: true })
-                  }
-                >
-                  重新分析
-                </Button>
-              </div>
-            )
-          }
-          const result = analysis.result
-          if (!result) {
-            return <Alert type="warning" showIcon message="分析已完成，但没有返回结果内容" />
-          }
-          return (
-            <div>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'flex-start',
-                  gap: 12,
-                  marginBottom: 12,
-                }}
-              >
-                <Typography.Title level={5} style={{ margin: 0 }}>
-                  {result.headline || 'AI 分析结果'}
-                </Typography.Title>
-                <Space size={4} style={{ flexShrink: 0 }}>
-                  {result.category && (
-                    <Tag color="blue">
-                      {ANALYSIS_CATEGORY_ZH[result.category] || result.category}
-                    </Tag>
-                  )}
-                  {result.confidence && (
-                    <Tag
-                      color={
-                        result.confidence === 'high'
-                          ? 'green'
-                          : result.confidence === 'low'
-                            ? 'orange'
-                            : 'gold'
-                      }
-                    >
-                      {ANALYSIS_CONFIDENCE_ZH[result.confidence] || result.confidence}
-                    </Tag>
-                  )}
-                </Space>
-              </div>
-              <Card size="small" title="根因定位" style={{ marginBottom: 12 }}>
-                <Text style={{ whiteSpace: 'pre-wrap' }}>{result.root_cause || '-'}</Text>
-                <Descriptions
-                  size="small"
-                  column={1}
-                  style={{ marginTop: 12 }}
-                  labelStyle={{ width: 84, whiteSpace: 'nowrap' }}
-                >
-                  {result.failed_job && (
-                    <Descriptions.Item label="失败 Job">{result.failed_job}</Descriptions.Item>
-                  )}
-                  {result.failed_step && (
-                    <Descriptions.Item label="失败步骤">{result.failed_step}</Descriptions.Item>
-                  )}
-                  {result.error_signal && (
-                    <Descriptions.Item label="关键报错">
-                      <Text type="danger" style={{ whiteSpace: 'pre-wrap' }}>
-                        {result.error_signal}
-                      </Text>
-                    </Descriptions.Item>
-                  )}
-                </Descriptions>
-              </Card>
-              {!!result.evidence?.length && (
-                <Card size="small" title="证据" style={{ marginBottom: 12 }}>
-                  <ul style={{ margin: 0, paddingLeft: 18 }}>
-                    {result.evidence.map((item, index) => (
-                      <li key={`evidence-${index}`} style={{ marginBottom: 4 }}>
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
-              )}
-              {!!result.suggestions?.length && (
-                <Card size="small" title="处理建议">
-                  <ol style={{ margin: 0, paddingLeft: 18 }}>
-                    {result.suggestions.map((item, index) => (
-                      <li key={`suggestion-${index}`} style={{ marginBottom: 4 }}>
-                        {item}
-                      </li>
-                    ))}
-                  </ol>
-                </Card>
-              )}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 12,
-                  marginTop: 12,
-                }}
-              >
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  {analysis.model ? `模型：${analysis.model}` : ''}
-                  {analysis.updated_at ? ` · 更新于 ${fmtTime(analysis.updated_at)}` : ''}
-                </Text>
-                <Button
-                  icon={<ReloadOutlined />}
-                  loading={startAnalysisMutation.isPending}
-                  onClick={() =>
-                    analysisTarget &&
-                    startAnalysisMutation.mutate({ ...analysisTarget, force: true })
-                  }
-                >
-                  重新分析
-                </Button>
-              </div>
-            </div>
-          )
-        })()}
-      </Modal>
+      <RunAnalysisModal
+        analysisTarget={analysisTarget}
+        onClose={handleCloseAnalysis}
+        isStarting={startAnalysisMutation.isPending}
+        onRetry={handleStartAnalysis}
+      />
 
-      <Modal
-        title={`重跑记录 · #${attemptRun?.github_run_id ?? ''}`}
-        open={!!attemptRun}
-        onCancel={() => setAttemptRun(null)}
-        footer={null}
-        width={860}
-        destroyOnClose
-      >
-        <Table
-          size="small"
-          rowKey="attempt"
-          loading={attemptsQuery.isFetching}
-          dataSource={[...(attemptsQuery.data?.items ?? [])].sort(
-            (a, b) => b.attempt - a.attempt,
-          )}
-          pagination={false}
-          scroll={{ x: 760 }}
-          columns={[
-            {
-              title: '尝试次数',
-              dataIndex: 'attempt',
-              width: 140,
-              render: (v: number, r) => (
-                <Space size={4} style={{ whiteSpace: 'nowrap' }}>
-                  <Text strong>Attempt #{v}</Text>
-                  {r.is_current && <Tag color="blue">当前</Tag>}
-                </Space>
-              ),
-            },
-            {
-              title: '状态',
-              dataIndex: 'conclusion',
-              width: 90,
-              render: (v: string | null) => (
-                <Tag color={RUN_STATUS_COLOR[v || ''] || 'default'}>
-                  {RUN_STATUS_ZH[v || ''] ?? v ?? '-'}
-                </Tag>
-              ),
-            },
-            {
-              title: '开始时间',
-              dataIndex: 'started_at',
-              width: 150,
-              render: (v: string | null) => (
-                <Text style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtTime(v)}</Text>
-              ),
-            },
-            {
-              title: '完成时间',
-              dataIndex: 'completed_at',
-              width: 150,
-              render: (v: string | null) => (
-                <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-                  {fmtTime(v)}
-                </Text>
-              ),
-            },
-            {
-              title: 'AI 分析',
-              key: 'analysis',
-              width: 120,
-              render: (_, r) =>
-                runTarget && attemptRun
-                  ? renderAnalysisCell(
-                      runTarget.id,
-                      attemptRun.github_run_id,
-                      r.attempt,
-                      r.conclusion,
-                      r.analysis,
-                    )
-                  : '-',
-            },
-            {
-              title: '链接',
-              dataIndex: 'url',
-              width: 90,
-              render: (v: string | null) =>
-                v ? (
-                  <Button size="small" type="link" href={v} target="_blank" icon={<LinkOutlined />}>
-                    GitHub
-                  </Button>
-                ) : (
-                  '-'
-                ),
-            },
-          ]}
-        />
-      </Modal>
+      <RunAttemptsModal
+        targetId={runTarget?.id}
+        attemptRun={attemptRun}
+        onClose={handleCloseAttemptRun}
+        onOpenAnalysis={setAnalysisTarget}
+        onStartAnalysis={handleStartAnalysis}
+      />
     </div>
   )
 }

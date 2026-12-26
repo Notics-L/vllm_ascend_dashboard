@@ -39,7 +39,7 @@ let ctx: CanvasRenderingContext2D | null = null
 function resolveColor(expr: string, fallback: string): string {
   if (typeof document === 'undefined') return fallback
   try {
-    if (!probe) {
+    if (!probe || !probe.isConnected) {
       probe = document.createElement('span')
       probe.setAttribute('aria-hidden', 'true')
       probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;'
@@ -74,6 +74,8 @@ function build(): ChartPalette {
   const success = t('var(--status-success)', isDark ? '#5addbb' : '#107451')
   const warning = t('var(--status-warning)', isDark ? '#ffbf71' : '#a85a06')
   const danger = t('var(--status-danger)', isDark ? '#ff8995' : '#c53748')
+  const textTertiary = t('var(--text-tertiary)', isDark ? '#a1b2cf' : '#64748d')
+  const surface = t('var(--surface-raised)', isDark ? '#1d293e' : '#ffffff')
   const hues = (isDark ? DARK_HUES : LIGHT_HUES)
   return {
     isDark,
@@ -84,37 +86,59 @@ function build(): ChartPalette {
     warning,
     danger,
     info: t('var(--brand-500)', isDark ? '#8dbbff' : '#3484f2'),
-    neutral: t('var(--text-tertiary)', isDark ? '#a1b2cf' : '#64748d'),
+    neutral: textTertiary,
     grid: t('color-mix(in srgb, var(--border-subtle) 80%, transparent)', isDark ? 'rgba(255,255,255,0.08)' : '#e3e9f1'),
     axis: t('var(--border-strong)', isDark ? 'rgba(255,255,255,0.22)' : '#cbd5e1'),
     text: t('var(--text-primary)', isDark ? '#f0f5ff' : '#0f172a'),
     textSecondary: t('var(--text-secondary)', isDark ? '#c4d2e8' : '#415575'),
-    textTertiary: t('var(--text-tertiary)', isDark ? '#a1b2cf' : '#64748d'),
-    surface: t('var(--surface-raised)', isDark ? '#1d293e' : '#ffffff'),
-    tooltipBg: t('var(--surface-raised)', isDark ? '#1d293e' : '#ffffff'),
+    textTertiary,
+    surface,
+    tooltipBg: surface,
     tooltipBorder: t('var(--border-subtle)', isDark ? 'rgba(255,255,255,0.11)' : '#e3e9f1'),
   }
 }
 
+const paletteCache = new Map<string, ChartPalette>()
 let cached: ChartPalette | null = null
 let cachedKey = ''
+let observedKey = ''
+let pendingRafId: number | null = null
 
 function themeKey() {
   if (typeof document === 'undefined') return ''
   const root = document.documentElement
-  return `${root.dataset.workspaceTheme ?? ''}|${root.style.getPropertyValue('--accent-base')}`
+  const workspaceTheme = root.dataset.workspaceTheme ?? ''
+  const accent = root.style.getPropertyValue('--accent-base').trim()
+  return `${workspaceTheme}|${accent}`
 }
+
+function getOrBuildPalette(key: string): ChartPalette {
+  const existing = paletteCache.get(key)
+  if (existing) return existing
+  const built = build()
+  paletteCache.set(key, built)
+  return built
+}
+
 const listeners = new Set<() => void>()
 let observer: MutationObserver | null = null
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
   if (!observer && typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+    observedKey = themeKey()
     observer = new MutationObserver(() => {
+      // Ignore unrelated inline style mutations on <html> when neither theme nor accent changed.
+      if (themeKey() === observedKey) return
+      if (pendingRafId !== null) return
       // Wait a frame so stylesheet-driven tokens have settled.
-      requestAnimationFrame(() => {
-        cached = build()
-        cachedKey = themeKey()
+      pendingRafId = requestAnimationFrame(() => {
+        pendingRafId = null
+        const settledKey = themeKey()
+        if (settledKey === observedKey) return
+        observedKey = settledKey
+        cached = getOrBuildPalette(settledKey)
+        cachedKey = settledKey
         listeners.forEach(fn => fn())
       })
     })
@@ -122,9 +146,15 @@ function subscribe(listener: () => void) {
   }
   return () => {
     listeners.delete(listener)
-    if (listeners.size === 0 && observer) {
-      observer.disconnect()
-      observer = null
+    if (listeners.size === 0) {
+      if (pendingRafId !== null) {
+        cancelAnimationFrame(pendingRafId)
+        pendingRafId = null
+      }
+      if (observer) {
+        observer.disconnect()
+        observer = null
+      }
     }
   }
 }
@@ -132,7 +162,7 @@ function subscribe(listener: () => void) {
 export function getChartPalette(): ChartPalette {
   const key = themeKey()
   if (!cached || key !== cachedKey) {
-    cached = build()
+    cached = getOrBuildPalette(key)
     cachedKey = key
   }
   return cached

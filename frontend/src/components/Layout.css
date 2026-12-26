@@ -1,44 +1,19 @@
 /* Keep the header, tabs and columns still when switching to a taller page. */
-html:has(.app-shell) {
+:root {
   --app-header-height: 60px;
+}
+
+html {
   scrollbar-gutter: stable;
   scroll-behavior: auto;
-  background:
-    var(--canvas-wash, radial-gradient(ellipse 60% 420px at 10% 0, color-mix(in srgb, var(--accent-base, var(--brand-600)) 7%, transparent), transparent 70%)),
-    var(--surface-canvas);
-  background-repeat: no-repeat;
-  scroll-padding-block-start: calc(var(--app-header-height) + 12px);
+  scroll-padding-block-start: calc(var(--app-header-height) + 76px);
 }
 
-:root[data-workspace-theme="realDark"]:has(.app-shell) {
-  background:
-    var(--canvas-wash, radial-gradient(ellipse 60% 420px at 10% 0, color-mix(in srgb, var(--accent-base, var(--brand-500)) 14%, transparent), transparent 70%)),
-    var(--surface-canvas);
-  background-repeat: no-repeat;
-}
-
-/* Let the root canvas gradient paint edge-to-edge across the reserved scrollbar gutter. */
-body:has(.app-shell) {
-  background: transparent;
-}
-
-/* Keep keyboard focus and anchor jumps visible beneath sticky page command bars (WCAG 2.4.11). */
-html:has(.ws-command-bar--sticky, .ws-sticky-host) {
-  scroll-padding-block-start: calc(var(--app-header-height, 60px) + 76px);
-}
-
-/* Chromium uses the body's track when body overflow propagates to the viewport. */
-:is(html, body):has(.app-shell)::-webkit-scrollbar-track {
-  margin-top: calc(var(--app-header-height) + 4px);
-  margin-bottom: 4px;
-}
-
-.app-shell.ant-pro-layout,
-[data-workspace-theme="realDark"] .app-shell.ant-pro-layout {
+.app-shell.ant-pro-layout {
   --workspace-gap: clamp(20px, 2vw, 32px);
   isolation: isolate;
   min-height: 100vh;
-  background: transparent;
+  background-color: var(--surface-canvas);
 }
 
 .skip-link {
@@ -68,14 +43,15 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   background: transparent;
 }
 
-/* ProLayout mix fixed header shell — sole chrome glass surface */
+/* ProLayout mix fixed header shell — solid opaque chrome with crisp hairline (zero scroll backdrop-filter readback) */
 .app-shell .ant-pro-layout-header-fixed-header {
   height: var(--app-header-height) !important;
   line-height: normal !important;
   padding: 0 !important;
-  background: var(--chrome-surface, color-mix(in srgb, var(--surface-raised) 82%, transparent)) !important;
+  background: var(--chrome-surface, #ffffff) !important;
   border-bottom: 1px solid var(--hairline, var(--border-subtle));
-  backdrop-filter: var(--chrome-blur, blur(14px) saturate(140%));
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   box-shadow: none;
   z-index: 130 !important;
 }
@@ -179,7 +155,7 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
 .app-top-nav-item.is-active {
   color: var(--brand-text, var(--brand-700));
   font-weight: 600;
-  background: color-mix(in srgb, var(--brand-500) 7%, transparent);
+  background: var(--accent-nav-active-bg);
   box-shadow: inset 0 -2px 0 var(--brand-600);
 }
 
@@ -333,7 +309,7 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   margin-top: var(--app-header-height);
   height: calc(100dvh - var(--app-header-height));
   border-right: 1px solid var(--hairline, var(--border-subtle));
-  background: var(--sider-surface, color-mix(in srgb, var(--surface-raised) 72%, var(--surface-canvas))) !important;
+  background: var(--sider-surface, #fcfdfe) !important;
   box-shadow: none;
   backdrop-filter: none;
   /* Width transitions resize every table and chart on every frame. */
@@ -464,7 +440,7 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   position: relative;
   font-weight: 600;
   color: var(--brand-text, var(--brand-700));
-  background-color: color-mix(in srgb, var(--brand-500) 10%, transparent);
+  background-color: var(--accent-nav-selected-bg);
   box-shadow: none;
 }
 
@@ -482,7 +458,7 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
 
 /* Press tint only — zero scale bounce */
 .app-shell :is(.app-top-nav-item, .app-nav .ant-menu-item, .app-nav .ant-menu-submenu-title):not(.ant-menu-item-disabled, .ant-menu-item-selected, .is-active):active {
-  background-color: color-mix(in srgb, var(--brand-500) 10%, transparent);
+  background-color: var(--accent-nav-selected-bg);
 }
 
 .app-nav .ant-menu-root :is(.ant-menu-item, .ant-menu-submenu-title):focus-visible {
@@ -559,7 +535,7 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
   z-index: 1;
 }
 
-.app-content:where(:has(> .page-context)) {
+.app-content.app-content--with-context {
   padding-top: 16px;
 }
 
@@ -711,16 +687,16 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
 
 /* Minimal dark-theme adjustments (tokens carry chrome, sider, controls, and focus ring) */
 [data-workspace-theme="realDark"] .app-shell .ant-pro-layout-header-fixed-header {
-  background: var(--chrome-surface, color-mix(in srgb, var(--surface-canvas) 82%, transparent)) !important;
+  background: var(--chrome-surface, #141e30) !important;
 }
 
 [data-workspace-theme="realDark"] .app-shell .ant-pro-sider.ant-layout-sider {
-  background: var(--sider-surface, color-mix(in srgb, var(--surface-canvas) 70%, var(--surface-raised))) !important;
+  background: var(--sider-surface, #121b2a) !important;
   box-shadow: none;
 }
 
 [data-workspace-theme="realDark"] .app-top-nav-item.is-active {
-  background: color-mix(in srgb, var(--brand-500) 11%, transparent);
+  background: var(--accent-nav-active-bg);
   box-shadow: inset 0 -2px 0 var(--brand-500);
 }
 
@@ -743,7 +719,7 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
 
 [data-workspace-theme="realDark"] .app-header .header-action-button:hover {
   background: var(--brand-100);
-  border-color: color-mix(in srgb, var(--brand-500) 40%, var(--border-subtle));
+  border-color: var(--accent-hover-border);
   color: var(--brand-text, var(--brand-700));
 }
 
@@ -760,7 +736,7 @@ html:has(.ws-command-bar--sticky, .ws-sticky-host) {
 
 [data-workspace-theme="realDark"] .app-header .header-search-button:hover .header-search-kbd,
 [data-workspace-theme="realDark"] .app-header .header-search-button:focus-visible .header-search-kbd {
-  border-color: color-mix(in srgb, var(--brand-500) 36%, var(--border-subtle));
+  border-color: var(--accent-hover-border);
   background: var(--brand-100);
   color: var(--brand-text, var(--brand-700));
 }

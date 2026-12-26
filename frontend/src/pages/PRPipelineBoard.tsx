@@ -1,13 +1,12 @@
 import { responseErrorText } from '../utils/requestError'
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, Tabs, Table, Tag, Space, message, Spin, Typography, Avatar, Tooltip, Badge, Select, Input, Empty } from 'antd'
+import { Button, Card, Tabs, Table, Tag, Space, message, Spin, Typography, Avatar, Tooltip, Badge, Select, Input, Empty } from 'antd'
 import { LoadingRing, LoadingState } from '../components/LoadingFeedback'
 import { PullRequestOutlined, SyncOutlined, DashboardOutlined, AppstoreOutlined, UnorderedListOutlined, BarChartOutlined, TeamOutlined, ClockCircleOutlined, BranchesOutlined, CloseCircleOutlined, EditOutlined, InfoCircleOutlined, ArrowRightOutlined } from '@ant-design/icons'
 import * as hooks from '../hooks/usePRPipeline'
 import type { PullRequestResponse, PRPipelineContributor } from '../services/prPipeline'
 import dayjs from 'dayjs'
-import GlassAction from '../components/GlassAction'
 import { useChartPalette, chartTooltipStyle, type ChartPalette } from '../utils/chartPalette'
 import './PRPipelineBoard.css'
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer, ReferenceLine, Cell } from 'recharts'
@@ -225,22 +224,43 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
   const { data, isLoading } = hooks.usePRPipelineOverview(period)
   const palette = useChartPalette()
 
+  const stageStats = useMemo(() => {
+    const stages = Object.entries(data?.pipeline_stage_distribution ?? {})
+    const totalStageCount = stages.reduce((sum, [, count]) => sum + count, 0)
+    const activeStages = stages.filter(([stage]) => ACTIVE_PIPELINE_STAGES.has(stage))
+    const activeStageTotal = activeStages.reduce((sum, [, count]) => sum + count, 0)
+    const topActiveStage = activeStages.reduce<[string, number] | null>(
+      (best, curr) => (curr[1] > (best?.[1] ?? 0) ? curr : best),
+      null,
+    )
+    const ciFailedCount = data?.pipeline_stage_distribution?.ci_failed ?? 0
+    const bottleneckCount = (topActiveStage?.[1] ?? 0)
+      + (topActiveStage && topActiveStage[0] !== 'ci_failed' ? ciFailedCount : 0)
+    const bottleneckPct = activeStageTotal > 0 ? Math.round((bottleneckCount / activeStageTotal) * 100) : 0
+    const maxStageCount = stages.reduce((max, [, count]) => Math.max(max, count), 0)
+    return {
+      stages,
+      totalStageCount,
+      activeStageTotal,
+      topActiveStage,
+      ciFailedCount,
+      bottleneckPct,
+      maxStageCount,
+    }
+  }, [data?.pipeline_stage_distribution])
+
   if (isLoading) return <LoadingState />
   if (!data) return <div className="pr-state-center"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" /></div>
 
-  const stages = Object.entries(data.pipeline_stage_distribution ?? {})
-  const totalStageCount = stages.reduce((sum, [, count]) => sum + count, 0)
-  const activeStages = stages.filter(([stage]) => ACTIVE_PIPELINE_STAGES.has(stage))
-  const activeStageTotal = activeStages.reduce((sum, [, count]) => sum + count, 0)
-  const topActiveStage = activeStages.reduce<[string, number] | null>(
-    (best, curr) => (curr[1] > (best?.[1] ?? 0) ? curr : best),
-    null,
-  )
-  const ciFailedCount = data.pipeline_stage_distribution?.ci_failed ?? 0
-  const bottleneckCount = (topActiveStage?.[1] ?? 0)
-    + (topActiveStage && topActiveStage[0] !== 'ci_failed' ? ciFailedCount : 0)
-  const bottleneckPct = activeStageTotal > 0 ? Math.round((bottleneckCount / activeStageTotal) * 100) : 0
-  const maxStageCount = stages.reduce((max, [, count]) => Math.max(max, count), 0)
+  const {
+    stages,
+    totalStageCount,
+    activeStageTotal,
+    topActiveStage,
+    ciFailedCount,
+    bottleneckPct,
+    maxStageCount,
+  } = stageStats
 
   const stageColor = (stage: string) => stageColorFromPalette(stage, palette)
   const currentBacklogTone = backlogTone(data.backlog_index)
@@ -527,29 +547,55 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
   )
 })
 
-const KanbanTab = memo(function KanbanTab({ onDrillDown }: Pick<PeriodTabProps, 'onDrillDown'>) {
+interface KanbanTabProps {
+  kanbanState: string
+  onKanbanStateChange: (value: string) => void
+  includeDraft: boolean
+  onIncludeDraftChange: (value: boolean) => void
+  onDrillDown: (filters: DrillDownFilters) => void
+}
+
+const KANBAN_STATE_OPTIONS = [
+  { value: 'open', label: '开启' },
+  { value: 'all', label: '全部' },
+]
+
+const KANBAN_DRAFT_OPTIONS = [
+  { value: 'no', label: '否' },
+  { value: 'yes', label: '是' },
+]
+
+const KanbanTab = memo(function KanbanTab({
+  kanbanState,
+  onKanbanStateChange,
+  includeDraft,
+  onIncludeDraftChange,
+  onDrillDown,
+}: KanbanTabProps) {
   const navigate = useNavigate()
   const palette = useChartPalette()
-  const [kanbanState, setKanbanState] = useState<string>('open')
-  const [includeDraft, setIncludeDraft] = useState<boolean>(false)
   const { data, isLoading } = hooks.usePRPipelineKanban(kanbanState, includeDraft, 20)
-  const stageColor = (stage: string) => stageColorFromPalette(stage, palette)
+
+  const handleCardClick = useCallback(
+    (prNumber: number) => {
+      navigate(`/pr-pipeline/${prNumber}`)
+    },
+    [navigate],
+  )
+
+  const { visibleColumns, visiblePRCount } = useMemo(() => {
+    if (!data) return { visibleColumns: [] as Array<(typeof STAGE_COLUMNS)[number]>, visiblePRCount: 0 }
+    const cols = STAGE_COLUMNS.filter((stage) => {
+      const prs = data[stage] || []
+      return !(prs.length === 0 && kanbanState === 'open' && stage !== 'submitted')
+    })
+    const count = cols.reduce((sum, stage) => sum + (data[stage]?.length || 0), 0)
+    return { visibleColumns: cols, visiblePRCount: count }
+  }, [data, kanbanState])
 
   if (isLoading) return <LoadingState />
 
-  const handleCardClick = (prNumber: number) => {
-    navigate(`/pr-pipeline/${prNumber}`)
-  }
-
-  const visibleColumns = data
-    ? STAGE_COLUMNS.filter((stage) => {
-        const prs = data[stage] || []
-        return !(prs.length === 0 && kanbanState === 'open' && stage !== 'submitted')
-      })
-    : []
-  const visiblePRCount = data
-    ? visibleColumns.reduce((sum, stage) => sum + (data[stage]?.length || 0), 0)
-    : 0
+  const stageColor = (stage: string) => stageColorFromPalette(stage, palette)
 
   return (
     <div className="ws-stack">
@@ -557,23 +603,17 @@ const KanbanTab = memo(function KanbanTab({ onDrillDown }: Pick<PeriodTabProps, 
         <div className="ws-command-bar__start">
           <Select
             value={kanbanState}
-            onChange={setKanbanState}
+            onChange={onKanbanStateChange}
             style={{ width: 120 }}
-            options={[
-              { value: 'open', label: '开启' },
-              { value: 'all', label: '全部' },
-            ]}
+            options={KANBAN_STATE_OPTIONS}
           />
           <Space>
             <Text>包含草稿：</Text>
             <Select
               value={includeDraft ? 'yes' : 'no'}
-              onChange={(v) => setIncludeDraft(v === 'yes')}
+              onChange={(v) => onIncludeDraftChange(v === 'yes')}
               style={{ width: 80 }}
-              options={[
-                { value: 'no', label: '否' },
-                { value: 'yes', label: '是' },
-              ]}
+              options={KANBAN_DRAFT_OPTIONS}
             />
           </Space>
         </div>
@@ -590,9 +630,8 @@ const KanbanTab = memo(function KanbanTab({ onDrillDown }: Pick<PeriodTabProps, 
         <div className="pr-state-center"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" /></div>
       ) : (
         <div className="pr-kanban-board">
-          {STAGE_COLUMNS.map((stage) => {
+          {visibleColumns.map((stage) => {
             const prs = data[stage] || []
-            if (prs.length === 0 && kanbanState === 'open' && stage !== 'submitted') return null
             return (
               <div key={stage} className="pr-kanban-col">
                 <div
@@ -630,48 +669,60 @@ const KanbanTab = memo(function KanbanTab({ onDrillDown }: Pick<PeriodTabProps, 
                     </Text>
                   )}
                   {prs.map((pr: PullRequestResponse) => (
-                    <Card
+                    <div
                       key={pr.id}
-                      size="small"
-                      variant="borderless"
-                      hoverable
+                      role="button"
+                      tabIndex={0}
                       className="pr-kanban-card"
+                      style={{ padding: 12 }}
                       onClick={() => handleCardClick(pr.pr_number)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          handleCardClick(pr.pr_number)
+                        }
+                      }}
                     >
-                      <div style={{ marginBottom: 4 }}>
-                        <Text strong ellipsis style={{ maxWidth: 240, display: 'inline-block' }}>
-                          {pr.title}
-                        </Text>
+                      <div
+                        title={pr.title}
+                        style={{
+                          marginBottom: 4,
+                          fontWeight: 600,
+                          color: 'var(--text-primary)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {pr.title}
                       </div>
                       <div style={{ marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
                         <Avatar size={16} src={pr.author_avatar_url}>
                           {pr.author?.[0]?.toUpperCase()}
                         </Avatar>
-                        <Text style={{ fontSize: 12 }}>#{pr.pr_number}</Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>{pr.author}</Text>
+                        <span style={{ fontSize: 12, color: 'var(--text-primary)' }}>#{pr.pr_number}</span>
+                        <span style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pr.author}</span>
                       </div>
-                      <div style={{ marginBottom: 4 }}>
-                        <Space size={4} wrap>
-                          {pr.is_draft && <Tag color="gold" style={{ fontSize: 11 }}>草稿</Tag>}
-                          {pr.review_status && (
-                            <Tag color={REVIEW_STATUS_COLORS[pr.review_status] || 'default'} style={{ fontSize: 11 }}>
-                              {REVIEW_STATUS_LABELS[pr.review_status] || pr.review_status}
-                            </Tag>
-                          )}
-                          {pr.ci_status && (
-                            <Tag color={CI_STATUS_COLORS[pr.ci_status] || 'default'} style={{ fontSize: 11 }}>
-                              {CI_STATUS_LABELS[pr.ci_status] || pr.ci_status}
-                            </Tag>
-                          )}
-                          {pr.labels?.slice(0, 2).map((label: string) => (
-                            <Tag key={label} style={{ fontSize: 11 }}>{label}</Tag>
-                          ))}
-                        </Space>
+                      <div style={{ marginBottom: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                        {pr.is_draft && <Tag color="gold" style={{ fontSize: 11, marginInlineEnd: 0 }}>草稿</Tag>}
+                        {pr.review_status && (
+                          <Tag color={REVIEW_STATUS_COLORS[pr.review_status] || 'default'} style={{ fontSize: 11, marginInlineEnd: 0 }}>
+                            {REVIEW_STATUS_LABELS[pr.review_status] || pr.review_status}
+                          </Tag>
+                        )}
+                        {pr.ci_status && (
+                          <Tag color={CI_STATUS_COLORS[pr.ci_status] || 'default'} style={{ fontSize: 11, marginInlineEnd: 0 }}>
+                            {CI_STATUS_LABELS[pr.ci_status] || pr.ci_status}
+                          </Tag>
+                        )}
+                        {pr.labels?.slice(0, 2).map((label: string) => (
+                          <Tag key={label} style={{ fontSize: 11, marginInlineEnd: 0 }}>{label}</Tag>
+                        ))}
                       </div>
-                      <Text type="secondary" style={{ fontSize: 11 }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
                         {dayjs(pr.created_at).fromNow()}
-                      </Text>
-                    </Card>
+                      </span>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -751,25 +802,20 @@ const ListResults = memo(function ListResults({ filters, page, pageSize, onPageC
         if (!record.ci_started_at && !record.ci_completed_at) {
           return tag
         }
-        const tooltipContent = (
-          <div>
-            {record.ci_started_at && (
-              <div>开始: {dayjs(record.ci_started_at).format('YYYY-MM-DD HH:mm:ss')}</div>
-            )}
-            {record.ci_completed_at && (
-              <div>结束: {dayjs(record.ci_completed_at).format('YYYY-MM-DD HH:mm:ss')}</div>
+        const tooltipLines: string[] = []
+        if (record.ci_started_at) {
+          tooltipLines.push(`开始: ${dayjs(record.ci_started_at).format('YYYY-MM-DD HH:mm:ss')}`)
+        }
+        if (record.ci_completed_at) {
+          tooltipLines.push(`结束: ${dayjs(record.ci_completed_at).format('YYYY-MM-DD HH:mm:ss')}`)
+        }
+        return (
+          <div style={{ cursor: 'help' }} title={tooltipLines.join('\n')}>
+            {tag}
+            {record.ci_duration_hours != null && (
+              <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{formatHours(record.ci_duration_hours)}</div>
             )}
           </div>
-        )
-        return (
-          <Tooltip title={tooltipContent}>
-            <div style={{ cursor: 'help' }}>
-              {tag}
-              {record.ci_duration_hours != null && (
-                <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{formatHours(record.ci_duration_hours)}</div>
-              )}
-            </div>
-          </Tooltip>
         )
       },
     },
@@ -779,20 +825,18 @@ const ListResults = memo(function ListResults({ filters, page, pageSize, onPageC
       key: 'npu_demand',
       width: 100,
       render: (demand: number, record: PullRequestResponse) => (
-        <Tooltip
-          title={(
-            <div>
-              <div>待执行/执行中 NPU 任务：{record.pending_npu_jobs || 0} 个</div>
-              <div>计划资源：{record.planned_npu || 0} 卡</div>
-              <div>当前已分配：{record.allocated_npu || 0} 卡</div>
-              <div>仍需资源：{demand || 0} 卡</div>
-            </div>
-          )}
+        <Tag
+          color={demand > 0 ? 'orange' : 'default'}
+          style={{ cursor: 'help' }}
+          title={[
+            `待执行/执行中 NPU 任务：${record.pending_npu_jobs || 0} 个`,
+            `计划资源：${record.planned_npu || 0} 卡`,
+            `当前已分配：${record.allocated_npu || 0} 卡`,
+            `仍需资源：${demand || 0} 卡`,
+          ].join('\n')}
         >
-          <Tag color={demand > 0 ? 'orange' : 'default'}>
-            {demand || 0} 卡
-          </Tag>
-        </Tooltip>
+          {demand || 0} 卡
+        </Tag>
       ),
     },
     {
@@ -1001,43 +1045,78 @@ const ListTab = memo(function ListTab({ filters, onFiltersChange, page, pageSize
   )
 })
 
+const METRIC_SHORT_NAMES: Record<string, string> = {
+  first_response_hours: '首次响应',
+  review_to_approval_hours: 'Review→通过',
+  ci_duration_hours: 'CI耗时',
+  merge_hours: '合并时间',
+  total_cycle_hours: '总周期',
+}
+
+interface MetricRowItem {
+  label: ReactNode
+  key: string
+  metric?: { p50: number | null; p90: number | null; avg: number | null; count: number } | null
+}
+
+const PERCENTILE_TABLE_COLUMNS = [
+  { title: '指标', dataIndex: 'label', key: 'label', width: 132 },
+  { title: 'P50', key: 'p50', width: 68, align: 'right' as const, className: 'pr-num', render: (_: unknown, row: MetricRowItem) => formatHours(row.metric?.p50 ?? null) },
+  { title: 'P90', key: 'p90', width: 68, align: 'right' as const, className: 'pr-num', render: (_: unknown, row: MetricRowItem) => formatHours(row.metric?.p90 ?? null) },
+  { title: '平均值', key: 'avg', width: 72, align: 'right' as const, className: 'pr-num', render: (_: unknown, row: MetricRowItem) => formatHours(row.metric?.avg ?? null) },
+  { title: '数量', key: 'count', width: 62, align: 'right' as const, className: 'pr-num', render: (_: unknown, row: MetricRowItem) => row.metric?.count || 0 },
+]
+
 const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabProps) {
   const { data, isLoading } = hooks.usePRPipelineMetrics(period)
   const palette = useChartPalette()
+  const tooltipStyle = useMemo(() => chartTooltipStyle(palette), [palette])
+
+  const metricRows: MetricRowItem[] = useMemo(
+    () =>
+      data
+        ? [
+            { label: <MetricTitle title="首次响应" definitionKey="first_response" />, key: 'first_response_hours', metric: data.first_response_hours },
+            { label: <MetricTitle title="Review → 通过" definitionKey="review_to_approval" />, key: 'review_to_approval_hours', metric: data.review_to_approval_hours },
+            { label: <MetricTitle title="CI 耗时" definitionKey="ci_duration" />, key: 'ci_duration_hours', metric: data.ci_duration_hours },
+            { label: <MetricTitle title="合并时间" definitionKey="merge_hours" />, key: 'merge_hours', metric: data.merge_hours },
+            { label: <MetricTitle title="总周期" definitionKey="total_cycle" />, key: 'total_cycle_hours', metric: data.total_cycle_hours },
+          ]
+        : [],
+    [data],
+  )
+
+  const percentileChartData = useMemo(
+    () =>
+      metricRows.map((r) => ({
+        name: METRIC_SHORT_NAMES[r.key] || r.key,
+        P50: r.metric?.p50 ?? 0,
+        P90: r.metric?.p90 ?? 0,
+        均值: r.metric?.avg ?? 0,
+      })),
+    [metricRows],
+  )
+
+  const { survivalChartData, p50Day, p90Day } = useMemo(() => {
+    const chartData = (data?.survival_distribution || []).map((p) => ({ day: p.day, percent: p.cumulative_percent }))
+    return {
+      survivalChartData: chartData,
+      p50Day: chartData.find((p) => p.percent >= 50)?.day ?? null,
+      p90Day: chartData.find((p) => p.percent >= 90)?.day ?? null,
+    }
+  }, [data?.survival_distribution])
+
+  const slowestChartData = useMemo(
+    () =>
+      (data?.slowest_prs || []).map((p) => ({
+        name: `#${p.pr_number} ${p.title.length > 28 ? p.title.slice(0, 28) + '…' : p.title}`,
+        hours: p.hours,
+      })),
+    [data?.slowest_prs],
+  )
 
   if (isLoading) return <LoadingState />
   if (!data) return <div className="pr-state-center"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" /></div>
-
-  const metricRows = [
-    { label: <MetricTitle title="首次响应" definitionKey="first_response" />, key: 'first_response_hours', metric: data.first_response_hours },
-    { label: <MetricTitle title="Review → 通过" definitionKey="review_to_approval" />, key: 'review_to_approval_hours', metric: data.review_to_approval_hours },
-    { label: <MetricTitle title="CI 耗时" definitionKey="ci_duration" />, key: 'ci_duration_hours', metric: data.ci_duration_hours },
-    { label: <MetricTitle title="合并时间" definitionKey="merge_hours" />, key: 'merge_hours', metric: data.merge_hours },
-    { label: <MetricTitle title="总周期" definitionKey="total_cycle" />, key: 'total_cycle_hours', metric: data.total_cycle_hours },
-  ]
-
-  const shortName: Record<string, string> = {
-    first_response_hours: '首次响应',
-    review_to_approval_hours: 'Review→通过',
-    ci_duration_hours: 'CI耗时',
-    merge_hours: '合并时间',
-    total_cycle_hours: '总周期',
-  }
-  const percentileChartData = metricRows.map((r) => ({
-    name: shortName[r.key] || r.key,
-    P50: r.metric?.p50 ?? 0,
-    P90: r.metric?.p90 ?? 0,
-    均值: r.metric?.avg ?? 0,
-  }))
-
-  const survivalChartData = (data.survival_distribution || []).map((p) => ({ day: p.day, percent: p.cumulative_percent }))
-  const p50Day = survivalChartData.find((p) => p.percent >= 50)?.day ?? null
-  const p90Day = survivalChartData.find((p) => p.percent >= 90)?.day ?? null
-
-  const slowestChartData = (data.slowest_prs || []).map((p) => ({
-    name: `#${p.pr_number} ${p.title.length > 28 ? p.title.slice(0, 28) + '…' : p.title}`,
-    hours: p.hours,
-  }))
 
   const metricsBacklogTone = backlogTone(data.backlog_index)
   const metricsMergeTone = data.merge_rate >= 0.6 ? 'success' : 'warning'
@@ -1056,8 +1135,8 @@ const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabPr
             <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
             <XAxis dataKey="day" tickFormatter={(d) => `${d}d`} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={{ stroke: palette.axis }} tickLine={false} />
             <YAxis domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={false} tickLine={false} />
-            <RechartsTooltip formatter={(v) => `${Math.round(Number(v))}%`} labelFormatter={(d) => `${d} 天内`} contentStyle={chartTooltipStyle(palette)} />
-            <Area type="monotone" dataKey="percent" stroke={palette.brand} strokeWidth={2} fill="url(#survivalGrad)" name="累计合并率" />
+            <RechartsTooltip formatter={(v) => `${Math.round(Number(v))}%`} labelFormatter={(d) => `${d} 天内`} contentStyle={tooltipStyle} />
+            <Area type="monotone" dataKey="percent" stroke={palette.brand} strokeWidth={2} fill="url(#survivalGrad)" name="累计合并率" isAnimationActive={false} />
             {p50Day !== null && <ReferenceLine x={p50Day} stroke={palette.success} strokeDasharray="4 4" label={{ value: `P50 ${p50Day}d`, position: 'top', fill: palette.success, fontSize: 11 }} />}
             {p90Day !== null && <ReferenceLine x={p90Day} stroke={palette.warning} strokeDasharray="4 4" label={{ value: `P90 ${p90Day}d`, position: 'top', fill: palette.warning, fontSize: 11 }} />}
           </AreaChart>
@@ -1074,8 +1153,8 @@ const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabPr
             <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} horizontal={false} />
             <XAxis type="number" tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={{ stroke: palette.axis }} tickLine={false} />
             <YAxis type="category" dataKey="name" width={200} tick={{ fontSize: 11, fill: palette.textSecondary }} axisLine={false} tickLine={false} />
-            <RechartsTooltip formatter={(v) => formatHours(Number(v))} contentStyle={chartTooltipStyle(palette)} cursor={{ fill: palette.brandSoft }} />
-            <Bar dataKey="hours" name="合并耗时" radius={[0, 4, 4, 0]} maxBarSize={22}>
+            <RechartsTooltip formatter={(v) => formatHours(Number(v))} contentStyle={tooltipStyle} cursor={{ fill: palette.brandSoft }} />
+            <Bar dataKey="hours" name="合并耗时" radius={[0, 4, 4, 0]} maxBarSize={22} isAnimationActive={false}>
               {slowestChartData.map((entry, i) => (
                 <Cell key={i} fill={entry.hours >= 72 ? palette.danger : entry.hours >= 24 ? palette.warning : palette.success} />
               ))}
@@ -1143,11 +1222,11 @@ const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabPr
                   <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
                   <XAxis dataKey="name" tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={{ stroke: palette.axis }} tickLine={false} />
                   <YAxis tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={false} tickLine={false} />
-                  <RechartsTooltip formatter={(v) => formatHours(Number(v))} contentStyle={chartTooltipStyle(palette)} cursor={{ fill: palette.brandSoft }} />
+                  <RechartsTooltip formatter={(v) => formatHours(Number(v))} contentStyle={tooltipStyle} cursor={{ fill: palette.brandSoft }} />
                   <Legend wrapperStyle={{ color: palette.textSecondary }} />
-                  <Bar dataKey="P50" fill={palette.brand} radius={[4, 4, 0, 0]} maxBarSize={36} />
-                  <Bar dataKey="P90" fill={palette.warning} radius={[4, 4, 0, 0]} maxBarSize={36} />
-                  <Bar dataKey="均值" fill={palette.success} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                  <Bar dataKey="P50" fill={palette.brand} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
+                  <Bar dataKey="P90" fill={palette.warning} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
+                  <Bar dataKey="均值" fill={palette.success} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -1157,13 +1236,7 @@ const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabPr
                 rowKey="key"
                 pagination={false}
                 size="small"
-                columns={[
-                  { title: '指标', dataIndex: 'label', key: 'label', width: 132 },
-                  { title: 'P50', key: 'p50', width: 68, align: 'right' as const, className: 'pr-num', render: (_, row) => formatHours(row.metric?.p50) },
-                  { title: 'P90', key: 'p90', width: 68, align: 'right' as const, className: 'pr-num', render: (_, row) => formatHours(row.metric?.p90) },
-                  { title: '平均值', key: 'avg', width: 72, align: 'right' as const, className: 'pr-num', render: (_, row) => formatHours(row.metric?.avg) },
-                  { title: '数量', key: 'count', width: 62, align: 'right' as const, className: 'pr-num', render: (_, row) => row.metric?.count || 0 },
-                ]}
+                columns={PERCENTILE_TABLE_COLUMNS}
               />
             </div>
           </div>
@@ -1184,6 +1257,48 @@ const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabPr
     </div>
   )
 })
+
+const REVIEWER_COLUMNS = [
+  {
+    title: '评审人',
+    key: 'username',
+    width: 180,
+    render: (_: unknown, record: PRPipelineContributor) => renderAvatar(record.username, record.avatar_url, record.avatar_base64),
+  },
+  {
+    title: '公司',
+    key: 'company',
+    width: 80,
+    render: (_: unknown, record: PRPipelineContributor) => {
+      if (!record.company) return <Text type="secondary">—</Text>
+      return <Tag color="blue">{record.company}</Tag>
+    },
+  },
+  {
+    title: <MetricTitle title="Review 数量" definitionKey="review_count" />,
+    dataIndex: 'review_count',
+    key: 'review_count',
+    width: 120,
+    align: 'right' as const,
+    className: 'pr-num',
+    sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.review_count - b.review_count,
+  },
+  {
+    title: <MetricTitle title="平均首次响应" definitionKey="avg_first_response_contrib" />,
+    dataIndex: 'avg_first_response_hours',
+    key: 'avg_first_response_hours',
+    width: 150,
+    align: 'right' as const,
+    className: 'pr-num',
+    render: (hours: number | null) => formatHours(hours),
+    sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => (a.avg_first_response_hours || 0) - (b.avg_first_response_hours || 0),
+  },
+]
+
+const COMPANY_FILTER_OPTIONS = [
+  { value: '华为', label: '华为' },
+  { value: 'none', label: '未标注' },
+]
 
 const ContributorsTab = memo(function ContributorsTab({ period, onDrillDown }: PeriodTabProps) {
   const [authorCompany, setAuthorCompany] = useState<string | undefined>(undefined)
@@ -1212,102 +1327,68 @@ const ContributorsTab = memo(function ContributorsTab({ period, onDrillDown }: P
   const reviewers = reviewerData?.items || []
   const reviewerTotal = reviewerData?.total || 0
 
-  const authorColumns = [
-    {
-      title: '作者',
-      key: 'username',
-      width: 260,
-      render: (_: unknown, record: PRPipelineContributor) => renderAvatar(record.username, record.avatar_url, record.avatar_base64, record.primary_email),
-    },
-    {
-      title: '公司',
-      key: 'company',
-      width: 80,
-      render: (_: unknown, record: PRPipelineContributor) => {
-        if (!record.company) return <Text type="secondary">—</Text>
-        return <Tag color="blue">{record.company}</Tag>
+  const authorColumns = useMemo(
+    () => [
+      {
+        title: '作者',
+        key: 'username',
+        width: 260,
+        render: (_: unknown, record: PRPipelineContributor) => renderAvatar(record.username, record.avatar_url, record.avatar_base64, record.primary_email),
       },
-    },
-    {
-      title: <MetricTitle title="PR 数量" definitionKey="pr_count" />,
-      dataIndex: 'pr_count',
-      key: 'pr_count',
-      width: 100,
-      align: 'right' as const,
-      className: 'pr-num',
-      sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.pr_count - b.pr_count,
-      render: (val: number, record: PRPipelineContributor) => (
-        <a onClick={() => onDrillDown({ author: record.username })}>{val}</a>
-      ),
-    },
-    {
-      title: <MetricTitle title="已合并" definitionKey="merged_count_contrib" />,
-      dataIndex: 'merged_count',
-      key: 'merged_count',
-      width: 100,
-      align: 'right' as const,
-      className: 'pr-num',
-      sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.merged_count - b.merged_count,
-      render: (val: number, record: PRPipelineContributor) => (
-        <a onClick={() => onDrillDown({ author: record.username, state: 'merged' })}>{val}</a>
-      ),
-    },
-    {
-      title: <MetricTitle title="新增行数" definitionKey="lines_added" />,
-      dataIndex: 'lines_added',
-      key: 'lines_added',
-      width: 120,
-      align: 'right' as const,
-      className: 'pr-num',
-      sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.lines_added - b.lines_added,
-    },
-    {
-      title: <MetricTitle title="删除行数" definitionKey="lines_removed" />,
-      dataIndex: 'lines_removed',
-      key: 'lines_removed',
-      width: 120,
-      align: 'right' as const,
-      className: 'pr-num',
-      sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.lines_removed - b.lines_removed,
-    },
-  ]
-
-  const reviewerColumns = [
-    {
-      title: '评审人',
-      key: 'username',
-      width: 180,
-      render: (_: unknown, record: PRPipelineContributor) => renderAvatar(record.username, record.avatar_url, record.avatar_base64),
-    },
-    {
-      title: '公司',
-      key: 'company',
-      width: 80,
-      render: (_: unknown, record: PRPipelineContributor) => {
-        if (!record.company) return <Text type="secondary">—</Text>
-        return <Tag color="blue">{record.company}</Tag>
+      {
+        title: '公司',
+        key: 'company',
+        width: 80,
+        render: (_: unknown, record: PRPipelineContributor) => {
+          if (!record.company) return <Text type="secondary">—</Text>
+          return <Tag color="blue">{record.company}</Tag>
+        },
       },
-    },
-    {
-      title: <MetricTitle title="Review 数量" definitionKey="review_count" />,
-      dataIndex: 'review_count',
-      key: 'review_count',
-      width: 120,
-      align: 'right' as const,
-      className: 'pr-num',
-      sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.review_count - b.review_count,
-    },
-    {
-      title: <MetricTitle title="平均首次响应" definitionKey="avg_first_response_contrib" />,
-      dataIndex: 'avg_first_response_hours',
-      key: 'avg_first_response_hours',
-      width: 150,
-      align: 'right' as const,
-      className: 'pr-num',
-      render: (hours: number | null) => formatHours(hours),
-      sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => (a.avg_first_response_hours || 0) - (b.avg_first_response_hours || 0),
-    },
-  ]
+      {
+        title: <MetricTitle title="PR 数量" definitionKey="pr_count" />,
+        dataIndex: 'pr_count',
+        key: 'pr_count',
+        width: 100,
+        align: 'right' as const,
+        className: 'pr-num',
+        sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.pr_count - b.pr_count,
+        render: (val: number, record: PRPipelineContributor) => (
+          <a onClick={() => onDrillDown({ author: record.username })}>{val}</a>
+        ),
+      },
+      {
+        title: <MetricTitle title="已合并" definitionKey="merged_count_contrib" />,
+        dataIndex: 'merged_count',
+        key: 'merged_count',
+        width: 100,
+        align: 'right' as const,
+        className: 'pr-num',
+        sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.merged_count - b.merged_count,
+        render: (val: number, record: PRPipelineContributor) => (
+          <a onClick={() => onDrillDown({ author: record.username, state: 'merged' })}>{val}</a>
+        ),
+      },
+      {
+        title: <MetricTitle title="新增行数" definitionKey="lines_added" />,
+        dataIndex: 'lines_added',
+        key: 'lines_added',
+        width: 120,
+        align: 'right' as const,
+        className: 'pr-num',
+        sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.lines_added - b.lines_added,
+      },
+      {
+        title: <MetricTitle title="删除行数" definitionKey="lines_removed" />,
+        dataIndex: 'lines_removed',
+        key: 'lines_removed',
+        width: 120,
+        align: 'right' as const,
+        className: 'pr-num',
+        sorter: (a: PRPipelineContributor, b: PRPipelineContributor) => a.lines_removed - b.lines_removed,
+      },
+    ],
+    [onDrillDown],
+  )
 
   return (
     <div className="ws-bento-7-5 ws-bento-align-start">
@@ -1322,10 +1403,7 @@ const ContributorsTab = memo(function ContributorsTab({ period, onDrillDown }: P
             style={{ width: 130 }}
             value={authorCompany}
             onChange={(val) => { setAuthorCompany(val); setAuthorPage(1); }}
-            options={[
-              { value: '华为', label: '华为' },
-              { value: 'none', label: '未标注' },
-            ]}
+            options={COMPANY_FILTER_OPTIONS}
           />
         }
       >
@@ -1359,16 +1437,13 @@ const ContributorsTab = memo(function ContributorsTab({ period, onDrillDown }: P
             style={{ width: 130 }}
             value={reviewerCompany}
             onChange={(val) => { setReviewerCompany(val); setReviewerPage(1); }}
-            options={[
-              { value: '华为', label: '华为' },
-              { value: 'none', label: '未标注' },
-            ]}
+            options={COMPANY_FILTER_OPTIONS}
           />
         }
       >
         <div className="ws-table-scroll" tabIndex={0}>
           <Table
-            columns={reviewerColumns}
+            columns={REVIEWER_COLUMNS}
             dataSource={reviewers}
             loading={reviewerFetching || reviewerData !== reviewerResponse}
             tableLayout="fixed"
@@ -1413,29 +1488,32 @@ const SyncButton = memo(function SyncButton({ daysBack }: { daysBack: number }) 
   }
 
   return (
-    <GlassAction
+    <Button
+      type="primary"
       icon={isSyncing ? <LoadingRing /> : <SyncOutlined />}
       aria-busy={isSyncing}
       disabled={isSyncing}
       onClick={handleSync}
+      style={{
+        minWidth: 116,
+        height: 36,
+        paddingInline: 16,
+        fontWeight: 600,
+        boxShadow: 'var(--action-shadow)',
+      }}
     >
       {isSyncing ? '同步中…' : '同步数据'}
-    </GlassAction>
+    </Button>
   )
 })
-
-// Commit the tab selection first. Ant keeps visited panels mounted, so this
-// only defers their first mount and never clears filters on a return visit.
-function DeferredPanel({ children }: { children: ReactNode }) {
-  const ready = useDeferredValue(true, false)
-  return ready ? children : <LoadingState />
-}
 
 const PRPipelineBoard = () => {
   const [activeTab, setActiveTab] = useState('overview')
   const [overviewPeriod, setOverviewPeriod] = useState(30)
   const [metricsPeriod, setMetricsPeriod] = useState(30)
   const [contributorsPeriod, setContributorsPeriod] = useState(30)
+  const [kanbanState, setKanbanState] = useState<string>('open')
+  const [kanbanIncludeDraft, setKanbanIncludeDraft] = useState<boolean>(false)
   const [listFilters, setListFilters] = useState<DrillDownFilters>({})
   const [listPage, setListPage] = useState(1)
   const [listPageSize, setListPageSize] = useState(20)
@@ -1453,7 +1531,8 @@ const PRPipelineBoard = () => {
     setActiveTab('list')
   }, [handleFiltersChange])
 
-  // Keep pane elements referentially stable when only the active key changes.
+  // Render only the active tab cleanly so inactive heavy panels (180-card kanban,
+  // tables, 3 Recharts views) are not kept mounted simultaneously.
   const tabItems = useMemo(() => [
     {
       key: 'overview',
@@ -1463,7 +1542,9 @@ const PRPipelineBoard = () => {
             <span>概览</span>
           </Space>
       ),
-      children: <OverviewTab period={overviewPeriod} onDrillDown={handleDrillDown} onSwitchTab={setActiveTab} />,
+      children: activeTab === 'overview'
+        ? <OverviewTab period={overviewPeriod} onDrillDown={handleDrillDown} onSwitchTab={setActiveTab} />
+        : null,
     },
     {
       key: 'kanban',
@@ -1473,7 +1554,17 @@ const PRPipelineBoard = () => {
             <span>看板</span>
           </Space>
       ),
-      children: <DeferredPanel><KanbanTab onDrillDown={handleDrillDown} /></DeferredPanel>,
+      children: activeTab === 'kanban'
+        ? (
+          <KanbanTab
+            kanbanState={kanbanState}
+            onKanbanStateChange={setKanbanState}
+            includeDraft={kanbanIncludeDraft}
+            onIncludeDraftChange={setKanbanIncludeDraft}
+            onDrillDown={handleDrillDown}
+          />
+        )
+        : null,
     },
     {
       key: 'list',
@@ -1483,8 +1574,8 @@ const PRPipelineBoard = () => {
             <span>列表</span>
           </Space>
       ),
-      children: (
-        <DeferredPanel>
+      children: activeTab === 'list'
+        ? (
           <ListTab
             filters={listFilters}
             onFiltersChange={handleFiltersChange}
@@ -1492,8 +1583,8 @@ const PRPipelineBoard = () => {
             pageSize={listPageSize}
             onPageChange={handlePageChange}
           />
-        </DeferredPanel>
-      ),
+        )
+        : null,
     },
     {
       key: 'metrics',
@@ -1503,7 +1594,9 @@ const PRPipelineBoard = () => {
             <span>指标</span>
           </Space>
       ),
-      children: <DeferredPanel><MetricsTab period={metricsPeriod} onDrillDown={handleDrillDown} /></DeferredPanel>,
+      children: activeTab === 'metrics'
+        ? <MetricsTab period={metricsPeriod} onDrillDown={handleDrillDown} />
+        : null,
     },
     {
       key: 'contributors',
@@ -1513,10 +1606,12 @@ const PRPipelineBoard = () => {
             <span>贡献者</span>
           </Space>
       ),
-      children: <DeferredPanel><ContributorsTab period={contributorsPeriod} onDrillDown={handleDrillDown} /></DeferredPanel>,
+      children: activeTab === 'contributors'
+        ? <ContributorsTab period={contributorsPeriod} onDrillDown={handleDrillDown} />
+        : null,
     },
-  ], [overviewPeriod, metricsPeriod, contributorsPeriod, listFilters, listPage, listPageSize,
-    handleDrillDown, handleFiltersChange, handlePageChange])
+  ], [activeTab, overviewPeriod, metricsPeriod, contributorsPeriod, kanbanState, kanbanIncludeDraft,
+    listFilters, listPage, listPageSize, handleDrillDown, handleFiltersChange, handlePageChange])
 
   const periods = {
     overview: [overviewPeriod, setOverviewPeriod],

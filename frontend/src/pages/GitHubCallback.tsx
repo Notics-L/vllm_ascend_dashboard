@@ -51,7 +51,7 @@ function GitHubCallback() {
             : '/'
 
         if (result.mode === 'bind') {
-          await queryClient.invalidateQueries({ queryKey: ['currentUser'] })
+          await queryClient.invalidateQueries({ queryKey: ['current-user'] })
           await queryClient.invalidateQueries({ queryKey: ['users'] })
           message.success(
             result.github_login

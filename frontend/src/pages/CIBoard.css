@@ -78,6 +78,7 @@
 /* Daily-style KPI Stat Cards (mirrors .daily-overview-stat) */
 .ci-stat-card {
   height: 100%;
+  contain: layout style;
 }
 
 .ci-stat-card .ant-card-body {
@@ -247,7 +248,7 @@
  * Keeps outer page within 100vh (no outer vertical scrollbar caused by tables),
  * and scrolls strictly inside the table container only when rows overflow. */
 @media (min-height: 580px) {
-  .app-content:has(.ci-viewport-section) {
+  .app-content:has(> .ci-board-page > .ci-viewport-section) {
     display: flex;
     flex-direction: column;
     height: calc(100dvh - var(--app-header-height, 72px));
@@ -256,11 +257,11 @@
     overflow: visible;
   }
 
-  .app-content:has(.ci-config-section) {
+  .app-content:has(> .ci-board-page > .ci-config-section) {
     padding: 18px var(--workspace-gap) 16px;
   }
 
-  .app-content:has(.ci-viewport-section) > .ci-board-page {
+  .app-content:has(> .ci-board-page > .ci-viewport-section) > .ci-board-page {
     flex: 1 1 auto;
     height: 100%;
     min-height: 0;
@@ -370,7 +371,7 @@
 /* Let the document grow on phones and short laptops; retain the tab-local
    scroller for configuration forms, where there is no large filter panel. */
 @media (max-width: 991px), (max-height: 679px) {
-  .app-content:has(.ci-viewport-section:not(.ci-config-section)) {
+  .app-content:has(> .ci-board-page > .ci-viewport-section:not(.ci-config-section)) {
     height: auto;
     min-height: calc(100dvh - var(--app-header-height));
     padding: 16px var(--workspace-gap) 28px;
@@ -557,30 +558,23 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 }
 
 .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell {
-  background: color-mix(in srgb, var(--surface-subtle) 75%, var(--surface-raised));
+  background: #f9fbfd;
   vertical-align: middle;
   text-align: center;
   cursor: pointer;
   user-select: none;
-  transition: background-color 0.15s ease;
 }
 
-.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell:not(.ci-failure-date-cell-selected):hover,
-.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-branch:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover,
-.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover,
-.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-branch:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover {
-  background: color-mix(in srgb, var(--brand-500) 11%, var(--surface-raised));
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell:not(.ci-failure-date-cell-selected):hover {
+  background: var(--brand-100);
 }
 
 .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell.ci-failure-date-cell-selected {
-  background: color-mix(in srgb, var(--brand-500) 17%, var(--surface-raised));
+  background: var(--brand-100);
 }
 
-.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell.ci-failure-date-cell-selected:hover,
-.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-branch.ci-failure-date-cell-selected.ant-table-cell-row-hover,
-.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run.ci-failure-date-cell-selected.ant-table-cell-row-hover,
-.ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-branch:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run.ci-failure-date-cell-selected.ant-table-cell-row-hover {
-  background: color-mix(in srgb, var(--brand-500) 24%, var(--surface-raised));
+.ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell.ci-failure-date-cell-selected:hover {
+  background: var(--brand-200);
 }
 
 .ci-failure-date-label {
@@ -593,11 +587,11 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 }
 
 .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-progress-resolved {
-  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
+  background: var(--success-surface);
 }
 
 .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-progress-resolved.ant-table-cell-row-hover {
-  background: color-mix(in srgb, var(--status-success) 18%, var(--surface-raised));
+  background: #dcf7eb;
 }
 
 .ci-failure-inline-cell {
@@ -605,11 +599,10 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
   padding: 2px 4px;
   border-radius: 4px;
   cursor: text;
-  transition: background-color 0.15s ease;
 }
 
 .ci-failure-inline-cell:hover {
-  background: color-mix(in srgb, var(--brand-500) 9%, transparent);
+  background: var(--accent-nav-selected-bg);
 }
 
 .ci-failure-inline-placeholder {
@@ -669,6 +662,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 .ci-report-kpi-card {
   height: 100%;
   border-radius: 12px;
+  contain: layout style;
 }
 
 .ci-report-kpi-card .ant-card-body {
@@ -752,6 +746,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
   border-radius: 12px;
   display: flex;
   flex-direction: column;
+  contain: layout style;
 }
 
 .ci-report-chart-card .ant-card-head {
@@ -1252,6 +1247,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 
 .ci-branch-card {
   container: ci-branch / inline-size;
+  contain: layout style;
   min-width: 0;
   border-radius: 12px;
   border: 1px solid var(--border-subtle) !important;
@@ -1320,6 +1316,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 
 .ci-branch-wf-item {
   border-bottom: 1px solid var(--border-subtle);
+  contain: layout style;
 }
 
 .ci-branch-wf-item:last-child {
@@ -1345,7 +1342,7 @@ body.ci-board-theme :is(.ant-drawer, .ant-modal, .ant-popover) .ant-btn {
 }
 
 .ci-branch-wf-item--offlined .ci-branch-wf-main {
-  background: color-mix(in srgb, var(--surface-subtle) 65%, var(--surface-raised));
+  background: #fafbfd;
   opacity: 0.78;
 }
 
@@ -1455,7 +1452,7 @@ button.ci-branch-wf-left {
 
 .ci-branch-card-offlined-section {
   border-top: 1px dashed var(--border-subtle);
-  background: color-mix(in srgb, var(--surface-subtle) 65%, var(--surface-raised));
+  background: #fafbfd;
 }
 
 .ci-branch-card-offlined-toggle {
@@ -1498,6 +1495,10 @@ button.ci-branch-wf-left {
   .ci-branch-wf-main--readonly .ci-branch-wf-meta {
     padding-inline-start: 14px;
   }
+
+  .ci-branch-wf-history {
+    padding-inline-start: 28px;
+  }
 }
 
 /* Archived runs have no action group and fit on one line sooner. */
@@ -1526,7 +1527,7 @@ button.ci-branch-wf-left {
 .ci-branch-wf-history {
   background: var(--surface-subtle);
   border-top: 1px dashed var(--border-subtle);
-  padding: 6px 12px 8px clamp(12px, 6cqi, 36px);
+  padding: 6px 12px 8px 16px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1544,8 +1545,8 @@ button.ci-branch-wf-left {
 }
 
 .ci-branch-wf-history-row--active {
-  border-color: color-mix(in srgb, var(--status-success) 42%, var(--border-subtle));
-  background: color-mix(in srgb, var(--status-success) 10%, var(--surface-raised));
+  border-color: var(--success-border);
+  background: var(--success-surface);
 }
 
 .ci-branch-wf-history-row--offlined {
@@ -1702,37 +1703,31 @@ button.ci-branch-wf-left {
 
 /* Daily Failure Sheet Table sticky/merged & resolved cells */
 [data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell {
-  background: color-mix(in srgb, var(--surface-subtle) 85%, var(--surface-raised));
+  background: #1f2e44;
 }
 
-[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell:not(.ci-failure-date-cell-selected):hover,
-[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-branch:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover,
-[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover,
-[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-branch:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run:not(.ci-failure-date-cell-selected).ant-table-cell-row-hover {
-  background: color-mix(in srgb, var(--brand-500) 16%, var(--surface-raised));
+[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell:not(.ci-failure-date-cell-selected):hover {
+  background: var(--brand-100);
 }
 
 [data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell.ci-failure-date-cell-selected {
-  background: color-mix(in srgb, var(--brand-500) 24%, var(--surface-raised));
+  background: var(--brand-100);
 }
 
-[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell.ci-failure-date-cell-selected:hover,
-[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-branch.ci-failure-date-cell-selected.ant-table-cell-row-hover,
-[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-date:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run.ci-failure-date-cell-selected.ant-table-cell-row-hover,
-[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper:has(.ci-failure-group-branch:hover) .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-group-run.ci-failure-date-cell-selected.ant-table-cell-row-hover {
-  background: color-mix(in srgb, var(--brand-500) 32%, var(--surface-raised));
+[data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-date-cell.ci-failure-date-cell-selected:hover {
+  background: var(--brand-200);
 }
 
 [data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-progress-resolved {
-  background: color-mix(in srgb, var(--status-success) 16%, var(--surface-raised));
+  background: var(--success-surface);
 }
 
 [data-workspace-theme="realDark"] .ci-board-page .ci-failure-sheet-table.ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td.ant-table-cell.ci-failure-progress-resolved.ant-table-cell-row-hover {
-  background: color-mix(in srgb, var(--status-success) 24%, var(--surface-raised));
+  background: #284d57;
 }
 
 [data-workspace-theme="realDark"] .ci-failure-inline-cell:hover {
-  background: color-mix(in srgb, var(--brand-500) 14%, transparent);
+  background: var(--accent-nav-selected-bg);
 }
 
 [data-workspace-theme="realDark"] .ci-inline-tag-placeholder:hover {
@@ -1784,7 +1779,7 @@ button.ci-branch-wf-left {
 
 /* Branch Aggregation Cards & Archives */
 [data-workspace-theme="realDark"] .ci-wf-filter-strip {
-  background: color-mix(in srgb, var(--surface-sunken) 48%, var(--surface-raised));
+  background: #121b2b;
   border-top-color: var(--border-divider);
   border-bottom-color: var(--border-subtle);
 }
@@ -1814,19 +1809,19 @@ button.ci-branch-wf-left {
 
 [data-workspace-theme="realDark"] .ci-branch-wf-main:hover,
 [data-workspace-theme="realDark"] .ci-branch-wf-item--expanded .ci-branch-wf-main {
-  background: color-mix(in srgb, var(--surface-subtle) 75%, transparent);
+  background: rgba(32, 47, 70, 0.75);
 }
 
 [data-workspace-theme="realDark"] .ci-branch-wf-item--offlined .ci-branch-wf-main,
 [data-workspace-theme="realDark"] .ci-branch-card-offlined-section {
-  background: color-mix(in srgb, var(--surface-canvas) 45%, var(--surface-raised));
+  background: #141e2f;
 }
 
 [data-workspace-theme="realDark"] .ci-branch-wf-history {
-  background: color-mix(in srgb, var(--surface-canvas) 55%, var(--surface-raised));
+  background: #131d2d;
 }
 
 [data-workspace-theme="realDark"] .ci-branch-wf-history-row--active {
-  border-color: color-mix(in srgb, var(--status-success) 45%, transparent);
-  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
+  border-color: var(--success-border);
+  background: var(--success-surface);
 }

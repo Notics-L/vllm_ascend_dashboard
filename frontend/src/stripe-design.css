@@ -7,22 +7,162 @@
    CSS Custom Properties (Design Tokens)
    ============================================ */
 
+/* Register accent-derived color tokens so Blink computes each color-mix()
+   once on :root and inherits concrete rgb()/rgba() values down the DOM tree
+   without per-element re-parsing, while preserving dynamic --accent-base. */
+@property --accent-base {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #1163d8;
+}
+@property --brand-50 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #eef4fc;
+}
+@property --brand-100 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #dee9fa;
+}
+@property --brand-200 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #c1d6f5;
+}
+@property --brand-500 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #4182e0;
+}
+@property --brand-600 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #1163d8;
+}
+@property --brand-700 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #0f56bc;
+}
+@property --focus-ring {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #1163d8;
+}
+@property --border-focus {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(17, 99, 216, 0.2);
+}
+@property --thumb-surface {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ffffff;
+}
+@property --thumb-border {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(18, 35, 63, 0.09);
+}
+@property --action-blue-top {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #4182e0;
+}
+@property --action-blue-bottom {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #0f57be;
+}
+@property --action-blue-hover-top {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #5892e4;
+}
+@property --action-blue-hover-mid {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #2973dc;
+}
+@property --action-blue-hover-bottom {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #105dcb;
+}
+@property --action-blue-active-top {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #3279dd;
+}
+@property --action-blue-active-mid {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #105dcb;
+}
+@property --action-blue-active-bottom {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #0e51b1;
+}
+@property --action-shadow-near {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(17, 99, 216, 0.24);
+}
+@property --action-shadow-far {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(17, 99, 216, 0.14);
+}
+@property --accent-wash {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(17, 99, 216, 0.07);
+}
+@property --accent-nav-active-bg {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(17, 99, 216, 0.07);
+}
+@property --accent-nav-selected-bg {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(17, 99, 216, 0.1);
+}
+@property --accent-press-bg {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(17, 99, 216, 0.06);
+}
+@property --accent-row-focus {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #f3f7fd;
+}
+@property --accent-hover-border {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(17, 99, 216, 0.28);
+}
+
 :root {
   color-scheme: light;
   accent-color: var(--brand-600);
+  --app-header-height: 60px;
 
   /* Product semantic tokens — Brand & Accent.
-     Every brand step derives from --accent-base, so a custom accent (set on
-     <html> by appearance.ts / index.html) re-tints the whole product. */
+     Every brand step derives 1-level from --accent-base, so a custom accent
+     (set on <html> by appearance.ts / index.html) re-tints the whole product. */
   --accent-base: #1163d8;
-  --brand-50: color-mix(in srgb, var(--accent-base) 7%, var(--surface-raised));
-  --brand-100: color-mix(in srgb, var(--accent-base) 14%, var(--surface-raised));
-  --brand-200: color-mix(in srgb, var(--accent-base) 26%, var(--surface-raised));
-  --brand-500: color-mix(in srgb, var(--accent-base) 80%, white);
+  --brand-50: color-mix(in srgb, var(--accent-base) 7%, #ffffff);
+  --brand-100: color-mix(in srgb, var(--accent-base) 14%, #ffffff);
+  --brand-200: color-mix(in srgb, var(--accent-base) 26%, #ffffff);
+  --brand-500: color-mix(in srgb, var(--accent-base) 80%, #ffffff);
   --brand-600: var(--accent-base);
-  --brand-700: color-mix(in srgb, var(--accent-base) 87%, black);
+  --brand-700: color-mix(in srgb, var(--accent-base) 87%, #000000);
   --on-accent: #fff;
-  --focus-ring: var(--brand-600);
+  --focus-ring: var(--accent-base);
 
   /* Surface scale (Light) */
   --surface-canvas: #f4f7fb;
@@ -32,6 +172,10 @@
   --surface-elevated: #ffffff;
   --surface-hover: #f2f6fc;
   --surface-active: var(--brand-50);
+  --table-fix-hover-bg: #f5f7fb;
+  --table-head-bg: #f8fafd;
+  --spin-mask-bg: rgba(255, 255, 255, 0.74);
+  --chart-grid-line: #e4eaf3;
 
   /* L1 panel: one solid surface, one visible hairline edge, one soft shadow. */
   --panel-surface: var(--surface-raised);
@@ -41,14 +185,14 @@
   --glass-blur: blur(14px) saturate(140%);
   --glass-shadow: 0 1px 2px rgb(18 42 78 / 4%), 0 2px 8px -4px rgb(18 42 78 / 6%);
 
-  /* Hairlines (crisp 1px separation inside surfaces) */
-  --hairline: color-mix(in srgb, var(--text-primary) 9%, transparent);
-  --hairline-strong: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  /* Hairlines (pre-computed crisp 1px separation inside surfaces) */
+  --hairline: rgba(18, 35, 63, 0.09);
+  --hairline-strong: rgba(18, 35, 63, 0.16);
 
-  /* Chrome glass: reserved for the fixed header (content scrolls beneath it). */
-  --chrome-surface: color-mix(in srgb, var(--surface-raised) 80%, transparent);
-  --chrome-blur: blur(14px) saturate(140%);
-  --sider-surface: color-mix(in srgb, var(--surface-raised) 72%, var(--surface-canvas));
+  /* Solid chrome & sider surfaces (zero full-viewport scroll backdrop-filter readback) */
+  --chrome-surface: #ffffff;
+  --chrome-blur: none;
+  --sider-surface: #fcfdfe;
 
   /* Controls: default buttons, header pills, search triggers. */
   --control-surface: var(--surface-raised);
@@ -59,21 +203,38 @@
 
   /* Segmented controls and pill tab strips. */
   --track-surface: var(--surface-sunken);
-  --thumb-surface: var(--surface-raised);
-  --thumb-shadow: 0 0 0 1px var(--hairline), 0 1px 2px rgb(18 42 78 / 8%);
+  --thumb-surface: #ffffff;
+  --thumb-border: rgba(18, 35, 63, 0.09);
+  --thumb-shadow: 0 0 0 1px var(--thumb-border), 0 1px 2px rgb(18 42 78 / 8%);
 
-  /* Canvas wash follows the accent so every palette tints the shell correctly. */
-  --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0,
-    color-mix(in srgb, var(--accent-base) 7%, transparent), transparent 70%);
+  /* Accent-derived state colors (1-level, registered on :root) */
+  --accent-wash: color-mix(in srgb, var(--accent-base) 7%, transparent);
+  --accent-nav-active-bg: color-mix(in srgb, var(--accent-base) 7%, transparent);
+  --accent-nav-selected-bg: color-mix(in srgb, var(--accent-base) 10%, transparent);
+  --accent-press-bg: color-mix(in srgb, var(--accent-base) 6%, transparent);
+  --accent-row-focus: color-mix(in srgb, var(--accent-base) 5%, #ffffff);
+  --accent-hover-border: color-mix(in srgb, var(--accent-base) 28%, transparent);
+
+  /* Canvas wash (used by auth surface) follows the accent cleanly. */
+  --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0, var(--accent-wash), transparent 70%);
   --overlay-mask: rgb(15 23 42 / 38%);
 
-  --action-blue: linear-gradient(165deg,
-    color-mix(in srgb, var(--accent-base) 80%, white),
-    var(--accent-base) 48%,
-    color-mix(in srgb, var(--accent-base) 88%, black));
+  --action-blue-top: color-mix(in srgb, var(--accent-base) 80%, #ffffff);
+  --action-blue-bottom: color-mix(in srgb, var(--accent-base) 88%, #000000);
+  --action-blue-hover-top: color-mix(in srgb, var(--accent-base) 70%, #ffffff);
+  --action-blue-hover-mid: color-mix(in srgb, var(--accent-base) 90%, #ffffff);
+  --action-blue-hover-bottom: color-mix(in srgb, var(--accent-base) 94%, #000000);
+  --action-blue-active-top: color-mix(in srgb, var(--accent-base) 86%, #ffffff);
+  --action-blue-active-mid: color-mix(in srgb, var(--accent-base) 94%, #000000);
+  --action-blue-active-bottom: color-mix(in srgb, var(--accent-base) 82%, #000000);
+  --action-blue: linear-gradient(165deg, var(--action-blue-top), var(--accent-base) 48%, var(--action-blue-bottom));
+  --action-blue-hover: linear-gradient(165deg, var(--action-blue-hover-top), var(--action-blue-hover-mid) 48%, var(--action-blue-hover-bottom));
+  --action-blue-active: linear-gradient(165deg, var(--action-blue-active-top), var(--action-blue-active-mid) 48%, var(--action-blue-active-bottom));
+  --action-shadow-near: color-mix(in srgb, var(--accent-base) 24%, transparent);
+  --action-shadow-far: color-mix(in srgb, var(--accent-base) 14%, transparent);
   --action-shadow: inset 0 1px 1px rgb(255 255 255 / 32%),
-    0 1px 2px color-mix(in srgb, var(--accent-base) 24%, transparent),
-    0 2px 6px color-mix(in srgb, var(--accent-base) 14%, transparent);
+    0 1px 2px var(--action-shadow-near),
+    0 2px 6px var(--action-shadow-far);
 
   /* Motion */
   --motion-fast: 120ms;
@@ -103,6 +264,7 @@
   --brand-text: var(--brand-700);
   --status-info: var(--info-600);
   --status-success: #107451;
+  --status-success-hover: #3b8d70;
   --status-warning: #a85a06;
   --status-danger: #c53748;
   --info-surface: #f0f6ff;
@@ -118,7 +280,7 @@
   --border-divider: #ebf0f7;
   --border-subtle: #e2e9f2;
   --border-strong: #c8d4e4;
-  --border-focus: color-mix(in srgb, var(--brand-600) 20%, transparent);
+  --border-focus: color-mix(in srgb, var(--accent-base) 20%, transparent);
 
   /* Scrollbar scale (WCAG 1.4.11 >= 3:1 non-text contrast against surface tokens) */
   --scrollbar-thumb: #7588a3;
@@ -273,41 +435,60 @@
   --surface-elevated: #22324b;
   --surface-hover: rgba(255, 255, 255, 0.048);
   --surface-active: var(--brand-100);
+  --table-fix-hover-bg: #222d40;
+  --table-head-bg: #1e2d43;
+  --spin-mask-bg: rgba(25, 37, 56, 0.74);
+  --chart-grid-line: #2a374c;
   --panel-surface: var(--surface-raised);
   --panel-border: var(--border-subtle);
-  --field-surface: color-mix(in srgb, var(--surface-sunken) 55%, var(--surface-raised));
+  --field-surface: #111a29;
   --field-shadow: inset 0 1px 2px rgb(2 6 16 / 24%);
 
-  /* Accent derivations on dark surfaces */
-  --brand-50: color-mix(in srgb, var(--accent-base) 12%, var(--surface-raised));
-  --brand-100: color-mix(in srgb, var(--accent-base) 20%, var(--surface-raised));
-  --brand-200: color-mix(in srgb, var(--accent-base) 34%, var(--surface-raised));
-  --brand-500: color-mix(in srgb, var(--accent-base) 62%, white);
-  --brand-600: color-mix(in srgb, var(--accent-base) 48%, white);
-  --brand-700: color-mix(in srgb, var(--accent-base) 34%, white);
+  /* Accent derivations on dark surfaces (1-level direct from --accent-base) */
+  --brand-50: color-mix(in srgb, var(--accent-base) 12%, #192538);
+  --brand-100: color-mix(in srgb, var(--accent-base) 20%, #192538);
+  --brand-200: color-mix(in srgb, var(--accent-base) 34%, #192538);
+  --brand-500: color-mix(in srgb, var(--accent-base) 62%, #ffffff);
+  --brand-600: color-mix(in srgb, var(--accent-base) 48%, #ffffff);
+  --brand-700: color-mix(in srgb, var(--accent-base) 34%, #ffffff);
   --brand-text: var(--brand-700);
-  --focus-ring: color-mix(in srgb, var(--brand-500) 85%, white);
-  --action-blue: linear-gradient(165deg,
-    color-mix(in srgb, var(--accent-base) 82%, white),
-    var(--accent-base) 50%,
-    color-mix(in srgb, var(--accent-base) 86%, black));
+  --focus-ring: color-mix(in srgb, var(--accent-base) 53%, #ffffff);
+  --action-blue-top: color-mix(in srgb, var(--accent-base) 82%, #ffffff);
+  --action-blue-bottom: color-mix(in srgb, var(--accent-base) 86%, #000000);
+  --action-blue-hover-top: color-mix(in srgb, var(--accent-base) 72%, #ffffff);
+  --action-blue-hover-mid: color-mix(in srgb, var(--accent-base) 88%, #ffffff);
+  --action-blue-hover-bottom: color-mix(in srgb, var(--accent-base) 94%, #000000);
+  --action-blue-active-top: color-mix(in srgb, var(--accent-base) 88%, #ffffff);
+  --action-blue-active-mid: color-mix(in srgb, var(--accent-base) 94%, #000000);
+  --action-blue-active-bottom: color-mix(in srgb, var(--accent-base) 80%, #000000);
+  --action-blue: linear-gradient(165deg, var(--action-blue-top), var(--accent-base) 50%, var(--action-blue-bottom));
+  --action-blue-hover: linear-gradient(165deg, var(--action-blue-hover-top), var(--action-blue-hover-mid) 50%, var(--action-blue-hover-bottom));
+  --action-blue-active: linear-gradient(165deg, var(--action-blue-active-top), var(--action-blue-active-mid) 50%, var(--action-blue-active-bottom));
+  --action-shadow-near: color-mix(in srgb, var(--accent-base) 30%, transparent);
   --action-shadow: inset 0 1px 1px rgb(255 255 255 / 22%), inset 0 -2px 5px rgb(0 0 0 / 22%),
-    0 2px 10px color-mix(in srgb, var(--accent-base) 30%, transparent);
+    0 2px 10px var(--action-shadow-near);
 
-  --hairline: rgb(255 255 255 / 8%);
-  --hairline-strong: rgb(255 255 255 / 15%);
-  --chrome-surface: color-mix(in srgb, var(--surface-canvas) 82%, transparent);
-  --sider-surface: color-mix(in srgb, var(--surface-canvas) 70%, var(--surface-raised));
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.15);
+  --chrome-surface: #141e30;
+  --chrome-blur: none;
+  --sider-surface: #121b2a;
   --control-surface: #253650;
   --control-surface-hover: #2e4363;
   --control-border: rgb(255 255 255 / 17%);
   --control-border-hover: rgb(255 255 255 / 28%);
   --control-shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(2 6 16 / 26%);
-  --track-surface: color-mix(in srgb, var(--surface-sunken) 70%, var(--surface-raised));
-  --thumb-surface: color-mix(in srgb, var(--accent-base) 18%, var(--surface-subtle));
-  --thumb-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-500) 30%, transparent), 0 1px 2px rgb(2 6 16 / 30%);
-  --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0,
-    color-mix(in srgb, var(--accent-base) 14%, transparent), transparent 70%);
+  --track-surface: #0f1725;
+  --thumb-surface: color-mix(in srgb, var(--accent-base) 18%, #202f46);
+  --thumb-border: color-mix(in srgb, var(--accent-base) 36%, transparent);
+  --thumb-shadow: 0 0 0 1px var(--thumb-border), 0 1px 2px rgb(2 6 16 / 30%);
+  --accent-wash: color-mix(in srgb, var(--accent-base) 14%, transparent);
+  --accent-nav-active-bg: color-mix(in srgb, var(--accent-base) 14%, transparent);
+  --accent-nav-selected-bg: color-mix(in srgb, var(--accent-base) 14%, transparent);
+  --accent-press-bg: color-mix(in srgb, var(--accent-base) 10%, transparent);
+  --accent-row-focus: rgba(255, 255, 255, 0.048);
+  --accent-hover-border: color-mix(in srgb, var(--accent-base) 44%, transparent);
+  --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0, var(--accent-wash), transparent 70%);
   --overlay-mask: rgb(4 9 18 / 64%);
 
   /* Text scale (Dark) */
@@ -325,7 +506,7 @@
   --border-subtle: rgba(255, 255, 255, 0.11);
   --border-strong: rgba(255, 255, 255, 0.21);
   --border-default: var(--border-subtle);
-  --border-focus: color-mix(in srgb, var(--brand-500) 32%, transparent);
+  --border-focus: color-mix(in srgb, var(--accent-base) 36%, transparent);
 
   /* Scrollbar scale (Dark — >= 3:1 against dark surfaces) */
   --scrollbar-thumb: #6e83a3;
@@ -334,24 +515,25 @@
   --ws-band-surface: var(--panel-surface);
   --ws-band-divider: var(--border-subtle);
 
-  /* Status colors + matching soft surfaces & borders (Dark) */
+  /* Status colors + pre-computed soft surfaces & borders (Dark) */
   --info-500: #7cb3ff;
   --info-600: #6aa6f8;
   --info-text: #a9cbff;
   --status-info: var(--info-text);
   --status-success: #56ddb9;
+  --status-success-hover: #74e3c6;
   --status-warning: #ffbf71;
   --status-danger: #ff8995;
   --success-green: var(--status-success);
   --success-text: var(--status-success);
-  --info-surface: color-mix(in srgb, var(--info-500) 14%, var(--surface-raised));
-  --info-border: color-mix(in srgb, var(--info-500) 34%, transparent);
-  --success-surface: color-mix(in srgb, var(--status-success) 13%, var(--surface-raised));
-  --success-border: color-mix(in srgb, var(--status-success) 32%, transparent);
-  --warning-surface: color-mix(in srgb, var(--status-warning) 14%, var(--surface-raised));
-  --warning-border: color-mix(in srgb, var(--status-warning) 34%, transparent);
-  --danger-surface: color-mix(in srgb, var(--status-danger) 14%, var(--surface-raised));
-  --danger-border: color-mix(in srgb, var(--status-danger) 34%, transparent);
+  --info-surface: #273954;
+  --info-border: rgba(124, 179, 255, 0.34);
+  --success-surface: #213d49;
+  --success-border: rgba(86, 221, 185, 0.32);
+  --warning-surface: #393b40;
+  --warning-border: rgba(255, 191, 113, 0.34);
+  --danger-surface: #393345;
+  --danger-border: rgba(255, 137, 149, 0.34);
 
   /* Elevation scale (Dark — 3 levels) */
   --shadow-sm: 0 1px 2px rgba(2, 6, 16, 0.36), 0 8px 22px -8px rgba(2, 6, 16, 0.44);
@@ -632,13 +814,13 @@ body {
   font-weight: var(--weight-regular);
   line-height: var(--lh-tight);
   cursor: pointer;
-  transition: filter 150ms ease, box-shadow 150ms ease, transform 120ms ease;
+  transition: background-color 150ms ease, opacity 150ms ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
 .stripe-btn-primary:hover {
-  filter: brightness(1.07);
+  background: var(--action-blue-hover);
 }
 
 .stripe-btn-primary:focus-visible {
@@ -662,7 +844,7 @@ body {
   font-weight: var(--weight-regular);
   line-height: var(--lh-tight);
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
@@ -863,7 +1045,6 @@ body {
   top: 0;
   z-index: 100;
   background-color: var(--chrome-surface);
-  backdrop-filter: var(--chrome-blur);
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -921,7 +1102,7 @@ body {
 }
 
 .stripe-section-dark .stripe-body {
-  color: color-mix(in srgb, var(--on-accent) 70%, transparent);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 /* ============================================

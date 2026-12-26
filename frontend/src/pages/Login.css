@@ -38,7 +38,7 @@
   inset: 0;
   pointer-events: none;
   border-radius: inherit;
-  background: radial-gradient(ellipse 80% 50% at 50% 0%, color-mix(in srgb, var(--accent-base) 6%, transparent), transparent 70%);
+  background: radial-gradient(ellipse 80% 50% at 50% 0%, var(--accent-wash), transparent 70%);
 }
 
 .auth-lens > .absolute {
@@ -140,13 +140,13 @@
   font: inherit;
   font-size: 15px;
   font-weight: 600;
-  transition: filter var(--motion-fast) ease, box-shadow var(--motion-fast) ease, opacity var(--motion-fast) ease;
+  transition: background-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
 }
 .login-card .login-submit-button:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: var(--action-blue-hover);
 }
 .login-card .login-submit-button:active:not(:disabled) {
-  filter: brightness(0.97);
+  background: var(--action-blue-active);
 }
 .login-card .login-submit-button:disabled { cursor: wait; opacity: .7; }
 .login-card .login-submit-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
@@ -227,7 +227,7 @@
 }
 
 [data-workspace-theme="realDark"] .login-card .auth-lens {
-  background: radial-gradient(ellipse 80% 50% at 50% 0%, color-mix(in srgb, var(--accent-base) 14%, transparent), transparent 72%);
+  background: radial-gradient(ellipse 80% 50% at 50% 0%, var(--accent-wash), transparent 72%);
 }
 
 [data-workspace-theme="realDark"] .login-card .brand-logo-image {

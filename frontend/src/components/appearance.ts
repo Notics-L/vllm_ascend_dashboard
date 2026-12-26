@@ -1,5 +1,5 @@
 import { theme, type ThemeConfig } from 'antd'
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 
 const storageKey = 'dashboard.appearance.v1'
 // The dark workspace does not inherit the root ConfigProvider's sizing.
@@ -56,25 +56,48 @@ export function useAppearance() {
       return defaults
     }
   })
+
+  const { navTheme, colorPrimary } = settings
+
   useLayoutEffect(() => {
-    // Portalled dropdowns and drawers also need the workspace palette.
+    // Portalled dropdowns and drawers also need the workspace theme.
     const root = document.documentElement
-    root.dataset.workspaceTheme = settings.navTheme
-    root.style.setProperty('--accent-base', settings.colorPrimary)
+    if (root.dataset.workspaceTheme !== navTheme) {
+      root.dataset.workspaceTheme = navTheme
+    }
+  }, [navTheme])
+
+  useLayoutEffect(() => {
+    // Only touch --accent-base when the accent color actually changed.
+    const root = document.documentElement
+    if (root.style.getPropertyValue('--accent-base').trim() !== colorPrimary) {
+      root.style.setProperty('--accent-base', colorPrimary)
+    }
+  }, [colorPrimary])
+
+  useLayoutEffect(() => {
+    return () => {
+      const root = document.documentElement
+      delete root.dataset.workspaceTheme
+      root.style.removeProperty('--accent-base')
+    }
+  }, [])
+
+  useEffect(() => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(settings))
     } catch {
       // In restricted browsers settings still apply for this session.
     }
-    return () => {
-      delete root.dataset.workspaceTheme
-      root.style.removeProperty('--accent-base')
-    }
   }, [settings])
+
   return [settings, setSettings] as const
 }
 
-export function workspaceTheme({ navTheme, colorPrimary }: Appearance): ThemeConfig {
+export function workspaceTheme({
+  navTheme,
+  colorPrimary,
+}: Pick<Appearance, 'navTheme' | 'colorPrimary'> & Partial<Pick<Appearance, 'siderWidth'>>): ThemeConfig {
   const dark = navTheme === 'realDark'
   const algorithm = dark ? theme.darkAlgorithm : theme.defaultAlgorithm
   const colors = theme.getDesignToken({ algorithm, token: { colorPrimary } })

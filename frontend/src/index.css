@@ -153,7 +153,7 @@ html { scroll-behavior: smooth; }
 .npu-occupancy-drawer-task { display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(150px, .7fr) 70px; gap: 12px; align-items: center; padding: 8px 0; color: var(--text-secondary); font-size: 13px; }
 .npu-occupancy-range-button.ant-btn, .npu-occupancy-refresh-button.ant-btn { position: relative; height: 36px; border: 0; border-radius: var(--radius-sm); color: var(--on-accent); background: var(--action-blue); box-shadow: var(--action-shadow); font-weight: 600; }
 .npu-occupancy-range-button.ant-btn { min-width: 132px; text-align: center !important; }
-.npu-occupancy-range-button.ant-btn:hover, .npu-occupancy-refresh-button.ant-btn:hover, .npu-occupancy-range-button.ant-btn:focus, .npu-occupancy-refresh-button.ant-btn:focus { color: var(--on-accent) !important; background: var(--action-blue) !important; filter: brightness(1.06); }
+.npu-occupancy-range-button.ant-btn:hover, .npu-occupancy-refresh-button.ant-btn:hover, .npu-occupancy-range-button.ant-btn:focus, .npu-occupancy-refresh-button.ant-btn:focus { color: var(--on-accent) !important; background: var(--action-blue-hover) !important; }
 .npu-occupancy-timeline { font-size: 12px; color: var(--text-secondary); }
 .npu-occupancy-timeline-axis { display: grid; grid-template-columns: 180px repeat(4, 1fr); color: var(--text-tertiary); border-bottom: 1px solid var(--border-subtle); padding-bottom: 8px; }
 .npu-occupancy-timeline-axis span:not(:first-child) { text-align: right; }
@@ -373,19 +373,15 @@ html { scroll-behavior: smooth; }
   display: none !important;
 }
 
-.ant-table-wrapper .ant-table-tbody > tr {
-  transition: background-color var(--motion-fast) ease-out;
-}
-
 .ant-table-wrapper .ant-table-tbody > tr > td {
   height: 44px;
   border-bottom-color: var(--border-divider);
   font-size: var(--fs-table);
-  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
+  transition: none;
 }
 
 .ant-table-wrapper .ant-table-tbody > tr:not(.ant-table-placeholder):focus-within > td {
-  background-color: color-mix(in srgb, var(--brand-50) 65%, transparent);
+  background-color: var(--accent-row-focus);
 }
 
 .ant-table-wrapper .ant-table-small .ant-table-thead > tr > th {
@@ -432,7 +428,7 @@ html { scroll-behavior: smooth; }
 
 .ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-left,
 .ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-right {
-  background: color-mix(in srgb, var(--text-primary) 3%, var(--surface-raised));
+  background: var(--table-fix-hover-bg);
 }
 
 .ant-drawer .ant-drawer-body {
@@ -452,13 +448,15 @@ html { scroll-behavior: smooth; }
   box-shadow: var(--action-shadow);
 }
 
-:is(.app-shell, .ant-modal, .ant-drawer) .ant-btn-primary:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost):hover {
-  background: var(--action-blue);
-  filter: brightness(1.07);
+:is(.app-shell, .ant-modal, .ant-drawer) .ant-btn-primary:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost):hover,
+.app-shell.ant-pro-layout .ant-btn-primary:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost):hover {
+  background: var(--action-blue-hover);
+  filter: none;
 }
 
 .app-shell .ant-btn-primary:active:not(:disabled) {
-  filter: brightness(0.97);
+  background: var(--action-blue-active);
+  filter: none;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 18%);
 }
 
@@ -520,7 +518,7 @@ html { scroll-behavior: smooth; }
 
 /* Press feedback is tonal, never a scale bounce. */
 .ant-btn:not(:disabled) {
-  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, opacity var(--motion-fast) ease, filter var(--motion-fast) ease;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
 }
 
 .ant-select-dropdown, .ant-dropdown .ant-dropdown-menu, .ant-picker-dropdown .ant-picker-panel-container, .ant-popover .ant-popover-inner {
@@ -651,9 +649,8 @@ html { scroll-behavior: smooth; }
 
 .job-history-workspace .ant-btn-primary:hover,
 .job-history-workspace .ant-btn-primary:focus {
-  background: var(--action-blue) !important;
+  background: var(--action-blue-hover) !important;
   border-color: transparent !important;
-  filter: brightness(1.07);
 }
 
 .job-history-workspace .ant-btn-link,
@@ -746,7 +743,7 @@ html { scroll-behavior: smooth; }
 }
 
 .ant-segmented .ant-segmented-item {
-  transition: color var(--motion-fast) ease-out, background-color var(--motion-fast) ease-out, box-shadow var(--motion-base) ease-out;
+  transition: color var(--motion-fast) ease-out, background-color var(--motion-fast) ease-out;
 }
 
 .ant-segmented .ant-segmented-item:not(.ant-segmented-item-selected, .ant-segmented-item-disabled):hover {
@@ -816,7 +813,6 @@ html { scroll-behavior: smooth; }
 
 @media (prefers-reduced-motion: no-preference) {
   .app-content :is(.workspace-tabs, .stripe-page-tabs, .daily-stable-tabs).ant-tabs-top > .ant-tabs-nav .ant-tabs-ink-bar-animated {
-    will-change: left, width;
     transition: left 180ms var(--ease-out), right 180ms var(--ease-out), width 180ms var(--ease-out);
   }
 }
@@ -828,7 +824,7 @@ html { scroll-behavior: smooth; }
 
 .app-content :is(.workspace-tabs, .stripe-page-tabs, .daily-stable-tabs).ant-tabs-top > .ant-tabs-nav .ant-tabs-tab:not(.ant-tabs-tab-disabled, .ant-tabs-tab-active):active {
   color: var(--brand-700);
-  background-color: color-mix(in srgb, var(--brand-500) 6%, transparent);
+  background-color: var(--accent-press-bg);
 }
 
 .app-content :is(.workspace-tabs, .stripe-page-tabs, .daily-stable-tabs).ant-tabs-top > .ant-tabs-nav .ant-tabs-tab:not(.ant-tabs-tab-active, .ant-tabs-tab-disabled):is(:hover, :focus-within) {
@@ -930,7 +926,7 @@ html { scroll-behavior: smooth; }
 }
 
 .app-content .workspace-table .ant-table-thead > tr > th {
-  background: color-mix(in srgb, var(--surface-subtle) 78%, transparent);
+  background: var(--table-head-bg);
   color: var(--text-secondary);
 }
 
@@ -988,7 +984,7 @@ html { scroll-behavior: smooth; }
 }
 
 .ant-spin-container::after {
-  background: color-mix(in srgb, var(--surface-raised) 74%, transparent);
+  background: var(--spin-mask-bg);
 }
 
 @media (max-width: 640px) {
@@ -1096,7 +1092,7 @@ select {
    Masks, overlays, tracks, thumbs and fields are fully token-driven; only true
    dark-specific deltas remain here. */
 [data-workspace-theme="realDark"] .ant-card-hoverable:hover {
-  border-color: color-mix(in srgb, var(--brand-500) 40%, transparent);
+  border-color: var(--accent-hover-border);
 }
 
 [data-workspace-theme="realDark"] .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell-fix-left,
@@ -1229,8 +1225,7 @@ select {
 [data-workspace-theme="realDark"] .npu-occupancy-range-button.ant-btn:focus,
 [data-workspace-theme="realDark"] .npu-occupancy-refresh-button.ant-btn:focus {
   color: var(--on-accent) !important;
-  background: var(--action-blue) !important;
-  filter: brightness(1.08);
+  background: var(--action-blue-hover) !important;
 }
 
 [data-workspace-theme="realDark"] .npu-occupancy-timeline {
@@ -1264,10 +1259,6 @@ select {
 }
 
 /* Global dark component finish (consolidated from AppearanceSettings.css) */
-[data-workspace-theme="realDark"] .app-shell.ant-pro-layout {
-  background: var(--canvas-wash), var(--surface-canvas);
-}
-
 [data-workspace-theme="realDark"] .app-shell .brand-logo-image {
   filter: none !important;
 }
@@ -1358,7 +1349,7 @@ select {
   .recharts-polar-grid-concentric-polygon,
   .recharts-polar-grid-concentric-circle
 ) {
-  stroke: var(--hairline);
+  stroke: var(--chart-grid-line);
 }
 
 .recharts-default-tooltip {

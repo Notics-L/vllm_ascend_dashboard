@@ -91,13 +91,12 @@ function Models() {
   const rawTab = searchParams.get('tab')
   const activeTab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'overview'
   const searchText = searchParams.get('q') ?? ''
+  const [searchInput, setSearchInput] = useState(searchText)
   const [debouncedSearchText, setDebouncedSearchText] = useState(searchText)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedSearchText(searchText)
-    }, 300)
-    return () => window.clearTimeout(timer)
+    setSearchInput(searchText)
+    setDebouncedSearchText(searchText)
   }, [searchText])
 
   const seriesFilter = useMemo(
@@ -123,44 +122,66 @@ function Models() {
     [setSearchParams],
   )
 
-  const handleTabChange = (nextTab: string) => {
-    updateParams(next => {
-      if (nextTab === 'overview') next.delete('tab')
-      else next.set('tab', nextTab)
-    })
-  }
-
-  const handleSearchChange = (value: string) => {
-    updateParams(next => {
-      if (value) next.set('q', value)
-      else next.delete('q')
-    })
-  }
-
-  const handleSeriesChange = (values: string[]) => {
-    updateParams(next => {
-      next.delete('series')
-      for (const value of values) {
-        if (value) next.append('series', value)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchText(searchInput)
+      if (searchInput !== searchText) {
+        updateParams(next => {
+          if (searchInput) next.set('q', searchInput)
+          else next.delete('q')
+        })
       }
-    })
-  }
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchInput, searchText, updateParams])
 
-  const handleToggleSeries = (seriesName: string) => {
-    const nextValues = seriesFilter.includes(seriesName)
-      ? seriesFilter.filter(item => item !== seriesName)
-      : [...seriesFilter, seriesName]
-    handleSeriesChange(nextValues)
-  }
+  const handleTabChange = useCallback(
+    (nextTab: string) => {
+      updateParams(next => {
+        if (nextTab === 'overview') next.delete('tab')
+        else next.set('tab', nextTab)
+      })
+    },
+    [updateParams],
+  )
 
-  const handleStatusChange = (values: string[]) => {
-    updateParams(next => {
-      next.delete('status')
-      for (const value of values) {
-        if (VALID_STATUSES.has(value)) next.append('status', value)
-      }
-    })
-  }
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchInput(value)
+  }, [])
+
+  const handleSeriesChange = useCallback(
+    (values: string[]) => {
+      updateParams(next => {
+        next.delete('series')
+        for (const value of values) {
+          if (value) next.append('series', value)
+        }
+      })
+    },
+    [updateParams],
+  )
+
+  const handleToggleSeries = useCallback(
+    (seriesName: string) => {
+      const nextValues = seriesFilter.includes(seriesName)
+        ? seriesFilter.filter(item => item !== seriesName)
+        : [...seriesFilter, seriesName]
+      handleSeriesChange(nextValues)
+    },
+    [handleSeriesChange, seriesFilter],
+  )
+
+  const handleStatusChange = useCallback(
+    (values: string[]) => {
+      updateParams(next => {
+        next.delete('status')
+        for (const value of values) {
+          if (VALID_STATUSES.has(value)) next.append('status', value)
+        }
+      })
+    },
+    [updateParams],
+  )
 
   const quickStatusValue: QuickStatusOption = useMemo(() => {
     if (statusFilter.length === 1) {
@@ -169,25 +190,29 @@ function Models() {
     return 'all'
   }, [statusFilter])
 
-  const handleQuickStatusChange = (nextValue: string | number) => {
-    const value = String(nextValue)
-    if (value === 'active' || value === 'inactive') {
-      handleStatusChange([value])
-    } else {
-      handleStatusChange([])
-    }
-  }
+  const handleQuickStatusChange = useCallback(
+    (nextValue: string | number) => {
+      const value = String(nextValue)
+      if (value === 'active' || value === 'inactive') {
+        handleStatusChange([value])
+      } else {
+        handleStatusChange([])
+      }
+    },
+    [handleStatusChange],
+  )
 
-  const hasActiveFilters = Boolean(searchText || seriesFilter.length > 0 || statusFilter.length > 0)
+  const hasActiveFilters = Boolean(searchInput || seriesFilter.length > 0 || statusFilter.length > 0)
 
-  const handleResetFilters = () => {
+  const handleResetFilters = useCallback(() => {
+    setSearchInput('')
     setDebouncedSearchText('')
     updateParams(next => {
       next.delete('q')
       next.delete('series')
       next.delete('status')
     })
-  }
+  }, [updateParams])
 
   // 获取模型列表（单选系列/状态走服务端筛选，多选在客户端补充精确过滤）
   const { data: fetchedModels = [], isLoading, isFetching } = useQuery({
@@ -205,6 +230,8 @@ function Models() {
         series: seriesFilter.length === 1 ? seriesFilter[0] : undefined,
         status: statusFilter.length === 1 ? statusFilter[0] : undefined,
       }),
+    enabled: activeTab === 'overview',
+    staleTime: 60_000,
     placeholderData: keepPreviousData,
   })
 
@@ -373,103 +400,119 @@ function Models() {
     [knownSeries, seriesFilter],
   )
 
-  const handleTableChange: TableProps<ModelConfig>['onChange'] = (_pagination, filters) => {
-    const nextStatus = Array.isArray(filters.status)
-      ? filters.status.map(String).filter(item => VALID_STATUSES.has(item))
-      : []
-    const same =
-      nextStatus.length === statusFilter.length
-      && nextStatus.every((value, idx) => value === statusFilter[idx])
-    if (!same) {
-      handleStatusChange(nextStatus)
-    }
-  }
+  const handleTableChange = useCallback<NonNullable<TableProps<ModelConfig>['onChange']>>(
+    (_pagination, filters) => {
+      const nextStatus = Array.isArray(filters.status)
+        ? filters.status.map(String).filter(item => VALID_STATUSES.has(item))
+        : []
+      const same =
+        nextStatus.length === statusFilter.length
+        && nextStatus.every((value, idx) => value === statusFilter[idx])
+      if (!same) {
+        handleStatusChange(nextStatus)
+      }
+    },
+    [handleStatusChange, statusFilter],
+  )
 
   // 表格列定义
-  const columns: ColumnsType<ModelConfig> = [
-    {
-      title: '模型名称',
-      dataIndex: 'model_name',
-      key: 'model_name',
-      width: 210,
-      sorter: (a, b) => a.model_name.localeCompare(b.model_name),
-      render: (text: string, record: ModelConfig) => (
-        <Space direction="vertical" size={0} className="stripe-model-name-cell">
-          <Text strong className="stripe-model-name">{text}</Text>
-          {record.series && (
-            <Tag color="blue" className="stripe-series-tag">{record.series}</Tag>
-          )}
-        </Space>
-      ),
-    },
-    {
-      title: '官方文档',
-      key: 'official_doc_url',
-      width: 112,
-      render: (_: unknown, record: ModelConfig) => {
-        if (!record.official_doc_url) return <span className="stripe-empty-text">-</span>
-        return (
-          <a
-            href={record.official_doc_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            className="stripe-doc-link"
-          >
-            查看文档 <LinkOutlined />
-          </a>
-        )
+  const columns: ColumnsType<ModelConfig> = useMemo(
+    () => [
+      {
+        title: '模型名称',
+        dataIndex: 'model_name',
+        key: 'model_name',
+        width: 210,
+        sorter: (a, b) => a.model_name.localeCompare(b.model_name),
+        render: (text: string, record: ModelConfig) => (
+          <Space direction="vertical" size={0} className="stripe-model-name-cell">
+            <Text strong className="stripe-model-name">{text}</Text>
+            {record.series && (
+              <Tag color="blue" className="stripe-series-tag">{record.series}</Tag>
+            )}
+          </Space>
+        ),
       },
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      key: 'status',
-      width: 88,
-      filters: [
-        { text: '活跃', value: 'active' },
-        { text: '未激活', value: 'inactive' },
-      ],
-      filteredValue: statusFilter.length > 0 ? statusFilter : null,
-      onFilter: (value, record) => record.status === value,
-      render: (status: string) => (
-        <Tag
-          color={status === 'active' ? 'success' : 'default'}
-          className="stripe-status-tag"
-        >
-          {status === 'active' ? '活跃' : '未激活'}
-        </Tag>
-      ),
-    },
-    {
-      title: '更新时间',
-      dataIndex: 'updated_at',
-      key: 'updated_at',
-      width: 176,
-      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
-      onCell: () => ({ style: { whiteSpace: 'nowrap' } }),
-      sorter: (a, b) => new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime(),
-      render: (date: string) => (
-        <span className="stripe-date-text" style={{ whiteSpace: 'nowrap' }}>
-          {formatTimezone(date)}
-        </span>
-      ),
-    },
-  ]
+      {
+        title: '官方文档',
+        key: 'official_doc_url',
+        width: 112,
+        render: (_: unknown, record: ModelConfig) => {
+          if (!record.official_doc_url) return <span className="stripe-empty-text">-</span>
+          return (
+            <a
+              href={record.official_doc_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="stripe-doc-link"
+            >
+              查看文档 <LinkOutlined />
+            </a>
+          )
+        },
+      },
+      {
+        title: '状态',
+        dataIndex: 'status',
+        key: 'status',
+        width: 88,
+        filters: [
+          { text: '活跃', value: 'active' },
+          { text: '未激活', value: 'inactive' },
+        ],
+        filteredValue: statusFilter.length > 0 ? statusFilter : null,
+        onFilter: (value, record) => record.status === value,
+        render: (status: string) => (
+          <Tag
+            color={status === 'active' ? 'success' : 'default'}
+            className="stripe-status-tag"
+          >
+            {status === 'active' ? '活跃' : '未激活'}
+          </Tag>
+        ),
+      },
+      {
+        title: '更新时间',
+        dataIndex: 'updated_at',
+        key: 'updated_at',
+        width: 176,
+        onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+        onCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+        sorter: (a, b) => new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime(),
+        render: (date: string) => (
+          <span className="stripe-date-text" style={{ whiteSpace: 'nowrap' }}>
+            {formatTimezone(date)}
+          </span>
+        ),
+      },
+    ],
+    [statusFilter],
+  )
+
+  const handleModelRow = useCallback(
+    (record: ModelConfig) => ({
+      onClick: () => navigate(`/models/${record.id}`),
+      style: { cursor: 'pointer' },
+    }),
+    [navigate],
+  )
+
+  const overviewPagination = useMemo(
+    () => ({
+      pageSize: 20,
+      showSizeChanger: false,
+      hideOnSinglePage: true,
+      showTotal: (total: number) => `共 ${total} 个模型`,
+    }),
+    [],
+  )
 
   const distributionActiveRate = seriesDistribution.totalAcross > 0
     ? Math.round((seriesDistribution.activeAcross / seriesDistribution.totalAcross) * 1000) / 10
     : 0
 
-  const tabItems = [
-    {
-      key: 'overview',
-      label: (
-        <span>
-          <AppstoreOutlined /> 模型总览
-        </span>
-      ),
-      children: (
+  const renderOverviewTab = () => (
         <div className="ws-stack models-overview-stack">
           {/* 1. Client-Derived 4-Col KPI Band */}
           <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="模型统计概览">
@@ -532,7 +575,7 @@ function Models() {
                 placeholder="搜索模型名称"
                 prefix={<SearchOutlined />}
                 className="stripe-search-input"
-                value={searchText}
+                value={searchInput}
                 onChange={(e) => handleSearchChange(e.target.value)}
                 allowClear
               />
@@ -616,18 +659,10 @@ function Models() {
                           />
                         ),
                       }}
-                      pagination={{
-                        pageSize: 20,
-                        showSizeChanger: false,
-                        hideOnSinglePage: true,
-                        showTotal: (total) => `共 ${total} 个模型`,
-                      }}
+                      pagination={overviewPagination}
                       scroll={{ x: 'max-content' }}
                       className="workspace-table"
-                      onRow={(record) => ({
-                        onClick: () => navigate(`/models/${record.id}`),
-                        style: { cursor: 'pointer' },
-                      })}
+                      onRow={handleModelRow}
                     />
                   </div>
                 )}
@@ -729,7 +764,17 @@ function Models() {
             </aside>
           </section>
         </div>
+  )
+
+  const tabItems = [
+    {
+      key: 'overview',
+      label: (
+        <span>
+          <AppstoreOutlined /> 模型总览
+        </span>
       ),
+      children: activeTab === 'overview' ? renderOverviewTab() : null,
     },
     {
       key: 'support-matrix',
@@ -738,7 +783,7 @@ function Models() {
           <TableOutlined /> 支持矩阵
         </span>
       ),
-      children: <SupportMatrixTab active={activeTab === 'support-matrix'} />,
+      children: activeTab === 'support-matrix' ? <SupportMatrixTab active /> : null,
     },
     {
       key: 'feature-compatibility',
@@ -747,7 +792,7 @@ function Models() {
           <HeatMapOutlined /> 特性互操作
         </span>
       ),
-      children: <FeatureCompatibilityTab />,
+      children: activeTab === 'feature-compatibility' ? <FeatureCompatibilityTab active /> : null,
     },
   ]
 
