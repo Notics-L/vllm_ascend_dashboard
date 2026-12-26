@@ -55,7 +55,8 @@ __all__ = [
     "ContributorScoringVersion", "ContributorScoreSnapshot", "ContributorScoreUpdateAudit",
     "ContributorAIReport",
     "ReleaseWorkflow", "ReleaseBuildRun", "ReleaseBuildGroup",
-    "ImageBuildMonitorTarget", "ImageBuildAlert", "ImageBuildWorkflowDefinition",
+    "ImageBuildMonitorTarget", "ImageBuildAlert", "ImageBuildRunAnalysis",
+    "ImageBuildWorkflowDefinition",
     "ImageBuildCollectionRun", "ImageBuildConfig", "ImageBuildScheduledTask", "ImageBuildTriggerRecord", "ImageBuildTriggerTask",
     "ReleaseThirdPartyVersion", "ReleaseThirdPartyBaseline",
     "ReleaseSnapshot", "ReleaseSnapshotItem", "ReleaseSnapshotItemSource",
@@ -90,6 +91,7 @@ from infrastructure.persistence.models.image_build_config import ImageBuildConfi
 from infrastructure.persistence.models.image_build_monitor import (
     ImageBuildAlert,
     ImageBuildMonitorTarget,
+    ImageBuildRunAnalysis,
 )
 from infrastructure.persistence.models.image_build_schedule import ImageBuildScheduledTask
 from infrastructure.persistence.models.image_build_trigger_record import ImageBuildTriggerRecord

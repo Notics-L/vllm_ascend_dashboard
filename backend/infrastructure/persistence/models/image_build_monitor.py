@@ -94,3 +94,44 @@ class ImageBuildAlert(Base):
         UniqueConstraint("dedupe_key", name="uq_image_build_alert_dedupe"),
         Index("ix_image_build_alert_status_type", "status", "alert_type"),
     )
+
+
+class ImageBuildRunAnalysis(Base):
+    """镜像构建单次尝试的异步 AI 分析记录。"""
+
+    __tablename__ = "image_build_run_analyses"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    target_id = Column(
+        BigInteger,
+        ForeignKey("image_build_monitor_targets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    release_workflow_id = Column(BigInteger, nullable=False, index=True)
+    github_run_id = Column(BigInteger, nullable=False, index=True)
+    run_attempt = Column(Integer, nullable=False, default=1)
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    result = Column(JSON, nullable=True)
+    raw_output = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    provider = Column(String(100), nullable=True)
+    model = Column(String(200), nullable=True)
+    triggered_by = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "target_id",
+            "github_run_id",
+            "run_attempt",
+            name="uq_image_build_run_analysis_attempt",
+        ),
+        Index("ix_image_build_run_analysis_run", "github_run_id", "run_attempt"),
+    )

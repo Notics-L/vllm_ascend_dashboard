@@ -156,10 +156,11 @@ def _run_dsh_session_sync(
     dsh_config: dict[str, Any],
     prompt: str,
     system_prompt: str,
-    context: CIAnalysisContext,
+    context: Any,
     workspace: Path | None,
     on_event: Callable[[dict[str, Any]], None] | None,
     cancel_event: threading.Event | None,
+    patch_file: Path | None = None,
 ) -> tuple[str, int]:
     try:
         from deepseek_harness import DeepSeekHarness
@@ -238,7 +239,10 @@ def _run_dsh_session_sync(
             profile="sdk",
             dsh_home=str(harness_home),
             cwd=str(cwd),
-            patches=(str(CI_DSH_PATCH_FILE.resolve()), str(model_patch.resolve())),
+            patches=(
+                str((patch_file or CI_DSH_PATCH_FILE).resolve()),
+                str(model_patch.resolve()),
+            ),
             provider=provider,
             model=model,
             env=env,
@@ -358,10 +362,11 @@ async def run_ci_dsh_session(
     *,
     prompt: str,
     system_prompt: str = "",
-    context: CIAnalysisContext | None = None,
+    context: Any | None = None,
     workspace: Path | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
     cancel_event: threading.Event | None = None,
+    patch_file: Path | None = None,
 ) -> tuple[str, int]:
     """Run one standalone CI/Nightly DSH session off the asyncio event loop."""
     return await asyncio.to_thread(
@@ -373,4 +378,5 @@ async def run_ci_dsh_session(
         workspace,
         on_event,
         cancel_event,
+        patch_file,
     )

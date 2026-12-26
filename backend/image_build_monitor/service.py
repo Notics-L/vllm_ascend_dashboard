@@ -17,6 +17,7 @@ from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from image_build_monitor.analysis_service import load_analysis_map
 from infrastructure.clients.github_client import GitHubClient
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
@@ -360,8 +361,20 @@ class ImageBuildMonitorService:
                 .limit(page_size)
             )
         ).scalars().all()
+        analysis_map = await load_analysis_map(
+            self.db,
+            target_id,
+            github_run_ids=[int(run.github_run_id) for run in runs],
+        )
+        items = []
+        for run in runs:
+            item = self._serialize_target_run(wf, run)
+            item["analysis"] = analysis_map.get(
+                (int(run.github_run_id), int(run.run_attempt or 1))
+            )
+            items.append(item)
         return {
-            "items": [self._serialize_target_run(wf, run) for run in runs],
+            "items": items,
             "total": total,
             "page": page,
             "page_size": page_size,
@@ -438,6 +451,16 @@ class ImageBuildMonitorService:
             )
 
         current_attempt = int(run.run_attempt or 1) if run else 1
+        analysis_map = await load_analysis_map(
+            self.db,
+            target_id,
+            github_run_ids=[github_run_id],
+        )
+        items.sort(key=lambda item: int(item["attempt"]), reverse=True)
+        for item in items:
+            item["analysis"] = analysis_map.get(
+                (int(github_run_id), int(item["attempt"]))
+            )
         return {
             "github_run_id": github_run_id,
             "current_attempt": current_attempt,

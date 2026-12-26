@@ -62,6 +62,9 @@ from database.migrations.github_workflow_run_metadata import (
 from database.migrations.image_build_collection import run as migrate_image_build_collection
 from database.migrations.image_build_config import run as migrate_image_build_config
 from database.migrations.image_build_monitor import run as migrate_image_build_monitor
+from database.migrations.image_build_run_analysis import (
+    run as migrate_image_build_run_analysis,
+)
 from database.migrations.image_build_repository import run as migrate_image_build_repository
 from database.migrations.image_build_scheduled_tasks import run as migrate_image_build_schedules
 from database.migrations.image_build_source_ref_mode import run as migrate_image_build_source_ref_mode
@@ -263,6 +266,7 @@ async def migrate() -> None:
     await migrate_release_llm_analyses()
     await migrate_failure_analysis_quality()
     image_build_monitor_result = await migrate_image_build_monitor()
+    await migrate_image_build_run_analysis()
     await migrate_image_build_workflows()
     await migrate_image_build_schedules()
     await migrate_image_build_trigger_tasks()
