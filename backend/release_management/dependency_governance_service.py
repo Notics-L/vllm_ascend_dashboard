@@ -629,3 +629,48 @@ async def archive_dependency_governance_report(
         except Exception:  # noqa: BLE001
             pass
     return result
+
+
+def cleanup_governance_reports(
+    *,
+    retention_days: int = 30,
+    max_files: int = 100,
+) -> dict[str, Any]:
+    """清理治理报告归档目录，按保留天数和最大文件数删除旧文件。"""
+    import time
+
+    from infrastructure.core.config import settings
+
+    raw_dir = getattr(settings, "RELEASE_GOVERNANCE_REPORT_DIR", "reports/governance")
+    target_dir = Path(raw_dir)
+    if not target_dir.is_absolute():
+        target_dir = Path.cwd() / target_dir
+    if not target_dir.exists():
+        return {
+            "directory": str(target_dir),
+            "deleted": 0,
+            "kept": 0,
+        }
+    candidates: list[Path] = []
+    for pattern in ("dependency_governance_*.xlsx", "dependency_governance_*.pdf"):
+        candidates.extend(target_dir.glob(pattern))
+    candidates.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    cutoff = time.time() - max(1, retention_days) * 86400
+    keep_limit = max(1, max_files)
+    deleted = 0
+    kept = 0
+    for index, path in enumerate(candidates):
+        try:
+            expired = path.stat().st_mtime < cutoff
+            if expired or index >= keep_limit:
+                path.unlink()
+                deleted += 1
+            else:
+                kept += 1
+        except OSError:
+            continue
+    return {
+        "directory": str(target_dir),
+        "deleted": deleted,
+        "kept": kept,
+    }

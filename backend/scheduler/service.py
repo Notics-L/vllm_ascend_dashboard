@@ -2204,6 +2204,7 @@ class DataSyncScheduler:
                 from infrastructure.persistence.models import ReleaseWorkflow
                 from release_management.dependency_governance_service import (
                     archive_dependency_governance_report,
+                    cleanup_governance_reports,
                 )
 
                 workflows = (await db.execute(
@@ -2236,6 +2237,20 @@ class DataSyncScheduler:
                     len(workflows),
                     generated,
                     failed,
+                )
+                cleanup = cleanup_governance_reports(
+                    retention_days=getattr(
+                        settings, "RELEASE_GOVERNANCE_REPORT_RETENTION_DAYS", 30
+                    ),
+                    max_files=getattr(
+                        settings, "RELEASE_GOVERNANCE_REPORT_MAX_FILES", 100
+                    ),
+                )
+                logger.info(
+                    "Release governance report cleanup: directory=%s deleted=%s kept=%s",
+                    cleanup.get("directory"),
+                    cleanup.get("deleted"),
+                    cleanup.get("kept"),
                 )
             except Exception as e:
                 logger.error(

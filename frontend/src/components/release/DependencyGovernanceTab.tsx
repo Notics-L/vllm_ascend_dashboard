@@ -855,6 +855,11 @@ export default function DependencyGovernanceTab({
         style={{ marginTop: 16 }}
         title="基线变更订阅"
       >
+        <Space size={8} style={{ marginBottom: 10 }}>
+          <Tag color="blue">组件订阅 {subscriptions.filter((item) => item.component_name).length}</Tag>
+          <Tag color="green">工作流订阅 {subscriptions.filter((item) => item.workflow_id).length}</Tag>
+          <Tag>总订阅 {subscriptions.length}</Tag>
+        </Space>
         <Space wrap style={{ marginBottom: 12 }}>
           <Input
             size="small"

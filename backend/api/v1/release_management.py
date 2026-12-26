@@ -1069,6 +1069,23 @@ async def archive_third_party_dependency_governance(
         raise HTTPException(503, f"归档治理报告失败：{exc}") from exc
 
 
+@router.post("/release-management/third-party/dependency-governance/cleanup")
+async def cleanup_third_party_dependency_governance_reports(
+    db: DbSession,
+    current_user: CurrentUser,
+    retention_days: int = Query(30, ge=1, le=3650),
+    max_files: int = Query(100, ge=1, le=10000),
+):
+    from release_management.dependency_governance_service import (
+        cleanup_governance_reports,
+    )
+
+    return cleanup_governance_reports(
+        retention_days=retention_days,
+        max_files=max_files,
+    )
+
+
 @router.get("/release-management/third-party/baselines/auto")
 async def list_auto_baselines(
     db: DbSession,
