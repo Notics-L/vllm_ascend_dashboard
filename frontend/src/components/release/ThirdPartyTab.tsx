@@ -36,6 +36,7 @@ import CompatPreflightCard from './CompatPreflightCard'
 import CompatGateTab from './CompatGateTab'
 import CompatAttributionTab from './CompatAttributionTab'
 import BranchPreflightTab from './BranchPreflightTab'
+import DependencyGovernanceTab from './DependencyGovernanceTab'
 import RuntimeSignalsCard from './RuntimeSignalsCard'
 import RunPickerModal from './RunPickerModal'
 import RunStatusTag from './RunStatusTag'
@@ -4658,6 +4659,13 @@ export default function ThirdPartyTab({ selectedIds, workflows: externalWorkflow
         </span>
       ),
       children: governanceTab,
+    },
+    {
+      key: 'dependency-governance',
+      label: <span><FolderOpenOutlined /> 依赖治理</span>,
+      children: (
+        <DependencyGovernanceTab workflowId={wfId} branch={branch} />
+      ),
     },
   ]
 

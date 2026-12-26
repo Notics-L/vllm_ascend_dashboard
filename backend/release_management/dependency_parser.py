@@ -669,3 +669,68 @@ def parse_repository_files(files: dict[str, str]) -> list[dict[str, Any]]:
             seen.add(key)
             items.append(item)
     return items
+
+
+def extract_python_version_constraints(
+    files: dict[str, str],
+) -> list[dict[str, Any]]:
+    """提取 pyproject 与 build.sh 中的 Python 版本声明/校验范围。"""
+    entries: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for path, content in files.items():
+        basename = path.rsplit("/", 1)[-1]
+        if basename == "pyproject.toml" and content:
+            try:
+                data = tomllib.loads(content)
+            except (tomllib.TOMLDecodeError, ValueError):
+                continue
+            project = data.get("project") or {}
+            constraint = project.get("requires-python")
+            if not constraint:
+                poetry = (data.get("tool") or {}).get("poetry") or {}
+                constraint = (poetry.get("dependencies") or {}).get("python")
+            if constraint:
+                key = ("pyproject", path, str(constraint))
+                if key not in seen:
+                    seen.add(key)
+                    entries.append({
+                        "source_type": "pyproject",
+                        "source_file": path,
+                        "constraint": str(constraint),
+                    })
+        elif (
+            basename == "build.sh"
+            or (basename.endswith(".sh") and "build" in basename.lower())
+        ) and content:
+            for line in content.splitlines():
+                if "python" not in line.lower():
+                    continue
+                for match in re.finditer(
+                    r'(?:PYTHON_VERSION|PYTHON_VER|python_version)\s*=\s*["\']?(\d+\.\d+(?:\.\d+)?)',
+                    line,
+                    re.I,
+                ):
+                    constraint = f"=={match.group(1)}"
+                    key = ("build_sh", path, constraint)
+                    if key not in seen:
+                        seen.add(key)
+                        entries.append({
+                            "source_type": "build_sh",
+                            "source_file": path,
+                            "constraint": constraint,
+                        })
+                for match in re.finditer(
+                    r'python[^\n]{0,30}?(==|!=|>=|<=|>|<)\s*["\']?(\d+\.\d+(?:\.\d+)?)',
+                    line,
+                    re.I,
+                ):
+                    constraint = f"{match.group(1)}{match.group(2)}"
+                    key = ("build_sh", path, constraint)
+                    if key not in seen:
+                        seen.add(key)
+                        entries.append({
+                            "source_type": "build_sh",
+                            "source_file": path,
+                            "constraint": constraint,
+                        })
+    return entries

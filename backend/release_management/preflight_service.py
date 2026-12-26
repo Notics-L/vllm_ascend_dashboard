@@ -221,8 +221,14 @@ class PreflightService:
         if not snapshots:
             return None
         items_by_phase: dict[str, list[ReleaseSnapshotItem]] = {}
+        python_constraints: list[dict[str, Any]] = []
         for snapshot in snapshots:
             items_by_phase[snapshot.phase] = await self._items(snapshot.id)
+            env_context = snapshot.env_context or {}
+            if isinstance(env_context, dict):
+                python_constraints.extend(
+                    env_context.get("python_constraints") or []
+                )
         stage_findings = detect_stage_conflicts(items_by_phase)
 
         resolved_snapshot_ids = [
@@ -239,6 +245,7 @@ class PreflightService:
             declared_items=items_by_phase.get("declared", []),
             resolved_items=items_by_phase.get("resolved", []),
             edges=edges,
+            python_constraints=python_constraints,
         )
         declared_items = items_by_phase.get("declared", [])
         declared_snapshot = next(

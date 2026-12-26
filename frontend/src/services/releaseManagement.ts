@@ -1944,3 +1944,72 @@ export const recomputeRuntimeSignals = async (
   )
   return response.data
 }
+
+// ==================== 依赖治理 ====================
+
+export interface DependencyGovernanceRow {
+  component_name: string
+  component_category?: string | null
+  approved_versions: string[]
+  min_version?: string | null
+  max_version?: string | null
+  baseline_active?: boolean | null
+  notes?: string | null
+  declared_constraints: Array<{
+    version_constraint?: string
+    raw_version?: string | null
+    public_version?: string | null
+    is_pinned?: boolean
+    source_files?: string[]
+  }>
+  resolved_versions: string[]
+  status: string
+  reasons: string[]
+}
+
+export interface DependencyGovernanceResult {
+  workflow_id: number
+  branch?: string | null
+  days: number
+  matrix: DependencyGovernanceRow[]
+  upgrade_candidates: Array<{
+    component_name: string
+    current_versions: string[]
+    min_version?: string | null
+    max_version?: string | null
+    approved_versions: string[]
+    reason: string
+    suggested_action: string
+  }>
+  exemptions: Array<{
+    id: string
+    scope_type: string
+    scope_value: string
+    reason: string
+    approved_by: string
+    rule?: string
+    created_at?: string
+    expires_at?: string
+    active?: boolean
+  }>
+  latest_declared?: {
+    commit_sha?: string
+    generated_at?: string | null
+  } | null
+  latest_resolved?: {
+    commit_sha?: string
+    generated_at?: string | null
+  } | null
+}
+
+export const getDependencyGovernance = async (
+  workflowId: number,
+  branch?: string,
+  days = 90,
+): Promise<DependencyGovernanceResult> => {
+  const response = await api.get<DependencyGovernanceResult>(
+    '/release-management/third-party/dependency-governance',
+    { params: { workflow_id: workflowId, branch, days } },
+  )
+  return response.data
+}

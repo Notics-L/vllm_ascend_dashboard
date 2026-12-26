@@ -901,6 +901,23 @@ async def list_baselines(
     return await tp.list_baselines()
 
 
+@router.get("/release-management/third-party/dependency-governance")
+async def get_third_party_dependency_governance(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str | None = Query(None),
+    days: int = Query(90, ge=1, le=365),
+):
+    from release_management.dependency_governance_service import (
+        get_dependency_governance,
+    )
+
+    return await get_dependency_governance(
+        db, workflow_id=workflow_id, branch=branch, days=days
+    )
+
+
 @router.get("/release-management/third-party/baselines/auto")
 async def list_auto_baselines(
     db: DbSession,

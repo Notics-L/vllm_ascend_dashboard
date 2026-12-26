@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import ReleaseSnapshot, ReleaseWorkflow
 from release_management.dependency_parser import (
+    extract_python_version_constraints,
     parse_repository_dependency_edges,
     parse_repository_files,
 )
@@ -146,13 +147,23 @@ async def collect_commit_snapshots(
     builder = SnapshotBuilder(db)
     stored = 0
     dependency_edges = parse_repository_dependency_edges(files)
+    python_constraints = extract_python_version_constraints(files)
     for phase, phase_items in (
         (PHASE_DECLARED, declared_items),
         (PHASE_RESOLVED, lock_items),
     ):
         if not phase_items:
             continue
-        result = build_snapshot(phase, commit_sha, phase_items)
+        result = build_snapshot(
+            phase,
+            commit_sha,
+            phase_items,
+            env_context=(
+                {"python_constraints": python_constraints}
+                if python_constraints and phase == PHASE_DECLARED
+                else None
+            ),
+        )
         await builder.store(
             workflow_id=workflow_id,
             run_id=None,
