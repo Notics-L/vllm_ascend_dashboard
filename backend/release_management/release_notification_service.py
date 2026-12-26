@@ -113,21 +113,30 @@ async def _deliver_event(
     if not settings.RELEASE_NOTIFY_ENABLED:
         return {"dispatched": False, "reason": "disabled"}
 
-    configured = [
-        item.strip()
-        for item in (settings.RELEASE_NOTIFY_EMAILS or "").split(",")
-        if item.strip()
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    payload_recipients = [
+        str(item).strip()
+        for item in (payload.get("notify_emails") or [])
+        if str(item).strip()
     ]
-    recipients = list(configured)
-    if not recipients:
-        from infrastructure.persistence.models import NotificationContact
+    if payload_recipients:
+        recipients = payload_recipients
+    else:
+        configured = [
+            item.strip()
+            for item in (settings.RELEASE_NOTIFY_EMAILS or "").split(",")
+            if item.strip()
+        ]
+        recipients = list(configured)
+        if not recipients:
+            from infrastructure.persistence.models import NotificationContact
 
-        recipients = list((await db.execute(
-            select(NotificationContact.email).where(
-                NotificationContact.enabled.is_(True),
-                NotificationContact.email.is_not(None),
-            )
-        )).scalars().all())
+            recipients = list((await db.execute(
+                select(NotificationContact.email).where(
+                    NotificationContact.enabled.is_(True),
+                    NotificationContact.email.is_not(None),
+                )
+            )).scalars().all())
     recipients = [email for email in recipients if email]
     if not recipients:
         return {"dispatched": False, "reason": "no_recipients"}

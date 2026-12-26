@@ -703,6 +703,28 @@ class DataSyncScheduler:
                 f"Failed to add release duration repair job: {e}", exc_info=True
             )
 
+        # 依赖治理报告定时归档
+        try:
+            if getattr(settings, "RELEASE_GOVERNANCE_REPORT_ENABLED", True):
+                report_interval = getattr(
+                    settings, "RELEASE_GOVERNANCE_REPORT_INTERVAL_MINUTES", 1440
+                )
+                self.scheduler.add_job(
+                    self._archive_release_governance_reports_job,
+                    trigger=IntervalTrigger(minutes=report_interval),
+                    id="release_governance_report",
+                    name="Release Governance Report Archive",
+                    replace_existing=True,
+                )
+                logger.info(
+                    "Release governance report archive scheduled every %s minutes",
+                    report_interval,
+                )
+        except Exception as e:
+            logger.error(
+                f"Failed to add release governance report job: {e}", exc_info=True
+            )
+
         # 镜像构建监控 - 定时检测失败/未触发/卡住并邮件通知
         try:
             monitor_enabled = getattr(settings, 'IMAGE_BUILD_MONITOR_ENABLED', True)
@@ -2169,6 +2191,55 @@ class DataSyncScheduler:
             except Exception as e:
                 logger.error(
                     "Release duration repair failed: %s", e, exc_info=True
+                )
+            finally:
+                await db.close()
+
+    async def _archive_release_governance_reports_job(self):
+        """Periodically archive dependency governance reports per workflow."""
+        async with SessionLocal() as db:
+            try:
+                from sqlalchemy import select
+
+                from infrastructure.persistence.models import ReleaseWorkflow
+                from release_management.dependency_governance_service import (
+                    archive_dependency_governance_report,
+                )
+
+                workflows = (await db.execute(
+                    select(ReleaseWorkflow).where(ReleaseWorkflow.enabled.is_(True))
+                )).scalars().all()
+                days = getattr(settings, "RELEASE_GOVERNANCE_REPORT_DAYS", 30)
+                report_format = getattr(settings, "RELEASE_GOVERNANCE_REPORT_FORMAT", "xlsx")
+                generated = 0
+                failed = 0
+                for workflow in workflows:
+                    try:
+                        await archive_dependency_governance_report(
+                            db,
+                            workflow_id=workflow.id,
+                            branch=None,
+                            days=days,
+                            format=report_format,
+                            generated_by="scheduler",
+                        )
+                        generated += 1
+                    except Exception as exc:  # noqa: BLE001
+                        failed += 1
+                        logger.warning(
+                            "Archive governance report failed for workflow %s: %s",
+                            workflow.id,
+                            exc,
+                        )
+                logger.info(
+                    "Release governance report archive: workflows=%s generated=%s failed=%s",
+                    len(workflows),
+                    generated,
+                    failed,
+                )
+            except Exception as e:
+                logger.error(
+                    "Release governance report archive failed: %s", e, exc_info=True
                 )
             finally:
                 await db.close()

@@ -973,6 +973,102 @@ async def export_third_party_dependency_governance(
     )
 
 
+@router.post("/release-management/third-party/baseline-history/{history_id}/rollback")
+async def rollback_third_party_baseline_history(
+    db: DbSession,
+    current_user: CurrentUser,
+    history_id: str,
+):
+    from release_management.baseline_history_store import (
+        rollback_baseline_history,
+    )
+
+    try:
+        return await rollback_baseline_history(
+            db,
+            history_id=history_id,
+            changed_by=getattr(current_user, "username", None),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/release-management/third-party/baseline-subscriptions")
+async def list_third_party_baseline_subscriptions(
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    from release_management.baseline_subscription_store import (
+        list_subscriptions,
+    )
+
+    return await list_subscriptions(db)
+
+
+@router.post("/release-management/third-party/baseline-subscriptions")
+async def create_third_party_baseline_subscription(
+    db: DbSession,
+    current_user: CurrentUser,
+    data: dict = Body(...),
+):
+    from release_management.baseline_subscription_store import (
+        create_subscription,
+    )
+
+    try:
+        return await create_subscription(
+            db,
+            component_name=data.get("component_name"),
+            workflow_id=data.get("workflow_id"),
+            emails=data.get("emails"),
+            created_by=getattr(current_user, "username", None),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/release-management/third-party/baseline-subscriptions/{subscription_id}")
+async def delete_third_party_baseline_subscription(
+    db: DbSession,
+    current_user: CurrentUser,
+    subscription_id: str,
+):
+    from release_management.baseline_subscription_store import (
+        delete_subscription,
+    )
+
+    deleted = await delete_subscription(db, subscription_id)
+    if not deleted:
+        raise HTTPException(404, "订阅不存在")
+    return {"deleted": True}
+
+
+@router.post("/release-management/third-party/dependency-governance/archive")
+async def archive_third_party_dependency_governance(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str | None = Query(None),
+    days: int = Query(30, ge=1, le=365),
+    format: str = Query("xlsx", pattern="^(xlsx|pdf)$"),
+):
+    from release_management.dependency_governance_service import (
+        archive_dependency_governance_report,
+    )
+
+    try:
+        return await archive_dependency_governance_report(
+            db,
+            workflow_id=workflow_id,
+            branch=branch,
+            days=days,
+            format=format,
+            generated_by=getattr(current_user, "username", None),
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"归档治理报告失败：{exc}") from exc
+
+
 @router.get("/release-management/third-party/baselines/auto")
 async def list_auto_baselines(
     db: DbSession,

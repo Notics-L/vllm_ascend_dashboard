@@ -768,6 +768,7 @@ class ThirdPartyService:
                         before=None,
                         after=after,
                         changed_by="auto-promote",
+                        workflow_id=workflow_id,
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Record auto-promote baseline history failed: %s", exc)
@@ -815,6 +816,7 @@ class ThirdPartyService:
                 before=before,
                 after=after,
                 changed_by=changed_by,
+                workflow_id=data.get("workflow_id"),
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Record baseline history failed: %s", exc)

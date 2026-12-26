@@ -1136,7 +1136,9 @@ export const getAutoBaselines = async (workflowId: number) => {
   return response.data
 }
 
-export const createOrUpdateBaseline = async (data: Partial<ThirdPartyBaseline> & { component_name: string }) => {
+export const createOrUpdateBaseline = async (
+  data: Partial<ThirdPartyBaseline> & { component_name: string; workflow_id?: number },
+) => {
   const response = await api.post('/release-management/third-party/baselines', data)
   return response.data
 }
@@ -2071,4 +2073,63 @@ export const exportDependencyGovernance = async (params: {
     responseType: 'blob' as const,
   })
   return response.data as Blob
+}
+
+export const rollbackBaselineHistory = async (historyId: string) => {
+  const response = await api.post(
+    `/release-management/third-party/baseline-history/${historyId}/rollback`,
+  )
+  return response.data
+}
+
+export interface BaselineSubscription {
+  id: string
+  component_name?: string | null
+  workflow_id?: number | null
+  emails: string[]
+  created_by?: string
+  created_at?: string
+}
+
+export const getBaselineSubscriptions = async (): Promise<BaselineSubscription[]> => {
+  const response = await api.get<BaselineSubscription[]>(
+    '/release-management/third-party/baseline-subscriptions',
+  )
+  return response.data
+}
+
+export const createBaselineSubscription = async (data: {
+  component_name?: string | null
+  workflow_id?: number | null
+  emails: string[]
+}): Promise<BaselineSubscription> => {
+  const response = await api.post<BaselineSubscription>(
+    '/release-management/third-party/baseline-subscriptions',
+    data,
+  )
+  return response.data
+}
+
+export const deleteBaselineSubscription = async (id: string) => {
+  const response = await api.delete(
+    `/release-management/third-party/baseline-subscriptions/${id}`,
+  )
+  return response.data
+}
+
+export const archiveDependencyGovernance = async (params: {
+  workflow_id: number
+  branch?: string
+  days?: number
+  format?: 'xlsx' | 'pdf'
+}) => {
+  const response = await api.post<{
+    path: string
+    filename: string
+    size_bytes: number
+    format: string
+  }>('/release-management/third-party/dependency-governance/archive', null, {
+    params,
+  })
+  return response.data
 }

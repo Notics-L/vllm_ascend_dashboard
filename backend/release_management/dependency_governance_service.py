@@ -5,6 +5,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from html import escape
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
@@ -560,3 +561,71 @@ def build_governance_pdf(data: dict[str, Any]) -> bytes:
         parts.append("</table>")
     parts.append("</body></html>")
     return HTML(string="".join(parts)).write_pdf()
+
+
+async def archive_dependency_governance_report(
+    db: AsyncSession,
+    *,
+    workflow_id: int,
+    branch: str | None = None,
+    days: int = 30,
+    format: str = "xlsx",
+    generated_by: str | None = None,
+    notify: bool = True,
+) -> dict[str, Any]:
+    from infrastructure.core.config import settings
+
+    data = await get_dependency_governance(
+        db, workflow_id=workflow_id, branch=branch, days=days
+    )
+    content = (
+        build_governance_pdf(data)
+        if format == "pdf"
+        else build_governance_excel(data)
+    )
+    raw_dir = getattr(settings, "RELEASE_GOVERNANCE_REPORT_DIR", "reports/governance")
+    target_dir = Path(raw_dir)
+    if not target_dir.is_absolute():
+        target_dir = Path.cwd() / target_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    filename = (
+        f"dependency_governance_wf{workflow_id}_"
+        f"{branch or 'all'}_{timestamp}.{format}"
+    )
+    target = target_dir / filename
+    target.write_bytes(content)
+    result: dict[str, Any] = {
+        "path": str(target),
+        "filename": filename,
+        "size_bytes": len(content),
+        "format": format,
+        "workflow_id": workflow_id,
+        "branch": branch,
+    }
+    if notify and getattr(settings, "RELEASE_GOVERNANCE_REPORT_NOTIFY_ENABLED", True):
+        try:
+            from release_management.release_notification_service import publish_event
+
+            today = datetime.now(UTC).strftime("%Y%m%d")
+            await publish_event(
+                db,
+                event_type="release_governance_report",
+                severity="info",
+                title=f"依赖治理报告已生成：工作流 {workflow_id}",
+                summary=(
+                    f"分支 {branch or '全部'} 近 {days} 天治理报告已归档：{target}"
+                ),
+                payload={
+                    **result,
+                    "generated_by": generated_by or "scheduler",
+                },
+                dedupe_key=(
+                    f"governance-report:{workflow_id}:{branch or 'all'}:"
+                    f"{today}:{format}"
+                ),
+                deliver=True,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return result

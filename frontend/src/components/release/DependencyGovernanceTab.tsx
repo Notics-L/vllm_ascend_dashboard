@@ -7,6 +7,7 @@ import {
   Form,
   Input,
   Modal,
+  Popconfirm,
   Row,
   Select,
   Space,
@@ -23,10 +24,16 @@ import {
   SafetyOutlined,
 } from '@ant-design/icons'
 import {
+  archiveDependencyGovernance,
   backfillPythonConstraints,
+  createBaselineSubscription,
   createOrUpdateBaseline,
+  deleteBaselineSubscription,
   exportDependencyGovernance,
+  getBaselineSubscriptions,
   getDependencyGovernance,
+  rollbackBaselineHistory,
+  type BaselineSubscription,
   type DependencyGovernanceResult,
   type DependencyGovernanceRow,
 } from '../../services/releaseManagement'
@@ -78,6 +85,11 @@ export default function DependencyGovernanceTab({
   const [editingComponent, setEditingComponent] = useState<string | null>(null)
   const [savingBaseline, setSavingBaseline] = useState(false)
   const [exportingFormat, setExportingFormat] = useState<'xlsx' | 'pdf' | null>(null)
+  const [archiving, setArchiving] = useState(false)
+  const [subscriptions, setSubscriptions] = useState<BaselineSubscription[]>([])
+  const [subComponent, setSubComponent] = useState('')
+  const [subWorkflowId, setSubWorkflowId] = useState<number | undefined>(workflowId)
+  const [subEmails, setSubEmails] = useState('')
   const [baselineForm] = Form.useForm()
 
   const load = useCallback(async () => {
@@ -99,6 +111,19 @@ export default function DependencyGovernanceTab({
   useEffect(() => {
     void load()
   }, [load])
+
+  const loadSubscriptions = useCallback(async () => {
+    try {
+      setSubscriptions(await getBaselineSubscriptions())
+    } catch {
+      setSubscriptions([])
+    }
+  }, [])
+
+  useEffect(() => {
+    setSubWorkflowId(workflowId)
+    void loadSubscriptions()
+  }, [workflowId, loadSubscriptions])
 
   const filteredMatrix = useMemo(() => {
     const rows = data?.matrix || []
@@ -276,6 +301,72 @@ export default function DependencyGovernanceTab({
     }
   }
 
+  const handleArchive = async () => {
+    if (!workflowId) return
+    setArchiving(true)
+    try {
+      const result = await archiveDependencyGovernance({
+        workflow_id: workflowId,
+        branch,
+        days: 90,
+        format: 'xlsx',
+      })
+      message.success(`治理报告已归档：${result.path}`)
+    } catch {
+      message.error('治理报告归档失败')
+    } finally {
+      setArchiving(false)
+    }
+  }
+
+  const handleRollback = async (historyId: string) => {
+    try {
+      await rollbackBaselineHistory(historyId)
+      message.success('基线已回滚')
+      await load()
+    } catch {
+      message.error('基线回滚失败')
+    }
+  }
+
+  const handleAddSubscription = async () => {
+    const emails = subEmails
+      .split(/[,;，；\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+    if (emails.length === 0) {
+      message.warning('请输入至少一个通知邮箱')
+      return
+    }
+    if (!subComponent.trim() && !subWorkflowId) {
+      message.warning('请指定组件名称或工作流')
+      return
+    }
+    try {
+      await createBaselineSubscription({
+        component_name: subComponent.trim() || null,
+        workflow_id: subWorkflowId || null,
+        emails,
+      })
+      message.success('订阅已保存')
+      setSubComponent('')
+      setSubEmails('')
+      await loadSubscriptions()
+    } catch {
+      message.error('保存订阅失败')
+    }
+  }
+
+  const handleDeleteSubscription = async (id: string) => {
+    try {
+      await deleteBaselineSubscription(id)
+      message.success('订阅已删除')
+      await loadSubscriptions()
+    } catch {
+      message.error('删除订阅失败')
+    }
+  }
+
   const openBaselineModal = (row?: DependencyGovernanceRow) => {
     setEditingComponent(row?.component_name || null)
     baselineForm.setFieldsValue({
@@ -310,6 +401,7 @@ export default function DependencyGovernanceTab({
         max_version: String(values.max_version || '').trim() || null,
         notes: String(values.notes || '').trim() || null,
         is_active: Boolean(values.is_active),
+        workflow_id: workflowId,
       })
       message.success('基线保存成功')
       setBaselineModalOpen(false)
@@ -425,6 +517,13 @@ export default function DependencyGovernanceTab({
               onClick={() => void handleExportFile('pdf')}
             >
               导出 PDF
+            </Button>
+            <Button
+              size="small"
+              loading={archiving}
+              onClick={() => void handleArchive()}
+            >
+              归档报告
             </Button>
             <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
               刷新
@@ -729,6 +828,103 @@ export default function DependencyGovernanceTab({
                       `启用: ${row.after?.is_active ? '是' : '否'}`,
                     ].join('；')}
                   </Text>
+                ),
+              },
+              {
+                title: '操作',
+                width: 90,
+                render: (_, row) => (
+                  <Popconfirm
+                    title="回滚到该记录之前的基线版本？"
+                    onConfirm={() => void handleRollback(row.id)}
+                  >
+                    <Button size="small" type="link" danger>
+                      回滚
+                    </Button>
+                  </Popconfirm>
+                ),
+              },
+            ]}
+          />
+        )}
+      </Card>
+
+      <Card
+        bordered={false}
+        size="small"
+        style={{ marginTop: 16 }}
+        title="基线变更订阅"
+      >
+        <Space wrap style={{ marginBottom: 12 }}>
+          <Input
+            size="small"
+            placeholder="组件名称（可留空）"
+            value={subComponent}
+            onChange={(event) => setSubComponent(event.target.value)}
+            style={{ width: 180 }}
+          />
+          <Input
+            size="small"
+            placeholder="工作流 ID（可留空）"
+            value={subWorkflowId ?? ''}
+            onChange={(event) => {
+              const value = event.target.value.trim()
+              setSubWorkflowId(value ? Number(value) : undefined)
+            }}
+            style={{ width: 150 }}
+          />
+          <Input
+            size="small"
+            placeholder="通知邮箱，逗号分隔"
+            value={subEmails}
+            onChange={(event) => setSubEmails(event.target.value)}
+            style={{ width: 300 }}
+          />
+          <Button size="small" type="primary" onClick={() => void handleAddSubscription()}>
+            新增订阅
+          </Button>
+        </Space>
+        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+          未配置任何订阅时基线变更通知沿用全局通知收件人；配置订阅后仅向匹配组件或工作流的订阅邮箱投递。
+        </Text>
+        {subscriptions.length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无订阅" />
+        ) : (
+          <Table
+            size="small"
+            rowKey="id"
+            pagination={false}
+            dataSource={subscriptions}
+            columns={[
+              {
+                title: '组件',
+                dataIndex: 'component_name',
+                render: (value: string | null) => value || '全部组件',
+              },
+              {
+                title: '工作流',
+                dataIndex: 'workflow_id',
+                width: 100,
+                render: (value: number | null) => value || '全部',
+              },
+              {
+                title: '通知邮箱',
+                dataIndex: 'emails',
+                render: (emails: string[]) => emails.join(', '),
+              },
+              { title: '创建人', dataIndex: 'created_by', width: 120 },
+              {
+                title: '操作',
+                width: 90,
+                render: (_, row) => (
+                  <Button
+                    size="small"
+                    type="link"
+                    danger
+                    onClick={() => void handleDeleteSubscription(row.id)}
+                  >
+                    删除
+                  </Button>
                 ),
               },
             ]}
