@@ -1119,18 +1119,20 @@ def resolve_stats_for_matched_rules(
     """Evaluate whether matched watch rules participate in CI comprehensive statistics.
 
     Returns ``(participates_in_stats, renamed_branch_or_none)``:
-    - ``participates_in_stats`` is True whenever at least one matched rule has both
-      ``trackFailures=True`` and ``participateStats=True``.
+    - Only rules with ``trackFailures=True`` participate in the statistics decision;
+      untracked rules (``trackFailures=False``) never enable or veto statistics.
+    - When a run matches multiple tracked rules (for example a broad scheduled rule
+      with ``participateStats=True`` and a narrower presmoke rule with
+      ``participateStats=False``), any explicit opt-out (``participateStats=False``)
+      takes precedence so excluded runs do not leak into comprehensive statistics.
     """
-    stats_rules = [
-        rule
-        for rule in matched_rules
-        if rule.trackFailures and bool(rule.participateStats)
-    ]
-    if not stats_rules:
+    tracked_rules = [rule for rule in matched_rules if rule.trackFailures]
+    if not tracked_rules:
+        return False, None
+    if any(not bool(rule.participateStats) for rule in tracked_rules):
         return False, None
     chosen_branch = resolve_branch_alias_for_matched_rules(
-        stats_rules,
+        tracked_rules,
         head_branch=head_branch,
         event=event,
         inputs=inputs,

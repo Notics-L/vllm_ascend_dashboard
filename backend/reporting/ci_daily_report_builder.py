@@ -716,6 +716,8 @@ class CIDailyReportBuilder:
             window_jobs=jobs,
             window_tracked_run_ids=tracked_run_ids,
             window_job_attempts=job_attempts,
+            window_failures_data=failures_data,
+            window_analyses=analyses,
         )
 
         if request.all_time:
@@ -1527,6 +1529,34 @@ class CIDailyReportBuilder:
         )
         return items
 
+    @staticmethod
+    def _resolve_effective_is_ci_issue(
+        explicit_ci_issue: Any,
+        analysis: JobFailureAnalysis | None,
+    ) -> str | None:
+        """Resolve effective CI-issue verdict: explicit record field first, then reportable AI verdict."""
+        if isinstance(explicit_ci_issue, bool):
+            return "yes" if explicit_ci_issue else "no"
+        if explicit_ci_issue in ("yes", "no"):
+            return explicit_ci_issue
+        reportable = (
+            analysis
+            if analysis is not None
+            and (analysis.analysis_status or "") in ("completed", "reused")
+            and (analysis.quality_status or "unknown") in ("ok", "degraded", "unknown")
+            else None
+        )
+        ledger = (
+            reportable.evidence_ledger
+            if reportable is not None and isinstance(reportable.evidence_ledger, dict)
+            else {}
+        )
+        cls = ledger.get("classification") if isinstance(ledger.get("classification"), dict) else {}
+        ai_ci_issue = cls.get("is_ci_issue") if reportable else None
+        if isinstance(ai_ci_issue, bool):
+            return "yes" if ai_ci_issue else "no"
+        return None
+
     def _failure_item(self, **kwargs: Any) -> dict[str, Any]:
         analysis = kwargs.get("analysis")
         reportable = (
@@ -1562,16 +1592,7 @@ class CIDailyReportBuilder:
 
         # CI 问题判定：DailyFailureRecord.is_ci_issue 为 Boolean (True/False/None)，
         # 人工/回填字段优先，其次 AI classification.is_ci_issue
-        explicit_ci_issue = kwargs.get("is_ci_issue")
-        ai_ci_issue = cls.get("is_ci_issue") if reportable else None
-        if isinstance(explicit_ci_issue, bool):
-            is_ci_issue: str | None = "yes" if explicit_ci_issue else "no"
-        elif explicit_ci_issue in ("yes", "no"):
-            is_ci_issue = explicit_ci_issue
-        elif isinstance(ai_ci_issue, bool):
-            is_ci_issue = "yes" if ai_ci_issue else "no"
-        else:
-            is_ci_issue = None
+        is_ci_issue = self._resolve_effective_is_ci_issue(kwargs.get("is_ci_issue"), analysis)
         ci_issue_reason = str(cls.get("ci_issue_reason") or "").strip() or None if reportable else None
         reached_test_step = (
             cls.get("reached_test_step")
@@ -2627,6 +2648,17 @@ class CIDailyReportBuilder:
             "pass_rate": round(passed_exec / exec_total * 100, 1) if exec_total else 0.0,
         }
 
+    @staticmethod
+    def _failure_item_date_str(item: dict[str, Any]) -> str | None:
+        raw_date = str(item.get("report_date") or "").strip()
+        if len(raw_date) >= 10 and raw_date[:10].count("-") == 2 and raw_date[:4].isdigit():
+            return raw_date[:10]
+        for key in ("completed_at", "started_at", "report_datetime"):
+            raw_ts = str(item.get(key) or "").strip()
+            if len(raw_ts) >= 10 and raw_ts[:10].count("-") == 2 and raw_ts[:4].isdigit():
+                return raw_ts[:10]
+        return None
+
     async def _build_trends(
         self,
         start: datetime,
@@ -2638,6 +2670,8 @@ class CIDailyReportBuilder:
         window_jobs: list[CIJob] | None = None,
         window_tracked_run_ids: set[int] | None = None,
         window_job_attempts: dict[int, int | None] | None = None,
+        window_failures_data: list[dict[str, Any]] | None = None,
+        window_analyses: dict[int, JobFailureAnalysis] | None = None,
     ) -> list[dict[str, Any]]:
         """Daily run success rate & failure/closure trend over at least 7 days (up to 30 days)."""
         now_bj = _now_shanghai()
@@ -2645,6 +2679,8 @@ class CIDailyReportBuilder:
         now_utc = _to_utc(now_bj)
         reused_window = False
         trend_stats_branch_map: dict[int, str | None] | None = None
+        trend_start_utc = start
+        trend_end_utc = end
         if request.all_time:
             dates = [
                 r.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).date()
@@ -2713,11 +2749,9 @@ class CIDailyReportBuilder:
         by_date: dict[str, dict[str, int]] = {}
         cat_by_date: dict[str, dict[str, int]] = {}
         non_ci_cat_by_date: dict[str, dict[str, int]] = {}
-        for r in trend_runs:
-            if not r.started_at:
-                continue
-            dstr = r.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
-            bucket = by_date.setdefault(dstr, {
+
+        def _ensure_day_bucket(dstr: str) -> dict[str, int]:
+            return by_date.setdefault(dstr, {
                 "total": 0,
                 "passed": 0,
                 "failed": 0,
@@ -2726,47 +2760,40 @@ class CIDailyReportBuilder:
                 "failure_non_ci": 0,
                 "failure_unset": 0,
             })
+
+        def _record_failure_point(
+            dstr: str,
+            is_ci: str | None,
+            cats: list[str],
+        ) -> None:
+            bucket = _ensure_day_bucket(dstr)
+            bucket["failure_total"] += 1
+            if is_ci == "yes":
+                bucket["failure_ci_issue"] += 1
+            elif is_ci == "no":
+                bucket["failure_non_ci"] += 1
+            else:
+                bucket["failure_unset"] += 1
+            effective_cats = cats or ["未分类"]
+            cat_bucket = cat_by_date.setdefault(dstr, {})
+            for cat in effective_cats:
+                cat_bucket[cat] = cat_bucket.get(cat, 0) + 1
+            if is_ci == "no":
+                non_ci_bucket = non_ci_cat_by_date.setdefault(dstr, {})
+                for cat in effective_cats:
+                    non_ci_bucket[cat] = non_ci_bucket.get(cat, 0) + 1
+
+        for r in trend_runs:
+            if not r.started_at:
+                continue
+            dstr = r.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+            bucket = _ensure_day_bucket(dstr)
             bucket["total"] += 1
             cls = _classify_conclusion(r.conclusion)
             if cls == "passed":
                 bucket["passed"] += 1
             elif cls == "failed":
                 bucket["failed"] += 1
-
-        for rec in trend_failures:
-            if rec.report_date:
-                rd = rec.report_date.date() if isinstance(rec.report_date, datetime) else rec.report_date
-                dstr = rd.strftime("%Y-%m-%d")
-            elif rec.completed_at:
-                dstr = rec.completed_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
-            elif rec.started_at:
-                dstr = rec.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
-            else:
-                continue
-            bucket = by_date.setdefault(dstr, {
-                "total": 0,
-                "passed": 0,
-                "failed": 0,
-                "failure_total": 0,
-                "failure_ci_issue": 0,
-                "failure_non_ci": 0,
-                "failure_unset": 0,
-            })
-            bucket["failure_total"] += 1
-            if rec.is_ci_issue is True:
-                bucket["failure_ci_issue"] += 1
-            elif rec.is_ci_issue is False:
-                bucket["failure_non_ci"] += 1
-            else:
-                bucket["failure_unset"] += 1
-            cats = _split_actual_categories(rec.problem_category) or ["未分类"]
-            cat_bucket = cat_by_date.setdefault(dstr, {})
-            for cat in cats:
-                cat_bucket[cat] = cat_bucket.get(cat, 0) + 1
-            if rec.is_ci_issue is False:
-                non_ci_bucket = non_ci_cat_by_date.setdefault(dstr, {})
-                for cat in cats:
-                    non_ci_bucket[cat] = non_ci_bucket.get(cat, 0) + 1
 
         # 仅统计开启失败跟踪且开启「参与统计」流水线中的成功与失败用例（跳过与非统计流水线不参与统计）
         if reused_window and window_tracked_run_ids is not None:
@@ -2780,6 +2807,8 @@ class CIDailyReportBuilder:
         trend_attempt_by_run = {
             rid: extract_run_attempt(run.data) for rid, run in trend_tracked_run_by_id.items()
         }
+        trend_jobs: list[CIJob] = []
+        trend_job_attempts: dict[int, int | None] | None = None
         trend_case_by_date: dict[str, dict[str, int]] = {}
         if trend_tracked_ids:
             executed_conclusions = FAILED_CONCLUSIONS | {"success"}
@@ -2837,6 +2866,123 @@ class CIDailyReportBuilder:
                     cb["passed"] += 1
                 else:
                     cb["failed"] += 1
+
+        start_date_str = start_date.strftime("%Y-%m-%d")
+        end_date_str = end_date.strftime("%Y-%m-%d")
+        if reused_window and window_failures_data is not None:
+            # 直接复用与 summary / 饼图完全同源的 failures_data，保证按天加总与上方卡片 100% 一致
+            for item in window_failures_data:
+                dstr = self._failure_item_date_str(item)
+                if not dstr or not (start_date_str <= dstr <= end_date_str):
+                    continue
+                cats = list(item.get("problem_categories") or [])
+                if not cats:
+                    cats = _split_actual_categories(item.get("problem_category")) or ["未分类"]
+                _record_failure_point(dstr, item.get("is_ci_issue"), cats)
+        else:
+            # 窗口短于 7 天时，按与 _build_failures 相同口径补齐 AI 归因回退与未落表失败 Job
+            seen_run_job: set[tuple[int, int | None]] = {
+                (rec.run_id, rec.job_id) for rec in trend_failures if rec.job_id
+            }
+            seen_run: set[int] = {rec.run_id for rec in trend_failures if rec.run_id}
+            candidate_fallback_jobs: list[CIJob] = []
+            for job in trend_jobs:
+                if _classify_conclusion(job.conclusion) != "failed" or _is_infra_job_name(job.job_name):
+                    continue
+                if job.job_id and (job.run_id, job.job_id) in seen_run_job:
+                    continue
+                if not job.job_id and job.run_id in seen_run:
+                    continue
+                run = trend_tracked_run_by_id.get(job.run_id)
+                if run is not None and _classify_run_category(run) == "PR":
+                    continue
+                if run is not None and not self._is_job_current_attempt(
+                    job,
+                    trend_attempt_by_run.get(job.run_id),
+                    trend_job_attempts,
+                ):
+                    continue
+                job_ts = job.started_at or job.completed_at or (run.started_at if run else None)
+                if not _within_window(job_ts, trend_start_utc, trend_end_utc):
+                    continue
+                if request.hardware:
+                    job_hw = (job.hardware or (run.hardware if run else None) or "").lower()
+                    if job_hw != request.hardware.lower():
+                        continue
+                candidate_fallback_jobs.append(job)
+
+            fallback_failed_jobs: list[CIJob] = []
+            if candidate_fallback_jobs:
+                fallback_rerun_keys = {
+                    (
+                        job.workflow_name,
+                        job.job_name,
+                        (
+                            (trend_tracked_run_by_id.get(job.run_id).branch if trend_tracked_run_by_id.get(job.run_id) else "main")
+                            or "main"
+                        ),
+                    )
+                    for job in candidate_fallback_jobs
+                }
+                fallback_rerun_map = await self._query_rerun_jobs(
+                    fallback_rerun_keys,
+                    trend_start_utc,
+                    all_time=False,
+                )
+                for job in candidate_fallback_jobs:
+                    run = trend_tracked_run_by_id.get(job.run_id)
+                    actual_branch = (run.branch if run else "main") or "main"
+                    if fallback_rerun_map:
+                        newer = self._latest_rerun_for_job(job, actual_branch, fallback_rerun_map)
+                        if newer is not None and (newer.conclusion or "").lower() == "success":
+                            continue
+                    fallback_failed_jobs.append(job)
+
+            needed_analysis_ids: set[int] = {
+                rec.job_id for rec in trend_failures if rec.job_id and rec.is_ci_issue is None
+            } | {
+                job.job_id
+                for job in fallback_failed_jobs
+                if job.job_id and (job.conclusion or "").strip().lower() != "cancelled"
+            }
+            trend_analyses: dict[int, JobFailureAnalysis] = dict(window_analyses or {})
+            missing_analysis_ids = needed_analysis_ids - set(trend_analyses)
+            if missing_analysis_ids:
+                trend_analyses.update(await self._query_analyses(missing_analysis_ids))
+
+            for rec in trend_failures:
+                if rec.report_date:
+                    rd = rec.report_date.date() if isinstance(rec.report_date, datetime) else rec.report_date
+                    dstr = rd.strftime("%Y-%m-%d")
+                elif rec.completed_at:
+                    dstr = rec.completed_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+                elif rec.started_at:
+                    dstr = rec.started_at.replace(tzinfo=UTC).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+                else:
+                    continue
+                if not (start_date_str <= dstr <= end_date_str):
+                    continue
+                is_ci = self._resolve_effective_is_ci_issue(
+                    rec.is_ci_issue,
+                    trend_analyses.get(rec.job_id) if rec.job_id else None,
+                )
+                cats = _split_actual_categories(rec.problem_category) or ["未分类"]
+                _record_failure_point(dstr, is_ci, cats)
+
+            for job in fallback_failed_jobs:
+                run = trend_tracked_run_by_id.get(job.run_id)
+                dstr = format_beijing_date(
+                    (run.completed_at if run else None) or job.completed_at or job.started_at
+                )
+                if not dstr or not (start_date_str <= dstr <= end_date_str):
+                    continue
+                is_cancelled_job = (job.conclusion or "").strip().lower() == "cancelled"
+                is_ci = self._resolve_effective_is_ci_issue(
+                    True if is_cancelled_job else None,
+                    trend_analyses.get(job.job_id) if job.job_id else None,
+                )
+                cats = ["workflow执行问题"] if is_cancelled_job else ["未分类"]
+                _record_failure_point(dstr, is_ci, cats)
 
         trends: list[dict[str, Any]] = []
         span = (end_date - start_date).days + 1

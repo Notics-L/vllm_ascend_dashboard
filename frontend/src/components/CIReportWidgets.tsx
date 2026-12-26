@@ -490,6 +490,10 @@ export function CIReportTrendCard({
                     <stop offset="5%" stopColor={p.warning} stopOpacity={p.isDark ? 0.24 : 0.18} />
                     <stop offset="95%" stopColor={p.warning} stopOpacity={0.01} />
                   </linearGradient>
+                  <linearGradient id="ciGradUnset" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor={p.neutral} stopOpacity={p.isDark ? 0.22 : 0.16} />
+                    <stop offset="95%" stopColor={p.neutral} stopOpacity={0.01} />
+                  </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke={p.grid} vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 12, fill: p.textTertiary }} tickLine={false} axisLine={{ stroke: p.axis }} />
@@ -518,6 +522,16 @@ export function CIReportTrendCard({
                   }}
                 />
                 <Area type="monotone" dataKey="failure_ci_issue" name="CI 问题" stroke={p.warning} strokeWidth={2} fill="url(#ciGradCi)" activeDot={{ r: 4 }} />
+                <Area
+                  type="monotone"
+                  dataKey="failure_unset"
+                  name="待判定"
+                  stroke={p.neutral}
+                  strokeWidth={1.8}
+                  strokeDasharray="4 3"
+                  fill="url(#ciGradUnset)"
+                  activeDot={{ r: 4 }}
+                />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -552,6 +566,10 @@ export function CIReportTrendCard({
             <span className="ci-report-trend-legend-item" style={{ color: p.warning }}>
               <span className="ci-report-dim-legend-dot" style={{ background: p.warning }} />
               CI 问题
+            </span>
+            <span className="ci-report-trend-legend-item" style={{ color: p.neutral }}>
+              <span className="ci-report-dim-legend-dot" style={{ background: p.neutral }} />
+              待判定
             </span>
           </div>
         </div>
