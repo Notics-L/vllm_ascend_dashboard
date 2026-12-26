@@ -2013,6 +2013,15 @@ export interface DependencyGovernanceResult {
     changed_fields: string[]
     before?: Record<string, unknown> | null
     after?: Record<string, unknown> | null
+    approval?: {
+      request_id?: string
+      requested_by?: string
+      requested_at?: string
+      reviewed_by?: string
+      reviewed_at?: string
+      review_note?: string | null
+      decision?: string
+    } | null
   }>
   pending_baseline_approvals?: Array<{
     id: string

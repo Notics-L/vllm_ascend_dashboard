@@ -775,7 +775,10 @@ class ThirdPartyService:
         return promoted
 
     async def create_or_update_baseline(
-        self, data: dict[str, Any], changed_by: str | None = None
+        self,
+        data: dict[str, Any],
+        changed_by: str | None = None,
+        approval: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         existing = (await self.db.execute(
             select(ReleaseThirdPartyBaseline).where(
@@ -817,6 +820,7 @@ class ThirdPartyService:
                 after=after,
                 changed_by=changed_by,
                 workflow_id=data.get("workflow_id"),
+                approval=approval,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Record baseline history failed: %s", exc)

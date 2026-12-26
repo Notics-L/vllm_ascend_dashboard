@@ -94,6 +94,7 @@ export default function DependencyGovernanceTab({
   const [subComponent, setSubComponent] = useState('')
   const [subWorkflowId, setSubWorkflowId] = useState<number | undefined>(workflowId)
   const [subEmails, setSubEmails] = useState('')
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
   const [baselineForm] = Form.useForm()
 
   const load = useCallback(async () => {
@@ -451,7 +452,7 @@ export default function DependencyGovernanceTab({
 
   const handleApprove = async (requestId: string) => {
     try {
-      await approveBaselineApproval(requestId)
+      await approveBaselineApproval(requestId, reviewNotes[requestId])
       message.success('审批通过，基线已生效')
       await load()
     } catch {
@@ -461,7 +462,7 @@ export default function DependencyGovernanceTab({
 
   const handleReject = async (requestId: string) => {
     try {
-      await rejectBaselineApproval(requestId)
+      await rejectBaselineApproval(requestId, reviewNotes[requestId])
       message.success('审批已驳回')
       await load()
     } catch {
@@ -877,6 +878,21 @@ export default function DependencyGovernanceTab({
                 ),
               },
               {
+                title: '审批意见',
+                width: 190,
+                render: (_, row) => (
+                  <Input
+                    size="small"
+                    placeholder="可选"
+                    value={reviewNotes[row.id] || ''}
+                    onChange={(event) => setReviewNotes((prev) => ({
+                      ...prev,
+                      [row.id]: event.target.value,
+                    }))}
+                  />
+                ),
+              },
+              {
                 title: '操作',
                 width: 150,
                 render: (_, row) => (
@@ -947,6 +963,20 @@ export default function DependencyGovernanceTab({
                       `启用: ${row.after?.is_active ? '是' : '否'}`,
                     ].join('；')}
                   </Text>
+                ),
+              },
+              {
+                title: '审批链路',
+                width: 220,
+                render: (_, row) => (
+                  row.approval ? (
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {row.approval.requested_by || '—'} → {row.approval.reviewed_by || '—'}
+                      {row.approval.review_note ? `：${row.approval.review_note}` : ''}
+                    </Text>
+                  ) : (
+                    <Text type="secondary" style={{ fontSize: 12 }}>直接修改</Text>
+                  )
                 ),
               },
               {

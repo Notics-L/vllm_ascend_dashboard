@@ -97,6 +97,42 @@ async def create_approval_request(
     }
     items.insert(0, request)
     await _save_requests(db, row, items)
+    try:
+        from release_management.baseline_subscription_store import (
+            list_subscriptions,
+            match_subscriptions,
+        )
+        from release_management.release_notification_service import publish_event
+
+        notify_emails: list[str] = []
+        if await list_subscriptions(db):
+            matched = await match_subscriptions(
+                db,
+                component_name=component_name,
+                workflow_id=request["payload"].get("workflow_id"),
+            )
+            for subscription in matched:
+                for email in subscription.get("emails") or []:
+                    if email and email not in notify_emails:
+                        notify_emails.append(email)
+        payload = dict(request)
+        if notify_emails:
+            payload["notify_emails"] = notify_emails
+        await publish_event(
+            db,
+            event_type="release_baseline_approval_pending",
+            severity="warning",
+            title=f"待审批基线变更：{component_name}",
+            summary=(
+                f"{requested_by or 'system'} 提交了 {component_name} 基线变更，"
+                f"请管理员审批"
+            ),
+            payload=payload,
+            dedupe_key=f"baseline-approval-pending:{request['id']}",
+            deliver=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Publish baseline approval pending notification failed: %s", exc)
     return request
 
 
@@ -130,15 +166,33 @@ async def approve_approval_request(
     from release_management.third_party_service import ThirdPartyService
 
     payload = dict(request.get("payload") or {})
+    reviewed_at = datetime.now(UTC).isoformat()
+    approval_context = {
+        "request_id": request.get("id"),
+        "requested_by": request.get("requested_by"),
+        "requested_at": request.get("requested_at"),
+        "reviewed_by": reviewed_by or "system",
+        "reviewed_at": reviewed_at,
+        "review_note": review_note,
+        "decision": "approved",
+    }
     result = await ThirdPartyService(db).create_or_update_baseline(
         payload,
         changed_by=reviewed_by or "system",
+        approval=approval_context,
     )
     request["status"] = "approved"
     request["reviewed_by"] = reviewed_by or "system"
-    request["reviewed_at"] = datetime.now(UTC).isoformat()
+    request["reviewed_at"] = reviewed_at
     request["review_note"] = review_note
     await _save_requests(db, row, items)
+    await _publish_decided(
+        db,
+        request=request,
+        decision="approved",
+        reviewed_by=reviewed_by,
+        review_note=review_note,
+    )
     return {"request": request, "baseline": result}
 
 
@@ -159,4 +213,49 @@ async def reject_approval_request(
     request["reviewed_at"] = datetime.now(UTC).isoformat()
     request["review_note"] = review_note
     await _save_requests(db, row, items)
+    await _publish_decided(
+        db,
+        request=request,
+        decision="rejected",
+        reviewed_by=reviewed_by,
+        review_note=review_note,
+    )
     return {"request": request}
+
+
+async def _publish_decided(
+    db: AsyncSession,
+    *,
+    request: dict[str, Any],
+    decision: str,
+    reviewed_by: str | None,
+    review_note: str | None,
+) -> None:
+    try:
+        from infrastructure.persistence.models import User
+        from release_management.release_notification_service import publish_event
+
+        requested_by = request.get("requested_by")
+        user = (await db.execute(
+            select(User).where(User.username == requested_by)
+        )).scalar_one_or_none()
+        payload = dict(request)
+        if user and user.email:
+            payload["notify_emails"] = [user.email]
+        decision_label = "已通过" if decision == "approved" else "已驳回"
+        await publish_event(
+            db,
+            event_type="release_baseline_approval_decided",
+            severity="info",
+            title=f"基线变更{decision_label}：{request.get('component_name')}",
+            summary=(
+                f"{reviewed_by or 'system'} {decision_label}了 "
+                f"{request.get('component_name')} 的基线变更"
+                + (f"：{review_note}" if review_note else "")
+            ),
+            payload=payload,
+            dedupe_key=f"baseline-approval-decided:{request.get('id')}",
+            deliver=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Publish baseline approval decided notification failed: %s", exc)

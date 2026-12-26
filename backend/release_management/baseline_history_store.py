@@ -31,6 +31,7 @@ async def record_baseline_change(
     after: dict[str, Any],
     changed_by: str | None = None,
     workflow_id: int | None = None,
+    approval: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     row = (await db.execute(
         select(ProjectDashboardConfig).where(
@@ -55,6 +56,7 @@ async def record_baseline_change(
         "changed_by": changed_by or "system",
         "changed_at": datetime.now(UTC).isoformat(),
         "workflow_id": int(workflow_id) if workflow_id is not None else None,
+        "approval": approval,
         "changed_fields": changed_fields,
         "before": before,
         "after": {

@@ -1037,6 +1037,8 @@ async def approve_third_party_baseline_approval(
         approve_approval_request,
     )
 
+    if current_user.role not in ("admin", "super_admin"):
+        raise HTTPException(403, "仅管理员可审批基线变更")
     try:
         return await approve_approval_request(
             db,
@@ -1059,6 +1061,8 @@ async def reject_third_party_baseline_approval(
         reject_approval_request,
     )
 
+    if current_user.role not in ("admin", "super_admin"):
+        raise HTTPException(403, "仅管理员可审批基线变更")
     try:
         return await reject_approval_request(
             db,
