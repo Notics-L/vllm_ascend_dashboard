@@ -431,6 +431,9 @@ class ReleaseWorkflowCollector:
         run_record.run_attempt = int(run.get("run_attempt") or 1)
         run_record.status = run.get("conclusion") or run.get("status") or ""
         run_record.event = run.get("event") or ""
+        run_record.display_title = (
+            run.get("display_title") or run.get("name") or ""
+        )[:500]
         run_record.branch = run.get("head_branch") or run.get("head_tag") or ""
         run_record.commit_sha = run.get("head_sha") or ""
         run_record.created_at_remote = _to_dt(created)
@@ -491,6 +494,7 @@ class ReleaseWorkflowCollector:
             run_attempt=int(run.get("run_attempt") or 1),
             status=run.get("conclusion") or run.get("status") or "",
             event=run.get("event") or "",
+            display_title=(run.get("display_title") or run.get("name") or "")[:500],
             branch=run.get("head_branch") or run.get("head_tag") or "",
             commit_sha=run.get("head_sha") or "",
             created_at_remote=_to_dt(created),

@@ -9,6 +9,10 @@ export interface MonitorTarget {
   workflow_path: string
   workflow_type: string
   enabled: boolean
+  target_kind: 'build' | 'smoke'
+  parent_target_id: number | null
+  image_target: string | null
+  required_for_archive: boolean
   schedule_cron: string | null
   timezone: string
   grace_minutes: number
@@ -134,6 +138,10 @@ export interface MonitorOverview {
 export interface TargetPayload {
   release_workflow_id: number
   enabled?: boolean
+  target_kind?: 'build' | 'smoke'
+  parent_target_id?: number | null
+  image_target?: string | null
+  required_for_archive?: boolean
   schedule_cron?: string | null
   timezone?: string
   grace_minutes?: number
@@ -219,6 +227,96 @@ export interface GithubStatus {
   mode: 'authenticated' | 'anonymous' | 'none' | 'token_invalid'
   remaining?: number | null
   message: string
+}
+
+export interface MonitorPublicationImage {
+  chip: string
+  os: string
+  layer: string
+  repositories: string[]
+  tag: string
+  digest: string
+  commits: Record<string, string | null>
+}
+
+export interface RunPublication {
+  status: 'pending' | 'published' | 'unavailable' | 'skipped' | string
+  source_branch: string | null
+  report_url: string | null
+  images: MonitorPublicationImage[]
+  error: string | null
+  run_attempt: number
+  fetched_at: string | null
+}
+
+export interface LineageSmokeRun {
+  target_id: number
+  release_workflow_id: number
+  workflow_name: string
+  image_target: string | null
+  required: boolean
+  status: string | null
+  success: boolean
+  github_run_id: number | null
+  run_attempt: number | null
+  created_at: string | null
+  url: string | null
+}
+
+export interface LineageBatch {
+  archive_date: string
+  branch: string
+  build_run: {
+    github_run_id: number
+    run_attempt: number
+    status: string | null
+    display_title: string | null
+    commit_sha: string | null
+    created_at: string | null
+    completed_at: string | null
+    url: string | null
+  }
+  publication: RunPublication | null
+  smoke_runs: LineageSmokeRun[]
+  all_green: boolean
+  archived: boolean
+  archive_id: number | null
+}
+
+export interface LineageGroup {
+  build_target_id: number
+  release_workflow_id: number
+  repo_owner: string
+  repo_name: string
+  workflow_name: string
+  workflow_path: string
+  children: Array<{
+    target_id: number
+    workflow_name: string
+    image_target: string | null
+    required: boolean
+  }>
+  batches: LineageBatch[]
+}
+
+export interface ArchiveRecord {
+  id: number
+  archive_date: string | null
+  branch: string
+  build_target_id: number
+  repo_owner: string
+  repo_name: string
+  build_workflow_name: string
+  build_release_workflow_id: number
+  build_run_id: number
+  build_run_attempt: number
+  build_commit_sha: string | null
+  build_run_url: string | null
+  image_tag: string | null
+  report_url: string | null
+  images: MonitorPublicationImage[]
+  smoke_summary: LineageSmokeRun[]
+  archived_at: string | null
 }
 
 export const getGithubStatus = async (): Promise<GithubStatus> => {
@@ -325,6 +423,33 @@ export const refreshTargetRuns = async (
   return data
 }
 
+export const getRunPublication = async (
+  targetId: number,
+  githubRunId: number,
+  force = false,
+): Promise<RunPublication | null> => {
+  const { data } = await api.get<{ publication: RunPublication | null }>(
+    `/image-build-monitor/targets/${targetId}/runs/${githubRunId}/publication`,
+    { params: { force } },
+  )
+  return data.publication
+}
+
+export const getLineage = async (daysBack = 14): Promise<{ items: LineageGroup[] }> => {
+  const { data } = await api.get<{ items: LineageGroup[] }>('/image-build-monitor/lineage', {
+    params: { days_back: daysBack },
+  })
+  return data
+}
+
+export const listArchives = async (params?: {
+  page?: number
+  page_size?: number
+}): Promise<{ total: number; page: number; page_size: number; items: ArchiveRecord[] }> => {
+  const { data } = await api.get('/image-build-monitor/archives', { params })
+  return data
+}
+
 export const previewTestEmail = async (payload: {
   target_id?: number
 }): Promise<{ subject: string; html: string; window: string }> => {
@@ -368,6 +493,7 @@ export const runCheck = async (): Promise<{
   resolved: number
   targets: number
   synced_runs?: number
+  archives_created?: number
   errors?: string[]
 }> => {
   const { data } = await api.post('/image-build-monitor/check')

@@ -90,6 +90,8 @@ from infrastructure.persistence.models.image_build_collection import ImageBuildC
 from infrastructure.persistence.models.image_build_config import ImageBuildConfig
 from infrastructure.persistence.models.image_build_monitor import (
     ImageBuildAlert,
+    ImageBuildMonitorArchive,
+    ImageBuildMonitorPublication,
     ImageBuildMonitorTarget,
     ImageBuildRunAnalysis,
 )

@@ -9,7 +9,13 @@ from sqlalchemy import select
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from image_build_monitor.analysis_service import ImageBuildRunAnalysisService
-from image_build_monitor.service import ImageBuildMonitorService
+from image_build_monitor.service import (
+    TARGET_KIND_BUILD,
+    TARGET_KIND_SMOKE,
+    ImageBuildMonitorService,
+    _infer_image_target,
+    _infer_target_kind,
+)
 from infrastructure.clients.github_client import GitHubClient
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
@@ -21,6 +27,10 @@ router = APIRouter()
 class TargetPayload(BaseModel):
     release_workflow_id: int
     enabled: bool = True
+    target_kind: str = TARGET_KIND_BUILD
+    parent_target_id: int | None = None
+    image_target: str | None = None
+    required_for_archive: bool = True
     schedule_cron: str | None = None
     timezone: str = "Asia/Shanghai"
     grace_minutes: int = Field(default=30, ge=0, le=1440)
@@ -56,6 +66,22 @@ def _normalize_hhmm(value: str | None, default: str) -> str:
 
 def _apply_payload(target: ImageBuildMonitorTarget, payload: TargetPayload) -> None:
     target.enabled = payload.enabled
+    target.target_kind = (
+        payload.target_kind
+        if payload.target_kind in (TARGET_KIND_BUILD, TARGET_KIND_SMOKE)
+        else TARGET_KIND_BUILD
+    )
+    target.parent_target_id = (
+        payload.parent_target_id
+        if target.target_kind == TARGET_KIND_SMOKE
+        else None
+    )
+    target.image_target = (
+        (payload.image_target or "").strip().lower() or None
+        if target.target_kind == TARGET_KIND_SMOKE
+        else None
+    )
+    target.required_for_archive = payload.required_for_archive
     target.schedule_cron = (payload.schedule_cron or "").strip() or None
     target.timezone = payload.timezone or "Asia/Shanghai"
     target.grace_minutes = payload.grace_minutes
@@ -69,6 +95,39 @@ def _apply_payload(target: ImageBuildMonitorTarget, payload: TargetPayload) -> N
     target.notify_window_end = _normalize_hhmm(payload.notify_window_end, "08:00")
     target.stuck_threshold_minutes = payload.stuck_threshold_minutes
     target.cooldown_minutes = payload.cooldown_minutes
+
+
+async def _validate_lineage_payload(
+    db: DbSession,
+    payload: TargetPayload,
+    *,
+    target_id: int | None = None,
+) -> None:
+    if payload.target_kind not in (TARGET_KIND_BUILD, TARGET_KIND_SMOKE):
+        raise HTTPException(status_code=400, detail="监控类型仅支持 build 或 smoke")
+    if payload.target_kind == TARGET_KIND_BUILD:
+        return
+    parent_id = payload.parent_target_id
+    if not parent_id:
+        raise HTTPException(status_code=400, detail="冒烟监控必须选择所属镜像构建目标")
+    if target_id is not None and parent_id == target_id:
+        raise HTTPException(status_code=400, detail="不能将目标自身设为上级")
+    parent = await db.get(ImageBuildMonitorTarget, parent_id)
+    if not parent:
+        raise HTTPException(status_code=404, detail="所属镜像构建监控目标不存在")
+    parent_wf = await db.get(ReleaseWorkflow, parent.release_workflow_id)
+    if _infer_target_kind(parent, parent_wf) != TARGET_KIND_BUILD:
+        raise HTTPException(status_code=400, detail="上级目标必须是镜像构建监控")
+    if target_id is not None:
+        children = (
+            await db.execute(
+                select(ImageBuildMonitorTarget.id).where(
+                    ImageBuildMonitorTarget.parent_target_id == target_id
+                )
+            )
+        ).scalars().all()
+        if children:
+            raise HTTPException(status_code=400, detail="该目标下仍有冒烟子目标，不能改为冒烟类型")
 
 
 @router.get("/overview")
@@ -126,6 +185,11 @@ async def create_target(
     wf = await db.get(ReleaseWorkflow, payload.release_workflow_id)
     if not wf:
         raise HTTPException(status_code=404, detail="Release workflow 不存在")
+    await _validate_lineage_payload(db, payload)
+    if payload.target_kind == TARGET_KIND_SMOKE and not (
+        (payload.image_target or "").strip() or _infer_image_target(wf)
+    ):
+        raise HTTPException(status_code=400, detail="请填写对应的镜像芯片类型")
     existing = (
         await db.execute(
             select(ImageBuildMonitorTarget).where(
@@ -136,6 +200,8 @@ async def create_target(
     target = existing or ImageBuildMonitorTarget(
         release_workflow_id=payload.release_workflow_id
     )
+    if payload.target_kind == TARGET_KIND_SMOKE and not (payload.image_target or "").strip():
+        payload.image_target = _infer_image_target(wf)
     _apply_payload(target, payload)
     if not existing:
         db.add(target)
@@ -154,6 +220,7 @@ async def update_target(
     target = await db.get(ImageBuildMonitorTarget, target_id)
     if not target:
         raise HTTPException(status_code=404, detail="监控目标不存在")
+    await _validate_lineage_payload(db, payload, target_id=target_id)
     if target.release_workflow_id != payload.release_workflow_id:
         exists = (
             await db.execute(
@@ -168,6 +235,13 @@ async def update_target(
         if not await db.get(ReleaseWorkflow, payload.release_workflow_id):
             raise HTTPException(status_code=404, detail="Release workflow 不存在")
         target.release_workflow_id = payload.release_workflow_id
+    wf = await db.get(ReleaseWorkflow, payload.release_workflow_id)
+    if payload.target_kind == TARGET_KIND_SMOKE and not (
+        (payload.image_target or "").strip() or _infer_image_target(wf)
+    ):
+        raise HTTPException(status_code=400, detail="请填写对应的镜像芯片类型")
+    if payload.target_kind == TARGET_KIND_SMOKE and not (payload.image_target or "").strip():
+        payload.image_target = _infer_image_target(wf)
     _apply_payload(target, payload)
     await db.commit()
     return {"success": True}
@@ -182,6 +256,15 @@ async def delete_target(
     target = await db.get(ImageBuildMonitorTarget, target_id)
     if not target:
         raise HTTPException(status_code=404, detail="监控目标不存在")
+    children = (
+        await db.execute(
+            select(ImageBuildMonitorTarget).where(
+                ImageBuildMonitorTarget.parent_target_id == target_id
+            )
+        )
+    ).scalars().all()
+    for child in children:
+        child.parent_target_id = None
     await db.delete(target)
     await db.commit()
     return {"success": True}
@@ -214,6 +297,49 @@ async def get_run_attempts(
     if result is None:
         raise HTTPException(status_code=404, detail="监控目标不存在")
     return result
+
+
+@router.get("/targets/{target_id}/runs/{github_run_id}/publication")
+async def get_run_publication(
+    target_id: int,
+    github_run_id: int,
+    db: DbSession,
+    _: CurrentUser,
+    force: bool = Query(default=False),
+) -> dict[str, Any]:
+    try:
+        publication = await ImageBuildMonitorService(db).get_run_publication(
+            target_id,
+            github_run_id,
+            force=force,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"publication": publication}
+
+
+@router.get("/lineage")
+async def get_lineage(
+    db: DbSession,
+    _: CurrentUser,
+    days_back: int = Query(default=14, ge=1, le=90),
+) -> dict[str, Any]:
+    return await ImageBuildMonitorService(db).get_lineage(days_back)
+
+
+@router.get("/archives")
+async def list_archives(
+    db: DbSession,
+    _: CurrentUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    return await ImageBuildMonitorService(db).list_archives(
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get("/targets/{target_id}/runs/{github_run_id}/attempts/{run_attempt}/analysis")

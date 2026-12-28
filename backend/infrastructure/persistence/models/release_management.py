@@ -54,6 +54,7 @@ class ReleaseBuildRun(Base):
     run_attempt = Column(Integer, default=1, nullable=False)
     status = Column(String(50), nullable=False, index=True)
     event = Column(String(50))
+    display_title = Column(String(500))
     branch = Column(String(255))
     commit_sha = Column(String(40))
     created_at_remote = Column(DateTime, index=True)

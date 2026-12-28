@@ -9,7 +9,7 @@ import html as html_lib
 import json
 import logging
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -17,12 +17,15 @@ from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from image_build import collection_source as image_build_source
 from image_build_monitor.analysis_service import load_analysis_map
 from infrastructure.clients.github_client import GitHubClient
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
 from infrastructure.persistence.models import (
     ImageBuildAlert,
+    ImageBuildMonitorArchive,
+    ImageBuildMonitorPublication,
     ImageBuildMonitorTarget,
     ReleaseBuildGroup,
     ReleaseBuildRun,
@@ -36,6 +39,62 @@ FAILED_STATUSES = {"failure", "timed_out", "startup_failure"}
 CANCELLED_STATUSES = {"cancelled"}
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "requested", "pending"}
 SUCCESS_STATUSES = {"success", "completed"}
+TARGET_KIND_BUILD = "build"
+TARGET_KIND_SMOKE = "smoke"
+IMAGE_TARGETS = ("a2", "a3", "310p", "a5")
+
+
+def _infer_target_kind(target: Any, wf: ReleaseWorkflow | None = None) -> str:
+    kind = getattr(target, "target_kind", None)
+    if kind in (TARGET_KIND_BUILD, TARGET_KIND_SMOKE):
+        return str(kind)
+    path = (getattr(wf, "workflow_path", None) or "").lower()
+    name = (getattr(wf, "workflow_name", None) or "").lower()
+    if "schedule_nightly_test_" in path or name.startswith("nightly-"):
+        return TARGET_KIND_SMOKE
+    return TARGET_KIND_BUILD
+
+
+def _infer_image_target(wf: ReleaseWorkflow | None) -> str | None:
+    path = (getattr(wf, "workflow_path", None) or "").lower()
+    name = (getattr(wf, "workflow_name", None) or "").lower()
+    text_value = f"{path} {name}"
+    if "310p" in text_value:
+        return "310p"
+    if "560t" in text_value or "a3" in text_value:
+        return "a3"
+    if "a2" in text_value:
+        return "a2"
+    if "a5" in text_value:
+        return "a5"
+    return None
+
+
+def _local_date(value: datetime | None, tz_name: str | None) -> date | None:
+    utc_value = _as_utc(value)
+    if utc_value is None:
+        return None
+    try:
+        return utc_value.astimezone(ZoneInfo(tz_name or "Asia/Shanghai")).date()
+    except Exception:  # noqa: BLE001
+        return utc_value.date()
+
+
+def _is_scheduled_smoke_run(run: ReleaseBuildRun) -> bool:
+    """Nightly 冒烟归档只接受定时触发的运行，排除 PR 预检。"""
+    event = (run.event or "").lower()
+    if event in {"pull_request", "pull_request_target"}:
+        return False
+    title = (getattr(run, "display_title", None) or "").lower()
+    if "(pr)" in title or "presmoke" in title:
+        return False
+    if event == "schedule":
+        return True
+    if "scheduled" in title or "(daily)" in title or "daily-" in title:
+        return True
+    # Legacy rows synced before display_title existed: only trust workflow_dispatch
+    # when no PR marker is present.
+    return event == "workflow_dispatch" and not title
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -267,6 +326,7 @@ class ImageBuildMonitorService:
         open_alert_count: int,
         latest_run: ReleaseBuildRun | None,
     ) -> dict[str, Any]:
+        target_kind = _infer_target_kind(target, wf)
         return {
             "id": target.id,
             "release_workflow_id": target.release_workflow_id,
@@ -276,6 +336,12 @@ class ImageBuildMonitorService:
             "workflow_path": wf.workflow_path,
             "workflow_type": wf.workflow_type,
             "enabled": target.enabled,
+            "target_kind": target_kind,
+            "parent_target_id": target.parent_target_id,
+            "image_target": target.image_target or _infer_image_target(wf),
+            "required_for_archive": bool(
+                getattr(target, "required_for_archive", True) is not False
+            ),
             "schedule_cron": target.schedule_cron,
             "timezone": target.timezone,
             "grace_minutes": target.grace_minutes,
@@ -503,6 +569,510 @@ class ImageBuildMonitorService:
         target.last_check_error = None
         await self.db.commit()
         return synced
+
+    # ------------------------------------------------------------------
+    # Image publications / lineage / archives
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _serialize_publication(
+        row: ImageBuildMonitorPublication | None,
+    ) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        return {
+            "status": row.status,
+            "source_branch": row.source_branch,
+            "report_url": row.report_url,
+            "images": row.images or [],
+            "error": row.error,
+            "run_attempt": row.run_attempt,
+            "fetched_at": _iso(row.fetched_at),
+        }
+
+    async def _get_publication_row(
+        self,
+        target_id: int,
+        github_run_id: int,
+        run_attempt: int,
+    ) -> ImageBuildMonitorPublication | None:
+        return (
+            await self.db.execute(
+                select(ImageBuildMonitorPublication).where(
+                    ImageBuildMonitorPublication.target_id == target_id,
+                    ImageBuildMonitorPublication.github_run_id == github_run_id,
+                    ImageBuildMonitorPublication.run_attempt == run_attempt,
+                )
+            )
+        ).scalar_one_or_none()
+
+    async def _ensure_publication(
+        self,
+        target: ImageBuildMonitorTarget,
+        wf: ReleaseWorkflow,
+        run: ReleaseBuildRun,
+        *,
+        force: bool = False,
+    ) -> ImageBuildMonitorPublication | None:
+        """Fetch and cache build-info artifact for a successful image build run."""
+        if _infer_target_kind(target, wf) != TARGET_KIND_BUILD:
+            return None
+        run_id = int(run.github_run_id)
+        attempt = max(int(run.run_attempt or 1), 1)
+        row = await self._get_publication_row(int(target.id), run_id, attempt)
+        now = datetime.now(UTC)
+        if row is not None and not force:
+            if row.status in {"published", "skipped"}:
+                return row
+            fetched_at = _as_utc(row.fetched_at)
+            if row.status == "unavailable" and fetched_at:
+                created_at = _as_utc(run.created_at_remote)
+                if now - fetched_at < timedelta(minutes=5):
+                    return row
+                if created_at is not None and now - created_at > timedelta(hours=6):
+                    return row
+        if row is None:
+            row = ImageBuildMonitorPublication(
+                target_id=target.id,
+                github_run_id=run_id,
+                run_attempt=attempt,
+            )
+            self.db.add(row)
+        run_url = (
+            f"https://github.com/{wf.repo_owner}/{wf.repo_name}/actions/runs/{run_id}"
+        )
+        if not global_github_configured():
+            row.status = "unavailable"
+            row.source_branch = run.branch
+            row.report_url = None
+            row.images = []
+            row.error = "GitHub 数据源不可用，无法读取镜像发布汇总"
+            row.fetched_at = now
+            await self.db.flush()
+            return row
+        client = GitHubClient(owner=wf.repo_owner, repo=wf.repo_name)
+        try:
+            artifacts = await client.get_artifacts(run_id)
+            artifact_name = f"build-info-run-{run_id}-{attempt}"
+            matches = [
+                item
+                for item in artifacts
+                if item.get("name") == artifact_name
+                and not item.get("expired")
+                and item.get("id")
+            ]
+            if not matches:
+                raise LookupError("未找到镜像发布汇总产物（build-info）")
+            artifact = max(matches, key=lambda item: int(item.get("id") or 0))
+            content = await client.download_artifact(int(artifact["id"]))
+            report_url = artifact.get("html_url") or f"{run_url}/artifacts/{artifact['id']}"
+            parsed = image_build_source.parse_publication(
+                content,
+                run_id,
+                str(report_url),
+            )
+            row.status = "published"
+            row.source_branch = parsed.get("sourceBranch") or run.branch
+            row.report_url = parsed.get("reportUrl")
+            row.images = parsed.get("images") or []
+            row.error = None
+        except Exception as exc:  # noqa: BLE001
+            row.status = "unavailable"
+            row.source_branch = run.branch
+            row.report_url = None
+            row.images = []
+            row.error = str(exc)[:1000]
+            logger.warning(
+                "Failed to load image publication for run %s attempt %s: %s",
+                run_id,
+                attempt,
+                exc,
+            )
+        finally:
+            await client.close()
+        row.fetched_at = now
+        await self.db.flush()
+        return row
+
+    async def get_run_publication(
+        self,
+        target_id: int,
+        github_run_id: int,
+        *,
+        force: bool = False,
+    ) -> dict[str, Any] | None:
+        target = await self.db.get(ImageBuildMonitorTarget, target_id)
+        if not target:
+            return None
+        wf = await self.db.get(ReleaseWorkflow, target.release_workflow_id)
+        if not wf:
+            return None
+        if _infer_target_kind(target, wf) != TARGET_KIND_BUILD:
+            raise ValueError("仅镜像构建工作流提供镜像发布信息")
+        run = (
+            await self.db.execute(
+                select(ReleaseBuildRun).where(
+                    ReleaseBuildRun.workflow_id == wf.id,
+                    ReleaseBuildRun.github_run_id == github_run_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if run is None:
+            raise LookupError("运行记录不存在")
+        row = await self._ensure_publication(target, wf, run, force=force)
+        await self.db.commit()
+        return self._serialize_publication(row)
+
+    async def _child_run_for_window(
+        self,
+        child_wf: ReleaseWorkflow,
+        branch: str | None,
+        start: datetime,
+        end: datetime,
+    ) -> ReleaseBuildRun | None:
+        conditions = [
+            ReleaseBuildRun.workflow_id == child_wf.id,
+            ReleaseBuildRun.created_at_remote >= start,
+            ReleaseBuildRun.created_at_remote < end,
+        ]
+        if branch:
+            conditions.append(ReleaseBuildRun.branch == branch)
+        runs = (
+            await self.db.execute(
+                select(ReleaseBuildRun)
+                .where(*conditions)
+                .order_by(ReleaseBuildRun.created_at_remote.desc())
+                .limit(80)
+            )
+        ).scalars().all()
+        scheduled = [run for run in runs if _is_scheduled_smoke_run(run)]
+        if not scheduled:
+            return None
+        return max(
+            scheduled,
+            key=lambda run: _as_utc(run.created_at_remote)
+            or datetime(1970, 1, 1, tzinfo=UTC),
+        )
+
+    async def _match_smoke_children(
+        self,
+        children: list[tuple[ImageBuildMonitorTarget, ReleaseWorkflow]],
+        build_run: ReleaseBuildRun,
+        window_end: datetime,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        start = _as_utc(build_run.created_at_remote) or _as_utc(build_run.started_at_remote)
+        if start is None:
+            return [], False
+        branch = build_run.branch or None
+        items: list[dict[str, Any]] = []
+        has_required = False
+        required_ok = True
+        for child, child_wf in children:
+            run = await self._child_run_for_window(child_wf, branch, start, window_end)
+            status = (run.status or "").lower() if run else None
+            required = bool(getattr(child, "required_for_archive", True) is not False)
+            success = status in SUCCESS_STATUSES
+            if required:
+                has_required = True
+                if not success:
+                    required_ok = False
+            items.append(
+                {
+                    "target_id": child.id,
+                    "release_workflow_id": child_wf.id,
+                    "workflow_name": child_wf.workflow_name,
+                    "image_target": child.image_target or _infer_image_target(child_wf),
+                    "required": required,
+                    "status": status,
+                    "success": success,
+                    "github_run_id": run.github_run_id if run else None,
+                    "run_attempt": int(run.run_attempt or 1) if run else None,
+                    "created_at": _iso(run.created_at_remote) if run else None,
+                    "url": _run_url(child_wf, run) if run else None,
+                }
+            )
+        return items, has_required and required_ok
+
+    async def _evaluate_lineage(self, summary: dict[str, Any]) -> None:
+        rows = (
+            await self.db.execute(
+                select(ImageBuildMonitorTarget, ReleaseWorkflow)
+                .join(ReleaseWorkflow, ReleaseWorkflow.id == ImageBuildMonitorTarget.release_workflow_id)
+                .where(ImageBuildMonitorTarget.enabled.is_(True), ReleaseWorkflow.enabled.is_(True))
+            )
+        ).all()
+        builds: list[tuple[ImageBuildMonitorTarget, ReleaseWorkflow]] = []
+        children_by_parent: dict[int, list[tuple[ImageBuildMonitorTarget, ReleaseWorkflow]]] = {}
+        for target, wf in rows:
+            if _infer_target_kind(target, wf) == TARGET_KIND_BUILD:
+                builds.append((target, wf))
+            elif target.parent_target_id:
+                children_by_parent.setdefault(int(target.parent_target_id), []).append((target, wf))
+
+        now = datetime.now(UTC)
+        for build_target, build_wf in builds:
+            children = children_by_parent.get(int(build_target.id), [])
+            if not children or not any(
+                bool(getattr(child, "required_for_archive", True) is not False)
+                for child, _ in children
+            ):
+                continue
+            runs = (
+                await self.db.execute(
+                    select(ReleaseBuildRun)
+                    .where(
+                        ReleaseBuildRun.workflow_id == build_wf.id,
+                        ReleaseBuildRun.created_at_remote >= now - timedelta(days=14),
+                        ReleaseBuildRun.status.in_(list(SUCCESS_STATUSES)),
+                    )
+                    .order_by(ReleaseBuildRun.created_at_remote.desc())
+                    .limit(14)
+                )
+            ).scalars().all()
+            for index, run in enumerate(runs):
+                publication = await self._ensure_publication(build_target, build_wf, run)
+                if publication is None or publication.status != "published":
+                    continue
+                next_newer = runs[index - 1] if index > 0 else None
+                window_end = (
+                    _as_utc(next_newer.created_at_remote)
+                    if next_newer is not None
+                    else None
+                ) or now + timedelta(hours=36)
+                smoke_items, all_green = await self._match_smoke_children(
+                    children,
+                    run,
+                    window_end,
+                )
+                if not all_green:
+                    continue
+                archive_date = _local_date(
+                    run.created_at_remote,
+                    build_target.timezone,
+                ) or now.date()
+                branch = publication.source_branch or run.branch or "main"
+                images = publication.images or []
+                image_tag = images[0].get("tag") if images else None
+                archive = (
+                    await self.db.execute(
+                        select(ImageBuildMonitorArchive).where(
+                            ImageBuildMonitorArchive.build_target_id == build_target.id,
+                            ImageBuildMonitorArchive.build_run_id == run.github_run_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                is_new = archive is None
+                if archive is None:
+                    archive = ImageBuildMonitorArchive(
+                        build_target_id=build_target.id,
+                        build_run_id=run.github_run_id,
+                    )
+                    self.db.add(archive)
+                archive.archive_date = archive_date
+                archive.branch = branch
+                archive.build_release_workflow_id = build_wf.id
+                archive.build_run_attempt = max(int(run.run_attempt or 1), 1)
+                archive.build_commit_sha = run.commit_sha
+                archive.build_run_url = _run_url(build_wf, run)
+                archive.image_tag = image_tag
+                archive.report_url = publication.report_url
+                archive.images = images
+                archive.smoke_summary = smoke_items
+                archive.archived_at = now
+                await self.db.flush()
+                if is_new:
+                    summary["archives_created"] = summary.get("archives_created", 0) + 1
+
+    async def get_lineage(self, days: int = 14) -> dict[str, Any]:
+        rows = (
+            await self.db.execute(
+                select(ImageBuildMonitorTarget, ReleaseWorkflow)
+                .join(ReleaseWorkflow, ReleaseWorkflow.id == ImageBuildMonitorTarget.release_workflow_id)
+                .order_by(ReleaseWorkflow.repo_name, ReleaseWorkflow.workflow_name)
+            )
+        ).all()
+        builds: list[tuple[ImageBuildMonitorTarget, ReleaseWorkflow]] = []
+        children_by_parent: dict[int, list[tuple[ImageBuildMonitorTarget, ReleaseWorkflow]]] = {}
+        for target, wf in rows:
+            if _infer_target_kind(target, wf) == TARGET_KIND_BUILD:
+                builds.append((target, wf))
+            elif target.parent_target_id:
+                children_by_parent.setdefault(int(target.parent_target_id), []).append((target, wf))
+
+        now = datetime.now(UTC)
+        start = now - timedelta(days=days)
+        items: list[dict[str, Any]] = []
+        for build_target, build_wf in builds:
+            children = children_by_parent.get(int(build_target.id), [])
+            runs = (
+                await self.db.execute(
+                    select(ReleaseBuildRun)
+                    .where(
+                        ReleaseBuildRun.workflow_id == build_wf.id,
+                        ReleaseBuildRun.created_at_remote >= start,
+                    )
+                    .order_by(ReleaseBuildRun.created_at_remote.desc())
+                    .limit(40)
+                )
+            ).scalars().all()
+            archive_rows = (
+                await self.db.execute(
+                    select(ImageBuildMonitorArchive).where(
+                        ImageBuildMonitorArchive.build_target_id == build_target.id,
+                        ImageBuildMonitorArchive.build_run_id.in_(
+                            [run.github_run_id for run in runs]
+                        )
+                        if runs
+                        else [],
+                    )
+                )
+            ).scalars().all() if runs else []
+            archive_by_run = {row.build_run_id: row for row in archive_rows}
+            batches: list[dict[str, Any]] = []
+            for index, run in enumerate(runs):
+                publication = await self._get_publication_row(
+                    int(build_target.id),
+                    int(run.github_run_id),
+                    max(int(run.run_attempt or 1), 1),
+                )
+                next_newer = runs[index - 1] if index > 0 else None
+                window_end = (
+                    _as_utc(next_newer.created_at_remote)
+                    if next_newer is not None
+                    else None
+                ) or now + timedelta(hours=36)
+                smoke_items, all_green = await self._match_smoke_children(
+                    children,
+                    run,
+                    window_end,
+                )
+                publication_ready = publication is not None and publication.status == "published"
+                archive = archive_by_run.get(run.github_run_id)
+                batches.append(
+                    {
+                        "archive_date": (
+                            _local_date(run.created_at_remote, build_target.timezone)
+                            or now.date()
+                        ).isoformat(),
+                        "branch": (
+                            publication.source_branch
+                            if publication is not None
+                            else None
+                        )
+                        or run.branch
+                        or "main",
+                        "build_run": {
+                            "github_run_id": run.github_run_id,
+                            "run_attempt": max(int(run.run_attempt or 1), 1),
+                            "status": run.status,
+                            "display_title": run.display_title,
+                            "commit_sha": run.commit_sha,
+                            "created_at": _iso(run.created_at_remote),
+                            "completed_at": _iso(run.completed_at_remote),
+                            "url": _run_url(build_wf, run),
+                        },
+                        "publication": self._serialize_publication(publication),
+                        "smoke_runs": smoke_items,
+                        "all_green": bool(
+                            publication_ready
+                            and all_green
+                            and (run.status or "").lower() in SUCCESS_STATUSES
+                        ),
+                        "archived": archive is not None,
+                        "archive_id": archive.id if archive is not None else None,
+                    }
+                )
+            items.append(
+                {
+                    "build_target_id": build_target.id,
+                    "release_workflow_id": build_wf.id,
+                    "repo_owner": build_wf.repo_owner,
+                    "repo_name": build_wf.repo_name,
+                    "workflow_name": build_wf.workflow_name,
+                    "workflow_path": build_wf.workflow_path,
+                    "children": [
+                        {
+                            "target_id": child.id,
+                            "workflow_name": child_wf.workflow_name,
+                            "image_target": child.image_target or _infer_image_target(child_wf),
+                            "required": bool(
+                                getattr(child, "required_for_archive", True) is not False
+                            ),
+                        }
+                        for child, child_wf in children
+                    ],
+                    "batches": batches,
+                }
+            )
+        return {"items": items}
+
+    @staticmethod
+    def _serialize_archive(
+        archive: ImageBuildMonitorArchive,
+        target: ImageBuildMonitorTarget,
+        wf: ReleaseWorkflow,
+    ) -> dict[str, Any]:
+        return {
+            "id": archive.id,
+            "archive_date": archive.archive_date.isoformat() if archive.archive_date else None,
+            "branch": archive.branch,
+            "build_target_id": target.id,
+            "repo_owner": wf.repo_owner,
+            "repo_name": wf.repo_name,
+            "build_workflow_name": wf.workflow_name,
+            "build_release_workflow_id": archive.build_release_workflow_id,
+            "build_run_id": archive.build_run_id,
+            "build_run_attempt": int(archive.build_run_attempt or 1),
+            "build_commit_sha": archive.build_commit_sha,
+            "build_run_url": archive.build_run_url,
+            "image_tag": archive.image_tag,
+            "report_url": archive.report_url,
+            "images": archive.images or [],
+            "smoke_summary": archive.smoke_summary or [],
+            "archived_at": _iso(archive.archived_at),
+        }
+
+    async def list_archives(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        total = int(
+            (
+                await self.db.execute(
+                    select(func.count(ImageBuildMonitorArchive.id))
+                )
+            ).scalar_one()
+        )
+        rows = (
+            await self.db.execute(
+                select(ImageBuildMonitorArchive, ImageBuildMonitorTarget, ReleaseWorkflow)
+                .join(
+                    ImageBuildMonitorTarget,
+                    ImageBuildMonitorTarget.id == ImageBuildMonitorArchive.build_target_id,
+                )
+                .join(
+                    ReleaseWorkflow,
+                    ReleaseWorkflow.id == ImageBuildMonitorTarget.release_workflow_id,
+                )
+                .order_by(
+                    ImageBuildMonitorArchive.archive_date.desc(),
+                    ImageBuildMonitorArchive.archived_at.desc(),
+                )
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        ).all()
+        return {
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "items": [
+                self._serialize_archive(archive, target, wf)
+                for archive, target, wf in rows
+            ],
+        }
 
     @staticmethod
     def _parse_job_summary(raw: Any) -> dict[str, Any]:
@@ -1001,6 +1571,7 @@ class ImageBuildMonitorService:
             "created": 0,
             "notified": 0,
             "resolved": 0,
+            "archives_created": 0,
             "errors": [],
         }
         health_errors: dict[int, str | None] = {}
@@ -1036,6 +1607,14 @@ class ImageBuildMonitorService:
                 summary["errors"].append(f"{wf.workflow_name}: {exc}")
                 await self.db.rollback()
             health_errors[target_id] = target_error
+
+        try:
+            await self._evaluate_lineage(summary)
+            await self.db.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Image build monitor archive evaluation failed: %s", exc, exc_info=True)
+            summary["errors"].append(f"归档评估失败: {exc}")
+            await self.db.rollback()
 
         now = datetime.now(UTC)
         for target_id, error in health_errors.items():
@@ -1101,6 +1680,9 @@ class ImageBuildMonitorService:
             record.run_attempt = run_attempt
             record.status = status
             record.event = run.get("event") or ""
+            record.display_title = (
+                run.get("display_title") or run.get("name") or ""
+            )[:500]
             record.branch = run.get("head_branch") or run.get("head_tag") or ""
             record.commit_sha = run.get("head_sha") or ""
             record.created_at_remote = created_at

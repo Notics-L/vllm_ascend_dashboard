@@ -6,6 +6,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -32,6 +33,15 @@ class ImageBuildMonitorTarget(Base):
         index=True,
     )
     enabled = Column(Boolean, default=True, nullable=False, index=True)
+    target_kind = Column(String(20), default="build", nullable=False, index=True)
+    parent_target_id = Column(
+        BigInteger,
+        ForeignKey("image_build_monitor_targets.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    image_target = Column(String(20), nullable=True)
+    required_for_archive = Column(Boolean, default=True, nullable=False)
     schedule_cron = Column(String(100), nullable=True)
     timezone = Column(String(64), default="Asia/Shanghai", nullable=False)
     grace_minutes = Column(Integer, default=30, nullable=False)
@@ -134,4 +144,84 @@ class ImageBuildRunAnalysis(Base):
             name="uq_image_build_run_analysis_attempt",
         ),
         Index("ix_image_build_run_analysis_run", "github_run_id", "run_attempt"),
+    )
+
+
+class ImageBuildMonitorPublication(Base):
+    """镜像构建运行对应的 build-info 发布信息缓存。"""
+
+    __tablename__ = "image_build_monitor_publications"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    target_id = Column(
+        BigInteger,
+        ForeignKey("image_build_monitor_targets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    github_run_id = Column(BigInteger, nullable=False, index=True)
+    run_attempt = Column(Integer, nullable=False, default=1)
+    status = Column(String(20), nullable=False, default="pending")
+    source_branch = Column(String(255), nullable=True)
+    report_url = Column(String(500), nullable=True)
+    images = Column(JSON, nullable=True)
+    error = Column(Text, nullable=True)
+    fetched_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "target_id",
+            "github_run_id",
+            "run_attempt",
+            name="uq_image_build_monitor_publication_attempt",
+        ),
+    )
+
+
+class ImageBuildMonitorArchive(Base):
+    """镜像构建与 Nightly 冒烟全绿后的每日归档记录。"""
+
+    __tablename__ = "image_build_monitor_archives"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    archive_date = Column(Date, nullable=False, index=True)
+    branch = Column(String(255), nullable=False, default="main")
+    build_target_id = Column(
+        BigInteger,
+        ForeignKey("image_build_monitor_targets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    build_release_workflow_id = Column(BigInteger, nullable=False, index=True)
+    build_run_id = Column(BigInteger, nullable=False, index=True)
+    build_run_attempt = Column(Integer, nullable=False, default=1)
+    build_commit_sha = Column(String(40), nullable=True)
+    build_run_url = Column(String(500), nullable=True)
+    image_tag = Column(String(255), nullable=True)
+    report_url = Column(String(500), nullable=True)
+    images = Column(JSON, nullable=True)
+    smoke_summary = Column(JSON, nullable=True)
+    archived_at = Column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "build_target_id",
+            "build_run_id",
+            name="uq_image_build_monitor_archive_run",
+        ),
+        Index("ix_image_build_monitor_archive_date_branch", "archive_date", "branch"),
     )

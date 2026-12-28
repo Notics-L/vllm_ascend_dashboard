@@ -78,7 +78,7 @@ const API_PREFIX_LABELS: Array<[string, string]> = [
   ['/api/v1/npu-occupancy', 'NPU 卡占用'],
   ['/api/v1/npu-queue', 'NPU 排队需求'],
   ['/api/v1/code-metrics', '代码度量'],
-  ['/api/v1/image-build-monitor', '镜像构建监控'],
+  ['/api/v1/image-build-monitor', '定时 Workflow 监控'],
   ['/api/v1/image-build', '镜像构建'],
   ['/api/v1/github-operations', 'GitHub 操作记录'],
   ['/api/v1/daily-report', '运行日报'],

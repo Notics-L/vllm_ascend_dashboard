@@ -24,6 +24,7 @@ import {
   Statistic,
   Switch,
   Table,
+  Tabs,
   Tag,
   TimePicker,
   Tooltip,
@@ -55,6 +56,7 @@ import {
   ackAlert,
   createTarget,
   deleteTarget,
+  getRunPublication,
   getOverview,
   getGithubStatus,
   getTargetRuns,
@@ -80,6 +82,7 @@ import {
   type TargetPayload,
   type TargetRun,
 } from '../services/imageBuildMonitor'
+import ImageBuildArchivePanel, { ImageReferences } from '../components/ImageBuildArchivePanel'
 
 const { Text } = Typography
 
@@ -414,6 +417,7 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
   const [runBranch, setRunBranch] = useState<string | undefined>()
   const [runPage, setRunPage] = useState(1)
   const [runPageSize, setRunPageSize] = useState(20)
+  const [imageRun, setImageRun] = useState<TargetRun | null>(null)
 
   useEffect(() => {
     if (runTarget) {
@@ -457,6 +461,12 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
       onRefreshParent()
     },
     onError: (e: Error) => message.error(`刷新失败：${e.message}`),
+  })
+
+  const publicationQuery = useQuery({
+    queryKey: ['image-build-monitor-publication', runTarget?.id, imageRun?.github_run_id],
+    queryFn: () => getRunPublication(runTarget!.id, imageRun!.github_run_id),
+    enabled: !!runTarget && !!imageRun && runTarget.target_kind === 'build',
   })
 
   const branchOptions = useMemo(
@@ -514,6 +524,24 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
             )}
           </div>
         ),
+      },
+      {
+        title: '镜像版本',
+        key: 'publication',
+        width: 110,
+        render: (_, r) =>
+          runTarget?.target_kind === 'build' ? (
+            <Button
+              size="small"
+              type="link"
+              style={{ padding: 0, height: 'auto', whiteSpace: 'nowrap' }}
+              onClick={() => setImageRun(r)}
+            >
+              查看镜像
+            </Button>
+          ) : (
+            <Text type="secondary">-</Text>
+          ),
       },
       {
         title: '状态',
@@ -625,7 +653,7 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
         ),
       },
     ],
-    [onOpenAnalysis, onOpenAttempts, onStartAnalysis, targetId],
+    [onOpenAnalysis, onOpenAttempts, onStartAnalysis, runTarget?.target_kind, targetId],
   )
 
   const handleRunRow = useCallback(
@@ -737,6 +765,49 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
         scroll={{ x: 1360 }}
         columns={runColumns}
       />
+      <Modal
+        title={`镜像版本 · #${imageRun?.github_run_id ?? ''}`}
+        open={!!imageRun}
+        onCancel={() => setImageRun(null)}
+        footer={null}
+        width={900}
+        destroyOnClose
+      >
+        {publicationQuery.isLoading ? (
+          <div style={{ padding: '32px 0', textAlign: 'center' }}>
+            <Spin />
+          </div>
+        ) : publicationQuery.isError ? (
+          <Alert
+            type="error"
+            showIcon
+            message="镜像发布信息加载失败"
+            description={(publicationQuery.error as Error).message}
+          />
+        ) : publicationQuery.data?.status !== 'published' ? (
+          <Alert
+            type="warning"
+            showIcon
+            message="暂未获取到镜像发布汇总"
+            description={publicationQuery.data?.error || '该运行没有 build-info 产物，可能尚未完成发布或为预检构建。'}
+          />
+        ) : (
+          <>
+            {publicationQuery.data.report_url && (
+              <div style={{ marginBottom: 12 }}>
+                <Button
+                  icon={<LinkOutlined />}
+                  href={publicationQuery.data.report_url}
+                  target="_blank"
+                >
+                  打开 GitHub 发布汇总产物
+                </Button>
+              </div>
+            )}
+            <ImageReferences images={publicationQuery.data.images} />
+          </>
+        )}
+      </Modal>
     </Drawer>
   )
 })
@@ -1349,6 +1420,8 @@ export default function ImageBuildMonitor() {
   const [alertType, setAlertType] = useState<string | undefined>()
   const [alertPage, setAlertPage] = useState(1)
   const [alertPageSize, setAlertPageSize] = useState(5)
+  const [activeTab, setActiveTab] = useState('monitor')
+  const [expandedTargetIds, setExpandedTargetIds] = useState<Array<string | number | bigint>>([])
   const [alertDateRange, setAlertDateRange] = useState<
     [dayjs.Dayjs | null, dayjs.Dayjs | null] | null
   >(null)
@@ -1357,6 +1430,7 @@ export default function ImageBuildMonitor() {
   const [emailOpen, setEmailOpen] = useState(false)
   const [form] = Form.useForm()
   const [emailForm] = Form.useForm()
+  const targetKind = Form.useWatch('target_kind', form)
 
   const overviewQuery = useQuery({
     queryKey: ['image-build-monitor-overview', days],
@@ -1424,6 +1498,9 @@ export default function ImageBuildMonitor() {
     queryClient.invalidateQueries({ queryKey: ['image-build-monitor-candidates'] })
     queryClient.invalidateQueries({ queryKey: ['image-build-monitor-alerts'] })
     queryClient.invalidateQueries({ queryKey: ['image-build-monitor-github-status'] })
+    queryClient.invalidateQueries({ queryKey: ['image-build-monitor-lineage'] })
+    queryClient.invalidateQueries({ queryKey: ['image-build-monitor-archives'] })
+    queryClient.invalidateQueries({ queryKey: ['image-build-monitor-publication'] })
   }, [queryClient])
 
   const saveMutation = useMutation({
@@ -1450,7 +1527,7 @@ export default function ImageBuildMonitor() {
         message.warning('当前没有启用的监控目标，请先点击「新增监控」配置目标')
       } else {
         message.success(
-          `检测完成：同步 ${res.synced_runs ?? 0} 条 GitHub 运行，新增 ${res.created} 条告警，通知 ${res.notified} 条，恢复 ${res.resolved} 条`,
+          `检测完成：同步 ${res.synced_runs ?? 0} 条 GitHub 运行，新增 ${res.created} 条告警，通知 ${res.notified} 条，恢复 ${res.resolved} 条，新增归档 ${res.archives_created ?? 0} 条`,
         )
       }
       if (res.errors?.length) {
@@ -1508,6 +1585,39 @@ export default function ImageBuildMonitor() {
   const overview = overviewQuery.data
   const targets = useMemo(() => targetsQuery.data ?? [], [targetsQuery.data])
   const alerts = useMemo(() => alertsQuery.data?.items ?? [], [alertsQuery.data?.items])
+  useEffect(() => {
+    setExpandedTargetIds(
+      targets
+        .filter((target) => target.target_kind === 'build')
+        .map((target) => target.id),
+    )
+  }, [targets])
+  const targetTreeData = useMemo(() => {
+    const byParent = new Map<number, MonitorTarget[]>()
+    for (const target of targets) {
+      if (target.target_kind === 'smoke' && target.parent_target_id) {
+        const bucket = byParent.get(target.parent_target_id) ?? []
+        bucket.push(target)
+        byParent.set(target.parent_target_id, bucket)
+      }
+    }
+    return targets
+      .filter((target) => target.target_kind === 'build' || !target.parent_target_id)
+      .map((target) => {
+        const children = byParent.get(target.id)
+        return children?.length ? { ...target, children } : target
+      })
+  }, [targets])
+  const buildTargetOptions = useMemo(
+    () =>
+      targets
+        .filter((target) => target.target_kind === 'build' && target.id !== editing?.id)
+        .map((target) => ({
+          value: target.id,
+          label: `${target.repo_name} · ${target.workflow_name}`,
+        })),
+    [editing?.id, targets],
+  )
   const emailTargetOptions = useMemo(
     () =>
       targets.map((t) => ({
@@ -1572,6 +1682,10 @@ export default function ImageBuildMonitor() {
     form.resetFields()
     form.setFieldsValue({
       enabled: true,
+      target_kind: 'build',
+      parent_target_id: null,
+      image_target: null,
+      required_for_archive: true,
       timezone: 'Asia/Shanghai',
       grace_minutes: 30,
       lookback_days: 2,
@@ -1597,6 +1711,10 @@ export default function ImageBuildMonitor() {
     form.setFieldsValue({
       release_workflow_id: row.release_workflow_id,
       enabled: row.enabled,
+      target_kind: row.target_kind,
+      parent_target_id: row.parent_target_id,
+      image_target: row.image_target,
+      required_for_archive: row.required_for_archive,
       schedule_cron: row.schedule_cron,
       timezone: row.timezone,
       grace_minutes: row.grace_minutes,
@@ -1642,7 +1760,16 @@ export default function ImageBuildMonitor() {
         key: 'workflow',
         render: (_, r) => (
           <div>
-            <div style={{ fontWeight: 600 }}>{r.workflow_name}</div>
+            <Space size={6} wrap>
+              <span style={{ fontWeight: 600 }}>{r.workflow_name}</span>
+              {r.target_kind === 'build' ? (
+                <Tag color="blue">镜像构建</Tag>
+              ) : (
+                <Tag color="purple">
+                  冒烟{r.image_target ? ` · ${r.image_target}` : ''}
+                </Tag>
+              )}
+            </Space>
             <Text type="secondary" style={{ fontSize: 12 }}>{r.workflow_path}</Text>
           </div>
         ),
@@ -1726,7 +1853,7 @@ export default function ImageBuildMonitor() {
         render: (_, r) => (
           <Space size={4}>
             <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => openRuns(r)}>
-              运行
+              执行记录
             </Button>
             <Button size="small" type="link" icon={<EditOutlined />} onClick={() => openEdit(r)}>
               编辑
@@ -1961,6 +2088,15 @@ export default function ImageBuildMonitor() {
         </Space>
       </div>
 
+      <Tabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={[
+          {
+            key: 'monitor',
+            label: '监控',
+            children: (
+              <>
       {overviewQuery.isError && (
         <Alert type="error" showIcon style={{ marginBottom: 16 }} message="监控概览加载失败"
           action={<Button size="small" onClick={() => overviewQuery.refetch()}>重试</Button>} />
@@ -2077,8 +2213,12 @@ export default function ImageBuildMonitor() {
           loading={targetsQuery.isLoading}
           locale={{ emptyText: targetsQuery.isError ? '监控目标加载失败，请点击刷新' : '暂无监控目标' }}
           columns={targetColumns}
-          dataSource={targets}
+          dataSource={targetTreeData}
           pagination={false}
+          expandable={{
+            expandedRowKeys: expandedTargetIds,
+            onExpandedRowsChange: (keys) => setExpandedTargetIds([...keys]),
+          }}
           scroll={{ x: 1100 }}
         />
         {targetsQuery.isSuccess && targets.length === 0 && (
@@ -2199,6 +2339,16 @@ export default function ImageBuildMonitor() {
           />
         </div>
       </Card>
+              </>
+            ),
+          },
+          {
+            key: 'archives',
+            label: '镜像归档',
+            children: <ImageBuildArchivePanel days={days} />,
+          },
+        ]}
+      />
 
       <Modal
         title={
@@ -2267,6 +2417,70 @@ export default function ImageBuildMonitor() {
               }}
             />
           </Form.Item>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '4px 0 14px' }}>
+            <span style={{ width: 3, height: 14, borderRadius: 2, background: 'var(--brand-600)' }} />
+            <Text strong>配套关系</Text>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              镜像构建为上级，Nightly 冒烟流程作为下级参与归档判定
+            </Text>
+          </div>
+          <Row gutter={16}>
+            <Col span={targetKind === 'smoke' ? 8 : 12}>
+              <Form.Item name="target_kind" label="监控类型" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { value: 'build', label: '镜像构建（上级目标）' },
+                    { value: 'smoke', label: 'Nightly 冒烟（下级目标）' },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
+            {targetKind === 'smoke' && (
+              <>
+                <Col span={8}>
+                  <Form.Item
+                    name="parent_target_id"
+                    label="所属镜像构建目标"
+                    rules={[{ required: true, message: '请选择所属镜像构建目标' }]}
+                  >
+                    <Select
+                      showSearch
+                      optionFilterProp="label"
+                      options={buildTargetOptions}
+                      placeholder="选择上级镜像构建监控"
+                    />
+                  </Form.Item>
+                </Col>
+                <Col span={8}>
+                  <Form.Item
+                    name="image_target"
+                    label="对应镜像芯片"
+                    rules={[{ required: true, message: '请选择对应的镜像芯片' }]}
+                  >
+                    <Select
+                      options={[
+                        { value: 'a2', label: 'A2 / 910B' },
+                        { value: 'a3', label: 'A3（含 560T）' },
+                        { value: '310p', label: '310P' },
+                        { value: 'a5', label: 'A5 / 950' },
+                      ]}
+                    />
+                  </Form.Item>
+                </Col>
+              </>
+            )}
+          </Row>
+          {targetKind === 'smoke' && (
+            <Form.Item
+              name="required_for_archive"
+              label="参与归档判定"
+              valuePropName="checked"
+              tooltip="开启后，该冒烟流程必须成功，才会归档当日镜像版本"
+              style={{ marginBottom: 14 }}
+            >
+              <Switch />
+            </Form.Item>
+          )}
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item
