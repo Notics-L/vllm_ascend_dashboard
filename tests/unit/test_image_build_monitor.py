@@ -8,12 +8,14 @@ from image_build_monitor.analysis_service import (
 )
 from image_build_monitor.service import (
     _as_utc,
+    _image_binding_for_target,
     _infer_image_target,
     _infer_target_kind,
     _is_scheduled_smoke_run,
     _local_date,
     _normalize_emails,
     _previous_fire_time,
+    _stable_image_tag,
 )
 from infrastructure.persistence.models import ReleaseBuildRun, ReleaseWorkflow
 
@@ -139,3 +141,36 @@ def test_local_date_uses_target_timezone():
     value = datetime(2026, 12, 27, 17, 30, tzinfo=UTC)
     assert _local_date(value, "Asia/Shanghai").isoformat() == "2026-12-28"
     assert _local_date(value, "UTC").isoformat() == "2026-12-27"
+
+
+def test_image_binding_resolves_stable_tag_and_digest():
+    unique_tag = "nightly-ci-main-a3-cann9.1.0-20261227-r123"
+    assert _stable_image_tag(unique_tag) == "nightly-ci-main-a3"
+    images = [
+        {
+            "chip": "A3",
+            "os": "openEuler",
+            "layer": "Nightly",
+            "repositories": ["registry/atlas_inference/vllm-ascend"],
+            "tag": unique_tag,
+            "digest": "sha256:" + "a" * 64,
+        },
+        {
+            "chip": "A3",
+            "os": "Ubuntu",
+            "layer": "Nightly",
+            "repositories": [
+                "registry/base_image/ascend-ci/vllm-ascend",
+                "registry/atlas_inference/vllm-ascend",
+            ],
+            "tag": unique_tag,
+            "digest": "sha256:" + "b" * 64,
+        },
+    ]
+    binding = _image_binding_for_target(images, "a3")
+    assert binding is not None
+    assert binding["image_tag"] == "nightly-ci-main-a3"
+    assert binding["image_ref"] == (
+        "registry/base_image/ascend-ci/vllm-ascend:nightly-ci-main-a3"
+    )
+    assert binding["image_digest"] == "sha256:" + "b" * 64

@@ -237,6 +237,8 @@ export interface MonitorPublicationImage {
   tag: string
   digest: string
   commits: Record<string, string | null>
+  stable_tag?: string | null
+  stable_refs?: string[]
 }
 
 export interface RunPublication {
@@ -257,6 +259,16 @@ export interface LineageSmokeRun {
   required: boolean
   status: string | null
   success: boolean
+  image_bound?: boolean
+  matched?: boolean
+  image_tag?: string | null
+  image_unique_tag?: string | null
+  image_ref?: string | null
+  image_refs?: string[]
+  image_digest?: string | null
+  image_chip?: string | null
+  image_os?: string | null
+  image_layer?: string | null
   github_run_id: number | null
   run_attempt: number | null
   created_at: string | null

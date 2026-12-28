@@ -97,6 +97,86 @@ def _is_scheduled_smoke_run(run: ReleaseBuildRun) -> bool:
     return event == "workflow_dispatch" and not title
 
 
+_UNIQUE_IMAGE_TAG_SUFFIX = re.compile(r"-cann[^-]+-\d{8}-r\d+$")
+
+
+def _stable_image_tag(tag: str | None) -> str | None:
+    """Derive the stable nightly tag that smoke workflows consume."""
+    if not tag:
+        return None
+    return _UNIQUE_IMAGE_TAG_SUFFIX.sub("", tag)
+
+
+def _enrich_publication_images(images: Any) -> list[dict[str, Any]]:
+    """Add the stable tag and stable SWR refs to build-info images."""
+    if not isinstance(images, list):
+        return []
+    enriched: list[dict[str, Any]] = []
+    for raw in images:
+        if not isinstance(raw, dict):
+            continue
+        image = dict(raw)
+        stable_tag = image.get("stable_tag") or _stable_image_tag(image.get("tag"))
+        image["stable_tag"] = stable_tag
+        repositories = image.get("repositories") or []
+        image["stable_refs"] = [
+            f"{repository}:{stable_tag}"
+            for repository in repositories
+            if isinstance(repository, str) and repository and stable_tag
+        ]
+        enriched.append(image)
+    return enriched
+
+
+def _image_binding_for_target(
+    images: list[dict[str, Any]],
+    image_target: str | None,
+) -> dict[str, Any] | None:
+    """Resolve the build image consumed by one smoke chip target."""
+    if not image_target:
+        return None
+    images = _enrich_publication_images(images)
+    wanted = image_target.lower()
+
+    def chip_of(image: dict[str, Any]) -> str:
+        return str(image.get("chip") or "").lower()
+
+    candidates = [
+        image
+        for image in images
+        if chip_of(image) == wanted
+        and str(image.get("layer") or "").lower() == "nightly"
+    ]
+    if not candidates:
+        return None
+    candidates.sort(
+        key=lambda image: 0
+        if "ubuntu" in str(image.get("os") or "").lower()
+        else 1
+    )
+    image = candidates[0]
+    stable_tag = image.get("stable_tag") or _stable_image_tag(image.get("tag"))
+    stable_refs = image.get("stable_refs") or []
+    image_ref = next(
+        (
+            ref
+            for ref in stable_refs
+            if "/base_image/ascend-ci/" in str(ref)
+        ),
+        stable_refs[0] if stable_refs else None,
+    )
+    return {
+        "image_tag": stable_tag,
+        "image_unique_tag": image.get("tag"),
+        "image_ref": image_ref,
+        "image_refs": stable_refs,
+        "image_digest": image.get("digest"),
+        "image_chip": image.get("chip"),
+        "image_os": image.get("os"),
+        "image_layer": image.get("layer"),
+    }
+
+
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -584,7 +664,7 @@ class ImageBuildMonitorService:
             "status": row.status,
             "source_branch": row.source_branch,
             "report_url": row.report_url,
-            "images": row.images or [],
+            "images": _enrich_publication_images(row.images),
             "error": row.error,
             "run_attempt": row.run_attempt,
             "fetched_at": _iso(row.fetched_at),
@@ -674,7 +754,7 @@ class ImageBuildMonitorService:
             row.status = "published"
             row.source_branch = parsed.get("sourceBranch") or run.branch
             row.report_url = parsed.get("reportUrl")
-            row.images = parsed.get("images") or []
+            row.images = _enrich_publication_images(parsed.get("images"))
             row.error = None
         except Exception as exc:  # noqa: BLE001
             row.status = "unavailable"
@@ -759,11 +839,13 @@ class ImageBuildMonitorService:
         children: list[tuple[ImageBuildMonitorTarget, ReleaseWorkflow]],
         build_run: ReleaseBuildRun,
         window_end: datetime,
+        publication_images: list[dict[str, Any]] | None = None,
     ) -> tuple[list[dict[str, Any]], bool]:
         start = _as_utc(build_run.created_at_remote) or _as_utc(build_run.started_at_remote)
         if start is None:
             return [], False
         branch = build_run.branch or None
+        images = _enrich_publication_images(publication_images or [])
         items: list[dict[str, Any]] = []
         has_required = False
         required_ok = True
@@ -772,19 +854,25 @@ class ImageBuildMonitorService:
             status = (run.status or "").lower() if run else None
             required = bool(getattr(child, "required_for_archive", True) is not False)
             success = status in SUCCESS_STATUSES
+            image_target = child.image_target or _infer_image_target(child_wf)
+            binding = _image_binding_for_target(images, image_target)
+            image_bound = binding is not None
             if required:
                 has_required = True
-                if not success:
+                if not success or not image_bound:
                     required_ok = False
             items.append(
                 {
                     "target_id": child.id,
                     "release_workflow_id": child_wf.id,
                     "workflow_name": child_wf.workflow_name,
-                    "image_target": child.image_target or _infer_image_target(child_wf),
+                    "image_target": image_target,
                     "required": required,
                     "status": status,
                     "success": success,
+                    "image_bound": image_bound,
+                    "matched": bool(success and image_bound),
+                    **(binding or {}),
                     "github_run_id": run.github_run_id if run else None,
                     "run_attempt": int(run.run_attempt or 1) if run else None,
                     "created_at": _iso(run.created_at_remote) if run else None,
@@ -843,6 +931,7 @@ class ImageBuildMonitorService:
                     children,
                     run,
                     window_end,
+                    publication.images or [],
                 )
                 if not all_green:
                     continue
@@ -851,7 +940,7 @@ class ImageBuildMonitorService:
                     build_target.timezone,
                 ) or now.date()
                 branch = publication.source_branch or run.branch or "main"
-                images = publication.images or []
+                images = _enrich_publication_images(publication.images)
                 image_tag = images[0].get("tag") if images else None
                 archive = (
                     await self.db.execute(
@@ -945,6 +1034,7 @@ class ImageBuildMonitorService:
                     children,
                     run,
                     window_end,
+                    publication.images if publication is not None else [],
                 )
                 publication_ready = publication is not None and publication.status == "published"
                 archive = archive_by_run.get(run.github_run_id)

@@ -21,6 +21,7 @@ import {
   type ArchiveRecord,
   type LineageBatch,
   type LineageGroup,
+  type LineageSmokeRun,
   type MonitorPublicationImage,
   type RunPublication,
 } from '../services/imageBuildMonitor'
@@ -86,6 +87,18 @@ export function ImageReferences({ images }: { images: MonitorPublicationImage[] 
                   <Text code copyable>{`${repository}:${image.tag}`}</Text>
                 </div>
               ))}
+              {image.stable_tag && (
+                <div>
+                  <Text type="secondary" style={{ marginRight: 8 }}>Nightly 稳定标签</Text>
+                  <Text code copyable>{image.stable_tag}</Text>
+                </div>
+              )}
+              {(image.stable_refs || []).map((ref) => (
+                <div key={ref}>
+                  <Text type="secondary" style={{ marginRight: 8 }}>Nightly 稳定地址</Text>
+                  <Text code copyable>{ref}</Text>
+                </div>
+              ))}
               <div>
                 <Text type="secondary" style={{ marginRight: 8 }}>Digest</Text>
                 <Text code copyable>{image.digest}</Text>
@@ -110,34 +123,60 @@ export function ImageReferences({ images }: { images: MonitorPublicationImage[] 
   )
 }
 
+function smokeRunTooltip(run: LineageSmokeRun) {
+  return (
+    <div style={{ fontSize: 12, lineHeight: 1.7 }}>
+      <div>{run.workflow_name} · {fmtTime(run.created_at)}</div>
+      <div>镜像标签：{run.image_tag || '未绑定'}</div>
+      <div>镜像 Digest：{run.image_digest || '-'}</div>
+      <div>镜像地址：{run.image_ref || '-'}</div>
+    </div>
+  )
+}
+
+function SmokeRunTag({ run }: { run: LineageSmokeRun }) {
+  const missingBinding = run.success && run.image_bound === false
+  const tag = (
+    <Tag
+      color={
+        run.matched
+          ? 'success'
+          : missingBinding
+            ? 'warning'
+            : run.status
+              ? statusColor(run.status)
+              : 'default'
+      }
+      style={{ marginInlineEnd: 0 }}
+    >
+      {run.workflow_name.replace(/^Nightly-/i, '')}
+      {run.image_target ? ` · ${run.image_target}` : ''}：
+      {missingBinding ? '未绑定镜像' : statusLabel(run.status)}
+    </Tag>
+  )
+  const wrapped = run.url ? (
+    <a href={run.url} target="_blank" rel="noopener noreferrer">
+      {tag}
+    </a>
+  ) : (
+    tag
+  )
+  return (
+    <Tooltip title={smokeRunTooltip(run)}>
+      {wrapped}
+    </Tooltip>
+  )
+}
+
 function SmokeTags({ batch }: { batch: LineageBatch }) {
   if (!batch.smoke_runs.length) {
     return <Text type="secondary">未配置冒烟子目标</Text>
   }
   return (
     <Space wrap size={4}>
-      {batch.smoke_runs.map((run) => {
-        const tag = (
-          <Tag
-            color={run.success ? 'success' : run.status ? statusColor(run.status) : 'default'}
-            style={{ marginInlineEnd: 0 }}
-          >
-            {run.workflow_name.replace(/^Nightly-/i, '')}
-            {run.image_target ? ` · ${run.image_target}` : ''}：{statusLabel(run.status)}
-          </Tag>
-        )
-        return run.url ? (
-          <Tooltip key={run.target_id} title={`${run.workflow_name} · ${fmtTime(run.created_at)}`}>
-            <a href={run.url} target="_blank" rel="noopener noreferrer">
-              {tag}
-            </a>
-          </Tooltip>
-        ) : (
-          <Tooltip key={run.target_id} title={`${run.workflow_name} · 未发现定时运行`}>
-            {tag}
-          </Tooltip>
-        )
-      })}
+      {batch.smoke_runs.map((run) => (
+        <SmokeRunTag key={run.target_id} run={run} />
+      ))}
     </Space>
   )
 }
@@ -252,9 +291,7 @@ export default function ImageBuildArchivePanel({ days }: { days: number }) {
         render: (_, row) => (
           <Space wrap size={4}>
             {row.smoke_summary.map((run) => (
-              <Tag key={run.target_id} color={run.success ? 'success' : 'default'}>
-                {run.workflow_name.replace(/^Nightly-/i, '')}：{statusLabel(run.status)}
-              </Tag>
+              <SmokeRunTag key={run.target_id} run={run} />
             ))}
           </Space>
         ),
@@ -321,6 +358,9 @@ export default function ImageBuildArchivePanel({ days }: { days: number }) {
             <div>
               <Space wrap size={4} style={{ marginBottom: 4 }}>
                 <Tag color="blue">{publication.images.length} 个镜像</Tag>
+                {publication.images[0]?.stable_tag && (
+                  <Text code>{publication.images[0].stable_tag}</Text>
+                )}
                 {publication.images[0]?.tag && <Text code>{publication.images[0].tag}</Text>}
               </Space>
               <Space size={6}>
@@ -395,7 +435,7 @@ export default function ImageBuildArchivePanel({ days }: { days: number }) {
         showIcon
         style={{ marginBottom: 16 }}
         message="配套归档规则"
-        description="镜像构建成功并取得 build-info 发布汇总后，按构建时间匹配后续定时触发的 Nightly 冒烟运行。所有必选冒烟流程均为成功后，自动记录当日镜像归档版本；PR 触发和 presmoke 运行不参与归档。"
+        description="镜像构建成功并取得 build-info 发布汇总后，按构建时间匹配后续定时触发的 Nightly 冒烟运行，并为每个冒烟目标绑定对应芯片的 Nightly 稳定标签、SWR 地址与 Digest。所有必选冒烟流程成功且镜像版本绑定完整后，自动记录当日镜像归档版本；PR 触发和 presmoke 运行不参与归档。"
       />
       <Card
         size="small"
