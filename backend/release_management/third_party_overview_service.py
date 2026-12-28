@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models import (
     ReleaseAIEvaluation,
+    ReleaseAnalysisTask,
     ReleaseBuildRun,
     ReleasePreflightResult,
     ReleaseSnapshot,
@@ -122,6 +123,101 @@ async def get_third_party_module_overview(
         snapshot_stmt.order_by(ReleaseSnapshot.generated_at.desc()).limit(1)
     )).scalar_one_or_none()
 
+    latest_preflight_stmt = select(ReleasePreflightResult).where(
+        ReleasePreflightResult.workflow_id == workflow_id
+    )
+    if branch:
+        latest_preflight_stmt = latest_preflight_stmt.where(
+            ReleasePreflightResult.branch == branch
+        )
+    latest_preflight_row = (await db.execute(
+        latest_preflight_stmt.order_by(ReleasePreflightResult.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    preflight_findings: list[dict[str, Any]] = []
+    if latest_preflight_row and isinstance(latest_preflight_row.report, dict):
+        preflight_findings = [
+            item for item in (latest_preflight_row.report.get("findings") or [])
+            if isinstance(item, dict)
+            and str(item.get("status") or "").lower() not in {"pass", "passed", "ok"}
+        ]
+
+    latest_sync = (await db.execute(
+        select(ReleaseAnalysisTask)
+        .where(ReleaseAnalysisTask.workflow_id == workflow_id)
+        .order_by(ReleaseAnalysisTask.created_at.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+
+    todo_items: list[dict[str, Any]] = []
+    for approval in pending_approvals[:10]:
+        todo_items.append({
+            "type": "approval",
+            "severity": "warning",
+            "title": f"待审批基线变更：{approval.get('component_name')}",
+            "description": f"{approval.get('requested_by')} 提交，等待管理员审批",
+            "target": "dependency-governance",
+            "component": approval.get("component_name"),
+        })
+    for candidate in (governance.get("upgrade_candidates") or [])[:10]:
+        todo_items.append({
+            "type": "baseline",
+            "severity": "error",
+            "title": f"组件版本超出基线：{candidate.get('component_name')}",
+            "description": candidate.get("reason"),
+            "target": "dependency-governance",
+            "component": candidate.get("component_name"),
+        })
+    for finding in preflight_findings[:10]:
+        severity = str(finding.get("severity") or "warn").lower()
+        todo_items.append({
+            "type": "preflight",
+            "severity": "error" if severity == "block" else "warning",
+            "title": str(finding.get("message") or finding.get("rule_name") or "预检 finding"),
+            "description": (
+                f"{finding.get('rule_name') or '预检'}"
+                f" · {finding.get('left_component') or '-'}"
+                + (f" / {finding.get('right_component')}" if finding.get("right_component") else "")
+            ),
+            "target": "inspection",
+        })
+    failed_runs = [
+        run for run in runs
+        if str(run.status or "").lower() in {"failure", "timed_out", "startup_failure"}
+    ]
+    for run in failed_runs[:5]:
+        todo_items.append({
+            "type": "build_failure",
+            "severity": "error",
+            "title": f"构建 #{run.github_run_id} 失败",
+            "description": (
+                f"提交 {(run.commit_sha or '')[:8]} · "
+                f"{_iso(run.created_at_remote)}"
+            ),
+            "target": "inspection",
+            "run_id": run.id,
+        })
+    if duration_inconsistent > 0:
+        todo_items.append({
+            "type": "data_quality",
+            "severity": "warning",
+            "title": "历史耗时记录不一致",
+            "description": f"{duration_inconsistent} 条构建耗时字段与时间戳不一致，建议执行修复",
+            "target": "trend",
+        })
+    if ai_eval is None:
+        todo_items.append({
+            "type": "ai_evaluation",
+            "severity": "info",
+            "title": "尚无 AI 评估记录",
+            "description": "当前工作流还未生成可信度评估报告",
+            "target": "ai-evaluation",
+        })
+    severity_rank = {"error": 0, "warning": 1, "info": 2}
+    todo_items.sort(key=lambda item: severity_rank.get(item["severity"], 9))
+    todo_counts: dict[str, int] = {}
+    for item in todo_items:
+        todo_counts[item["type"]] = todo_counts.get(item["type"], 0) + 1
+
     return {
         "workflow_id": workflow_id,
         "workflow_name": workflow.workflow_name if workflow else f"工作流 #{workflow_id}",
@@ -164,9 +260,30 @@ async def get_third_party_module_overview(
                 "commit_sha": latest_snapshot.commit_sha,
                 "phase": latest_snapshot.phase,
                 "generated_at": _iso(latest_snapshot.generated_at),
+                "completeness": (
+                    float(latest_snapshot.completeness)
+                    if latest_snapshot.completeness is not None else None
+                ),
             }
             if latest_snapshot else None
         ),
+        "latest_sync": (
+            {
+                "id": latest_sync.id,
+                "task_type": latest_sync.task_type,
+                "status": latest_sync.status,
+                "progress": latest_sync.progress,
+                "total_items": latest_sync.total_items,
+                "processed_items": latest_sync.processed_items,
+                "collected_items": latest_sync.collected_items,
+                "started_at": _iso(latest_sync.started_at),
+                "completed_at": _iso(latest_sync.completed_at),
+                "error_message": latest_sync.error_message,
+            }
+            if latest_sync else None
+        ),
+        "todo_items": todo_items,
+        "todo_counts": todo_counts,
         "dependency": {
             "matrix_total": len(matrix),
             "matrix_status": matrix_status,

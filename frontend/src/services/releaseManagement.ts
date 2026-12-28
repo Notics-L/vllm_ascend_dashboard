@@ -2250,7 +2250,30 @@ export interface ThirdPartyModuleOverview {
     commit_sha?: string
     phase?: string
     generated_at?: string | null
+    completeness?: number | null
   } | null
+  latest_sync?: {
+    id: number
+    task_type?: string | null
+    status?: string | null
+    progress?: number | null
+    total_items?: number | null
+    processed_items?: number | null
+    collected_items?: number | null
+    started_at?: string | null
+    completed_at?: string | null
+    error_message?: string | null
+  } | null
+  todo_items?: Array<{
+    type: string
+    severity: string
+    title: string
+    description?: string | null
+    target: string
+    component?: string | null
+    run_id?: number | null
+  }>
+  todo_counts?: Record<string, number>
   dependency: {
     matrix_total: number
     matrix_status: Record<string, number>

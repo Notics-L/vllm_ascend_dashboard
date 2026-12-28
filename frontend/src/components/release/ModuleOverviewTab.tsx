@@ -5,14 +5,17 @@ import {
   Col,
   Empty,
   Row,
+  Select,
   Space,
   Statistic,
+  Table,
   Tag,
   Typography,
   message,
 } from 'antd'
 import {
   CheckCircleOutlined,
+  DownloadOutlined,
   ExclamationCircleOutlined,
   ReloadOutlined,
   SafetyOutlined,
@@ -31,6 +34,7 @@ interface ModuleOverviewTabProps {
   branch?: string
   onNavigate: (key: string) => void
   onOpenAiEvaluation?: () => void
+  onOpenRun?: (runId: number) => void
 }
 
 function formatBytes(value?: number | null): string {
@@ -64,9 +68,11 @@ export default function ModuleOverviewTab({
   branch,
   onNavigate,
   onOpenAiEvaluation,
+  onOpenRun,
 }: ModuleOverviewTabProps) {
   const [loading, setLoading] = useState(false)
   const [overview, setOverview] = useState<ThirdPartyModuleOverview | null>(null)
+  const [days, setDays] = useState(30)
 
   const load = useCallback(async () => {
     if (!workflowId) {
@@ -75,14 +81,52 @@ export default function ModuleOverviewTab({
     }
     setLoading(true)
     try {
-      setOverview(await getThirdPartyModuleOverview(workflowId, branch, 30))
+      setOverview(await getThirdPartyModuleOverview(workflowId, branch, days))
     } catch {
       setOverview(null)
       message.error('加载三方件治理总览失败')
     } finally {
       setLoading(false)
     }
-  }, [workflowId, branch])
+  }, [workflowId, branch, days])
+
+  const handleExport = () => {
+    if (!overview) return
+    const rows: unknown[][] = [
+      ['## 治理总览'],
+      ['工作流', overview.workflow_name],
+      ['分支', overview.branch || '全部'],
+      ['统计周期(天)', overview.days],
+      ['构建成功率', overview.health.success_rate],
+      ['总构建数', overview.health.total_runs],
+      ['成功构建', overview.health.success_runs],
+      ['失败构建', overview.health.failure_runs],
+      ['平均构建时长(秒)', overview.health.avg_duration_seconds],
+      ['最新镜像体积(字节)', overview.health.latest_image_size],
+      ['历史耗时不一致记录', overview.health.duration_inconsistent_runs],
+      ['组件矩阵数', overview.dependency.matrix_total],
+      ['超出基线组件', overview.dependency.out_of_baseline],
+      ['升级候选数', overview.dependency.upgrade_candidates],
+      ['待审批基线', overview.dependency.pending_approvals],
+      ['AI 评估评分', overview.ai_evaluation?.trust_score ?? ''],
+      ['AI 评估时间', overview.ai_evaluation?.generated_at ?? ''],
+      [],
+      ['## 待处理事项'],
+      ['类型', '级别', '标题', '说明', '目标页'],
+      ...(overview.todo_items || []).map((item) => [
+        item.type, item.severity, item.title, item.description || '', item.target,
+      ]),
+    ]
+    const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`
+    const csv = rows.map((row) => row.map(escape).join(',')).join('\n')
+    const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `third_party_overview_${branch || 'all'}_${new Date().toISOString().slice(0, 10)}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
 
   useEffect(() => {
     void load()
@@ -100,6 +144,17 @@ export default function ModuleOverviewTab({
   const dependency = overview?.dependency
   const preflight = overview?.latest_preflight
   const ai = overview?.ai_evaluation
+  const handleTodoAction = (item: NonNullable<ThirdPartyModuleOverview['todo_items']>[number]) => {
+    if (item.type === 'ai_evaluation' || item.target === 'ai-evaluation') {
+      onOpenAiEvaluation?.()
+      return
+    }
+    if (item.run_id && onOpenRun) {
+      onOpenRun(item.run_id)
+      return
+    }
+    onNavigate(item.target)
+  }
 
   return (
     <div className="ws-stack">
@@ -116,9 +171,20 @@ export default function ModuleOverviewTab({
         }
         extra={
           <Space>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              近 {overview?.days || 30} 天
-            </Text>
+            <Select
+              size="small"
+              value={days}
+              onChange={setDays}
+              style={{ width: 100 }}
+              options={[
+                { value: 7, label: '近 7 天' },
+                { value: 30, label: '近 30 天' },
+                { value: 90, label: '近 90 天' },
+              ]}
+            />
+            <Button size="small" icon={<DownloadOutlined />} onClick={handleExport}>
+              导出总览 CSV
+            </Button>
             <Button size="small" icon={<ReloadOutlined />} onClick={() => void load()}>
               刷新
             </Button>
@@ -319,6 +385,62 @@ export default function ModuleOverviewTab({
         </Col>
       </Row>
 
+      <Card
+        bordered={false}
+        size="small"
+        title={
+          <Space>
+            <ExclamationCircleOutlined />
+            <span>待处理事项（{overview?.todo_items?.length || 0}）</span>
+          </Space>
+        }
+      >
+        {(overview?.todo_items || []).length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前没有待处理事项" />
+        ) : (
+          <Table
+            size="small"
+            rowKey={(record, index) => `${record.type}-${record.title}-${index}`}
+            dataSource={overview?.todo_items || []}
+            pagination={{
+              pageSize: 10,
+              showSizeChanger: true,
+              showTotal: (total) => `共 ${total} 条`,
+            }}
+            scroll={{ x: 900 }}
+            columns={[
+              {
+                title: '级别',
+                dataIndex: 'severity',
+                width: 80,
+                render: (severity: string) => (
+                  <Tag color={severity === 'error' ? 'error' : severity === 'warning' ? 'warning' : 'default'}>
+                    {severity === 'error' ? '高' : severity === 'warning' ? '中' : '低'}
+                  </Tag>
+                ),
+              },
+              { title: '类型', dataIndex: 'type', width: 130 },
+              { title: '事项', dataIndex: 'title', width: 240, ellipsis: true },
+              {
+                title: '说明',
+                dataIndex: 'description',
+                ellipsis: true,
+                render: (value: string) => value || '—',
+              },
+              {
+                title: '操作',
+                width: 110,
+                render: (_, record) => (
+                  <Button size="small" type="link" onClick={() => handleTodoAction(record)}>
+                    去处理
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        )}
+      </Card>
+
       <Card bordered={false} size="small">
         <Space wrap size={24}>
           <Text type="secondary" style={{ fontSize: 12 }}>
@@ -332,6 +454,16 @@ export default function ModuleOverviewTab({
           </Text>
           <Text type="secondary" style={{ fontSize: 12 }}>
             总览生成：{formatTimezone(overview?.generated_at)}
+          </Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            最近同步：{overview?.latest_sync
+              ? `${overview.latest_sync.task_type || '同步'} ${overview.latest_sync.status || '-'} · ${formatTimezone(overview.latest_sync.completed_at || overview.latest_sync.started_at)} · 采集 ${overview.latest_sync.collected_items ?? 0} 条`
+              : '暂无同步记录'}
+          </Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            快照完整度：{overview?.latest_snapshot?.completeness != null
+              ? `${Math.round(overview.latest_snapshot.completeness * 100)}%`
+              : '—'}
           </Text>
         </Space>
       </Card>
