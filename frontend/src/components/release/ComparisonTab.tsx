@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import {
   Button, Empty, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, message,
@@ -636,7 +636,7 @@ export default function ComparisonTab() {
                   rowKey="workflow_id"
                   size="small"
                   scroll={{ x: 'max-content' }}
-                  pagination={false}
+                  pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
                   columns={[
                     {
                       title: '工作流',

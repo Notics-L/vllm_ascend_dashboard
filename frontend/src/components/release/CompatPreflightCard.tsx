@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Button,
@@ -276,7 +276,7 @@ export default function CompatPreflightCard({ runId, commitSha }: CompatPrefligh
                   size="small"
                   columns={columns}
                   dataSource={displayedFindings}
-                  pagination={false}
+                  pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
                   scroll={{ x: 900 }}
                   expandable={{
                     rowExpandable: (row) => !!row.evidence && Object.keys(row.evidence).length > 0,

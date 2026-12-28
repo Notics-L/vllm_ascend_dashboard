@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+﻿import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Button,
   Card,
@@ -762,7 +762,7 @@ export default function DependencyGovernanceTab({
         ) : (
           <Table
             size="small"
-            pagination={false}
+            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
             rowKey="component_name"
             dataSource={data?.upgrade_candidates || []}
             columns={[
@@ -854,7 +854,7 @@ export default function DependencyGovernanceTab({
           <Table
             size="small"
             rowKey="id"
-            pagination={false}
+            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
             dataSource={data?.pending_baseline_approvals || []}
             columns={[
               { title: '组件', dataIndex: 'component_name', width: 160 },
@@ -1047,7 +1047,7 @@ export default function DependencyGovernanceTab({
           <Table
             size="small"
             rowKey="id"
-            pagination={false}
+            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
             dataSource={subscriptions}
             columns={[
               {

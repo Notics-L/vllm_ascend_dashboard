@@ -1612,9 +1612,17 @@ export const listEvaluations = async (
   workflowId: number | null = null,
   page = 1,
   pageSize = 20,
+  filters?: {
+    evaluation_type?: string
+    start_date?: string
+    end_date?: string
+  },
 ) => {
   const params: Record<string, unknown> = { page, page_size: pageSize }
   if (workflowId) params.workflow_id = workflowId
+  if (filters?.evaluation_type) params.evaluation_type = filters.evaluation_type
+  if (filters?.start_date) params.start_date = filters.start_date
+  if (filters?.end_date) params.end_date = filters.end_date
   const response = await api.get<{ evaluations: AIEvaluationSummary[]; total: number; page: number; page_size: number }>(
     '/release-management/evaluations',
     { params },

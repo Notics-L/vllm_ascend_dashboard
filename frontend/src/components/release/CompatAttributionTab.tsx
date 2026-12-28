@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+﻿import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
   Alert,
   Avatar,
@@ -902,7 +902,7 @@ export default function CompatAttributionTab({
             loading={loading}
             columns={columns}
             dataSource={rows}
-            pagination={false}
+            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
             scroll={{ x: 1420 }}
           />
         </div>

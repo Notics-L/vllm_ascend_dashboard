@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+﻿import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Descriptions, Divider, Empty, Form, Grid, Input, InputNumber, message, Modal, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Table, Typography } from 'antd'
 import {
   ClockCircleOutlined, DeleteOutlined, RocketOutlined, SaveOutlined,
@@ -535,7 +535,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
               scroll={{ x: 'max-content' }}
               rowKey="id"
               size="small"
-              pagination={false}
+              pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
               columns={[
                 {
                   title: '工作流', dataIndex: 'workflow_name', width: 220, render: (v: string, r: ScheduleItem) => (

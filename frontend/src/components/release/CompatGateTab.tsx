@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Button,
@@ -411,7 +411,7 @@ export default function CompatGateTab() {
             loading={loading}
             columns={configColumns}
             dataSource={configs}
-            pagination={false}
+            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
             scroll={{ x: 1000 }}
           />
         </div>
@@ -560,7 +560,7 @@ export default function CompatGateTab() {
               loading={decisionLoading}
               columns={decisionColumns}
               dataSource={decisions}
-              pagination={false}
+              pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
               scroll={{ x: 1000 }}
               expandable={{
                 expandedRowRender: (row) => (

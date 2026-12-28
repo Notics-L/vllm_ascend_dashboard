@@ -153,7 +153,7 @@ interface TriggerFormValues {
 }
 
 function TriggerFormSelector({
-  onTrigger, triggerLoading, defaultWorkflow, workflows, defaultRange, onWorkflowChange,
+  onTrigger, triggerLoading, defaultWorkflow, workflows, defaultRange, onWorkflowChange, disabled,
 }: {
   onTrigger: (v: TriggerFormValues) => void
   triggerLoading: boolean
@@ -161,6 +161,7 @@ function TriggerFormSelector({
   workflows: Workflow[]
   defaultRange: [Dayjs | null, Dayjs | null]
   onWorkflowChange: (id: number | undefined) => void
+  disabled?: boolean
 }) {
   const [wfId, setWorkflowId] = useState<number | undefined>(defaultWorkflow ?? undefined)
   const [evalType, setEvalType] = useState('trustworthiness')
@@ -202,12 +203,11 @@ function TriggerFormSelector({
         </Select>
         <RangePicker value={dateRange} onChange={setDateRange} style={{ width: 260 }} />
         <Select
-          mode="tags"
           value={modelName}
-          onChange={(v) => setModelName(Array.isArray(v) ? v[0] : v)}
+          onChange={(v) => setModelName(v)}
+          allowClear
           style={{ width: 220 }}
-          placeholder="LLM 模型"
-          maxCount={1}
+          placeholder="默认 LLM 模型（可选）"
         >
           {enabledProviders.map(p => (
             <Option key={p.provider} value={p.default_model}>
@@ -220,6 +220,7 @@ function TriggerFormSelector({
         type="primary"
         icon={<PlayCircleOutlined />}
         loading={triggerLoading}
+        disabled={disabled}
         onClick={() => onTrigger({
           workflow_id: wfId,
           evaluation_type: evalType,
@@ -257,12 +258,13 @@ function formatJsonReport(content: string | null | undefined): string {
 }
 
 function LatestEvaluationPanel({
-  evaluation, reloadKey, compact, loading = false,
+  evaluation, reloadKey, compact, loading = false, workflows = [],
 }: {
   evaluation: AIEvaluation | null
   reloadKey: number
   compact?: boolean
   loading?: boolean
+  workflows?: Workflow[]
 }) {
   const [detailLoading, setDetailLoading] = useState(false)
   const [detail, setDetail] = useState<AIEvaluation | null>(null)
@@ -325,10 +327,14 @@ function LatestEvaluationPanel({
 
   const score = ev.trust_score
   const gaugeSize: 'small' | 'normal' | 'large' = compact ? 'large' : 'normal'
+  const workflowName = workflows.find((item) => item.id === ev.workflow_id)?.workflow_name
+    || `工作流 #${ev.workflow_id}`
 
   /* Parse algorithm breakdown */
   let breakdown: Record<string, number> | null = null
   let dataSummaryText: string | null = null
+  let complianceBasis: Record<string, unknown> | null = null
+  let productionReadyReason: string | null = null
   if (ev.report_content) {
     try {
       const rpt = JSON.parse(ev.report_content)
@@ -337,6 +343,12 @@ function LatestEvaluationPanel({
       }
       if (rpt.data_summary) {
         dataSummaryText = rpt.data_summary
+      }
+      if (rpt.compliance_basis && typeof rpt.compliance_basis === 'object') {
+        complianceBasis = rpt.compliance_basis
+      }
+      if (rpt.production_ready_reason) {
+        productionReadyReason = String(rpt.production_ready_reason)
       }
     } catch { /* ignore */ }
   }
@@ -347,6 +359,13 @@ function LatestEvaluationPanel({
     coverage: '覆盖率',
     compliance: '合规性',
     trend: '趋势',
+  }
+  const dimensionMax: Record<string, number> = {
+    success: 30,
+    stability: 25,
+    coverage: 10,
+    compliance: 15,
+    trend: 20,
   }
 
   const summaryItems = dataSummaryText ? parseDataSummary(dataSummaryText) : []
@@ -383,6 +402,9 @@ function LatestEvaluationPanel({
                   不建议上线
                 </Tag>
               )}
+              {ev.llm_model === 'algorithm_only' && (
+                <Tag color="default" style={{ fontSize: 12 }}>仅算法评分</Tag>
+              )}
             </Space>
           </div>
           <div className={paneClass}>
@@ -396,16 +418,50 @@ function LatestEvaluationPanel({
             </div>
             <Descriptions column={2} size="small" bordered>
               <Descriptions.Item label="评估类型">
-                {ev.evaluation_type === 'trustworthiness' ? '可信度评估' : '发布就绪评估'}
+                {{
+                  trustworthiness: '可信度评估',
+                  release_readiness: '发布就绪评估',
+                  production_ready: '生产就绪评估',
+                  trend: '趋势评估',
+                }[ev.evaluation_type] || ev.evaluation_type}
               </Descriptions.Item>
+              <Descriptions.Item label="工作流">{workflowName}</Descriptions.Item>
               <Descriptions.Item label="覆盖次数">
                 <span style={{ fontVariantNumeric: 'tabular-nums' }}>{ev.run_count} 次</span>
               </Descriptions.Item>
-              <Descriptions.Item label="评估模型">{ev.llm_model || '-'}</Descriptions.Item>
+              <Descriptions.Item label="评估周期">
+                {ev.period_start || ev.period_end
+                  ? `${ev.period_start || '—'} ~ ${ev.period_end || '—'}`
+                  : '未限定周期'}
+              </Descriptions.Item>
+              <Descriptions.Item label="评估模型">
+                {ev.llm_model === 'algorithm_only' ? '仅算法评分' : (ev.llm_model || '-')}
+              </Descriptions.Item>
               <Descriptions.Item label="生成时间">
                 {formatTimezone(ev.generated_at)}
               </Descriptions.Item>
+              <Descriptions.Item label="生成人">{ev.generated_by || '—'}</Descriptions.Item>
             </Descriptions>
+            {ev.llm_model === 'algorithm_only' && (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginTop: 10 }}
+                message="当前结果仅基于算法评分生成，未调用 LLM 综合分析"
+              />
+            )}
+            {productionReadyReason && (
+              <Paragraph
+                style={{
+                  marginTop: 8,
+                  marginBottom: 0,
+                  fontSize: 12,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                生产就绪依据：{productionReadyReason}
+              </Paragraph>
+            )}
             {ev.executive_summary && (
               <Paragraph
                 style={{
@@ -425,7 +481,7 @@ function LatestEvaluationPanel({
       </section>
 
       {/* Algorithm Breakdown + Data Summary — single L1 panel with hairline split */}
-      {(breakdown || summaryItems.length > 0) && (
+      {(breakdown || summaryItems.length > 0 || complianceBasis) && (
         <section className={sectionClass} aria-label="算法评分明细与数据摘要">
           <div className={`release-split-grid ${breakdown && summaryItems.length > 0 ? 'release-split-grid--2' : 'release-split-grid--1'}`}>
             {breakdown && (
@@ -435,9 +491,12 @@ function LatestEvaluationPanel({
                 </div>
                 <Descriptions column={1} size="small" bordered>
                   {Object.entries(breakdown).map(([key, value]) => (
-                    <Descriptions.Item key={key} label={dimensionMap[key] || key}>
+                    <Descriptions.Item
+                      key={key}
+                      label={`${dimensionMap[key] || key}${dimensionMax[key] ? `（满分 ${dimensionMax[key]}）` : ''}`}
+                    >
                       <Text strong style={{ color: scoreTextColor(value), fontVariantNumeric: 'tabular-nums' }}>
-                        {value}
+                        {dimensionMax[key] ? `${value} / ${dimensionMax[key]}` : value}
                       </Text>
                     </Descriptions.Item>
                   ))}
@@ -447,6 +506,14 @@ function LatestEvaluationPanel({
                     </Text>
                   </Descriptions.Item>
                 </Descriptions>
+                {complianceBasis && (
+                  <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
+                    合规性依据：{String(complianceBasis.note || '')}
+                    {complianceBasis.preflights
+                      ? `（预检 ${String(complianceBasis.preflights)} 次：通过 ${String(complianceBasis.pass || 0)} / 告警 ${String(complianceBasis.warn || 0)} / 阻断 ${String(complianceBasis.block || 0)}）`
+                      : ''}
+                  </Text>
+                )}
               </div>
             )}
             {summaryItems.length > 0 && (
@@ -573,11 +640,12 @@ function LatestEvaluationPanel({
 /* ===================== 历史评估列表 ===================== */
 
 function HistoryTable({
-  workflowId, reloadKey,
+  workflowId, reloadKey, workflows,
 }: {
   workflowId: number | null
   onEvalClick: (ev: AIEvaluationSummary) => void
   reloadKey: number
+  workflows: Workflow[]
 }) {
   const [loading, setLoading] = useState(false)
   const [evaluations, setEvaluations] = useState<AIEvaluationSummary[]>([])
@@ -587,6 +655,8 @@ function HistoryTable({
     page: 1,
   })
   const [pageSize, setPageSize] = useState(20)
+  const [evalTypeFilter, setEvalTypeFilter] = useState<string | undefined>()
+  const [dateRangeFilter, setDateRangeFilter] = useState<[Dayjs | null, Dayjs | null] | null>(null)
   const [viewingEv, setViewingEv] = useState<AIEvaluationSummary | null>(null)
   const [viewLoading, setViewLoading] = useState(false)
   const [viewDetail, setViewDetail] = useState<AIEvaluation | null>(null)
@@ -604,7 +674,11 @@ function HistoryTable({
     const reqId = ++requestIdRef.current
     setLoading(true)
     try {
-      const result = await listEvaluations(workflowId, page, pageSize)
+      const result = await listEvaluations(workflowId, page, pageSize, {
+        evaluation_type: evalTypeFilter,
+        start_date: dateRangeFilter?.[0]?.format('YYYY-MM-DD'),
+        end_date: dateRangeFilter?.[1]?.format('YYYY-MM-DD'),
+      })
       if (requestIdRef.current !== reqId) return
       setEvaluations(result.evaluations)
       setTotal(result.total)
@@ -617,7 +691,7 @@ function HistoryTable({
         setLoading(false)
       }
     }
-  }, [workflowId, page, pageSize])
+  }, [workflowId, page, pageSize, evalTypeFilter, dateRangeFilter])
 
   useEffect(() => {
     void loadData()
@@ -668,6 +742,23 @@ function HistoryTable({
       render: (v: string) => v === 'trustworthiness' ? '可信度评估' : '发布就绪评估',
     },
     {
+      title: '工作流',
+      dataIndex: 'workflow_id',
+      width: 180,
+      ellipsis: true,
+      render: (v: number) => workflows.find((item) => item.id === v)?.workflow_name || `#${v}`,
+    },
+    {
+      title: '评估周期',
+      key: 'period',
+      width: 190,
+      render: (_: unknown, record: AIEvaluationSummary) => (
+        record.period_start || record.period_end
+          ? `${record.period_start || '—'} ~ ${record.period_end || '—'}`
+          : '未限定'
+      ),
+    },
+    {
       title: '可信度评分',
       dataIndex: 'trust_score',
       width: 90,
@@ -702,6 +793,7 @@ function HistoryTable({
       render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>,
     },
     { title: '模型', dataIndex: 'llm_model', width: 90, ellipsis: true },
+    { title: '生成人', dataIndex: 'generated_by', width: 100, ellipsis: true },
     {
       title: '生成时间',
       dataIndex: 'generated_at',
@@ -747,6 +839,28 @@ function HistoryTable({
             </h2>
           </div>
           <div className="ws-section-actions">
+            <Select
+              allowClear
+              placeholder="全部类型"
+              value={evalTypeFilter}
+              onChange={(value) => {
+                setEvalTypeFilter(value)
+                setPage(1)
+              }}
+              style={{ width: 150 }}
+              options={[
+                { value: 'trustworthiness', label: '可信度评估' },
+                { value: 'release_readiness', label: '发布就绪评估' },
+              ]}
+            />
+            <RangePicker
+              value={dateRangeFilter}
+              onChange={(value) => {
+                setDateRangeFilter(value)
+                setPage(1)
+              }}
+              style={{ width: 260 }}
+            />
             <Button icon={<ReloadOutlined />} onClick={() => { void loadData() }}>
               刷新
             </Button>
@@ -786,7 +900,12 @@ function HistoryTable({
         destroyOnHidden
       >
         {viewDetail && (
-          <LatestEvaluationPanel evaluation={viewDetail} reloadKey={drawerKey} compact />
+          <LatestEvaluationPanel
+            evaluation={viewDetail}
+            reloadKey={drawerKey}
+            workflows={workflows}
+            compact
+          />
         )}
       </Drawer>
 
@@ -998,6 +1117,7 @@ export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluation
           <TriggerFormSelector
             onTrigger={(v) => { void handleTrigger(v) }}
             triggerLoading={triggerLoading}
+            disabled={triggerLoading || Boolean(pendingTask)}
             defaultWorkflow={aiWorkflowId}
             workflows={workflows}
             defaultRange={[dayjs().subtract(30, 'day'), dayjs()]}
@@ -1050,13 +1170,19 @@ export default function AIEvaluationTab({ selectedIds, workflows }: AIEvaluation
       )}
 
       {/* Latest Evaluation */}
-      <LatestEvaluationPanel evaluation={latest} reloadKey={reloadKey} loading={latestLoading} />
+      <LatestEvaluationPanel
+        evaluation={latest}
+        reloadKey={reloadKey}
+        loading={latestLoading}
+        workflows={workflows}
+      />
 
       {/* History Table */}
       <HistoryTable
         workflowId={aiWorkflowId}
         onEvalClick={() => {}}
         reloadKey={reloadKey}
+        workflows={workflows}
       />
     </div>
   )

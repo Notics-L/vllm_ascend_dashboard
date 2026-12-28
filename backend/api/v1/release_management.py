@@ -3,7 +3,7 @@
 """
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from io import BytesIO
 from typing import Annotated, Any
 
@@ -1578,14 +1578,17 @@ async def trigger_evaluation(
     model_name: str = Query(None),
 ):
     evaluator = TrustworthinessEvaluator(db)
-    task_id, evaluation, task = await evaluator.evaluate(
-        workflow_id=workflow_id,
-        evaluation_type=evaluation_type,
-        period_start=period_start,
-        period_end=period_end,
-        model_name=model_name,
-        generated_by=current_user.username,
-    )
+    try:
+        task_id, evaluation, task = await evaluator.evaluate(
+            workflow_id=workflow_id,
+            evaluation_type=evaluation_type,
+            period_start=period_start,
+            period_end=period_end,
+            model_name=model_name,
+            generated_by=current_user.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return {
         "task_id": task_id,
         "evaluation_id": evaluation.id,
@@ -1600,12 +1603,31 @@ async def list_evaluations(
     db: DbSession,
     current_user: CurrentUser,
     workflow_id: int = Query(None),
+    evaluation_type: str | None = Query(None),
+    start_date: str | None = Query(None),
+    end_date: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
     conditions = []
     if workflow_id:
         conditions.append(ReleaseAIEvaluation.workflow_id == workflow_id)
+    if evaluation_type:
+        conditions.append(ReleaseAIEvaluation.evaluation_type == evaluation_type)
+    if start_date:
+        try:
+            start_day = date.fromisoformat(start_date)
+            conditions.append(ReleaseAIEvaluation.generated_at >= datetime.combine(start_day, time.min))
+        except ValueError:
+            pass
+    if end_date:
+        try:
+            end_day = date.fromisoformat(end_date)
+            conditions.append(
+                ReleaseAIEvaluation.generated_at < datetime.combine(end_day + timedelta(days=1), time.min)
+            )
+        except ValueError:
+            pass
 
     count_stmt = select(func.count(ReleaseAIEvaluation.id))
     if conditions:

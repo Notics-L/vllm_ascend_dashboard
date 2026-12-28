@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import { formatTimezone } from '@/utils/timezone'
 import * as echarts from 'echarts'
@@ -921,7 +921,7 @@ export default function ReleaseManagement() {
                             dataSource={displayOverview.phase_data}
                             rowKey="name"
                             size="small"
-                            pagination={false}
+                            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
                             scroll={displayOverview.phase_data.length > 0 ? { x: 320 } : undefined}
                             columns={PHASE_TABLE_COLUMNS}
                           />
@@ -1427,7 +1427,7 @@ export default function ReleaseManagement() {
                                 rowKey="number"
                                 size="small"
                                 dataSource={g.steps}
-                                pagination={false}
+                                pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
                                 scroll={(g.steps?.length || 0) > 0 ? { y: 320, x: 560 } : undefined}
                                 columns={JOB_STEP_COLUMNS}
                               />

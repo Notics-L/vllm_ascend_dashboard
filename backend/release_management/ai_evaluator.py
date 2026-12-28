@@ -1,4 +1,4 @@
-"""
+﻿"""
 AI 可信度评估 - 算法评分 + LLM 综合分析
 """
 import json
@@ -16,8 +16,10 @@ from infrastructure.persistence.models import (
     ReleaseAIEvaluation,
     ReleaseAnalysisTask,
     ReleaseBuildRun,
+    ReleasePreflightResult,
 )
 from infrastructure.persistence.models.daily_summary import LLMProviderConfig
+from release_management.analyzer import normalized_run_durations
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +76,21 @@ class TrustworthinessEvaluator:
         task.progress = 20
         await self.db.flush()
 
-        algorithm_result = self.calculate_algorithm_score(runs)
+        preflight_conditions = [
+            ReleasePreflightResult.workflow_id == workflow_id
+        ]
+        if ps:
+            preflight_conditions.append(ReleasePreflightResult.created_at >= ps)
+        if pe:
+            preflight_conditions.append(ReleasePreflightResult.created_at <= pe)
+        preflights = list((await self.db.execute(
+            select(ReleasePreflightResult).where(*preflight_conditions)
+        )).scalars().all())
+        compliance_score, compliance_basis = self._calculate_compliance(preflights)
+        algorithm_result = self.calculate_algorithm_score(
+            runs, compliance_score=compliance_score
+        )
+        algorithm_result["compliance_basis"] = compliance_basis
 
         task.progress = 50
         await self.db.flush()
@@ -94,6 +110,15 @@ class TrustworthinessEvaluator:
             logger.warning(f"AI evaluation failed, using algorithm-only results: {e}")
 
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     # If no LLM result, build algorithm-only report
+        if ai_result:
+            ai_result.setdefault(
+                "algorithm_breakdown", algorithm_result.get("breakdown", {})
+            )
+            ai_result.setdefault(
+                "data_summary", self._build_data_context(runs, algorithm_result)
+            )
+            ai_result["compliance_basis"] = algorithm_result.get("compliance_basis")
+
         if not ai_result:
             stats_text = self._build_data_context(runs, algorithm_result)
             ai_result = {
@@ -148,7 +173,9 @@ class TrustworthinessEvaluator:
         return task.id, evaluation, task
 
     @staticmethod
-    def calculate_algorithm_score(runs: list) -> dict[str, Any]:
+    def calculate_algorithm_score(
+        runs: list, compliance_score: float = 15.0
+    ) -> dict[str, Any]:
         """基于算法的可信度评分 (0-100)
 
         评分维度:
@@ -167,7 +194,12 @@ class TrustworthinessEvaluator:
         success_score = round(success_rate * 30, 1)
 
         # 2. 稳定性维度 (25%): 使用平滑 S 曲线
-        durations = [r.exec_duration for r in runs if r.exec_duration > 0]
+        durations = []
+        for run in runs:
+            _, exec_duration, wall_duration = normalized_run_durations(run)
+            duration = exec_duration or wall_duration
+            if duration > 0:
+                durations.append(duration)
         if len(durations) > 2:
             avg_dur = statistics.mean(durations)
             stdev_dur = statistics.stdev(durations)
@@ -193,8 +225,8 @@ class TrustworthinessEvaluator:
             trend_score = round(success_recent * 20, 1)
         trend_score = min(trend_score, 20)
 
-        # 4. 合规性维度 (15%) — 默认满分，后续与三方件联合评估
-        compliance_score = 15.0
+        # 4. 合规性维度 (15%) — 由预检结果计算，未传入时保持默认
+        compliance_score = max(0.0, min(15.0, float(compliance_score)))
 
         # 5. 覆盖率维度 (10%): 基于不同分支和 job 数量
         unique_branches = set()
@@ -231,6 +263,32 @@ class TrustworthinessEvaluator:
                 "trend": round(trend_score, 1),
             },
             "level": "high" if total_score >= 80 else ("medium" if total_score >= 60 else "low"),
+        }
+
+    @staticmethod
+    def _calculate_compliance(preflights: list) -> tuple[float, dict[str, Any]]:
+        total = len(preflights)
+        if total == 0:
+            return 15.0, {
+                "preflights": 0,
+                "pass": 0,
+                "warn": 0,
+                "block": 0,
+                "note": "无预检记录，合规性按默认满分计算",
+            }
+        counts = {"pass": 0, "warn": 0, "block": 0, "other": 0}
+        weighted = 0.0
+        weights = {"pass": 1.0, "warn": 0.6, "block": 0.2, "other": 0.5}
+        for row in preflights:
+            status = str(row.status or "other").lower()
+            key = status if status in weights else "other"
+            counts[key] += 1
+            weighted += weights[key]
+        score = round(15.0 * weighted / total, 1)
+        return score, {
+            "preflights": total,
+            **{key: counts[key] for key in ("pass", "warn", "block")},
+            "note": "按 pass=1、warn=0.6、block=0.2 折算合规性得分",
         }
 
     async def _ai_comprehensive_eval(
@@ -322,5 +380,6 @@ class TrustworthinessEvaluator:
             f"成功: {success_ct}, 失败: {fail_ct}, 成功率: {success_ct / max(total, 1) * 100:.1f}%\n"
             f"平均执行耗时: {avg_exec:.0f}s, 最短: {min_exec:.0f}s, 最长: {max_exec:.0f}s\n"
             f"平均排队时间: {avg_wait:.0f}s\n"
-            f"涉及分支数: {len(branches)} ({', '.join(list(branches)[:5])})"
+            f"涉及分支数: {len(branches)} ({', '.join(list(branches)[:5])})\n"
+            f"合规预检: {algorithm_result.get('compliance_basis', {}).get('note', '')}"
         )

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import {
   Button,
   Card,
@@ -244,7 +244,7 @@ export default function RuleCandidatesCard({ onAccepted }: { onAccepted?: () => 
           loading={loading}
           columns={columns}
           dataSource={rows}
-          pagination={false}
+          pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
           scroll={{ x: 'max-content' }}
           expandable={{
             expandedRowRender: (row) => (

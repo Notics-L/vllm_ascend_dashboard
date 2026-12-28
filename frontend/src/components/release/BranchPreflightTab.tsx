@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Button,
@@ -341,7 +341,7 @@ export default function BranchPreflightTab({
                 size="small"
                 rowKey={(record) => `${record.number}-${record.target_sha}`}
                 dataSource={sortPrCandidates(result.pr_candidates || [])}
-                pagination={false}
+                pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
                 locale={{ emptyText: '暂无关联 PR' }}
                 scroll={{ x: 'max-content' }}
                 expandable={{
@@ -507,7 +507,7 @@ export default function BranchPreflightTab({
                   size="small"
                   rowKey={(_, index) => String(index)}
                   dataSource={findings}
-                  pagination={false}
+                  pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
                   scroll={{ x: 'max-content' }}
                   locale={{ emptyText: '未发现阻断/告警项' }}
                   expandable={{
