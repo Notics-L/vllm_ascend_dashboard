@@ -919,6 +919,23 @@ async def get_third_party_dependency_governance(
     )
 
 
+@router.get("/release-management/third-party/module-overview")
+async def get_third_party_module_overview_endpoint(
+    db: DbSession,
+    current_user: CurrentUser,
+    workflow_id: int = Query(...),
+    branch: str | None = Query(None),
+    days: int = Query(30, ge=1, le=180),
+):
+    from release_management.third_party_overview_service import (
+        get_third_party_module_overview,
+    )
+
+    return await get_third_party_module_overview(
+        db, workflow_id=workflow_id, branch=branch, days=days
+    )
+
+
 @router.post("/release-management/third-party/backfill-python-constraints")
 async def backfill_third_party_python_constraints(
     db: DbSession,

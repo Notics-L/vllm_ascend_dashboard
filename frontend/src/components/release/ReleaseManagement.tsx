@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import { formatTimezone } from '@/utils/timezone'
 import * as echarts from 'echarts'
@@ -777,7 +777,13 @@ export default function ReleaseManagement() {
       key: 'third-party',
       label: <><SafetyOutlined /> 三方件监控</>,
       children: activeTab === 'third-party'
-        ? <ThirdPartyTab selectedIds={selectedWfIds} workflows={workflows} />
+        ? (
+          <ThirdPartyTab
+            selectedIds={selectedWfIds}
+            workflows={workflows}
+            onOpenAiEvaluation={() => setActiveTab('ai-evaluation')}
+          />
+        )
         : null,
     },
     /* 2. 构建分析 — 纯查询 */

@@ -1,4 +1,4 @@
-﻿import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Button,
@@ -36,6 +36,7 @@ import CompatGateTab from './CompatGateTab'
 import CompatAttributionTab from './CompatAttributionTab'
 import BranchPreflightTab from './BranchPreflightTab'
 import DependencyGovernanceTab from './DependencyGovernanceTab'
+import ModuleOverviewTab from './ModuleOverviewTab'
 import RuntimeSignalsCard from './RuntimeSignalsCard'
 import RunPickerModal from './RunPickerModal'
 import RunStatusTag from './RunStatusTag'
@@ -845,6 +846,7 @@ function BaselineModal({
 interface ThirdPartyTabProps {
   selectedIds: number[] | null
   workflows?: Workflow[]
+  onOpenAiEvaluation?: () => void
 }
 
 function CategoryComponentTable({
@@ -1412,12 +1414,16 @@ function ExemptionModal({
   )
 }
 
-function ThirdPartyTab({ selectedIds, workflows: externalWorkflows }: ThirdPartyTabProps) {
+function ThirdPartyTab({
+  selectedIds,
+  workflows: externalWorkflows,
+  onOpenAiEvaluation,
+}: ThirdPartyTabProps) {
   const chartPalette = useChartPalette()
   const chartTooltipContentStyle = useMemo(() => chartTooltipStyle(chartPalette), [chartPalette])
   /* ─── 工作流 & 执行选择 ─── */
   const [wfId, setWfId] = useState<number | undefined>()
-  const [activeTab, setActiveTab] = useState('branch')
+  const [activeTab, setActiveTab] = useState('overview')
   const [branch, setBranch] = useState<string | undefined>()
   const [sharedBranches, setSharedBranches] = useState<ThirdPartyBranchInfo[]>([])
   const [sharedBranchSource, setSharedBranchSource] = useState('')
@@ -5369,6 +5375,18 @@ function ThirdPartyTab({ selectedIds, workflows: externalWorkflows }: ThirdParty
   )
 
   const tabItems: TabsProps['items'] = [
+    {
+      key: 'overview',
+      label: <span><SafetyOutlined /> 治理总览</span>,
+      children: activeTab === 'overview' ? (
+        <ModuleOverviewTab
+          workflowId={wfId}
+          branch={branch}
+          onNavigate={setActiveTab}
+          onOpenAiEvaluation={onOpenAiEvaluation}
+        />
+      ) : null,
+    },
     {
       key: 'branch',
       label: <span><BranchesOutlined /> 分支提前预检</span>,

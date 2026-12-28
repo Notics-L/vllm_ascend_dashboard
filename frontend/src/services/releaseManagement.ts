@@ -2209,3 +2209,81 @@ export const archiveDependencyGovernance = async (params: {
   })
   return response.data
 }
+
+export interface ThirdPartyModuleOverview {
+  workflow_id: number
+  workflow_name: string
+  branch?: string | null
+  days: number
+  generated_at: string
+  health: {
+    total_runs: number
+    success_runs: number
+    failure_runs: number
+    success_rate: number | null
+    avg_duration_seconds: number | null
+    latest_image_size: number | null
+    latest_duration_seconds: number | null
+    duration_inconsistent_runs: number
+    preflights: number
+    preflight_pass: number
+    preflight_warn: number
+    preflight_block: number
+  }
+  latest_run?: {
+    id: number
+    github_run_id: number
+    status: string
+    branch?: string | null
+    commit_sha?: string | null
+    created_at?: string | null
+    image_size_bytes?: number | null
+  } | null
+  latest_preflight?: {
+    id: number
+    status: string
+    commit_sha?: string
+    created_at?: string | null
+    findings_count: number
+  } | null
+  latest_snapshot?: {
+    commit_sha?: string
+    phase?: string
+    generated_at?: string | null
+  } | null
+  dependency: {
+    matrix_total: number
+    matrix_status: Record<string, number>
+    out_of_baseline: number
+    upgrade_candidates: number
+    pending_approvals: number
+    baseline_total: number
+    baseline_active: number
+    exemption_total: number
+    exemption_active: number
+  }
+  ai_evaluation?: {
+    id: number
+    trust_score: number | null
+    trust_level?: string | null
+    production_ready?: boolean
+    run_count: number
+    llm_model?: string | null
+    generated_by?: string | null
+    generated_at?: string | null
+    period_start?: string | null
+    period_end?: string | null
+  } | null
+}
+
+export const getThirdPartyModuleOverview = async (
+  workflowId: number,
+  branch?: string,
+  days = 30,
+): Promise<ThirdPartyModuleOverview> => {
+  const response = await api.get<ThirdPartyModuleOverview>(
+    '/release-management/third-party/module-overview',
+    { params: { workflow_id: workflowId, branch, days } },
+  )
+  return response.data
+}
