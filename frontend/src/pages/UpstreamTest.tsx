@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
+  App,
   Button,
   Empty,
   Space,
@@ -12,14 +13,11 @@ import {
   Tag,
   Tooltip,
   Typography,
-  message,
 } from 'antd'
 import {
   ArrowRightOutlined,
   BugOutlined,
-  CheckCircleOutlined,
   ClockCircleOutlined,
-  CloseCircleOutlined,
   MailOutlined,
   SyncOutlined,
 } from '@ant-design/icons'
@@ -34,7 +32,7 @@ import {
 } from '../services/upstreamTest'
 import { ISSUE_TABLE_WIDTH } from './upstream-test/constants'
 import { issueColumns } from './upstream-test/columns'
-import { FailureReasonList, StatusBar } from './upstream-test/shared'
+import { FailureReasonList, MigrationFunnelBar, StatusBar } from './upstream-test/shared'
 import ReportEmailModal from './upstream-test/ReportEmailModal'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import './upstream-test/upstream-test.css'
@@ -118,9 +116,17 @@ function OverviewStats({
           <Statistic
             title={<Text style={{ fontSize: 12 }}>开启中 issue</Text>}
             value={openIssues}
-            valueStyle={{ fontSize: 20, color: 'var(--up-danger)' }}
+            valueStyle={{ fontSize: 20, color: openIssues > 0 ? 'var(--up-danger)' : undefined }}
           />
         </div>
+        <MigrationFunnelBar
+          totalUpstream={totalUpstream}
+          migratedCount={ciTotal}
+          passedCount={ciPassed}
+          stageLabels={['上游全量', 'CI 已迁移', 'CI 通过']}
+          sliceLabels={['CI 已通过', '已迁移未通过', '尚未迁移']}
+          ariaLabel="上游全量到 CI 迁移通过的三阶段漏斗"
+        />
       </div>
       <div className="ws-section-footer">
         <Text type="secondary" style={{ fontSize: 12 }}>
@@ -150,6 +156,7 @@ function OverviewStats({
 }
 
 export default function UpstreamTest() {
+  const { message } = App.useApp()
   const canSync = usePermissions()('upstream.sync')
   const canEmail = usePermissions()('upstream.email')
   const queryClient = useQueryClient()
@@ -188,6 +195,7 @@ export default function UpstreamTest() {
   const weekly = overview?.weekly
   const version = overview?.version
   const issueSummary = overview?.issues?.summary || {}
+  const issueTotal = (issueSummary.open ?? 0) + (issueSummary.resolved ?? 0) + (issueSummary.other ?? 0)
   const addedIssues = overview?.issues?.added_count
 
   const columns = useMemo(() => issueColumns(), [])
@@ -423,41 +431,48 @@ export default function UpstreamTest() {
             <div className="ws-section-title">全量 issue 情况</div>
           </div>
           <div className="ws-section-actions">
+            <Text type="secondary" className="up-tabular" style={{ fontSize: 12 }}>
+              共 {issueTotal} 个
+            </Text>
             <Button type="link" size="small" onClick={() => navigate('/upstream-test/issues')}>
               查看全部 <ArrowRightOutlined />
             </Button>
           </div>
         </div>
         <div className="ws-section-body">
-          <div className="ws-kpi-band ws-kpi-band--cols-3 up-embedded-kpi-band" aria-label="全量 issue 汇总">
-            <Statistic
-              title="未关闭"
-              value={issueSummary.open ?? 0}
-              valueStyle={{ color: 'var(--up-danger)' }}
-              prefix={<BugOutlined />}
-            />
-            <Statistic
-              title="已修复"
-              value={issueSummary.resolved ?? 0}
-              valueStyle={{ color: 'var(--up-success)' }}
-              prefix={<CheckCircleOutlined />}
-            />
-            <Statistic
-              title="其他"
-              value={issueSummary.other ?? 0}
-              valueStyle={{ color: 'var(--text-tertiary)' }}
-              prefix={<CloseCircleOutlined />}
-            />
-          </div>
-          <div className="up-inline-tabs-bar">
+          <div className="up-inline-tabs-bar up-inline-tabs-bar--top">
             <Tabs
               size="small"
               activeKey={issueState}
               onChange={(key) => setIssueState(key as 'open' | 'resolved' | 'other')}
               items={[
-                { key: 'open', label: `未关闭 ${issueSummary.open ?? 0}` },
-                { key: 'resolved', label: `已修复 ${issueSummary.resolved ?? 0}` },
-                { key: 'other', label: `其他 ${issueSummary.other ?? 0}` },
+                {
+                  key: 'open',
+                  label: (
+                    <span className="up-tab-label">
+                      <span className="up-tab-dot up-tab-dot--danger" aria-hidden="true" />
+                      <span>未关闭 {issueSummary.open ?? 0}</span>
+                    </span>
+                  ),
+                },
+                {
+                  key: 'resolved',
+                  label: (
+                    <span className="up-tab-label">
+                      <span className="up-tab-dot up-tab-dot--success" aria-hidden="true" />
+                      <span>已修复 {issueSummary.resolved ?? 0}</span>
+                    </span>
+                  ),
+                },
+                {
+                  key: 'other',
+                  label: (
+                    <span className="up-tab-label">
+                      <span className="up-tab-dot up-tab-dot--neutral" aria-hidden="true" />
+                      <span>其他 {issueSummary.other ?? 0}</span>
+                    </span>
+                  ),
+                },
               ]}
             />
           </div>

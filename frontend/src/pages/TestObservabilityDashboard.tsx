@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useState, useTransition } from 'react'
 import {
-  Table, Space, Statistic, Typography, Tabs, Tag, Button, message, Modal, Input, Select, Progress, Tooltip, Empty, InputNumber, Form, Checkbox, Switch,
+  App, Table, Space, Typography, Tabs, Tag, Button, Modal, Input, Select, Tooltip, Empty, InputNumber, Form, Checkbox, Switch,
 } from 'antd'
 import type { TableProps } from 'antd'
 import { responseErrorText } from '../utils/requestError'
@@ -10,19 +10,19 @@ import {
   PercentageOutlined, TableOutlined, ExclamationCircleOutlined, FieldTimeOutlined,
 } from '@ant-design/icons'
 import {
-  RadarChart,
-  Radar,
-  PolarGrid,
-  PolarAngleAxis,
-  PolarRadiusAxis,
-  ResponsiveContainer,
-  Tooltip as RechartsTooltip,
-} from 'recharts'
+  BulletTrack,
+  ScoreArcStrip,
+  SegmentedRatioBar,
+  InlineSparkline,
+  type BulletTone,
+  type ScoreArcItem,
+  type SegmentedRatioSegment,
+  type SparklineTone,
+} from '../components/charts/primitives'
 import { useTestOverview, useTestCases, useFlakyCases, useFailureBreakdown, useOwnerMatrix, useModuleHealth, useTriggerSync, useTestSuites, useFilterOptions, useUpdateCase, useTriggerCoverageSync } from '../hooks/useTestBoard'
 import { usePermissions } from '../hooks/usePermissions'
 import type { TestCaseItem, FlakyCaseDetail, OwnerMatrixItem, ModuleHealthItem, TestSuiteItem } from '../services/testBoard'
 import TestCaseFeatureMatrixTab from '../components/TestCaseFeatureMatrixTab'
-import { rechartsTooltipProps, useChartTheme } from '../components/charts/chartTheme'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import UTCoverageTab from '../components/coverage/UTCoverageTab'
 import E2ECoverageTab from '../components/coverage/E2ECoverageTab'
@@ -48,10 +48,10 @@ const TAB_ITEMS = [
 ]
 
 function getHealthColor(level: string | null): string {
-  if (level === 'A') return 'var(--status-success)'
-  if (level === 'B') return 'var(--brand-text, var(--brand-700))'
-  if (level === 'C') return 'var(--status-warning)'
-  if (level === 'D') return 'var(--status-danger)'
+  if (level === 'A') return 'var(--success-ink, var(--status-success))'
+  if (level === 'B') return 'var(--brand-700, var(--brand-600))'
+  if (level === 'C') return 'var(--warning-ink, var(--status-warning))'
+  if (level === 'D') return 'var(--danger-ink, var(--status-danger))'
   return 'var(--text-tertiary)'
 }
 
@@ -90,7 +90,7 @@ function renderRecentResultChips(results: string[]) {
 function getResultTag(result: string | null, key?: number) {
   if (result === 'passed') return <Tag key={key} color="success">通过</Tag>
   if (result === 'failed') return <Tag key={key} color="error">失败</Tag>
-  if (result === 'error') return <Tag key={key} color="error">错误</Tag>
+  if (result === 'error') return <Tag key={key} color="warning">错误</Tag>
   if (result === 'skipped') return <Tag key={key} color="default">跳过</Tag>
   return <Tag key={key}>{result || '未知'}</Tag>
 }
@@ -159,16 +159,42 @@ const FLAKY_COLUMNS = [
     title: '翻转率',
     dataIndex: 'flip_rate',
     key: 'flip_rate',
-    width: 110,
+    width: 136,
     sorter: true,
-    render: (rate: number) => (
-      <Progress
-        percent={Math.round(rate * 100)}
-        size="small"
-        strokeColor={rate > 0.25 ? 'var(--status-danger)' : rate > 0.1 ? 'var(--status-warning)' : 'var(--brand-500)'}
-        format={() => `${Math.round(rate * 100)}%`}
-      />
-    ),
+    render: (rate: number) => {
+      const pct = Math.round(rate * 100)
+      const tone: BulletTone = rate > 0.25 ? 'danger' : rate > 0.1 ? 'warning' : 'brand'
+      const inkColor =
+        rate > 0.25
+          ? 'var(--danger-ink, var(--status-danger))'
+          : rate > 0.1
+            ? 'var(--warning-ink, var(--status-warning))'
+            : 'var(--text-secondary)'
+      return (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <BulletTrack
+            value={pct}
+            max={100}
+            ticks={[10, 25]}
+            tone={tone}
+            height={7}
+            ariaLabel={`翻转率 ${pct}%`}
+          />
+          <span
+            style={{
+              minWidth: 34,
+              textAlign: 'right',
+              fontSize: 12,
+              fontWeight: 600,
+              fontVariantNumeric: 'tabular-nums',
+              color: inkColor,
+            }}
+          >
+            {pct}%
+          </span>
+        </div>
+      )
+    },
   },
   {
     title: '翻转次数',
@@ -320,19 +346,52 @@ const MODULE_COLUMNS = [
   },
 ]
 
-const RESULT_META: Record<string, { label: string; tagColor: string; toneClass: string }> = {
-  passed: { label: '通过', tagColor: 'success', toneClass: 'is-passed' },
-  failed: { label: '失败', tagColor: 'error', toneClass: 'is-failed' },
-  error: { label: '错误', tagColor: 'error', toneClass: 'is-error' },
-  skipped: { label: '跳过', tagColor: 'default', toneClass: 'is-skipped' },
+const RESULT_META: Record<
+  string,
+  { label: string; tagColor: string; toneClass: string; color: string; tone: string }
+> = {
+  passed: {
+    label: '通过',
+    tagColor: 'success',
+    toneClass: 'is-passed',
+    color: 'var(--success-fill)',
+    tone: 'success',
+  },
+  failed: {
+    label: '失败',
+    tagColor: 'error',
+    toneClass: 'is-failed',
+    color: 'var(--danger-fill)',
+    tone: 'danger',
+  },
+  error: {
+    label: '错误',
+    tagColor: 'warning',
+    toneClass: 'is-error',
+    color: 'var(--warning-fill)',
+    tone: 'warning',
+  },
+  skipped: {
+    label: '跳过',
+    tagColor: 'default',
+    toneClass: 'is-skipped',
+    color: 'var(--neutral-fill)',
+    tone: 'neutral',
+  },
 }
 
 const RESULT_ORDER = ['passed', 'failed', 'error', 'skipped']
 
-function getDimensionToneClass(value: number): string {
-  if (value >= 80) return 'is-good'
-  if (value >= 60) return 'is-warn'
-  return 'is-danger'
+function resolveThresholdKpiTone(value: number | null): {
+  itemClass: string
+  sparkTone: SparklineTone
+} {
+  if (value === null || !Number.isFinite(value)) {
+    return { itemClass: 'ws-kpi-item--quiet', sparkTone: 'brand' }
+  }
+  if (value >= 80) return { itemClass: 'ws-kpi-item--success', sparkTone: 'success' }
+  if (value >= 60) return { itemClass: 'ws-kpi-item--warning', sparkTone: 'warning' }
+  return { itemClass: 'ws-kpi-item--danger', sparkTone: 'danger' }
 }
 
 interface TabActiveProps {
@@ -342,22 +401,62 @@ interface TabActiveProps {
 const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
   const { data: overview, isLoading: overviewLoading, isFetching: overviewFetching } = useTestOverview(7, active)
   const { data: suites, isLoading: suitesLoading, isFetching: suitesFetching } = useTestSuites(active)
-  const chart = useChartTheme()
+  const [activeResultKey, setActiveResultKey] = useState<string | null>(null)
 
-  const radarData = useMemo(() => {
-    if (!overview?.health_score) return null
+  const healthItems = useMemo<ScoreArcItem[]>(() => {
+    const hs = overview?.health_score
+    if (!hs) return []
     return [
-      { metric: '通过率', value: Math.round((overview.health_score.pass_rate ?? 0) * 100) },
-      { metric: '稳定性', value: Math.round((overview.health_score.stability ?? 0) * 100) },
-      { metric: '可靠性', value: Math.round((overview.health_score.reliability ?? 0) * 100) },
-      { metric: '时效性', value: Math.round((overview.health_score.timeliness ?? 0) * 100) },
-      { metric: '覆盖率', value: Math.round((overview.health_score.coverage ?? 0) * 100) },
+      { key: 'pass_rate', label: '通过率', score: Math.round((hs.pass_rate ?? 0) * 100), max: 100, target: 80, deltaLabel: '%' },
+      { key: 'stability', label: '稳定性', score: Math.round((hs.stability ?? 0) * 100), max: 100, target: 80, deltaLabel: '%' },
+      { key: 'reliability', label: '可靠性', score: Math.round((hs.reliability ?? 0) * 100), max: 100, target: 80, deltaLabel: '%' },
+      { key: 'timeliness', label: '时效性', score: Math.round((hs.timeliness ?? 0) * 100), max: 100, target: 80, deltaLabel: '%' },
+      {
+        key: 'coverage',
+        label: '覆盖率',
+        score: Math.round((hs.coverage ?? 0) * 100),
+        max: 100,
+        target: 80,
+        deltaLabel: hs.coverage == null ? '暂无' : '%',
+      },
     ]
   }, [overview?.health_score])
 
+  const healthTrendValues = useMemo(
+    () => (overview?.health_trend ?? []).map((pt) => pt.score).filter(Number.isFinite),
+    [overview?.health_trend],
+  )
+
+  const passRateTrendValues = useMemo(
+    () => (overview?.pass_rate_trend ?? []).map((pt) => Math.round(pt.rate * 1000) / 10).filter(Number.isFinite),
+    [overview?.pass_rate_trend],
+  )
+
+  const healthDeltaLabel = useMemo(() => {
+    if (healthTrendValues.length < 2) return undefined
+    const diff = healthTrendValues[healthTrendValues.length - 1] - healthTrendValues[0]
+    if (!Number.isFinite(diff) || Math.abs(diff) < 0.05) return undefined
+    return `${diff > 0 ? '+' : ''}${diff.toFixed(1)}`
+  }, [healthTrendValues])
+
   const resultDistribution = useMemo(() => {
     const raw = overview?.result_distribution
-    if (!raw) return { entries: [] as Array<{ key: string; label: string; count: number; pct: number; tagColor: string; toneClass: string }>, total: 0 }
+    if (!raw) {
+      return {
+        entries: [] as Array<{
+          key: string
+          label: string
+          count: number
+          pct: number
+          tagColor: string
+          toneClass: string
+          color: string
+          tone: string
+        }>,
+        segments: [] as SegmentedRatioSegment[],
+        total: 0,
+      }
+    }
     const keys = Object.keys(raw).sort((a, b) => {
       const ia = RESULT_ORDER.indexOf(a)
       const ib = RESULT_ORDER.indexOf(b)
@@ -369,12 +468,45 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
     const total = keys.reduce((acc, k) => acc + (raw[k] ?? 0), 0)
     const entries = keys.map((key) => {
       const count = raw[key] ?? 0
-      const meta = RESULT_META[key] ?? { label: key, tagColor: 'default', toneClass: 'is-other' }
+      const meta = RESULT_META[key] ?? {
+        label: key,
+        tagColor: 'processing',
+        toneClass: 'is-other',
+        color: 'var(--info-fill)',
+        tone: 'info',
+      }
       const pct = total > 0 ? Math.round((count / total) * 100) : 0
-      return { key, label: meta.label, count, pct, tagColor: meta.tagColor, toneClass: meta.toneClass }
+      return {
+        key,
+        label: meta.label,
+        count,
+        pct,
+        tagColor: meta.tagColor,
+        toneClass: meta.toneClass,
+        color: meta.color,
+        tone: meta.tone,
+      }
     })
-    return { entries, total }
+    const segments: SegmentedRatioSegment[] = entries
+      .filter((item) => item.count > 0)
+      .map((item) => ({
+        key: item.key,
+        label: item.label,
+        value: item.count,
+        color: item.color,
+        tone: item.tone,
+        title: `${item.label} (${item.key}): ${item.count.toLocaleString()} (${total > 0 ? ((item.count / total) * 100).toFixed(1) : '0.0'}%)`,
+      }))
+    return { entries, segments, total }
   }, [overview?.result_distribution])
+
+  const overallScore = overview?.health_score?.overall != null ? Math.round(overview.health_score.overall) : null
+  const passRatePct = overview?.pass_rate_7d != null ? Math.round(overview.pass_rate_7d * 100) : null
+  const flakyCount = overview?.flaky_case_count ?? 0
+  const attentionCount = overview?.attention_case_count ?? 0
+  const staleCount = overview?.stale_case_count ?? 0
+  const healthKpiTone = resolveThresholdKpiTone(overallScore)
+  const passRateKpiTone = resolveThresholdKpiTone(passRatePct)
 
   return (
     <div className="ws-stack">
@@ -388,56 +520,108 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
           aria-busy={overviewFetching}
         >
           {overviewFetching && <RefreshProgress label="正在刷新测试概览" />}
-          <Statistic
-            title="健康评分"
-            value={overview?.health_score?.overall != null ? Math.round(overview.health_score.overall) : 0}
-            suffix={`/ ${overview?.health_score?.level || '-'}`}
-            valueStyle={{ color: getHealthColor(overview?.health_score?.level || null) }}
-          />
-          <Statistic
-            title="总用例"
-            value={overview?.total_cases ?? 0}
-            prefix={<CheckCircleOutlined />}
-          />
-          <Statistic
-            title="7天通过率"
-            value={overview?.pass_rate_7d != null ? Math.round(overview.pass_rate_7d * 100) : 0}
-            suffix="%"
-            valueStyle={{ color: (overview?.pass_rate_7d ?? 0) >= 0.9 ? 'var(--status-success)' : 'var(--status-danger)' }}
-          />
-          <Statistic
-            title="Flaky用例"
-            value={overview?.flaky_case_count ?? 0}
-            prefix={<WarningOutlined />}
-            valueStyle={{ color: (overview?.flaky_case_count ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
-          />
-          <Statistic title="需关注" value={overview?.attention_case_count ?? 0} prefix={<BugOutlined />} />
-          <Statistic
-            title="P50时长"
-            value={overview?.avg_duration_p50 != null ? Math.round(overview.avg_duration_p50) : 0}
-            suffix="秒"
-            prefix={<ClockCircleOutlined />}
-          />
-          <Statistic
-            title={<Tooltip title={`超过 ${overview?.stale_days ?? 7} 天未运行、已标记为"已退出"并从监控中隐藏的用例数`}>已退出用例（隐藏）</Tooltip>}
-            value={overview?.stale_case_count ?? 0}
-            prefix={<ExclamationCircleOutlined />}
-            valueStyle={{ color: (overview?.stale_case_count ?? 0) > 0 ? 'var(--status-warning)' : 'var(--status-success)' }}
-          />
+          <div className={`ws-kpi-item ${healthKpiTone.itemClass}`}>
+            <span className="ws-kpi-label">
+              <span className="ws-kpi-dot" aria-hidden="true" />
+              健康评分
+            </span>
+            <div className="test-kpi-value-row">
+              <span className="ws-kpi-value">
+                {overallScore ?? '—'}
+                <span className="test-kpi-suffix">/ {overview?.health_score?.level || '-'}</span>
+              </span>
+              {healthTrendValues.length >= 2 && (
+                <InlineSparkline
+                  values={healthTrendValues}
+                  tone={healthKpiTone.sparkTone}
+                  width={60}
+                  height={22}
+                  ariaLabel="近 7 天健康评分趋势"
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="ws-kpi-item ws-kpi-item--quiet">
+            <span className="ws-kpi-label">
+              <CheckCircleOutlined aria-hidden="true" />
+              总用例
+            </span>
+            <span className="ws-kpi-value">{(overview?.total_cases ?? 0).toLocaleString()}</span>
+          </div>
+
+          <div className={`ws-kpi-item ${passRateKpiTone.itemClass}`}>
+            <span className="ws-kpi-label">
+              <span className="ws-kpi-dot" aria-hidden="true" />
+              7天通过率
+            </span>
+            <div className="test-kpi-value-row">
+              <span className="ws-kpi-value">
+                {passRatePct ?? 0}
+                <span className="test-kpi-suffix">%</span>
+              </span>
+              {passRateTrendValues.length >= 2 && (
+                <InlineSparkline
+                  values={passRateTrendValues}
+                  tone={passRateKpiTone.sparkTone}
+                  width={60}
+                  height={22}
+                  ariaLabel="近 7 天通过率趋势"
+                />
+              )}
+            </div>
+          </div>
+
+          <div className={`ws-kpi-item ${flakyCount > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--quiet'}`}>
+            <span className="ws-kpi-label">
+              <WarningOutlined aria-hidden="true" />
+              Flaky用例
+            </span>
+            <span className="ws-kpi-value">{flakyCount.toLocaleString()}</span>
+          </div>
+
+          <div className={`ws-kpi-item ${attentionCount > 0 ? 'ws-kpi-item--warning' : 'ws-kpi-item--quiet'}`}>
+            <span className="ws-kpi-label">
+              <BugOutlined aria-hidden="true" />
+              需关注
+            </span>
+            <span className="ws-kpi-value">{attentionCount.toLocaleString()}</span>
+          </div>
+
+          <div className="ws-kpi-item ws-kpi-item--quiet">
+            <span className="ws-kpi-label">
+              <ClockCircleOutlined aria-hidden="true" />
+              P50时长
+            </span>
+            <span className="ws-kpi-value">
+              {overview?.avg_duration_p50 != null ? Math.round(overview.avg_duration_p50) : 0}
+              <span className="test-kpi-suffix">秒</span>
+            </span>
+          </div>
+
+          <div className="ws-kpi-item ws-kpi-item--quiet">
+            <span className="ws-kpi-label">
+              <ExclamationCircleOutlined aria-hidden="true" />
+              <Tooltip title={`超过 ${overview?.stale_days ?? 7} 天未运行、已标记为"已退出"并从监控中隐藏的用例数`}>
+                <span>已退出用例（隐藏）</span>
+              </Tooltip>
+            </span>
+            <span className="ws-kpi-value">{staleCount.toLocaleString()}</span>
+          </div>
         </div>
       )}
 
       <div className="ws-bento-5-7 ws-bento-align-start">
         <section className="ws-section-card test-health-card" aria-busy={overviewFetching}>
-          {overviewFetching && overview && <RefreshProgress label="正在刷新健康度雷达图" />}
+          {overviewFetching && overview && <RefreshProgress label="正在刷新健康度评估" />}
           <div className="ws-section-header">
             <div className="ws-section-header__copy">
               <h3 className="ws-section-title">
                 <Tooltip title="其中「覆盖率」为负责人覆盖率（已分配 owner 的用例占比），测试代码覆盖率见「UT 覆盖率 / E2E 覆盖率」Tab">
-                  <span>健康度雷达图</span>
+                  <span>健康度评估</span>
                 </Tooltip>
               </h3>
-              <p className="ws-section-subtitle">五维健康评估与近 7 天执行结果分布</p>
+              <p className="ws-section-subtitle">五维健康门禁（目标 ≥ 80%）与近 7 天执行结果分布</p>
             </div>
             {overview?.health_score?.level && (
               <div className="ws-section-actions">
@@ -446,6 +630,7 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
                   style={{
                     color: getHealthColor(overview.health_score.level),
                     marginInlineEnd: 0,
+                    fontVariantNumeric: 'tabular-nums',
                   }}
                 >
                   等级 {overview.health_score.level} · {Math.round(overview.health_score.overall)}
@@ -455,75 +640,66 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
           </div>
 
           <div className="ws-section-body test-health-body">
-            <div className="ws-chart-stage test-radar-stage">
-              {overviewLoading && !overview ? (
-                <LoadingState layout="section" label="正在加载健康度数据" />
-              ) : radarData ? (
-                <ResponsiveContainer width="100%" height={224}>
-                  <RadarChart data={radarData} outerRadius="74%">
-                    <PolarGrid stroke={chart.grid} />
-                    <PolarAngleAxis dataKey="metric" tick={{ fill: chart.textSecondary, fontSize: 12 }} />
-                    <PolarRadiusAxis
-                      angle={90}
-                      domain={[0, 100]}
-                      tickCount={5}
-                      tick={false}
-                      axisLine={false}
-                    />
-                    <RechartsTooltip
-                      {...rechartsTooltipProps(chart)}
-                      formatter={(val: number) => [`${val}%`, '健康度']}
-                    />
-                    <Radar name="健康度" dataKey="value" stroke={chart.primary} strokeWidth={2} fill={chart.primary} fillOpacity={0.18} dot={{ r: 3, fill: chart.primary, strokeWidth: 0 }} isAnimationActive={false} />
-                  </RadarChart>
-                </ResponsiveContainer>
-              ) : (
-                <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无健康度数据" />
-              )}
-            </div>
-
-            {radarData && (
-              <div className="test-dimension-strip" aria-label="五维健康评分">
-                {radarData.map((dim) => (
-                  <div key={dim.metric} className={`test-dimension-pill ${getDimensionToneClass(dim.value)}`}>
-                    <span className="test-dimension-label">{dim.metric}</span>
-                    <span className="test-dimension-value">{dim.value}%</span>
-                  </div>
-                ))}
-              </div>
+            {overviewLoading && !overview ? (
+              <LoadingState layout="section" label="正在加载健康度数据" />
+            ) : healthItems.length > 0 ? (
+              <ScoreArcStrip
+                score={overview?.health_score?.overall != null ? Math.round(overview.health_score.overall) : null}
+                max={100}
+                size={126}
+                subtitle="综合健康分"
+                grade={overview?.health_score?.level ? `等级 ${overview.health_score.level}` : undefined}
+                delta={healthDeltaLabel}
+                thresholds={[60, 80]}
+                items={healthItems}
+                layout="horizontal"
+                ariaLabel="测试健康度五维门禁评估"
+              />
+            ) : (
+              <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无健康度数据" />
             )}
 
             <div className="test-result-dist">
               <div className="test-result-dist-head">
                 <span className="test-result-dist-title">结果分布</span>
                 {resultDistribution.total > 0 && (
-                  <span className="test-result-dist-total">共 {resultDistribution.total} 次</span>
+                  <span className="test-result-dist-total">共 {resultDistribution.total.toLocaleString()} 次</span>
                 )}
               </div>
               {resultDistribution.entries.length > 0 ? (
                 <>
                   {resultDistribution.total > 0 && (
-                    <div className="test-result-bar" role="img" aria-label="测试执行结果比例条">
-                      {resultDistribution.entries
-                        .filter((item) => item.count > 0)
-                        .map((item) => (
-                          <Tooltip key={item.key} title={`${item.label} (${item.key}): ${item.count} (${item.pct}%)`}>
-                            <span
-                              className={`test-result-segment ${item.toneClass}`}
-                              style={{ flexGrow: item.count }}
-                            />
-                          </Tooltip>
-                        ))}
-                    </div>
+                    <SegmentedRatioBar
+                      segments={resultDistribution.segments}
+                      height={22}
+                      minSlicePx={6}
+                      inlineLabelMinPct={12}
+                      activeKey={activeResultKey}
+                      onHover={setActiveResultKey}
+                      ariaLabel="测试执行结果比例条"
+                    />
                   )}
-                  <Space size={[6, 6]} wrap className="test-result-legend">
-                    {resultDistribution.entries.map((item) => (
-                      <Tag key={item.key} color={item.tagColor} style={{ marginInlineEnd: 0 }}>
-                        {item.label}: {item.count}
-                        {resultDistribution.total > 0 ? ` (${item.pct}%)` : ''}
-                      </Tag>
-                    ))}
-                  </Space>
+                  <div className="test-result-legend" role="list" aria-label="测试执行结果图例">
+                    {resultDistribution.entries.map((item) => {
+                      const isDimmed = activeResultKey !== null && activeResultKey !== item.key
+                      return (
+                        <span
+                          key={item.key}
+                          role="listitem"
+                          className={`test-result-legend-pill ${item.toneClass}${isDimmed ? ' is-dimmed' : ''}`}
+                          onMouseEnter={() => item.count > 0 && setActiveResultKey(item.key)}
+                          onMouseLeave={() => setActiveResultKey(null)}
+                        >
+                          <span className="test-result-legend-dot" style={{ backgroundColor: item.color }} aria-hidden="true" />
+                          <span>{item.label}</span>
+                          <strong>{item.count.toLocaleString()}</strong>
+                          {resultDistribution.total > 0 && (
+                            <span className="test-result-legend-pct">({item.pct}%)</span>
+                          )}
+                        </span>
+                      )
+                    })}
+                  </div>
                 </>
               ) : (
                 <Text type="secondary">暂无结果分布数据</Text>
@@ -571,6 +747,7 @@ const OverviewTab = memo(function OverviewTab({ active }: TabActiveProps) {
 })
 
 const CasesTab = memo(function CasesTab({ active }: TabActiveProps) {
+  const { message } = App.useApp()
   const { data: overview } = useTestOverview(7, false)
   const canEdit = usePermissions()('test.edit')
 
@@ -1129,7 +1306,7 @@ const FlakyTab = memo(function FlakyTab({ active }: TabActiveProps) {
                 pageSize: 20,
                 showTotal: (total) => `共 ${total} 条`,
               }}
-              scroll={{ x: 1120 }}
+              scroll={{ x: 1146 }}
             />
           </div>
         )}
@@ -1159,25 +1336,31 @@ const FailuresTab = memo(function FailuresTab({ active }: TabActiveProps) {
         ) : breakdown ? (
           <div className="ws-kpi-band ws-kpi-band--cols-4 test-failures-kpi-band" aria-busy={breakdownFetching}>
             {breakdownFetching && <RefreshProgress label="正在刷新失败分类" />}
-            <Statistic
-              title="开发代码Bug"
-              value={breakdown.product_bug}
-              suffix={` (${Math.round(breakdown.product_bug_ratio * 100)}%)`}
-              valueStyle={{ color: 'var(--status-danger)' }}
-            />
-            <Statistic
-              title="基础设施"
-              value={breakdown.infrastructure}
-              suffix={` (${Math.round(breakdown.infrastructure_ratio * 100)}%)`}
-              valueStyle={{ color: 'var(--status-warning)' }}
-            />
-            <Statistic title="测试Bug" value={breakdown.test_bug} />
-            <Statistic
-              title="噪音率"
-              value={Math.round(breakdown.noise_ratio * 100)}
-              suffix="%"
-              valueStyle={{ color: breakdown.noise_ratio > 0.5 ? 'var(--status-danger)' : 'var(--status-success)' }}
-            />
+            <div className={`ws-kpi-item ${breakdown.product_bug > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--quiet'}`}>
+              <span className="ws-kpi-label">开发代码Bug</span>
+              <span className="ws-kpi-value">
+                {breakdown.product_bug}
+                <span className="test-kpi-suffix"> ({Math.round(breakdown.product_bug_ratio * 100)}%)</span>
+              </span>
+            </div>
+            <div className={`ws-kpi-item ${breakdown.infrastructure > 0 ? 'ws-kpi-item--warning' : 'ws-kpi-item--quiet'}`}>
+              <span className="ws-kpi-label">基础设施</span>
+              <span className="ws-kpi-value">
+                {breakdown.infrastructure}
+                <span className="test-kpi-suffix"> ({Math.round(breakdown.infrastructure_ratio * 100)}%)</span>
+              </span>
+            </div>
+            <div className="ws-kpi-item ws-kpi-item--quiet">
+              <span className="ws-kpi-label">测试Bug</span>
+              <span className="ws-kpi-value">{breakdown.test_bug}</span>
+            </div>
+            <div className={`ws-kpi-item ${breakdown.noise_ratio > 0.5 ? 'ws-kpi-item--danger' : 'ws-kpi-item--quiet'}`}>
+              <span className="ws-kpi-label">噪音率</span>
+              <span className="ws-kpi-value">
+                {Math.round(breakdown.noise_ratio * 100)}
+                <span className="test-kpi-suffix">%</span>
+              </span>
+            </div>
           </div>
         ) : (
           <section className="ws-section-card">
@@ -1258,6 +1441,7 @@ const FailuresTab = memo(function FailuresTab({ active }: TabActiveProps) {
 })
 
 function TestObservabilityDashboard() {
+  const { message, modal } = App.useApp()
   const canSync = usePermissions()('test.sync')
 
   const [activeTab, setActiveTab] = useState('overview')
@@ -1277,7 +1461,7 @@ function TestObservabilityDashboard() {
 
   const handleSync = () => {
     if (!canSync) return
-    Modal.confirm({
+    modal.confirm({
       title: '同步测试数据',
       content: '确定要从 CI 结果解析最近 7 天的测试数据吗？',
       okText: '确认',

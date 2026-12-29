@@ -18,6 +18,7 @@ function navigateToDetail(navigate: ReturnType<typeof useNavigate>, login: strin
 }
 import {
   Alert,
+  App,
   Avatar,
   Button,
   Card,
@@ -28,10 +29,8 @@ import {
   Form,
   Input,
   InputNumber,
-  message,
   Modal,
   Popover,
-  Progress,
   Radio,
   Result,
   Row,
@@ -143,11 +142,60 @@ import {
 } from '../services/contributorBoard'
 import { getLLMProviders, type LLMProvider } from '../services/dailySummary'
 import MarkdownRenderer from '../components/MarkdownRenderer'
+import { BulletTrack, SegmentedRatioBar, type BulletTone } from '../components/charts/primitives'
 import { useChartPalette, type ChartPalette } from '../utils/chartPalette'
 
 const { Text, Paragraph } = Typography
 
 const EMPTY_CELL = <span className="cb-empty-cell">—</span>
+
+function ConfidenceBullet({
+  ratio,
+  width = 128,
+  tone = 'auto',
+  ariaLabel = '置信度',
+}: {
+  ratio: number
+  width?: number
+  tone?: BulletTone
+  ariaLabel?: string
+}) {
+  const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)))
+  return (
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, width, maxWidth: '100%' }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <BulletTrack
+          value={pct}
+          max={100}
+          ticks={[60, 80]}
+          tone={tone}
+          height={6}
+          ariaLabel={`${ariaLabel} ${pct}%`}
+        />
+      </div>
+      <span
+        className="cb-tabular"
+        style={{
+          fontSize: 12,
+          fontWeight: 600,
+          color: 'var(--text-primary)',
+          minWidth: 34,
+          textAlign: 'right',
+        }}
+      >
+        {pct}%
+      </span>
+    </div>
+  )
+}
+
+function syncStatusBulletTone(status: string): BulletTone {
+  if (status === 'completed') return 'success'
+  if (status === 'failed') return 'danger'
+  if (status === 'partial' || status === 'cancelling') return 'warning'
+  if (status === 'cancelled') return 'info'
+  return 'brand'
+}
 
 const ECHARTS_TOOLTIP_EXTRA_CSS = 'border-radius: 8px; box-shadow: var(--shadow-md);'
 
@@ -303,20 +351,6 @@ const classificationColors: Record<string, string> = {
   Test: 'purple',
   Refactor: 'magenta',
   Misc: 'default',
-}
-
-const quadrantRoleLabels: Record<string, string> = {
-  star: '明星',
-  active: '活跃',
-  observer: '观察',
-  at_risk: '流失风险',
-}
-
-const quadrantRoleColors: Record<string, string> = {
-  star: 'gold',
-  active: 'blue',
-  observer: 'default',
-  at_risk: 'red',
 }
 
 /* ------------------------------------------------------------------ */
@@ -567,11 +601,15 @@ function buildScatterOption(
     quadFilter?: string
     disabledQuads?: Set<string>
     showXAxisName?: boolean
+    quadX?: number
+    quadY?: number
   },
 ): ScatterOptionResult {
   const quadFilter = options?.quadFilter
   const disabledQuads = options?.disabledQuads
   const showXAxisName = options?.showXAxisName ?? !quadFilter
+  const quadX = options?.quadX
+  const quadY = options?.quadY
   const qColors = getQuadrantChartColors(palette)
 
   let filtered = quadFilter ? data.filter(pt => pt.quadrant === quadFilter) : data
@@ -594,6 +632,15 @@ function buildScatterOption(
     anchorZero: !quadFilter,
   })
 
+  const maxSqrtZ = Math.sqrt(Math.max(1, ...filtered.map(pt => Math.max(0, pt.z))))
+  const calcBubbleSize = (val: unknown): number => {
+    const z = Array.isArray(val) ? Number(val[2] ?? 0) : 0
+    const norm = Math.sqrt(Math.max(0, z)) / maxSqrtZ
+    const minPx = highlightedLogins.size > 0 ? 9 : 6
+    const maxPx = highlightedLogins.size > 0 ? 24 : 20
+    return Math.round(minPx + norm * (maxPx - minPx))
+  }
+
   let clampedPointCount = 0
   const series: echarts.SeriesOption[] = []
   const quadsToShow = quadFilter ? [quadFilter] : quadOrder
@@ -605,7 +652,7 @@ function buildScatterOption(
     series.push({
       type: 'scatter',
       name: distributionLabels[q],
-      symbolSize: () => (highlightedLogins.size > 0 && qData.length <= 20 ? 11 : highlightedLogins.size > 0 ? 10 : 7),
+      symbolSize: calcBubbleSize,
       data: qData.map((pt, idx) => {
         const plotX = Math.min(Math.max(pt.x, xBounds.min), xBounds.max)
         const plotY = Math.min(Math.max(pt.y, yBounds.min), yBounds.max)
@@ -621,13 +668,57 @@ function buildScatterOption(
           quadrant: pt.quadrant,
           itemStyle: {
             color: qColors[q],
-            opacity: highlightedLogins.size === 0 || isHighlighted ? 0.88 : 0.16,
-            borderColor: clamped ? palette.text : undefined,
-            borderWidth: clamped ? 1.5 : 0,
+            opacity: highlightedLogins.size === 0 || isHighlighted ? 0.85 : 0.16,
+            borderColor: clamped ? palette.text : palette.surface,
+            borderWidth: clamped ? 1.5 : 1,
           },
         }
       }),
     })
+  }
+
+  if (!quadFilter) {
+    const crosshairData: Array<
+      | { xAxis: number; lineStyle: { type: 'dashed'; color: string; width: number }; label: { formatter: string; position: 'insideEndTop'; color: string; fontSize: number } }
+      | { yAxis: number; lineStyle: { type: 'dashed'; color: string; width: number }; label: { formatter: string; position: 'insideEndTop'; color: string; fontSize: number } }
+    > = []
+    if (quadX != null && Number.isFinite(quadX) && quadX >= xBounds.min && quadX <= xBounds.max) {
+      crosshairData.push({
+        xAxis: quadX,
+        lineStyle: { type: 'dashed', color: palette.axis, width: 1.5 },
+        label: {
+          formatter: `贡献分界 ${xBounds.formatValue(quadX)}`,
+          position: 'insideEndTop',
+          color: palette.textSecondary,
+          fontSize: 11,
+        },
+      })
+    }
+    if (quadY != null && Number.isFinite(quadY) && quadY >= yBounds.min && quadY <= yBounds.max) {
+      crosshairData.push({
+        yAxis: quadY,
+        lineStyle: { type: 'dashed', color: palette.axis, width: 1.5 },
+        label: {
+          formatter: `${yLabel}分界 ${yBounds.formatValue(quadY)}`,
+          position: 'insideEndTop',
+          color: palette.textSecondary,
+          fontSize: 11,
+        },
+      })
+    }
+    if (crosshairData.length > 0) {
+      series.push({
+        type: 'scatter',
+        data: [],
+        silent: true,
+        tooltip: { show: false },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          data: crosshairData,
+        },
+      })
+    }
   }
 
   const option: echarts.EChartsOption = {
@@ -734,6 +825,8 @@ function SingleChart({
   yLabel,
   yMetricKey,
   highlightedLogins,
+  quadX,
+  quadY,
   height = 400,
   sourceTab = 'quadrant',
 }: {
@@ -741,6 +834,8 @@ function SingleChart({
   yLabel: string;
   yMetricKey: string;
   highlightedLogins: Set<string>;
+  quadX?: number;
+  quadY?: number;
   height?: number;
   sourceTab?: string;
 }) {
@@ -754,8 +849,13 @@ function SingleChart({
   const p = useChartPalette()
 
   const { option, clampedCount } = useMemo(
-    () => buildScatterOption(data, yLabel, yMetricKey, highlightedLogins, p, { disabledQuads, showXAxisName: true }),
-    [data, yLabel, yMetricKey, highlightedLogins, p, disabledQuads],
+    () => buildScatterOption(data, yLabel, yMetricKey, highlightedLogins, p, {
+      disabledQuads,
+      showXAxisName: true,
+      quadX,
+      quadY,
+    }),
+    [data, yLabel, yMetricKey, highlightedLogins, p, disabledQuads, quadX, quadY],
   )
 
   const instRef = useEChartsInstance(containerRef, (inst) => {
@@ -796,11 +896,10 @@ function SingleChart({
   return (
     <div>
       <div ref={containerRef} className="cb-scatter-canvas" style={{ height }} />
-      {clampedCount > 0 && (
-        <div className="cb-scatter-note">
-          坐标轴已按 P99 自动适配数据分布，{clampedCount} 个极端值已贴边显示（悬停查看原值）
-        </div>
-      )}
+      <div className="cb-scatter-note">
+        气泡大小按合并 PR 数（√PR）缩放；虚线为四象限分界阈值
+        {clampedCount > 0 ? ` · 坐标轴已按 P99 适配，${clampedCount} 个极端值已贴边显示（悬停查看原值）` : ''}
+      </div>
     </div>
   )
 }
@@ -856,6 +955,7 @@ function QuadSubChart({
 }
 
 const QuadrantTab = memo(function QuadrantTab({ refreshKey, selectedRepo }: { refreshKey?: number; selectedRepo?: string }) {
+  const { message } = App.useApp()
   const p = useChartPalette()
   const [searchLogin, setSearchLogin] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -1052,6 +1152,8 @@ const QuadrantTab = memo(function QuadrantTab({ refreshKey, selectedRepo }: { re
                 yLabel={yLabel}
                 yMetricKey={activeYMetricKey}
                 highlightedLogins={highlightedLogins}
+                quadX={quadrantData?.quad_x}
+                quadY={quadrantData?.quad_y}
                 height={400}
               />
             ) : (
@@ -1115,6 +1217,7 @@ function getSortFieldLabel(field: string): string {
 }
 
 const RankingTab = memo(function RankingTab({ loading: _, selectedRepo }: { loading: boolean; selectedRepo: string | undefined }) {
+  const { message } = App.useApp()
   const can = usePermissions()
   const navigate = useNavigate()
   const [roleType, setRoleType] = useState('author')
@@ -1327,6 +1430,11 @@ const RankingTab = memo(function RankingTab({ loading: _, selectedRepo }: { load
     setPagination(p => ({ ...p, current: 1 }))
   }
 
+  const maxRankingScore = useMemo(
+    () => Math.max(100, ...displayData.map((r) => r.score ?? 0)),
+    [displayData],
+  )
+
   const rankingColumns = useMemo(() => [
     {
       title: '排名',
@@ -1381,10 +1489,23 @@ const RankingTab = memo(function RankingTab({ loading: _, selectedRepo }: { load
       title: '分数',
       dataIndex: 'score',
       key: 'score',
-      width: 96,
+      width: 118,
       align: 'right' as const,
       onCell: tabularCell,
-      render: (score: number) => <Text strong>{score.toFixed(1)}</Text>,
+      render: (score: number) => (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3 }}>
+          <Text strong className="cb-tabular">{score.toFixed(1)}</Text>
+          <div style={{ width: 84 }}>
+            <BulletTrack
+              value={score}
+              max={maxRankingScore}
+              tone="brand"
+              height={4}
+              ariaLabel={`贡献分数 ${score.toFixed(1)}`}
+            />
+          </div>
+        </div>
+      ),
     },
     {
       title: '合并 PR',
@@ -1461,7 +1582,7 @@ const RankingTab = memo(function RankingTab({ loading: _, selectedRepo }: { load
       width: 92,
       render: (r: string | null) => r ? <Tag color={roleColors[r]}>{roleLabels[r] || r}</Tag> : EMPTY_CELL,
     },
-  ], [navigate, selectedRepo])
+  ], [navigate, selectedRepo, maxRankingScore])
 
   const sortRuleLabels = useMemo(
     () => sortRules.map(r => `${getSortFieldLabel(r.field)} ${r.order === 'asc' ? '↑' : '↓'}`).join(' → '),
@@ -1536,11 +1657,11 @@ const RankingTab = memo(function RankingTab({ loading: _, selectedRepo }: { load
                   quadrantFilter === q
                     ? {
                         borderColor: quadrantCssColors[q],
-                        background: `color-mix(in srgb, ${quadrantCssColors[q]} 14%, transparent)`,
+                        background: `color-mix(in oklab, ${quadrantCssColors[q]} 14%, transparent)`,
                         color: quadrantCssColors[q],
                       }
                     : {
-                        borderColor: `color-mix(in srgb, ${quadrantCssColors[q]} 38%, transparent)`,
+                        borderColor: `color-mix(in oklab, ${quadrantCssColors[q]} 38%, transparent)`,
                         color: quadrantCssColors[q],
                       }
                 }
@@ -1733,6 +1854,7 @@ function CronModal({ open, cron, onChange, onClose }: {
   onChange: (cron: string) => void
   onClose: () => void
 }) {
+  const { message } = App.useApp()
   const [mode, setMode] = useState<'preset' | 'custom' | 'weekly'>('preset')
   const [customHour, setCustomHour] = useState(2)
   const [customMinute, setCustomMinute] = useState(0)
@@ -1958,6 +2080,7 @@ function CronModal({ open, cron, onChange, onClose }: {
 /* ------------------------------------------------------------------ */
 
 function ContributorBoardSettingsPage() {
+  const { message } = App.useApp()
   const can = usePermissions()
   const p = useChartPalette()
   const [activeSubTab, setActiveSubTab] = useState('current')
@@ -2312,11 +2435,11 @@ function ContributorBoardSettingsPage() {
                     </Descriptions.Item>
                     <Descriptions.Item label="置信度">
                       {activeVersion.confidence_score ? (
-                        <Progress
-                          percent={Math.round(activeVersion.confidence_score * 100)}
-                          size="small"
-                          strokeColor={p.brand}
-                          trailColor={p.grid}
+                        <ConfidenceBullet
+                          ratio={activeVersion.confidence_score}
+                          width={140}
+                          tone="brand"
+                          ariaLabel="权重版本置信度"
                         />
                       ) : EMPTY_CELL}
                     </Descriptions.Item>
@@ -2850,7 +2973,12 @@ function ContributorBoardSettingsPage() {
                   </Descriptions.Item>
                   <Descriptions.Item label="置信度">
                     {selectedReport.confidence_overall != null ? (
-                      <Progress percent={Math.round(selectedReport.confidence_overall * 100)} size="small" />
+                      <ConfidenceBullet
+                        ratio={selectedReport.confidence_overall}
+                        width={140}
+                        tone="auto"
+                        ariaLabel="报告置信度"
+                      />
                     ) : EMPTY_CELL}
                   </Descriptions.Item>
                   <Descriptions.Item label="操作人">
@@ -2873,7 +3001,12 @@ function ContributorBoardSettingsPage() {
                   {selectedReport.confidence_overall != null && (
                     <div className="cb-confidence-meter">
                       <Text type="secondary" className="cb-body-text">置信度</Text>
-                      <Progress percent={Math.round(selectedReport.confidence_overall * 100)} size="small" className="cb-confidence-progress" />
+                      <ConfidenceBullet
+                        ratio={selectedReport.confidence_overall}
+                        width={124}
+                        tone="auto"
+                        ariaLabel="报告综合置信度"
+                      />
                     </div>
                   )}
                 </div>
@@ -3016,22 +3149,26 @@ function ContributorBoardSettingsPage() {
                         <div className="cb-helper-copy">
                           <Text strong className="cb-body-text">趋势变化</Text>
                           {trends.map((t, i) => {
-                            const total = Object.values(t.distribution).reduce((a: number, b: number) => a + (b || 0), 0)
+                            const qColors = getQuadrantChartColors(p)
+                            const orderedKeys = [
+                              ...quadOrder.filter((k) => k in t.distribution),
+                              ...Object.keys(t.distribution).filter((k) => !quadOrder.includes(k)),
+                            ]
+                            const segments = orderedKeys.map((qkey) => ({
+                              key: qkey,
+                              label: quadrantLabels[qkey] || qkey,
+                              value: Number(t.distribution[qkey] || 0),
+                              color: qColors[qkey] || p.neutral,
+                            }))
                             return (
                               <div key={i} className="cb-trend-row">
                                 <Text type="secondary" className="cb-trend-period">{t.period}</Text>
                                 <div className="cb-trend-bars">
-                                  {Object.entries(t.distribution).map(([qkey, v]) => {
-                                    const pct = total ? (v / total * 100) : 0
-                                    return (
-                                      <div
-                                        key={qkey}
-                                        className="cb-trend-seg"
-                                        title={`${quadrantLabels[qkey] || qkey}: ${v} (${pct.toFixed(1)}%)`}
-                                        style={{ flex: pct ? Math.max(pct, 4) : 0.5, background: quadrantCssColors[qkey] || 'var(--border-strong)' }}
-                                      />
-                                    )
-                                  })}
+                                  <SegmentedRatioBar
+                                    segments={segments}
+                                    height={18}
+                                    ariaLabel={`${t.period} 四象限人数占比`}
+                                  />
                                 </div>
                               </div>
                             )
@@ -3095,9 +3232,9 @@ function ContributorBoardSettingsPage() {
                   {
                     title: '置信度',
                     dataIndex: 'confidence_overall',
-                    width: 120,
+                    width: 136,
                     render: (v: number | null) => v != null
-                      ? <Progress percent={Math.round(v * 100)} size="small" />
+                      ? <ConfidenceBullet ratio={v} width={112} tone="auto" ariaLabel="AI 报告置信度" />
                       : EMPTY_CELL,
                   },
                   { title: '模型', dataIndex: 'llm_model', width: 120, render: (v: string | null) => v || EMPTY_CELL },
@@ -3289,6 +3426,7 @@ function ContributorBoardSettingsPage() {
 /* ------------------------------------------------------------------ */
 
 function ContributorDetailPage() {
+  const { message } = App.useApp()
   const p = useChartPalette()
   const navigate = useNavigate()
   const { login } = useParams<{ login: string }>()
@@ -3304,6 +3442,7 @@ function ContributorDetailPage() {
   const [heatmapLoading, setHeatmapLoading] = useState(false)
   const [distLoading, setDistLoading] = useState(false)
   const [timelineLoading, setTimelineLoading] = useState(false)
+  const [trendMetricGroup, setTrendMetricGroup] = useState<'score' | 'activity' | 'loc'>('score')
 
   const loadAll = useCallback(async () => {
     if (!login) return
@@ -3328,7 +3467,7 @@ function ContributorDetailPage() {
     } finally {
       setLoading(false)
     }
-  }, [login])
+  }, [login, message])
 
   useEffect(() => {
     try {
@@ -3373,15 +3512,83 @@ function ContributorDetailPage() {
     { name: 'Approval 数', dataKey: 'approval_count', color: p.series[2] },
   ], [p])
 
-  const scoreTrendYAxes = useMemo(() => [{ name: '分数 / 次数' }, { name: '代码行数' }], [])
+  const reviewTrendYAxes = useMemo(() => [{ name: '次数', minInterval: 1 }], [])
 
-  const scoreTrendSeries = useMemo(() => [
-    { name: '贡献分数', dataKey: 'contribution_score', color: p.success, yAxisIndex: 0 },
-    { name: '出错分数', dataKey: 'error_score', color: p.danger, yAxisIndex: 0 },
-    { name: '检视次数', dataKey: 'review_count', color: p.brand, yAxisIndex: 0 },
-    { name: 'PR合并数', dataKey: 'merged_pr_count', color: p.series[2], yAxisIndex: 0 },
-    { name: '代码行数', dataKey: 'code_additions', color: p.warning, yAxisIndex: 1 },
-  ], [p])
+  const multiTrendConfig = useMemo<{
+    data: Array<{ date: string }>
+    yAxes: Array<{ name?: string; minInterval?: number }>
+    series: Array<{ name: string; dataKey: string; color: string }>
+  }>(() => {
+    const scorePoints = trend?.score_trend ?? []
+    const commitPoints = trend?.commit_trend ?? []
+    const hasScoreActivity = scorePoints.some((pt) => {
+      const rec = pt as unknown as Record<string, unknown>
+      return Number(rec.review_count ?? 0) > 0 || Number(rec.merged_pr_count ?? 0) > 0
+    })
+    const hasCommitLoc = commitPoints.some(
+      (pt) => (pt.code_additions ?? 0) > 0 || (pt.code_deletions ?? 0) > 0,
+    )
+    const hasScoreLoc = scorePoints.some((pt) => {
+      const rec = pt as unknown as Record<string, unknown>
+      return Number(rec.code_additions ?? 0) > 0
+    })
+
+    if (trendMetricGroup === 'activity') {
+      if (hasScoreActivity) {
+        return {
+          data: scorePoints,
+          yAxes: [{ name: '次数', minInterval: 1 }],
+          series: [
+            { name: 'PR 合并数', dataKey: 'merged_pr_count', color: p.brand },
+            { name: '检视次数', dataKey: 'review_count', color: p.series[2] },
+          ],
+        }
+      }
+      return {
+        data: commitPoints,
+        yAxes: [{ name: '次数', minInterval: 1 }],
+        series: [
+          { name: 'PR 合并数', dataKey: 'merged_pr_count', color: p.brand },
+        ],
+      }
+    }
+
+    if (trendMetricGroup === 'loc') {
+      if (hasCommitLoc) {
+        return {
+          data: commitPoints,
+          yAxes: [{ name: '代码行数', minInterval: 1 }],
+          series: [
+            { name: '代码新增', dataKey: 'code_additions', color: p.success },
+            { name: '代码删除', dataKey: 'code_deletions', color: p.danger },
+          ],
+        }
+      }
+      if (hasScoreLoc) {
+        return {
+          data: scorePoints,
+          yAxes: [{ name: '代码行数', minInterval: 1 }],
+          series: [
+            { name: '代码新增', dataKey: 'code_additions', color: p.warning },
+          ],
+        }
+      }
+      return {
+        data: [] as Array<{ date: string }>,
+        yAxes: [{ name: '代码行数', minInterval: 1 }],
+        series: [],
+      }
+    }
+
+    return {
+      data: scorePoints,
+      yAxes: [{ name: '分数' }],
+      series: [
+        { name: '贡献分数', dataKey: 'contribution_score', color: p.success },
+        { name: '出错分数', dataKey: 'error_score', color: p.danger },
+      ],
+    }
+  }, [trend, trendMetricGroup, p])
 
   if (loading) return <LoadingState label="正在加载贡献者详情..." />
 
@@ -3623,6 +3830,7 @@ function ContributorDetailPage() {
               {trend?.review_trend && trend.review_trend.length > 0 ? (
                 <EChartsLineChart
                   data={trend.review_trend}
+                  yAxes={reviewTrendYAxes}
                   series={reviewTrendSeries}
                 />
               ) : (
@@ -3635,17 +3843,31 @@ function ContributorDetailPage() {
         </Col>
 
         <Col span={24}>
-          <Card title="多维分数趋势">
+          <Card
+            title="多维指标趋势"
+            extra={
+              <Radio.Group
+                size="small"
+                value={trendMetricGroup}
+                onChange={(e) => setTrendMetricGroup(e.target.value)}
+                optionType="button"
+              >
+                <Radio.Button value="score">评分</Radio.Button>
+                <Radio.Button value="activity">PR / 检视</Radio.Button>
+                <Radio.Button value="loc">代码行数</Radio.Button>
+              </Radio.Group>
+            }
+          >
             <div className="cb-detail-chart-box">
-              {trend?.score_trend && trend.score_trend.length > 0 ? (
+              {multiTrendConfig.data.length > 0 && multiTrendConfig.series.length > 0 ? (
                 <EChartsLineChart
-                  data={trend.score_trend}
-                  yAxes={scoreTrendYAxes}
-                  series={scoreTrendSeries}
+                  data={multiTrendConfig.data}
+                  yAxes={multiTrendConfig.yAxes}
+                  series={multiTrendConfig.series}
                 />
               ) : (
                 <div className="cb-empty-center">
-                  <Empty description="暂无趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                  <Empty description="暂无该维度趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                 </div>
               )}
             </div>
@@ -3671,17 +3893,12 @@ function ContributorDetailPage() {
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
           <Card
-            title="模块贡献分布"
+            title="模块贡献分布（Top 8）"
             extra={<Button size="small" onClick={loadDistribution} loading={distLoading}>刷新</Button>}
           >
             <div className="cb-detail-chart-box">
               {distribution?.modules && distribution.modules.length > 0 ? (
-                <EChartsPieChart
-                  data={distribution.modules.map(m => ({
-                    name: m.module,
-                    value: m.commit_count,
-                  }))}
-                />
+                <ModuleRankBarChart data={distribution.modules} />
               ) : (
                 <div className="cb-empty-center">
                   <Empty description="暂无模块分布数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
@@ -3751,9 +3968,9 @@ function ContributorDetailPage() {
 const { RangePicker } = DatePicker
 
 function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
+  const { message } = App.useApp()
   const can = usePermissions()
   const canSync = can('contributor.sync')
-  const p = useChartPalette()
   const [syncMode, setSyncMode] = useState<'full' | 'incremental' | 'range'>('incremental')
   const [singleDate, setSingleDate] = useState<dayjs.Dayjs | null>(null)
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
@@ -3828,7 +4045,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
     } catch { /* polling error: 静默重试 */ } finally {
       meta.inFlight = false
     }
-  }, [stopPoll])
+  }, [stopPoll, message])
 
   const startPollSync = useCallback((recordId: number) => {
     // 重置元信息：启动时间、上次进度、无进展计数、是否在途请求
@@ -4125,12 +4342,20 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
               终止同步
             </Button>)}
           </div>
-          <Progress
-            percent={Math.round(syncProgress)}
-            status="active"
-            strokeColor={{ '0%': p.brand, '100%': p.success }}
-            size="small"
-          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <BulletTrack
+                value={Math.round(syncProgress)}
+                max={100}
+                tone="brand"
+                height={8}
+                ariaLabel={`同步进度 ${Math.round(syncProgress)}%`}
+              />
+            </div>
+            <Text strong className="cb-tabular" style={{ minWidth: 38, textAlign: 'right', fontSize: 12 }}>
+              {Math.round(syncProgress)}%
+            </Text>
+          </div>
           {syncProgressMsg && (
             <Text type="secondary" className="cb-meta-block">{syncProgressMsg}</Text>
           )}
@@ -4145,6 +4370,7 @@ function ManualSyncPanel({ selectedRepo }: { selectedRepo?: string }) {
 /* ------------------------------------------------------------------ */
 
 function SyncHistoryTab() {
+  const { message } = App.useApp()
   const can = usePermissions()
   const [retryingId, setRetryingId] = useState<number | null>(null)
   const [records, setRecords] = useState<SyncRecord[]>([])
@@ -4341,14 +4567,36 @@ function SyncHistoryTab() {
     {
       title: '进度',
       key: 'progress',
-      width: 120,
-      render: (_: unknown, r: SyncRecord) => (
-        <div>
-          <Progress percent={Math.round(r.progress_percent)} size="small"
-            status={r.status === 'failed' ? 'exception' : r.status === 'cancelled' ? 'normal' : r.status === 'completed' ? 'success' : r.status === 'partial' ? 'normal' : 'active'} />
-          {r.progress_message && <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{r.progress_message}</div>}
-        </div>
-      ),
+      width: 148,
+      render: (_: unknown, r: SyncRecord) => {
+        const pct = Math.max(0, Math.min(100, Math.round(r.progress_percent || 0)))
+        return (
+          <div style={{ minWidth: 112 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ flex: 1, minWidth: 56 }}>
+                <BulletTrack
+                  value={pct}
+                  max={100}
+                  tone={syncStatusBulletTone(r.status)}
+                  height={6}
+                  ariaLabel={`同步任务 #${r.id} 进度 ${pct}%`}
+                />
+              </div>
+              <span className="cb-tabular" style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', minWidth: 32, textAlign: 'right' }}>
+                {pct}%
+              </span>
+            </div>
+            {r.progress_message && (
+              <div
+                title={r.progress_message}
+                style={{ fontSize: 11, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 }}
+              >
+                {r.progress_message}
+              </div>
+            )}
+          </div>
+        )
+      },
     },
     {
       title: 'PR数',
@@ -4575,8 +4823,25 @@ function SyncHistoryTab() {
                 {detailRecord.build_plans_created}
               </Descriptions.Item>
               <Descriptions.Item label="进度">
-                <Progress percent={Math.round(detailRecord.progress_percent)} size="small"
-                  status={detailRecord.status === 'failed' ? 'exception' : detailRecord.status === 'cancelled' ? 'normal' : detailRecord.status === 'completed' ? 'success' : detailRecord.status === 'partial' ? 'normal' : 'active'} />
+                {(() => {
+                  const pct = Math.max(0, Math.min(100, Math.round(detailRecord.progress_percent || 0)))
+                  return (
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, width: 148, maxWidth: '100%' }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <BulletTrack
+                          value={pct}
+                          max={100}
+                          tone={syncStatusBulletTone(detailRecord.status)}
+                          height={6}
+                          ariaLabel={`同步进度 ${pct}%`}
+                        />
+                      </div>
+                      <span className="cb-tabular" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)', minWidth: 34, textAlign: 'right' }}>
+                        {pct}%
+                      </span>
+                    </div>
+                  )
+                })()}
               </Descriptions.Item>
             </Descriptions>
 
@@ -4608,6 +4873,7 @@ function SyncHistoryTab() {
 /* ------------------------------------------------------------------ */
 
 function ScheduleSettingsPanel() {
+  const { message } = App.useApp()
   const [scheduleForm] = Form.useForm()
   const [schedule, setSchedule] = useState<ContributorSyncScheduleConfig | null>(null)
   const [scheduleLoading, setScheduleLoading] = useState(true)
@@ -4954,7 +5220,7 @@ function EChartsBarChart({ data }: { data: Array<{ date: string; merged_pr_count
 function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
   data: T[]
   series: Array<{ name: string; dataKey: string; color: string; yAxisIndex?: number }>
-  yAxes?: Array<{ name?: string }>
+  yAxes?: Array<{ name?: string; minInterval?: number }>
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const p = useChartPalette()
@@ -4974,8 +5240,13 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
         textStyle: { color: p.text, fontSize: 12 },
         extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
       },
-      legend: { data: series.map(s => s.name), top: 0, textStyle: { fontSize: 12, color: p.textSecondary } },
-      grid: { left: 48, right: hasRightAxis ? 56 : 20, top: hasRightAxis ? 45 : 35, bottom: 30 },
+      legend: {
+        show: series.length > 1,
+        data: series.map(s => s.name),
+        top: 0,
+        textStyle: { fontSize: 12, color: p.textSecondary },
+      },
+      grid: { left: 52, right: hasRightAxis ? 56 : 20, top: hasRightAxis || series.length > 1 ? 42 : 30, bottom: 30 },
       xAxis: {
         type: 'category',
         data: dates,
@@ -4987,6 +5258,8 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
         ? [
             {
               type: 'value' as const,
+              min: 0,
+              minInterval: yAxes?.[0]?.minInterval,
               name: yAxes?.[0]?.name,
               nameTextStyle: { color: p.textTertiary, fontSize: 12 },
               axisLine: { lineStyle: { color: p.axis } },
@@ -4995,6 +5268,8 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
             },
             {
               type: 'value' as const,
+              min: 0,
+              minInterval: yAxes?.[1]?.minInterval,
               name: yAxes?.[1]?.name,
               nameTextStyle: { color: p.textTertiary, fontSize: 12 },
               position: 'right' as const,
@@ -5005,6 +5280,10 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
           ]
         : {
             type: 'value' as const,
+            min: 0,
+            minInterval: yAxes?.[0]?.minInterval,
+            name: yAxes?.[0]?.name,
+            nameTextStyle: { color: p.textTertiary, fontSize: 12 },
             axisLine: { show: false },
             axisLabel: { fontSize: 12, color: p.textTertiary },
             splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
@@ -5013,9 +5292,10 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
         name: s.name,
         type: 'line' as const,
         ...(hasRightAxis ? { yAxisIndex: s.yAxisIndex ?? 0 } : {}),
-        data: data.map(d => Number((d as Record<string, unknown>)[s.dataKey] ?? 0)),
-        smooth: true,
-        lineStyle: { color: s.color },
+        data: data.map(d => Math.max(0, Number((d as Record<string, unknown>)[s.dataKey] ?? 0))),
+        smooth: false,
+        symbolSize: 5,
+        lineStyle: { color: s.color, width: 2 },
         itemStyle: { color: s.color },
       })),
     }
@@ -5030,33 +5310,87 @@ function EChartsLineChart<T extends { date: string }>({ data, series, yAxes }: {
   return <div ref={ref} className="cb-full-box" />
 }
 
-function EChartsPieChart({ data }: { data: Array<{ name: string; value: number }> }) {
+function ModuleRankBarChart({
+  data,
+}: {
+  data: Array<{ module: string; commit_count: number; code_additions?: number; code_deletions?: number }>
+}) {
   const ref = useRef<HTMLDivElement>(null)
   const p = useChartPalette()
   const instRef = useEChartsInstance(ref)
 
-  const option = useMemo<echarts.EChartsOption>(() => ({
-    animationDuration: 200,
-    animationDurationUpdate: 0,
-    color: p.series,
-    tooltip: {
-      trigger: 'item',
-      formatter: '{b}: {c} ({d}%)',
-      backgroundColor: p.tooltipBg,
-      borderColor: p.tooltipBorder,
-      borderWidth: 1,
-      textStyle: { color: p.text, fontSize: 12 },
-      extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
-    },
-    legend: { orient: 'vertical', right: 10, top: 'center', textStyle: { fontSize: 12, color: p.textSecondary } },
-    series: [{
-      type: 'pie' as const,
-      radius: ['35%', '65%'],
-      center: ['40%', '50%'],
-      data,
-      label: { fontSize: 12, color: p.textSecondary },
-    }],
-  }), [data, p])
+  const option = useMemo<echarts.EChartsOption>(() => {
+    const sorted = [...data].sort((a, b) => b.commit_count - a.commit_count)
+    const totalCommits = sorted.reduce((sum, item) => sum + Math.max(0, item.commit_count), 0)
+    const top8 = sorted.slice(0, 8)
+    return {
+      animationDuration: 200,
+      animationDurationUpdate: 0,
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: p.text, fontSize: 12 },
+        extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
+        formatter: (params: unknown) => {
+          const item = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number }
+          const row = top8[item?.dataIndex ?? -1]
+          if (!row) return ''
+          const pct = totalCommits > 0 ? ((row.commit_count / totalCommits) * 100).toFixed(1) : '0.0'
+          const lines = [
+            `<strong>${row.module}</strong>`,
+            `提交数：<b>${row.commit_count}</b>（占 ${pct}%）`,
+          ]
+          if (row.code_additions != null || row.code_deletions != null) {
+            lines.push(`代码变更：+${(row.code_additions ?? 0).toLocaleString()} / -${(row.code_deletions ?? 0).toLocaleString()}`)
+          }
+          return lines.join('<br/>')
+        },
+      },
+      grid: { left: 144, right: 64, top: 16, bottom: 26 },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        minInterval: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 12, color: p.textTertiary },
+        splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
+      },
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: top8.map(d => d.module),
+        axisLine: { lineStyle: { color: p.axis } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 12, color: p.textSecondary, width: 130, overflow: 'truncate' },
+      },
+      series: [{
+        type: 'bar' as const,
+        barMaxWidth: 20,
+        data: top8.map((d, idx) => ({
+          value: d.commit_count,
+          itemStyle: {
+            color: idx === 0 ? p.brand : p.info,
+            borderRadius: [0, 4, 4, 0],
+          },
+        })),
+        label: {
+          show: true,
+          position: 'right' as const,
+          fontSize: 11,
+          color: p.textSecondary,
+          formatter: (params: unknown) => {
+            const val = Number((params as { value?: number }).value ?? 0)
+            const pct = totalCommits > 0 ? Math.round((val / totalCommits) * 100) : 0
+            return `${val} (${pct}%)`
+          },
+        },
+      }],
+    }
+  }, [data, p])
 
   useEffect(() => {
     const inst = instRef.current
@@ -5074,36 +5408,61 @@ function CommitTypeBarChart({ data }: { data: Array<{ commit_type: string; count
 
   const option = useMemo<echarts.EChartsOption>(() => {
     const sorted = [...data].sort((a, b) => b.count - a.count)
+    const total = sorted.reduce((sum, d) => sum + Math.max(0, d.count), 0)
     return {
       animationDuration: 200,
       animationDurationUpdate: 0,
       tooltip: {
         trigger: 'axis',
+        axisPointer: { type: 'shadow' },
         backgroundColor: p.tooltipBg,
         borderColor: p.tooltipBorder,
         borderWidth: 1,
         textStyle: { color: p.text, fontSize: 12 },
         extraCssText: ECHARTS_TOOLTIP_EXTRA_CSS,
+        formatter: (params: unknown) => {
+          const item = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number }
+          const row = sorted[item?.dataIndex ?? -1]
+          if (!row) return ''
+          const label = classificationLabels[row.commit_type] || row.commit_type
+          const pct = total > 0 ? ((row.count / total) * 100).toFixed(1) : '0.0'
+          return `<strong>${label}</strong> (${row.commit_type})<br/>提交数：<b>${row.count}</b>（${pct}%）`
+        },
       },
-      grid: { left: 80, right: 20, top: 20, bottom: 30 },
+      grid: { left: 96, right: 60, top: 16, bottom: 26 },
       xAxis: {
         type: 'value',
+        min: 0,
+        minInterval: 1,
         axisLine: { show: false },
+        axisTick: { show: false },
         axisLabel: { fontSize: 12, color: p.textTertiary },
         splitLine: { lineStyle: { type: 'dashed', color: p.grid } },
       },
       yAxis: {
         type: 'category',
-        data: sorted.map(d => d.commit_type),
+        inverse: true,
+        data: sorted.map(d => classificationLabels[d.commit_type] || d.commit_type),
         axisLine: { lineStyle: { color: p.axis } },
         axisTick: { show: false },
-        axisLabel: { fontSize: 12, color: p.textTertiary },
+        axisLabel: { fontSize: 12, color: p.textSecondary },
       },
       series: [{
         type: 'bar' as const,
+        barMaxWidth: 20,
         data: sorted.map(d => d.count),
         itemStyle: { color: p.brand, borderRadius: [0, 4, 4, 0] },
-        label: { show: true, position: 'right' as const, fontSize: 12, color: p.textSecondary },
+        label: {
+          show: true,
+          position: 'right' as const,
+          fontSize: 11,
+          color: p.textSecondary,
+          formatter: (params: unknown) => {
+            const val = Number((params as { value?: number }).value ?? 0)
+            const pct = total > 0 ? Math.round((val / total) * 100) : 0
+            return `${val} (${pct}%)`
+          },
+        },
       }],
     }
   }, [data, p])
@@ -5118,6 +5477,83 @@ function CommitTypeBarChart({ data }: { data: Array<{ commit_type: string; count
 }
 
 const HEATMAP_WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+const HEATMAP_OKLAB_FALLBACK_LIGHT = ['#eef2f7', '#bdd3f4', '#86aef0', '#4f8ae7', '#1668dc'] as const
+const HEATMAP_OKLAB_FALLBACK_DARK = ['#202f46', '#2c4a73', '#3a669f', '#4b83cf', '#5da0ff'] as const
+
+function resolveOklabHeatmapScale(isDark: boolean, brandColor: string): [string, string, string, string, string] {
+  const fallback = isDark ? HEATMAP_OKLAB_FALLBACK_DARK : HEATMAP_OKLAB_FALLBACK_LIGHT
+  if (typeof document === 'undefined') {
+    return [...fallback] as [string, string, string, string, string]
+  }
+  const expressions = [
+    isDark
+      ? 'var(--surface-subtle)'
+      : 'color-mix(in oklab, var(--border-subtle) 55%, var(--surface-subtle))',
+    'color-mix(in oklab, var(--brand-600) 26%, var(--surface-subtle))',
+    'color-mix(in oklab, var(--brand-600) 50%, var(--surface-subtle))',
+    'color-mix(in oklab, var(--brand-600) 75%, var(--surface-subtle))',
+    brandColor,
+  ]
+  try {
+    const probe = document.createElement('span')
+    probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;'
+    document.body.appendChild(probe)
+    const canvas = document.createElement('canvas')
+    canvas.width = 1
+    canvas.height = 1
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const resolved = expressions.map((expr, idx) => {
+      probe.style.color = fallback[idx]
+      probe.style.color = expr
+      const computed = getComputedStyle(probe).color
+      if (!ctx) return computed || fallback[idx]
+      ctx.clearRect(0, 0, 1, 1)
+      ctx.fillStyle = fallback[idx]
+      ctx.fillStyle = computed
+      ctx.fillRect(0, 0, 1, 1)
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+      return a >= 255 ? `rgb(${r}, ${g}, ${b})` : fallback[idx]
+    })
+    probe.remove()
+    return resolved as [string, string, string, string, string]
+  } catch {
+    return [...fallback] as [string, string, string, string, string]
+  }
+}
+
+function buildHeatmapPieces(maxVal: number, scale: [string, string, string, string, string]) {
+  if (maxVal <= 1) {
+    return [
+      { value: 0, label: '0', color: scale[0] },
+      { min: 1, label: '≥1', color: scale[4] },
+    ]
+  }
+  if (maxVal === 2) {
+    return [
+      { value: 0, label: '0', color: scale[0] },
+      { value: 1, label: '1', color: scale[2] },
+      { min: 2, label: '2+', color: scale[4] },
+    ]
+  }
+  if (maxVal === 3) {
+    return [
+      { value: 0, label: '0', color: scale[0] },
+      { value: 1, label: '1', color: scale[1] },
+      { value: 2, label: '2', color: scale[3] },
+      { min: 3, label: '3+', color: scale[4] },
+    ]
+  }
+  const q1 = Math.max(1, Math.ceil(maxVal * 0.25))
+  const q2 = Math.max(q1 + 1, Math.ceil(maxVal * 0.5))
+  const q3 = Math.max(q2 + 1, Math.ceil(maxVal * 0.75))
+  return [
+    { value: 0, label: '0', color: scale[0] },
+    { min: 1, max: q1, label: q1 === 1 ? '1' : `1–${q1}`, color: scale[1] },
+    { min: q1 + 1, max: q2, label: q1 + 1 === q2 ? `${q2}` : `${q1 + 1}–${q2}`, color: scale[2] },
+    { min: q2 + 1, max: q3, label: q2 + 1 === q3 ? `${q3}` : `${q2 + 1}–${q3}`, color: scale[3] },
+    { min: q3 + 1, label: q3 + 1 >= maxVal ? `${maxVal}` : `${q3 + 1}–${maxVal}`, color: scale[4] },
+  ]
+}
 
 function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_count: number; weekDay: number }> }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -5150,6 +5586,8 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
     const weekLabels = Array.from({ length: totalWeeks }, (_, w) =>
       gridStart.add(w * 7, 'day').format('MM/DD'),
     )
+    const scale = resolveOklabHeatmapScale(p.isDark, p.brand)
+    const pieces = buildHeatmapPieces(maxVal, scale)
 
     return {
       animation: false,
@@ -5164,7 +5602,7 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
           const [weekIdx, wd, cnt] = item.value
           const dateLabel = item.name || `第 ${weekIdx + 1} 周`
           const dayLabel = HEATMAP_WEEKDAY_LABELS[wd] ?? ''
-          return `${dateLabel} (${dayLabel})<br/>贡献 ${cnt} 次`
+          return `${dateLabel} (${dayLabel})<br/>贡献 <b>${cnt}</b> 次`
         },
       },
       grid: { left: 46, right: 20, top: 20, bottom: 48 },
@@ -5186,28 +5624,25 @@ function ContributorHeatmapChart({ data }: { data: Array<{ date: string; commit_
         axisLabel: { fontSize: 12, color: p.textTertiary },
       },
       visualMap: {
-        min: 0,
-        max: maxVal,
+        type: 'piecewise',
         dimension: 2,
-        calculable: true,
         orient: 'horizontal' as const,
         left: 'center',
         bottom: 0,
-        textStyle: { fontSize: 12, color: p.textTertiary },
-        inRange: {
-          color: p.isDark
-            ? [p.grid, p.brandSoft, p.brand, p.info]
-            : [p.grid, p.brandSoft, p.info, p.brand],
-        },
+        itemWidth: 14,
+        itemHeight: 12,
+        itemGap: 10,
+        textStyle: { fontSize: 11, color: p.textSecondary },
+        pieces,
       },
       series: [{
         type: 'heatmap' as const,
         data: heatData,
         label: { show: false },
         itemStyle: {
-          borderColor: p.grid,
-          borderWidth: 1,
-          borderRadius: 2,
+          borderColor: p.surface,
+          borderWidth: 2,
+          borderRadius: 3,
         },
       }],
     }

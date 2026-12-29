@@ -4,30 +4,31 @@
   --g-card: var(--surface-raised);
   --g-row: var(--surface-raised);
   --g-row-alt: var(--surface-subtle);
-  --g-hover: color-mix(in srgb, var(--brand-600) 7%, var(--surface-raised));
+  --g-hover: color-mix(in oklab, var(--brand-600) 7%, var(--surface-raised));
+  --g-critical-row: color-mix(in oklab, var(--warning-fill) 10%, var(--surface-raised));
   --g-text: var(--text-primary);
   --g-text-dim: var(--text-secondary);
   --g-text-muted: var(--text-tertiary);
   --g-border: var(--hairline, var(--border-subtle));
-  --g-grid: color-mix(in srgb, var(--hairline, var(--border-subtle)) 65%, transparent);
+  --g-grid: color-mix(in oklab, var(--hairline, var(--border-subtle)) 65%, transparent);
   --g-grid-hour: var(--hairline, var(--border-subtle));
   --g-ok: var(--status-success);
-  --g-ok-bg: color-mix(in srgb, var(--status-success) 82%, transparent);
+  --g-ok-bg: color-mix(in oklab, var(--status-success) 82%, transparent);
   --g-err: var(--status-danger);
-  --g-err-bg: color-mix(in srgb, var(--status-danger) 82%, transparent);
+  --g-err-bg: color-mix(in oklab, var(--status-danger) 82%, transparent);
   --g-cancel: var(--status-warning);
-  --g-cancel-bg: color-mix(in srgb, var(--status-warning) 80%, transparent);
+  --g-cancel-bg: color-mix(in oklab, var(--status-warning) 80%, transparent);
   --g-tip-bg: var(--surface-elevated);
   --g-tip-text: var(--text-primary);
-  --g-wait-stripe-a: color-mix(in srgb, var(--text-tertiary) 18%, transparent);
-  --g-wait-stripe-b: color-mix(in srgb, var(--text-tertiary) 32%, transparent);
-  --g-wait-edge: color-mix(in srgb, var(--text-tertiary) 55%, transparent);
-  font-family: var(--font-primary);
+  --g-wait-stripe-a: color-mix(in oklab, var(--text-tertiary) 18%, transparent);
+  --g-wait-stripe-b: color-mix(in oklab, var(--text-tertiary) 32%, transparent);
+  --g-wait-edge: color-mix(in oklab, var(--text-tertiary) 55%, transparent);
   color: var(--g-text);
 }
 [data-workspace-theme="realDark"] .nightly-gantt-page {
-  --g-hover: color-mix(in srgb, var(--brand-500) 14%, var(--surface-raised));
-  --g-grid: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --g-hover: color-mix(in oklab, var(--brand-500) 14%, var(--surface-raised));
+  --g-critical-row: color-mix(in oklab, var(--warning-fill) 14%, var(--surface-raised));
+  --g-grid: color-mix(in oklab, var(--text-primary) 6%, transparent);
   --g-grid-hour: var(--hairline, var(--border-subtle));
 }
 
@@ -44,12 +45,23 @@
   gap: 10px 16px;
 }
 
-.nightly-gantt-kpi-row {
+.nightly-gantt-kpi-band {
   margin-bottom: 16px;
 }
 
-.nightly-gantt-kpi-row > .ant-col > .ant-card {
-  height: 100%;
+.nightly-gantt-phase-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.nightly-gantt-phase-pills .badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .nightly-gantt-phase-card {
@@ -90,10 +102,111 @@
   background: var(--g-card);
   border: 1px solid var(--g-border);
   border-radius: 12px;
-  overflow: hidden;
+  overflow: clip;
   margin-bottom: 16px;
 }
+.gantt-scroll-viewport {
+  overflow-x: auto;
+  min-width: 0;
+}
 .gantt { min-width: 900px; }
+
+/* 同步顶部并发/排队水位条 */
+.gantt-concurrency-row {
+  display: flex;
+  align-items: stretch;
+  height: 46px;
+  border-bottom: 1px solid var(--g-border);
+  background: var(--g-row-alt);
+}
+.gantt-concurrency-label {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  width: 220px;
+  min-width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 10px;
+  background: var(--g-row-alt);
+  border-right: 1px solid var(--g-border);
+  box-shadow: 2px 0 6px -2px color-mix(in oklab, var(--text-primary) 10%, transparent);
+}
+.gantt-concurrency-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--g-text-dim);
+  line-height: 1.25;
+}
+.gantt-concurrency-peaks {
+  font-size: 10.5px;
+  color: var(--g-text-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.gantt-concurrency-peaks strong {
+  color: var(--g-text);
+  font-weight: 600;
+}
+.gantt-concurrency-track {
+  flex: 1;
+  position: relative;
+  min-width: 680px;
+  height: 46px;
+  cursor: crosshair;
+}
+.gantt-concurrency-svg {
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin-top: 2px;
+}
+.gantt-conc-run-area {
+  fill: color-mix(in oklab, var(--brand-600) 24%, transparent);
+}
+.gantt-conc-run-line {
+  fill: none;
+  stroke: var(--brand-600);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.gantt-conc-queued-area {
+  fill: color-mix(in oklab, var(--warning-fill) 32%, transparent);
+}
+.gantt-conc-queued-line {
+  fill: none;
+  stroke: var(--warning-fill);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+}
+.gantt-conc-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--brand-600);
+  pointer-events: none;
+}
+.gantt-conc-readout {
+  position: absolute;
+  top: 3px;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-sm);
+  z-index: 2;
+}
 
 /* 跟随鼠标 tooltip */
 .gantt-tooltip {
@@ -134,6 +247,14 @@
 .gantt-tooltip .tt-status.ok { background: var(--success-surface); color: var(--status-success); }
 .gantt-tooltip .tt-status.err { background: var(--danger-surface); color: var(--status-danger); }
 .gantt-tooltip .tt-status.cancelled { background: var(--warning-surface); color: var(--status-warning); }
+.gantt-tooltip .tt-critical-tag {
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--warning-surface);
+  color: var(--warning-ink);
+}
 
 /* 阶段分区 */
 .gantt-section { border-bottom: 1px solid var(--g-border); }
@@ -141,49 +262,62 @@
 .gantt-phase {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 16px;
+  padding: 7px 14px;
   background: var(--g-row-alt);
   border-bottom: 1px solid var(--g-border);
+}
+.gantt-phase-sticky {
   position: sticky;
-  top: 0;
-  z-index: 5;
+  left: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
 .gantt-phase .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 3px; }
 .gantt-phase-count {
   font-size: 11px;
   color: var(--g-text-muted);
-  margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
 .b-multi {
-  background: color-mix(in srgb, var(--g-phase-multi, var(--status-success)) 14%, transparent);
+  background: color-mix(in oklab, var(--g-phase-multi, var(--status-success)) 14%, transparent);
   color: var(--g-phase-multi, var(--status-success));
 }
 .b-double {
-  background: color-mix(in srgb, var(--brand-500) 14%, transparent);
+  background: color-mix(in oklab, var(--brand-500) 14%, transparent);
   color: var(--brand-text, var(--brand-700));
 }
 .b-single {
-  background: color-mix(in srgb, var(--g-phase-single, var(--brand-500)) 14%, transparent);
+  background: color-mix(in oklab, var(--g-phase-single, var(--brand-500)) 14%, transparent);
   color: var(--g-phase-single, var(--brand-500));
 }
 
-/* 图表区：横向滚动，时间轴与名称列 sticky */
-.gantt-chart-area { overflow-x: auto; }
+/* 统一时间轴与名称列 sticky */
 .gantt-axis {
   display: flex;
   height: 26px;
   border-bottom: 1px solid var(--g-border);
   background: var(--g-card);
   position: sticky;
+  top: 0;
   z-index: 4;
 }
 .gantt-axis-spacer {
+  position: sticky;
+  left: 0;
+  z-index: 5;
   width: 220px;
   min-width: 220px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--g-text-muted);
+  background: var(--g-card);
   border-right: 1px solid var(--g-border);
+  box-shadow: 2px 0 6px -2px color-mix(in oklab, var(--text-primary) 10%, transparent);
 }
 .gantt-axis-bar { flex: 1; position: relative; min-width: 680px; }
 .gantt-hour-label {
@@ -203,22 +337,53 @@
   height: 28px;
   position: relative;
   border-bottom: 1px solid var(--g-grid);
-  transition: background 0.15s;
+  background: var(--g-row);
+  transition: background-color 0.15s ease;
 }
 .gantt-row:nth-child(even) { background: var(--g-row-alt); }
+.gantt-row.is-critical {
+  background: var(--g-critical-row);
+}
 .gantt-row:hover { background: var(--g-hover); }
 .gantt-label {
+  position: sticky;
+  left: 0;
+  z-index: 3;
   width: 220px;
   min-width: 220px;
+  height: 28px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 11px;
   color: var(--g-text-dim);
+  padding: 0 8px 0 10px;
+  background: inherit;
+  border-right: 1px solid var(--g-border);
+  box-shadow: 2px 0 6px -2px color-mix(in oklab, var(--text-primary) 10%, transparent);
+}
+.gantt-row.is-critical .gantt-label {
+  box-shadow: inset 3px 0 0 var(--warning-fill), 2px 0 6px -2px color-mix(in oklab, var(--text-primary) 10%, transparent);
+  color: var(--g-text);
+  font-weight: 600;
+}
+.gantt-label-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 0 8px;
-  border-right: 1px solid var(--g-border);
-  line-height: 28px;
+  min-width: 0;
+}
+.gantt-critical-pill {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  background: var(--warning-surface);
+  color: var(--warning-ink);
+  border: 1px solid var(--warning-border);
 }
 .gantt-track {
   flex: 1;
@@ -233,6 +398,15 @@
   width: 1px;
   background: var(--g-grid);
 }
+.gantt-critical-finish {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed color-mix(in oklab, var(--warning-fill) 65%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
 
 /* 双段条形：wait 斜纹 + run 实色 */
 .gantt-bar {
@@ -242,10 +416,14 @@
   border-radius: 3px;
   min-width: 2px;
   cursor: default;
-  transition: opacity 0.15s, box-shadow 0.15s;
+  z-index: 2;
+  transition: opacity 0.15s ease, box-shadow 0.15s ease;
+}
+.gantt-bar.run.is-critical {
+  box-shadow: 0 0 0 1.5px var(--surface-raised), 0 0 0 3px var(--warning-fill);
 }
 .gantt-bar:hover {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-primary) 26%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--text-primary) 26%, transparent);
   opacity: 1 !important;
 }
 .gantt-bar.wait {
@@ -296,5 +474,17 @@
     var(--g-wait-stripe-b) 6px
   );
   border-left: 2px solid var(--g-wait-edge);
+}
+.gantt-legend .lg-sw.conc-run {
+  background: color-mix(in oklab, var(--brand-600) 26%, transparent);
+  border-top: 2px solid var(--brand-600);
+}
+.gantt-legend .lg-sw.conc-queue {
+  background: color-mix(in oklab, var(--warning-fill) 34%, transparent);
+  border-top: 1.5px dashed var(--warning-fill);
+}
+.gantt-legend .lg-sw.critical {
+  background: var(--warning-surface);
+  border: 1.5px solid var(--warning-fill);
 }
 .gantt-legend .lg-note { margin-left: auto; color: var(--g-text-muted); }

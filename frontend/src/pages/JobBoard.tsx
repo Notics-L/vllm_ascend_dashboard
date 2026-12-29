@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Card, Table, Space, Tag, Select, Typography, Button, Tooltip } from 'antd'
 import {
@@ -7,6 +7,7 @@ import {
   ReloadOutlined,
   InfoCircleOutlined,
 } from '@ant-design/icons'
+import { BulletTrack, RangeWhisker } from '../components/charts/primitives'
 import { useJobStats, useHiddenJobsList } from '../hooks/useJobOwners'
 import { useFailureAnalysisList } from '../hooks/useFailureAnalysis'
 import { PROBLEM_CATEGORY_MAP } from '../services/failureAnalysis'
@@ -15,6 +16,12 @@ import { formatTimezone } from '../utils/timezone'
 import type { JobStats } from '../services/jobOwners'
 
 const { Text } = Typography
+
+function formatWhiskerDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—'
+  if (seconds === 0) return '0s'
+  return formatDuration(seconds)
+}
 
 type JobBoardPreferences = {
   daysFilter?: number | 'all'
@@ -67,8 +74,9 @@ function JobBoard() {
   const { data: analysisData } = useFailureAnalysisList({ days_back: daysFilter === 'all' ? 90 : (daysFilter as number) })
 
   // 构建隐藏 job 的集合
-  const hiddenJobs = new Set(
-    hiddenJobsList?.filter(v => v.is_hidden).map(v => `${v.workflow_name}-${v.job_name}`) || []
+  const hiddenJobs = useMemo(
+    () => new Set(hiddenJobsList?.filter((v) => v.is_hidden).map((v) => `${v.workflow_name}-${v.job_name}`) || []),
+    [hiddenJobsList],
   )
 
   const categoryMap = new Map<string, string>()
@@ -82,13 +90,23 @@ function JobBoard() {
   }
 
   // 过滤掉已隐藏的 job
-  const filteredJobStats = jobStats?.filter(item => {
-    // 检查是否在隐藏列表中
-    if (hiddenJobs.has(`${item.workflow_name}-${item.job_name}`)) {
-      return false
+  const filteredJobStats = useMemo(() => (
+    jobStats?.filter((item) => !hiddenJobs.has(`${item.workflow_name}-${item.job_name}`)) || []
+  ), [jobStats, hiddenJobs])
+
+  // 共享耗时坐标域，确保表格各行 RangeWhisker 同轴可比
+  const durationDomainMax = useMemo(() => {
+    let maxSeconds = 0
+    for (const item of filteredJobStats) {
+      if (item.max_duration_seconds != null && item.max_duration_seconds > maxSeconds) {
+        maxSeconds = item.max_duration_seconds
+      }
+      if (item.avg_duration_seconds != null && item.avg_duration_seconds > maxSeconds) {
+        maxSeconds = item.avg_duration_seconds
+      }
     }
-    return true
-  }) || []
+    return maxSeconds > 0 ? maxSeconds : 1
+  }, [filteredJobStats])
 
   // 从 jobStats 中提取唯一的 workflow 名称作为过滤选项（这样只会显示有数据的启用 workflow）
   const workflowOptions = Array.from(new Set(filteredJobStats.map(item => item.workflow_name)))
@@ -176,11 +194,11 @@ function JobBoard() {
       key: 'success_failure',
       width: 140,
       render: (_: unknown, record: JobStats) => (
-        <Space size="small">
-          <Tag color="success" icon={<CheckCircleOutlined />}>
+        <Space size="small" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <Tag color={record.success_runs > 0 ? 'success' : 'default'} icon={<CheckCircleOutlined />}>
             {record.success_runs}
           </Tag>
-          <Tag color="error" icon={<CloseCircleOutlined />}>
+          <Tag color={record.failure_runs > 0 ? 'error' : 'default'} icon={<CloseCircleOutlined />}>
             {record.failure_runs}
           </Tag>
         </Space>
@@ -190,55 +208,83 @@ function JobBoard() {
       title: '成功率',
       dataIndex: 'success_rate',
       key: 'success_rate',
-      width: 100,
-      align: 'right' as const,
+      width: 152,
       sorter: (a: JobStats, b: JobStats) => a.success_rate - b.success_rate,
-      render: (successRate: number) => {
-        const color = successRate >= 90
-          ? 'var(--status-success)'
-          : successRate >= 70
-            ? 'var(--info-text, var(--status-info))'
-            : 'var(--status-danger)'
+      render: (successRate: number, record: JobStats) => {
+        const tone = successRate >= 90 ? 'success' : successRate >= 70 ? 'warning' : 'danger'
+        const color = tone === 'success'
+          ? 'var(--success-ink)'
+          : tone === 'warning'
+            ? 'var(--warning-ink)'
+            : 'var(--danger-ink)'
         return (
-          <Text strong style={{ color, fontVariantNumeric: 'tabular-nums' }}>
-            {successRate.toFixed(1)}%
-          </Text>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 112 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
+              <Text strong style={{ color, fontVariantNumeric: 'tabular-nums', fontSize: 13 }}>
+                {successRate.toFixed(1)}%
+              </Text>
+              <Text type="secondary" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+                {record.success_runs}/{record.total_runs}
+              </Text>
+            </div>
+            <BulletTrack
+              value={successRate}
+              max={100}
+              target={90}
+              ticks={[70]}
+              tone={tone}
+              height={6}
+              ariaLabel={`成功率 ${successRate.toFixed(1)}%，70% 警示线，90% 目标线`}
+            />
+          </div>
         )
       },
     },
     {
-      title: '平均时长',
+      title: (
+        <Tooltip title="共享量程展示各 Job 的 最小 ──●均值── 最大 耗时分布，便于跨行对比长尾波动">
+          <span style={{ cursor: 'help' }}>
+            耗时分布 <InfoCircleOutlined style={{ fontSize: 12, color: 'var(--text-tertiary)' }} />
+          </span>
+        </Tooltip>
+      ),
       dataIndex: 'avg_duration_seconds',
       key: 'avg_duration_seconds',
-      width: 100,
-      align: 'right' as const,
+      width: 196,
       sorter: (a: JobStats, b: JobStats) =>
         (a.avg_duration_seconds || 0) - (b.avg_duration_seconds || 0),
-      render: (avgDuration: number | null) => (
-        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatDuration(avgDuration)}</span>
-      ),
-    },
-    {
-      title: '最小/最大时长',
-      key: 'duration_range',
-      width: 130,
-      render: (_: unknown, record: JobStats) => (
-        <Space size="small">
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {formatDuration(record.min_duration_seconds)} / {formatDuration(record.max_duration_seconds)}
-          </Text>
-        </Space>
-      ),
+      render: (_: unknown, record: JobStats) => {
+        const hasDuration = record.avg_duration_seconds != null
+          || record.min_duration_seconds != null
+          || record.max_duration_seconds != null
+        if (!hasDuration) return <Text type="secondary">—</Text>
+        const avg = record.avg_duration_seconds ?? record.min_duration_seconds ?? record.max_duration_seconds ?? 0
+        const min = record.min_duration_seconds ?? avg
+        const max = record.max_duration_seconds ?? avg
+        return (
+          <RangeWhisker
+            min={min}
+            mid={avg}
+            max={max}
+            domainMin={0}
+            domainMax={durationDomainMax}
+            format={formatWhiskerDuration}
+            tone="brand"
+            width={168}
+            ariaLabel={`${record.job_name} 耗时分布：最小 ${formatWhiskerDuration(min)}，均值 ${formatWhiskerDuration(avg)}，最大 ${formatWhiskerDuration(max)}`}
+          />
+        )
+      },
     },
     {
       title: '最近运行',
       dataIndex: 'last_run_at',
       key: 'last_run_at',
-      width: 160,
+      width: 150,
       render: (lastRunAt: string | null) => {
         if (!lastRunAt) return '—'
         return (
-          <Space direction="vertical" size={0}>
+          <Space direction="vertical" size={0} style={{ fontVariantNumeric: 'tabular-nums' }}>
             <Text>{formatTimezone(lastRunAt, 'YYYY-MM-DD')}</Text>
             <Text type="secondary" style={{ fontSize: 12 }}>
               {formatTimezone(lastRunAt, 'HH:mm:ss')}

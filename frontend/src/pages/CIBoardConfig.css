@@ -134,14 +134,14 @@
 }
 
 .ant-tag.cibc-tag--success {
-  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-success) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-success) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-success) 28%, var(--border-subtle));
   color: var(--status-success);
 }
 
 .ant-tag.cibc-tag--brand {
-  background: color-mix(in srgb, var(--brand-500) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--brand-500) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--brand-500) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--brand-500) 28%, var(--border-subtle));
   color: var(--brand-600);
 }
 

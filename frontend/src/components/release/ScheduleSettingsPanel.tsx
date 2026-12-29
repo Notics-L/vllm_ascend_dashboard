@@ -1,6 +1,6 @@
 import { usePermissions } from '../../hooks/usePermissions'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Descriptions, Divider, Empty, Form, Grid, Input, InputNumber, message, Modal, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Table, Typography } from 'antd'
+import { Alert, App, Button, Descriptions, Divider, Empty, Form, Grid, Input, InputNumber, Modal, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Table, Typography } from 'antd'
 import {
   ClockCircleOutlined, DeleteOutlined, RocketOutlined, SaveOutlined,
 } from '@ant-design/icons'
@@ -67,6 +67,7 @@ const PRESET_VALUES = new Set(PRESET_GROUPS.flatMap(g => g.items.map(i => i.valu
 function CronModal({ open, cron, onChange, onClose, title }: {
   open: boolean; cron: string; onChange: (v: string) => void; onClose: () => void; title?: string
 }) {
+  const { message } = App.useApp()
   const [mode, setMode] = useState<'preset' | 'custom' | 'weekly'>('preset')
   const [customHour, setCustomHour] = useState(2)
   const [customMinute, setCustomMinute] = useState(0)
@@ -115,7 +116,7 @@ function CronModal({ open, cron, onChange, onClose, title }: {
   const presetCardStyle = (val: string) => ({
     padding: '8px 14px', borderRadius: 8,
     border: `1.5px solid ${val === selectedPreset ? 'var(--brand-500)' : 'var(--hairline, var(--border-subtle))'}`,
-    background: val === selectedPreset ? 'color-mix(in srgb, var(--brand-600) 12%, transparent)' : 'var(--surface-subtle)',
+    background: val === selectedPreset ? 'color-mix(in oklab, var(--brand-600) 12%, transparent)' : 'var(--surface-subtle)',
     color: val === selectedPreset ? 'var(--brand-text, var(--brand-700))' : 'var(--text-secondary)',
     fontWeight: val === selectedPreset ? 600 : 400,
     cursor: 'pointer', textAlign: 'center' as const, fontSize: 13,
@@ -191,7 +192,7 @@ function CronModal({ open, cron, onChange, onClose, title }: {
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     fontSize: 12, cursor: 'pointer', userSelect: 'none',
                     background: weekDays.includes(idx)
-                      ? 'color-mix(in srgb, var(--brand-600) 16%, transparent)'
+                      ? 'color-mix(in oklab, var(--brand-600) 16%, transparent)'
                       : 'var(--surface-subtle)',
                     color: weekDays.includes(idx) ? 'var(--brand-text, var(--brand-700))' : 'var(--text-tertiary)',
                     border: weekDays.includes(idx)
@@ -225,6 +226,7 @@ function CronModal({ open, cron, onChange, onClose, title }: {
 /* ------------------------------------------------------------------ */
 
 export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: number; workflow_name: string }[] }) {
+  const { message } = App.useApp()
   const canSchedule = usePermissions()('release.schedule')
   const { md: wide } = Grid.useBreakpoint()
   const [loading, setLoading] = useState(true)
@@ -255,7 +257,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [message])
 
   useEffect(() => { load() }, [load])
 
@@ -389,7 +391,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
             {/* 同步模式 */}
             <Descriptions bordered size="small" column={1} style={{ marginBottom: 0 }}
               layout={wide ? 'horizontal' : 'vertical'}
-              labelStyle={{ width: wide ? 180 : undefined, textAlign: 'left' }}>
+              styles={{ label: { width: wide ? 180 : undefined, textAlign: 'left' } }}>
               <Descriptions.Item label={
                 <Space><RocketOutlined style={{ color: 'var(--status-warning)' }} /><span>同步模式</span></Space>
               }>
@@ -555,7 +557,7 @@ export default function ScheduleSettingsPanel({ workflows }: { workflows: { id: 
                 },
                 {
                   title: '触发时间', dataIndex: 'cron_expression', width: 160,
-                  render: (v: string) => <Tag color="purple" style={{ fontSize: 12 }}>{cronToText(v)}</Tag>,
+                  render: (v: string) => <Tag color="geekblue" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{cronToText(v)}</Tag>,
                 },
                 {
                   title: '范围', width: 100, render: (_: unknown, r: ScheduleItem) => {

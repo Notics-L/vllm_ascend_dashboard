@@ -92,26 +92,26 @@
 }
 
 .ant-tag.mbc-tag--success {
-  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-success) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-success) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-success) 28%, var(--border-subtle));
   color: var(--status-success);
 }
 
 .ant-tag.mbc-tag--danger {
-  background: color-mix(in srgb, var(--status-danger) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-danger) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-danger) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-danger) 28%, var(--border-subtle));
   color: var(--status-danger);
 }
 
 .ant-tag.mbc-tag--warning {
-  background: color-mix(in srgb, var(--status-warning) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-warning) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-warning) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-warning) 28%, var(--border-subtle));
   color: var(--status-warning);
 }
 
 .ant-tag.mbc-tag--brand {
-  background: color-mix(in srgb, var(--brand-500) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--brand-500) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--brand-500) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--brand-500) 28%, var(--border-subtle));
   color: var(--brand-600);
 }
 
@@ -327,8 +327,8 @@
   margin: 14px 0 0;
   padding: 10px 12px;
   border-radius: var(--radius-standard, 8px);
-  background: color-mix(in srgb, var(--brand-500) 10%, var(--surface-raised));
-  border: 1px solid color-mix(in srgb, var(--brand-500) 24%, var(--border-subtle));
+  background: color-mix(in oklab, var(--brand-500) 10%, var(--surface-raised));
+  border: 1px solid color-mix(in oklab, var(--brand-500) 24%, var(--border-subtle));
   color: var(--brand-600);
 }
 

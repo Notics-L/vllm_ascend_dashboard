@@ -208,30 +208,30 @@
   --thumb-shadow: 0 0 0 1px var(--thumb-border), 0 1px 2px rgb(18 42 78 / 8%);
 
   /* Accent-derived state colors (1-level, registered on :root) */
-  --accent-wash: color-mix(in srgb, var(--accent-base) 7%, transparent);
-  --accent-nav-active-bg: color-mix(in srgb, var(--accent-base) 7%, transparent);
-  --accent-nav-selected-bg: color-mix(in srgb, var(--accent-base) 10%, transparent);
-  --accent-press-bg: color-mix(in srgb, var(--accent-base) 6%, transparent);
-  --accent-row-focus: color-mix(in srgb, var(--accent-base) 5%, #ffffff);
-  --accent-hover-border: color-mix(in srgb, var(--accent-base) 28%, transparent);
+  --accent-wash: color-mix(in oklab, var(--accent-base) 7%, transparent);
+  --accent-nav-active-bg: color-mix(in oklab, var(--accent-base) 7%, transparent);
+  --accent-nav-selected-bg: color-mix(in oklab, var(--accent-base) 10%, transparent);
+  --accent-press-bg: color-mix(in oklab, var(--accent-base) 6%, transparent);
+  --accent-row-focus: color-mix(in oklab, var(--accent-base) 5%, #ffffff);
+  --accent-hover-border: color-mix(in oklab, var(--accent-base) 28%, transparent);
 
   /* Canvas wash (used by auth surface) follows the accent cleanly. */
   --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0, var(--accent-wash), transparent 70%);
   --overlay-mask: rgb(15 23 42 / 38%);
 
-  --action-blue-top: color-mix(in srgb, var(--accent-base) 80%, #ffffff);
-  --action-blue-bottom: color-mix(in srgb, var(--accent-base) 88%, #000000);
-  --action-blue-hover-top: color-mix(in srgb, var(--accent-base) 70%, #ffffff);
-  --action-blue-hover-mid: color-mix(in srgb, var(--accent-base) 90%, #ffffff);
-  --action-blue-hover-bottom: color-mix(in srgb, var(--accent-base) 94%, #000000);
-  --action-blue-active-top: color-mix(in srgb, var(--accent-base) 86%, #ffffff);
-  --action-blue-active-mid: color-mix(in srgb, var(--accent-base) 94%, #000000);
-  --action-blue-active-bottom: color-mix(in srgb, var(--accent-base) 82%, #000000);
+  --action-blue-top: color-mix(in oklab, var(--accent-base) 80%, #ffffff);
+  --action-blue-bottom: color-mix(in oklab, var(--accent-base) 88%, #000000);
+  --action-blue-hover-top: color-mix(in oklab, var(--accent-base) 70%, #ffffff);
+  --action-blue-hover-mid: color-mix(in oklab, var(--accent-base) 90%, #ffffff);
+  --action-blue-hover-bottom: color-mix(in oklab, var(--accent-base) 94%, #000000);
+  --action-blue-active-top: color-mix(in oklab, var(--accent-base) 86%, #ffffff);
+  --action-blue-active-mid: color-mix(in oklab, var(--accent-base) 94%, #000000);
+  --action-blue-active-bottom: color-mix(in oklab, var(--accent-base) 82%, #000000);
   --action-blue: linear-gradient(165deg, var(--action-blue-top), var(--accent-base) 48%, var(--action-blue-bottom));
   --action-blue-hover: linear-gradient(165deg, var(--action-blue-hover-top), var(--action-blue-hover-mid) 48%, var(--action-blue-hover-bottom));
   --action-blue-active: linear-gradient(165deg, var(--action-blue-active-top), var(--action-blue-active-mid) 48%, var(--action-blue-active-bottom));
-  --action-shadow-near: color-mix(in srgb, var(--accent-base) 24%, transparent);
-  --action-shadow-far: color-mix(in srgb, var(--accent-base) 14%, transparent);
+  --action-shadow-near: color-mix(in oklab, var(--accent-base) 24%, transparent);
+  --action-shadow-far: color-mix(in oklab, var(--accent-base) 14%, transparent);
   --action-shadow: inset 0 1px 1px rgb(255 255 255 / 32%),
     0 1px 2px var(--action-shadow-near),
     0 2px 6px var(--action-shadow-far);
@@ -297,7 +297,7 @@
   --border-divider: #ebf0f7;
   --border-subtle: #e2e9f2;
   --border-strong: #c8d4e4;
-  --border-focus: color-mix(in srgb, var(--accent-base) 20%, transparent);
+  --border-focus: color-mix(in oklab, var(--accent-base) 20%, transparent);
 
   /* Scrollbar scale (WCAG 1.4.11 >= 3:1 non-text contrast against surface tokens) */
   --scrollbar-thumb: #7588a3;
@@ -464,26 +464,26 @@
   --field-shadow: inset 0 1px 2px rgb(2 6 16 / 24%);
 
   /* Accent derivations on dark surfaces (1-level direct from --accent-base) */
-  --brand-50: color-mix(in srgb, var(--accent-base) 12%, #192538);
-  --brand-100: color-mix(in srgb, var(--accent-base) 20%, #192538);
-  --brand-200: color-mix(in srgb, var(--accent-base) 34%, #192538);
-  --brand-500: color-mix(in srgb, var(--accent-base) 62%, #ffffff);
-  --brand-600: color-mix(in srgb, var(--accent-base) 48%, #ffffff);
-  --brand-700: color-mix(in srgb, var(--accent-base) 34%, #ffffff);
+  --brand-50: color-mix(in oklab, var(--accent-base) 12%, #192538);
+  --brand-100: color-mix(in oklab, var(--accent-base) 20%, #192538);
+  --brand-200: color-mix(in oklab, var(--accent-base) 34%, #192538);
+  --brand-500: color-mix(in oklab, var(--accent-base) 62%, #ffffff);
+  --brand-600: color-mix(in oklab, var(--accent-base) 48%, #ffffff);
+  --brand-700: color-mix(in oklab, var(--accent-base) 34%, #ffffff);
   --brand-text: var(--brand-700);
-  --focus-ring: color-mix(in srgb, var(--accent-base) 53%, #ffffff);
-  --action-blue-top: color-mix(in srgb, var(--accent-base) 82%, #ffffff);
-  --action-blue-bottom: color-mix(in srgb, var(--accent-base) 86%, #000000);
-  --action-blue-hover-top: color-mix(in srgb, var(--accent-base) 72%, #ffffff);
-  --action-blue-hover-mid: color-mix(in srgb, var(--accent-base) 88%, #ffffff);
-  --action-blue-hover-bottom: color-mix(in srgb, var(--accent-base) 94%, #000000);
-  --action-blue-active-top: color-mix(in srgb, var(--accent-base) 88%, #ffffff);
-  --action-blue-active-mid: color-mix(in srgb, var(--accent-base) 94%, #000000);
-  --action-blue-active-bottom: color-mix(in srgb, var(--accent-base) 80%, #000000);
+  --focus-ring: color-mix(in oklab, var(--accent-base) 53%, #ffffff);
+  --action-blue-top: color-mix(in oklab, var(--accent-base) 82%, #ffffff);
+  --action-blue-bottom: color-mix(in oklab, var(--accent-base) 86%, #000000);
+  --action-blue-hover-top: color-mix(in oklab, var(--accent-base) 72%, #ffffff);
+  --action-blue-hover-mid: color-mix(in oklab, var(--accent-base) 88%, #ffffff);
+  --action-blue-hover-bottom: color-mix(in oklab, var(--accent-base) 94%, #000000);
+  --action-blue-active-top: color-mix(in oklab, var(--accent-base) 88%, #ffffff);
+  --action-blue-active-mid: color-mix(in oklab, var(--accent-base) 94%, #000000);
+  --action-blue-active-bottom: color-mix(in oklab, var(--accent-base) 80%, #000000);
   --action-blue: linear-gradient(165deg, var(--action-blue-top), var(--accent-base) 50%, var(--action-blue-bottom));
   --action-blue-hover: linear-gradient(165deg, var(--action-blue-hover-top), var(--action-blue-hover-mid) 50%, var(--action-blue-hover-bottom));
   --action-blue-active: linear-gradient(165deg, var(--action-blue-active-top), var(--action-blue-active-mid) 50%, var(--action-blue-active-bottom));
-  --action-shadow-near: color-mix(in srgb, var(--accent-base) 30%, transparent);
+  --action-shadow-near: color-mix(in oklab, var(--accent-base) 30%, transparent);
   --action-shadow: inset 0 1px 1px rgb(255 255 255 / 22%), inset 0 -2px 5px rgb(0 0 0 / 22%),
     0 2px 10px var(--action-shadow-near);
 
@@ -498,15 +498,15 @@
   --control-border-hover: rgb(255 255 255 / 28%);
   --control-shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(2 6 16 / 26%);
   --track-surface: #0f1725;
-  --thumb-surface: color-mix(in srgb, var(--accent-base) 18%, #202f46);
-  --thumb-border: color-mix(in srgb, var(--accent-base) 36%, transparent);
+  --thumb-surface: color-mix(in oklab, var(--accent-base) 18%, #202f46);
+  --thumb-border: color-mix(in oklab, var(--accent-base) 36%, transparent);
   --thumb-shadow: 0 0 0 1px var(--thumb-border), 0 1px 2px rgb(2 6 16 / 30%);
-  --accent-wash: color-mix(in srgb, var(--accent-base) 14%, transparent);
-  --accent-nav-active-bg: color-mix(in srgb, var(--accent-base) 14%, transparent);
-  --accent-nav-selected-bg: color-mix(in srgb, var(--accent-base) 14%, transparent);
-  --accent-press-bg: color-mix(in srgb, var(--accent-base) 10%, transparent);
+  --accent-wash: color-mix(in oklab, var(--accent-base) 14%, transparent);
+  --accent-nav-active-bg: color-mix(in oklab, var(--accent-base) 14%, transparent);
+  --accent-nav-selected-bg: color-mix(in oklab, var(--accent-base) 14%, transparent);
+  --accent-press-bg: color-mix(in oklab, var(--accent-base) 10%, transparent);
   --accent-row-focus: rgba(255, 255, 255, 0.048);
-  --accent-hover-border: color-mix(in srgb, var(--accent-base) 44%, transparent);
+  --accent-hover-border: color-mix(in oklab, var(--accent-base) 44%, transparent);
   --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0, var(--accent-wash), transparent 70%);
   --overlay-mask: rgb(4 9 18 / 64%);
 
@@ -525,7 +525,7 @@
   --border-subtle: rgba(255, 255, 255, 0.11);
   --border-strong: rgba(255, 255, 255, 0.21);
   --border-default: var(--border-subtle);
-  --border-focus: color-mix(in srgb, var(--accent-base) 36%, transparent);
+  --border-focus: color-mix(in oklab, var(--accent-base) 36%, transparent);
 
   /* Scrollbar scale (Dark — >= 3:1 against dark surfaces) */
   --scrollbar-thumb: #6e83a3;

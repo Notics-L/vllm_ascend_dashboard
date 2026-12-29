@@ -2,8 +2,8 @@ import { usePermissions } from '../hooks/usePermissions'
 import { responseErrorText } from '../utils/requestError'
 import { useMemo, useState } from 'react'
 import {
-  Button, Card, Col, Empty, Form, Input, InputNumber, Modal, Popconfirm, Row, Segmented, Select, Space,
-  Switch, Table, Tag, Typography, message, Divider, Radio,
+  App, Button, Card, Col, Empty, Form, Input, InputNumber, Modal, Popconfirm, Row, Segmented, Select, Space,
+  Switch, Table, Tag, Typography, Divider, Radio,
 } from 'antd'
 import {
   DeleteOutlined, EditOutlined, HistoryOutlined, PlusOutlined, MinusCircleOutlined,
@@ -13,6 +13,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
 import dayjs from 'dayjs'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
+import { EChartBox, type EChartsOption } from '../components/charts/EChartBox'
+import { useChartPalette } from '../utils/chartPalette'
 import {
   AlertRule, AlertRuleCreate, AlertRuleUpdate, AlertCondition, AlertHistory,
   METRIC_FIELD_OPTIONS, OPERATOR_OPTIONS,
@@ -24,9 +26,14 @@ const { Text } = Typography
 
 type RuleStatusFilter = 'all' | 'enabled' | 'disabled'
 
+const MONO_FONT_FAMILY =
+  "var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace)"
+
 const newCondition = (): AlertCondition => ({ metric_field: 'npu_utilization', operator: '>', threshold: 0, is_exclude: false })
 
 function AlertRulesManagement() {
+  const { message } = App.useApp()
+  const palette = useChartPalette()
   const can = usePermissions()
   const queryClient = useQueryClient()
   const [form] = Form.useForm()
@@ -179,26 +186,207 @@ function AlertRulesManagement() {
     setClusterFilter(undefined)
   }
 
+  const historyRule = useMemo(
+    () => rules.find(r => r.id === historyRuleId) ?? null,
+    [rules, historyRuleId],
+  )
+
+  const historyThresholds = useMemo(() => {
+    if (!historyRule) return [] as Array<{ threshold: number; label: string }>
+    const seen = new Set<number>()
+    const items: Array<{ threshold: number; label: string }> = []
+    for (const group of historyRule.groups || []) {
+      for (const cond of group.conditions || []) {
+        if (
+          typeof cond.threshold === 'number' &&
+          Number.isFinite(cond.threshold) &&
+          !seen.has(cond.threshold)
+        ) {
+          seen.add(cond.threshold)
+          items.push({
+            threshold: cond.threshold,
+            label: `${cond.operator} ${cond.threshold}`,
+          })
+        }
+      }
+    }
+    return items
+  }, [historyRule])
+
+  const historyTimelineOption = useMemo<EChartsOption | null>(() => {
+    if (!ruleHistories.length) return null
+    const sorted = [...ruleHistories].sort(
+      (a, b) => dayjs(a.triggered_at).valueOf() - dayjs(b.triggered_at).valueOf(),
+    )
+    const xLabels = sorted.map(item => dayjs(item.triggered_at).format('MM-DD HH:mm'))
+    const numericValues = sorted
+      .map(item => item.actual_value)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    const allY = [...numericValues, ...historyThresholds.map(item => item.threshold)]
+    const rawMin = allY.length ? Math.min(...allY) : 0
+    const rawMax = allY.length ? Math.max(...allY) : 100
+    const span = rawMax - rawMin
+    const pad = span > 0 ? span * 0.18 : Math.max(Math.abs(rawMax) * 0.15, 1)
+    const yMin = rawMin >= 0 ? Math.max(0, Math.floor(rawMin - pad)) : Math.floor(rawMin - pad)
+    const yMax = Math.ceil(rawMax + pad)
+
+    return {
+      animation: false,
+      grid: { top: 20, right: 20, bottom: 24, left: 46 },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: palette.text, fontSize: 12 },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [params]
+          const first = list[0] as { dataIndex?: number } | undefined
+          const idx = first?.dataIndex ?? -1
+          const rec = sorted[idx]
+          if (!rec) return ''
+          const scope = [rec.cluster_name, rec.node_name].filter(Boolean).join(' / ') || '全局'
+          const notifyText = rec.notification_sent ? '已通知' : '通知失败'
+          return [
+            `<div style="font-variant-numeric:tabular-nums">`,
+            `<div style="font-weight:600;margin-bottom:4px">${dayjs(rec.triggered_at).format('YYYY-MM-DD HH:mm:ss')}</div>`,
+            `<div>实际值：<strong style="color:${palette.danger}">${rec.actual_value}</strong></div>`,
+            `<div style="color:${palette.textSecondary};font-size:11px;margin-top:2px">${scope} · ${notifyText}</div>`,
+            `</div>`,
+          ].join('')
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: xLabels,
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisTick: { show: false },
+        axisLabel: { color: palette.textSecondary, fontSize: 11 },
+      },
+      yAxis: {
+        type: 'value',
+        min: yMin,
+        max: yMax,
+        splitNumber: 3,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: palette.textSecondary, fontSize: 11 },
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+      },
+      series: [
+        {
+          name: '实际值',
+          type: 'line',
+          showSymbol: true,
+          symbolSize: 7,
+          lineStyle: { color: palette.danger, width: 1.75 },
+          areaStyle: {
+            color: palette.isDark
+              ? 'rgba(251, 100, 115, 0.14)'
+              : 'rgba(224, 46, 61, 0.10)',
+          },
+          data: sorted.map(item => ({
+            value: item.actual_value,
+            symbol: item.notification_sent ? 'circle' : 'diamond',
+            itemStyle: {
+              color: item.notification_sent ? palette.danger : palette.warning,
+              borderColor: palette.surface,
+              borderWidth: 1.5,
+            },
+          })),
+          markLine: historyThresholds.length > 0
+            ? {
+                symbol: ['none', 'none'],
+                silent: true,
+                lineStyle: { color: palette.warning, type: 'dashed', width: 1.5 },
+                label: {
+                  position: 'insideEndTop',
+                  color: palette.warningInk,
+                  fontSize: 11,
+                  formatter: (p: { name?: string }) => p.name || '',
+                },
+                data: historyThresholds.map(item => ({
+                  yAxis: item.threshold,
+                  name: `阈值 ${item.label}`,
+                })),
+              }
+            : undefined,
+        },
+      ],
+    }
+  }, [ruleHistories, historyThresholds, palette])
+
   const rulesColumns: ColumnsType<AlertRule> = [
     { title: '名称', dataIndex: 'name', width: 160 },
-    { title: '条件', width: 280, render: (_, r) => (
-      <Space size={[4, 4]} wrap>
+    { title: '条件', width: 300, render: (_, r) => (
+      <Space size={[6, 6]} wrap>
         {(r.groups || []).map((g, gi) => (
-          <Tag bordered={false} key={gi} color="blue" style={{ marginBottom: 2, marginInlineEnd: 0 }}>
-            {gi > 0 && <Text type="secondary" style={{ fontSize: 10 }}>AND </Text>}
+          <span
+            key={gi}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 4,
+              padding: '2px 8px',
+              borderRadius: 6,
+              background: 'var(--surface-subtle)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-primary)',
+              fontFamily: MONO_FONT_FAMILY,
+              fontSize: 12,
+              lineHeight: '18px',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {gi > 0 && (
+              <span style={{ color: 'var(--text-tertiary)', fontSize: 10, fontWeight: 600 }}>
+                AND
+              </span>
+            )}
             {g.conditions.map((c, ci) => (
-              <span key={ci}>
-                {ci > 0 && <Text style={{ fontSize: 10 }}>{g.logic === 'OR' ? ' OR ' : ' AND '}</Text>}
-                {c.is_exclude ? <Text type="danger">NOT </Text> : null}
-                {fm(c.metric_field)}{c.operator}{c.threshold}
+              <span key={ci} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                {ci > 0 && (
+                  <span style={{ color: 'var(--text-tertiary)', fontSize: 10, fontWeight: 600 }}>
+                    {g.logic === 'OR' ? 'OR' : 'AND'}
+                  </span>
+                )}
+                {c.is_exclude ? (
+                  <span style={{ color: 'var(--danger-ink)', fontWeight: 600 }}>NOT</span>
+                ) : null}
+                <span style={{ color: 'var(--text-secondary)' }}>{fm(c.metric_field)}</span>
+                <span style={{ color: 'var(--brand-700)', fontWeight: 600 }}>{c.operator}</span>
+                <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{c.threshold}</span>
               </span>
             ))}
-          </Tag>
+          </span>
         ))}
       </Space>
     )},
     { title: '集群', dataIndex: 'cluster_id', width: 110, render: v => v ? <Tag bordered={false} color="green">{clusterNameById.get(v) || v}</Tag> : <Tag bordered={false} color="blue">全部</Tag> },
-    { title: '节点', dataIndex: 'node_name', width: 150, render: v => v ? <Tag bordered={false} color="purple">{v}</Tag> : <Text type="secondary">集群级</Text> },
+    {
+      title: '节点',
+      dataIndex: 'node_name',
+      width: 150,
+      render: v => v ? (
+        <Tag
+          bordered={false}
+          style={{
+            background: 'var(--merged-surface)',
+            color: 'var(--merged-ink)',
+            border: '1px solid var(--merged-border)',
+            fontFamily: MONO_FONT_FAMILY,
+            fontSize: 12,
+            fontVariantNumeric: 'tabular-nums',
+            marginInlineEnd: 0,
+          }}
+        >
+          {v}
+        </Tag>
+      ) : (
+        <Text type="secondary">集群级</Text>
+      ),
+    },
     { title: '启用', dataIndex: 'enabled', width: 60, render: v => <Tag bordered={false} color={v ? 'green' : 'default'}>{v ? '是' : '否'}</Tag> },
     { title: '上次触发', dataIndex: 'last_triggered_at', width: 130, render: v => v ? <span style={{ fontVariantNumeric: 'tabular-nums' }}>{dayjs(v).format('MM-DD HH:mm')}</span> : <Text type="secondary">-</Text> },
     {
@@ -467,23 +655,78 @@ function AlertRulesManagement() {
       </Modal>
 
       {/* History Modal */}
-      <Modal title="告警触发历史" open={historyModalOpen} onCancel={() => { setHistoryModalOpen(false); setHistoryRuleId(null) }} footer={null} width={960}>
-        <div style={{ position: 'relative' }} aria-busy={historyFetching || undefined}>
+      <Modal
+        title={historyRule ? `告警触发历史 · ${historyRule.name}` : '告警触发历史'}
+        open={historyModalOpen}
+        onCancel={() => { setHistoryModalOpen(false); setHistoryRuleId(null) }}
+        footer={null}
+        width={960}
+        destroyOnHidden
+      >
+        <div className="ws-stack ws-stack--sm" style={{ position: 'relative' }} aria-busy={historyFetching || undefined}>
           {historyFetching && ruleHistories.length > 0 && <RefreshProgress label="正在刷新触发历史" />}
           {historyLoading && ruleHistories.length === 0 ? (
             <LoadingState layout="section" label="正在加载触发历史…" />
           ) : (
-            <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="告警触发历史列表">
-              <Table<AlertHistory>
-                className="workspace-table"
-                rowKey="id"
-                dataSource={ruleHistories}
-                columns={historyColumns}
-                pagination={{ pageSize: 10 }}
-                scroll={ruleHistories.length > 0 ? { x: 700 } : undefined}
-                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无触发记录" style={{ padding: '24px 0' }} /> }}
-              />
-            </div>
+            <>
+              {historyTimelineOption && (
+                <div
+                  style={{
+                    padding: '10px 12px 6px',
+                    borderRadius: 8,
+                    background: 'var(--surface-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      marginBottom: 4,
+                      fontSize: 12,
+                      color: 'var(--text-secondary)',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    <span>触发时序趋势（共 {ruleHistories.length} 次）</span>
+                    {historyThresholds.length > 0 && (
+                      <span
+                        style={{
+                          fontFamily: MONO_FONT_FAMILY,
+                          fontSize: 11,
+                          padding: '1px 7px',
+                          borderRadius: 6,
+                          background: 'var(--warning-surface)',
+                          border: '1px solid var(--warning-border)',
+                          color: 'var(--warning-ink)',
+                        }}
+                      >
+                        阈值线：{historyThresholds.map(item => item.label).join(' / ')}
+                      </span>
+                    )}
+                  </div>
+                  <EChartBox
+                    option={historyTimelineOption}
+                    height={120}
+                    ariaLabel={`告警规则 ${historyRule?.name ?? ''} 触发时序图，共 ${ruleHistories.length} 条记录`}
+                  />
+                </div>
+              )}
+              <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="告警触发历史列表">
+                <Table<AlertHistory>
+                  className="workspace-table"
+                  rowKey="id"
+                  dataSource={ruleHistories}
+                  columns={historyColumns}
+                  pagination={{ pageSize: 10 }}
+                  scroll={ruleHistories.length > 0 ? { x: 700 } : undefined}
+                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无触发记录" style={{ padding: '24px 0' }} /> }}
+                />
+              </div>
+            </>
           )}
         </div>
       </Modal>

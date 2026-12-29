@@ -1,8 +1,9 @@
 import { errorText, responseErrorText } from '../utils/requestError'
 import { usePermissions } from '../hooks/usePermissions'
 import { useQuery } from '@tanstack/react-query'
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from 'react'
 import {
+  App,
   Card,
   Tabs,
   Space,
@@ -13,7 +14,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  message,
   Alert,
   Typography,
   Timeline,
@@ -34,6 +34,7 @@ import {
   ClockCircleOutlined,
   PlusOutlined
 } from '@ant-design/icons'
+import { GeometricStatusGlyph, type GeometricStatus } from '../components/charts/primitives'
 import { getDashboardConfig, updateModelSupportMatrix, getForceMergeRecords, type ModelSupportEntry, type ProjectDashboardConfig } from '../services/projectDashboard'
 import dayjs from 'dayjs'
 import type { ColumnsType } from 'antd/es/table'
@@ -74,20 +75,49 @@ const DEFAULT_FEATURE_COLUMNS: FeatureColumn[] = [
 
 // 预定义的特性选项
 
-// 支持状态选项
-const SUPPORT_OPTIONS = [
-  { value: 'supported', label: '✅ 支持', color: 'var(--status-success)' },
-  { value: 'experimental', label: '🔵 实验', color: 'var(--status-warning)' },
-  { value: 'not_supported', label: '❌ 不支持', color: 'var(--status-danger)' },
-  { value: 'untested', label: '🟡 未测试', color: 'var(--border-strong)' },
+// 支持状态选项（几何双编码，禁止 OS 原生状态 Emoji）
+const SUPPORT_OPTIONS: Array<{
+  value: string
+  glyphStatus: GeometricStatus
+  label: ReactNode
+}> = [
+  {
+    value: 'supported',
+    glyphStatus: 'supported',
+    label: <GeometricStatusGlyph status="supported" label="支持" size={14} />,
+  },
+  {
+    value: 'experimental',
+    glyphStatus: 'experimental',
+    label: <GeometricStatusGlyph status="experimental" label="实验" size={14} />,
+  },
+  {
+    value: 'not_supported',
+    glyphStatus: 'unsupported',
+    label: <GeometricStatusGlyph status="unsupported" label="不支持" size={14} />,
+  },
+  {
+    value: 'untested',
+    glyphStatus: 'untested',
+    label: <GeometricStatusGlyph status="untested" label="未测试" size={14} />,
+  },
 ]
 
 function readOnlyCell(value: ModelSupportEntry[string]) {
-  if (typeof value === 'boolean') return value ? '支持' : '不支持'
+  if (typeof value === 'boolean') {
+    return (
+      <GeometricStatusGlyph
+        status={value ? 'supported' : 'unsupported'}
+        label={value ? '支持' : '不支持'}
+        size={14}
+      />
+    )
+  }
   return value === '' || value == null ? '—' : value
 }
 
 function ProjectBoardConfig() {
+  const { message, modal } = App.useApp()
   const can = usePermissions()
   const canEditMatrix = can('project.matrix')
   const canViewHistory = can('project.merge_history')
@@ -129,12 +159,7 @@ function ProjectBoardConfig() {
     [modelEntries],
   )
 
-  // 加载配置
-  useEffect(() => {
-    loadConfigs()
-  }, [])
-
-  const loadConfigs = async () => {
+  const loadConfigs = useCallback(async () => {
     setConfigsLoading(true)
     try {
       const data = await getDashboardConfig()
@@ -144,7 +169,12 @@ function ProjectBoardConfig() {
     } finally {
       setConfigsLoading(false)
     }
-  }
+  }, [message])
+
+  // 加载配置
+  useEffect(() => {
+    void loadConfigs()
+  }, [loadConfigs])
 
   // 当切换到模型 tab 或配置更新时加载模型矩阵（存在未保存修改时不覆盖）
   useEffect(() => {
@@ -265,7 +295,7 @@ function ProjectBoardConfig() {
   // 删除特性列
   const handleDeleteFeature = (key: string) => {
     const feature = featureColumns.find(f => f.key === key)
-    Modal.confirm({
+    modal.confirm({
       title: '确认删除',
       content: `确定要删除特性列"${feature?.title}"吗？该操作会从所有模型数据中删除此字段。`,
       okText: '确定',
@@ -335,7 +365,7 @@ function ProjectBoardConfig() {
 
   // 重置为默认特性列
   const handleResetFeatures = () => {
-    Modal.confirm({
+    modal.confirm({
       title: '确认重置',
       content: '确定要重置为默认特性列吗？自定义的特性列将丢失。',
       okText: '确定',
@@ -888,7 +918,7 @@ function ProjectBoardConfig() {
               >
                 <Select
                   options={[
-                    { label: '切换按钮 (✅/❌/⚪)', value: 'toggle' },
+                    { label: '切换按钮（支持 / 不支持 / 未设置）', value: 'toggle' },
                     { label: '多选下拉', value: 'multiSelect' },
                     { label: '文本输入', value: 'input' },
                   ]}
@@ -976,16 +1006,25 @@ function FeatureToggle({ value, onChange }: { value: boolean | null | undefined;
     else onChange(true)
   }
 
-  const display = value === true ? '✅' : value === false ? '❌' : '⚪'
+  const glyphStatus: GeometricStatus =
+    value === true ? 'supported' : value === false ? 'unsupported' : 'untested'
+  const statusHint =
+    value === true
+      ? '支持（点击切换为不支持）'
+      : value === false
+        ? '不支持（点击切换为未设置）'
+        : '未设置（点击切换为支持）'
 
   return (
     <Button
       block
       size="small"
       onClick={handleClick}
-      className={`pbc-feature-toggle${value === null ? ' pbc-feature-toggle--unset' : ''}`}
+      title={statusHint}
+      aria-label={statusHint}
+      className={`pbc-feature-toggle${value == null ? ' pbc-feature-toggle--unset' : ''}`}
     >
-      {display}
+      <GeometricStatusGlyph status={glyphStatus} size={14} ariaLabel={statusHint} />
     </Button>
   )
 }

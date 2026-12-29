@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState, type CSSProperties } from 'react'
 import dayjs from 'dayjs'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -12,6 +12,7 @@ import {
   Space,
   Spin,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd'
 import { DownOutlined, LinkOutlined, ReloadOutlined, UpOutlined } from '@ant-design/icons'
@@ -23,9 +24,11 @@ import {
   type ArchiveRecord,
   type LineageBatch,
   type LineageGroup,
+  type LineageSmokeRun,
   type MonitorPublicationImage,
 } from '../services/imageBuildMonitor'
 import { usePermissions } from '../hooks/usePermissions'
+import { GeometricStatusGlyph, type GeometricStatus } from './charts/primitives'
 
 const { Text } = Typography
 
@@ -306,6 +309,203 @@ function ArchiveBadge({ archived, allGreen, buildStatus }: {
   return <Tag>配套未完成</Tag>
 }
 
+function mapGateGlyphStatus(status: string | null | undefined, success?: boolean): GeometricStatus {
+  const value = (status || '').toLowerCase()
+  if (success || value === 'success' || value === 'completed') return 'verified'
+  if (value === 'failure' || value === 'timed_out' || value === 'startup_failure') return 'unsupported'
+  if (['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(value)) return 'partial'
+  if (value === 'cancelled' || value === 'skipped') return 'empty'
+  return 'untested'
+}
+
+function gatePillStyle(glyph: GeometricStatus): CSSProperties {
+  const base: CSSProperties = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 5,
+    padding: '2px 8px',
+    borderRadius: 6,
+    fontSize: 12,
+    lineHeight: '18px',
+    fontWeight: 500,
+    fontVariantNumeric: 'tabular-nums',
+    textDecoration: 'none',
+    whiteSpace: 'nowrap',
+  }
+  if (glyph === 'verified' || glyph === 'supported') {
+    return {
+      ...base,
+      background: 'var(--success-surface)',
+      border: '1px solid var(--success-border)',
+      color: 'var(--success-ink)',
+    }
+  }
+  if (glyph === 'unsupported' || glyph === 'conflict') {
+    return {
+      ...base,
+      background: 'var(--danger-surface)',
+      border: '1px solid var(--danger-border)',
+      color: 'var(--danger-ink)',
+    }
+  }
+  if (glyph === 'partial') {
+    return {
+      ...base,
+      background: 'var(--warning-surface)',
+      border: '1px solid var(--warning-border)',
+      color: 'var(--warning-ink)',
+    }
+  }
+  return {
+    ...base,
+    background: 'var(--surface-subtle)',
+    border: '1px solid var(--border-subtle)',
+    color: 'var(--text-secondary)',
+  }
+}
+
+function formatSmokeGateLabel(smoke: LineageSmokeRun): string {
+  if (smoke.image_target) return smoke.image_target.toUpperCase()
+  return smoke.workflow_name.length > 18
+    ? `${smoke.workflow_name.slice(0, 17)}…`
+    : smoke.workflow_name
+}
+
+function ReleaseGateStrip({
+  batch,
+  imageCount,
+  expanded,
+}: {
+  batch: LineageBatch
+  imageCount: number
+  expanded: boolean
+}) {
+  const buildGlyph = mapGateGlyphStatus(batch.build_run.status)
+  const smokeRuns = batch.smoke_runs ?? []
+  const smokePassed = smokeRuns.filter(
+    (item) => item.success || ['success', 'completed'].includes((item.status || '').toLowerCase()),
+  ).length
+  const archiveGlyph: GeometricStatus = batch.archived
+    ? 'verified'
+    : batch.all_green
+      ? 'supported'
+      : buildGlyph === 'unsupported'
+        ? 'unsupported'
+        : 'untested'
+
+  const buildPillContent = (
+    <>
+      <GeometricStatusGlyph status={buildGlyph} size={13} ariaLabel={`构建：${statusLabel(batch.build_run.status)}`} />
+      <span>构建 · {statusLabel(batch.build_run.status)}</span>
+    </>
+  )
+
+  return (
+    <div
+      role="group"
+      aria-label="发布门禁流水线"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '6px 8px',
+        paddingBottom: expanded ? 12 : 0,
+        marginBottom: expanded ? 14 : 0,
+        borderBottom: expanded ? '1px solid var(--border-divider)' : 'none',
+      }}
+    >
+      <Tooltip title={`镜像构建 #${batch.build_run.github_run_id} · ${statusLabel(batch.build_run.status)}`}>
+        {batch.build_run.url ? (
+          <a
+            href={batch.build_run.url}
+            target="_blank"
+            rel="noreferrer"
+            style={gatePillStyle(buildGlyph)}
+          >
+            {buildPillContent}
+          </a>
+        ) : (
+          <span style={gatePillStyle(buildGlyph)}>{buildPillContent}</span>
+        )}
+      </Tooltip>
+
+      <span aria-hidden="true" style={{ color: 'var(--text-tertiary)', fontSize: 12 }}>→</span>
+
+      {smokeRuns.length > 0 ? (
+        <>
+          <span
+            style={{
+              fontSize: 12,
+              color: 'var(--text-tertiary)',
+              fontVariantNumeric: 'tabular-nums',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            冒烟 {smokePassed}/{smokeRuns.length}
+          </span>
+          {smokeRuns.map((smoke) => {
+            const smokeGlyph = mapGateGlyphStatus(smoke.status, smoke.success)
+            const hasNote = smoke.required === false || smoke.image_bound === false
+            const tipLines = [
+              smoke.workflow_name,
+              `状态：${statusLabel(smoke.status)}`,
+              smoke.required ? '必选归档门禁' : '可选冒烟',
+              smoke.image_bound === false ? '未绑定本次构建镜像' : null,
+              smoke.github_run_id ? `Run #${smoke.github_run_id}` : null,
+            ].filter(Boolean).join(' · ')
+            const label = formatSmokeGateLabel(smoke)
+            const content = (
+              <>
+                <GeometricStatusGlyph
+                  status={smokeGlyph}
+                  hasNote={hasNote}
+                  size={13}
+                  ariaLabel={`${label}：${statusLabel(smoke.status)}`}
+                />
+                <span>{label}</span>
+              </>
+            )
+            return (
+              <Tooltip key={`${smoke.target_id}-${smoke.github_run_id ?? smoke.workflow_name}`} title={tipLines}>
+                {smoke.url ? (
+                  <a
+                    href={smoke.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={gatePillStyle(smokeGlyph)}
+                  >
+                    {content}
+                  </a>
+                ) : (
+                  <span style={gatePillStyle(smokeGlyph)}>{content}</span>
+                )}
+              </Tooltip>
+            )
+          })}
+        </>
+      ) : (
+        <span style={gatePillStyle('untested')}>
+          <GeometricStatusGlyph status="untested" size={13} ariaLabel="暂无冒烟记录" />
+          <span>无冒烟门禁</span>
+        </span>
+      )}
+
+      <span aria-hidden="true" style={{ color: 'var(--text-tertiary)', fontSize: 12 }}>→</span>
+
+      <span style={gatePillStyle(archiveGlyph)}>
+        <GeometricStatusGlyph
+          status={archiveGlyph}
+          size={13}
+          ariaLabel={batch.archived ? '已归档' : batch.all_green ? '全绿待归档' : '未归档'}
+        />
+        <span>
+          {batch.archived ? '已归档' : batch.all_green ? '待归档' : '未归档'} · {imageCount} 镜像
+        </span>
+      </span>
+    </div>
+  )
+}
+
 interface BatchCardProps {
   batch: LineageBatch
   group: LineageGroup
@@ -322,16 +522,17 @@ function BatchCard({ batch, group, archivedAt, defaultOpen = false }: BatchCardP
       key={`${group.build_target_id}-${batch.build_run.github_run_id}`}
       size="small"
       style={{ marginBottom: 16 }}
+      styles={{ body: { padding: open ? '12px 16px 16px' : '10px 16px' } }}
       title={
         <Space wrap size={8}>
-          <span style={{ fontWeight: 700 }}>{batch.archive_date}</span>
+          <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{batch.archive_date}</span>
           <Tag>{batch.branch}</Tag>
           <ArchiveBadge
             archived={batch.archived}
             allGreen={batch.all_green}
             buildStatus={batch.build_run.status}
           />
-          <Text type="secondary" style={{ fontSize: 12 }}>
+          <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
             {images.length} 镜像
           </Text>
         </Space>
@@ -358,6 +559,7 @@ function BatchCard({ batch, group, archivedAt, defaultOpen = false }: BatchCardP
         </Space>
       }
     >
+      <ReleaseGateStrip batch={batch} imageCount={images.length} expanded={open} />
       {open && (
         <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>

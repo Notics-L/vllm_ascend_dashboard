@@ -1,12 +1,13 @@
 import { usePermissions } from '../hooks/usePermissions'
-import { useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Card, Drawer, Empty, Input, Popover, Progress, Select, Space, Statistic, Tag, Typography, message } from 'antd'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { Alert, App, Button, Card, Drawer, Empty, Input, Select, Space, Statistic, Tag, Typography } from 'antd'
 import dayjs from 'dayjs'
-import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import CIBuildTimeRange, { type CIBuildTimeRangeValue } from '../components/CIBuildTimeRange'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import { rechartsAxisProps, rechartsGridProps, useChartTheme } from '../components/charts/chartTheme'
+import { BulletTrack } from '../components/charts/primitives'
 import { type OccupancyTrendPoint, type OccupancyRun, type OccupancyView, getOccupancyAnalysis, getOccupancyDetails, getOccupancyOptions, getOccupancyTrend, refreshOccupancySnapshot } from '../services/npuOccupancy'
 
 const { Text } = Typography
@@ -39,32 +40,25 @@ function RunProject({ run }: { run: OccupancyRun }) {
   return <span title={projects.join(', ')}>{projects.join(', ') || '-'}</span>
 }
 
-function RunNodes({ run }: { run: OccupancyRun }) {
-  const nodes = [...new Set(run.tasks.map(task => task.node_ip).filter(Boolean))]
-  return <span title={nodes.join(', ')}>{nodes.join(', ') || '-'}</span>
-}
-
-function RunJobCount({ run }: { run: OccupancyRun }) {
-  const jobs = [...new Set(run.tasks.map(task => task.job_name || task.workflow).filter(Boolean))]
-  if (!jobs.length) return <span>{run.task_count} 个 Job</span>
-  return <Popover
-    trigger="hover"
-    placement="left"
-    overlayClassName="npu-occupancy-job-popover"
-    content={<div className="npu-occupancy-job-popover-content">{jobs.map(job => <div key={job}>{job}</div>)}</div>}
-  >
-    <button type="button" className="npu-occupancy-job-count">{run.task_count} 个 Job</button>
-  </Popover>
-}
-
 function RunJobs({ run }: { run: OccupancyRun }) {
   const jobs = [...new Set(run.tasks.map(task => task.job_name || task.workflow).filter(Boolean))]
   return <span title={jobs.join(', ')}>{jobs.join(', ') || '-'}</span>
 }
 
-function OccupancyTooltip({ active, payload }: { active?: boolean; payload?: { payload: OccupancyTrendPoint }[] }) {
+function OccupancyTooltip({
+  active,
+  payload,
+  average,
+  capacity,
+}: {
+  active?: boolean
+  payload?: { payload: OccupancyTrendPoint }[]
+  average?: number | null
+  capacity?: number | null
+}) {
   if (!active || !payload?.length) return null
   const point = payload[0].payload
+  const utilPct = capacity && capacity > 0 ? Math.round((point.occupied_cards / capacity) * 100) : null
   return (
     <div
       style={{
@@ -74,24 +68,40 @@ function OccupancyTooltip({ active, payload }: { active?: boolean; payload?: { p
         borderRadius: 'var(--radius-comfortable)',
         padding: '10px 12px',
         boxShadow: 'var(--shadow-card)',
+        fontVariantNumeric: 'tabular-nums',
       }}
     >
       <Text strong>{dayjs(point.timestamp).format('MM-DD HH:mm')}</Text>
-      <div style={{ color: 'var(--brand-text, var(--brand-700))', marginTop: 4, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>占用：{formatCards(point.occupied_cards)}</div>
+      <div style={{ color: 'var(--brand-text, var(--brand-700))', marginTop: 4, fontSize: 12, fontWeight: 600 }}>
+        占用：{formatCards(point.occupied_cards)}
+        {utilPct !== null ? ` (${utilPct}%)` : ''}
+      </div>
+      {average !== null && average !== undefined && average > 0 ? (
+        <div style={{ color: 'var(--text-secondary)', marginTop: 2, fontSize: 11 }}>
+          区间均值：{average.toFixed(1)} 卡
+        </div>
+      ) : null}
+      {capacity ? (
+        <div style={{ color: 'var(--text-secondary)', marginTop: 2, fontSize: 11 }}>
+          容量基线：{formatCards(capacity)}
+        </div>
+      ) : null}
     </div>
   )
 }
 
 export default function NpuOccupancyTrend() {
+  const { message } = App.useApp()
   const can = usePermissions()
   const ct = useChartTheme()
+  const rawGradId = useId()
+  const occupancyGradId = `npu-occ-area-${rawGradId.replace(/:/g, '')}`
   const axisProps = useMemo(() => rechartsAxisProps(ct), [ct])
   const gridProps = useMemo(() => rechartsGridProps(ct), [ct])
   const [view, setView] = useState<OccupancyView>('pool')
   const [analysisMode, setAnalysisMode] = useState<'table' | 'timeline'>('table')
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
   const [analysisSearch, setAnalysisSearch] = useState('')
-  const [workflowFilter, setWorkflowFilter] = useState('all')
   const [drawerExpandedGroups, setDrawerExpandedGroups] = useState<Set<string>>(() => new Set())
   const [drawerSearch, setDrawerSearch] = useState('')
   const [drawerGroupBy, setDrawerGroupBy] = useState<OccupancyView>('pool')
@@ -160,19 +170,15 @@ export default function NpuOccupancyTrend() {
   const options = view === 'pool'
     ? (optionsQuery.data?.options ?? [])
     : (analysisQuery.data?.groups ?? []).map(group => ({ name: group.name, label: group.name, capacity: null, configured: true }))
-  const workflowOptions = useMemo(() => [...new Set(
-    (analysisQuery.data?.groups ?? []).flatMap(group => group.runs.map(run => run.workflow_name).filter(Boolean)),
-  )].sort() as string[], [analysisQuery.data?.groups])
   const analysisGroups = useMemo(() => {
     const keyword = analysisSearch.trim().toLowerCase()
     return (analysisQuery.data?.groups ?? []).flatMap(group => {
-      const workflowRuns = workflowFilter === 'all' ? group.runs : group.runs.filter(run => run.workflow_name === workflowFilter)
-      if (!workflowRuns.length) return []
-      if (!keyword || group.name.toLowerCase().includes(keyword)) return [{ ...group, runs: workflowRuns }]
-      const runs = workflowRuns.filter(run => [run.run_display_name, run.workflow_name, run.workflow_ref, run.event, run.trigger_scope, run.pr_number ? `pr #${run.pr_number}` : null, ...run.tasks.flatMap(task => [task.project, task.workflow, task.job_name, task.node_ip, task.env_id])].some(value => value?.toLowerCase().includes(keyword)))
+      if (!group.runs.length) return []
+      if (!keyword || group.name.toLowerCase().includes(keyword)) return [group]
+      const runs = group.runs.filter(run => [run.run_display_name, run.workflow_name, run.workflow_ref, run.event, run.trigger_scope, run.pr_number ? `pr #${run.pr_number}` : null, ...run.tasks.flatMap(task => [task.project, task.workflow, task.job_name, task.node_ip, task.env_id])].some(value => value?.toLowerCase().includes(keyword)))
       return runs.length ? [{ ...group, runs }] : []
     })
-  }, [analysisQuery.data?.groups, analysisSearch, workflowFilter])
+  }, [analysisQuery.data?.groups, analysisSearch])
   const hasUnresolvedWorkflow = useMemo(
     () => (analysisQuery.data?.groups ?? []).some(group => group.runs.some(
       run => Boolean(run.workflow_run_id) && !run.workflow_name,
@@ -201,6 +207,11 @@ export default function NpuOccupancyTrend() {
   }, [snapshotDetailsQuery.data?.groups, drawerSearch])
   const chartData = trend?.series.map(point => ({ ...point, label: dayjs(point.timestamp).format('MM-DD HH:mm') })) ?? []
   const capacity = trend?.metrics.capacity ?? null
+  const averageCards = trend?.metrics.average ?? null
+  const yAxisMax = useMemo(() => {
+    const ceiling = Math.max(trend?.metrics.peak ?? 0, capacity ?? 0)
+    return ceiling > 0 ? Math.ceil(ceiling * 1.08) : undefined
+  }, [capacity, trend?.metrics.peak])
   const analysisStart = dayjs(analysisQuery.data?.start ?? timeRange.start)
   const analysisEnd = dayjs(analysisQuery.data?.end ?? timeRange.end)
   const estimatedProgress = Math.min(95, Math.max(5, Math.round(loadingSeconds / 90 * 100)))
@@ -268,7 +279,13 @@ export default function NpuOccupancyTrend() {
         <section className="ws-section-card" style={{ minHeight: 340, display: 'grid', placeItems: 'center', padding: 24 }}>
           <div style={{ width: 'min(460px, 88%)', textAlign: 'center' }}>
             <LoadingState layout="section" label="正在拉取 NPU 占用历史数据" />
-            <Progress percent={estimatedProgress} status="active" strokeColor={ct.primary} showInfo={false} />
+            <BulletTrack
+              value={estimatedProgress}
+              max={100}
+              tone="brand"
+              height={8}
+              ariaLabel={`正在拉取 NPU 占用历史数据，估算进度 ${estimatedProgress}%`}
+            />
             <Text type="secondary" style={{ display: 'block', marginTop: 8, fontVariantNumeric: 'tabular-nums' }}>
               估算进度 {estimatedProgress}%
             </Text>
@@ -314,14 +331,54 @@ export default function NpuOccupancyTrend() {
           ) : (
             <div className={`ws-chart-stage${trendQuery.isPlaceholderData ? ' ws-stale' : ''}`}>
               <ResponsiveContainer width="100%" height={370}>
-                <LineChart data={chartData} onClick={(state) => state?.activePayload?.[0]?.payload?.timestamp && setDrillTime(state.activePayload[0].payload.timestamp)}>
+                <AreaChart data={chartData} onClick={(state) => state?.activePayload?.[0]?.payload?.timestamp && setDrillTime(state.activePayload[0].payload.timestamp)}>
+                  <defs>
+                    <linearGradient id={occupancyGradId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="4%" stopColor={ct.primary} stopOpacity={ct.isDark ? 0.3 : 0.22} />
+                      <stop offset="96%" stopColor={ct.primary} stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
                   <CartesianGrid {...gridProps} />
                   <XAxis {...axisProps} dataKey="label" minTickGap={48} tick={{ fill: ct.textSecondary, fontSize: 12 }} />
-                  <YAxis {...axisProps} label={{ value: '占用卡数', angle: -90, position: 'insideLeft', fill: ct.textSecondary }} allowDecimals={false} />
-                  <Tooltip content={<OccupancyTooltip />} cursor={{ stroke: ct.axisLine, strokeDasharray: '3 3' }} />
-                  {capacity ? <ReferenceLine y={capacity} stroke={ct.warning} strokeDasharray="6 4" label={{ value: `已配置容量 ${capacity} 卡`, position: 'insideTopRight', fill: ct.warning, fontSize: 12 }} /> : null}
-                  <Line type="monotone" dataKey="occupied_cards" name="合计占用" stroke={ct.primary} strokeWidth={3} dot={false} activeDot={{ r: 5 }} />
-                </LineChart>
+                  <YAxis
+                    {...axisProps}
+                    domain={yAxisMax ? [0, yAxisMax] : [0, 'auto']}
+                    label={{ value: '占用卡数', angle: -90, position: 'insideLeft', fill: ct.textSecondary }}
+                    allowDecimals={false}
+                  />
+                  <Tooltip
+                    content={<OccupancyTooltip average={averageCards} capacity={capacity} />}
+                    cursor={{ stroke: ct.axisLine, strokeDasharray: '3 3' }}
+                  />
+                  {averageCards !== null && averageCards > 0 ? (
+                    <ReferenceLine
+                      y={averageCards}
+                      stroke={ct.info}
+                      strokeDasharray="4 4"
+                      strokeWidth={1.5}
+                      label={{ value: `均值 ${averageCards.toFixed(1)} 卡`, position: 'insideTopLeft', fill: ct.info, fontSize: 11 }}
+                    />
+                  ) : null}
+                  {capacity ? (
+                    <ReferenceLine
+                      y={capacity}
+                      stroke={ct.warning}
+                      strokeDasharray="6 4"
+                      strokeWidth={1.5}
+                      label={{ value: `已配置容量 ${capacity} 卡`, position: 'insideTopRight', fill: ct.warning, fontSize: 11 }}
+                    />
+                  ) : null}
+                  <Area
+                    type="monotone"
+                    dataKey="occupied_cards"
+                    name="合计占用"
+                    stroke={ct.primary}
+                    strokeWidth={2.5}
+                    fill={`url(#${occupancyGradId})`}
+                    dot={false}
+                    activeDot={{ r: 5, fill: ct.primary, stroke: ct.surface, strokeWidth: 2 }}
+                  />
+                </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -338,21 +395,8 @@ export default function NpuOccupancyTrend() {
         </div>
         <Text type="secondary" style={{ display: 'block', fontSize: 12, marginBottom: 14, fontVariantNumeric: 'tabular-nums' }}>统计区间：{analysisStart.format('MM-DD HH:mm')} — {analysisEnd.format('MM-DD HH:mm')}</Text>
         {analysisQuery.isLoading && !analysisQuery.data ? <LoadingState layout="section" label="正在聚合占用分析" /> : analysisGroups.length ? analysisMode === 'table' ? <div className="npu-occupancy-analysis-table">
-          <div className="npu-occupancy-analysis-groups-v2">
-            <div className="npu-occupancy-analysis-head"><span>{view === 'pool' ? '资源池' : '项目 / 社区'}</span><span>峰值占用</span><span>平均占用</span><span>任务数</span></div>
-            {analysisGroups.map(group => {
-              const expanded = expandedGroups.has(group.name)
-              return <section key={`v2-${group.name}`} className="npu-occupancy-analysis-group">
-                <div className="npu-occupancy-analysis-row"><Text strong>{group.name}</Text><span>{group.peak_cards} 卡</span><span>{group.average_cards} 卡</span><span>{group.task_count}</span><button type="button" className={`npu-occupancy-expand ${expanded ? 'is-expanded' : ''}`} aria-label={expanded ? '收起任务' : '展开任务'} onClick={() => toggleGroup(group.name)}><span className="npu-occupancy-expand-dot" /><span className="npu-occupancy-expand-arrow" /></button></div>
-                {expanded ? <div className="npu-occupancy-run-table">
-                  <div className="npu-occupancy-run-head"><span>项目</span><span className="npu-occupancy-workflow-head">Workflow <Select size="small" variant="borderless" value={workflowFilter} onChange={setWorkflowFilter} suffixIcon={<span className="npu-occupancy-workflow-caret" />} options={[{ value: 'all', label: '全部' }, ...workflowOptions.map(name => ({ value: name, label: name }))]} /></span><span>Run</span><span>来源</span><span>节点</span><span>占用卡数</span><span>Job 数</span><span>占用时段</span></div>
-                  {group.runs.map(run => <div key={run.key} className="npu-occupancy-analysis-task"><RunProject run={run} /><WorkflowName run={run} /><span><RunName run={run} /></span><RunContext run={run} /><RunNodes run={run} /><span>{run.cards} NPU</span><RunJobCount run={run} /><span>{dayjs(run.created_at).format('MM-DD HH:mm')} — {dayjs(run.effective_end).format('MM-DD HH:mm')}</span></div>)}
-                </div> : null}
-              </section>
-            })}
-          </div>
           <div className="npu-occupancy-analysis-head"><span>{view === 'pool' ? '资源池' : '项目 / 社区'}</span><span>峰值占用</span><span>平均占用</span><span>任务数</span></div>
-          {analysisGroups.map(group => { const expanded = expandedGroups.has(group.name); return <section key={group.name} className="npu-occupancy-analysis-group"><div className="npu-occupancy-analysis-row"><Text strong>{group.name}</Text><span>{group.peak_cards} 卡</span><span>{group.average_cards} 卡</span><span>{group.task_count}</span><button type="button" className={`npu-occupancy-expand ${expanded ? 'is-expanded' : ''}`} aria-label={expanded ? '收起任务' : '展开任务'} onClick={() => toggleGroup(group.name)}><span className="npu-occupancy-expand-dot" /><span className="npu-occupancy-expand-arrow">{expanded ? '↑' : '↓'}</span></button></div>{expanded ? <div className="npu-occupancy-run-table"><div className="npu-occupancy-run-head"><span>项目</span><span>Workflow</span><span>Run</span><span>Job</span><span>来源</span><span>占用卡数</span><span>Job 数</span><span>占用时段</span></div>{group.runs.map(run => <div key={run.key} className="npu-occupancy-analysis-task"><RunProject run={run} /><WorkflowName run={run} /><span><RunName run={run} /></span><RunJobs run={run} /><RunContext run={run} /><span>{run.cards} NPU</span><span>{run.task_count} 个 Job</span><span>{dayjs(run.created_at).format('MM-DD HH:mm')} — {dayjs(run.effective_end).format('MM-DD HH:mm')}</span></div>)}</div> : null}</section> })}
+          {analysisGroups.map(group => { const expanded = expandedGroups.has(group.name); return <section key={group.name} className="npu-occupancy-analysis-group"><div className="npu-occupancy-analysis-row"><Text strong>{group.name}</Text><span style={{ fontVariantNumeric: 'tabular-nums' }}>{group.peak_cards} 卡</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{group.average_cards} 卡</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{group.task_count}</span><button type="button" className={`npu-occupancy-expand ${expanded ? 'is-expanded' : ''}`} aria-label={expanded ? '收起任务' : '展开任务'} onClick={() => toggleGroup(group.name)}><span className="npu-occupancy-expand-dot" /><span className="npu-occupancy-expand-arrow">{expanded ? '↑' : '↓'}</span></button></div>{expanded ? <div className="npu-occupancy-run-table"><div className="npu-occupancy-run-head"><span>项目</span><span>Workflow</span><span>Run</span><span>Job</span><span>来源</span><span>占用卡数</span><span>Job 数</span><span>占用时段</span></div>{group.runs.map(run => <div key={run.key} className="npu-occupancy-analysis-task"><RunProject run={run} /><WorkflowName run={run} /><span><RunName run={run} /></span><RunJobs run={run} /><RunContext run={run} /><span style={{ fontVariantNumeric: 'tabular-nums' }}>{run.cards} NPU</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{run.task_count} 个 Job</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{dayjs(run.created_at).format('MM-DD HH:mm')} — {dayjs(run.effective_end).format('MM-DD HH:mm')}</span></div>)}</div> : null}</section> })}
         </div> : <div className="npu-occupancy-timeline"><div className="npu-occupancy-timeline-axis"><span>资源信息</span><span>{analysisStart.format('HH:mm')}</span><span>{analysisStart.add(analysisEnd.diff(analysisStart) / 3, 'millisecond').format('HH:mm')}</span><span>{analysisStart.add(analysisEnd.diff(analysisStart) * 2 / 3, 'millisecond').format('HH:mm')}</span><span>{analysisEnd.format('HH:mm')}</span></div>{analysisGroups.map(group => { const expanded = expandedGroups.has(group.name); return <section key={group.name} className="npu-occupancy-timeline-group"><div className="npu-occupancy-timeline-group-head"><div><Text strong>{group.name}</Text><Text type="secondary">峰值 {group.peak_cards} 卡 · {group.task_count} 个任务</Text></div><button type="button" className={`npu-occupancy-expand ${expanded ? 'is-expanded' : ''}`} aria-label={expanded ? '收起任务时间线' : '展开任务时间线'} onClick={() => toggleGroup(group.name)}><span className="npu-occupancy-expand-dot" /><span className="npu-occupancy-expand-arrow">{expanded ? '↑' : '↓'}</span></button></div>{expanded ? group.runs.map(run => { const rangeMs = Math.max(1, analysisEnd.diff(analysisStart)); const left = Math.max(0, dayjs(run.created_at).diff(analysisStart) / rangeMs * 100); const right = Math.min(100, dayjs(run.effective_end).diff(analysisStart) / rangeMs * 100); return <div key={run.key} className="npu-occupancy-timeline-row"><div className="npu-occupancy-timeline-task-name"><Text><RunName run={run} /></Text><RunContext run={run} /></div><div className="npu-occupancy-timeline-lane"><Text type="secondary">{run.cards} NPU · {run.task_count} 个 Job</Text><div className="npu-occupancy-timeline-track"><span style={{ left: `${left}%`, width: `${Math.max(1, right - left)}%` }} /></div></div></div> }) : null}</section> })}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的占用任务" style={{ padding: '32px 0' }} />}
       </Card>
       <Drawer width={820} title={`占用明细 · ${drillTime ? dayjs(drillTime).format('YYYY-MM-DD HH:mm') : ''}`} open={Boolean(drillTime)} onClose={() => setDrillTime(null)}>

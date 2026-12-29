@@ -60,7 +60,7 @@
 .appearance-theme-card.is-selected {
   border-color: var(--brand-600);
   background: var(--brand-50);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-600) 20%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--brand-600) 20%, transparent);
 }
 .appearance-theme-preview {
   position: relative;

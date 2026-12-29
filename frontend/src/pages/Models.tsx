@@ -43,8 +43,6 @@ interface SeriesSummary {
   active: number
 }
 
-const SERIES_ACCENT_TONES = ['brand', 'success', 'info', 'warning', 'neutral'] as const
-
 function buildSeriesSummaries(items: ModelConfig[]): {
   summaries: SeriesSummary[]
   unclassifiedCount: number
@@ -511,6 +509,10 @@ function Models() {
   const distributionActiveRate = seriesDistribution.totalAcross > 0
     ? Math.round((seriesDistribution.activeAcross / seriesDistribution.totalAcross) * 1000) / 10
     : 0
+  const maxSeriesTotal = useMemo(
+    () => Math.max(...seriesDistribution.items.map(item => item.total), 1),
+    [seriesDistribution.items],
+  )
 
   const renderOverviewTab = () => (
         <div className="ws-stack models-overview-stack">
@@ -697,51 +699,80 @@ function Models() {
 
               <div className="ws-section-body">
                 {seriesDistribution.items.length > 0 ? (
-                  <div className="models-series-list">
-                    {seriesDistribution.items.map((item, idx) => {
-                      const isSelected = seriesFilter.includes(item.series)
-                      const sharePct = seriesDistribution.totalAcross > 0
-                        ? Math.round((item.total / seriesDistribution.totalAcross) * 1000) / 10
-                        : 0
-                      const barWidth = item.total > 0 ? Math.max(sharePct, 4) : 0
-                      const tone = SERIES_ACCENT_TONES[idx % SERIES_ACCENT_TONES.length]
+                  <>
+                    <div className="models-series-legend" aria-label="柱条双色图例">
+                      <span className="models-series-legend-item">
+                        <span className="models-series-legend-swatch models-series-legend-swatch--active" aria-hidden="true" />
+                        <span>活跃</span>
+                      </span>
+                      <span className="models-series-legend-item">
+                        <span className="models-series-legend-swatch models-series-legend-swatch--inactive" aria-hidden="true" />
+                        <span>未激活</span>
+                      </span>
+                    </div>
+                    <div className="models-series-list">
+                      {seriesDistribution.items.map((item, idx) => {
+                        const isSelected = seriesFilter.includes(item.series)
+                        const inactive = Math.max(0, item.total - item.active)
+                        const sharePct = seriesDistribution.totalAcross > 0
+                          ? Math.round((item.total / seriesDistribution.totalAcross) * 1000) / 10
+                          : 0
+                        const barWidth = item.total > 0 ? Math.max((item.total / maxSeriesTotal) * 100, 4) : 0
+                        const itemSummary = `${item.series}：共 ${item.total} 个模型（${item.active} 活跃，${inactive} 未激活，占 ${sharePct}%）`
 
-                      return (
-                        <button
-                          key={item.series}
-                          type="button"
-                          className={isSelected ? 'models-series-item is-active' : 'models-series-item'}
-                          aria-pressed={isSelected}
-                          onClick={() => handleToggleSeries(item.series)}
-                        >
-                          <div className="models-series-item-head">
-                            <span className="models-series-name-wrap">
-                              <span
-                                className={`models-series-dot models-series-dot--${tone}`}
-                                aria-hidden
-                              />
-                              <span className="models-series-name">{item.series}</span>
-                              {isSelected && (
-                                <CheckOutlined className="models-series-check" aria-hidden />
-                              )}
-                            </span>
-                            <span className="models-series-counts">
-                              <strong className="models-series-total">{item.total}</strong>
-                              <span className="models-series-sub">
-                                {item.total > 0 ? `${item.active} 活跃 · ${sharePct}%` : '0 项'}
+                        return (
+                          <button
+                            key={item.series}
+                            type="button"
+                            className={isSelected ? 'models-series-item is-active' : 'models-series-item'}
+                            aria-pressed={isSelected}
+                            aria-label={itemSummary}
+                            title={itemSummary}
+                            onClick={() => handleToggleSeries(item.series)}
+                          >
+                            <div className="models-series-item-head">
+                              <span className="models-series-name-wrap">
+                                <span className="models-series-rank" aria-hidden="true">{idx + 1}</span>
+                                <span className="models-series-name">{item.series}</span>
+                                {isSelected && (
+                                  <CheckOutlined className="models-series-check" aria-hidden="true" />
+                                )}
                               </span>
-                            </span>
-                          </div>
-                          <div className="models-series-bar-track" aria-hidden>
-                            <div
-                              className={`models-series-bar-fill models-series-bar-fill--${tone}`}
-                              style={{ width: `${barWidth}%` }}
-                            />
-                          </div>
-                        </button>
-                      )
-                    })}
-                  </div>
+                              <span className="models-series-counts">
+                                <strong className="models-series-total">{item.total}</strong>
+                                <span className="models-series-sub">
+                                  {item.total > 0
+                                    ? `${item.active} 活跃${inactive > 0 ? ` · ${inactive} 未激活` : ''} · ${sharePct}%`
+                                    : '0 项'}
+                                </span>
+                              </span>
+                            </div>
+                            <div className="models-series-bar-track" aria-hidden="true">
+                              {item.total > 0 && (
+                                <div
+                                  className="models-series-bar-group"
+                                  style={{ width: `${barWidth}%` }}
+                                >
+                                  {item.active > 0 && (
+                                    <span
+                                      className="models-series-bar-active"
+                                      style={{ flexGrow: item.active }}
+                                    />
+                                  )}
+                                  {inactive > 0 && (
+                                    <span
+                                      className="models-series-bar-inactive"
+                                      style={{ flexGrow: inactive }}
+                                    />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
                 ) : (
                   <div className="ws-empty-state models-series-empty">
                     <span>暂无系列分布数据</span>

@@ -315,9 +315,6 @@ function CIBuildDurationChart({
       <Spin spinning={loading}>
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px 16px', marginBottom: 10 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 14px' }}>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              {summaryText}
-            </Text>
             {toolbarExtra}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>

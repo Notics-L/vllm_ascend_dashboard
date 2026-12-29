@@ -109,9 +109,9 @@
 }
 
 .stripe-release-tag-pre {
-  background-color: color-mix(in srgb, var(--status-warning) 12%, transparent) !important;
+  background-color: color-mix(in oklab, var(--status-warning) 12%, transparent) !important;
   color: var(--status-warning) !important;
-  border: 1px solid color-mix(in srgb, var(--status-warning) 28%, transparent) !important;
+  border: 1px solid color-mix(in oklab, var(--status-warning) 28%, transparent) !important;
 }
 
 /* Release Link */

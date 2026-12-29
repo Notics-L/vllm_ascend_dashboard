@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -21,10 +21,6 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
-  Legend,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip as ChartTooltip,
   XAxis,
@@ -45,7 +41,10 @@ import {
   rechartsTooltipProps,
   useChartTheme,
 } from '../../components/charts/chartTheme'
+import { EChartBox, type EChartsOption } from '../../components/charts/EChartBox'
+import { useChartPalette } from '../../utils/chartPalette'
 import { LoadingState, RefreshProgress } from '../../components/LoadingFeedback'
+import { MigrationFunnelBar } from './shared'
 import './upstream-test.css'
 
 const { Text, Title } = Typography
@@ -55,6 +54,40 @@ function formatBytes(bytes?: number | null): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function pickTileInk(color: string): string {
+  const trimmed = color.trim()
+  let rgb: [number, number, number] | null = null
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1)
+    const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex.slice(0, 6)
+    const parsed = Number.parseInt(full, 16)
+    if (!Number.isNaN(parsed)) {
+      rgb = [(parsed >> 16) & 255, (parsed >> 8) & 255, parsed & 255]
+    }
+  } else {
+    const match = trimmed.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/)
+    if (match) {
+      rgb = [Number(match[1]), Number(match[2]), Number(match[3])]
+    }
+  }
+  if (!rgb) return '#ffffff'
+  const [r, g, b] = rgb.map((ch) => {
+    const s = ch / 255
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+  })
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return luminance > 0.34 ? '#0f172a' : '#ffffff'
 }
 
 /**
@@ -179,16 +212,115 @@ function SubAreaPanel({ rows }: { rows: UpstreamSubArea[] }) {
 function LocalTestsCard({
   summary,
   issues,
+  upstreamFiles,
 }: {
   summary: LocalCaseSummary
   issues?: Record<string, number>
+  upstreamFiles?: number
 }) {
-  const ct = useChartTheme()
-  const palette = [...ct.series, ct.neutral]
+  const palette = useChartPalette()
   const totals = summary.totals
   const notPassed = totals.failed + totals.skipped + totals.unknown
   const passRate = totals.total ? `${((totals.passed / totals.total) * 100).toFixed(1)}%` : '-'
-  const reasons = summary.failure_reasons ?? []
+  const sortedReasons = useMemo(
+    () =>
+      [...(summary.failure_reasons ?? [])].sort((a, b) => {
+        if (a.reason === '其他' && b.reason !== '其他') return 1
+        if (b.reason === '其他' && a.reason !== '其他') return -1
+        return b.count - a.count
+      }),
+    [summary.failure_reasons],
+  )
+  const totalReasonCount = useMemo(
+    () => sortedReasons.reduce((sum, item) => sum + item.count, 0) || 1,
+    [sortedReasons],
+  )
+
+  const failureReasonsOption = useMemo<EChartsOption>(() => {
+    return {
+      animation: false,
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        confine: true,
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: palette.text, fontSize: 12 },
+        extraCssText: `border-radius: 10px; box-shadow: ${palette.isDark ? '0 10px 28px rgba(0,0,0,0.45)' : '0 10px 28px rgba(18,35,63,0.12)'};`,
+        formatter: (raw: unknown) => {
+          const list = Array.isArray(raw) ? raw : [raw]
+          const first = list[0] as { dataIndex?: number } | undefined
+          const item = first?.dataIndex !== undefined ? sortedReasons[first.dataIndex] : undefined
+          if (!item) return ''
+          const pct = ((item.count / totalReasonCount) * 100).toFixed(1)
+          return [
+            `<div style="font-weight:600;margin-bottom:4px;color:${palette.text}">${escapeHtml(item.reason)}</div>`,
+            `<div style="font-variant-numeric:tabular-nums;color:${palette.textSecondary}">未通过用例：<strong style="color:${palette.text}">${item.count.toLocaleString()}</strong> 条（占 ${pct}%）</div>`,
+          ].join('')
+        },
+      },
+      grid: {
+        top: 8,
+        left: 8,
+        right: 92,
+        bottom: 18,
+        containLabel: true,
+      },
+      xAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+        axisLabel: { color: palette.textTertiary, fontSize: 11 },
+      },
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: sortedReasons.map((item) => item.reason),
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisTick: { show: false },
+        axisLabel: {
+          color: palette.textSecondary,
+          fontSize: 12,
+          width: 132,
+          overflow: 'truncate',
+        },
+      },
+      series: [
+        {
+          name: '未通过用例数',
+          type: 'bar',
+          barMaxWidth: 16,
+          itemStyle: { borderRadius: [0, 3, 3, 0] },
+          label: {
+            show: true,
+            position: 'right',
+            distance: 6,
+            color: palette.textSecondary,
+            fontSize: 11,
+            formatter: (raw: unknown) => {
+              const idx = (raw as { dataIndex?: number }).dataIndex
+              const item = idx !== undefined ? sortedReasons[idx] : undefined
+              if (!item) return ''
+              const pct = ((item.count / totalReasonCount) * 100).toFixed(1)
+              return `${item.count.toLocaleString()} (${pct}%)`
+            },
+          },
+          data: sortedReasons.map((item) => ({
+            value: item.count,
+            itemStyle: {
+              color: item.reason === '其他' ? palette.neutral : palette.danger,
+            },
+          })),
+        },
+      ],
+    }
+  }, [palette, sortedReasons, totalReasonCount])
+
+  const failureReasonsHeight = Math.max(220, Math.min(380, sortedReasons.length * 34 + 40))
+
   const issueOpen = issues?.open ?? 0
   const issueResolved = issues?.resolved ?? 0
   const issueOther = issues?.other ?? 0
@@ -262,39 +394,30 @@ function LocalTestsCard({
           <div className="ws-kpi-band ws-kpi-band--cols-4" aria-label="本地 CSV 测试执行统计">
             <Statistic title="执行用例总数" value={totals.total} />
             <Statistic title="通过" value={totals.passed} valueStyle={{ color: 'var(--up-success)' }} />
-            <Statistic title="未通过（失败/跳过/未知）" value={notPassed} valueStyle={{ color: 'var(--up-danger)' }} />
+            <Statistic title="未通过（失败/跳过/未知）" value={notPassed} valueStyle={{ color: notPassed > 0 ? 'var(--up-danger)' : undefined }} />
             <Statistic title="通过率" value={passRate} />
           </div>
+          <MigrationFunnelBar
+            totalUpstream={upstreamFiles}
+            migratedCount={totals.total}
+            passedCount={totals.passed}
+            stageLabels={['上游全量', '本地已测', '测试通过']}
+            sliceLabels={['测试通过', '已测未通过', '未纳入本地测试']}
+            embedded
+            ariaLabel="上游全量到本地测试通过的三阶段漏斗"
+          />
           <div className="ws-bento-2col">
             <Space direction="vertical" size={4} style={{ width: '100%' }}>
               <Text strong style={{ fontSize: 13 }}>
-                未通过原因分类
+                未通过原因分类（按数量降序）
               </Text>
-              {reasons.length ? (
+              {sortedReasons.length ? (
                 <div className="ws-chart-stage">
-                  <ResponsiveContainer width="100%" height={280}>
-                    <PieChart>
-                      <Pie
-                        data={reasons}
-                        dataKey="count"
-                        nameKey="reason"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={52}
-                        outerRadius={90}
-                        paddingAngle={1}
-                      >
-                        {reasons.map((entry, index) => (
-                          <Cell key={entry.reason} fill={palette[index % palette.length]} />
-                        ))}
-                      </Pie>
-                      <Legend wrapperStyle={{ color: ct.textSecondary }} />
-                      <ChartTooltip
-                        {...rechartsTooltipProps(ct)}
-                        formatter={(value: number) => [`${value} 条`, '用例']}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
+                  <EChartBox
+                    option={failureReasonsOption}
+                    height={failureReasonsHeight}
+                    ariaLabel="未通过原因分类水平排行图"
+                  />
                 </div>
               ) : (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无未通过用例" className="up-empty-compact" />
@@ -370,8 +493,9 @@ export default function UpstreamLandscape() {
   const canReview = usePermissions()('upstream.review')
   const navigate = useNavigate()
   const ct = useChartTheme()
+  const palette = useChartPalette()
   const axisProps = rechartsAxisProps(ct)
-  const palette = [...ct.series, ct.neutral]
+  const [selectedArea, setSelectedArea] = useState<string | null>(null)
 
   const landscapeQuery = useQuery({
     queryKey: ['upstream-test', 'landscape'],
@@ -382,12 +506,187 @@ export default function UpstreamLandscape() {
   const areas = useMemo(() => landscape?.areas ?? [], [landscape])
   const totals = landscape?.totals
 
-  // 目录分布饼图：只画前 8 个，其余合并成「其他」，避免标签糊成一团
-  const pieData = useMemo(() => {
-    const top = areas.slice(0, 8).map((item) => ({ name: item.label, value: item.files }))
-    const rest = areas.slice(8).reduce((sum, item) => sum + item.files, 0)
-    return rest > 0 ? [...top, { name: '其他', value: rest }] : top
-  }, [areas])
+  const localAreaMap = useMemo(() => {
+    const map = new Map<string, LocalCaseAreaRow>()
+    for (const row of landscape?.local_tests?.areas ?? []) {
+      map.set(row.area, row)
+    }
+    return map
+  }, [landscape?.local_tests?.areas])
+
+  const unexecutedTileColor = palette.isDark ? '#3a4f6d' : '#64748b'
+
+  // 目录分布 Treemap：面积映射上游用例数，颜色映射本地执行通过率语义档位
+  const directoryTreemapOption = useMemo<EChartsOption>(() => {
+    const totalFiles = areas.reduce((sum, item) => sum + item.files, 0) || 1
+    const topAreas = areas.slice(0, 18)
+    const restAreas = areas.slice(18)
+
+    interface TreemapTileNode {
+      name: string
+      areaKey?: string
+      value: number
+      bytes: number
+      local?: LocalCaseAreaRow
+      passRate: number | null
+      itemStyle: {
+        color: string
+        borderColor?: string
+        borderWidth?: number
+      }
+      label: { color: string }
+    }
+
+    const resolveTileColor = (local?: LocalCaseAreaRow): { color: string; passRate: number | null } => {
+      if (!local || local.total <= 0) {
+        return { color: unexecutedTileColor, passRate: null }
+      }
+      const rate = (local.passed / local.total) * 100
+      if (rate >= 80) return { color: palette.success, passRate: rate }
+      if (rate >= 50) return { color: palette.warning, passRate: rate }
+      return { color: palette.danger, passRate: rate }
+    }
+
+    const nodes: TreemapTileNode[] = topAreas.map((item) => {
+      const local = localAreaMap.get(item.area)
+      const { color, passRate } = resolveTileColor(local)
+      const isSelected = selectedArea === item.area
+      return {
+        name: item.label,
+        areaKey: item.area,
+        value: item.files,
+        bytes: item.bytes,
+        local,
+        passRate,
+        itemStyle: {
+          color,
+          borderColor: isSelected ? palette.text : palette.surface,
+          borderWidth: isSelected ? 3 : 2,
+        },
+        label: { color: pickTileInk(color) },
+      }
+    })
+
+    if (restAreas.length > 0) {
+      const restFiles = restAreas.reduce((sum, item) => sum + item.files, 0)
+      const restBytes = restAreas.reduce((sum, item) => sum + item.bytes, 0)
+      const restLocal = restAreas.reduce<LocalCaseAreaRow>(
+        (acc, item) => {
+          const hit = localAreaMap.get(item.area)
+          if (!hit) return acc
+          return {
+            area: 'other',
+            total: acc.total + hit.total,
+            passed: acc.passed + hit.passed,
+            failed: acc.failed + hit.failed,
+            skipped: acc.skipped + hit.skipped,
+            unknown: acc.unknown + hit.unknown,
+          }
+        },
+        { area: 'other', total: 0, passed: 0, failed: 0, skipped: 0, unknown: 0 },
+      )
+      const { color, passRate } = resolveTileColor(restLocal.total > 0 ? restLocal : undefined)
+      nodes.push({
+        name: `其他 (${restAreas.length})`,
+        value: restFiles,
+        bytes: restBytes,
+        local: restLocal.total > 0 ? restLocal : undefined,
+        passRate,
+        itemStyle: { color, borderColor: palette.surface, borderWidth: 2 },
+        label: { color: pickTileInk(color) },
+      })
+    }
+
+    return {
+      animation: false,
+      tooltip: {
+        trigger: 'item',
+        confine: true,
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: palette.text, fontSize: 12 },
+        extraCssText: `border-radius: 10px; box-shadow: ${palette.isDark ? '0 10px 28px rgba(0,0,0,0.45)' : '0 10px 28px rgba(18,35,63,0.12)'};`,
+        formatter: (raw: unknown) => {
+          const params = raw as { name?: string; value?: number; data?: TreemapTileNode }
+          const node = params.data
+          if (!node) return ''
+          const share = ((node.value / totalFiles) * 100).toFixed(1)
+          const pathLine = node.areaKey
+            ? `<div style="color:${palette.textTertiary};font-size:11px;margin-bottom:4px">tests/${escapeHtml(node.areaKey)}</div>`
+            : ''
+          const statusLine = node.local && node.local.total > 0 && node.passRate !== null
+            ? `<div style="margin-top:4px;font-variant-numeric:tabular-nums;color:${palette.textSecondary}">本地执行：通过 <strong>${node.local.passed}</strong> / 失败 ${node.local.failed} / 跳过 ${node.local.skipped}（通过率 <strong>${node.passRate.toFixed(1)}%</strong>）</div>`
+            : `<div style="margin-top:4px;color:${palette.textTertiary}">暂无本地 CSV 执行记录</div>`
+          const clickHint = node.areaKey
+            ? `<div style="margin-top:4px;color:${palette.textTertiary};font-size:11px">${selectedArea === node.areaKey ? '再次点击取消目录筛选' : '点击筛选下方目录明细'}</div>`
+            : ''
+          return [
+            `<div style="font-weight:600;color:${palette.text}">${escapeHtml(node.name)}</div>`,
+            pathLine,
+            `<div style="font-variant-numeric:tabular-nums;color:${palette.textSecondary}">上游用例：<strong style="color:${palette.text}">${node.value.toLocaleString()}</strong> 个（${share}%）· ${formatBytes(node.bytes)}</div>`,
+            statusLine,
+            clickHint,
+          ].join('')
+        },
+      },
+      series: [
+        {
+          type: 'treemap',
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          roam: false,
+          nodeClick: false,
+          breadcrumb: { show: false },
+          leafDepth: 1,
+          squareRatio: 0.618,
+          itemStyle: {
+            borderColor: palette.surface,
+            borderWidth: 2,
+            gapWidth: 2,
+            borderRadius: 4,
+          },
+          label: {
+            show: true,
+            position: 'insideTopLeft',
+            padding: [6, 8],
+            overflow: 'truncate',
+            fontSize: 12,
+            lineHeight: 16,
+            fontWeight: 500,
+            formatter: (raw: unknown) => {
+              const params = raw as { name?: string; value?: number; data?: TreemapTileNode }
+              const val = Number(params.value ?? 0)
+              const rate = params.data?.passRate
+              const sub = rate !== null && rate !== undefined
+                ? `${val} · ${rate.toFixed(0)}%`
+                : `${val} 用例`
+              return `${params.name ?? ''}\n${sub}`
+            },
+          },
+          data: nodes,
+        },
+      ],
+    }
+  }, [areas, localAreaMap, palette, selectedArea, unexecutedTileColor])
+
+  const directoryTreemapEvents = useMemo(
+    () => ({
+      click: (raw: unknown) => {
+        const areaKey = (raw as { data?: { areaKey?: string } })?.data?.areaKey
+        if (!areaKey) return
+        setSelectedArea((prev) => (prev === areaKey ? null : areaKey))
+      },
+    }),
+    [],
+  )
+
+  const filteredAreas = useMemo(
+    () => (selectedArea ? areas.filter((item) => item.area === selectedArea) : areas),
+    [areas, selectedArea],
+  )
 
   // 各目录用例数：前 12 个目录的横向条形
   const areaBarData = useMemo(
@@ -436,13 +735,14 @@ export default function UpstreamLandscape() {
       width: 90,
       align: 'right',
       sorter: (a, b) => a.files - b.files,
+      render: (value: number) => <span className="up-tabular">{value.toLocaleString()}</span>,
     },
     {
       title: '平均体积',
       dataIndex: 'avg_bytes',
       width: 100,
       align: 'right',
-      render: (value: number) => <Text style={{ fontSize: 12 }}>{formatBytes(value)}</Text>,
+      render: (value: number) => <Text className="up-tabular" style={{ fontSize: 12 }}>{formatBytes(value)}</Text>,
     },
     {
       title: '总体积',
@@ -450,7 +750,7 @@ export default function UpstreamLandscape() {
       width: 100,
       align: 'right',
       sorter: (a, b) => a.bytes - b.bytes,
-      render: (value: number) => <Text style={{ fontSize: 12 }}>{formatBytes(value)}</Text>,
+      render: (value: number) => <Text className="up-tabular" style={{ fontSize: 12 }}>{formatBytes(value)}</Text>,
     },
   ]
 
@@ -576,36 +876,47 @@ export default function UpstreamLandscape() {
         <section className="ws-section-card">
           <div className="ws-section-header">
             <div className="ws-section-header__copy">
-              <div className="ws-section-title">目录分布</div>
+              <div className="ws-section-title">目录分布（Treemap）</div>
+              <div className="ws-section-subtitle">面积映射用例数，颜色映射本地执行通过率，点击区块可筛选明细</div>
             </div>
+            {selectedArea && (
+              <div className="ws-section-actions">
+                <Button type="link" size="small" onClick={() => setSelectedArea(null)}>
+                  清除筛选
+                </Button>
+              </div>
+            )}
           </div>
           <div className="ws-section-body">
-            {pieData.length ? (
-              <div className="ws-chart-stage">
-                <ResponsiveContainer width="100%" height={300}>
-                  <PieChart>
-                    <Pie
-                      data={pieData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={55}
-                      outerRadius={95}
-                      paddingAngle={1}
-                    >
-                      {pieData.map((entry, index) => (
-                        <Cell key={entry.name} fill={palette[index % palette.length]} />
-                      ))}
-                    </Pie>
-                    <Legend wrapperStyle={{ color: ct.textSecondary }} />
-                    <ChartTooltip
-                      {...rechartsTooltipProps(ct)}
-                      formatter={(value: number) => [`${value} 个`, '用例']}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
+            {areas.length ? (
+              <>
+                <div className="up-treemap-legend" aria-label="目录通过率语义图例">
+                  <span className="up-treemap-legend-item">
+                    <span className="up-treemap-legend-swatch" style={{ background: palette.success }} aria-hidden="true" />
+                    <span>≥80% 通过</span>
+                  </span>
+                  <span className="up-treemap-legend-item">
+                    <span className="up-treemap-legend-swatch" style={{ background: palette.warning }} aria-hidden="true" />
+                    <span>50–80%</span>
+                  </span>
+                  <span className="up-treemap-legend-item">
+                    <span className="up-treemap-legend-swatch" style={{ background: palette.danger }} aria-hidden="true" />
+                    <span>&lt;50%</span>
+                  </span>
+                  <span className="up-treemap-legend-item">
+                    <span className="up-treemap-legend-swatch" style={{ background: unexecutedTileColor }} aria-hidden="true" />
+                    <span>暂无执行数据</span>
+                  </span>
+                </div>
+                <div className="ws-chart-stage">
+                  <EChartBox
+                    option={directoryTreemapOption}
+                    height={300}
+                    onEvents={directoryTreemapEvents}
+                    ariaLabel="上游用例目录分布与通过率 Treemap"
+                  />
+                </div>
+              </>
             ) : (
               <div className="ws-empty-state">
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
@@ -667,7 +978,11 @@ export default function UpstreamLandscape() {
       )}
 
       {landscape.local_tests && landscape.local_tests.totals?.total > 0 && (
-        <LocalTestsCard summary={landscape.local_tests} issues={landscape.issues_summary} />
+        <LocalTestsCard
+          summary={landscape.local_tests}
+          issues={landscape.issues_summary}
+          upstreamFiles={totals?.files}
+        />
       )}
 
       <section className="ws-section-card ws-section-card--flush">
@@ -676,8 +991,13 @@ export default function UpstreamLandscape() {
             <div className="ws-section-title">各目录明细</div>
           </div>
           <div className="ws-section-actions">
+            {selectedArea && (
+              <Tag closable onClose={() => setSelectedArea(null)} color="blue" style={{ marginInlineEnd: 0 }}>
+                tests/{selectedArea}
+              </Tag>
+            )}
             <Text type="secondary" className="up-tabular" style={{ fontSize: 12 }}>
-              共 {areas.length} 个目录
+              共 {filteredAreas.length} 个目录
             </Text>
           </div>
         </div>
@@ -686,10 +1006,10 @@ export default function UpstreamLandscape() {
             <Table
               size="small"
               rowKey="area"
-              dataSource={areas}
+              dataSource={filteredAreas}
               columns={columns}
               pagination={false}
-              scroll={areas.length > 0 ? { x: 800 } : undefined}
+              scroll={filteredAreas.length > 0 ? { x: 800 } : undefined}
             />
           </div>
         </div>

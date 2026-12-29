@@ -1,21 +1,52 @@
 import { memo, useCallback, useMemo, useState } from 'react'
-import { Table, Space, Select, Tag, Button, Alert, Empty, message, Typography } from 'antd'
+import { Table, Select, Tag, Button, Alert, Empty, message, Tooltip, Typography } from 'antd'
 import { SyncOutlined } from '@ant-design/icons'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
 import { getSupportMatrix, getSyncStatus, triggerUpstreamSync } from '../services/models'
 import type { SupportMatrixModel, FeatureColumn } from '../types/models'
 import { formatTimezone } from '../utils/timezone'
+import { BulletTrack, GeometricStatusGlyph, type GeometricStatus } from './charts/primitives'
 import { LoadingState, RefreshProgress } from './LoadingFeedback'
+import './SupportMatrixTab.css'
 
 const { Text } = Typography
 
-const STATUS_CONFIG: Record<string, { color: string; label: string }> = {
-  supported: { color: 'var(--status-success)', label: '✅' },
-  experimental: { color: 'var(--brand-text, var(--brand-700))', label: '🔵' },
-  not_supported: { color: 'var(--status-danger)', label: '❌' },
-  untested: { color: 'var(--status-warning)', label: '🟡' },
-  unmarked: { color: 'var(--text-tertiary)', label: '-' },
+const STATUS_META: Record<string, { glyph: GeometricStatus; label: string }> = {
+  supported: { glyph: 'supported', label: '支持' },
+  experimental: { glyph: 'experimental', label: '实验性' },
+  not_supported: { glyph: 'unsupported', label: '不支持' },
+  untested: { glyph: 'untested', label: '待测' },
+  unmarked: { glyph: 'empty', label: '未标记' },
+}
+
+function resolveStatusGlyph(status: string | undefined, verified?: boolean): GeometricStatus {
+  if (!status || status === 'unmarked') return 'empty'
+  if (status === 'supported' && verified) return 'verified'
+  return STATUS_META[status]?.glyph ?? 'empty'
+}
+
+function computeModelReadiness(model: SupportMatrixModel, featureColumns: FeatureColumn[]) {
+  const total = featureColumns.length
+  if (total === 0) {
+    return { supported: 0, verified: 0, experimental: 0, total: 0, pct: 0 }
+  }
+  let supported = 0
+  let verified = 0
+  let experimental = 0
+  for (const col of featureColumns) {
+    const status = model.features[col.key]
+    if (status === 'supported') supported += 1
+    else if (status === 'experimental') experimental += 1
+    if (model.verified_features[col.key]) verified += 1
+  }
+  return {
+    supported,
+    verified,
+    experimental,
+    total,
+    pct: Math.round((supported / total) * 100),
+  }
 }
 
 const MODEL_TYPE_LABELS: Record<string, string> = {
@@ -29,14 +60,6 @@ const TIER_LABELS: Record<string, string> = {
   extended: 'Extended',
 }
 
-const FEATURE_HEADER_CELL = () => ({
-  style: {
-    wordBreak: 'normal' as const,
-    overflowWrap: 'normal' as const,
-    lineHeight: 1.35,
-  },
-})
-
 const NOWRAP_CELL = () => ({ style: { whiteSpace: 'nowrap' as const } })
 const NORMAL_BREAK_CELL = () => ({
   style: { wordBreak: 'normal' as const, overflowWrap: 'normal' as const },
@@ -49,10 +72,10 @@ const MODEL_TYPE_OPTIONS = [
 ]
 
 const SUPPORT_STATUS_OPTIONS = [
-  { label: '✅ 支持', value: 'supported' },
-  { label: '🔵 实验', value: 'experimental' },
-  { label: '🟡 待测', value: 'untested' },
-  { label: '❌ 不支持', value: 'not_supported' },
+  { label: <GeometricStatusGlyph status="supported" label="支持" size={13} />, value: 'supported' },
+  { label: <GeometricStatusGlyph status="experimental" label="实验" size={13} />, value: 'experimental' },
+  { label: <GeometricStatusGlyph status="untested" label="待测" size={13} />, value: 'untested' },
+  { label: <GeometricStatusGlyph status="unsupported" label="不支持" size={13} />, value: 'not_supported' },
 ]
 
 const TIER_OPTIONS = [
@@ -105,9 +128,17 @@ const BASE_COLUMNS: ColumnsType<SupportMatrixModel> = [
     width: 72,
     align: 'center' as const,
     onHeaderCell: NOWRAP_CELL,
-    render: (status: string) => {
-      const config = STATUS_CONFIG[status] || STATUS_CONFIG.unmarked
-      return <span style={{ fontSize: '16px' }}>{config.label}</span>
+    render: (status: string, record) => {
+      const meta = STATUS_META[status] || STATUS_META.unmarked
+      const hasNote = Boolean(record.note)
+      const tip = hasNote ? `${meta.label} · ${record.note}` : meta.label
+      return (
+        <Tooltip title={tip}>
+          <span className="sm-glyph-cell">
+            <GeometricStatusGlyph status={meta.glyph} hasNote={hasNote} size={15} ariaLabel={tip} />
+          </span>
+        </Tooltip>
+      )
     },
   },
   {
@@ -130,26 +161,20 @@ const BASE_COLUMNS: ColumnsType<SupportMatrixModel> = [
   },
 ]
 
-function renderFeatureCell(status: string | undefined, verified: boolean | undefined) {
-  if (!status || status === 'unmarked') {
-    return <span style={{ color: 'var(--text-tertiary)' }}>-</span>
-  }
-  const config = STATUS_CONFIG[status] || STATUS_CONFIG.unmarked
+function renderFeatureCell(status: string | undefined, verified: boolean | undefined, featureTitle: string) {
+  const glyph = resolveStatusGlyph(status, verified)
+  const meta = (status && STATUS_META[status]) || STATUS_META.unmarked
+  const tip =
+    glyph === 'empty'
+      ? `${featureTitle}：未标记`
+      : `${featureTitle}：${meta.label}${verified ? ' · CI 已验证' : ''}`
+
   return (
-    <span
-      style={{ fontSize: '14px', cursor: 'help' }}
-      title={`${config.label} ${status}${verified ? ' · CI 验证 ✓' : ''}`}
-    >
-      {config.label}
-      {verified && (
-        <span
-          style={{ color: 'var(--status-success)', fontSize: '10px', marginLeft: '2px', fontWeight: 700 }}
-          aria-label="CI 验证"
-        >
-          ✓
-        </span>
-      )}
-    </span>
+    <Tooltip title={tip}>
+      <span className="sm-glyph-cell">
+        <GeometricStatusGlyph status={glyph} size={14} ariaLabel={tip} />
+      </span>
+    </Tooltip>
   )
 }
 
@@ -164,6 +189,8 @@ const SupportMatrixTab = memo(function SupportMatrixTab({ active = true }: Suppo
   const [tierFilter, setTierFilter] = useState<string[]>([])
   const [pageSize, setPageSize] = useState(20)
   const [syncing, setSyncing] = useState(false)
+  const [hoveredRowId, setHoveredRowId] = useState<number | null>(null)
+  const [hoveredColKey, setHoveredColKey] = useState<string | null>(null)
 
   const serverModelType = modelTypeFilter.length === 1 ? modelTypeFilter[0] : undefined
   const serverStatus = statusFilter.length === 1 ? statusFilter[0] : undefined
@@ -244,12 +271,67 @@ const SupportMatrixTab = memo(function SupportMatrixTab({ active = true }: Suppo
         key: col.key,
         width: 104,
         align: 'center' as const,
-        onHeaderCell: FEATURE_HEADER_CELL,
+        onHeaderCell: () => ({
+          className: hoveredColKey === col.key ? 'sm-col-header-active' : undefined,
+          onMouseEnter: () => setHoveredColKey(col.key),
+          onMouseLeave: () => setHoveredColKey((prev) => (prev === col.key ? null : prev)),
+          style: {
+            wordBreak: 'normal' as const,
+            overflowWrap: 'normal' as const,
+            lineHeight: 1.35,
+          },
+        }),
+        onCell: (record: SupportMatrixModel) => ({
+          className:
+            hoveredColKey === col.key
+              ? hoveredRowId === record.id
+                ? 'sm-cell-active'
+                : 'sm-col-active'
+              : undefined,
+          onMouseEnter: () => {
+            setHoveredColKey(col.key)
+            setHoveredRowId(record.id)
+          },
+        }),
         render: (_: unknown, record: SupportMatrixModel) =>
-          renderFeatureCell(record.features[col.key], record.verified_features[col.key]),
+          renderFeatureCell(record.features[col.key], record.verified_features[col.key], col.title),
       })),
+      ...(featureColumns.length > 0
+        ? [
+            {
+              title: '特性就绪度',
+              key: '__readiness__',
+              width: 136,
+              fixed: 'right' as const,
+              onHeaderCell: NOWRAP_CELL,
+              sorter: (a: SupportMatrixModel, b: SupportMatrixModel) =>
+                computeModelReadiness(a, featureColumns).pct -
+                computeModelReadiness(b, featureColumns).pct,
+              render: (_: unknown, record: SupportMatrixModel) => {
+                const readiness = computeModelReadiness(record, featureColumns)
+                const tip = `支持 ${readiness.supported}/${readiness.total}${
+                  readiness.verified > 0 ? `（CI 验证 ${readiness.verified}）` : ''
+                }${readiness.experimental > 0 ? ` · 实验 ${readiness.experimental}` : ''}`
+                return (
+                  <Tooltip title={tip}>
+                    <div className="sm-readiness-cell">
+                      <BulletTrack
+                        value={readiness.pct}
+                        max={100}
+                        tone="auto"
+                        height={6}
+                        ariaLabel={`${record.display_name || record.model_name} 特性就绪度 ${readiness.pct}%`}
+                      />
+                      <span className="sm-readiness-pct">{readiness.pct}%</span>
+                    </div>
+                  </Tooltip>
+                )
+              },
+            },
+          ]
+        : []),
     ],
-    [featureColumns],
+    [featureColumns, hoveredColKey, hoveredRowId],
   )
 
   const pagination = useMemo(
@@ -308,7 +390,7 @@ const SupportMatrixTab = memo(function SupportMatrixTab({ active = true }: Suppo
           showIcon
           message={
             syncSuccess === false
-              ? `⚠ 同步失败 ${formatTimezone(syncTime, 'YYYY-MM-DD HH:mm')} · ${syncStatus?.error || ''}`
+              ? `同步失败 ${formatTimezone(syncTime, 'YYYY-MM-DD HH:mm')} · ${syncStatus?.error || ''}`
               : `最近同步成功 ${formatTimezone(syncTime, 'YYYY-MM-DD HH:mm')} · ${syncStatus?.models_synced || 0} 模型 · 新增 ${syncStatus?.new_models?.length || 0} · 更新 ${syncStatus?.updated_models?.length || 0}`
           }
           closable={syncSuccess !== false}
@@ -372,24 +454,52 @@ const SupportMatrixTab = memo(function SupportMatrixTab({ active = true }: Suppo
           </div>
           {stats && (
             <div className="ws-section-actions">
-              <Space size={[16, 4]} wrap style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12 }}>
-                <Text type="secondary">总模型 <Text strong>{stats.total_models}</Text></Text>
+              <div className="sm-stats-inline">
+                <span className="sm-stat-item">总模型 <strong>{stats.total_models}</strong></span>
                 {Object.entries(stats.by_type).map(([k, v]) => (
-                  <Text key={k} type="secondary">{MODEL_TYPE_LABELS[k] || k} <Text strong>{v}</Text></Text>
+                  <span key={k} className="sm-stat-item">{MODEL_TYPE_LABELS[k] || k} <strong>{v}</strong></span>
                 ))}
                 {Object.entries(stats.by_status).map(([k, v]) => {
-                  const config = STATUS_CONFIG[k] || {}
-                  return <Text key={k} type="secondary">{config.label || k} <Text strong>{v}</Text></Text>
+                  const meta = STATUS_META[k]
+                  return (
+                    <span key={k} className="sm-stat-item">
+                      {meta ? (
+                        <GeometricStatusGlyph status={meta.glyph} label={meta.label} size={12} />
+                      ) : (
+                        <span>{k}</span>
+                      )}
+                      <strong>{v}</strong>
+                    </span>
+                  )
                 })}
-              </Space>
+              </div>
             </div>
           )}
+        </div>
+        <div className="sm-legend-bar" aria-label="支持状态图例">
+          <span className="sm-legend-title">图例</span>
+          <GeometricStatusGlyph status="verified" label="支持（CI 验证）" size={13} />
+          <GeometricStatusGlyph status="supported" label="支持" size={13} />
+          <GeometricStatusGlyph status="experimental" label="实验性" size={13} />
+          <GeometricStatusGlyph status="untested" label="待测" size={13} />
+          <GeometricStatusGlyph status="unsupported" label="不支持" size={13} />
+          <GeometricStatusGlyph status="empty" label="未标记" size={13} />
+          <GeometricStatusGlyph status="supported" hasNote label="含备注" size={13} />
         </div>
         <div className="ws-section-body">
           {isLoading && !matrixData ? (
             <LoadingState layout="section" label="正在加载支持矩阵" />
           ) : (
-            <div className={isFetching ? 'ws-table-scroll ws-stale' : 'ws-table-scroll'} role="region" tabIndex={0} aria-label="模型支持矩阵表格">
+            <div
+              className={`sm-table-wrap ${isFetching ? 'ws-table-scroll ws-stale' : 'ws-table-scroll'}`}
+              role="region"
+              tabIndex={0}
+              aria-label="模型支持矩阵表格"
+              onMouseLeave={() => {
+                setHoveredRowId(null)
+                setHoveredColKey(null)
+              }}
+            >
               <Table
                 columns={columns}
                 dataSource={models}
@@ -399,6 +509,10 @@ const SupportMatrixTab = memo(function SupportMatrixTab({ active = true }: Suppo
                 size="small"
                 className="workspace-table"
                 locale={tableLocale}
+                onRow={(record) => ({
+                  className: hoveredRowId === record.id ? 'sm-row-active' : undefined,
+                  onMouseEnter: () => setHoveredRowId(record.id),
+                })}
               />
             </div>
           )}

@@ -362,6 +362,14 @@ export default function Main2MainTrend({ kind, rows, focus, guides, onGuidesChan
               <text x={1} y={15}>vLLM {kind === 'commit' ? '提交' : '发布'}日期</text>
               <text x={width - 2} y={bottom + 43} textAnchor="end">实际完成日期</text>
             </g>
+            {guides[0] && chart.guides[0] && (
+              <polygon
+                className="m2m-trend-sla-band"
+                data-sla-band="0Day"
+                points={`${left},${bottom} ${chart.guides[0].x},${bottom} ${right},${chart.guides[0].y} ${right},${top}`}
+                pointerEvents="none"
+              />
+            )}
             {chart.guides.map((g, i) => guides[i] && <line data-guide={g.days} key={g.label}
               x1={g.x} y1={bottom} x2={right} y2={g.y} stroke={`var(--m2m-c${i})`}
               strokeWidth={1.6} strokeDasharray={g.dash} />)}

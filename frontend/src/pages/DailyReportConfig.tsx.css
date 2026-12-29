@@ -60,24 +60,24 @@
 
 .report-status-dot.sent {
   background-color: var(--status-success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-success) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-success) 16%, transparent);
 }
 
 .report-status-dot.failed {
   background-color: var(--status-danger);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-danger) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-danger) 16%, transparent);
 }
 
 .report-status-dot.pending,
 .report-status-dot.draft {
   background-color: var(--status-warning);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-warning) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-warning) 16%, transparent);
 }
 
 .report-status-dot.generating,
 .report-status-dot.sending {
   background-color: var(--brand-600);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-500) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-500) 18%, transparent);
 }
 
 .report-history-badge .ant-badge-count {
@@ -133,8 +133,8 @@
 }
 
 .report-summary-card.success {
-  background: color-mix(in srgb, var(--status-success) 10%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-success) 24%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-success) 10%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-success) 24%, var(--border-subtle));
 }
 
 .report-summary-card.success .value {
@@ -142,8 +142,8 @@
 }
 
 .report-summary-card.danger {
-  background: color-mix(in srgb, var(--status-danger) 10%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-danger) 24%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-danger) 10%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-danger) 24%, var(--border-subtle));
 }
 
 .report-summary-card.danger .value {
@@ -151,8 +151,8 @@
 }
 
 .report-summary-card.warning {
-  background: color-mix(in srgb, var(--status-warning) 10%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-warning) 24%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-warning) 10%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-warning) 24%, var(--border-subtle));
 }
 
 .report-summary-card.warning .value {
@@ -293,7 +293,7 @@
 }
 
 .report-markdown-body th {
-  background: color-mix(in srgb, var(--text-secondary) 8%, var(--surface-subtle));
+  background: color-mix(in oklab, var(--text-secondary) 8%, var(--surface-subtle));
   padding: 8px 12px;
   text-align: left;
   border: 1px solid var(--border-subtle);
@@ -308,7 +308,7 @@
 }
 
 .report-markdown-body code {
-  background: color-mix(in srgb, var(--status-warning) 12%, var(--surface-raised));
+  background: color-mix(in oklab, var(--status-warning) 12%, var(--surface-raised));
   padding: 2px 6px;
   border-radius: 4px;
   font-size: 13px;
@@ -368,13 +368,13 @@
 }
 
 .trigger-result-card.success {
-  border-color: color-mix(in srgb, var(--status-success) 38%, var(--border-subtle));
-  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-success) 38%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-success) 12%, var(--surface-raised));
 }
 
 .trigger-result-card.failed {
-  border-color: color-mix(in srgb, var(--status-danger) 38%, var(--border-subtle));
-  background: color-mix(in srgb, var(--status-danger) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-danger) 38%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-danger) 12%, var(--surface-raised));
 }
 
 /* Report command center */
@@ -441,7 +441,7 @@
   height: 40px;
   place-items: center;
   color: var(--brand-600);
-  background: color-mix(in srgb, var(--brand-500) 12%, transparent);
+  background: color-mix(in oklab, var(--brand-500) 12%, transparent);
   border-radius: 12px;
   font-size: 18px;
 }

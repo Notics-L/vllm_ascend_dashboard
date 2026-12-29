@@ -136,7 +136,7 @@
 }
 
 .command-palette-item.is-active {
-  background: color-mix(in srgb, var(--brand-500) 9%, transparent);
+  background: color-mix(in oklab, var(--brand-500) 9%, transparent);
   border-color: transparent;
 }
 
@@ -175,7 +175,7 @@
 }
 
 .command-palette-item-icon.is-action {
-  background: color-mix(in srgb, var(--brand-500) 11%, var(--surface-subtle));
+  background: color-mix(in oklab, var(--brand-500) 11%, var(--surface-subtle));
   color: var(--brand-600);
 }
 
@@ -245,7 +245,7 @@
 .command-palette-item.is-active .command-palette-action-badge {
   color: var(--brand-text, var(--brand-700));
   background: var(--brand-100);
-  border-color: color-mix(in srgb, var(--brand-500) 26%, transparent);
+  border-color: color-mix(in oklab, var(--brand-500) 26%, transparent);
 }
 
 .command-palette-current {
@@ -276,7 +276,7 @@
 }
 
 .command-palette-pin:hover {
-  background: color-mix(in srgb, var(--brand-500) 12%, transparent);
+  background: color-mix(in oklab, var(--brand-500) 12%, transparent);
   color: var(--brand-600);
 }
 
@@ -336,7 +336,7 @@
   gap: 8px;
   padding: 9px 16px;
   border-top: 1px solid var(--hairline, var(--border-subtle));
-  background: color-mix(in srgb, var(--surface-subtle) 75%, transparent);
+  background: color-mix(in oklab, var(--surface-subtle) 75%, transparent);
   color: var(--text-tertiary);
   font-size: var(--fs-meta, 12px);
 }
@@ -365,7 +365,7 @@
 }
 
 [data-workspace-theme="realDark"] .command-palette-item.is-active {
-  background: color-mix(in srgb, var(--brand-500) 14%, var(--surface-subtle));
+  background: color-mix(in oklab, var(--brand-500) 14%, var(--surface-subtle));
 }
 
 [data-workspace-theme="realDark"] .command-palette-item.is-active::before {
@@ -378,12 +378,12 @@
 }
 
 [data-workspace-theme="realDark"] .command-palette-footer {
-  background: color-mix(in srgb, var(--surface-sunken) 65%, transparent);
+  background: color-mix(in oklab, var(--surface-sunken) 65%, transparent);
 }
 
 [data-workspace-theme="realDark"] .command-palette-item-icon.is-action {
-  background: color-mix(in srgb, var(--brand-500) 16%, var(--surface-subtle));
-  border-color: color-mix(in srgb, var(--brand-500) 28%, transparent);
+  background: color-mix(in oklab, var(--brand-500) 16%, var(--surface-subtle));
+  border-color: color-mix(in oklab, var(--brand-500) 28%, transparent);
   color: var(--brand-text, var(--brand-700));
 }
 
@@ -396,7 +396,7 @@
 [data-workspace-theme="realDark"] .command-palette-item.is-active .command-palette-action-badge {
   color: var(--brand-text, var(--brand-700));
   background: var(--brand-100);
-  border-color: color-mix(in srgb, var(--brand-500) 36%, transparent);
+  border-color: color-mix(in oklab, var(--brand-500) 36%, transparent);
 }
 
 /* Progressive @starting-style entrance & smooth list scroll (scale-only, reduced-motion safe) */

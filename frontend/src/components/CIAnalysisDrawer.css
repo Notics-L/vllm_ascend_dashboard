@@ -172,7 +172,7 @@
 
 .ci-summary-card {
   padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--brand-600) 24%, var(--border-subtle));
+  border: 1px solid color-mix(in oklab, var(--brand-600) 24%, var(--border-subtle));
   border-inline-start: 3px solid var(--brand-600);
   border-radius: 10px;
   background: var(--surface-raised);
@@ -256,8 +256,8 @@
 }
 
 .ci-section-card.is-suggestion {
-  border-color: color-mix(in srgb, var(--brand-600) 22%, var(--border-subtle));
-  background: color-mix(in srgb, var(--brand-600) 5%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--brand-600) 22%, var(--border-subtle));
+  background: color-mix(in oklab, var(--brand-600) 5%, var(--surface-raised));
 }
 
 .ci-section-card-title {
@@ -284,7 +284,7 @@
 }
 
 .ci-analysis-code.is-error {
-  background: color-mix(in srgb, var(--status-danger) 12%, var(--surface-raised));
+  background: color-mix(in oklab, var(--status-danger) 12%, var(--surface-raised));
   color: var(--status-danger);
 }
 
@@ -411,7 +411,7 @@
 }
 
 .ci-evidence-table tbody tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--surface-subtle) 55%, var(--surface-raised));
+  background: color-mix(in oklab, var(--surface-subtle) 55%, var(--surface-raised));
 }
 
 .ci-evidence-index {
@@ -432,12 +432,12 @@
 /* ==================== realDark Theme Fine-Tuning ==================== */
 
 [data-workspace-theme="realDark"] .ci-section-card.is-suggestion {
-  background: color-mix(in srgb, var(--brand-500) 8%, var(--surface-raised));
+  background: color-mix(in oklab, var(--brand-500) 8%, var(--surface-raised));
   border-color: var(--brand-200);
 }
 
 [data-workspace-theme="realDark"] .ci-analysis-code.is-error {
-  background: color-mix(in srgb, var(--status-danger) 18%, var(--surface-raised));
+  background: color-mix(in oklab, var(--status-danger) 18%, var(--surface-raised));
 }
 
 [data-workspace-theme="realDark"] .ci-step-badge {

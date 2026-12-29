@@ -2,8 +2,7 @@
  * AI 评估 Tab 页面
  * 包含评估触发区、最新评估仪表盘、历史评估列表
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
-import * as echarts from 'echarts'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dayjs, { type Dayjs } from 'dayjs'
 import { formatTimezone } from '@/utils/timezone'
 import { errorText, responseErrorText } from '@/utils/requestError'
@@ -18,7 +17,6 @@ import {
   message,
   Modal,
   Popconfirm,
-  Progress,
   Select,
   Space,
   Table,
@@ -51,6 +49,13 @@ import {
   type Workflow,
 } from '../../services/releaseManagement'
 import { useChartPalette, type ChartPalette } from '../../utils/chartPalette'
+import { EChartBox, type EChartsOption } from '../charts/EChartBox'
+import {
+  ScoreArcStrip,
+  SegmentedRatioBar,
+  type ScoreArcItem,
+  type SegmentedRatioSegment,
+} from '../charts/primitives'
 import { getLLMProviders, type LLMProvider } from '../../services/dailySummary'
 import { LoadingRing, LoadingState, RefreshProgress } from '../LoadingFeedback'
 import './AIEvaluationTab.css'
@@ -69,11 +74,14 @@ function scoreTextColor(score: number | null): string {
   return 'var(--status-danger)'
 }
 
-function ratioTextColor(ratio: number | null): string {
-  if (ratio == null) return 'var(--text-tertiary)'
-  if (ratio >= 0.85) return 'var(--status-success)'
-  if (ratio >= 0.6) return 'var(--status-warning)'
-  return 'var(--status-danger)'
+const DIMENSION_ORDER = ['success', 'stability', 'trend', 'compliance', 'coverage'] as const
+
+const DIMENSION_META: Record<string, { label: string; max: number }> = {
+  success: { label: '成功率', max: 30 },
+  stability: { label: '稳定性', max: 25 },
+  trend: { label: '趋势', max: 20 },
+  compliance: { label: '合规性', max: 15 },
+  coverage: { label: '覆盖率', max: 10 },
 }
 
 const GOVERNANCE_SUBTAB_LABELS: Record<string, string> = {
@@ -228,78 +236,7 @@ function buildCompareSummary(
   }
 }
 
-/* ===================== ECharts 仪表盘 ===================== */
-
-function GaugeChart({ score, size = 'normal' }: { score: number | null; size?: 'small' | 'normal' | 'large' }) {
-  const domRef = useRef<HTMLDivElement | null>(null)
-  const p = useChartPalette()
-  const chartColor = scoreChartColor(score, p)
-  const textColor = scoreTextColor(score)
-
-  const dimMap = {
-    small: { chartH: 160, scoreFont: 28, labelFont: 11, pointerW: 6, axisW: 18 },
-    normal: { chartH: 220, scoreFont: 48, labelFont: 13, pointerW: 10, axisW: 30 },
-    large: { chartH: 280, scoreFont: 56, labelFont: 14, pointerW: 14, axisW: 40 },
-  }
-  const dim = dimMap[size]
-
-  useEffect(() => {
-    if (!domRef.current || score === null) return
-    const chart = echarts.init(domRef.current)
-    chart.setOption({
-      series: [{
-        type: 'gauge',
-        min: 0,
-        max: 100,
-        radius: '80%',
-        center: ['50%', '68%'],
-        startAngle: 210,
-        endAngle: -30,
-        pointer: {
-          show: true,
-          length: '55%',
-          width: dim.pointerW,
-          itemStyle: { color: chartColor },
-        },
-        axisLine: {
-          lineStyle: {
-            width: dim.axisW,
-            color: [
-              [0.4, p.danger],
-              [0.6, p.warning],
-              [1, p.success],
-            ],
-          },
-        },
-        axisTick: { show: false },
-        splitLine: { show: false },
-        axisLabel: { show: false },
-        detail: { show: false },
-        data: [{ value: score }],
-        title: { show: false },
-        animationDuration: 800,
-      }],
-    })
-    const onResize = () => chart.resize()
-    window.addEventListener('resize', onResize)
-    return () => {
-      window.removeEventListener('resize', onResize)
-      chart.dispose()
-    }
-  }, [score, size, chartColor, p, dim.axisW, dim.pointerW])
-
-  return (
-    <div style={{ width: '100%', textAlign: 'center' }}>
-      <div ref={domRef} style={{ width: '100%', height: dim.chartH }} />
-      <div style={{ fontSize: dim.scoreFont, fontWeight: 700, color: textColor, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
-        {score ?? '-'}
-      </div>
-      <div style={{ fontSize: dim.labelFont, color: 'var(--text-secondary)', marginTop: 4 }}>可信度评分</div>
-    </div>
-  )
-}
-
-/* ===================== 评估触发区 ===================== */
+/* ===================== 评估趋势图 ===================== */
 
 function EvaluationTrendChart({
   points,
@@ -312,40 +249,44 @@ function EvaluationTrendChart({
   secondaryLabel?: string
   onPointClick?: (point: AIEvaluationTrendPoint) => void
 }) {
-  const domRef = useRef<HTMLDivElement | null>(null)
   const p = useChartPalette()
 
-  useEffect(() => {
-    if (!domRef.current || points.length === 0) return
-    const chart = echarts.init(domRef.current)
-    const resize = () => chart.resize()
-    window.addEventListener('resize', resize)
+  const { keys, primaryMap, secondaryMap, option } = useMemo<{
+    keys: string[]
+    primaryMap: Map<string, AIEvaluationTrendPoint>
+    secondaryMap: Map<string, AIEvaluationTrendPoint>
+    option: EChartsOption
+  }>(() => {
     const keyOf = (item: AIEvaluationTrendPoint) => item.generated_at || `#${item.id}`
-    const primaryMap = new Map(points.map((item) => [keyOf(item), item]))
-    const secondaryMap = new Map(secondaryPoints.map((item) => [keyOf(item), item]))
-    const keys = Array.from(new Set([
+    const pMap = new Map(points.map((item) => [keyOf(item), item]))
+    const sMap = new Map(secondaryPoints.map((item) => [keyOf(item), item]))
+    const sortedKeys = Array.from(new Set([
       ...points.map(keyOf),
       ...secondaryPoints.map(keyOf),
     ])).sort()
-    const labels = keys.map((key) =>
+    const labels = sortedKeys.map((key) =>
       key.startsWith('#') ? key : formatTimezone(key, 'MM-DD HH:mm'),
     )
-    chart.setOption({
+    const chartOption: EChartsOption = {
       tooltip: {
         trigger: 'axis',
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: p.text, fontSize: 12 },
         formatter: (params: unknown) => {
           const list = Array.isArray(params) ? params : [params]
-          const first = list[0] as { dataIndex?: number; name?: string }
-          const key = keys[first?.dataIndex ?? -1]
+          const first = list[0] as { dataIndex?: number; name?: string } | undefined
+          const key = sortedKeys[first?.dataIndex ?? -1]
           const formatPoint = (point: AIEvaluationTrendPoint | undefined) => point
             ? [
                 `${point.branch ? `${point.branch} ` : ''}评分 ${point.trust_score ?? '—'}`,
-                `等级 ${point.trust_level || '—'} · 可上线 ${point.production_ready ? '是' : '否'}`,
+                `等级 ${trustLevelLabel(point.trust_level)} · 可上线 ${point.production_ready ? '是' : '否'}`,
                 `覆盖 ${point.run_count} 次 · 模型 ${point.llm_model || '—'}`,
               ].join('<br/>')
             : ''
-          const primary = primaryMap.get(key)
-          const secondary = secondaryMap.get(key)
+          const primary = key ? pMap.get(key) : undefined
+          const secondary = key ? sMap.get(key) : undefined
           if (!primary && !secondary) return String(first?.name || '')
           return [
             `<strong>${primary?.generated_at ? formatTimezone(primary.generated_at) : first?.name || ''}</strong>`,
@@ -360,7 +301,7 @@ function EvaluationTrendChart({
         data: labels,
         axisLabel: { fontSize: 11, color: p.textTertiary },
         axisLine: { lineStyle: { color: p.axis } },
-        tickLine: { show: false },
+        axisTick: { show: false },
       },
       yAxis: {
         type: 'value',
@@ -370,12 +311,12 @@ function EvaluationTrendChart({
         splitLine: { lineStyle: { color: p.grid, type: 'dashed' } },
       },
       series: [{
-        type: 'line',
+        type: 'line' as const,
         name: '可信度评分',
-        smooth: true,
+        smooth: false,
         connectNulls: true,
-        data: keys.map((key) => {
-          const item = primaryMap.get(key)
+        data: sortedKeys.map((key) => {
+          const item = pMap.get(key)
           return {
             value: item?.trust_score ?? null,
             itemStyle: { color: scoreChartColor(item?.trust_score ?? null, p) },
@@ -386,23 +327,32 @@ function EvaluationTrendChart({
         markLine: {
           silent: true,
           symbol: 'none',
-          lineStyle: { type: 'dashed', color: p.warning },
-          label: { formatter: '80 分', fontSize: 10, color: p.textTertiary },
-          data: [{ yAxis: 80 }, { yAxis: 60 }],
+          data: [
+            {
+              yAxis: 80,
+              lineStyle: { type: 'dashed' as const, color: p.success, width: 1 },
+              label: { formatter: '80 分 (优)', position: 'insideEndTop' as const, fontSize: 10, color: p.successInk },
+            },
+            {
+              yAxis: 60,
+              lineStyle: { type: 'dashed' as const, color: p.warning, width: 1 },
+              label: { formatter: '60 分 (及格)', position: 'insideEndTop' as const, fontSize: 10, color: p.warningInk },
+            },
+          ],
         },
       }, ...(secondaryPoints.length > 0 ? [{
-        type: 'line',
+        type: 'line' as const,
         name: secondaryLabel || '对比分支',
-        smooth: true,
+        smooth: false,
         connectNulls: true,
-        data: keys.map((key) => {
-          const item = secondaryMap.get(key)
+        data: sortedKeys.map((key) => {
+          const item = sMap.get(key)
           return {
             value: item?.trust_score ?? null,
             itemStyle: { color: scoreChartColor(item?.trust_score ?? null, p) },
           }
         }),
-        lineStyle: { width: 2, color: p.info, type: 'dashed' },
+        lineStyle: { width: 2, color: p.info, type: 'dashed' as const },
         symbolSize: 6,
       }] : [])],
       legend: {
@@ -410,20 +360,20 @@ function EvaluationTrendChart({
         top: 0,
         textStyle: { fontSize: 11, color: p.textSecondary },
       },
-    })
-    chart.on('click', (params: unknown) => {
+    }
+    return { keys: sortedKeys, primaryMap: pMap, secondaryMap: sMap, option: chartOption }
+  }, [points, secondaryPoints, secondaryLabel, p])
+
+  const onEvents = useMemo(() => ({
+    click: (params: unknown) => {
       const data = params as { dataIndex?: number; seriesIndex?: number }
       if (data.dataIndex == null) return
       const key = keys[data.dataIndex]
+      if (!key) return
       const point = data.seriesIndex === 1 ? secondaryMap.get(key) : primaryMap.get(key)
       if (point) onPointClick?.(point)
-    })
-    return () => {
-      window.removeEventListener('resize', resize)
-      chart.off('click')
-      chart.dispose()
-    }
-  }, [points, secondaryPoints, secondaryLabel, p, onPointClick])
+    },
+  }), [keys, primaryMap, secondaryMap, onPointClick])
 
   if (points.length === 0) {
     return (
@@ -432,7 +382,14 @@ function EvaluationTrendChart({
       </div>
     )
   }
-  return <div ref={domRef} style={{ width: '100%', height: 280 }} />
+  return (
+    <EChartBox
+      option={option}
+      height={280}
+      onEvents={onEvents}
+      ariaLabel="AI 评估可信度评分趋势图"
+    />
+  )
 }
 
 interface TriggerFormValues {
@@ -533,10 +490,12 @@ function LatestEvaluationPanel({
   workflows?: Workflow[]
   onOpenSubtab?: (key: string) => void
 }) {
+  const chartPalette = useChartPalette()
   const [detailLoading, setDetailLoading] = useState(false)
   const [detail, setDetail] = useState<AIEvaluation | null>(null)
   const [jsonVisible, setJsonVisible] = useState(false)
   const [jsonContent, setJsonContent] = useState('')
+  const [hoveredWeightKey, setHoveredWeightKey] = useState<string | null>(null)
 
   useEffect(() => {
     if (!evaluation?.id) {
@@ -593,7 +552,6 @@ function LatestEvaluationPanel({
   }
 
   const score = ev.trust_score
-  const gaugeSize: 'small' | 'normal' | 'large' = compact ? 'large' : 'normal'
   const workflowName = workflows.find((item) => item.id === ev.workflow_id)?.workflow_name
     || `工作流 #${ev.workflow_id}`
 
@@ -620,33 +578,51 @@ function LatestEvaluationPanel({
     } catch { /* ignore */ }
   }
 
-  const dimensionMap: Record<string, string> = {
-    success: '成功率',
-    stability: '稳定性',
-    coverage: '覆盖率',
-    compliance: '合规性',
-    trend: '趋势',
-  }
-  const dimensionMax: Record<string, number> = {
-    success: 30,
-    stability: 25,
-    coverage: 10,
-    compliance: 15,
-    trend: 20,
-  }
-
   const summaryItems = dataSummaryText ? parseDataSummary(dataSummaryText) : []
-  const dimensionStats = Object.entries(breakdown || {}).map(([key, value]) => {
-    const max = dimensionMax[key] || 100
+  const orderedBreakdownKeys = breakdown
+    ? [
+        ...DIMENSION_ORDER.filter((key) => Object.prototype.hasOwnProperty.call(breakdown, key)),
+        ...Object.keys(breakdown).filter((key) => !DIMENSION_ORDER.includes(key as (typeof DIMENSION_ORDER)[number])),
+      ]
+    : []
+  const dimensionStats = orderedBreakdownKeys.map((key) => {
+    const value = Number(breakdown?.[key] ?? 0)
+    const meta = DIMENSION_META[key]
+    const max = meta?.max ?? 100
     const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0
+    const deduction = Number(Math.max(0, max - value).toFixed(1))
     return {
       key,
-      label: dimensionMap[key] || key,
+      label: meta?.label || key,
       value,
       max,
       ratio,
+      deduction,
     }
   })
+  const scoreArcItems: ScoreArcItem[] = dimensionStats.map((item) => ({
+    key: item.key,
+    label: item.label,
+    score: item.value,
+    max: item.max,
+    weight: item.max,
+    deltaLabel: item.deduction > 0 ? `/ ${item.max} (-${item.deduction}分)` : `/ ${item.max} (满分)`,
+  }))
+  const weightPalette = [
+    chartPalette.brand,
+    chartPalette.series[1] || chartPalette.info,
+    chartPalette.merged,
+    chartPalette.info,
+    chartPalette.neutral,
+  ]
+  const weightRibbonSegments: SegmentedRatioSegment[] = dimensionStats.map((item, idx) => ({
+    key: item.key,
+    label: item.label,
+    value: item.max,
+    color: weightPalette[idx % weightPalette.length],
+    title: `${item.label}：权重 ${item.max}% · 实得 ${item.value}/${item.max} 分${item.deduction > 0 ? `（扣 ${item.deduction} 分）` : '（满分）'}`,
+  }))
+  const totalWeightPts = dimensionStats.reduce((sum, item) => sum + item.max, 0)
   const strengthLabels = dimensionStats
     .filter((item) => item.ratio >= 0.8)
     .map((item) => item.label)
@@ -675,17 +651,27 @@ function LatestEvaluationPanel({
             <div className="release-inner-section__header">
               <h3 className="release-inner-section__title">可信度评分</h3>
             </div>
-            <GaugeChart score={score} size={gaugeSize} />
-            <Space style={{ marginTop: 8, justifyContent: 'center', display: 'flex', flexWrap: 'wrap', width: '100%' }}>
-              <Tag color={trustLevelPreset(ev.trust_level)} style={{ fontSize: 14, padding: '2px 10px' }}>
+            <ScoreArcStrip
+              score={score}
+              max={100}
+              size={140}
+              subtitle="可信度评分"
+              grade={trustLevelLabel(ev.trust_level)}
+              thresholds={[60, 80]}
+              items={scoreArcItems.length > 0 ? scoreArcItems : undefined}
+              layout="vertical"
+              ariaLabel="可信度评分与五维算法拆解"
+            />
+            <Space style={{ marginTop: 10, justifyContent: 'center', display: 'flex', flexWrap: 'wrap', width: '100%' }}>
+              <Tag color={trustLevelPreset(ev.trust_level)} style={{ fontSize: 13, padding: '2px 10px' }}>
                 {trustLevelLabel(ev.trust_level)}
               </Tag>
               {ev.production_ready ? (
-                <Tag color="success" style={{ fontSize: 14, padding: '2px 10px' }}>
+                <Tag color="success" style={{ fontSize: 13, padding: '2px 10px' }}>
                   可上线
                 </Tag>
               ) : (
-                <Tag color="error" style={{ fontSize: 14, padding: '2px 10px' }}>
+                <Tag color="error" style={{ fontSize: 13, padding: '2px 10px' }}>
                   不建议上线
                 </Tag>
               )}
@@ -693,6 +679,68 @@ function LatestEvaluationPanel({
                 <Tag color="default" style={{ fontSize: 12 }}>仅算法评分</Tag>
               )}
             </Space>
+            {weightRibbonSegments.length > 0 && (
+              <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--hairline, var(--border-subtle))' }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 6, gap: 8 }}>
+                  <Text strong style={{ fontSize: 12 }}>
+                    维度权重比例（满分 {totalWeightPts} 分）
+                  </Text>
+                  <Text type="secondary" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+                    实得 {score ?? '—'} / {totalWeightPts}
+                  </Text>
+                </div>
+                <SegmentedRatioBar
+                  segments={weightRibbonSegments}
+                  height={20}
+                  activeKey={hoveredWeightKey}
+                  onHover={setHoveredWeightKey}
+                  ariaLabel="五维评分 100 分权重构成条"
+                />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', marginTop: 8 }}>
+                  {dimensionStats.map((item, idx) => {
+                    const isDimmed = hoveredWeightKey !== null && hoveredWeightKey !== item.key
+                    return (
+                      <span
+                        key={item.key}
+                        onMouseEnter={() => setHoveredWeightKey(item.key)}
+                        onMouseLeave={() => setHoveredWeightKey(null)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          fontSize: 11,
+                          color: 'var(--text-secondary)',
+                          fontVariantNumeric: 'tabular-nums',
+                          opacity: isDimmed ? 0.35 : 1,
+                          transition: 'opacity 120ms ease',
+                          cursor: 'default',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: 2,
+                            background: weightPalette[idx % weightPalette.length],
+                            flex: 'none',
+                          }}
+                        />
+                        <span>{item.label}</span>
+                        <span style={{ color: 'var(--text-tertiary)' }}>{item.max}%</span>
+                      </span>
+                    )
+                  })}
+                </div>
+                {complianceBasis && (
+                  <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
+                    合规性依据：{String(complianceBasis.note || '')}
+                    {complianceBasis.preflights
+                      ? `（预检 ${String(complianceBasis.preflights)} 次：通过 ${String(complianceBasis.pass || 0)} / 告警 ${String(complianceBasis.warn || 0)} / 阻断 ${String(complianceBasis.block || 0)}）`
+                      : ''}
+                  </Text>
+                )}
+              </div>
+            )}
           </div>
           <div className={paneClass}>
             <div className="release-inner-section__header">
@@ -795,79 +843,32 @@ function LatestEvaluationPanel({
         </div>
       </section>
 
-      {/* Algorithm Breakdown + Data Summary — single L1 panel with hairline split */}
-      {(breakdown || summaryItems.length > 0 || complianceBasis) && (
-        <section className={sectionClass} aria-label="算法评分明细与数据摘要">
-          <div className={`release-split-grid ${breakdown && summaryItems.length > 0 ? 'release-split-grid--2' : 'release-split-grid--1'}`}>
-            {breakdown && (
-              <div className={paneClass}>
-                <div className="release-inner-section__header">
-                  <h3 className="release-inner-section__title">算法评分明细</h3>
-                </div>
-                <Descriptions column={1} size="small" bordered>
-                  {Object.entries(breakdown).map(([key, value]) => {
-                    const max = dimensionMax[key] || 100
-                    const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : null
-                    const dimensionColor = ratioTextColor(ratio)
-                    return (
-                    <Descriptions.Item
-                      key={key}
-                      label={`${dimensionMap[key] || key}${dimensionMax[key] ? `（满分 ${dimensionMax[key]}）` : ''}`}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <Text
-                          strong
-                          style={{
-                            color: dimensionColor,
-                            fontVariantNumeric: 'tabular-nums',
-                            minWidth: 58,
-                          }}
-                        >
-                          {dimensionMax[key] ? `${value} / ${dimensionMax[key]}` : value}
-                        </Text>
-                        {dimensionMax[key] ? (
-                          <Progress
-                            percent={Math.round(Math.max(0, Math.min(1, value / dimensionMax[key])) * 100)}
-                            showInfo={false}
-                            size="small"
-                            strokeColor={dimensionColor}
-                            style={{ flex: 1, marginBottom: 0 }}
-                          />
-                        ) : null}
-                      </div>
-                    </Descriptions.Item>
-                    )
-                  })}
-                  <Descriptions.Item label="总分">
-                    <Text strong style={{ color: scoreTextColor(score), fontSize: 16, fontVariantNumeric: 'tabular-nums' }}>
-                      {score}
-                    </Text>
-                  </Descriptions.Item>
-                </Descriptions>
-                {complianceBasis && (
-                  <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
-                    合规性依据：{String(complianceBasis.note || '')}
-                    {complianceBasis.preflights
-                      ? `（预检 ${String(complianceBasis.preflights)} 次：通过 ${String(complianceBasis.pass || 0)} / 告警 ${String(complianceBasis.warn || 0)} / 阻断 ${String(complianceBasis.block || 0)}）`
-                      : ''}
-                  </Text>
-                )}
+      {/* Data Summary (plus compliance basis fallback when breakdown is absent) */}
+      {(summaryItems.length > 0 || (!breakdown && complianceBasis)) && (
+        <section className={sectionClass} aria-label="数据摘要">
+          <div className="release-split-grid release-split-grid--1">
+            <div className={paneClass}>
+              <div className="release-inner-section__header">
+                <h3 className="release-inner-section__title">数据摘要</h3>
               </div>
-            )}
-            {summaryItems.length > 0 && (
-              <div className={paneClass}>
-                <div className="release-inner-section__header">
-                  <h3 className="release-inner-section__title">数据摘要</h3>
-                </div>
-                <Descriptions column={1} size="small" bordered>
+              {summaryItems.length > 0 && (
+                <Descriptions column={compact ? 1 : 2} size="small" bordered>
                   {summaryItems.map((item) => (
                     <Descriptions.Item key={item.key} label={item.key}>
-                      <Text>{item.value}</Text>
+                      <Text style={{ fontVariantNumeric: 'tabular-nums' }}>{item.value}</Text>
                     </Descriptions.Item>
                   ))}
                 </Descriptions>
-              </div>
-            )}
+              )}
+              {!breakdown && complianceBasis && (
+                <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: summaryItems.length > 0 ? 8 : 0 }}>
+                  合规性依据：{String(complianceBasis.note || '')}
+                  {complianceBasis.preflights
+                    ? `（预检 ${String(complianceBasis.preflights)} 次：通过 ${String(complianceBasis.pass || 0)} / 告警 ${String(complianceBasis.warn || 0)} / 阻断 ${String(complianceBasis.block || 0)}）`
+                    : ''}
+                </Text>
+              )}
+            </div>
           </div>
         </section>
       )}

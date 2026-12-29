@@ -1,0 +1,683 @@
+/* ==========================================================================
+   Shared Data Visualization Micro-Primitives
+   Adheres strictly to docs/current/color-design-spec.md & data-viz-spec.md:
+   - Ascend Tech 3-layer Fill / Ink / Surface tokens (Light & realDark)
+   - color-mix(in oklab, ...) ONLY
+   - ZERO backdrop-filter, ZERO transition: all, ZERO global font mutations
+   - tabular-nums on every numeric readout
+   - Full @media (forced-colors: active) & prefers-reduced-motion support
+   ========================================================================== */
+
+.viz-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tone token bindings (Fill / Ink / Surface / Border) */
+[data-viz-tone='brand'] {
+  --viz-fill: var(--brand-600);
+  --viz-ink: var(--brand-700);
+  --viz-surface: var(--brand-50);
+  --viz-border: var(--brand-200);
+}
+
+[data-viz-tone='success'] {
+  --viz-fill: var(--success-fill);
+  --viz-ink: var(--success-ink);
+  --viz-surface: var(--success-surface);
+  --viz-border: var(--success-border);
+}
+
+[data-viz-tone='warning'] {
+  --viz-fill: var(--warning-fill);
+  --viz-ink: var(--warning-ink);
+  --viz-surface: var(--warning-surface);
+  --viz-border: var(--warning-border);
+}
+
+[data-viz-tone='danger'] {
+  --viz-fill: var(--danger-fill);
+  --viz-ink: var(--danger-ink);
+  --viz-surface: var(--danger-surface);
+  --viz-border: var(--danger-border);
+}
+
+[data-viz-tone='info'] {
+  --viz-fill: var(--info-fill);
+  --viz-ink: var(--info-ink);
+  --viz-surface: var(--info-surface);
+  --viz-border: var(--info-border);
+}
+
+[data-viz-tone='merged'] {
+  --viz-fill: var(--merged-fill);
+  --viz-ink: var(--merged-ink);
+  --viz-surface: var(--merged-surface);
+  --viz-border: var(--merged-border);
+}
+
+[data-viz-tone='neutral'] {
+  --viz-fill: var(--neutral-fill);
+  --viz-ink: var(--text-secondary);
+  --viz-surface: var(--surface-subtle);
+  --viz-border: var(--border-subtle);
+}
+
+/* --------------------------------------------------------------------------
+   1. ScoreArcStrip
+   -------------------------------------------------------------------------- */
+
+.viz-score-arc {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+
+.viz-score-arc--horizontal {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.viz-score-arc--vertical {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.viz-score-arc__dial {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.viz-score-arc--vertical .viz-score-arc__dial {
+  align-self: center;
+}
+
+.viz-score-arc__svg {
+  display: block;
+  overflow: visible;
+}
+
+.viz-score-arc__track {
+  fill: none;
+  stroke: var(--surface-sunken);
+  stroke-linecap: round;
+}
+
+:root[data-workspace-theme='realDark'] .viz-score-arc__track {
+  stroke: color-mix(in oklab, var(--text-tertiary) 20%, transparent);
+}
+
+.viz-score-arc__progress {
+  fill: none;
+  stroke: var(--viz-fill, var(--brand-600));
+  stroke-linecap: round;
+  transition: stroke-opacity var(--motion-fast, 120ms) ease;
+}
+
+.viz-score-arc__tick {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.viz-score-arc__value {
+  fill: var(--viz-fill, var(--text-primary));
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.viz-score-arc__dial[data-viz-tone='neutral'] .viz-score-arc__value {
+  fill: var(--text-tertiary);
+}
+
+.viz-score-arc__subtitle {
+  fill: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.viz-score-arc__badges {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -6px;
+}
+
+.viz-score-arc__grade {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill, 999px);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--viz-ink, var(--text-secondary));
+  background: var(--viz-surface, var(--surface-subtle));
+  border: 1px solid var(--viz-border, var(--border-subtle));
+}
+
+.viz-score-arc__delta {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs, 6px);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.viz-score-arc__items {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.viz-score-arc__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.viz-score-arc__item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.viz-score-arc__item-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.viz-score-arc__item-label {
+  color: var(--text-secondary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viz-score-arc__item-weight {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-divider);
+}
+
+.viz-score-arc__item-values {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.viz-score-arc__item-score {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.viz-score-arc__item-delta {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+/* --------------------------------------------------------------------------
+   2. BulletTrack
+   -------------------------------------------------------------------------- */
+
+.viz-bullet {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.viz-bullet__label {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.viz-bullet__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.viz-bullet__shell {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.viz-bullet__track {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 2px;
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--border-divider);
+}
+
+:root[data-workspace-theme='realDark'] .viz-bullet__track {
+  background: color-mix(in oklab, var(--text-tertiary) 16%, transparent);
+}
+
+.viz-bullet__shell--overhang .viz-bullet__track {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.viz-bullet__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 0 2px 2px 0;
+  background: var(--viz-fill, var(--brand-600));
+  transition: width var(--motion-base, 160ms) var(--ease-out, ease);
+}
+
+.viz-bullet__shell--overhang .viz-bullet__fill {
+  border-radius: 0;
+}
+
+.viz-bullet__tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in oklab, var(--text-tertiary) 42%, transparent);
+  pointer-events: none;
+}
+
+.viz-bullet__target {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--surface-raised);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.viz-bullet__cap-divider {
+  flex: 0 0 2px;
+  margin: -2px 0;
+  background: var(--text-primary);
+  border-radius: 1px;
+  z-index: 2;
+}
+
+.viz-bullet__overhang {
+  position: relative;
+  min-width: 10px;
+  border-radius: 0 2px 2px 0;
+  border: 1px solid var(--danger-fill);
+  border-left: 0;
+  background-color: var(--danger-surface);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--danger-fill) 78%, transparent) 0,
+    color-mix(in oklab, var(--danger-fill) 78%, transparent) 3px,
+    color-mix(in oklab, var(--danger-fill) 18%, var(--surface-raised)) 3px,
+    color-mix(in oklab, var(--danger-fill) 18%, var(--surface-raised)) 6px
+  );
+}
+
+.viz-bullet__overhang-label {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--danger-ink);
+  background: var(--danger-surface);
+  border: 1px solid var(--danger-border);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   3. RangeWhisker
+   -------------------------------------------------------------------------- */
+
+.viz-whisker {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.viz-whisker__svg {
+  display: block;
+  overflow: visible;
+}
+
+.viz-whisker__rail {
+  stroke: var(--border-subtle);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.viz-whisker__span {
+  stroke: var(--viz-fill, var(--brand-600));
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.viz-whisker__cap {
+  stroke: var(--viz-fill, var(--brand-600));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.viz-whisker__mid {
+  fill: var(--viz-fill, var(--brand-600));
+  stroke: var(--surface-raised);
+  stroke-width: 1.5;
+}
+
+.viz-whisker__labels {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.viz-whisker__label-bound {
+  color: var(--text-tertiary);
+}
+
+.viz-whisker__label-mid {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   4. GeometricStatusGlyph
+   -------------------------------------------------------------------------- */
+
+.viz-status-glyph {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+  line-height: 1;
+}
+
+.viz-status-glyph__icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.viz-status-glyph__svg {
+  display: block;
+  overflow: visible;
+}
+
+.viz-status-glyph__dogear {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 4px;
+  height: 4px;
+  background: var(--warning-fill);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+  pointer-events: none;
+}
+
+.viz-status-glyph__label {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+/* --------------------------------------------------------------------------
+   5. SegmentedRatioBar
+   -------------------------------------------------------------------------- */
+
+.viz-ratio-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-raised);
+}
+
+.viz-ratio-bar--empty {
+  background: var(--surface-sunken);
+  border: 1px dashed var(--border-subtle);
+}
+
+.viz-ratio-bar__segment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  font: inherit;
+  transition: opacity var(--motion-fast, 120ms) ease;
+}
+
+button.viz-ratio-bar__segment {
+  cursor: pointer;
+}
+
+button.viz-ratio-bar__segment:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-600));
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.viz-ratio-bar__segment.is-dimmed {
+  opacity: 0.25;
+}
+
+.viz-ratio-bar__segment.is-active {
+  opacity: 1;
+}
+
+.viz-ratio-bar__pct {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+:root[data-workspace-theme='realDark'] .viz-ratio-bar__segment:is(
+  [data-tone='warning'],
+  [data-tone='success'],
+  [data-tone='info'],
+  [data-tone='brand'],
+  [data-tone='merged'],
+  [data-tone='neutral']
+) .viz-ratio-bar__pct {
+  color: #0f172a;
+}
+
+/* --------------------------------------------------------------------------
+   6. InlineSparkline
+   -------------------------------------------------------------------------- */
+
+.viz-sparkline {
+  display: inline-block;
+  vertical-align: middle;
+  color: var(--viz-fill, var(--brand-600));
+  overflow: visible;
+}
+
+.viz-sparkline__baseline {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.viz-sparkline__compare {
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.78;
+}
+
+.viz-sparkline__line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.viz-sparkline__dot {
+  fill: currentColor;
+  stroke: var(--surface-raised);
+  stroke-width: 1.25;
+}
+
+/* --------------------------------------------------------------------------
+   Reduced Motion & Forced Colors (WCAG 1.4.1 / Windows High Contrast)
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .viz-score-arc__progress,
+  .viz-bullet__fill,
+  .viz-ratio-bar__segment {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .viz-score-arc__track {
+    stroke: CanvasText;
+    stroke-opacity: 0.3;
+  }
+
+  .viz-score-arc__progress,
+  .viz-whisker__span,
+  .viz-whisker__cap {
+    stroke: Highlight;
+  }
+
+  .viz-whisker__mid,
+  .viz-sparkline__dot {
+    fill: Highlight;
+    stroke: Canvas;
+  }
+
+  .viz-score-arc__value {
+    fill: CanvasText;
+  }
+
+  .viz-score-arc__grade,
+  .viz-score-arc__delta,
+  .viz-score-arc__item-weight,
+  .viz-bullet__overhang-label {
+    border: 1px solid CanvasText;
+    color: CanvasText;
+    background: Canvas;
+  }
+
+  .viz-bullet__track {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    box-shadow: none;
+  }
+
+  .viz-bullet__fill {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .viz-bullet__target,
+  .viz-bullet__cap-divider {
+    background: CanvasText;
+  }
+
+  .viz-bullet__overhang {
+    border: 1px solid Highlight;
+    background: Canvas;
+    background-image: repeating-linear-gradient(
+      -45deg,
+      Highlight 0,
+      Highlight 2px,
+      Canvas 2px,
+      Canvas 5px
+    );
+    forced-color-adjust: none;
+  }
+
+  .viz-status-glyph__dogear {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .viz-ratio-bar {
+    border: 1px solid CanvasText;
+  }
+
+  .viz-ratio-bar__segment {
+    border-inline-end: 1px solid Canvas;
+    forced-color-adjust: auto;
+  }
+
+  .viz-sparkline {
+    color: Highlight;
+  }
+
+  .viz-sparkline__compare {
+    stroke: CanvasText;
+  }
+}

@@ -1,9 +1,11 @@
-import { useState } from 'react'
-import { Alert, Button, Empty, Input, Select, Space, Statistic, Table, Tag, Tooltip, Typography } from 'antd'
+import { useMemo, useState } from 'react'
+import { Alert, Button, Empty, Input, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { ReloadOutlined } from '@ant-design/icons'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { LoadingState, RefreshProgress } from '../../components/LoadingFeedback'
+import { SegmentedRatioBar, type SegmentedRatioSegment } from '../../components/charts/primitives'
+import { useChartPalette } from '../../utils/chartPalette'
 import {
   listRunnerJobFeed,
   type RunnerJob,
@@ -12,6 +14,64 @@ import {
 import { formatDuration, formatTime, JobDetailLink, JobStatusTag, RunnerLink, TimeText } from './shared'
 
 const { Text } = Typography
+
+type WaitBucketKey = 'lt5' | 'm5_30' | 'm30_60' | 'gt60'
+
+const WAIT_BUCKETS: Array<{
+  key: WaitBucketKey
+  label: string
+  tone: 'info' | 'brand' | 'warning' | 'danger'
+  cssFill: string
+  cssSurface: string
+  cssBorder: string
+  cssInk: string
+  matches: (seconds: number) => boolean
+}> = [
+  {
+    key: 'lt5',
+    label: '< 5m',
+    tone: 'info',
+    cssFill: 'var(--info-fill)',
+    cssSurface: 'var(--info-surface)',
+    cssBorder: 'var(--info-border)',
+    cssInk: 'var(--info-ink)',
+    matches: (s) => s < 300,
+  },
+  {
+    key: 'm5_30',
+    label: '5–30m',
+    tone: 'brand',
+    cssFill: 'var(--brand-600)',
+    cssSurface: 'var(--brand-50)',
+    cssBorder: 'var(--brand-200)',
+    cssInk: 'var(--brand-700)',
+    matches: (s) => s >= 300 && s < 1800,
+  },
+  {
+    key: 'm30_60',
+    label: '30–60m',
+    tone: 'warning',
+    cssFill: 'var(--warning-fill)',
+    cssSurface: 'var(--warning-surface)',
+    cssBorder: 'var(--warning-border)',
+    cssInk: 'var(--warning-ink)',
+    matches: (s) => s >= 1800 && s < 3600,
+  },
+  {
+    key: 'gt60',
+    label: '> 60m',
+    tone: 'danger',
+    cssFill: 'var(--danger-fill)',
+    cssSurface: 'var(--danger-surface)',
+    cssBorder: 'var(--danger-border)',
+    cssInk: 'var(--danger-ink)',
+    matches: (s) => s >= 3600,
+  },
+]
+
+function isQueuedStatus(status?: string | null): boolean {
+  return status === 'queued' || status === 'waiting' || status === 'pending'
+}
 
 const SingleLineText = ({
   text,
@@ -53,6 +113,7 @@ export default function JobsTab({
   active: boolean
   initialFilters: RunnerJobFilters
 }) {
+  const palette = useChartPalette()
   const [filters, setFilters] = useState<RunnerJobFilters>({
     status: initialFilters.status || 'queued',
     repository: initialFilters.repository,
@@ -61,19 +122,91 @@ export default function JobsTab({
   })
   const [repoInput, setRepoInput] = useState(initialFilters.repository || '')
   const [poolInput, setPoolInput] = useState(initialFilters.pool || '')
+  const [waitBucket, setWaitBucket] = useState<WaitBucketKey | null>(null)
+  const [hoveredBucket, setHoveredBucket] = useState<WaitBucketKey | null>(null)
 
-  const { data = [], isLoading, isFetching, isPlaceholderData, error, refetch } = useQuery({
+  const { data = [], isLoading, isFetching, isPlaceholderData, dataUpdatedAt, error, refetch } = useQuery({
     queryKey: ['runner-jobs-feed', filters],
     queryFn: () => listRunnerJobFeed(filters),
     refetchInterval: active && filters.status !== 'completed' ? 20_000 : false,
     placeholderData: keepPreviousData,
   })
-  const queuedCount = data.filter(job => job.status === 'queued' || job.status === 'waiting' || job.status === 'pending').length
-  const runningCount = data.filter(job => job.status === 'in_progress').length
+
+  const { queuedCount, runningCount, p90Wait, maxWait, bucketCounts } = useMemo(() => {
+    const queued = data.filter(job => isQueuedStatus(job.status))
+    const running = data.filter(job => job.status === 'in_progress').length
+    const waitValues = queued
+      .map(job => job.waiting_seconds)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+      .sort((a, b) => a - b)
+
+    const counts: Record<WaitBucketKey, number> = {
+      lt5: 0,
+      m5_30: 0,
+      m30_60: 0,
+      gt60: 0,
+    }
+    for (const sec of waitValues) {
+      const found = WAIT_BUCKETS.find(bucket => bucket.matches(sec))
+      if (found) counts[found.key] += 1
+    }
+
+    const max = waitValues.length > 0 ? waitValues[waitValues.length - 1] : null
+    const p90 =
+      waitValues.length > 0
+        ? waitValues[Math.min(waitValues.length - 1, Math.ceil(waitValues.length * 0.9) - 1)]
+        : null
+
+    return {
+      queuedCount: queued.length,
+      runningCount: running,
+      p90Wait: p90,
+      maxWait: max,
+      bucketCounts: counts,
+    }
+  }, [data])
+
+  const bucketSegments: SegmentedRatioSegment[] = useMemo(() => {
+    const toneColorMap: Record<WaitBucketKey, string> = {
+      lt5: palette.info,
+      m5_30: palette.brand,
+      m30_60: palette.warning,
+      gt60: palette.danger,
+    }
+    return WAIT_BUCKETS.map(bucket => ({
+      key: bucket.key,
+      label: bucket.label,
+      value: bucketCounts[bucket.key],
+      color: toneColorMap[bucket.key],
+      tone: bucket.tone,
+      title: `等待 ${bucket.label}: ${bucketCounts[bucket.key]} 个任务`,
+    }))
+  }, [bucketCounts, palette])
+
+  const displayedJobs = useMemo(() => {
+    if (!waitBucket) return data
+    const matcher = WAIT_BUCKETS.find(bucket => bucket.key === waitBucket)?.matches
+    if (!matcher) return data
+    return data.filter(
+      job =>
+        isQueuedStatus(job.status) &&
+        typeof job.waiting_seconds === 'number' &&
+        Number.isFinite(job.waiting_seconds) &&
+        matcher(job.waiting_seconds),
+    )
+  }, [data, waitBucket])
 
   const updateFilter = (key: keyof RunnerJobFilters, value?: string) => {
+    setWaitBucket(null)
     setFilters(prev => ({ ...prev, [key]: value || undefined }))
   }
+
+  const toggleBucket = (key: WaitBucketKey) => {
+    setWaitBucket(prev => (prev === key ? null : key))
+  }
+
+  const totalBucketed = bucketCounts.lt5 + bucketCounts.m5_30 + bucketCounts.m30_60 + bucketCounts.gt60
+  const lastUpdatedText = dataUpdatedAt ? formatTime(new Date(dataUpdatedAt).toISOString()) : '-'
 
   const columns: ColumnsType<RunnerJob> = [
     {
@@ -141,9 +274,16 @@ export default function JobsTab({
       key: 'waiting',
       width: 160,
       render: (_, record) => {
-        if (record.status === 'queued' || record.status === 'waiting' || record.status === 'pending') {
+        if (isQueuedStatus(record.status)) {
+          const sec = record.waiting_seconds ?? 0
+          const waitColor =
+            sec >= 3600
+              ? 'var(--danger-ink)'
+              : sec >= 1800
+                ? 'var(--warning-ink)'
+                : 'var(--text-secondary)'
           return (
-            <Text style={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }}>
+            <Text style={{ color: waitColor, fontWeight: sec >= 1800 ? 600 : 400, fontVariantNumeric: 'tabular-nums' }}>
               已等待 {formatDuration(record.waiting_seconds)}
             </Text>
           )
@@ -173,13 +313,151 @@ export default function JobsTab({
     },
   ]
 
+  const p90ToneClass =
+    p90Wait !== null && p90Wait >= 3600
+      ? 'ws-kpi-item--danger'
+      : p90Wait !== null && p90Wait >= 1800
+        ? 'ws-kpi-item--warning'
+        : 'ws-kpi-item--quiet'
+
+  const maxToneClass =
+    maxWait !== null && maxWait >= 3600
+      ? 'ws-kpi-item--danger'
+      : maxWait !== null && maxWait >= 1800
+        ? 'ws-kpi-item--warning'
+        : 'ws-kpi-item--quiet'
+
   return (
     <div className="ws-stack">
-      <section className="ws-kpi-band ws-kpi-band--cols-3" aria-label="队列概况">
-        <Statistic title="当前列表排队" loading={isLoading && !data.length} value={queuedCount} valueStyle={{ color: queuedCount ? 'var(--status-warning)' : undefined }} />
-        <Statistic title="当前列表运行中" loading={isLoading && !data.length} value={runningCount} />
-        <Statistic title="最近刷新" loading={isLoading && !data.length} value={formatTime(new Date().toISOString())} valueStyle={{ fontSize: 14 }} />
+      <section className="ws-kpi-band ws-kpi-band--cols-5" aria-label="队列概况">
+        <div className={`ws-kpi-item ${queuedCount > 0 ? 'ws-kpi-item--warning' : 'ws-kpi-item--quiet'}`}>
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <span>当前列表排队</span>
+          </span>
+          <span className="ws-kpi-value">{isLoading && !data.length ? '—' : queuedCount}</span>
+          <span className="ws-kpi-meta">含等待调度任务</span>
+        </div>
+
+        <div className="ws-kpi-item ws-kpi-item--brand ws-kpi-item--quiet">
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <span>当前列表运行中</span>
+          </span>
+          <span className="ws-kpi-value">{isLoading && !data.length ? '—' : runningCount}</span>
+          <span className="ws-kpi-meta">正在执行</span>
+        </div>
+
+        <div className={`ws-kpi-item ${p90ToneClass}`}>
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <span>P90 等待</span>
+          </span>
+          <span className="ws-kpi-value">
+            {isLoading && !data.length ? '—' : p90Wait !== null ? formatDuration(p90Wait) : '-'}
+          </span>
+          <span className="ws-kpi-meta">90% 排队任务在此以内</span>
+        </div>
+
+        <div className={`ws-kpi-item ${maxToneClass}`}>
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            <span>最长等待</span>
+          </span>
+          <span className="ws-kpi-value">
+            {isLoading && !data.length ? '—' : maxWait !== null ? formatDuration(maxWait) : '-'}
+          </span>
+          <span className="ws-kpi-meta">队列尾部最大时长</span>
+        </div>
+
+        <div className="ws-kpi-item ws-kpi-item--quiet">
+          <span className="ws-kpi-label">最近刷新</span>
+          <span className="ws-kpi-value" style={{ fontSize: 15, lineHeight: 1.5 }}>
+            {isLoading && !data.length ? '—' : lastUpdatedText}
+          </span>
+          <span className="ws-kpi-meta">
+            {filters.status !== 'completed' ? '每 20s 自动更新' : '手动刷新'}
+          </span>
+        </div>
       </section>
+
+      {filters.status !== 'completed' && (
+        <section className="ws-section-card ws-section-card--compact" aria-label="排队等待时长分桶">
+          <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <Text strong style={{ fontSize: 13 }}>等待时长分桶</Text>
+                <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  {WAIT_BUCKETS.map(bucket => {
+                    const count = bucketCounts[bucket.key]
+                    const isSelected = waitBucket === bucket.key
+                    const isHovered = hoveredBucket === bucket.key
+                    const isQuiet = count === 0 && !isSelected
+                    return (
+                      <button
+                        key={bucket.key}
+                        type="button"
+                        aria-pressed={isSelected}
+                        disabled={count === 0 && !isSelected}
+                        onClick={() => toggleBucket(bucket.key)}
+                        onMouseEnter={() => setHoveredBucket(bucket.key)}
+                        onMouseLeave={() => setHoveredBucket(null)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '2px 10px',
+                          borderRadius: 999,
+                          fontSize: 12,
+                          lineHeight: '20px',
+                          fontVariantNumeric: 'tabular-nums',
+                          cursor: count === 0 && !isSelected ? 'default' : 'pointer',
+                          background: isSelected || isHovered ? bucket.cssSurface : 'var(--surface-subtle)',
+                          border: `1px solid ${isSelected ? bucket.cssFill : isHovered ? bucket.cssBorder : 'var(--border-subtle)'}`,
+                          color: isQuiet ? 'var(--text-tertiary)' : isSelected ? bucket.cssInk : 'var(--text-secondary)',
+                          fontWeight: isSelected ? 600 : 500,
+                          opacity: isQuiet ? 0.72 : 1,
+                          transition: 'border-color 120ms ease, background-color 120ms ease, opacity 120ms ease',
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            background: bucket.cssFill,
+                            flex: 'none',
+                          }}
+                        />
+                        <span>{bucket.label}</span>
+                        <strong style={{ color: isQuiet ? 'var(--text-tertiary)' : 'var(--text-primary)' }}>
+                          {count}
+                        </strong>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              {waitBucket && (
+                <Button size="small" type="link" onClick={() => setWaitBucket(null)} style={{ paddingInline: 4 }}>
+                  清除分桶筛选
+                </Button>
+              )}
+            </div>
+            {totalBucketed > 0 && (
+              <SegmentedRatioBar
+                segments={bucketSegments}
+                height={18}
+                activeKey={waitBucket ?? hoveredBucket}
+                onHover={(key) => setHoveredBucket(key as WaitBucketKey | null)}
+                onSelect={(key) => toggleBucket(key as WaitBucketKey)}
+                ariaLabel="排队任务等待时长分桶分布"
+              />
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="ws-command-bar ws-command-bar--subtle" aria-label="队列与任务筛选">
         <div className="ws-command-bar__start">
@@ -217,11 +495,12 @@ export default function JobsTab({
               updateFilter('pool', value.trim())
             }}
           />
-          {(filters.status !== 'queued' || filters.repository || filters.pool) && (
+          {(filters.status !== 'queued' || filters.repository || filters.pool || waitBucket) && (
             <Button
               onClick={() => {
                 setRepoInput('')
                 setPoolInput('')
+                setWaitBucket(null)
                 setFilters({ status: 'queued', limit: 200 })
               }}
             >
@@ -230,7 +509,9 @@ export default function JobsTab({
           )}
         </div>
         <div className="ws-command-bar__end">
-          <Text type="secondary">当前返回 {data.length} 条</Text>
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {waitBucket ? `分桶筛选 ${displayedJobs.length} / ${data.length} 条` : `当前返回 ${data.length} 条`}
+          </Text>
           <Button icon={<ReloadOutlined />} loading={isFetching} onClick={() => refetch()}>刷新</Button>
         </div>
       </section>
@@ -262,15 +543,21 @@ export default function JobsTab({
               <Table<RunnerJob>
                 rowKey="job_id"
                 size="small"
-                dataSource={data}
+                dataSource={displayedJobs}
                 columns={columns}
-                scroll={data.length > 0 ? { x: 1380 } : undefined}
+                scroll={displayedJobs.length > 0 ? { x: 1380 } : undefined}
                 pagination={{ pageSize: 20, showSizeChanger: true, style: { paddingInline: 16, marginBlock: 12 } }}
                 locale={{
                   emptyText: (
                     <Empty
                       image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description={filters.status === 'queued' ? '当前没有排队的 NPU Job' : '当前筛选条件下没有任务'}
+                      description={
+                        waitBucket
+                          ? '该等待时长分桶内暂无任务'
+                          : filters.status === 'queued'
+                            ? '当前没有排队的 NPU Job'
+                            : '当前筛选条件下没有任务'
+                      }
                     />
                   ),
                 }}

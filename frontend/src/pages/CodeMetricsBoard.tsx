@@ -6,9 +6,8 @@ import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import { usePermissions } from '../hooks/usePermissions'
 import { DownloadOutlined, SyncOutlined, ArrowRightOutlined, ThunderboltOutlined, FileTextOutlined, FunctionOutlined, BarsOutlined, GithubOutlined, LinkOutlined } from '@ant-design/icons'
 import {
-  RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend,
-  PieChart, Pie, Cell, BarChart, Bar,
+  BarChart, Bar,
 } from 'recharts'
 import {
   getOverview, getComplexity, getDuplication, getHeatmap, getTrends,
@@ -26,6 +25,14 @@ import {
   rechartsTooltipProps,
   useChartTheme,
 } from '../components/charts/chartTheme'
+import { EChartBox, type EChartsOption } from '../components/charts/EChartBox'
+import {
+  ScoreArcStrip,
+  SegmentedRatioBar,
+  type ScoreArcItem,
+  type SegmentedRatioSegment,
+} from '../components/charts/primitives'
+import { useChartPalette } from '../utils/chartPalette'
 import './CodeMetricsBoard.css'
 
 const { Text, Paragraph } = Typography
@@ -56,7 +63,78 @@ const GITHUB_REPO_URL = 'https://github.com/vllm-project/vllm-ascend'
 // 可改用 `${repo}/blob/${sha}/${path}#L${line}` 实现精确锚点。
 const GITHUB_DEFAULT_BRANCH = 'main'
 
+interface ModuleTreemapNode {
+  name: string
+  moduleKey?: string
+  value?: number
+  itemStyle?: { color: string }
+  label?: { color: string }
+  children?: ModuleTreemapNode[]
+}
+
 const LANG_GROUP_ORDER = ['C/C++', 'Python', 'CMake/Shell/YAML', 'JavaScript', 'Go', 'Java', 'Others'] as const
+
+const RISK_RAMP_LIGHT = [
+  { maxRatio: 0, label: '0%', bg: '#dbe7f6', ink: '#12233f' },
+  { maxRatio: 0.15, label: '≤15%', bg: '#9bc0ee', ink: '#12233f' },
+  { maxRatio: 0.3, label: '≤30%', bg: '#f3c072', ink: '#12233f' },
+  { maxRatio: 0.5, label: '≤50%', bg: '#e6725a', ink: '#ffffff' },
+  { maxRatio: Infinity, label: '>50%', bg: '#e02e3d', ink: '#ffffff' },
+] as const
+
+const RISK_RAMP_DARK = [
+  { maxRatio: 0, label: '0%', bg: '#22334d', ink: '#eef4ff' },
+  { maxRatio: 0.15, label: '≤15%', bg: '#2b5284', ink: '#eef4ff' },
+  { maxRatio: 0.3, label: '≤30%', bg: '#8f611c', ink: '#fef3c7' },
+  { maxRatio: 0.5, label: '≤50%', bg: '#b53d49', ink: '#fff1f2' },
+  { maxRatio: Infinity, label: '>50%', bg: '#e03e4d', ink: '#ffffff' },
+] as const
+
+function resolveRiskRampStep(ratio: number, isDark: boolean) {
+  const ramp = isDark ? RISK_RAMP_DARK : RISK_RAMP_LIGHT
+  for (const step of ramp) {
+    if (ratio <= step.maxRatio) return step
+  }
+  return ramp[ramp.length - 1]
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function formatCompactLoc(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 10_000) return `${(value / 1_000).toFixed(1)}k`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}k`
+  return value.toLocaleString()
+}
+
+function pickTileTextColor(color: string): string {
+  const trimmed = color.trim()
+  let rgb: [number, number, number] | null = null
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1)
+    if (hex.length === 6) {
+      const n = Number.parseInt(hex, 16)
+      if (!Number.isNaN(n)) rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    }
+  } else {
+    const m = trimmed.match(/^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/i)
+    if (m) rgb = [Number.parseFloat(m[1]), Number.parseFloat(m[2]), Number.parseFloat(m[3])]
+  }
+  if (!rgb) return '#ffffff'
+  const [r, g, b] = rgb.map((c) => {
+    const s = c / 255
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+  })
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return lum > 0.36 ? '#0f172a' : '#ffffff'
+}
 
 function groupLanguageLoc(loc: Record<string, number>): Record<string, number> {
   const groups: Record<string, number> = {}
@@ -373,10 +451,62 @@ const DUPLICATION_COLUMNS: ColumnsType<DuplicationItem> = [
 ]
 
 const HEATMAP_COLUMNS: ColumnsType<HeatmapItem> = [
-  { title: '文件路径', dataIndex: 'file_path', ellipsis: true },
-  { title: '变更次数', dataIndex: 'change_count', width: 100, sorter: (a: HeatmapItem, b: HeatmapItem) => a.change_count - b.change_count, render: (v: number) => <Tag color={v > 20 ? 'error' : v > 10 ? 'warning' : 'processing'}>{v}</Tag> },
-  { title: 'Bug 修复次数', dataIndex: 'bug_fix_count', width: 120 },
-  { title: '最后变更', dataIndex: 'last_changed', width: 180 },
+  {
+    title: '文件路径',
+    dataIndex: 'file_path',
+    ellipsis: true,
+    render: (v: string) => toRepoRelativePath(v),
+  },
+  {
+    title: '变更次数',
+    dataIndex: 'change_count',
+    width: 100,
+    align: 'right',
+    sorter: (a: HeatmapItem, b: HeatmapItem) => a.change_count - b.change_count,
+    render: (v: number) => <Tag className="cm-tabular" color={v > 20 ? 'error' : v > 10 ? 'warning' : 'processing'}>{v}</Tag>,
+  },
+  {
+    title: 'Bug 修复次数',
+    dataIndex: 'bug_fix_count',
+    width: 118,
+    align: 'right',
+    sorter: (a: HeatmapItem, b: HeatmapItem) => a.bug_fix_count - b.bug_fix_count,
+    render: (v: number) => <span className="cm-tabular">{v}</span>,
+  },
+  {
+    title: 'Bug 占比',
+    key: 'bug_ratio',
+    width: 100,
+    align: 'right',
+    sorter: (a: HeatmapItem, b: HeatmapItem) =>
+      a.bug_fix_count / Math.max(a.change_count, 1) - b.bug_fix_count / Math.max(b.change_count, 1),
+    render: (_: unknown, r: HeatmapItem) => {
+      const pct = Math.round((r.bug_fix_count / Math.max(r.change_count, 1)) * 100)
+      const color = pct > 50 ? 'error' : pct > 25 ? 'warning' : 'default'
+      return <Tag className="cm-tabular" color={color}>{pct}%</Tag>
+    },
+  },
+  { title: '最后变更', dataIndex: 'last_changed', width: 170, render: (v: string | null) => <span className="cm-tabular">{v || '—'}</span> },
+  {
+    title: 'GitHub',
+    key: 'github',
+    width: 72,
+    align: 'center',
+    render: (_: unknown, r: HeatmapItem) => (
+      <Tooltip title="在 GitHub 查看（main 分支）">
+        <Button
+          type="link"
+          size="small"
+          icon={<GithubOutlined />}
+          aria-label={`在 GitHub 查看 ${r.file_path}`}
+          href={githubFileUrl(r.file_path)}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+        />
+      </Tooltip>
+    ),
+  },
 ]
 
 const TREND_PERIOD_OPTIONS = [
@@ -985,12 +1115,15 @@ function CodeMetricsBoard() {
   const canDetail = can('code.detail')
   const canSync = can('code.sync')
   const ct = useChartTheme()
+  const palette = useChartPalette()
   const axisProps = useMemo(() => rechartsAxisProps(ct), [ct])
   const gridProps = useMemo(() => rechartsGridProps(ct), [ct])
   const tooltipProps = useMemo(() => rechartsTooltipProps(ct), [ct])
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState('overview')
   const [period, setPeriod] = useState(30)
+  const [activeLangKey, setActiveLangKey] = useState<string | null>(null)
+  const [heatmapSearch, setHeatmapSearch] = useState('')
 
   const [compareResult, setCompareResult] = useState<CompareResult | null>(null)
   const [tagA, setTagA] = useState('')
@@ -1076,14 +1209,75 @@ function CodeMetricsBoard() {
   const derived = derivedQuery.data ?? null
   const complexity = useMemo(() => complexityQuery.data ?? [], [complexityQuery.data])
   const duplication = useMemo(() => duplicationQuery.data ?? [], [duplicationQuery.data])
-  const heatmap = heatmapQuery.data ?? []
+  const heatmap = useMemo(() => heatmapQuery.data ?? [], [heatmapQuery.data])
   const trends = trendsQuery.data ?? []
   const ciCorrelation = ciCorrelationQuery.data ?? []
+
+  const filteredHeatmap = useMemo(() => {
+    const q = heatmapSearch.trim().toLowerCase()
+    if (!q) return heatmap
+    return heatmap.filter((item) => item.file_path.toLowerCase().includes(q))
+  }, [heatmap, heatmapSearch])
 
   const openDrill = useCallback(
     (title: string, view: DrillView) => setDrillState({ open: true, title, stack: [view] }),
     [],
   )
+
+  const openHeatmapFileDetail = useCallback(async (filePath: string) => {
+    if (!canDetail) {
+      window.open(githubFileUrl(filePath), '_blank', 'noopener,noreferrer')
+      return
+    }
+    try {
+      const detail = await getFileHeatmapDetail(filePath)
+      const changeCount = detail.change_count || 0
+      const bugFixCount = detail.bug_fix_count || 0
+      const bugRatio = changeCount > 0 ? Math.round((bugFixCount / changeCount) * 100) : 0
+      const url = githubFileUrl(filePath)
+      setDetailModal({
+        visible: true,
+        requiresDetail: true,
+        title: `文件变更详情: ${toRepoRelativePath(filePath)}`,
+        content: (
+          <div className="ws-stack ws-stack--sm">
+            <div className="ws-kpi-band ws-kpi-band--cols-4">
+              <div className="ws-kpi-item ws-kpi-item--quiet">
+                <span className="ws-kpi-label">变更次数</span>
+                <span className="ws-kpi-value">{changeCount}</span>
+              </div>
+              <div className={`ws-kpi-item ${bugFixCount > 0 ? 'ws-kpi-item--warning' : 'ws-kpi-item--quiet'}`}>
+                <span className="ws-kpi-label">Bug 修复次数</span>
+                <span className="ws-kpi-value">{bugFixCount}</span>
+              </div>
+              <div className={`ws-kpi-item ${bugRatio > 50 ? 'ws-kpi-item--danger' : bugRatio > 25 ? 'ws-kpi-item--warning' : 'ws-kpi-item--quiet'}`}>
+                <span className="ws-kpi-label">Bug 占比</span>
+                <span className="ws-kpi-value">{bugRatio}%</span>
+              </div>
+              <div className="ws-kpi-item ws-kpi-item--quiet">
+                <span className="ws-kpi-label">最后变更</span>
+                <span className="ws-kpi-value" style={{ fontSize: 14 }}>{detail.last_changed || 'N/A'}</span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button
+                type="primary"
+                size="small"
+                icon={<GithubOutlined />}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                在 GitHub 查看
+              </Button>
+            </div>
+          </div>
+        ),
+      })
+    } catch {
+      message.error('加载详情失败')
+    }
+  }, [canDetail])
 
   const openTrendSnapshotModal = useCallback((data: TrendItem & { fixme_count?: number; hack_count?: number }) => {
     const todoTotal = (data.todo_count ?? 0) + (data.fixme_count ?? 0) + (data.hack_count ?? 0)
@@ -1132,38 +1326,376 @@ function CodeMetricsBoard() {
     }
   }, [duplication, queryClient])
 
-  const radarData = useMemo(
+  const healthScoreItems = useMemo<ScoreArcItem[]>(() => {
+    const hs = overview?.health_scores
+    if (!hs) return []
+    return [
+      { key: 'complexity', label: '圈复杂度', score: Math.round(hs.complexity ?? 0), max: 100, weight: 0.2, target: 80 },
+      { key: 'security', label: '安全规范', score: Math.round(hs.security ?? 0), max: 100, weight: 0.2, target: 80 },
+      { key: 'duplication', label: '代码重复率', score: Math.round(hs.duplication ?? 0), max: 100, weight: 0.15, target: 80 },
+      { key: 'method_size', label: '函数体量', score: Math.round(hs.method_size ?? 0), max: 100, weight: 0.15, target: 80 },
+      { key: 'tech_debt', label: '技术债务', score: Math.round(hs.tech_debt ?? 0), max: 100, weight: 0.15, target: 80 },
+      { key: 'lint', label: 'Lint 规范', score: Math.round(hs.lint ?? 0), max: 100, weight: 0.15, target: 80 },
+    ]
+  }, [overview?.health_scores])
+
+  const languageBreakdown = useMemo(() => {
+    if (!overview?.language_loc) {
+      return {
+        items: [] as Array<{ name: string; value: number; pct: number; color: string }>,
+        segments: [] as SegmentedRatioSegment[],
+        total: 0,
+      }
+    }
+    const entries = Object.entries(groupLanguageLoc(overview.language_loc))
+      .filter(([, value]) => value > 0)
+      .sort((a, b) => b[1] - a[1])
+    const total = entries.reduce((sum, [, value]) => sum + value, 0)
+    const items = entries.map(([name, value], idx) => ({
+      name,
+      value,
+      pct: total > 0 ? (value / total) * 100 : 0,
+      color: palette.series[idx % palette.series.length],
+    }))
+    const segments: SegmentedRatioSegment[] = items.map((item) => ({
+      key: item.name,
+      label: item.name,
+      value: item.value,
+      color: item.color,
+      title: `${item.name}: ${item.value.toLocaleString()} 行 (${item.pct.toFixed(1)}%)`,
+    }))
+    return { items, segments, total }
+  }, [overview?.language_loc, palette.series])
+
+  const moduleEntries = useMemo(() => {
+    if (!overview?.module_loc) return []
+    return Object.entries(overview.module_loc)
+      .filter(([, value]) => value > 0)
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value)
+  }, [overview?.module_loc])
+
+  const moduleTreemapOption = useMemo<EChartsOption>(() => {
+    const totalLoc = moduleEntries.reduce((sum, item) => sum + item.value, 0) || 1
+    const hasNested = moduleEntries.some((item) => item.name.includes('/'))
+    const topEntries = moduleEntries.slice(0, 14)
+    const tailSum = moduleEntries.slice(14).reduce((sum, item) => sum + item.value, 0)
+    const normalizedEntries = tailSum > 0 ? [...topEntries, { name: '其他模块', value: tailSum }] : topEntries
+
+    let seriesData: ModuleTreemapNode[]
+    if (hasNested) {
+      const grouped = new Map<string, Array<{ name: string; fullName: string; value: number }>>()
+      for (const item of normalizedEntries) {
+        const parts = item.name.split('/').filter(Boolean)
+        const root = parts[0] || item.name
+        const leaf = parts.length > 1 ? parts.slice(1).join('/') : root
+        const bucket = grouped.get(root) ?? []
+        bucket.push({ name: leaf, fullName: item.name, value: item.value })
+        grouped.set(root, bucket)
+      }
+      seriesData = [...grouped.entries()].map(([root, children], idx) => {
+        const color = palette.series[idx % palette.series.length]
+        const textInk = pickTileTextColor(color)
+        if (children.length === 1 && children[0].name === root) {
+          return {
+            name: root,
+            moduleKey: root,
+            value: children[0].value,
+            itemStyle: { color },
+            label: { color: textInk },
+          }
+        }
+        return {
+          name: root,
+          moduleKey: root,
+          itemStyle: { color },
+          children: children.map((child) => ({
+            name: child.name,
+            moduleKey: child.fullName,
+            value: child.value,
+            itemStyle: { color },
+            label: { color: textInk },
+          })),
+        }
+      })
+    } else {
+      seriesData = normalizedEntries.map((item, idx) => {
+        const color = palette.series[idx % palette.series.length]
+        return {
+          name: item.name,
+          moduleKey: item.name === '其他模块' ? undefined : item.name,
+          value: item.value,
+          itemStyle: { color },
+          label: { color: pickTileTextColor(color) },
+        }
+      })
+    }
+
+    return {
+      animation: false,
+      tooltip: {
+        trigger: 'item',
+        confine: true,
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: palette.text, fontSize: 12 },
+        formatter: (raw: unknown) => {
+          const params = raw as { name?: string; value?: number; data?: { moduleKey?: string } }
+          const label = escapeHtml(params.data?.moduleKey ?? params.name ?? '')
+          const val = Number(params.value ?? 0)
+          const pct = ((val / totalLoc) * 100).toFixed(1)
+          const hint = canDetail && params.data?.moduleKey
+            ? `<div style="margin-top:4px;color:${palette.textTertiary};font-size:11px">点击下钻查看模块文件与复杂度</div>`
+            : ''
+          return `<div><div style="font-weight:600;margin-bottom:2px">${label}</div><div style="font-variant-numeric:tabular-nums">${val.toLocaleString()} 行 (${pct}%)</div>${hint}</div>`
+        },
+      },
+      series: [
+        {
+          type: 'treemap',
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          roam: false,
+          nodeClick: false,
+          breadcrumb: { show: false },
+          leafDepth: 2,
+          squareRatio: 0.618,
+          itemStyle: {
+            borderColor: palette.surface,
+            borderWidth: 2,
+            gapWidth: 2,
+            borderRadius: 4,
+          },
+          upperLabel: {
+            show: hasNested,
+            height: 20,
+            color: palette.textSecondary,
+            backgroundColor: palette.isDark ? '#141e30' : '#f1f5f9',
+            padding: [0, 6],
+            fontSize: 11,
+          },
+          label: {
+            show: true,
+            position: 'insideTopLeft',
+            padding: [6, 8],
+            overflow: 'truncate',
+            formatter: (raw: unknown) => {
+              const params = raw as { name?: string; value?: number }
+              const val = Number(params.value ?? 0)
+              const pct = ((val / totalLoc) * 100).toFixed(1)
+              return `${params.name ?? ''}\n${formatCompactLoc(val)} (${pct}%)`
+            },
+            fontSize: 12,
+            lineHeight: 16,
+            fontWeight: 500,
+          },
+          levels: [
+            {
+              itemStyle: {
+                borderColor: palette.surface,
+                borderWidth: 2,
+                gapWidth: 2,
+                borderRadius: 4,
+              },
+            },
+            {
+              itemStyle: {
+                borderColor: palette.surface,
+                borderWidth: 1,
+                gapWidth: 1,
+                borderRadius: 3,
+              },
+            },
+          ],
+          data: seriesData,
+        },
+      ],
+    }
+  }, [canDetail, moduleEntries, palette])
+
+  const moduleTreemapEvents = useMemo(
     () =>
-      overview?.health_scores
-        ? [
-            { dimension: '复杂度', score: overview.health_scores.complexity || 0 },
-            { dimension: '重复率', score: overview.health_scores.duplication || 0 },
-            { dimension: '函数体量', score: overview.health_scores.method_size || 0 },
-            { dimension: '技术债务', score: overview.health_scores.tech_debt || 0 },
-            { dimension: 'Lint', score: overview.health_scores.lint || 0 },
-          ]
-        : [],
-    [overview?.health_scores],
+      canDetail
+        ? {
+            click: (raw: unknown) => {
+              const params = raw as { data?: { moduleKey?: string }; name?: string }
+              const modKey = params.data?.moduleKey
+              if (modKey) {
+                openDrill(`模块下钻: ${modKey}`, { kind: 'drilldown', module: modKey })
+              }
+            },
+          }
+        : undefined,
+    [canDetail, openDrill],
   )
 
-  const languagePieData = useMemo(
-    () =>
-      overview?.language_loc
-        ? Object.entries(groupLanguageLoc(overview.language_loc))
-            .filter(([, value]) => value > 0)
-            .map(([name, value]) => ({ name, value }))
-        : [],
-    [overview?.language_loc],
-  )
+  const hotspotTreemapOption = useMemo<EChartsOption>(() => {
+    const groups = new Map<string, Array<{
+      name: string
+      value: [number, number, number]
+      filePath: string
+      relPath: string
+      changeCount: number
+      bugFixCount: number
+      bugRatio: number
+      lastChanged: string | null
+      itemStyle: { color: string }
+      label: { color: string }
+    }>>()
 
-  const modulePieData = useMemo(
-    () =>
-      overview?.module_loc
-        ? Object.entries(overview.module_loc)
-            .filter(([, value]) => value > 0)
-            .map(([name, value]) => ({ name, value }))
-        : [],
-    [overview?.module_loc],
+    for (const item of filteredHeatmap) {
+      const rel = toRepoRelativePath(item.file_path)
+      const parts = rel.split('/').filter(Boolean)
+      const groupName = parts.length >= 3 ? `${parts[0]}/${parts[1]}` : parts.length === 2 ? parts[0] : '根目录'
+      const fileName = parts[parts.length - 1] || rel
+      const changeCount = Math.max(item.change_count, 1)
+      const bugFixCount = Math.max(item.bug_fix_count, 0)
+      const bugRatio = bugFixCount / changeCount
+      const step = resolveRiskRampStep(bugRatio, palette.isDark)
+      const list = groups.get(groupName) ?? []
+      list.push({
+        name: fileName,
+        value: [changeCount, bugFixCount, Math.round(bugRatio * 100)],
+        filePath: item.file_path,
+        relPath: rel,
+        changeCount: item.change_count,
+        bugFixCount,
+        bugRatio,
+        lastChanged: item.last_changed,
+        itemStyle: { color: step.bg },
+        label: { color: step.ink },
+      })
+      groups.set(groupName, list)
+    }
+
+    const treeData = [...groups.entries()].map(([groupName, children]) => ({
+      name: groupName,
+      children,
+    }))
+
+    return {
+      animation: false,
+      tooltip: {
+        trigger: 'item',
+        confine: true,
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: palette.text, fontSize: 12 },
+        formatter: (raw: unknown) => {
+          const params = raw as {
+            name?: string
+            data?: {
+              relPath?: string
+              changeCount?: number
+              bugFixCount?: number
+              bugRatio?: number
+              lastChanged?: string | null
+              children?: unknown[]
+            }
+          }
+          if (!params.data?.relPath) {
+            return `<div style="font-weight:600">${escapeHtml(params.name ?? '')}</div>`
+          }
+          const pct = Math.round((params.data.bugRatio ?? 0) * 100)
+          const hint = canDetail ? '点击查看文件变更详情与 GitHub 链接' : '点击在 GitHub 查看文件'
+          return [
+            `<div style="font-weight:600;margin-bottom:4px;word-break:break-all">${escapeHtml(params.data.relPath)}</div>`,
+            `<div style="font-variant-numeric:tabular-nums">变更次数：<strong>${params.data.changeCount ?? 0}</strong></div>`,
+            `<div style="font-variant-numeric:tabular-nums">Bug 修复：<strong>${params.data.bugFixCount ?? 0}</strong> (${pct}%)</div>`,
+            params.data.lastChanged
+              ? `<div style="color:${palette.textSecondary};font-variant-numeric:tabular-nums">最后变更：${escapeHtml(params.data.lastChanged)}</div>`
+              : '',
+            `<div style="margin-top:4px;color:${palette.textTertiary};font-size:11px">${hint}</div>`,
+          ].join('')
+        },
+      },
+      series: [
+        {
+          type: 'treemap',
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 28,
+          roam: false,
+          nodeClick: false,
+          leafDepth: 2,
+          squareRatio: 0.618,
+          breadcrumb: {
+            show: true,
+            bottom: 0,
+            height: 22,
+            itemStyle: {
+              color: palette.isDark ? '#202f46' : '#f1f5f9',
+              borderColor: palette.tooltipBorder,
+              borderWidth: 1,
+              textStyle: { color: palette.textSecondary, fontSize: 11 },
+            },
+          },
+          upperLabel: {
+            show: true,
+            height: 22,
+            color: palette.textSecondary,
+            backgroundColor: palette.isDark ? '#141e30' : '#f1f5f9',
+            padding: [0, 6],
+            fontSize: 11,
+            fontWeight: 600,
+          },
+          label: {
+            show: true,
+            position: 'insideTopLeft',
+            padding: [5, 7],
+            overflow: 'truncate',
+            formatter: (raw: unknown) => {
+              const params = raw as {
+                name?: string
+                data?: { changeCount?: number; bugRatio?: number }
+              }
+              if (params.data?.changeCount === undefined) return params.name ?? ''
+              const pct = Math.round((params.data.bugRatio ?? 0) * 100)
+              return `${params.name ?? ''}\n${params.data.changeCount}次 · ${pct}% bug`
+            },
+            fontSize: 11,
+            lineHeight: 15,
+            fontWeight: 500,
+          },
+          levels: [
+            {
+              itemStyle: {
+                borderColor: palette.surface,
+                borderWidth: 2,
+                gapWidth: 2,
+                borderRadius: 4,
+              },
+            },
+            {
+              itemStyle: {
+                borderColor: palette.surface,
+                borderWidth: 1,
+                gapWidth: 1,
+                borderRadius: 3,
+              },
+            },
+          ],
+          data: treeData,
+        },
+      ],
+    }
+  }, [canDetail, filteredHeatmap, palette])
+
+  const hotspotTreemapEvents = useMemo(
+    () => ({
+      click: (raw: unknown) => {
+        const params = raw as { data?: { filePath?: string } }
+        if (params.data?.filePath) {
+          void openHeatmapFileDetail(params.data.filePath)
+        }
+      },
+    }),
+    [openHeatmapFileDetail],
   )
 
   const compareDataSource = useMemo(() => {
@@ -1206,8 +1738,8 @@ function CodeMetricsBoard() {
               className="cm-tabular"
               style={{
                 color: statusColor,
-                borderColor: `color-mix(in srgb, ${statusColor} 32%, transparent)`,
-                background: `color-mix(in srgb, ${statusColor} 12%, transparent)`,
+                borderColor: `color-mix(in oklab, ${statusColor} 32%, transparent)`,
+                background: `color-mix(in oklab, ${statusColor} 12%, transparent)`,
               }}
             >
               {v > 0 ? '+' : ''}{formatted}
@@ -1221,11 +1753,11 @@ function CodeMetricsBoard() {
 
   const renderDrillMetric = (title: string, value: number, hint: string, drillTitle: string, view: DrillView) => {
     const metric = <Statistic title={title} value={value} />
-    if (!canDetail) return <div className="ws-kpi-item">{metric}</div>
+    if (!canDetail) return <div className="ws-kpi-item ws-kpi-item--quiet">{metric}</div>
     return (
       <button
         type="button"
-        className="ws-kpi-item ws-kpi-item--interactive"
+        className="ws-kpi-item ws-kpi-item--quiet ws-kpi-item--interactive"
         onClick={() => openDrill(drillTitle, view)}
       >
         {metric}
@@ -1234,229 +1766,252 @@ function CodeMetricsBoard() {
     )
   }
 
-  const renderOverviewTab = () => (
-    <div style={{ position: 'relative' }} aria-busy={overviewQuery.isFetching || undefined}>
-      {overviewQuery.isFetching && Boolean(overview) && <RefreshProgress label="正在刷新代码度量总览" />}
-      {overviewQuery.isLoading && !overview ? (
-        <section className="ws-section-card">
-          <LoadingState layout="section" label="正在加载代码度量总览…" />
-        </section>
-      ) : !overview?.has_data ? (
-        <section className="ws-section-card">
-          <div className="ws-empty-state">
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无代码度量数据，请等待 CI 采集"
-            />
-          </div>
-        </section>
-      ) : (
-        <div className={`ws-stack${overviewQuery.isPlaceholderData ? ' ws-stale' : ''}`}>
-          <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="代码度量核心指标">
-            <div className="ws-kpi-item">
-              <Statistic
-                title="健康度评分"
-                value={overview.health_score || 0}
-                suffix="/100"
-                valueStyle={{
-                  color:
-                    (overview.health_score || 0) >= 80
-                      ? 'var(--cm-success)'
-                      : (overview.health_score || 0) >= 60
-                        ? 'var(--cm-warning)'
-                        : 'var(--cm-danger)',
-                }}
+  const renderOverviewTab = () => {
+    const healthScoreVal = overview?.health_score ?? null
+    const healthGrade =
+      healthScoreVal === null ? undefined : healthScoreVal >= 80 ? '健康' : healthScoreVal >= 60 ? '需关注' : '告警'
+    const ccHugeCount = overview?.metrics?.cc_huge_count || 0
+    const dupRatio = overview?.metrics?.dup_ratio || 0
+
+    return (
+      <div style={{ position: 'relative' }} aria-busy={overviewQuery.isFetching || undefined}>
+        {overviewQuery.isFetching && Boolean(overview) && <RefreshProgress label="正在刷新代码度量总览" />}
+        {overviewQuery.isLoading && !overview ? (
+          <section className="ws-section-card">
+            <LoadingState layout="section" label="正在加载代码度量总览…" />
+          </section>
+        ) : !overview?.has_data ? (
+          <section className="ws-section-card">
+            <div className="ws-empty-state">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无代码度量数据，请等待 CI 采集"
               />
             </div>
-            {renderDrillMetric('代码行数', overview.metrics?.total_loc || 0, '点击查看语言/模块分布', '代码行数分布', { kind: 'loc-breakdown' })}
-            {renderDrillMetric('函数总数', overview.metrics?.total_functions || 0, '点击查看函数列表', '函数总数明细', { kind: 'functions' })}
-            {renderDrillMetric('文件总数', overview.metrics?.total_files || 0, '点击查看文件列表', '文件总数明细', { kind: 'files' })}
-            <button
-              type="button"
-              className="ws-kpi-item ws-kpi-item--interactive"
-              onClick={async () => {
-                const items = await ensureComplexity()
-                setDetailModal({
-                  visible: true,
-                  title: '超大复杂度函数列表',
-                  content: (
-                    <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="超大复杂度函数列表">
-                      <Table
-                        dataSource={items}
-                        rowKey={(r) => `${r.file_path}:${r.function_name}`}
-                        scroll={{ x: 640 }}
-                        columns={MODAL_COMPLEXITY_COLUMNS}
-                        pagination={{ pageSize: 10 }}
-                      />
-                    </div>
-                  ),
-                })
-              }}
-            >
-              <Statistic
-                title="超大复杂度函数"
-                value={overview.metrics?.cc_huge_count || 0}
-                valueStyle={{ color: (overview.metrics?.cc_huge_count || 0) > 0 ? 'var(--cm-danger)' : 'var(--cm-success)' }}
-              />
-            </button>
-            <button
-              type="button"
-              className="ws-kpi-item ws-kpi-item--interactive"
-              onClick={async () => {
-                const items = await ensureDuplication()
-                setDetailModal({
-                  visible: true,
-                  title: '重复代码块列表',
-                  content: (
-                    <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="重复代码块列表">
-                      <Table
-                        dataSource={items}
-                        rowKey={(r) => `${r.file_a}:${r.file_b}`}
-                        scroll={{ x: 760 }}
-                        columns={MODAL_DUPLICATION_COLUMNS}
-                        pagination={{ pageSize: 10 }}
-                      />
-                    </div>
-                  ),
-                })
-              }}
-            >
-              <Statistic
-                title="重复率"
-                value={overview.metrics?.dup_ratio || 0}
-                precision={2}
-                suffix="%"
-                valueStyle={{ color: (overview.metrics?.dup_ratio || 0) > 10 ? 'var(--cm-danger)' : 'var(--cm-success)' }}
-              />
-            </button>
           </section>
+        ) : (
+          <div className={`ws-stack${overviewQuery.isPlaceholderData ? ' ws-stale' : ''}`}>
+            <section className="ws-kpi-band ws-kpi-band--cols-6" aria-label="代码度量核心指标">
+              <div
+                className={`ws-kpi-item ${
+                  (overview.health_score || 0) >= 80
+                    ? 'ws-kpi-item--success'
+                    : (overview.health_score || 0) >= 60
+                      ? 'ws-kpi-item--warning'
+                      : 'ws-kpi-item--danger'
+                }`}
+              >
+                <span className="ws-kpi-label">
+                  <span className="ws-kpi-dot" aria-hidden="true" />
+                  健康度评分
+                </span>
+                <span className="ws-kpi-value">
+                  {overview.health_score || 0}
+                  <span className="cm-kpi-suffix">/100</span>
+                </span>
+              </div>
+              {renderDrillMetric('代码行数', overview.metrics?.total_loc || 0, '点击查看语言/模块分布', '代码行数分布', { kind: 'loc-breakdown' })}
+              {renderDrillMetric('函数总数', overview.metrics?.total_functions || 0, '点击查看函数列表', '函数总数明细', { kind: 'functions' })}
+              {renderDrillMetric('文件总数', overview.metrics?.total_files || 0, '点击查看文件列表', '文件总数明细', { kind: 'files' })}
+              <button
+                type="button"
+                className={`ws-kpi-item ws-kpi-item--interactive ${ccHugeCount > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--quiet'}`}
+                onClick={async () => {
+                  const items = await ensureComplexity()
+                  setDetailModal({
+                    visible: true,
+                    title: '超大复杂度函数列表',
+                    content: (
+                      <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="超大复杂度函数列表">
+                        <Table
+                          dataSource={items}
+                          rowKey={(r) => `${r.file_path}:${r.function_name}`}
+                          scroll={{ x: 640 }}
+                          columns={MODAL_COMPLEXITY_COLUMNS}
+                          pagination={{ pageSize: 10 }}
+                        />
+                      </div>
+                    ),
+                  })
+                }}
+              >
+                <span className="ws-kpi-label">
+                  {ccHugeCount > 0 && <span className="ws-kpi-dot" aria-hidden="true" />}
+                  超大复杂度函数
+                </span>
+                <span className="ws-kpi-value">{ccHugeCount.toLocaleString()}</span>
+              </button>
+              <button
+                type="button"
+                className={`ws-kpi-item ws-kpi-item--interactive ${dupRatio > 10 ? 'ws-kpi-item--danger' : 'ws-kpi-item--quiet'}`}
+                onClick={async () => {
+                  const items = await ensureDuplication()
+                  setDetailModal({
+                    visible: true,
+                    title: '重复代码块列表',
+                    content: (
+                      <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="重复代码块列表">
+                        <Table
+                          dataSource={items}
+                          rowKey={(r) => `${r.file_a}:${r.file_b}`}
+                          scroll={{ x: 760 }}
+                          columns={MODAL_DUPLICATION_COLUMNS}
+                          pagination={{ pageSize: 10 }}
+                        />
+                      </div>
+                    ),
+                  })
+                }}
+              >
+                <span className="ws-kpi-label">
+                  {dupRatio > 10 && <span className="ws-kpi-dot" aria-hidden="true" />}
+                  重复率
+                </span>
+                <span className="ws-kpi-value">
+                  {dupRatio.toFixed(2)}
+                  <span className="cm-kpi-suffix">%</span>
+                </span>
+              </button>
+            </section>
 
-          <div className="ws-bento-3col">
-            <section className="ws-section-card">
-              <div className="ws-section-header">
-                <div className="ws-section-header__copy">
-                  <div className="ws-section-title">健康度雷达图</div>
+            <div className="ws-bento-5-7 ws-bento-align-start">
+              <section className="ws-section-card">
+                <div className="ws-section-header">
+                  <div className="ws-section-header__copy">
+                    <div className="ws-section-title">健康度评估拆解</div>
+                    <div className="ws-section-subtitle">六维加权门禁评分（目标 ≥ 80）</div>
+                  </div>
                 </div>
-              </div>
-              <div className="ws-section-body">
-                {radarData.length > 0 ? (
-                  <div className="ws-chart-stage">
-                    <ResponsiveContainer width="100%" height={300}>
-                      <RadarChart data={radarData}>
-                        <PolarGrid stroke={ct.grid} />
-                        <PolarAngleAxis dataKey="dimension" tick={{ fill: ct.textSecondary }} />
-                        <PolarRadiusAxis domain={[0, 100]} tick={{ fill: ct.textSecondary }} axisLine={false} />
-                        <RechartsTooltip {...tooltipProps} />
-                        <Radar
-                          name="评分"
-                          dataKey="score"
-                          stroke={ct.primary}
-                          fill={ct.primary}
-                          fillOpacity={ct.isDark ? 0.35 : 0.25}
-                        />
-                      </RadarChart>
-                    </ResponsiveContainer>
-                  </div>
-                ) : (
-                  <div className="ws-empty-state">
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无健康度评分数据" />
-                  </div>
-                )}
-              </div>
-            </section>
-            <section className="ws-section-card">
-              <div className="ws-section-header">
-                <div className="ws-section-header__copy">
-                  <div className="ws-section-title">语言分布</div>
+                <div className="ws-section-body">
+                  {healthScoreItems.length > 0 ? (
+                    <ScoreArcStrip
+                      score={healthScoreVal}
+                      max={100}
+                      size={128}
+                      subtitle="综合健康分"
+                      grade={healthGrade}
+                      thresholds={[60, 80]}
+                      items={healthScoreItems}
+                      layout="horizontal"
+                      ariaLabel="代码健康度六维评分"
+                    />
+                  ) : (
+                    <div className="ws-empty-state">
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无健康度评分数据" />
+                    </div>
+                  )}
                 </div>
-                {canDetail && languagePieData.length > 0 && (
-                  <div className="ws-section-actions">
-                    <Text type="secondary" style={{ fontSize: 12 }}>点击扇区下钻</Text>
+              </section>
+
+              <div className="ws-stack">
+                <section className="ws-section-card">
+                  <div className="ws-section-header">
+                    <div className="ws-section-header__copy">
+                      <div className="ws-section-title">语言分布</div>
+                      {languageBreakdown.total > 0 && (
+                        <div className="ws-section-subtitle cm-tabular">
+                          共 {languageBreakdown.total.toLocaleString()} 行代码
+                        </div>
+                      )}
+                    </div>
+                    {canDetail && languageBreakdown.items.length > 0 && (
+                      <div className="ws-section-actions">
+                        <Text type="secondary" style={{ fontSize: 12 }}>点击分段下钻</Text>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-              <div className="ws-section-body">
-                {languagePieData.length > 0 ? (
-                  <div className="ws-chart-stage">
-                    <ResponsiveContainer width="100%" height={300}>
-                      <PieChart>
-                        <Pie
-                          data={languagePieData}
-                          dataKey="value"
-                          nameKey="name"
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={48}
-                          outerRadius={82}
-                          paddingAngle={1}
-                          onClick={canDetail ? (e) => {
-                            if (e && e.name) openDrill(`语言下钻: ${e.name}`, { kind: 'drilldown', language: e.name })
-                          } : undefined}
-                        >
-                          {languagePieData.map((_, i) => <Cell key={i} fill={ct.series[i % ct.series.length]} />)}
-                        </Pie>
-                        <Legend wrapperStyle={{ color: ct.textSecondary }} />
-                        <RechartsTooltip
-                          {...tooltipProps}
-                          formatter={(v) => `${Number(v).toLocaleString()} 行`}
+                  <div className="ws-section-body">
+                    {languageBreakdown.items.length > 0 ? (
+                      <div className="cm-lang-bar-wrap">
+                        <SegmentedRatioBar
+                          segments={languageBreakdown.segments}
+                          height={24}
+                          minSlicePx={6}
+                          inlineLabelMinPct={10}
+                          activeKey={activeLangKey}
+                          onHover={setActiveLangKey}
+                          onSelect={
+                            canDetail
+                              ? (lang) => openDrill(`语言下钻: ${lang}`, { kind: 'drilldown', language: lang })
+                              : undefined
+                          }
+                          ariaLabel="语言代码行数比例分布"
                         />
-                      </PieChart>
-                    </ResponsiveContainer>
+                        <div className="cm-lang-legend" role="list" aria-label="语言代码行数图例">
+                          {languageBreakdown.items.map((item) => {
+                            const isDimmed = activeLangKey !== null && activeLangKey !== item.name
+                            const cls = `cm-lang-chip${canDetail ? ' is-clickable' : ''}${isDimmed ? ' is-dimmed' : ''}`
+                            const content = (
+                              <>
+                                <span className="cm-lang-dot" style={{ backgroundColor: item.color }} aria-hidden="true" />
+                                <span className="cm-lang-name">{item.name}</span>
+                                <span className="cm-lang-val cm-tabular">{formatCompactLoc(item.value)}</span>
+                                <span className="cm-lang-pct cm-tabular">({item.pct.toFixed(1)}%)</span>
+                              </>
+                            )
+                            return canDetail ? (
+                              <button
+                                key={item.name}
+                                type="button"
+                                role="listitem"
+                                className={cls}
+                                onMouseEnter={() => setActiveLangKey(item.name)}
+                                onMouseLeave={() => setActiveLangKey(null)}
+                                onClick={() => openDrill(`语言下钻: ${item.name}`, { kind: 'drilldown', language: item.name })}
+                              >
+                                {content}
+                              </button>
+                            ) : (
+                              <span
+                                key={item.name}
+                                role="listitem"
+                                className={cls}
+                                onMouseEnter={() => setActiveLangKey(item.name)}
+                                onMouseLeave={() => setActiveLangKey(null)}
+                              >
+                                {content}
+                              </span>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="ws-empty-state">
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无语言分布数据" />
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <div className="ws-empty-state">
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无语言分布数据" />
+                </section>
+
+                <section className="ws-section-card">
+                  <div className="ws-section-header">
+                    <div className="ws-section-header__copy">
+                      <div className="ws-section-title">模块分布（Treemap）</div>
+                      <div className="ws-section-subtitle">面积映射模块代码行数占比</div>
+                    </div>
+                    {canDetail && moduleEntries.length > 0 && (
+                      <div className="ws-section-actions">
+                        <Text type="secondary" style={{ fontSize: 12 }}>点击区块下钻</Text>
+                      </div>
+                    )}
                   </div>
-                )}
+                  <div className="ws-section-body">
+                    {moduleEntries.length > 0 ? (
+                      <EChartBox
+                        option={moduleTreemapOption}
+                        height={240}
+                        onEvents={moduleTreemapEvents}
+                        ariaLabel="模块代码行数 Treemap 分布"
+                      />
+                    ) : (
+                      <div className="ws-empty-state">
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无模块分布数据" />
+                      </div>
+                    )}
+                  </div>
+                </section>
               </div>
-            </section>
-            <section className="ws-section-card">
-              <div className="ws-section-header">
-                <div className="ws-section-header__copy">
-                  <div className="ws-section-title">模块分布</div>
-                </div>
-                {canDetail && modulePieData.length > 0 && (
-                  <div className="ws-section-actions">
-                    <Text type="secondary" style={{ fontSize: 12 }}>点击扇区下钻</Text>
-                  </div>
-                )}
-              </div>
-              <div className="ws-section-body">
-                {modulePieData.length > 0 ? (
-                  <div className="ws-chart-stage">
-                    <ResponsiveContainer width="100%" height={300}>
-                      <PieChart>
-                        <Pie
-                          data={modulePieData}
-                          dataKey="value"
-                          nameKey="name"
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={48}
-                          outerRadius={82}
-                          paddingAngle={1}
-                          onClick={canDetail ? (e) => {
-                            if (e && e.name) openDrill(`模块下钻: ${e.name}`, { kind: 'drilldown', module: e.name })
-                          } : undefined}
-                        >
-                          {modulePieData.map((_, i) => <Cell key={i} fill={ct.series[i % ct.series.length]} />)}
-                        </Pie>
-                        <Legend wrapperStyle={{ color: ct.textSecondary }} />
-                        <RechartsTooltip
-                          {...tooltipProps}
-                          formatter={(v) => `${Number(v).toLocaleString()} 行`}
-                        />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-                ) : (
-                  <div className="ws-empty-state">
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无模块分布数据" />
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
+            </div>
 
           <section className="ws-section-card ws-section-card--flush">
             <div className="ws-section-header">
@@ -1547,7 +2102,8 @@ function CodeMetricsBoard() {
         </div>
       )}
     </div>
-  )
+    )
+  }
 
   const renderComplexityTab = () => (
     <section
@@ -1635,69 +2191,118 @@ function CodeMetricsBoard() {
     </section>
   )
 
-  const renderHeatmapTab = () => (
-    <div className="ws-stack" style={{ position: 'relative' }} aria-busy={heatmapQuery.isFetching || undefined}>
-      {heatmapQuery.isFetching && !heatmapQuery.isLoading && <RefreshProgress label="正在刷新热力图数据" />}
-      <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="热力图操作栏">
-        <div className="ws-command-bar__start">
-          <Text type="secondary">按近期 PR 变更频次统计热点文件{canDetail && '，点击行可查看详情'}</Text>
+  const renderHeatmapTab = () => {
+    const riskRamp = palette.isDark ? RISK_RAMP_DARK : RISK_RAMP_LIGHT
+    return (
+      <div className="ws-stack" style={{ position: 'relative' }} aria-busy={heatmapQuery.isFetching || undefined}>
+        {heatmapQuery.isFetching && !heatmapQuery.isLoading && <RefreshProgress label="正在刷新热力图数据" />}
+        <div className="ws-command-bar ws-command-bar--subtle" role="toolbar" aria-label="热力图操作栏">
+          <div className="ws-command-bar__start">
+            <Input.Search
+              placeholder="搜索文件路径或模块"
+              allowClear
+              value={heatmapSearch}
+              onChange={(e) => setHeatmapSearch(e.target.value)}
+              style={{ width: 260, maxWidth: '100%' }}
+            />
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              面积 = 变更频次 · 颜色 = Bug 修复占比{canDetail ? '，点击区块或行查看详情' : '，点击区块跳转 GitHub'}
+            </Text>
+          </div>
+          <div className="ws-command-bar__end">
+            {canSync && <Button icon={<SyncOutlined />} loading={syncing} onClick={async () => {
+              setSyncing(true)
+              try {
+                const r = await syncHeatmap(30)
+                message.success(`同步完成: ${r.updated} 个文件`)
+                await queryClient.invalidateQueries({ queryKey: ['code-metrics-heatmap'] })
+              } catch { message.error('同步失败') }
+              finally { setSyncing(false) }
+            }}>从 PR 数据同步热力图</Button>}
+          </div>
         </div>
-        <div className="ws-command-bar__end">
-          {canSync && <Button icon={<SyncOutlined />} loading={syncing} onClick={async () => {
-            setSyncing(true)
-            try {
-              const r = await syncHeatmap(30)
-              message.success(`同步完成: ${r.updated} 个文件`)
-              await queryClient.invalidateQueries({ queryKey: ['code-metrics-heatmap'] })
-            } catch { message.error('同步失败') }
-            finally { setSyncing(false) }
-          }}>从 PR 数据同步热力图</Button>}
-        </div>
+
+        <section className="ws-section-card">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">文件变更热点 Treemap</div>
+              <div className="ws-section-subtitle">
+                按目录聚类展示高频变更与高 Bug 修复率热点文件（共 {filteredHeatmap.length} 个文件）
+              </div>
+            </div>
+            <div className="ws-section-actions">
+              <div className="cm-risk-legend" aria-label="Bug 修复占比风险色阶">
+                <span className="cm-risk-legend-title">Bug 占比</span>
+                {riskRamp.map((step) => (
+                  <span key={step.label} className="cm-risk-legend-step">
+                    <span className="cm-risk-swatch" style={{ backgroundColor: step.bg }} aria-hidden="true" />
+                    <span className="cm-tabular">{step.label}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            {heatmapQuery.isLoading && heatmap.length === 0 ? (
+              <LoadingState layout="section" label="正在加载热点热力图…" />
+            ) : filteredHeatmap.length === 0 ? (
+              <div className="ws-empty-state">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无匹配的热点文件数据" />
+              </div>
+            ) : (
+              <div className={heatmapQuery.isPlaceholderData ? 'ws-stale' : undefined}>
+                <EChartBox
+                  option={hotspotTreemapOption}
+                  height={360}
+                  onEvents={hotspotTreemapEvents}
+                  ariaLabel="文件变更热点 Treemap 热力图"
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="ws-section-card ws-section-card--flush">
+          <div className="ws-section-header">
+            <div className="ws-section-header__copy">
+              <div className="ws-section-title">热点文件明细</div>
+            </div>
+            <div className="ws-section-actions">
+              <Text type="secondary" className="cm-tabular" style={{ fontSize: 12 }}>
+                共 {filteredHeatmap.length} 条
+              </Text>
+            </div>
+          </div>
+          <div className="ws-section-body">
+            {heatmapQuery.isLoading && heatmap.length === 0 ? (
+              <LoadingState layout="section" label="正在加载热力图数据…" />
+            ) : filteredHeatmap.length === 0 ? (
+              <div className="ws-empty-state">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无热力图数据" />
+              </div>
+            ) : (
+              <div className={`ws-table-scroll${heatmapQuery.isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="代码变更热力图表格">
+                <Table
+                  dataSource={filteredHeatmap}
+                  rowKey="file_path"
+                  size="small"
+                  scroll={{ x: 760 }}
+                  columns={HEATMAP_COLUMNS}
+                  onRow={canDetail ? (record: HeatmapItem) => ({
+                    style: { cursor: 'pointer' },
+                    onClick: () => {
+                      void openHeatmapFileDetail(record.file_path)
+                    },
+                  }) : undefined}
+                  pagination={{ pageSize: 20 }}
+                />
+              </div>
+            )}
+          </div>
+        </section>
       </div>
-      <section className="ws-section-card ws-section-card--flush">
-        <div className="ws-section-body">
-          {heatmapQuery.isLoading && heatmap.length === 0 ? (
-            <LoadingState layout="section" label="正在加载热力图数据…" />
-          ) : heatmap.length === 0 ? (
-            <div className="ws-empty-state">
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无热力图数据" />
-            </div>
-          ) : (
-            <div className={`ws-table-scroll${heatmapQuery.isPlaceholderData ? ' ws-stale' : ''}`} tabIndex={0} role="region" aria-label="代码变更热力图表格">
-              <Table
-                dataSource={heatmap}
-                rowKey="file_path"
-                size="small"
-                scroll={{ x: 720 }}
-                columns={HEATMAP_COLUMNS}
-                onRow={canDetail ? (record: HeatmapItem) => ({
-                  style: { cursor: 'pointer' },
-                  onClick: async () => {
-                    try {
-                      const detail = await getFileHeatmapDetail(record.file_path)
-                      setDetailModal({
-                        visible: true,
-                        requiresDetail: true,
-                        title: `文件变更详情: ${record.file_path}`,
-                        content: (
-                          <div className="ws-kpi-band ws-kpi-band--cols-3">
-                            <Statistic title="变更次数" value={detail.change_count || 0} />
-                            <Statistic title="Bug修复次数" value={detail.bug_fix_count || 0} />
-                            <Statistic title="最后变更" value={detail.last_changed || 'N/A'} />
-                          </div>
-                        ),
-                      })
-                    } catch { message.error('加载详情失败') }
-                  },
-                }) : undefined}
-                pagination={{ pageSize: 20 }}
-              />
-            </div>
-          )}
-        </div>
-      </section>
-    </div>
-  )
+    )
+  }
 
   const renderTrendsTab = () => (
     <div className="ws-stack" style={{ position: 'relative' }} aria-busy={trendsQuery.isFetching || undefined}>

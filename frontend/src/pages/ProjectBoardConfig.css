@@ -70,6 +70,9 @@
 
 /* Feature toggle button in matrix table */
 .pbc-feature-toggle.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background-color: transparent;
   border: 1px solid transparent;
   box-shadow: none;
@@ -119,20 +122,20 @@
 }
 
 .ant-tag.pbc-tag--brand {
-  background: color-mix(in srgb, var(--brand-500) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--brand-500) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--brand-500) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--brand-500) 28%, var(--border-subtle));
   color: var(--brand-600);
 }
 
 .ant-tag.pbc-tag--success {
-  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-success) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-success) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-success) 28%, var(--border-subtle));
   color: var(--status-success);
 }
 
 .ant-tag.pbc-tag--warning {
-  background: color-mix(in srgb, var(--status-warning) 12%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-warning) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--status-warning) 12%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-warning) 28%, var(--border-subtle));
   color: var(--status-warning);
 }
 

@@ -2,10 +2,10 @@ import { usePermissions } from '../../hooks/usePermissions'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import { formatTimezone } from '@/utils/timezone'
-import * as echarts from 'echarts'
 import './ReleaseManagement.css'
 import {
   Alert,
+  App,
   Button,
   Collapse,
   DatePicker,
@@ -15,9 +15,7 @@ import {
   Grid,
   Input,
   Modal,
-  message,
   Pagination,
-  Progress,
   Radio,
   Select,
   Space,
@@ -67,6 +65,13 @@ import {
   type Workflow,
 } from '../../services/releaseManagement'
 import { useChartPalette } from '../../utils/chartPalette'
+import { EChartBox, type EChartsOption } from '../charts/EChartBox'
+import {
+  BulletTrack,
+  RangeWhisker,
+  SegmentedRatioBar,
+  type SegmentedRatioSegment,
+} from '../charts/primitives'
 import ThirdPartyTab from './ThirdPartyTab'
 import AIEvaluationTab from './AIEvaluationTab'
 import SyncHistoryTab from './SyncHistoryTab'
@@ -110,22 +115,6 @@ function statusPresetColor(status: string): string {
   return 'processing'
 }
 
-const PHASE_TABLE_COLUMNS: TableColumnsType<PhaseData> = [
-  { title: 'Phase', dataIndex: 'name', key: 'name', render: (v: string) => <Text strong style={{ fontSize: 12 }}>{v}</Text> },
-  { title: '次数', dataIndex: 'count', key: 'count', width: 50, align: 'center' as const, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{v}</Text> },
-  { title: '平均', dataIndex: 'avg', key: 'avg', width: 70, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text> },
-  { title: '最长', dataIndex: 'max', key: 'max', width: 70, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text> },
-]
-
-const TARGET_TABLE_COLUMNS: TableColumnsType<TargetData> = [
-  { title: 'Target', dataIndex: 'name', key: 'name', ellipsis: { showTitle: true } },
-  { title: '次数', dataIndex: 'count', key: 'count', width: 70, align: 'center' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
-  { title: '平均', dataIndex: 'avg', key: 'avg', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
-  { title: '最短', dataIndex: 'min', key: 'min', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
-  { title: '最长', dataIndex: 'max', key: 'max', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
-  { title: '总耗时', dataIndex: 'total', key: 'total', width: 110, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
-]
-
 const JOB_STEP_COLUMNS: TableColumnsType<StepData> = [
   { title: '步骤名称', dataIndex: 'name', key: 'name', ellipsis: { showTitle: true } },
   { title: '编号', dataIndex: 'number', key: 'number', width: 80, align: 'center' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
@@ -152,62 +141,8 @@ function KPIItem({ label, value, color, sub }: KPIProps) {
   )
 }
 
-/**
- * Generic ECharts component — safe for lazy-loaded Tabs.
- * Renders chart only after the DOM element is actually visible.
- * Uses ResizeObserver + setTimeout to ensure correct size after re-init.
- */
-function EChartBox({ option, height = 300 }: { option: echarts.EChartsOption; height?: number }) {
-  const domRef = useRef<HTMLDivElement | null>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
-
-  useEffect(() => {
-    const el = domRef.current
-    if (!el) return
-    chartRef.current?.dispose()
-    const chart = echarts.init(el)
-    chartRef.current = chart
-
-    let resizeRaf = 0
-    const safeResize = () => {
-      if (resizeRaf) cancelAnimationFrame(resizeRaf)
-      resizeRaf = requestAnimationFrame(() => {
-        resizeRaf = 0
-        if (!chart.isDisposed() && el.clientWidth > 0 && el.clientHeight > 0) {
-          chart.resize()
-        }
-      })
-    }
-
-    const initRaf = requestAnimationFrame(safeResize)
-    window.addEventListener('resize', safeResize)
-
-    let observer: ResizeObserver | null = null
-    try {
-      observer = new ResizeObserver(safeResize)
-      observer.observe(el)
-    } catch { /* ResizeObserver not available */ }
-
-    return () => {
-      cancelAnimationFrame(initRaf)
-      if (resizeRaf) cancelAnimationFrame(resizeRaf)
-      window.removeEventListener('resize', safeResize)
-      observer?.disconnect()
-      chart.dispose()
-      chartRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    const chart = chartRef.current
-    if (!chart || chart.isDisposed()) return
-    chart.setOption(option, { notMerge: true })
-  }, [option])
-
-  return <div ref={domRef} style={{ width: '100%', height }} />
-}
-
 export default function ReleaseManagement() {
+  const { message } = App.useApp()
   const can = usePermissions()
   const canSync = can('release.sync')
   const canDiscover = can('release.schedule')
@@ -248,6 +183,7 @@ export default function ReleaseManagement() {
   const [jobPageSize, setJobPageSize] = useState(10)
   const [jobStatusFilter, setJobStatusFilter] = useState('all')
   const [jobKeyword, setJobKeyword] = useState('')
+  const [activePhaseKey, setActivePhaseKey] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState('third-party')
   const handleOpenThirdPartySubtab = useCallback((key: string) => {
     setThirdPartySubtabRequest({ key, seq: Date.now() })
@@ -296,7 +232,7 @@ export default function ReleaseManagement() {
       window.removeEventListener('release-view-archive', handleViewArchive)
       window.removeEventListener('release-sync-task-update', handleSyncTaskUpdate)
     }
-  }, [])
+  }, [message])
 
   const getEffectiveDaysBack = useCallback(() => {
     if (dateRange && dateRange[0] && dateRange[1]) {
@@ -351,6 +287,7 @@ export default function ReleaseManagement() {
     selectedWfId,
     statusFilter,
     workflows,
+    message,
   ])
 
   const handleRunsPageChange = useCallback(async (nextPage: number, nextPageSize: number) => {
@@ -375,7 +312,7 @@ export default function ReleaseManagement() {
     } finally {
       setRunsLoading(false)
     }
-  }, [analysisData?.workflow_id, runsPageSize, selectedBranch, selectedWfId, statusFilter])
+  }, [analysisData?.workflow_id, runsPageSize, selectedBranch, selectedWfId, statusFilter, message])
 
   const refreshAnalysis = useRef(loadAnalysisFromSync)
   useEffect(() => { refreshAnalysis.current = loadAnalysisFromSync }, [loadAnalysisFromSync])
@@ -414,7 +351,7 @@ export default function ReleaseManagement() {
         inFlight = false
       }
     }, 2000)
-  }, [])
+  }, [message])
 
   // Load config check + workflows on mount (deduplicated for React StrictMode)
   useEffect(() => {
@@ -536,7 +473,7 @@ export default function ReleaseManagement() {
       const msg = typeof err === 'object' && err && 'detail' in err ? (err as { detail: string }).detail : '同步触发失败'
       message.error(msg)
     }
-  }, [canSync, selectedWfId, syncMode, singleDate, dateRange, hasActiveTask, computeSyncParams, startPollSync])
+  }, [canSync, selectedWfId, syncMode, singleDate, dateRange, hasActiveTask, computeSyncParams, startPollSync, message])
 
   const handleExportExcel = useCallback(async () => {
     try {
@@ -555,7 +492,7 @@ export default function ReleaseManagement() {
     } catch {
       message.error('导出失败')
     }
-  }, [selectedWfId, selectedBranch, getEffectiveDaysBack])
+  }, [selectedWfId, selectedBranch, getEffectiveDaysBack, message])
 
   const handleExportPdf = useCallback(async () => {
     try {
@@ -574,7 +511,7 @@ export default function ReleaseManagement() {
     } catch {
       message.error('PDF 导出失败')
     }
-  }, [selectedWfId, selectedBranch, getEffectiveDaysBack])
+  }, [selectedWfId, selectedBranch, getEffectiveDaysBack, message])
 
   // Workflow discovery state
   const [discoverModalOpen, setDiscoverModalOpen] = useState(false)
@@ -622,7 +559,7 @@ export default function ReleaseManagement() {
     } finally {
       setRunDetailLoading(false)
     }
-  }, [])
+  }, [message])
 
   const runsColumns = useMemo<TableColumnsType<BuildRun>>(() => {
     const getDurationColor = (val: number, avg: number, maxVal: number) => {
@@ -644,29 +581,134 @@ export default function ReleaseManagement() {
       { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v: string) => formatTimezone(v) },
       { title: '排队', dataIndex: 'wait_duration', width: 90, align: 'right' as const, render: (v: number, r: BuildRun) => <span style={{ color: getDurationColor(r.wait_duration, avgWait, maxWait), fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
       { title: '执行', dataIndex: 'exec_duration', width: 90, align: 'right' as const, render: (v: number, r: BuildRun) => <span style={{ color: getDurationColor(r.exec_duration, avgWall, maxWall), fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+      {
+        title: '排队 / 执行占比',
+        key: 'wait_exec_ratio',
+        width: 120,
+        render: (_: unknown, r: BuildRun) => {
+          const wait = Math.max(0, r.wait_duration || 0)
+          const exec = Math.max(0, r.exec_duration || 0)
+          if (wait + exec <= 0) return <Text type="secondary">—</Text>
+          return (
+            <SegmentedRatioBar
+              height={10}
+              minSlicePx={2}
+              inlineLabelMinPct={101}
+              ariaLabel={`Run ${r.github_run_id} 排队与执行占比`}
+              segments={[
+                { key: 'wait', label: '排队', value: wait, color: chartPalette.warning, title: `排队 ${fmtDuration(wait)}` },
+                { key: 'exec', label: '执行', value: exec, color: chartPalette.brand, title: `执行 ${fmtDuration(exec)}` },
+              ]}
+            />
+          )
+        },
+      },
       { title: '总耗时', dataIndex: 'wall_duration', width: 110, align: 'right' as const, render: (v: number, r: BuildRun) => <Space size={4}><span style={{ color: getDurationColor(r.wall_duration, avgWall, maxWall), fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span>{r.duration_inconsistent && <Tag color="orange">待修复</Tag>}</Space> },
       { title: 'Job数', dataIndex: 'num_jobs', width: 60, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
     ]
-  }, [avgWait, maxWait, avgWall, maxWall])
+  }, [avgWait, maxWait, avgWall, maxWall, chartPalette.warning, chartPalette.brand])
 
-  const timelineChartOption = useMemo<echarts.EChartsOption | null>(() => {
+  const phaseBreakdown = useMemo(() => {
+    const raw = displayOverview?.phase_data || []
+    const sorted = [...raw].sort((a, b) => b.total - a.total)
+    const total = sorted.reduce((sum, item) => sum + Math.max(0, item.total || 0), 0)
+    const colorMap = new Map<string, string>()
+    const segments: SegmentedRatioSegment[] = sorted.map((item, idx) => {
+      const color = chartPalette.series[idx % chartPalette.series.length]
+      colorMap.set(item.name, color)
+      const pct = total > 0 ? ((item.total / total) * 100).toFixed(1) : '0.0'
+      return {
+        key: item.name,
+        label: item.name,
+        value: item.total,
+        color,
+        title: `${item.name}：总耗时 ${fmtDuration(item.total)}（${pct}%）· 次数 ${item.count} · 平均 ${fmtDuration(item.avg)} · 最长 ${fmtDuration(item.max)}`,
+      }
+    })
+    return { sorted, total, segments, colorMap }
+  }, [displayOverview?.phase_data, chartPalette.series])
+
+  const phaseTableColumns = useMemo<TableColumnsType<PhaseData>>(() => [
+    {
+      title: 'Phase',
+      dataIndex: 'name',
+      key: 'name',
+      render: (v: string) => (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ width: 8, height: 8, borderRadius: 2, background: phaseBreakdown.colorMap.get(v) || chartPalette.brand, flex: 'none' }} />
+          <Text strong style={{ fontSize: 12 }}>{v}</Text>
+        </span>
+      ),
+    },
+    {
+      title: '占比',
+      key: 'share',
+      width: 60,
+      align: 'right' as const,
+      render: (_: unknown, r: PhaseData) => (
+        <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+          {phaseBreakdown.total > 0 ? `${((r.total / phaseBreakdown.total) * 100).toFixed(1)}%` : '—'}
+        </Text>
+      ),
+    },
+    { title: '次数', dataIndex: 'count', key: 'count', width: 50, align: 'center' as const, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{v}</Text> },
+    { title: '平均', dataIndex: 'avg', key: 'avg', width: 70, align: 'right' as const, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text> },
+    { title: '最长', dataIndex: 'max', key: 'max', width: 70, align: 'right' as const, render: (v: number) => <Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</Text> },
+  ], [phaseBreakdown, chartPalette.brand])
+
+  const targetTableColumns = useMemo<TableColumnsType<TargetData>>(() => {
+    const rows = displayOverview?.target_data || []
+    const domainMin = rows.length > 0 ? Math.min(0, ...rows.map((r) => r.min || 0)) : 0
+    const domainMax = rows.length > 0 ? Math.max(0, ...rows.map((r) => r.max || 0)) : 0
+    return [
+      { title: 'Target', dataIndex: 'name', key: 'name', ellipsis: { showTitle: true } },
+      { title: '次数', dataIndex: 'count', key: 'count', width: 70, align: 'center' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span> },
+      {
+        title: '耗时区间 (最短–均–最长)',
+        key: 'range',
+        width: 170,
+        render: (_: unknown, r: TargetData) => (
+          <RangeWhisker
+            min={r.min}
+            mid={r.avg}
+            max={r.max}
+            domainMin={domainMin}
+            domainMax={domainMax}
+            format={fmtDuration}
+            width={144}
+            tone={avgWall > 0 && r.max > avgWall * 1.5 ? 'warning' : 'brand'}
+          />
+        ),
+      },
+      { title: '平均', dataIndex: 'avg', key: 'avg', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+      { title: '最短', dataIndex: 'min', key: 'min', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+      { title: '最长', dataIndex: 'max', key: 'max', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+      { title: '总耗时', dataIndex: 'total', key: 'total', width: 110, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
+    ]
+  }, [displayOverview?.target_data, avgWall])
+
+  const timelineChartOption = useMemo<EChartsOption | null>(() => {
     if (activeTab !== 'build' || !displayOverview?.timeline?.length) return null
     const timeline = displayOverview.timeline
+    const abnormalWall = avgWall > 0 ? Math.round(avgWall * 1.5) : 0
     return {
       tooltip: {
         trigger: 'axis',
+        axisPointer: { type: 'shadow' },
         backgroundColor: chartPalette.tooltipBg,
         borderColor: chartPalette.tooltipBorder,
-        textStyle: { color: chartPalette.text },
+        borderWidth: 1,
+        textStyle: { color: chartPalette.text, fontSize: 12 },
         formatter: (params) => {
-          const item = Array.isArray(params) ? params[0] : params
-          const idx = item.dataIndex
+          const item = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number; name?: string }
+          const idx = item?.dataIndex ?? -1
           const point = timeline[idx]
-          return `${item.name}<br/>排队 ${fmtDuration(point.wait)}<br/>执行 ${fmtDuration(point.exec)}<br/>合计 ${fmtDuration(point.wall)}${point.duration_inconsistent ? '<br/><span style="color:#d46b08;">原始耗时字段不一致，已按时间戳归一展示</span>' : ''}`;
+          if (!point) return ''
+          return `${item.name}<br/>排队 ${fmtDuration(point.wait)}<br/>执行 ${fmtDuration(point.exec)}<br/>合计 ${fmtDuration(point.wall)}${point.duration_inconsistent ? `<br/><span style="color:${chartPalette.warningInk};">原始耗时字段不一致，已按时间戳归一展示</span>` : ''}`
         },
       },
       legend: { data: ['排队等待', '实际执行'], top: 0, textStyle: { fontSize: 11, color: chartPalette.textSecondary } },
-      grid: { left: 50, right: 16, top: 36, bottom: 40 },
+      grid: { left: 68, right: 20, top: 38, bottom: 44 },
       xAxis: {
         type: 'category',
         data: timeline.map((d) => `${d.date_full || d.date} #${String(d.run_id).slice(-4)}`),
@@ -676,66 +718,71 @@ export default function ReleaseManagement() {
       },
       yAxis: {
         type: 'value',
-        name: '秒',
-        nameTextStyle: { color: chartPalette.textTertiary },
-        axisLabel: { color: chartPalette.textTertiary },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: chartPalette.textTertiary, fontSize: 11, formatter: (v: number) => fmtDuration(v) },
         splitLine: { lineStyle: { color: chartPalette.grid, type: 'dashed' } },
       },
       series: [
         { name: '排队等待', type: 'bar', stack: 't', data: timeline.map((d) => d.wait), itemStyle: { color: chartPalette.warning } },
-        { name: '实际执行', type: 'bar', stack: 't', data: timeline.map((d) => d.exec), itemStyle: { color: chartPalette.brand } },
+        {
+          name: '实际执行',
+          type: 'bar',
+          stack: 't',
+          data: timeline.map((d) => d.exec),
+          itemStyle: { color: chartPalette.brand, borderRadius: [2, 2, 0, 0] },
+          markLine: avgWall > 0 ? {
+            silent: true,
+            symbol: 'none',
+            data: [
+              {
+                yAxis: avgWall,
+                lineStyle: { type: 'dashed', color: chartPalette.neutral, width: 1 },
+                label: { formatter: `均值 ${fmtDuration(avgWall)}`, position: 'insideEndTop', color: chartPalette.textSecondary, fontSize: 10 },
+              },
+              {
+                yAxis: abnormalWall,
+                lineStyle: { type: 'dashed', color: chartPalette.danger, width: 1 },
+                label: { formatter: `1.5×阈值 ${fmtDuration(abnormalWall)}`, position: 'insideEndTop', color: chartPalette.dangerInk, fontSize: 10 },
+              },
+            ],
+          } : undefined,
+        },
       ],
     }
-  }, [activeTab, displayOverview?.timeline, chartPalette])
+  }, [activeTab, displayOverview?.timeline, avgWall, chartPalette])
 
-  const phaseChartOption = useMemo<echarts.EChartsOption | null>(() => {
-    if (activeTab !== 'build' || !displayOverview?.phase_data?.length) return null
-    const phaseData = displayOverview.phase_data
-    const totalAll = phaseData.reduce((s, d) => s + d.total, 0)
-    return {
-      tooltip: {
-        backgroundColor: chartPalette.tooltipBg,
-        borderColor: chartPalette.tooltipBorder,
-        textStyle: { color: chartPalette.text },
-        formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; const pd = phaseData.find((d) => d.name === p.name); return `${p.name}<br/>总耗时: ${fmtDuration(Number(p.value))}<br/>占比: ${totalAll ? (Number(p.value) / totalAll * 100).toFixed(1) : '0.0'}%<br/>次数: ${pd?.count || 0}<br/>平均: ${fmtDuration(pd?.avg || 0)}<br/>最长: ${fmtDuration(pd?.max || 0)}`; },
-      },
-      series: [{
-        type: 'pie',
-        radius: ['40%', '70%'],
-        center: ['50%', '55%'],
-        data: phaseData.map((d, i) => ({
-          name: d.name,
-          value: d.total,
-          itemStyle: { color: chartPalette.series[i % chartPalette.series.length] },
-        })),
-        label: { formatter: '{b} {d}%', fontSize: 11, color: chartPalette.textSecondary },
-      }],
-    }
-  }, [activeTab, displayOverview?.phase_data, chartPalette])
-
-  const archChartOption = useMemo<echarts.EChartsOption | null>(() => {
+  const archChartOption = useMemo<EChartsOption | null>(() => {
     if (activeTab !== 'build' || !displayOverview?.arch_data?.length) return null
-    const archData = displayOverview.arch_data
+    const archData = [...displayOverview.arch_data].sort((a, b) => b.total - a.total)
     return {
       tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
         backgroundColor: chartPalette.tooltipBg,
         borderColor: chartPalette.tooltipBorder,
-        textStyle: { color: chartPalette.text },
-        formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; return `${p.name}: 总耗时 ${fmtDuration(Number(p.value))}` },
+        borderWidth: 1,
+        textStyle: { color: chartPalette.text, fontSize: 12 },
+        formatter: (params) => {
+          const p = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number }
+          const row = archData[p?.dataIndex ?? -1]
+          if (!row) return ''
+          return `${row.name}<br/>总耗时 ${fmtDuration(row.total)} · 平均 ${fmtDuration(row.avg)} · ${row.count} 次`
+        },
       },
-      grid: { left: 60, right: 20, top: 20, bottom: 30 },
+      grid: { left: 68, right: 20, top: 24, bottom: 30 },
       xAxis: {
         type: 'category',
         data: archData.map((d) => d.name),
         axisLine: { lineStyle: { color: chartPalette.axis } },
         axisTick: { show: false },
-        axisLabel: { color: chartPalette.textTertiary },
+        axisLabel: { color: chartPalette.textTertiary, fontSize: 11 },
       },
       yAxis: {
         type: 'value',
-        name: '秒',
-        nameTextStyle: { color: chartPalette.textTertiary },
-        axisLabel: { color: chartPalette.textTertiary },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: chartPalette.textTertiary, fontSize: 11, formatter: (v: number) => fmtDuration(v) },
         splitLine: { lineStyle: { color: chartPalette.grid, type: 'dashed' } },
       },
       series: [{
@@ -743,34 +790,46 @@ export default function ReleaseManagement() {
         data: archData.map((d) => d.total),
         name: '总耗时',
         itemStyle: { color: chartPalette.brand, borderRadius: [4, 4, 0, 0] },
+        label: { show: true, position: 'top', color: chartPalette.textSecondary, fontSize: 11, formatter: (p) => fmtDuration(Number(p.value)) },
       }],
     }
   }, [activeTab, displayOverview?.arch_data, chartPalette])
 
-  const stepChartOption = useMemo<echarts.EChartsOption | null>(() => {
+  const stepChartOption = useMemo<EChartsOption | null>(() => {
     if (activeTab !== 'build' || !displayOverview?.step_data?.length) return null
-    const topSteps = displayOverview.step_data.slice(0, 15)
+    const topSteps = [...displayOverview.step_data]
+      .sort((a, b) => b.avg - a.avg)
+      .slice(0, 15)
     return {
       tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
         backgroundColor: chartPalette.tooltipBg,
         borderColor: chartPalette.tooltipBorder,
-        textStyle: { color: chartPalette.text },
-        formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; const step = topSteps[p.dataIndex]; return `${step.name}: 平均 ${fmtDuration(step.avg)}, 共 ${step.count} 次` },
+        borderWidth: 1,
+        textStyle: { color: chartPalette.text, fontSize: 12 },
+        formatter: (params) => {
+          const p = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number }
+          const step = topSteps[p?.dataIndex ?? -1]
+          if (!step) return ''
+          return `${step.name}<br/>平均 ${fmtDuration(step.avg)} · 最长 ${fmtDuration(step.max)} · 共 ${step.count} 次`
+        },
       },
-      grid: { left: 160, right: 60, top: 10, bottom: 20 },
+      grid: { left: 164, right: 68, top: 12, bottom: 24 },
       xAxis: {
         type: 'value',
-        name: '秒',
-        nameTextStyle: { color: chartPalette.textTertiary },
-        axisLabel: { color: chartPalette.textTertiary },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: chartPalette.textTertiary, fontSize: 11, formatter: (v: number) => fmtDuration(v) },
         splitLine: { lineStyle: { color: chartPalette.grid, type: 'dashed' } },
       },
       yAxis: {
         type: 'category',
+        inverse: true,
         data: topSteps.map((d) => d.name),
         axisLine: { lineStyle: { color: chartPalette.axis } },
         axisTick: { show: false },
-        axisLabel: { fontSize: 10, color: chartPalette.textTertiary },
+        axisLabel: { fontSize: 10, color: chartPalette.textSecondary, width: 150, overflow: 'truncate' },
       },
       series: [{
         type: 'bar',
@@ -780,6 +839,13 @@ export default function ReleaseManagement() {
           count: d.count,
           itemStyle: { color: chartPalette.warning, borderRadius: [0, 4, 4, 0] },
         })),
+        label: {
+          show: true,
+          position: 'right',
+          color: chartPalette.textSecondary,
+          fontSize: 10,
+          formatter: (p) => fmtDuration(Number(p.value)),
+        },
       }],
     }
   }, [activeTab, displayOverview?.step_data, chartPalette])
@@ -926,25 +992,25 @@ export default function ReleaseManagement() {
                 <KPIItem
                   label="总运行次数"
                   value={displayOverview.stats.total}
-                  color="var(--brand-text, var(--brand-700))"
+                  color="var(--text-primary)"
                   sub={`成功 ${displayOverview.stats.successful} / 失败 ${displayOverview.stats.failed}`}
                 />
                 <KPIItem
                   label="成功率"
                   value={`${displayOverview.stats.success_rate}%`}
-                  color={displayOverview.stats.success_rate >= 80 ? 'var(--status-success)' : 'var(--status-danger)'}
+                  color={displayOverview.stats.success_rate >= 80 ? 'var(--success-fill)' : displayOverview.stats.success_rate >= 60 ? 'var(--warning-fill)' : 'var(--danger-fill)'}
                   sub={`异常慢构建 ${displayOverview.stats.abnormal_count} 次`}
                 />
                 <KPIItem
                   label="平均执行耗时"
                   value={fmtDuration(displayOverview.stats.avg_exec)}
-                  color="var(--brand-text, var(--brand-700))"
+                  color="var(--text-primary)"
                   sub={`最短 ${fmtDuration(displayOverview.stats.min_exec)} / 最长 ${fmtDuration(displayOverview.stats.max_exec)}`}
                 />
                 <KPIItem
                   label="耗时波动系数"
                   value={`${displayOverview.stats.cv_exec}%`}
-                  color={displayOverview.stats.cv_exec > 50 ? 'var(--status-danger)' : displayOverview.stats.cv_exec > 30 ? 'var(--status-warning)' : 'var(--status-success)'}
+                  color={displayOverview.stats.cv_exec > 50 ? 'var(--danger-fill)' : displayOverview.stats.cv_exec > 30 ? 'var(--warning-fill)' : 'var(--success-fill)'}
                   sub={`平均排队 ${fmtDuration(displayOverview.stats.avg_wait)}`}
                 />
               </section>
@@ -958,7 +1024,7 @@ export default function ReleaseManagement() {
                   </div>
                   <div className="ws-section-body">
                     {timelineChartOption ? (
-                      <EChartBox height={400} option={timelineChartOption} />
+                      <EChartBox height={400} option={timelineChartOption} ariaLabel="构建排队与执行耗时趋势柱状图" />
                     ) : (
                       <div className="ws-empty-state">
                         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
@@ -974,17 +1040,52 @@ export default function ReleaseManagement() {
                     </div>
                   </div>
                   <div className="ws-section-body">
-                    {phaseChartOption ? (
+                    {phaseBreakdown.segments.length > 0 ? (
                       <div>
-                        <EChartBox height={200} option={phaseChartOption} />
+                        <SegmentedRatioBar
+                          segments={phaseBreakdown.segments}
+                          height={22}
+                          activeKey={activePhaseKey}
+                          onHover={setActivePhaseKey}
+                          ariaLabel="Phase 耗时占比分布"
+                        />
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: 8, marginBottom: 12, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                          {phaseBreakdown.segments.map((seg) => {
+                            const pct = phaseBreakdown.total > 0 ? ((seg.value / phaseBreakdown.total) * 100).toFixed(1) : '0.0'
+                            const isDimmed = activePhaseKey !== null && activePhaseKey !== seg.key
+                            return (
+                              <span
+                                key={seg.key}
+                                onMouseEnter={() => setActivePhaseKey(seg.key)}
+                                onMouseLeave={() => setActivePhaseKey(null)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  color: 'var(--text-secondary)',
+                                  opacity: isDimmed ? 0.35 : 1,
+                                  transition: 'opacity 120ms ease',
+                                }}
+                              >
+                                <span style={{ width: 8, height: 8, borderRadius: 2, background: seg.color, flex: 'none' }} />
+                                <span>{seg.label}</span>
+                                <span style={{ color: 'var(--text-tertiary)' }}>{pct}%</span>
+                              </span>
+                            )
+                          })}
+                        </div>
                         <div className="ws-table-scroll release-phase-table" tabIndex={0} role="region" aria-label="Phase 耗时明细">
                           <Table
-                            dataSource={displayOverview.phase_data}
+                            dataSource={phaseBreakdown.sorted}
                             rowKey="name"
                             size="small"
                             pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
-                            scroll={displayOverview.phase_data.length > 0 ? { x: 320 } : undefined}
-                            columns={PHASE_TABLE_COLUMNS}
+                            scroll={phaseBreakdown.sorted.length > 0 ? { x: 340 } : undefined}
+                            columns={phaseTableColumns}
+                            onRow={(record) => ({
+                              onMouseEnter: () => setActivePhaseKey(record.name),
+                              onMouseLeave: () => setActivePhaseKey(null),
+                            })}
                           />
                         </div>
                       </div>
@@ -1051,14 +1152,14 @@ export default function ReleaseManagement() {
                         dataSource={displayOverview.target_data}
                         rowKey="name"
                         size="small"
-                        scroll={displayOverview.target_data.length > 0 ? { x: 760 } : undefined}
+                        scroll={displayOverview.target_data.length > 0 ? { x: 920 } : undefined}
                         pagination={{
                           pageSize: 8,
                           showSizeChanger: true,
                           pageSizeOptions: [8, 16, 32],
                           showTotal: (t) => `共 ${t} 条`,
                         }}
-                        columns={TARGET_TABLE_COLUMNS}
+                        columns={targetTableColumns}
                       />
                     </div>
                   </div>
@@ -1226,24 +1327,42 @@ export default function ReleaseManagement() {
                       <Alert message="拉取该工作流的全部历史构建记录，耗时较长" type="info" showIcon style={{ fontSize: 13 }} />
                     )}
 
-                    {activeSyncTask && (
-                      <div className="release-sync-progress" role="region" aria-label="同步任务进度">
-                        <Space style={{ marginBottom: 6 }}>
-                          {(activeSyncTask.status === 'running' || activeSyncTask.status === 'pending')
-                            ? <Tag color="processing"><ClockCircleOutlined /> 执行中</Tag>
-                            : <Tag color="default"><ClockCircleOutlined /> 等待中</Tag>}
-                          <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-                            {activeSyncTask.processed_items}/{activeSyncTask.total_items} 构建记录
-                          </Text>
-                        </Space>
-                        <Progress
-                          percent={activeSyncTask.progress || 0}
-                          status={activeSyncTask.status === 'failed' ? 'exception' : 'active'}
-                          strokeColor={{ '0%': chartPalette.brand, '100%': chartPalette.success }}
-                          size="small"
-                        />
-                      </div>
-                    )}
+                    {activeSyncTask && (() => {
+                      const pct = Math.max(0, Math.min(100, Math.round(activeSyncTask.progress || 0)))
+                      const tone = activeSyncTask.status === 'failed'
+                        ? 'danger'
+                        : activeSyncTask.status === 'completed'
+                          ? 'success'
+                          : 'brand'
+                      return (
+                        <div className="release-sync-progress" role="region" aria-label="同步任务进度">
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
+                            <Space>
+                              {(activeSyncTask.status === 'running' || activeSyncTask.status === 'pending')
+                                ? <Tag color="processing"><ClockCircleOutlined /> 执行中</Tag>
+                                : activeSyncTask.status === 'completed'
+                                  ? <Tag color="success">已完成</Tag>
+                                  : activeSyncTask.status === 'failed'
+                                    ? <Tag color="error">同步失败</Tag>
+                                    : <Tag color="default"><ClockCircleOutlined /> 等待中</Tag>}
+                              <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                                {activeSyncTask.processed_items}/{activeSyncTask.total_items} 构建记录
+                              </Text>
+                            </Space>
+                            <Text strong style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>
+                              {pct}%
+                            </Text>
+                          </div>
+                          <BulletTrack
+                            value={pct}
+                            max={100}
+                            tone={tone}
+                            height={8}
+                            ariaLabel={`同步任务进度 ${pct}%`}
+                          />
+                        </div>
+                      )
+                    })()}
 
                     {!selectedWfId && configCheck?.github_configured && (
                       <Alert message="请先选择工作流" description="选择一个工作流后点击「开始」同步采集构建记录。" type="info" showIcon />
@@ -1297,7 +1416,10 @@ export default function ReleaseManagement() {
     handleExportExcel,
     handleExportPdf,
     timelineChartOption,
-    phaseChartOption,
+    phaseBreakdown,
+    activePhaseKey,
+    phaseTableColumns,
+    targetTableColumns,
     archChartOption,
     stepChartOption,
     runsLoading,
@@ -1319,8 +1441,6 @@ export default function ReleaseManagement() {
     configCheck?.github_configured,
     activeSyncTask,
     handleSync,
-    chartPalette.brand,
-    chartPalette.success,
   ])
 
   if (!configCheck?.github_configured) {
@@ -1409,9 +1529,33 @@ export default function ReleaseManagement() {
                   <div className="release-inner-section__header">
                     <h3 className="release-inner-section__title">结果汇总</h3>
                   </div>
+                  <div style={{ marginBottom: 8 }}>
+                    <SegmentedRatioBar
+                      height={18}
+                      ariaLabel="运行结果分布"
+                      segments={Object.entries(runDetailData.run.conclusion_summary).map(([key, val]) => {
+                        const lower = key.toLowerCase()
+                        const color = (lower === 'success' || lower === 'completed')
+                          ? chartPalette.success
+                          : (lower === 'failure' || lower === 'timed_out' || lower === 'startup_failure')
+                            ? chartPalette.danger
+                            : (lower === 'cancelled' || lower === 'action_required' || lower === 'queued')
+                              ? chartPalette.warning
+                              : chartPalette.neutral
+                        return {
+                          key,
+                          label: STATUS_LABEL_MAP[lower] || key,
+                          value: val,
+                          color,
+                        }
+                      })}
+                    />
+                  </div>
                   <Space wrap>
                     {Object.entries(runDetailData.run.conclusion_summary).map(([key, val]) => (
-                      <Tag key={key} color={statusPresetColor(key)}>{key}: {val}</Tag>
+                      <Tag key={key} color={statusPresetColor(key)} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {STATUS_LABEL_MAP[key.toLowerCase()] || key}: {val}
+                      </Tag>
                     ))}
                   </Space>
                 </section>

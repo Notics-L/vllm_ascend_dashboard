@@ -14,7 +14,7 @@
   padding: 8px 14px 14px;
   border: 1px solid var(--border-subtle, var(--hairline));
   border-radius: var(--radius-md, 12px);
-  background: var(--surface-subtle, color-mix(in srgb, var(--bg-primary) 94%, var(--brand-500) 6%));
+  background: var(--surface-subtle, color-mix(in oklab, var(--bg-primary) 94%, var(--brand-500) 6%));
 }
 
 .third-party-tab .tp-subtabs-caption {
@@ -45,7 +45,7 @@
 .third-party-tab .tp-subtabs-segmented .ant-segmented-item-selected {
   color: var(--brand-700, var(--brand-600));
   font-weight: 600;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--brand-600) 18%, transparent);
+  box-shadow: 0 2px 8px color-mix(in oklab, var(--brand-600) 18%, transparent);
 }
 
 .third-party-tab .tp-subtab-content {
@@ -452,9 +452,9 @@
 }
 
 .diff-row-changed td {
-  background-color: color-mix(in srgb, var(--status-danger) 10%, transparent) !important;
+  background-color: color-mix(in oklab, var(--status-danger) 10%, transparent) !important;
 }
 
 .run-picker-selected td {
-  background-color: color-mix(in srgb, var(--brand-600) 12%, transparent) !important;
+  background-color: color-mix(in oklab, var(--brand-600) 12%, transparent) !important;
 }

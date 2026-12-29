@@ -1,15 +1,22 @@
 /* IssueBoard — local layout & theme-aware tokens (Light + realDark) */
 
 .issue-board-page {
-  --ib-success: var(--status-success);
-  --ib-danger: var(--status-danger);
+  --ib-success: var(--success-fill);
+  --ib-danger: var(--danger-fill);
   min-width: 0;
   width: 100%;
 }
 
 [data-workspace-theme="realDark"] .issue-board-page {
-  --ib-success: color-mix(in srgb, var(--status-success) 62%, var(--text-primary));
-  --ib-danger: color-mix(in srgb, var(--status-danger) 64%, var(--text-primary));
+  --ib-success: color-mix(in oklab, var(--success-fill) 62%, var(--text-primary));
+  --ib-danger: color-mix(in oklab, var(--danger-fill) 64%, var(--text-primary));
+}
+
+.issue-board-kpi-suffix {
+  margin-inline-start: 3px;
+  font-size: 0.56em;
+  font-weight: 500;
+  color: var(--text-tertiary);
 }
 
 /* Prevent double vertical margin when inside Space size={16} */
@@ -58,13 +65,194 @@
   padding-inline-end: 4px;
 }
 
-/* Distribution row spacing */
+/* Normalized Open vs Closed label distribution bars with click-to-filter */
+.issue-board-dist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.issue-board-dist-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border-divider);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.issue-board-dist-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+}
+
+.issue-board-dist-legend-swatch {
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.issue-board-dist-legend-swatch.is-open {
+  background: var(--brand-600);
+}
+
+.issue-board-dist-legend-swatch.is-closed {
+  background: var(--success-fill);
+}
+
+.issue-board-dist-legend-hint {
+  margin-inline-start: auto;
+}
+
+.issue-board-dist-row {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 120ms) ease, border-color var(--motion-fast, 120ms) ease;
+}
+
+.issue-board-dist-row--static {
+  cursor: default;
+}
+
+@media (hover: hover) {
+  button.issue-board-dist-row:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-subtle);
+  }
+}
+
+button.issue-board-dist-row:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-600));
+  outline-offset: -2px;
+}
+
+button.issue-board-dist-row.is-active {
+  background: var(--brand-50);
+  border-color: color-mix(in oklab, var(--brand-600) 42%, transparent);
+}
+
+[data-workspace-theme="realDark"] button.issue-board-dist-row.is-active {
+  background: color-mix(in oklab, var(--brand-600) 18%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--brand-600) 48%, transparent);
+}
+
 .issue-board-dist-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 2px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.issue-board-dist-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.issue-board-label-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklab, var(--text-primary) 24%, transparent);
+  flex: none;
+}
+
+.issue-board-dist-name {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issue-board-dist-counts {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+}
+
+.issue-board-dist-total {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.issue-board-dist-open {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.issue-board-dist-open.has-open {
+  color: var(--brand-700);
+}
+
+.issue-board-dist-track {
+  position: relative;
+  inline-size: 100%;
+  block-size: 7px;
+  border-radius: 3px;
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+[data-workspace-theme="realDark"] .issue-board-dist-track {
+  background: color-mix(in oklab, var(--text-tertiary) 16%, transparent);
+}
+
+.issue-board-dist-bar {
+  display: flex;
+  gap: 1px;
+  block-size: 100%;
+  min-inline-size: 3px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.issue-board-dist-seg {
+  block-size: 100%;
+  transition: width var(--motion-base, 160ms) var(--ease-out, ease);
+}
+
+.issue-board-dist-seg.is-open {
+  background: var(--brand-600);
+}
+
+.issue-board-dist-seg.is-closed {
+  background: var(--success-fill);
+}
+
+@media (forced-colors: active) {
+  .issue-board-dist-row.is-active,
+  .issue-board-label-dot,
+  .issue-board-dist-track {
+    border: 1px solid CanvasText;
+  }
+
+  .issue-board-dist-seg.is-open {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
 }
 
 /* Centered empty states */
