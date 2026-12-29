@@ -1314,6 +1314,11 @@ class ImageBuildMonitorService:
                 )
             ).scalars().all() if runs else []
             archive_by_run = {row.build_run_id: row for row in archive_rows}
+            analysis_map = await load_analysis_map(
+                self.db,
+                int(build_target.id),
+                github_run_ids=[int(run.github_run_id) for run in runs],
+            ) if runs else {}
             batches: list[dict[str, Any]] = []
             for index, run in enumerate(runs):
                 publication = publication_by_run.get(int(run.github_run_id))
@@ -1369,6 +1374,12 @@ class ImageBuildMonitorService:
                             include_internal=include_internal,
                         ),
                         "failure_summary": failure_summary,
+                        "analysis": analysis_map.get(
+                            (
+                                int(run.github_run_id),
+                                max(int(run.run_attempt or 1), 1),
+                            )
+                        ),
                         "smoke_runs": [
                             filter_smoke_binding(
                                 item,
@@ -1516,6 +1527,18 @@ class ImageBuildMonitorService:
             (int(row.build_target_id), int(row.build_run_id)): row
             for row in archive_rows
         }
+        analysis_by_target: dict[int, dict[tuple[int, int], dict[str, Any]]] = {}
+        for target_id in page_target_ids:
+            run_ids = [
+                int(entry["run"].github_run_id)
+                for entry in page_entries
+                if int(entry["target"].id) == target_id
+            ]
+            analysis_by_target[target_id] = await load_analysis_map(
+                self.db,
+                target_id,
+                github_run_ids=run_ids,
+            )
 
         items: list[dict[str, Any]] = []
         failure_remote_budget = 6
@@ -1597,6 +1620,14 @@ class ImageBuildMonitorService:
                             include_internal=include_internal,
                         ),
                         "failure_summary": failure_summary,
+                        "analysis": analysis_by_target.get(
+                            int(build_target.id), {}
+                        ).get(
+                            (
+                                int(run.github_run_id),
+                                max(int(run.run_attempt or 1), 1),
+                            )
+                        ),
                         "smoke_runs": [
                             filter_smoke_binding(
                                 item,

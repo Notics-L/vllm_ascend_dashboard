@@ -1,6 +1,6 @@
-import { Fragment, useMemo, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import dayjs from 'dayjs'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
   Button,
@@ -14,19 +14,23 @@ import {
   Tag,
   Tooltip,
   Typography,
+  message,
 } from 'antd'
 import { DownOutlined, LinkOutlined, ReloadOutlined, UpOutlined } from '@ant-design/icons'
 
 import {
   getImageBuildHistory,
   getLineage,
+  getRunAnalysis,
   listArchives,
+  startRunAnalysis,
   type ArchiveRecord,
   type BuildFailureSummary,
   type LineageBatch,
   type LineageGroup,
   type LineageSmokeRun,
   type MonitorPublicationImage,
+  type RunAnalysis,
 } from '../services/imageBuildMonitor'
 import { usePermissions } from '../hooks/usePermissions'
 import { GeometricStatusGlyph, type GeometricStatus } from './charts/primitives'
@@ -63,6 +67,21 @@ function statusLabel(status: string | null | undefined) {
     pending: '待处理',
   }
   return labels[value] || status || '未执行'
+}
+
+const ANALYSIS_CATEGORY_ZH: Record<string, string> = {
+  code: '代码问题',
+  dependency: '依赖/版本问题',
+  workflow: 'Workflow 执行问题',
+  environment: '环境问题',
+  infrastructure: '基础设施问题',
+  unclassified: '未能分类',
+}
+
+const ANALYSIS_CONFIDENCE_ZH: Record<string, string> = {
+  high: '高置信度',
+  medium: '中等置信度',
+  low: '低置信度',
 }
 
 function ImageVersionCard({
@@ -310,7 +329,163 @@ function ArchiveBadge({ archived, allGreen, buildStatus }: {
   return <Tag>配套未完成</Tag>
 }
 
-function BuildFailurePanel({ summary }: { summary: BuildFailureSummary }) {
+function FailureAnalysisBlock({
+  targetId,
+  runId,
+  attempt,
+  initialAnalysis,
+}: {
+  targetId: number
+  runId: number
+  attempt: number
+  initialAnalysis?: RunAnalysis | null
+}) {
+  const canAnalyze = usePermissions()('image.monitor.analyze')
+  const queryClient = useQueryClient()
+  const [requested, setRequested] = useState(false)
+  const initialActive = (
+    initialAnalysis?.status === 'pending'
+    || initialAnalysis?.status === 'analyzing'
+  )
+  const analysisQuery = useQuery({
+    queryKey: ['image-build-monitor-run-analysis', targetId, runId, attempt],
+    queryFn: () => getRunAnalysis(targetId, runId, attempt),
+    enabled: requested || initialActive,
+    refetchInterval: (query) => {
+      const current = query.state.data ?? initialAnalysis
+      return current && ['pending', 'analyzing'].includes(current.status)
+        ? 2500
+        : false
+    },
+  })
+  const analysis = analysisQuery.data ?? initialAnalysis
+  const analysisStatus = analysis?.status
+  const mutation = useMutation({
+    mutationFn: () => startRunAnalysis(
+      targetId,
+      runId,
+      attempt,
+      analysis?.status === 'failed',
+    ),
+    onSuccess: (data) => {
+      setRequested(true)
+      message.success(
+        data.status === 'completed' ? '已加载 AI 根因分析' : 'AI 根因分析已提交',
+      )
+    },
+    onError: (error: Error) => message.error(`AI 根因分析启动失败：${error.message}`),
+  })
+  useEffect(() => {
+    if (!analysisStatus || !['completed', 'failed'].includes(analysisStatus)) return
+    queryClient.invalidateQueries({ queryKey: ['image-build-monitor-lineage'] })
+    queryClient.invalidateQueries({ queryKey: ['image-build-monitor-history'] })
+    queryClient.invalidateQueries({ queryKey: ['image-build-monitor-archives'] })
+  }, [analysisStatus, queryClient])
+
+  const result = analysis?.status === 'completed' ? analysis.result : null
+  return (
+    <div
+      style={{
+        marginTop: 12,
+        borderTop: '1px solid #ffe3e3',
+        paddingTop: 10,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <Space size={6} wrap>
+          <Text strong style={{ fontSize: 14 }}>AI 根因分析</Text>
+          {result && (
+            <>
+              <Tag color="blue">
+                {ANALYSIS_CATEGORY_ZH[result.category] || result.category}
+              </Tag>
+              <Tag>
+                {ANALYSIS_CONFIDENCE_ZH[result.confidence] || result.confidence}
+              </Tag>
+            </>
+          )}
+        </Space>
+        {canAnalyze && !result && !initialActive && analysis?.status !== 'failed' && !requested && (
+          <Button
+            size="small"
+            type="primary"
+            loading={mutation.isPending}
+            onClick={() => mutation.mutate()}
+          >
+            生成 AI 根因分析
+          </Button>
+        )}
+      </div>
+      {analysis && ['pending', 'analyzing'].includes(analysis.status) ? (
+        <div style={{ marginTop: 8, fontSize: 13, color: '#667085' }}>
+          AI 正在读取失败日志、失败步骤和代码差异，分析进行中...
+        </div>
+      ) : analysis?.status === 'failed' ? (
+        <div style={{ marginTop: 8 }}>
+          <Text type="secondary" style={{ fontSize: 13 }}>
+            分析失败：{analysis.error || '未知错误'}
+          </Text>
+          {canAnalyze && (
+            <Button
+              size="small"
+              type="link"
+              loading={mutation.isPending}
+              onClick={() => mutation.mutate()}
+              style={{ padding: '0 0 0 8px', height: 'auto' }}
+            >
+              重试 AI 分析
+            </Button>
+          )}
+        </div>
+      ) : result ? (
+        <div style={{ marginTop: 8, fontSize: 13, lineHeight: 1.8, color: '#475467' }}>
+          {result.headline && (
+            <div style={{ fontSize: 14, fontWeight: 600, color: '#1f2937' }}>
+              {result.headline}
+            </div>
+          )}
+          {result.root_cause && (
+            <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{result.root_cause}</div>
+          )}
+          {result.error_signal && (
+            <div style={{ marginTop: 6 }}>
+              <Text type="secondary">关键报错 </Text>
+              <Text code style={{ fontSize: 12 }}>{result.error_signal}</Text>
+            </div>
+          )}
+          {result.suggestions?.length > 0 && (
+            <div style={{ marginTop: 6 }}>
+              <Text type="secondary">处理建议</Text>
+              {result.suggestions.map((suggestion, index) => (
+                <div key={index} style={{ marginTop: 2 }}>· {suggestion}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={{ marginTop: 8, fontSize: 13, color: '#667085' }}>
+          {canAnalyze
+            ? '尚未生成 AI 根因分析，可点击按钮基于失败日志、步骤和代码差异生成结论。'
+            : '暂无 AI 根因分析记录'}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function BuildFailurePanel({
+  summary,
+  targetId,
+  runId,
+  attempt,
+  analysis,
+}: {
+  summary: BuildFailureSummary
+  targetId: number
+  runId: number
+  attempt: number
+  analysis?: RunAnalysis | null
+}) {
   const failedSteps = summary.failed_jobs.reduce(
     (total, job) => total + (job.failed_steps?.length || 0),
     0,
@@ -373,6 +548,12 @@ function BuildFailurePanel({ summary }: { summary: BuildFailureSummary }) {
           ))}
         </div>
       )}
+      <FailureAnalysisBlock
+        targetId={targetId}
+        runId={runId}
+        attempt={attempt}
+        initialAnalysis={analysis}
+      />
     </div>
   )
 }
@@ -681,7 +862,13 @@ function BatchCard({ batch, group, archivedAt, defaultOpen = false }: BatchCardP
       {images.length > 0 ? (
         <ImageReferences images={images} />
       ) : failureSummary ? (
-        <BuildFailurePanel summary={failureSummary} />
+        <BuildFailurePanel
+          summary={failureSummary}
+          targetId={group.build_target_id}
+          runId={batch.build_run.github_run_id}
+          attempt={batch.build_run.run_attempt}
+          analysis={batch.analysis}
+        />
       ) : (
         <Alert
           type="info"

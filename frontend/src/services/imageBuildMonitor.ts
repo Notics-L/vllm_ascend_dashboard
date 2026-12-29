@@ -331,6 +331,7 @@ export interface LineageBatch {
   archived: boolean
   archive_id: number | null
   failure_summary?: BuildFailureSummary | null
+  analysis?: RunAnalysis | null
 }
 
 export interface BuildFailureJob {
