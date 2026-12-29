@@ -1,3 +1,0 @@
-# Empty mount for disabled sync and SSH. Real credentials belong outside the checkout.
-*
-!.gitignore

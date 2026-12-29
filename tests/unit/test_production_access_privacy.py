@@ -19,21 +19,17 @@ TOOLS = (
 
 
 def test_bugfix_pat_mount_is_external_and_collector_only():
-    compose = ROOT / "deploy/compose/production/compose.yml"
-    services = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
-    mounts = [
-        (name, mount)
-        for name, service in services.items()
-        for mount in service.get("volumes", [])
-        if isinstance(mount, dict) and "DASHBOARD_BUGFIX_TOKEN_DIR" in mount.get("source", "")
-    ]
-    assert len(mounts) == 1
-    name, mount = mounts[0]
-    assert name == "collector" and mount["type"] == "bind" and mount["read_only"]
+    compose = ROOT / "deploy/compose/production"
+    for file in (compose / "compose.yml", ROOT / ".env.production.example"):
+        assert "DASHBOARD_BUGFIX_TOKEN_DIR" not in file.read_text(encoding="utf-8")
+    services = yaml.safe_load((compose / "bugfix-https.yml").read_text())["services"]
+    assert set(services) == {"collector"}
+    collector = services["collector"]
+    (mount,) = collector["volumes"]
+    assert mount["type"] == "bind" and mount["read_only"]
+    assert "DASHBOARD_BUGFIX_TOKEN_DIR:?" in mount["source"]
     assert mount["bind"]["create_host_path"] is False
-    assert f"BUGFIX_TOKEN_FILE={mount['target']}/token" in services[name]["environment"]
-    default_dir = compose.parent / mount["source"].split(":-")[1].removesuffix("}")
-    assert default_dir.is_dir() and not (default_dir / "token").exists()
+    assert collector["environment"] == {"BUGFIX_TOKEN_FILE": f"{mount['target']}/token"}
 
 
 def test_deployment_files_do_not_publish_public_addresses():

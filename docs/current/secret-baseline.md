@@ -20,7 +20,7 @@
 | 凭据 | 用途 | 存储位置 | 泄露影响 |
 |------|------|---------|---------|
 | `GITHUB_TOKEN` | GitHub API 访问 | `.env.production` | 可读取 vllm-ascend 仓库 |
-| Bugfix 专用 Fine-grained PAT | HTTPS 交付拉取 | 外部受管 Secret，Collector 通过 `BUGFIX_TOKEN_FILE` 只读访问 | 仅交付仓库 Contents 只读 | 到期前替换并验证接收，再撤销旧 PAT。见[换机验收](main2main-bugfix.md#https-换机验收) |
+| Bugfix 专用 Fine-grained PAT | HTTPS 交付拉取 | 外部受管 Secret，Collector 通过 `BUGFIX_TOKEN_FILE` 只读访问，见[轮换与换机验收](main2main-bugfix.md#选择-git-认证方式) | 可读取所授权交付仓库的全部内容 |
 | `JWT_SECRET` | API Token 签名 | `.env.production` | 可伪造任意用户 Token |
 | `LITELLM_MASTER_KEY` | LLM 网关管理 | `.env.production` | 可修改 LLM 配置 |
 | `WORKFLOW_ACTIONS_ENCRYPTION_KEY` | Actions 专用 GitHub Token 的 Fernet 主密钥 | 外部生产环境配置，不存 MySQL | 同时获得主密钥与数据库密文后可还原 Actions Token |

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from infrastructure.clients.github_http import fetch_private_delivery
+from infrastructure.clients.github_http import delivery_git_environment, fetch_private_delivery
 from main2main_bugfix.feed import LIMIT, Feed, check, load
 
 _ALLOWED = re.compile(
@@ -16,12 +16,9 @@ _ALLOWED = re.compile(
 
 
 def read_tree(cwd: Path, root: Path, revision: str) -> Feed:
+    env = delivery_git_environment()
+
     def git(*args: str, stdin: bytes | None = None) -> bytes:
-        env = {
-            "PATH": os.environ["PATH"],
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_SYSTEM": os.devnull,
-        }
         return subprocess.run(
             ["git", *args],
             cwd=cwd,

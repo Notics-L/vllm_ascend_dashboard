@@ -10,7 +10,7 @@ ENV_FILE="${DASHBOARD_ENV_FILE:-/etc/vllm-ascend-dashboard/production.env}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 MAX_WAIT=120
 DATABASE_WRITERS=(backend scheduler collector daily-catalog image-build-scheduler)
-COMPOSE_PROFILES=(--profile full)
+COMPOSE_OPTIONS=(--profile full)
 ACTIONS_FUNCTIONS_ENABLED=false
 DO_PULL=true
 DRY_RUN=false
@@ -78,7 +78,7 @@ warn() { echo "[WARN] $1"; }
 die() { echo "[ERROR] $1" >&2; exit 1; }
 compose() {
     DASHBOARD_RUNTIME_ENV_FILE="$ENV_FILE" \
-    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "${COMPOSE_PROFILES[@]}" "$@"
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "${COMPOSE_OPTIONS[@]}" "$@"
 }
 
 runtime_file_path() {
@@ -316,10 +316,23 @@ command -v docker >/dev/null 2>&1 || die "docker is not installed"
 set -a
 source "$ENV_FILE"
 set +a
+bugfix_mount=
+if [[ "${BUGFIX_AUTH_MODE:-}" == https && "${BUGFIX_SYNC_ENABLED:-}" == 1 &&
+      "${BUGFIX_OFFLINE:-}" != 1 && "${BUGFIX_LOCAL_SCHEDULER:-}" != 1 && -z "${BUGFIX_DATA_DIR:-}" ]]; then
+    # This file is also passed to unrelated services via env_file.
+    if grep -Eq '^[[:space:]]*(export[[:space:]]+)?DASHBOARD_BUGFIX_TOKEN_DIR[[:space:]]*=' "$ENV_FILE"; then
+        die "Set DASHBOARD_BUGFIX_TOKEN_DIR in the deployment environment only"
+    fi
+    bugfix_mount="${DASHBOARD_BUGFIX_TOKEN_DIR:-}"
+    [[ "$bugfix_mount" = /* && -d "$bugfix_mount" && -f "$bugfix_mount/token" && -s "$bugfix_mount/token" ]] \
+        || die "HTTPS Bugfix sync requires an external directory with a non-empty token file"
+    export DASHBOARD_BUGFIX_SSH_DIR=
+    COMPOSE_OPTIONS+=(-f "$PROJECT_ROOT/deploy/compose/production/bugfix-https.yml")
+fi
 case "${DASHBOARD_ACTIONS_FUNCTIONS_ENABLED:-false}" in
     true)
         ACTIONS_FUNCTIONS_ENABLED=true
-        COMPOSE_PROFILES+=(--profile actions-functions)
+        COMPOSE_OPTIONS+=(--profile actions-functions)
         DATABASE_WRITERS+=(actions-function-runner)
         [[ -n "${ACTIONS_SANDBOX_DOCKER_SOCKET:-}" && -S "$ACTIONS_SANDBOX_DOCKER_SOCKET" ]] \
             || die "Actions requires its dedicated rootless Docker socket"

@@ -5,6 +5,7 @@ runtime_signature() {
     # backend image for just one worker. Never persist the environment itself.
     {
         awk '!/^[[:space:]]*(export[[:space:]]+)?DASHBOARD_(FRONTEND|BACKEND|LITELLM)_IMAGE=/' "$ENV_FILE" || return 1
+        if [[ -n "${bugfix_mount:-}" ]]; then printf 'bugfix-mount=%s\n' "$bugfix_mount"; fi
         if [[ -n "${DASHBOARD_MYSQL_CONFIG_FILE:-}" ]]; then
             sha256sum "$(runtime_file_path "$DASHBOARD_MYSQL_CONFIG_FILE")" || return 1
         fi

@@ -28,7 +28,12 @@ docker() {
         inspect)
             if [[ "$*" == *State.Health* ]]; then echo healthy; else echo "repo/${!#}:old"; fi
             return 0 ;;
-        compose) shift 7 ;;
+        compose)
+            shift 7
+            if [[ "$1" == -f && "$2" == */bugfix-https.yml ]]; then
+                echo "HTTPS overlay" >&2
+                shift 2
+            fi ;;
         *) return 93 ;;
     esac
     if [[ "$1" == -f ]]; then
@@ -114,6 +119,33 @@ DEPLOY_ADMIN_PASSWORD=fixture
         git("switch", "-q", "--detach", "HEAD^")
 
     return deploy, advance
+
+
+def test_bugfix_mount_preflight_and_relocation(release, tmp_path, monkeypatch):
+    deploy, _ = release
+    runtime = tmp_path / "runtime"
+    original = runtime.read_text()
+    mount = tmp_path / "fixture"
+    monkeypatch.setenv("DASHBOARD_BUGFIX_TOKEN_DIR", str(mount))
+    for config in ("BUGFIX_AUTH_MODE=ssh\nBUGFIX_SYNC_ENABLED=1", "BUGFIX_AUTH_MODE=https",
+                   "BUGFIX_AUTH_MODE=https\nBUGFIX_SYNC_ENABLED=1\nBUGFIX_DATA_DIR=feed"):
+        write(runtime, original + config + "\n")
+        status, log = deploy("--no-pull")
+        assert status == 0 and "HTTPS overlay" not in log, log
+
+    write(runtime, original + "BUGFIX_AUTH_MODE=https\nBUGFIX_SYNC_ENABLED=1\n")
+    status, log = deploy("--no-pull")
+    assert status != 0 and "non-empty token file" in log and "COMPOSE" not in log
+    assert str(mount) not in log
+    for folder in (mount, tmp_path / "moved"):
+        write(folder / "token", "fixture")
+        monkeypatch.setenv("DASHBOARD_BUGFIX_TOKEN_DIR", str(folder))
+        status, log = deploy("--no-pull")
+        assert status == 0 and "HTTPS overlay" in log and "COMPOSE up" in log, log
+        assert str(folder) not in log
+    write(runtime, runtime.read_text() + "DASHBOARD_BUGFIX_TOKEN_DIR=fixture\n")
+    status, log = deploy("--no-pull")
+    assert status != 0 and "deployment environment only" in log and "COMPOSE" not in log
 
 
 def test_frontend_noop_and_rollback(release, tmp_path):
