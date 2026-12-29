@@ -25,12 +25,13 @@ import './OperationsOverview.css'
 
 const blocked = new Set(['failure', 'timed_out', 'startup_failure', 'action_required'])
 
-function Metric({ title, value, note, to, tone = '' }: {
+function Metric({ title, value, note, to, tone = '', quiet = false }: {
   title: string
   value: ReactNode
   note: string
   to?: string
   tone?: string
+  quiet?: boolean
 }) {
   const content = (
     <>
@@ -43,7 +44,7 @@ function Metric({ title, value, note, to, tone = '' }: {
       <small className="ws-kpi-meta ops-metric-note">{note}</small>
     </>
   )
-  const className = `ws-kpi-item ops-metric ${tone}`.trim()
+  const className = `ws-kpi-item ops-metric ${tone} ${quiet ? 'ws-kpi-item--quiet' : ''}`.trim().replace(/\s+/g, ' ')
   if (!to) return <div className={className}>{content}</div>
   return (
     <Link to={to} className={`${className} ws-kpi-item--interactive`}
@@ -278,8 +279,8 @@ function OverviewContent({ can }: { can: Can }) {
   const statusTone = !system.data?.database.connected ? 'is-danger' : healthy ? 'is-ok' : 'is-warn'
   const syncNote = !scheduler ? '同步计划未知' : !scheduler.running ? '调度已暂停' :
     nextSync ? `下次同步 ${formatTimezone(nextSync, 'HH:mm')}` : '等待同步计划'
-  const successRate = total && runs.length ? `${Math.round(passed / total * 100)}%` : '—'
-  const ciHealthTone = runs.length > 0 && risks === 0 && passed === total ? 'is-ok' : 'is-brand'
+  const successRate = runs.length ? `${Math.round((passed / runs.length) * 100)}%` : '—'
+  const ciHealthTone = runs.length > 0 && risks === 0 && passed === runs.length ? 'is-ok' : 'is-brand'
   const attentionPath = risks ? '/issue-diagnosis' : '/pr-pipeline'
 
   return (
@@ -329,19 +330,20 @@ function OverviewContent({ can }: { can: Can }) {
           <section className="ws-kpi-band ws-kpi-band--cols-5 ops-summary" aria-label="关键运营指标">
             {refreshing && <RefreshProgress label="正在刷新运营总览" />}
             <Metric title="CI 健康度" tone={ciHealthTone} value={successRate} to={ciPath}
-              note={runs.length ? `${passed}/${total} 个 Workflow 最近运行成功` : total ? `已启用 ${total} 个 Workflow` : ciNote} />
-            <Metric title="需要关注" tone={risks ? 'is-risk' : runs.length ? 'is-ok' : ''} value={runs.length ? risks : '—'}
+              note={runs.length ? `${passed}/${runs.length} 个 Workflow 最近运行成功` : total ? `已启用 ${total} 个 Workflow` : ciNote} />
+            <Metric title="需要关注" tone={risks > 0 ? 'is-risk' : ''} quiet={risks === 0} value={runs.length ? risks : '—'}
               note={runs.length ? '失败或阻塞的 CI 运行' : ciNote} to={ciPath} />
             <Metric
               title="模型验证"
               tone={hasReports && modelFailed > 0 ? 'is-risk' : hasReports && verified > 0 ? 'is-ok' : ''}
+              quiet={!hasReports || (modelFailed === 0 && verified === 0)}
               to={modelPath}
               note={modelNote}
               value={hasReports ? <>{verified}<small> / {modelTotal}</small></> : '—'}
             />
-            <Metric title="运行态" tone={running > 0 ? 'is-running' : ''} to={ciPath}
+            <Metric title="运行态" tone={running > 0 ? 'is-running' : ''} quiet={running === 0} to={ciPath}
               value={runs.length ? running : '—'} note={syncNote} />
-            <Metric title="开放的 PR" value={pulls.data?.total ? pulls.data.open_count : '—'} note={pullNote}
+            <Metric title="开放的 PR" quiet value={pulls.data?.total ? pulls.data.open_count : '—'} note={pullNote}
               to={canVisit('/pr-pipeline', can) ? '/pr-pipeline' : undefined} />
           </section>
 

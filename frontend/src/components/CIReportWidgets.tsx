@@ -1,10 +1,9 @@
-import type { ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   Badge,
   Button,
   Col,
   Empty,
-  Progress,
   Row,
   Segmented,
   Tooltip,
@@ -17,21 +16,23 @@ import {
 } from '@ant-design/icons'
 import {
   Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   Legend,
-  Pie,
-  PieChart,
+  Line,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
   YAxis,
 } from 'recharts'
+import type { EChartsOption } from 'echarts'
 import type { CIResult, ComprehensiveReport } from '../services/ci'
-import { chartTooltipStyle, useChartPalette, type ChartPalette } from '../utils/chartPalette'
+import { useChartPalette, type ChartPalette } from '../utils/chartPalette'
+import { EChartBox } from './charts/EChartBox'
+import { SegmentedRatioBar } from './charts/primitives'
 import CIBuildDurationChart from './CIBuildDurationChart'
 import {
   formatDuration,
@@ -45,11 +46,13 @@ const { Text } = Typography
 
 function getCategoryColor(category: string, p: ChartPalette): string {
   const map: Record<string, string> = {
-    代码问题: p.brand,
+    代码问题: p.danger,
     环境问题: p.warning,
+    版本配套问题: p.merged,
     用例问题: p.series[1],
-    版本配套问题: p.series[2],
-    workflow执行问题: p.series[4],
+    workflow执行问题: p.brand,
+    超时问题: p.info,
+    基础设施问题: p.info,
     未能分类: p.neutral,
     未分类: p.neutral,
   }
@@ -163,21 +166,18 @@ export function CIReportKpiRow({
   summary: ComprehensiveReport['summary'] | undefined
   caseStats: ComprehensiveReport['case_stats'] | undefined
 }) {
+  const p = useChartPalette()
   const wfTotal = summary?.total_runs ?? 0
   const wfPassed = summary?.passed_runs ?? 0
   const wfFailed = summary?.failed_runs ?? 0
   const wfRunning = summary?.running_runs ?? 0
+  const wfOther = (summary?.skipped_runs ?? 0) + (summary?.other_runs ?? 0)
   const wfSuccessRate = summary?.success_rate ?? 0
-  const wfPassPct = wfTotal > 0 ? Math.round((wfPassed / wfTotal) * 100) : 0
-  const wfFailPct = wfTotal > 0 ? Math.round((wfFailed / wfTotal) * 100) : 0
-  const wfRunPct = wfTotal > 0 ? Math.max(0, 100 - wfPassPct - wfFailPct) : 0
 
   const caseExecuted = caseStats?.executed ?? ((caseStats?.passed ?? 0) + (caseStats?.failed ?? 0))
   const casePassed = caseStats?.passed ?? 0
   const caseFailed = caseStats?.failed ?? 0
   const casePassRate = caseStats?.pass_rate ?? 0
-  const casePassPct = caseExecuted > 0 ? Math.round((casePassed / caseExecuted) * 100) : 0
-  const caseFailPct = caseExecuted > 0 ? Math.max(0, 100 - casePassPct) : 0
   const trackedRunsCount = caseStats?.tracked_runs ?? 0
 
   const evalSummary = summary?.evaluation_summary
@@ -187,9 +187,6 @@ export function CIReportKpiRow({
   const evalUnlocated = evalSummary?.unlocated ?? 0
   const evalPending = evalSummary?.pending ?? 0
   const evalAccuracyRate = evalSummary?.accuracy_rate ?? null
-  const evalAccPct = evalCounted > 0 ? Math.round((evalAccurate / evalCounted) * 100) : 0
-  const evalInaccPct = evalCounted > 0 ? Math.round((evalInaccurate / evalCounted) * 100) : 0
-  const evalUnlocPct = evalCounted > 0 ? Math.max(0, 100 - evalAccPct - evalInaccPct) : 0
 
   return (
     <div className="ws-kpi-band ws-kpi-band--cols-3" aria-label="CI 综合报告核心指标">
@@ -201,19 +198,26 @@ export function CIReportKpiRow({
         <div className="ci-report-kpi-main">
           <div
             className="ci-report-kpi-value"
-            style={{ color: wfSuccessRate >= 85 ? 'var(--status-success)' : wfSuccessRate >= 65 ? 'var(--status-warning)' : 'var(--status-danger)' }}
+            style={{ color: wfTotal === 0 ? 'var(--text-tertiary)' : wfSuccessRate >= 85 ? 'var(--status-success)' : wfSuccessRate >= 65 ? 'var(--status-warning)' : 'var(--status-danger)' }}
           >
             {wfTotal > 0 ? `${wfSuccessRate}%` : '—'}
           </div>
-          <Text type="secondary" style={{ fontSize: 12 }}>
+          <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
             均耗 {formatDuration(summary?.avg_duration_seconds)}
           </Text>
         </div>
-        <div className="ci-report-split-bar" title={`成功 ${wfPassed} / 失败 ${wfFailed} / 进行中 ${wfRunning}`}>
-          {wfPassPct > 0 && <div style={{ width: `${wfPassPct}%`, background: 'var(--status-success)' }} />}
-          {wfFailPct > 0 && <div style={{ width: `${wfFailPct}%`, background: 'var(--status-danger)' }} />}
-          {wfRunPct > 0 && <div style={{ width: `${wfRunPct}%`, background: 'var(--status-warning)' }} />}
-        </div>
+        <SegmentedRatioBar
+          height={8}
+          minSlicePx={4}
+          inlineLabelMinPct={101}
+          ariaLabel={`Workflow 运行状态分布：成功 ${wfPassed}，失败 ${wfFailed}，运行中 ${wfRunning}`}
+          segments={[
+            { key: 'passed', label: '成功', value: wfPassed, color: p.success, tone: 'success' },
+            { key: 'failed', label: '失败', value: wfFailed, color: p.danger, tone: 'danger' },
+            { key: 'running', label: '运行中', value: wfRunning, color: p.warning, tone: 'warning' },
+            { key: 'other', label: '跳过/其他', value: wfOther, color: p.neutral, tone: 'neutral' },
+          ]}
+        />
         <div className="ci-report-kpi-footer">
           <Badge color="var(--status-success)" text={`成功 ${wfPassed}`} />
           <Badge color="var(--status-danger)" text={`失败 ${wfFailed}`} />
@@ -240,15 +244,21 @@ export function CIReportKpiRow({
             {caseExecuted > 0 ? `${casePassRate}%` : '—'}
           </div>
           {trackedRunsCount > 0 && (
-            <Text type="secondary" style={{ fontSize: 12 }}>
+            <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
               跟踪流水线 {trackedRunsCount} 次
             </Text>
           )}
         </div>
-        <div className="ci-report-split-bar" title={`成功 ${casePassed} / 失败 ${caseFailed}`}>
-          {casePassPct > 0 && <div style={{ width: `${casePassPct}%`, background: 'var(--status-success)' }} />}
-          {caseFailPct > 0 && <div style={{ width: `${caseFailPct}%`, background: 'var(--status-danger)' }} />}
-        </div>
+        <SegmentedRatioBar
+          height={8}
+          minSlicePx={4}
+          inlineLabelMinPct={101}
+          ariaLabel={`用例执行分布：成功 ${casePassed}，失败 ${caseFailed}`}
+          segments={[
+            { key: 'passed', label: '成功', value: casePassed, color: p.success, tone: 'success' },
+            { key: 'failed', label: '失败', value: caseFailed, color: p.danger, tone: 'danger' },
+          ]}
+        />
         <div className="ci-report-kpi-footer">
           <Badge color="var(--status-success)" text={`成功 ${casePassed}`} />
           <Badge color="var(--status-danger)" text={`失败 ${caseFailed}`} />
@@ -283,19 +293,22 @@ export function CIReportKpiRow({
             {evalAccuracyRate !== null ? `${evalAccuracyRate}%` : '—'}
           </div>
           {evalPending > 0 && (
-            <Text type="secondary" style={{ fontSize: 12 }}>
+            <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
               待评价 {evalPending} 条
             </Text>
           )}
         </div>
-        <div
-          className="ci-report-split-bar"
-          title={`准确 ${evalAccurate} / 不准确 ${evalInaccurate} / 未定位失败 ${evalUnlocated}`}
-        >
-          {evalAccPct > 0 && <div style={{ width: `${evalAccPct}%`, background: 'var(--status-success)' }} />}
-          {evalInaccPct > 0 && <div style={{ width: `${evalInaccPct}%`, background: 'var(--status-danger)' }} />}
-          {evalUnlocPct > 0 && <div style={{ width: `${evalUnlocPct}%`, background: 'var(--status-warning)' }} />}
-        </div>
+        <SegmentedRatioBar
+          height={8}
+          minSlicePx={4}
+          inlineLabelMinPct={101}
+          ariaLabel={`Agent 分析评价分布：准确 ${evalAccurate}，不准确 ${evalInaccurate}，未定位 ${evalUnlocated}`}
+          segments={[
+            { key: 'accurate', label: '准确', value: evalAccurate, color: p.success, tone: 'success' },
+            { key: 'inaccurate', label: '不准确', value: evalInaccurate, color: p.danger, tone: 'danger' },
+            { key: 'unlocated', label: '未定位', value: evalUnlocated, color: p.warning, tone: 'warning' },
+          ]}
+        />
         <div className="ci-report-kpi-footer">
           <Badge color="var(--status-success)" text={`准确 ${evalAccurate}`} />
           <Badge color="var(--status-danger)" text={`不准确 ${evalInaccurate}`} />
@@ -403,41 +416,43 @@ export function CIReportTrendCard({
             <>
               <div style={{ height: 222 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={trendData} margin={{ top: 10, right: 20, left: -12, bottom: 2 }}>
-                    <defs>
-                      {activeNonCiCategories.map((cat, idx) => {
-                        const color = getCategoryColor(cat, p)
-                        return (
-                          <linearGradient key={cat} id={`ciGradNonCiCat${idx}`} x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor={color} stopOpacity={p.isDark ? 0.28 : 0.2} />
-                            <stop offset="95%" stopColor={color} stopOpacity={0.01} />
-                          </linearGradient>
-                        )
-                      })}
-                    </defs>
+                  <ComposedChart data={trendData} margin={{ top: 10, right: 20, left: -12, bottom: 2 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={p.grid} vertical={false} />
                     <XAxis dataKey="label" tick={{ fontSize: 12, fill: p.textTertiary }} tickLine={false} axisLine={{ stroke: p.axis }} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: p.textTertiary }} tickLine={false} axisLine={false} />
-                    <RechartsTooltip content={<NonCiCategoryTrendTooltip categories={activeNonCiCategories} />} />
+                    <RechartsTooltip cursor={{ fill: p.brandSoft }} content={<NonCiCategoryTrendTooltip categories={activeNonCiCategories} />} />
                     {activeNonCiCategories.map((cat, idx) => {
                       const color = getCategoryColor(cat, p)
                       const dimmed = focusedNonCiCat !== null && focusedNonCiCat !== cat
+                      const isTopBar = idx === activeNonCiCategories.length - 1
                       return (
-                        <Area
+                        <Bar
                           key={cat}
-                          type="monotone"
                           dataKey={`nonci_${cat}`}
                           name={cat}
-                          stroke={color}
-                          strokeWidth={dimmed ? 1.2 : 2.1}
-                          strokeOpacity={dimmed ? 0.2 : 1}
-                          fill={`url(#ciGradNonCiCat${idx})`}
-                          fillOpacity={dimmed ? 0.08 : 1}
-                          activeDot={dimmed ? false : { r: 4.5 }}
+                          stackId="nonci_attr"
+                          fill={color}
+                          fillOpacity={dimmed ? 0.18 : 0.9}
+                          stroke={p.surface}
+                          strokeWidth={1}
+                          radius={isTopBar ? [3, 3, 0, 0] : [0, 0, 0, 0]}
+                          maxBarSize={28}
+                          isAnimationActive={false}
                         />
                       )
                     })}
-                  </AreaChart>
+                    <Line
+                      type="monotone"
+                      dataKey="failure_non_ci"
+                      name="非 CI 合计"
+                      stroke={p.textSecondary}
+                      strokeWidth={1.8}
+                      strokeDasharray="4 3"
+                      dot={{ r: 2.5, fill: p.textSecondary, stroke: p.surface, strokeWidth: 1 }}
+                      activeDot={{ r: 4.5 }}
+                      isAnimationActive={false}
+                    />
+                  </ComposedChart>
                 </ResponsiveContainer>
               </div>
               <div className="ci-report-trend-legend">
@@ -472,63 +487,61 @@ export function CIReportTrendCard({
         <div>
           <div style={{ height: 244 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendData} margin={{ top: 10, right: 20, left: -12, bottom: 2 }}>
-                <defs>
-                  <linearGradient id="ciGradTotal" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={p.danger} stopOpacity={p.isDark ? 0.28 : 0.22} />
-                    <stop offset="95%" stopColor={p.danger} stopOpacity={0.01} />
-                  </linearGradient>
-                  <linearGradient id="ciGradNonCi" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={p.brand} stopOpacity={p.isDark ? 0.24 : 0.18} />
-                    <stop offset="95%" stopColor={p.brand} stopOpacity={0.01} />
-                  </linearGradient>
-                  <linearGradient id="ciGradCi" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={p.warning} stopOpacity={p.isDark ? 0.24 : 0.18} />
-                    <stop offset="95%" stopColor={p.warning} stopOpacity={0.01} />
-                  </linearGradient>
-                  <linearGradient id="ciGradUnset" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={p.neutral} stopOpacity={p.isDark ? 0.22 : 0.16} />
-                    <stop offset="95%" stopColor={p.neutral} stopOpacity={0.01} />
-                  </linearGradient>
-                </defs>
+              <ComposedChart data={trendData} margin={{ top: 10, right: 20, left: -12, bottom: 2 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={p.grid} vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 12, fill: p.textTertiary }} tickLine={false} axisLine={{ stroke: p.axis }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: p.textTertiary }} tickLine={false} axisLine={false} />
-                <RechartsTooltip content={<ReportTooltip unit=" 条" />} />
-                <Area type="monotone" dataKey="failure_total" name="失败总数" stroke={p.danger} strokeWidth={2.2} fill="url(#ciGradTotal)" activeDot={{ r: 5 }} />
-                <Area
-                  type="monotone"
+                <RechartsTooltip cursor={{ fill: p.brandSoft }} content={<ReportTooltip unit=" 条" />} />
+                <Bar
                   dataKey="failure_non_ci"
                   name="非 CI 问题"
-                  stroke={p.brand}
-                  strokeWidth={2}
-                  fill="url(#ciGradNonCi)"
+                  stackId="failure_attr"
+                  fill={p.brand}
+                  fillOpacity={0.88}
+                  stroke={p.surface}
+                  strokeWidth={1}
+                  maxBarSize={28}
                   style={{ cursor: 'pointer' }}
+                  isAnimationActive={false}
                   onClick={() => {
                     setNonCiDrill(true)
                     setFocusedNonCiCat(null)
                   }}
-                  activeDot={{
-                    r: 5,
-                    style: { cursor: 'pointer' },
-                    onClick: () => {
-                      setNonCiDrill(true)
-                      setFocusedNonCiCat(null)
-                    },
-                  }}
                 />
-                <Area type="monotone" dataKey="failure_ci_issue" name="CI 问题" stroke={p.warning} strokeWidth={2} fill="url(#ciGradCi)" activeDot={{ r: 4 }} />
-                <Area
-                  type="monotone"
+                <Bar
+                  dataKey="failure_ci_issue"
+                  name="CI 问题"
+                  stackId="failure_attr"
+                  fill={p.warning}
+                  fillOpacity={0.88}
+                  stroke={p.surface}
+                  strokeWidth={1}
+                  maxBarSize={28}
+                  isAnimationActive={false}
+                />
+                <Bar
                   dataKey="failure_unset"
                   name="待判定"
-                  stroke={p.neutral}
-                  strokeWidth={1.8}
-                  strokeDasharray="4 3"
-                  fill="url(#ciGradUnset)"
-                  activeDot={{ r: 4 }}
+                  stackId="failure_attr"
+                  fill={p.neutral}
+                  fillOpacity={0.78}
+                  stroke={p.surface}
+                  strokeWidth={1}
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={28}
+                  isAnimationActive={false}
                 />
-              </AreaChart>
+                <Line
+                  type="monotone"
+                  dataKey="failure_total"
+                  name="失败总数"
+                  stroke={p.danger}
+                  strokeWidth={2.2}
+                  dot={{ r: 2.5, fill: p.danger, stroke: p.surface, strokeWidth: 1.2 }}
+                  activeDot={{ r: 5, fill: p.danger, stroke: p.surface, strokeWidth: 1.5 }}
+                  isAnimationActive={false}
+                />
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
           <div className="ci-report-trend-legend">
@@ -572,15 +585,11 @@ export function CIReportTrendCard({
       ) : (
         <div style={{ height: 276 }}>
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={trendData} margin={{ top: 10, right: 20, left: -10, bottom: 2 }}>
+            <ComposedChart data={trendData} margin={{ top: 10, right: 20, left: -10, bottom: 2 }}>
               <defs>
                 <linearGradient id="ciGradCaseRate" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor={p.success} stopOpacity={p.isDark ? 0.28 : 0.22} />
+                  <stop offset="5%" stopColor={p.success} stopOpacity={p.isDark ? 0.24 : 0.16} />
                   <stop offset="95%" stopColor={p.success} stopOpacity={0.01} />
-                </linearGradient>
-                <linearGradient id="ciGradWfRate" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor={p.brand} stopOpacity={p.isDark ? 0.24 : 0.18} />
-                  <stop offset="95%" stopColor={p.brand} stopOpacity={0.01} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke={p.grid} vertical={false} />
@@ -588,9 +597,9 @@ export function CIReportTrendCard({
               <YAxis domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12, fill: p.textTertiary }} tickLine={false} axisLine={false} />
               <RechartsTooltip content={<ReportTooltip unit="%" />} />
               <Legend iconType="circle" wrapperStyle={{ fontSize: 12, paddingTop: 8, color: p.textSecondary }} />
-              <Area type="monotone" dataKey="case_pass_rate" name="用例通过率" stroke={p.success} strokeWidth={2.2} fill="url(#ciGradCaseRate)" activeDot={{ r: 5 }} />
-              <Area type="monotone" dataKey="success_rate" name="Workflow 成功率" stroke={p.brand} strokeWidth={2} fill="url(#ciGradWfRate)" activeDot={{ r: 4 }} />
-            </AreaChart>
+              <Area type="monotone" dataKey="case_pass_rate" name="用例通过率" stroke={p.success} strokeWidth={2.2} fill="url(#ciGradCaseRate)" activeDot={{ r: 5 }} isAnimationActive={false} />
+              <Line type="monotone" dataKey="success_rate" name="Workflow 成功率" stroke={p.brand} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
       )}
@@ -633,22 +642,95 @@ export function CIReportBreakdownRow({
   }>
 }) {
   const p = useChartPalette()
+  const [hoveredDistKey, setHoveredDistKey] = useState<string | null>(null)
   const dimBarSize = activeDimData.length <= 3 ? 22 : activeDimData.length <= 5 ? 20 : 18
   const dimYAxisPadding = activeDimData.length <= 2 ? 42 : activeDimData.length === 3 ? 26 : 8
   const caseBarSize = caseRankData.length <= 4 ? 20 : caseRankData.length <= 7 ? 17 : 15
   const caseYAxisPadding = caseRankData.length <= 3 ? 32 : caseRankData.length <= 6 ? 14 : 4
 
-  const distItems: Array<{ name: string; value: number; color: string }> = distTab === 'category'
-    ? categoryEntries.map(([name, value]) => ({
-      name,
-      value,
-      color: getCategoryColor(name, p),
-    }))
-    : [
-      { name: '非 CI 问题', value: ciNo, color: p.brand },
-      { name: 'CI 问题', value: ciYes, color: p.warning },
-      { name: '待判定', value: ciUnset, color: p.neutral },
-    ].filter((item) => item.value > 0)
+  const distItems = useMemo(() => {
+    const raw: Array<{ name: string; value: number; color: string }> = (
+      distTab === 'category'
+        ? categoryEntries
+          .filter(([, value]) => value > 0)
+          .map(([name, value]) => ({
+            name,
+            value,
+            color: getCategoryColor(name, p),
+          }))
+        : [
+          { name: '非 CI 问题', value: ciNo, color: p.brand },
+          { name: 'CI 问题', value: ciYes, color: p.warning },
+          { name: '待判定', value: ciUnset, color: p.neutral },
+        ].filter((item) => item.value > 0)
+    ).sort((a, b) => b.value - a.value)
+
+    if (raw.length <= 6) return raw
+    return [
+      ...raw.slice(0, 5),
+      {
+        name: '其他',
+        value: raw.slice(5).reduce((sum, item) => sum + item.value, 0),
+        color: p.neutral,
+      },
+    ]
+  }, [distTab, categoryEntries, ciNo, ciYes, ciUnset, p])
+
+  const distSum = distItems.reduce((sum, item) => sum + item.value, 0)
+  const distDenom = totalFailed > 0 ? totalFailed : distSum
+  const topDist = distItems[0]
+
+  const distDonutOption = useMemo<EChartsOption>(() => {
+    const activeItem = hoveredDistKey ? distItems.find((item) => item.name === hoveredDistKey) : undefined
+    const activePct = activeItem && distDenom > 0 ? Math.round((activeItem.value / distDenom) * 100) : null
+    return {
+      animation: false,
+      title: {
+        left: 'center',
+        top: 'center',
+        text: activeItem && activePct !== null ? `${activePct}%` : distDenom.toLocaleString('zh-CN'),
+        subtext: activeItem ? activeItem.name : '失败条数',
+        itemGap: 4,
+        textStyle: { color: p.text, fontSize: 22, fontWeight: 600 },
+        subtextStyle: { color: p.textTertiary, fontSize: 12 },
+      },
+      tooltip: {
+        trigger: 'item',
+        confine: true,
+        backgroundColor: p.tooltipBg,
+        borderColor: p.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: p.text, fontSize: 12 },
+        formatter: (raw: unknown) => {
+          const item = raw as { name?: string; value?: number; color?: string }
+          const val = typeof item.value === 'number' ? item.value : 0
+          const pct = distDenom > 0 ? Math.round((val / distDenom) * 100) : 0
+          const dot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color ?? p.neutral};margin-right:6px;"></span>`
+          return `<div>${dot}<strong>${item.name ?? ''}</strong></div><div style="margin-top:2px;">${val.toLocaleString('zh-CN')} 次（占 ${pct}%）</div>`
+        },
+      },
+      series: [{
+        name: distTab === 'category' ? '问题分类分布' : 'CI 问题占比',
+        type: 'pie',
+        radius: ['62%', '84%'],
+        center: ['50%', '50%'],
+        padAngle: 2,
+        avoidLabelOverlap: false,
+        itemStyle: { borderRadius: 4, borderColor: p.surface, borderWidth: 2 },
+        label: { show: false },
+        labelLine: { show: false },
+        emphasis: { scale: true, scaleSize: 4 },
+        data: distItems.map((item) => ({
+          name: item.name,
+          value: item.value,
+          itemStyle: {
+            color: item.color,
+            opacity: hoveredDistKey && hoveredDistKey !== item.name ? 0.25 : 1,
+          },
+        })),
+      }],
+    }
+  }, [distItems, distDenom, distTab, hoveredDistKey, p])
 
   return (
     <Row gutter={[16, 16]}>
@@ -660,7 +742,10 @@ export function CIReportBreakdownRow({
               <Segmented
                 size="small"
                 value={distTab}
-                onChange={(v) => setDistTab(v as DistTab)}
+                onChange={(v) => {
+                  setHoveredDistKey(null)
+                  setDistTab(v as DistTab)
+                }}
                 options={[
                   { label: '问题分类', value: 'category' },
                   { label: 'CI 占比', value: 'ci' },
@@ -677,51 +762,66 @@ export function CIReportBreakdownRow({
               />
             </div>
           ) : (
-            <Row align="middle" gutter={12} style={{ height: 344 }}>
-              <Col span={10} style={{ height: 244 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={distItems}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius={50}
-                      outerRadius={78}
-                      paddingAngle={distItems.length > 1 ? 2.5 : 0}
-                      stroke="none"
+            <div style={{ minHeight: 344, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                  共 <strong style={{ fontSize: 18, color: 'var(--text-primary)', fontWeight: 650 }}>{distDenom.toLocaleString('zh-CN')}</strong> 条失败
+                </span>
+                {topDist && (
+                  <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                    {`首要：${topDist.name}（${distDenom ? Math.round((topDist.value / distDenom) * 100) : 0}%）`}
+                  </span>
+                )}
+              </div>
+
+              <EChartBox
+                option={distDonutOption}
+                height={186}
+                ariaLabel={distTab === 'category' ? '问题分类占比环形图' : 'CI 问题归因占比环形图'}
+              />
+
+              <div className="ci-report-dist-list" style={{ flex: 1 }}>
+                {distItems.map((item) => {
+                  const pct = distDenom ? Math.round((item.value / distDenom) * 100) : 0
+                  const isActive = hoveredDistKey === item.name
+                  const isDimmed = hoveredDistKey !== null && !isActive
+                  return (
+                    <div
+                      key={item.name}
+                      tabIndex={0}
+                      className={`ci-report-dist-row${isActive ? ' is-active' : ''}`}
+                      style={{
+                        opacity: isDimmed ? 0.35 : 1,
+                        transition: 'opacity 140ms ease, background-color 140ms ease',
+                      }}
+                      onMouseEnter={() => setHoveredDistKey(item.name)}
+                      onMouseLeave={() => setHoveredDistKey(null)}
+                      onFocus={() => setHoveredDistKey(item.name)}
+                      onBlur={() => setHoveredDistKey(null)}
                     >
-                      {distItems.map((item) => (
-                        <Cell key={item.name} fill={item.color} />
-                      ))}
-                    </Pie>
-                    <RechartsTooltip
-                      formatter={(v: number) => [`${v} 条`, '失败']}
-                      contentStyle={chartTooltipStyle(p)}
-                      itemStyle={{ color: p.text }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </Col>
-              <Col span={14}>
-                <div className="ci-report-dist-list">
-                  {distItems.map((item) => {
-                    const pct = totalFailed ? Math.round((item.value / totalFailed) * 100) : 0
-                    return (
-                      <div key={item.name} className="ci-report-dist-row">
-                        <div className="ci-report-dist-meta">
-                          <span className="ci-report-dist-name">
-                            <span className="ci-report-funnel-dot" style={{ background: item.color }} />
-                            <span>{item.name}</span>
-                          </span>
-                          <span className="ci-report-dist-count">{item.value} 次 ({pct}%)</span>
-                        </div>
-                        <Progress percent={pct} showInfo={false} size="small" strokeColor={item.color} trailColor="var(--hairline, var(--border-subtle))" />
+                      <div className="ci-report-dist-meta">
+                        <span className="ci-report-dist-name">
+                          <span className="ci-report-funnel-dot" style={{ background: item.color }} />
+                          <span>{item.name}</span>
+                        </span>
+                        <span className="ci-report-dist-count">
+                          {item.value.toLocaleString('zh-CN')} 次 ({pct}%)
+                        </span>
                       </div>
-                    )
-                  })}
-                </div>
-              </Col>
-            </Row>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
           )}
           </div>
         </section>

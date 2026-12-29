@@ -6,9 +6,9 @@ import { useMemo } from 'react'
  * Colors are derived from the live AntD token so they follow the selected
  * accent color and the Light / realDark workspace theme.
  */
-/* Unified Ascend Tech categorical palette (mirrors utils/chartPalette.ts) */
-const LIGHT_SERIES = ['#1668dc', '#0d9488', '#4f6bed', '#d97b00', '#e02e3d', '#1496e6', '#64748b']
-const DARK_SERIES = ['#5da0ff', '#2dd4bf', '#7c9bff', '#fbbf24', '#fb6473', '#38bdf8', '#94a3b8']
+/* Unified Ascend Tech categorical palette (mirrors docs/current/color-design-spec.md & utils/chartPalette.ts) */
+export const LIGHT_SERIES = ['#1668dc', '#0d9488', '#4f6bed', '#d97b00', '#e02e3d', '#1496e6', '#64748b'] as const
+export const DARK_SERIES = ['#5da0ff', '#2dd4bf', '#7c9bff', '#fbbf24', '#fb6473', '#38bdf8', '#94a3b8'] as const
 
 export interface ChartTheme {
   isDark: boolean
@@ -19,7 +19,11 @@ export interface ChartTheme {
   success: string
   warning: string
   danger: string
-  /** Neutral series color (skipped / cancelled / other). */
+  /** Info / in-progress fill decoupled from user brand accent. */
+  info: string
+  /** Merged / archived fill. */
+  merged: string
+  /** Neutral series color aligned with --neutral-fill (skipped / cancelled / other). */
   neutral: string
   /** Categorical palette: brand first, then calm harmonised hues. */
   series: string[]
@@ -45,7 +49,9 @@ export function useChartTheme(): ChartTheme {
       success: token.colorSuccess,
       warning: token.colorWarning,
       danger: token.colorError,
-      neutral: isDark ? '#7f8ea6' : '#a7b3c4',
+      info: isDark ? '#38bdf8' : '#1496e6',
+      merged: isDark ? '#7c9bff' : '#4f6bed',
+      neutral: isDark ? '#94a3b8' : '#64748b',
       series: [token.colorPrimary, ...base.slice(1)],
       text: token.colorText,
       textSecondary: token.colorTextSecondary,

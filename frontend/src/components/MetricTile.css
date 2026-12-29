@@ -36,8 +36,8 @@
   color: var(--accent);
   font-size: 19px;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in oklab, var(--accent) 10%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 18%, transparent);
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
@@ -75,12 +75,12 @@
 }
 
 .metric-tile:is(.metric-tile--interactive, :has(.metric-drill)):is(:hover, :focus-within) {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--border-subtle));
+  border-color: color-mix(in oklab, var(--accent) 36%, var(--border-subtle));
 }
 
 .metric-tile:is(.metric-tile--interactive, :has(.metric-drill)):hover .metric-symbol {
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in oklab, var(--accent) 15%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 28%, transparent);
 }
 
 .metric-tile:hover .metric-drill .anticon,
@@ -108,15 +108,15 @@
 }
 
 :where([data-workspace-theme="realDark"]) .metric-symbol {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 26%, transparent);
 }
 
 :where([data-workspace-theme="realDark"]) .metric-tile--indigo { --accent: var(--info-text); }
 :where([data-workspace-theme="realDark"]) .metric-tile--slate { --accent: var(--text-secondary); }
 
 :where([data-workspace-theme="realDark"]) .metric-tile:is(.metric-tile--interactive, :has(.metric-drill)):is(:hover, :focus-within) {
-  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 44%, transparent);
 }
 
 @media (max-width: 720px) {

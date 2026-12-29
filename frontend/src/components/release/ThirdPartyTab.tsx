@@ -2,6 +2,7 @@ import { usePermissions } from '../../hooks/usePermissions'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
+  App,
   Button,
   Col,
   Collapse,
@@ -10,10 +11,8 @@ import {
   Form,
   Input,
   InputNumber,
-  message,
   Modal,
   Popconfirm,
-  Progress,
   Row,
   Segmented,
   Select,
@@ -67,16 +66,16 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
+  Legend,
   Line,
   LineChart,
-  Pie,
-  PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
   YAxis,
 } from 'recharts'
+import { BulletTrack, SegmentedRatioBar } from '../charts/primitives'
 
 import {
   getThirdPartyOverview,
@@ -229,6 +228,7 @@ function VersionHistoryDrawer({
   workflowId?: number
   onSelectRun?: (runId: number) => void
 }) {
+  const { message } = App.useApp()
   const chartPalette = useChartPalette()
   const [loading, setLoading] = useState(false)
   const [history, setHistory] = useState<ThirdPartyVersionHistory[]>([])
@@ -262,7 +262,7 @@ function VersionHistoryDrawer({
     return () => {
       controller.abort()
     }
-  }, [open, componentName, branch, workflowId])
+  }, [open, componentName, branch, workflowId, message])
 
   useEffect(() => {
     setVisibleCount(20)
@@ -757,6 +757,7 @@ function BaselineModal({
   editingBaseline: ThirdPartyBaseline | null
   refreshBaselines: () => void
 }) {
+  const { message } = App.useApp()
   const [form] = Form.useForm()
   const [submitting, setSubmitting] = useState(false)
 
@@ -983,6 +984,7 @@ function BaselineImportModal({
   onClose: () => void
   onSuccess: () => void
 }) {
+  const { message } = App.useApp()
   const canExport = usePermissions()('release.export')
   const [loading, setLoading] = useState(false)
   const [committing, setCommitting] = useState(false)
@@ -1327,7 +1329,7 @@ function BaselineImportModal({
           dataSource={displayRows}
           columns={columns}
           onRow={(r) => ({
-            style: r.errors.length > 0 ? { background: 'color-mix(in srgb, var(--status-danger) 10%, transparent)' } : undefined,
+            style: r.errors.length > 0 ? { background: 'color-mix(in oklab, var(--status-danger) 10%, transparent)' } : undefined,
           })}
           pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 行` }}
           scroll={{ x: 1260 }}
@@ -1430,6 +1432,7 @@ function ThirdPartyTab({
   subtabRequest,
   selectedBranch,
 }: ThirdPartyTabProps) {
+  const { message } = App.useApp()
   const can = usePermissions()
   const canEditBaseline = can('release.baseline')
   const canExempt = can('release.exempt')
@@ -1613,7 +1616,7 @@ function ThirdPartyTab({
     } finally {
       if (!options?.signal?.aborted) setRunsLoading(false)
     }
-  }, [])
+  }, [message])
 
   const loadSnapshot = useCallback(async (
     runId: number,
@@ -1646,7 +1649,7 @@ function ThirdPartyTab({
     } finally {
       if (!options?.signal?.aborted) setSnapshotLoading(false)
     }
-  }, [])
+  }, [message])
 
   /* ─── 加载基线（仅基线治理子 Tab 激活时按需拉取） ─── */
   const loadBaselines = useCallback((force = false, signal?: AbortSignal) => {
@@ -1874,7 +1877,7 @@ function ThirdPartyTab({
     } finally {
       setExemptionSaving(false)
     }
-  }, [reloadExemptions])
+  }, [reloadExemptions, message])
 
   const handleRevokeExemption = useCallback(async (id: string) => {
     try {
@@ -1884,7 +1887,7 @@ function ThirdPartyTab({
     } catch {
       message.error('撤销豁免失败')
     }
-  }, [reloadExemptions])
+  }, [reloadExemptions, message])
 
   const handleToggleWebhookAsync = async (checked: boolean) => {
     setRuntimeSaving(true)
@@ -1918,7 +1921,7 @@ function ThirdPartyTab({
     } catch {
       message.error('晋级失败，请重试')
     }
-  }, [loadBaselines, loadAutoBaselines, wfId])
+  }, [loadBaselines, loadAutoBaselines, wfId, message])
 
   const handleBatchDeleteBaselines = async () => {
     try {
@@ -2556,7 +2559,7 @@ function ThirdPartyTab({
         </Space>
       ),
     },
-  ], [canEditBaseline, loadBaselines])
+  ], [canEditBaseline, loadBaselines, message])
 
   /* ─── 概览组件列 ─── */
   const overviewColumns = useMemo<TableColumnsType<ThirdPartyComponent>>(() => [
@@ -2635,13 +2638,34 @@ function ThirdPartyTab({
     {
       title: '覆盖率',
       dataIndex: 'ratio',
-      width: 140,
-      render: (v: number) => <Progress percent={Math.round(v * 100)} size="small" />,
+      width: 156,
+      render: (v: number) => {
+        const pct = Math.max(0, Math.min(100, Math.round((v ?? 0) * 100)))
+        return (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, width: 132 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <BulletTrack
+                value={pct}
+                max={100}
+                ticks={[60, 80]}
+                tone="auto"
+                height={6}
+                ariaLabel={`自动基线覆盖率 ${pct}%`}
+              />
+            </div>
+            <span className="tp-tabular" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)', minWidth: 34, textAlign: 'right' }}>
+              {pct}%
+            </span>
+          </div>
+        )
+      },
     },
     {
       title: '样本',
       width: 130,
-      render: (_: unknown, r: AutoBaseline) => `${r.runs}/${r.total_runs} 次绿色`,
+      render: (_: unknown, r: AutoBaseline) => (
+        <span className="tp-tabular">{r.runs}/{r.total_runs} 次绿色</span>
+      ),
     },
     {
       title: '状态',
@@ -2884,50 +2908,47 @@ function ThirdPartyTab({
       </section>
 
       {/* KPI 统计 */}
-      {snapshot && diff && (
-        <section className="ws-kpi-band ws-kpi-band--cols-7" aria-label="版本快照核心指标">
-          <div className="ws-kpi-item ws-kpi-item--brand">
-            <span className="ws-kpi-label">组件总数</span>
-            <span className="ws-kpi-value">{snapshot.total_components}</span>
-          </div>
-          <div className="ws-kpi-item ws-kpi-item--danger">
-            <span className="ws-kpi-label"><SwapOutlined /> 与上次对比 — 变更数</span>
-            <span className="ws-kpi-value">{diff.changed_count}</span>
-          </div>
-          <div className="ws-kpi-item ws-kpi-item--success">
-            <span className="ws-kpi-label"><CheckCircleOutlined /> 基线合规</span>
-            <span className="ws-kpi-value">
-              {snapshot.components.filter(c => c.baseline_status === 'compliant').length}
-            </span>
-          </div>
-          <div className="ws-kpi-item ws-kpi-item--danger">
-            <span className="ws-kpi-label"><ExclamationCircleOutlined /> 基线违规</span>
-            <span className="ws-kpi-value">
-              {snapshot.components.filter(c => c.baseline_status === 'violation').length}
-            </span>
-          </div>
-          <div className="ws-kpi-item tp-kpi-item--muted">
-            <span className="ws-kpi-label">无基线</span>
-            <span className="ws-kpi-value">
-              {snapshot.components.filter(c => c.baseline_status === 'no_baseline').length}
-            </span>
-          </div>
-          <div className="ws-kpi-item ws-kpi-item--warning">
-            <span className="ws-kpi-label">声明/解析不一致</span>
-            <span className="ws-kpi-value">
-              {snapshot.components.filter(c => c.stage_conflict).length}
-            </span>
-          </div>
-          <div className="ws-kpi-item ws-kpi-item--brand">
-            <span className="ws-kpi-label">基线覆盖率</span>
-            <span className="ws-kpi-value">
-              {snapshot.total_components
-                ? `${Math.round(snapshot.components.filter(c => c.baseline_status !== 'no_baseline').length / snapshot.total_components * 100)}%`
-                : '0%'}
-            </span>
-          </div>
-        </section>
-      )}
+      {snapshot && diff && (() => {
+        const compliantCount = snapshot.components.filter(c => c.baseline_status === 'compliant').length
+        const violationCount = snapshot.components.filter(c => c.baseline_status === 'violation').length
+        const noBaselineCount = snapshot.components.filter(c => c.baseline_status === 'no_baseline').length
+        const conflictCount = snapshot.components.filter(c => c.stage_conflict).length
+        const coveragePct = snapshot.total_components
+          ? `${Math.round(snapshot.components.filter(c => c.baseline_status !== 'no_baseline').length / snapshot.total_components * 100)}%`
+          : '0%'
+        return (
+          <section className="ws-kpi-band ws-kpi-band--cols-7" aria-label="版本快照核心指标">
+            <div className="ws-kpi-item ws-kpi-item--quiet">
+              <span className="ws-kpi-label">组件总数</span>
+              <span className="ws-kpi-value tp-tabular">{snapshot.total_components}</span>
+            </div>
+            <div className={`ws-kpi-item ${diff.changed_count > 0 ? 'ws-kpi-item--warning' : 'ws-kpi-item--quiet'}`}>
+              <span className="ws-kpi-label"><SwapOutlined /> 与上次对比 — 变更数</span>
+              <span className="ws-kpi-value tp-tabular">{diff.changed_count}</span>
+            </div>
+            <div className="ws-kpi-item ws-kpi-item--quiet">
+              <span className="ws-kpi-label"><CheckCircleOutlined /> 基线合规</span>
+              <span className="ws-kpi-value tp-tabular">{compliantCount}</span>
+            </div>
+            <div className={`ws-kpi-item ${violationCount > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--quiet'}`}>
+              <span className="ws-kpi-label"><ExclamationCircleOutlined /> 基线违规</span>
+              <span className="ws-kpi-value tp-tabular">{violationCount}</span>
+            </div>
+            <div className="ws-kpi-item ws-kpi-item--quiet">
+              <span className="ws-kpi-label">无基线</span>
+              <span className="ws-kpi-value tp-tabular">{noBaselineCount}</span>
+            </div>
+            <div className={`ws-kpi-item ${conflictCount > 0 ? 'ws-kpi-item--warning' : 'ws-kpi-item--quiet'}`}>
+              <span className="ws-kpi-label">声明/解析不一致</span>
+              <span className="ws-kpi-value tp-tabular">{conflictCount}</span>
+            </div>
+            <div className="ws-kpi-item ws-kpi-item--quiet">
+              <span className="ws-kpi-label">基线覆盖率</span>
+              <span className="ws-kpi-value tp-tabular">{coveragePct}</span>
+            </div>
+          </section>
+        )
+      })()}
 
       {/* 版本快照 — 按分类分组 */}
       <section
@@ -3537,6 +3558,7 @@ function ThirdPartyTab({
                       <XAxis dataKey="date" fontSize={12} tick={{ fill: chartPalette.textTertiary }} axisLine={{ stroke: chartPalette.axis }} tickLine={false} />
                       <YAxis domain={[0, 100]} unit="%" fontSize={12} tick={{ fill: chartPalette.textTertiary }} axisLine={{ stroke: chartPalette.axis }} tickLine={false} />
                       <RechartsTooltip contentStyle={chartTooltipContentStyle} />
+                      <Legend wrapperStyle={{ fontSize: 12, color: chartPalette.textSecondary }} />
                       <Line type="monotone" dataKey="accuracy" name="准确率" stroke={chartPalette.brand} />
                       <Line type="monotone" dataKey="precision" name="精确率" stroke={chartPalette.success} />
                       <Line type="monotone" dataKey="recall" name="召回率" stroke={chartPalette.warning} />
@@ -3915,11 +3937,36 @@ function ThirdPartyTab({
       totals.block += point.block || 0
     }
     return [
-      { name: '通过', value: totals.pass, color: chartPalette.success },
-      { name: '告警', value: totals.warn, color: chartPalette.warning },
-      { name: '阻断', value: totals.block, color: chartPalette.danger },
+      { key: 'pass', name: '通过', value: totals.pass, color: chartPalette.success, tone: 'success' },
+      { key: 'warn', name: '告警', value: totals.warn, color: chartPalette.warning, tone: 'warning' },
+      { key: 'block', name: '阻断', value: totals.block, color: chartPalette.danger, tone: 'danger' },
     ].filter((item) => item.value > 0)
   }, [metricsTrend, chartPalette.success, chartPalette.warning, chartPalette.danger])
+  const preflightStatusTotal = useMemo(
+    () => preflightStatusData.reduce((sum, item) => sum + item.value, 0),
+    [preflightStatusData],
+  )
+  const [hoveredVerdictKey, setHoveredVerdictKey] = useState<string | null>(null)
+
+  const imageSizeRef = useMemo(() => {
+    const pts = metricsTrend?.image_size ?? []
+    const lastBase = [...pts].reverse().find((p) => p.baseline != null)
+    const lastThresh = [...pts].reverse().find((p) => p.threshold != null)
+    return {
+      median: lastBase?.baseline == null ? null : Math.round((lastBase.baseline / 1024 / 1024 / 1024) * 100) / 100,
+      threshold: lastThresh?.threshold == null ? null : Math.round((lastThresh.threshold / 1024 / 1024 / 1024) * 100) / 100,
+    }
+  }, [metricsTrend?.image_size])
+
+  const dependencySizeRef = useMemo(() => {
+    const pts = metricsTrend?.dependency_size ?? []
+    const lastBase = [...pts].reverse().find((p) => p.baseline != null)
+    const lastThresh = [...pts].reverse().find((p) => p.threshold != null)
+    return {
+      median: lastBase?.baseline == null ? null : Math.round((lastBase.baseline / 1024 / 1024) * 10) / 10,
+      threshold: lastThresh?.threshold == null ? null : Math.round((lastThresh.threshold / 1024 / 1024) * 10) / 10,
+    }
+  }, [metricsTrend?.dependency_size])
 
   const riskDimensionOptions = useMemo(
     () => (riskDimensionType === 'rule'
@@ -4381,23 +4428,33 @@ function ThirdPartyTab({
       </section>
       {metricsTrend?.summary && (
         <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="健康趋势汇总指标">
-          <div className="ws-kpi-item ws-kpi-item--success">
+          <div
+            className={`ws-kpi-item ${
+              metricsTrend.summary.success_rate == null
+                ? 'ws-kpi-item--quiet'
+                : metricsTrend.summary.success_rate >= 0.85
+                  ? 'ws-kpi-item--success'
+                  : metricsTrend.summary.success_rate >= 0.6
+                    ? 'ws-kpi-item--warning'
+                    : 'ws-kpi-item--danger'
+            }`}
+          >
             <span className="ws-kpi-label">构建成功率</span>
-            <span className="ws-kpi-value">
+            <span className="ws-kpi-value tp-tabular">
               {metricsTrend.summary.success_rate == null
                 ? '—'
                 : `${Number((metricsTrend.summary.success_rate * 100).toFixed(1))}%`}
             </span>
           </div>
-          <div className="ws-kpi-item">
+          <div className="ws-kpi-item ws-kpi-item--quiet">
             <span className="ws-kpi-label">平均构建时长</span>
-            <span className="ws-kpi-value">
+            <span className="ws-kpi-value tp-tabular">
               {formatSeconds(metricsTrend.summary.avg_duration_seconds)}
             </span>
           </div>
-          <div className="ws-kpi-item">
+          <div className="ws-kpi-item ws-kpi-item--quiet">
             <span className="ws-kpi-label">最近镜像体积</span>
-            <span className="ws-kpi-value">
+            <span className="ws-kpi-value tp-tabular">
               {formatBytes(metricsTrend.summary.latest_image_size)}
             </span>
           </div>
@@ -4407,11 +4464,11 @@ function ThirdPartyTab({
                 ? 'ws-kpi-item--danger'
                 : metricsTrend.summary.preflight_warn > 0
                   ? 'ws-kpi-item--warning'
-                  : 'ws-kpi-item--success'
+                  : 'ws-kpi-item--quiet'
             }`}
           >
             <span className="ws-kpi-label">预检风险（阻断/告警）</span>
-            <span className="ws-kpi-value">
+            <span className="ws-kpi-value tp-tabular">
               {`${metricsTrend.summary.preflight_block} / ${metricsTrend.summary.preflight_warn}`}
             </span>
           </div>
@@ -4517,6 +4574,7 @@ function ThirdPartyTab({
                       }[compareMetric]}
                     />
                     <RechartsTooltip contentStyle={chartTooltipContentStyle} />
+                    <Legend wrapperStyle={{ fontSize: 12, color: chartPalette.textSecondary }} />
                     <Line
                       type="monotone"
                       dataKey="current"
@@ -4538,111 +4596,151 @@ function ThirdPartyTab({
           </div>
         </section>
       )}
-      {hasImageSizeData && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="镜像体积趋势">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <ThunderboltOutlined /> 镜像体积趋势{branch ? `（${branch}）` : ''}
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div className="tp-chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={imageSizeChartData}>
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    unit="GB"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip contentStyle={chartTooltipContentStyle} />
-                  <Line
-                    type="monotone"
-                    dataKey="gb"
-                    name="镜像体积(GB)"
-                    stroke={chartPalette.series[2]}
-                    dot={(props: { cx?: number; cy?: number; index?: number; payload?: { runId?: number; anomaly?: boolean } }) => (
-                      <circle
-                        key={`img-dot-${props.index ?? props.payload?.runId ?? props.cx}`}
-                        cx={props.cx}
-                        cy={props.cy}
-                        r={props.payload?.anomaly ? 4 : 2}
-                        fill={props.payload?.anomaly ? chartPalette.danger : chartPalette.series[2]}
-                        stroke={chartPalette.surface}
-                        className="tp-clickable-dot"
-                        onClick={() => { if (props.payload?.runId) handleTrendDrill(props.payload.runId) }}
+      {(hasImageSizeData || hasDependencySizeData) && (
+        <div className={hasImageSizeData && hasDependencySizeData ? 'ws-bento-2col' : undefined}>
+          {hasImageSizeData && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="镜像体积趋势">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <ThunderboltOutlined /> 镜像体积趋势{branch ? `（${branch}）` : ''}
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div className="tp-chart-box">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={imageSizeChartData}>
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
                       />
-                    )}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
-      )}
-      {hasDependencySizeData && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="依赖体积趋势">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <FolderOpenOutlined /> 依赖体积趋势{branch ? `（${branch}）` : ''}
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div className="tp-chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={dependencySizeChartData}>
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    unit="MB"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip contentStyle={chartTooltipContentStyle} />
-                  <Line
-                    type="monotone"
-                    dataKey="mb"
-                    name="依赖总体积(MB)"
-                    stroke={chartPalette.warning}
-                    dot={(props: { cx?: number; cy?: number; index?: number; payload?: { runId?: number; anomaly?: boolean } }) => (
-                      <circle
-                        key={`dep-dot-${props.index ?? props.payload?.runId ?? props.cx}`}
-                        cx={props.cx}
-                        cy={props.cy}
-                        r={props.payload?.anomaly ? 4 : 2}
-                        fill={props.payload?.anomaly ? chartPalette.danger : chartPalette.warning}
-                        stroke={chartPalette.surface}
-                        className="tp-clickable-dot"
-                        onClick={() => { if (props.payload?.runId) handleTrendDrill(props.payload.runId) }}
+                      <YAxis
+                        unit="GB"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
                       />
-                    )}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
+                      <RechartsTooltip contentStyle={chartTooltipContentStyle} />
+                      {imageSizeRef.median != null && (
+                        <ReferenceLine
+                          y={imageSizeRef.median}
+                          stroke={chartPalette.neutral}
+                          strokeDasharray="4 4"
+                          ifOverflow="extendDomain"
+                          label={{ value: `中位 ${imageSizeRef.median}GB`, position: 'insideTopRight', fill: chartPalette.textSecondary, fontSize: 11 }}
+                        />
+                      )}
+                      {imageSizeRef.threshold != null && (
+                        <ReferenceLine
+                          y={imageSizeRef.threshold}
+                          stroke={chartPalette.danger}
+                          strokeDasharray="4 4"
+                          ifOverflow="extendDomain"
+                          label={{ value: `阈值 ${imageSizeRef.threshold}GB`, position: 'insideTopRight', fill: chartPalette.dangerInk, fontSize: 11 }}
+                        />
+                      )}
+                      <Line
+                        type="monotone"
+                        dataKey="gb"
+                        name="镜像体积(GB)"
+                        stroke={chartPalette.series[2]}
+                        dot={(props: { cx?: number; cy?: number; index?: number; payload?: { runId?: number; anomaly?: boolean } }) => (
+                          <circle
+                            key={`img-dot-${props.index ?? props.payload?.runId ?? props.cx}`}
+                            cx={props.cx}
+                            cy={props.cy}
+                            r={props.payload?.anomaly ? 4 : 2}
+                            fill={props.payload?.anomaly ? chartPalette.danger : chartPalette.series[2]}
+                            stroke={chartPalette.surface}
+                            className="tp-clickable-dot"
+                            onClick={() => { if (props.payload?.runId) handleTrendDrill(props.payload.runId) }}
+                          />
+                        )}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+          {hasDependencySizeData && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="依赖体积趋势">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <FolderOpenOutlined /> 依赖体积趋势{branch ? `（${branch}）` : ''}
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div className="tp-chart-box">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={dependencySizeChartData}>
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        unit="MB"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip contentStyle={chartTooltipContentStyle} />
+                      {dependencySizeRef.median != null && (
+                        <ReferenceLine
+                          y={dependencySizeRef.median}
+                          stroke={chartPalette.neutral}
+                          strokeDasharray="4 4"
+                          ifOverflow="extendDomain"
+                          label={{ value: `中位 ${dependencySizeRef.median}MB`, position: 'insideTopRight', fill: chartPalette.textSecondary, fontSize: 11 }}
+                        />
+                      )}
+                      {dependencySizeRef.threshold != null && (
+                        <ReferenceLine
+                          y={dependencySizeRef.threshold}
+                          stroke={chartPalette.danger}
+                          strokeDasharray="4 4"
+                          ifOverflow="extendDomain"
+                          label={{ value: `阈值 ${dependencySizeRef.threshold}MB`, position: 'insideTopRight', fill: chartPalette.dangerInk, fontSize: 11 }}
+                        />
+                      )}
+                      <Line
+                        type="monotone"
+                        dataKey="mb"
+                        name="依赖总体积(MB)"
+                        stroke={chartPalette.warning}
+                        dot={(props: { cx?: number; cy?: number; index?: number; payload?: { runId?: number; anomaly?: boolean } }) => (
+                          <circle
+                            key={`dep-dot-${props.index ?? props.payload?.runId ?? props.cx}`}
+                            cx={props.cx}
+                            cy={props.cy}
+                            r={props.payload?.anomaly ? 4 : 2}
+                            fill={props.payload?.anomaly ? chartPalette.danger : chartPalette.warning}
+                            stroke={chartPalette.surface}
+                            className="tp-clickable-dot"
+                            onClick={() => { if (props.payload?.runId) handleTrendDrill(props.payload.runId) }}
+                          />
+                        )}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
       )}
       <section className="ws-section-card ws-section-card--compact" aria-label="构建时长趋势">
         <div className="ws-section-header">
@@ -4650,7 +4748,7 @@ function ThirdPartyTab({
             <h3 className="ws-section-title">
               <ThunderboltOutlined /> 构建时长趋势{branch ? `（${branch}）` : ''}
             </h3>
-            <p className="ws-section-subtitle">
+            <p className="ws-section-subtitle tp-tabular">
               {durationTrend.median == null
                 ? '暂无可计算时长的构建'
                 : `中位数 ${durationTrend.median} 分钟 · 异常阈值 ${durationTrend.threshold} 分钟（1.5×）`}
@@ -4682,6 +4780,24 @@ function ThirdPartyTab({
                     tickLine={false}
                   />
                   <RechartsTooltip contentStyle={chartTooltipContentStyle} />
+                  {durationTrend.median != null && (
+                    <ReferenceLine
+                      y={durationTrend.median}
+                      stroke={chartPalette.neutral}
+                      strokeDasharray="4 4"
+                      ifOverflow="extendDomain"
+                      label={{ value: `中位 ${durationTrend.median}m`, position: 'insideTopRight', fill: chartPalette.textSecondary, fontSize: 11 }}
+                    />
+                  )}
+                  {durationTrend.threshold != null && (
+                    <ReferenceLine
+                      y={durationTrend.threshold}
+                      stroke={chartPalette.danger}
+                      strokeDasharray="4 4"
+                      ifOverflow="extendDomain"
+                      label={{ value: `1.5×阈值 ${durationTrend.threshold}m`, position: 'insideTopRight', fill: chartPalette.dangerInk, fontSize: 11 }}
+                    />
+                  )}
                   <Line
                     type="monotone"
                     dataKey="minutes"
@@ -4719,166 +4835,101 @@ function ThirdPartyTab({
           )}
         </div>
       </section>
-      {hasDurationSplitData && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="排队与执行耗时趋势">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <SwapOutlined /> 排队与执行耗时趋势{branch ? `（${branch}）` : ''}
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div className="tp-chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={durationSplitChartData}>
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    unit="min"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip
-                    contentStyle={chartTooltipContentStyle}
-                    cursor={{ fill: chartPalette.brandSoft }}
-                  />
-                  <Bar dataKey="wait" stackId="duration" name="排队等待(分钟)" fill={chartPalette.warning} />
-                  <Bar dataKey="exec" stackId="duration" name="实际执行(分钟)" fill={chartPalette.info} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
-      )}
-      {metricsTrend?.build_status && metricsTrend.build_status.length > 0 && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="构建结果趋势">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <SwapOutlined /> 构建结果趋势{branch ? `（${branch}）` : ''}
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div className="tp-chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={metricsTrend.build_status}
-                  onClick={(state) => {
-                    const active = (state as {
-                      activePayload?: Array<{ payload?: { run_ids?: number[] } }>
-                    }).activePayload
-                    const runId = active?.[0]?.payload?.run_ids?.[0]
-                    if (runId) handleTrendDrill(runId)
-                  }}
-                >
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="date"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    fontSize={12}
-                    allowDecimals={false}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip
-                    contentStyle={chartTooltipContentStyle}
-                    cursor={{ fill: chartPalette.brandSoft }}
-                  />
-                  <Bar dataKey="success" stackId="status" name="成功" fill={chartPalette.success} />
-                  <Bar dataKey="failure" stackId="status" name="失败" fill={chartPalette.danger} />
-                  <Bar dataKey="other" stackId="status" name="其他" fill={chartPalette.neutral} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
-      )}
-      {metricsTrend && (metricsTrend.preflight_trend?.length || 0) > 0 && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="预检风险趋势">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <SafetyOutlined /> 预检风险趋势{branch ? `（${branch}）` : ''}
-              </h3>
-            </div>
-            <div className="ws-section-actions">
-              <Select
-                size="small"
-                value={riskDimensionType}
-                onChange={(value) => {
-                  setRiskDimensionType(value)
-                  setRiskDimensionName('')
-                }}
-                style={{ width: 110 }}
-                options={[
-                  { value: 'all', label: '全部风险' },
-                  { value: 'rule', label: '按规则' },
-                  { value: 'component', label: '按组件' },
-                ]}
-              />
-              {riskDimensionType !== 'all' && (
-                <Select
-                  size="small"
-                  showSearch
-                  value={riskDimensionName || undefined}
-                  onChange={setRiskDimensionName}
-                  placeholder={riskDimensionType === 'rule' ? '选择规则' : '选择组件'}
-                  style={{ width: 180 }}
-                  options={riskDimensionOptions.map((item) => ({
-                    value: item.name,
-                    label: item.name,
-                  }))}
-                />
-              )}
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div className="tp-chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={riskChartData}>
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="date"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    fontSize={12}
-                    allowDecimals={false}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip
-                    contentStyle={chartTooltipContentStyle}
-                    cursor={{ fill: chartPalette.brandSoft }}
-                  />
-                  <Bar dataKey="block_findings" stackId="risk" name="阻断 finding" fill={chartPalette.danger} />
-                  <Bar dataKey="warn_findings" stackId="risk" name="告警 finding" fill={chartPalette.warning} />
-                  <Bar dataKey="info_findings" stackId="risk" name="提示 finding" fill={chartPalette.info} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
+      {(hasDurationSplitData || Boolean(metricsTrend?.build_status && metricsTrend.build_status.length > 0)) && (
+        <div className={hasDurationSplitData && Boolean(metricsTrend?.build_status && metricsTrend.build_status.length > 0) ? 'ws-bento-2col' : undefined}>
+          {hasDurationSplitData && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="排队与执行耗时趋势">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <SwapOutlined /> 排队与执行耗时趋势{branch ? `（${branch}）` : ''}
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div className="tp-chart-box">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={durationSplitChartData}>
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        unit="min"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipContentStyle}
+                        cursor={{ fill: chartPalette.brandSoft }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 12, color: chartPalette.textSecondary }} />
+                      <Bar dataKey="wait" stackId="duration" name="排队等待(分钟)" fill={chartPalette.warning} />
+                      <Bar dataKey="exec" stackId="duration" name="实际执行(分钟)" fill={chartPalette.info} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+          {metricsTrend?.build_status && metricsTrend.build_status.length > 0 && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="构建结果趋势">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <SwapOutlined /> 构建结果趋势{branch ? `（${branch}）` : ''}
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div className="tp-chart-box">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={metricsTrend.build_status}
+                      onClick={(state) => {
+                        const active = (state as {
+                          activePayload?: Array<{ payload?: { run_ids?: number[] } }>
+                        }).activePayload
+                        const runId = active?.[0]?.payload?.run_ids?.[0]
+                        if (runId) handleTrendDrill(runId)
+                      }}
+                    >
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
+                      <XAxis
+                        dataKey="date"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        fontSize={12}
+                        allowDecimals={false}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipContentStyle}
+                        cursor={{ fill: chartPalette.brandSoft }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 12, color: chartPalette.textSecondary }} />
+                      <Bar dataKey="success" stackId="status" name="成功" fill={chartPalette.success} />
+                      <Bar dataKey="failure" stackId="status" name="失败" fill={chartPalette.danger} />
+                      <Bar dataKey="other" stackId="status" name="其他" fill={chartPalette.neutral} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
       )}
       {preflightStatusData.length > 0 && (
         <section className="ws-section-card ws-section-card--compact" aria-label="预检结论分布">
@@ -4887,29 +4938,188 @@ function ThirdPartyTab({
               <h3 className="ws-section-title">
                 <SafetyOutlined /> 预检结论分布
               </h3>
+              <p className="ws-section-subtitle tp-tabular">
+                共 {preflightStatusTotal} 次预检结论统计
+              </p>
             </div>
           </div>
           <div className="ws-section-body">
-            <div className="tp-chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={preflightStatusData}
-                    dataKey="value"
-                    nameKey="name"
-                    outerRadius={90}
-                    label={({ name, percent }) => `${name} ${Math.round((percent ?? 0) * 100)}%`}
+            <SegmentedRatioBar
+              segments={preflightStatusData.map((item) => ({
+                key: item.key,
+                label: item.name,
+                value: item.value,
+                color: item.color,
+                tone: item.tone,
+              }))}
+              height={24}
+              activeKey={hoveredVerdictKey}
+              onHover={setHoveredVerdictKey}
+              ariaLabel="预检结论占比分布条"
+            />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 10, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+              {preflightStatusData.map((item) => {
+                const pct = preflightStatusTotal > 0 ? ((item.value / preflightStatusTotal) * 100).toFixed(1) : '0.0'
+                const isDimmed = hoveredVerdictKey !== null && hoveredVerdictKey !== item.key
+                return (
+                  <span
+                    key={item.key}
+                    onMouseEnter={() => setHoveredVerdictKey(item.key)}
+                    onMouseLeave={() => setHoveredVerdictKey(null)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      color: 'var(--text-secondary)',
+                      opacity: isDimmed ? 0.35 : 1,
+                      transition: 'opacity 120ms ease',
+                    }}
                   >
-                    {preflightStatusData.map((item) => (
-                      <Cell key={item.name} fill={item.color} stroke={chartPalette.surface} />
-                    ))}
-                  </Pie>
-                  <RechartsTooltip contentStyle={chartTooltipContentStyle} />
-                </PieChart>
-              </ResponsiveContainer>
+                    <span style={{ width: 8, height: 8, borderRadius: 2, background: item.color, flex: 'none' }} />
+                    <strong style={{ color: 'var(--text-primary)' }}>{item.name}</strong>
+                    <span>{item.value} 次 ({pct}%)</span>
+                  </span>
+                )
+              })}
             </div>
           </div>
         </section>
+      )}
+      {((metricsTrend && (metricsTrend.preflight_trend?.length || 0) > 0)
+        || Boolean(metricsTrend?.attribution_trend && metricsTrend.attribution_trend.length > 0)) && (
+        <div
+          className={
+            (metricsTrend && (metricsTrend.preflight_trend?.length || 0) > 0)
+            && Boolean(metricsTrend?.attribution_trend && metricsTrend.attribution_trend.length > 0)
+              ? 'ws-bento-2col'
+              : undefined
+          }
+        >
+          {metricsTrend && (metricsTrend.preflight_trend?.length || 0) > 0 && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="预检风险趋势">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <SafetyOutlined /> 预检风险趋势{branch ? `（${branch}）` : ''}
+                  </h3>
+                </div>
+                <div className="ws-section-actions">
+                  <Select
+                    size="small"
+                    value={riskDimensionType}
+                    onChange={(value) => {
+                      setRiskDimensionType(value)
+                      setRiskDimensionName('')
+                    }}
+                    style={{ width: 110 }}
+                    options={[
+                      { value: 'all', label: '全部风险' },
+                      { value: 'rule', label: '按规则' },
+                      { value: 'component', label: '按组件' },
+                    ]}
+                  />
+                  {riskDimensionType !== 'all' && (
+                    <Select
+                      size="small"
+                      showSearch
+                      value={riskDimensionName || undefined}
+                      onChange={setRiskDimensionName}
+                      placeholder={riskDimensionType === 'rule' ? '选择规则' : '选择组件'}
+                      style={{ width: 180 }}
+                      options={riskDimensionOptions.map((item) => ({
+                        value: item.name,
+                        label: item.name,
+                      }))}
+                    />
+                  )}
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div className="tp-chart-box">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={riskChartData}>
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
+                      <XAxis
+                        dataKey="date"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        fontSize={12}
+                        allowDecimals={false}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipContentStyle}
+                        cursor={{ fill: chartPalette.brandSoft }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 12, color: chartPalette.textSecondary }} />
+                      <Bar dataKey="block_findings" stackId="risk" name="阻断 finding" fill={chartPalette.danger} />
+                      <Bar dataKey="warn_findings" stackId="risk" name="告警 finding" fill={chartPalette.warning} />
+                      <Bar dataKey="info_findings" stackId="risk" name="提示 finding" fill={chartPalette.info} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+          {metricsTrend?.attribution_trend && metricsTrend.attribution_trend.length > 0 && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="失败归因趋势">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <SearchOutlined /> 失败归因趋势
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div className="tp-chart-box">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={metricsTrend.attribution_trend}
+                      onClick={(state) => {
+                        const active = (state as {
+                          activePayload?: Array<{ payload?: { sample_run_id?: number } }>
+                        }).activePayload
+                        const runId = active?.[0]?.payload?.sample_run_id
+                        if (runId) handleAttributionDrill(runId)
+                      }}
+                    >
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
+                      <XAxis
+                        dataKey="date"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        fontSize={12}
+                        allowDecimals={false}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipContentStyle}
+                        cursor={{ fill: chartPalette.brandSoft }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 12, color: chartPalette.textSecondary }} />
+                      <Bar dataKey="confirmed" stackId="attr" name="已确认" fill={chartPalette.danger} />
+                      <Bar dataKey="likely" stackId="attr" name="很可能" fill={chartPalette.warning} />
+                      <Bar dataKey="candidate" stackId="attr" name="候选" fill={chartPalette.info} />
+                      <Bar dataKey="insufficient" stackId="attr" name="证据不足" fill={chartPalette.neutral} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
       )}
       {metricsTrend
         && ((metricsTrend.risk_top_rules?.length || 0) > 0
@@ -4981,7 +5191,14 @@ function ThirdPartyTab({
                           insufficient: '证据不足',
                         }[item.verdict] || item.verdict}
                         value={item.count}
-                        valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+                        valueStyle={{
+                          fontVariantNumeric: 'tabular-nums',
+                          color: item.verdict === 'confirmed' && item.count > 0
+                            ? 'var(--danger-fill)'
+                            : item.verdict === 'likely' && item.count > 0
+                              ? 'var(--warning-fill)'
+                              : 'var(--text-primary)',
+                        }}
                       />
                     </div>
                   ))}
@@ -5003,111 +5220,119 @@ function ThirdPartyTab({
           </div>
         </section>
       )}
-      {metricsTrend?.attribution_trend && metricsTrend.attribution_trend.length > 0 && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="失败归因趋势">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <SearchOutlined /> 失败归因趋势
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div className="tp-chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={metricsTrend.attribution_trend}
-                  onClick={(state) => {
-                    const active = (state as {
-                      activePayload?: Array<{ payload?: { sample_run_id?: number } }>
-                    }).activePayload
-                    const runId = active?.[0]?.payload?.sample_run_id
-                    if (runId) handleAttributionDrill(runId)
-                  }}
-                >
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="date"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    fontSize={12}
-                    allowDecimals={false}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip
-                    contentStyle={chartTooltipContentStyle}
-                    cursor={{ fill: chartPalette.brandSoft }}
-                  />
-                  <Bar dataKey="confirmed" stackId="attr" name="已确认" fill={chartPalette.success} />
-                  <Bar dataKey="likely" stackId="attr" name="很可能" fill={chartPalette.warning} />
-                  <Bar dataKey="candidate" stackId="attr" name="候选" fill={chartPalette.info} />
-                  <Bar dataKey="insufficient" stackId="attr" name="证据不足" fill={chartPalette.neutral} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
-      )}
-      {componentChangeTopData.length > 0 && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="组件版本变更 Top">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <SwapOutlined /> 组件版本变更 Top
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div style={{ height: Math.max(220, componentChangeTopData.length * 32) }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  layout="vertical"
-                  data={componentChangeTopData}
-                  onClick={(state) => {
-                    const active = (state as {
-                      activePayload?: Array<{ payload?: { component?: string } }>
-                    }).activePayload
-                    const component = active?.[0]?.payload?.component
-                    if (component) {
-                      setHistoryComponent(component)
-                      setHistoryDrawerOpen(true)
-                    }
-                  }}
-                >
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" horizontal={false} />
-                  <XAxis
-                    type="number"
-                    fontSize={12}
-                    allowDecimals={false}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="label"
-                    width={220}
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip
-                    contentStyle={chartTooltipContentStyle}
-                    cursor={{ fill: chartPalette.brandSoft }}
-                  />
-                  <Bar dataKey="changes" name="版本变更次数" fill={chartPalette.series[2]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
+      {(componentChangeTopData.length > 0 || componentSizeChangeTopData.length > 0) && (
+        <div className={componentChangeTopData.length > 0 && componentSizeChangeTopData.length > 0 ? 'ws-bento-2col' : undefined}>
+          {componentChangeTopData.length > 0 && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="组件版本变更 Top">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <SwapOutlined /> 组件版本变更 Top
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div style={{ height: Math.max(220, componentChangeTopData.length * 32) }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      layout="vertical"
+                      data={componentChangeTopData}
+                      onClick={(state) => {
+                        const active = (state as {
+                          activePayload?: Array<{ payload?: { component?: string } }>
+                        }).activePayload
+                        const component = active?.[0]?.payload?.component
+                        if (component) {
+                          setHistoryComponent(component)
+                          setHistoryDrawerOpen(true)
+                        }
+                      }}
+                    >
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" horizontal={false} />
+                      <XAxis
+                        type="number"
+                        fontSize={12}
+                        allowDecimals={false}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="label"
+                        width={180}
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipContentStyle}
+                        cursor={{ fill: chartPalette.brandSoft }}
+                      />
+                      <Bar dataKey="changes" name="版本变更次数" fill={chartPalette.series[2]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+          {componentSizeChangeTopData.length > 0 && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="依赖体积变化 Top">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <FolderOpenOutlined /> 依赖体积变化 Top
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div style={{ height: Math.max(220, componentSizeChangeTopData.length * 32) }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      layout="vertical"
+                      data={componentSizeChangeTopData}
+                      onClick={(state) => {
+                        const active = (state as {
+                          activePayload?: Array<{ payload?: { component?: string } }>
+                        }).activePayload
+                        const component = active?.[0]?.payload?.component
+                        if (component) {
+                          setHistoryComponent(component)
+                          setHistoryDrawerOpen(true)
+                        }
+                      }}
+                    >
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" horizontal={false} />
+                      <XAxis
+                        type="number"
+                        fontSize={12}
+                        allowDecimals={false}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="label"
+                        width={180}
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipContentStyle}
+                        cursor={{ fill: chartPalette.brandSoft }}
+                      />
+                      <Bar dataKey="changes" name="体积变化次数" fill={chartPalette.series[1]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
       )}
       {metricsTrend?.event_breakdown && metricsTrend.event_breakdown.length > 0 && (
         <section className="ws-section-card ws-section-card--compact" aria-label="事件类型对比">
@@ -5173,61 +5398,6 @@ function ThirdPartyTab({
           </div>
         </section>
       )}
-      {componentSizeChangeTopData.length > 0 && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="依赖体积变化 Top">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <FolderOpenOutlined /> 依赖体积变化 Top
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div style={{ height: Math.max(220, componentSizeChangeTopData.length * 32) }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  layout="vertical"
-                  data={componentSizeChangeTopData}
-                  onClick={(state) => {
-                    const active = (state as {
-                      activePayload?: Array<{ payload?: { component?: string } }>
-                    }).activePayload
-                    const component = active?.[0]?.payload?.component
-                    if (component) {
-                      setHistoryComponent(component)
-                      setHistoryDrawerOpen(true)
-                    }
-                  }}
-                >
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" horizontal={false} />
-                  <XAxis
-                    type="number"
-                    fontSize={12}
-                    allowDecimals={false}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="label"
-                    width={220}
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip
-                    contentStyle={chartTooltipContentStyle}
-                    cursor={{ fill: chartPalette.brandSoft }}
-                  />
-                  <Bar dataKey="changes" name="体积变化次数" fill={chartPalette.series[1]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
-      )}
       <section className="ws-section-card ws-section-card--compact" aria-label="三方件数量趋势">
         <div className="ws-section-header">
           <div className="ws-section-header__copy">
@@ -5271,96 +5441,100 @@ function ThirdPartyTab({
           )}
         </div>
       </section>
-      {topDependenciesChartData.length > 0 && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="最近一次构建的 Top 依赖体积">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <FolderOpenOutlined /> 最近一次构建的 Top 依赖体积
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div style={{ height: Math.max(220, topDependenciesChartData.length * 32) }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  layout="vertical"
-                  data={topDependenciesChartData}
-                >
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" horizontal={false} />
-                  <XAxis
-                    type="number"
-                    unit="MB"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="label"
-                    width={220}
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip
-                    contentStyle={chartTooltipContentStyle}
-                    cursor={{ fill: chartPalette.brandSoft }}
-                  />
-                  <Bar dataKey="mb" name="依赖体积(MB)" fill={chartPalette.warning} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
-      )}
-      {topDownloadsChartData.length > 0 && (
-        <section className="ws-section-card ws-section-card--compact" aria-label="最近一次构建的 Top 依赖下载量">
-          <div className="ws-section-header">
-            <div className="ws-section-header__copy">
-              <h3 className="ws-section-title">
-                <DownloadOutlined /> 最近一次构建的 Top 依赖下载量
-              </h3>
-            </div>
-          </div>
-          <div className="ws-section-body">
-            <div style={{ height: Math.max(220, topDownloadsChartData.length * 32) }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  layout="vertical"
-                  data={topDownloadsChartData}
-                >
-                  <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" horizontal={false} />
-                  <XAxis
-                    type="number"
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                    tickFormatter={(value) => formatCount(Number(value))}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="label"
-                    width={220}
-                    fontSize={12}
-                    tick={{ fill: chartPalette.textTertiary }}
-                    axisLine={{ stroke: chartPalette.axis }}
-                    tickLine={false}
-                  />
-                  <RechartsTooltip
-                    contentStyle={chartTooltipContentStyle}
-                    cursor={{ fill: chartPalette.brandSoft }}
-                    formatter={(value) => [formatCount(Number(value)), '下载量']}
-                  />
-                  <Bar dataKey="downloads" name="下载量" fill={chartPalette.info} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
+      {(topDependenciesChartData.length > 0 || topDownloadsChartData.length > 0) && (
+        <div className={topDependenciesChartData.length > 0 && topDownloadsChartData.length > 0 ? 'ws-bento-2col' : undefined}>
+          {topDependenciesChartData.length > 0 && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="最近一次构建的 Top 依赖体积">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <FolderOpenOutlined /> 最近一次构建的 Top 依赖体积
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div style={{ height: Math.max(220, topDependenciesChartData.length * 32) }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      layout="vertical"
+                      data={topDependenciesChartData}
+                    >
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" horizontal={false} />
+                      <XAxis
+                        type="number"
+                        unit="MB"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="label"
+                        width={180}
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipContentStyle}
+                        cursor={{ fill: chartPalette.brandSoft }}
+                      />
+                      <Bar dataKey="mb" name="依赖体积(MB)" fill={chartPalette.warning} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+          {topDownloadsChartData.length > 0 && (
+            <section className="ws-section-card ws-section-card--compact" aria-label="最近一次构建的 Top 依赖下载量">
+              <div className="ws-section-header">
+                <div className="ws-section-header__copy">
+                  <h3 className="ws-section-title">
+                    <DownloadOutlined /> 最近一次构建的 Top 依赖下载量
+                  </h3>
+                </div>
+              </div>
+              <div className="ws-section-body">
+                <div style={{ height: Math.max(220, topDownloadsChartData.length * 32) }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      layout="vertical"
+                      data={topDownloadsChartData}
+                    >
+                      <CartesianGrid stroke={chartPalette.grid} strokeDasharray="3 3" horizontal={false} />
+                      <XAxis
+                        type="number"
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                        tickFormatter={(value) => formatCount(Number(value))}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="label"
+                        width={180}
+                        fontSize={12}
+                        tick={{ fill: chartPalette.textTertiary }}
+                        axisLine={{ stroke: chartPalette.axis }}
+                        tickLine={false}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipContentStyle}
+                        cursor={{ fill: chartPalette.brandSoft }}
+                        formatter={(value) => [formatCount(Number(value)), '下载量']}
+                      />
+                      <Bar dataKey="downloads" name="下载量" fill={chartPalette.info} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
       )}
       {metricsTrend?.combined_risk_runs && metricsTrend.combined_risk_runs.length > 0 && (
         <section className="ws-section-card ws-section-card--compact" aria-label="指标异常且预检阻断的构建">

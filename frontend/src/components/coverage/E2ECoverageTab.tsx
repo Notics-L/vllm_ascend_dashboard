@@ -5,6 +5,7 @@ import {
   Checkbox,
   Empty,
   Input,
+  Segmented,
   Select,
   Space,
   Table,
@@ -15,6 +16,7 @@ import {
 import { DownloadOutlined, GithubOutlined } from '@ant-design/icons'
 import { useCoverageSyncStatus, useE2ECoverage } from '../../hooks/useTestBoard'
 import type { E2ETestItem } from '../../services/testBoard'
+import { BulletTrack, GeometricStatusGlyph } from '../charts/primitives'
 import { LoadingState, RefreshProgress } from '../LoadingFeedback'
 
 const { Text } = Typography
@@ -55,11 +57,32 @@ interface ComboRow {
   count: number
 }
 
-function computeCombos(tests: E2ETestItem[], dimensions: DimKey[]): ComboRow[] {
-  if (!dimensions.length) return []
-  const rows = new Map<string, ComboRow>()
+interface ComboComputationResult {
+  rows: ComboRow[]
+  coveredCount: number
+  blindSpotCount: number
+  truncatedCartesian: boolean
+  totalSpace: number
+}
+
+const MAX_CARTESIAN_ROWS = 2000
+
+function computeCombos(
+  tests: E2ETestItem[],
+  dimensions: DimKey[],
+  taxonomy?: Record<string, string[]>,
+): ComboComputationResult {
+  if (!dimensions.length) {
+    return { rows: [], coveredCount: 0, blindSpotCount: 0, truncatedCartesian: false, totalSpace: 0 }
+  }
+  const observedRows = new Map<string, ComboRow>()
+  const observedValuesByDim = dimensions.map(() => new Set<string>())
+
   for (const test of tests) {
     const valueSets = dimensions.map((dimension) => test.coverage[dimension] ?? [])
+    valueSets.forEach((vals, idx) => {
+      vals.forEach((v) => observedValuesByDim[idx].add(v))
+    })
     if (valueSets.some((values) => !values.length)) continue
 
     let combinations: string[][] = [[]]
@@ -68,12 +91,72 @@ function computeCombos(tests: E2ETestItem[], dimensions: DimKey[]): ComboRow[] {
     }
     for (const combination of combinations) {
       const key = combination.join('\u0001')
-      const row = rows.get(key) ?? { key, combo: combination, count: 0 }
+      const row = observedRows.get(key) ?? { key, combo: combination, count: 0 }
       row.count += 1
-      rows.set(key, row)
+      observedRows.set(key, row)
     }
   }
-  return [...rows.values()].sort((a, b) => b.count - a.count)
+
+  const domainByDim = dimensions.map((dim, idx) => {
+    const ordered: string[] = []
+    const seen = new Set<string>()
+    for (const v of taxonomy?.[dim] ?? []) {
+      if (!seen.has(v)) {
+        seen.add(v)
+        ordered.push(v)
+      }
+    }
+    for (const v of observedValuesByDim[idx]) {
+      if (!seen.has(v)) {
+        seen.add(v)
+        ordered.push(v)
+      }
+    }
+    return ordered
+  })
+
+  const hasNonEmptyDomains = domainByDim.every((vals) => vals.length > 0)
+  let totalSpace = hasNonEmptyDomains ? 1 : 0
+  if (hasNonEmptyDomains) {
+    for (const vals of domainByDim) {
+      totalSpace *= vals.length
+      if (totalSpace > MAX_CARTESIAN_ROWS * 100) break
+    }
+  }
+
+  if (hasNonEmptyDomains && totalSpace <= MAX_CARTESIAN_ROWS) {
+    let allCombinations: string[][] = [[]]
+    for (const vals of domainByDim) {
+      allCombinations = allCombinations.flatMap((prefix) => vals.map((val) => [...prefix, val]))
+    }
+    const merged = new Map<string, ComboRow>()
+    for (const combo of allCombinations) {
+      const key = combo.join('\u0001')
+      const existing = observedRows.get(key)
+      merged.set(key, existing ?? { key, combo, count: 0 })
+    }
+    for (const [key, row] of observedRows.entries()) {
+      if (!merged.has(key)) merged.set(key, row)
+    }
+    const rows = [...merged.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
+    const coveredCount = rows.filter((r) => r.count > 0).length
+    return {
+      rows,
+      coveredCount,
+      blindSpotCount: rows.length - coveredCount,
+      truncatedCartesian: false,
+      totalSpace,
+    }
+  }
+
+  const rows = [...observedRows.values()].sort((a, b) => b.count - a.count)
+  return {
+    rows,
+    coveredCount: rows.length,
+    blindSpotCount: Math.max(0, totalSpace - rows.length),
+    truncatedCartesian: hasNonEmptyDomains && totalSpace > MAX_CARTESIAN_ROWS,
+    totalSpace,
+  }
 }
 
 function sourceUrl(commit: string | null | undefined, filepath: string) {
@@ -94,6 +177,7 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
   const [graphMode, setGraphMode] = useState<string>()
   const [showUnmarked, setShowUnmarked] = useState(false)
   const [explorerDims, setExplorerDims] = useState<DimKey[]>(['arch', 'quantization', 'graph_mode'])
+  const [explorerView, setExplorerView] = useState<'all' | 'blind'>('all')
   const [comboFilter, setComboFilter] = useState<Record<string, string> | null>(null)
 
   const tests = useMemo(() => data?.tests ?? [], [data?.tests])
@@ -114,7 +198,19 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
     })
   }, [arch, card, graphMode, search, showUnmarked, tests])
 
-  const explorerRows = useMemo(() => computeCombos(tests, explorerDims), [explorerDims, tests])
+  const explorerResult = useMemo(
+    () => computeCombos(tests, explorerDims, data?.taxonomy),
+    [data?.taxonomy, explorerDims, tests],
+  )
+  const visibleExplorerRows = useMemo(() => {
+    if (explorerView === 'blind') {
+      return explorerResult.rows.filter((row) => row.count === 0)
+    }
+    return explorerResult.rows
+  }, [explorerResult.rows, explorerView])
+  const comboCoveragePct = explorerResult.rows.length > 0 && !explorerResult.truncatedCartesian
+    ? Math.round((explorerResult.coveredCount / explorerResult.rows.length) * 100)
+    : null
   const explorerFiltered = useMemo(() => {
     if (!comboFilter) return filtered
     return filtered.filter((test) => Object.entries(comboFilter).every(([dimension, value]) => {
@@ -171,7 +267,15 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
       width: 130,
       render: (_value: unknown, test: E2ETestItem) => {
         const values = test.coverage[dimension] ?? []
-        return values.length ? <Space size={2} wrap>{values.map((value) => <Tag key={value} color={DIM_COLOR[dimension]}>{value}</Tag>)}</Space> : <Text type="secondary">-</Text>
+        return values.length ? (
+          <Space size={2} wrap>{values.map((value) => <Tag key={value} color={DIM_COLOR[dimension]}>{value}</Tag>)}</Space>
+        ) : (
+          <Tooltip title={`${DIM_LABEL[dimension]} 未标记 / 零覆盖`}>
+            <span className="e2e-dim-empty-cell">
+              <GeometricStatusGlyph status="untested" size={13} ariaLabel={`${DIM_LABEL[dimension]} 未覆盖`} />
+            </span>
+          </Tooltip>
+        )
       },
     })),
   ]
@@ -206,30 +310,30 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
       ) : (
         <div className="ws-kpi-band ws-kpi-band--cols-6" aria-busy={isFetching}>
           {isFetching && <RefreshProgress label="正在刷新 E2E 覆盖率" />}
-          <div className="ws-kpi-item">
+          <div className="ws-kpi-item ws-kpi-item--quiet">
             <span className="ws-kpi-label">E2E 测试总数</span>
             <span className="ws-kpi-value">{summary?.total_tests ?? 0}</span>
           </div>
-          <div className="ws-kpi-item">
+          <div className="ws-kpi-item ws-kpi-item--quiet">
             <span className="ws-kpi-label">已标记测试</span>
             <span className="ws-kpi-value">{summary?.marked_tests ?? 0}</span>
           </div>
           <div className="ws-kpi-item ws-kpi-item--brand">
             <span className="ws-kpi-label">标记覆盖率</span>
-            <span className="ws-kpi-value" style={{ color: 'var(--brand-text, var(--brand-700))' }}>
+            <span className="ws-kpi-value">
               {Math.round((summary?.marked_ratio ?? 0) * 100)}
-              <span style={{ fontSize: '0.7em', color: 'var(--text-tertiary)', marginInlineStart: 2 }}>%</span>
+              <span className="test-kpi-suffix">%</span>
             </span>
           </div>
-          <div className="ws-kpi-item">
+          <div className="ws-kpi-item ws-kpi-item--quiet">
             <span className="ws-kpi-label">1 卡</span>
             <span className="ws-kpi-value">{summary?.by_card?.['1'] ?? 0}</span>
           </div>
-          <div className="ws-kpi-item">
+          <div className="ws-kpi-item ws-kpi-item--quiet">
             <span className="ws-kpi-label">2 卡</span>
             <span className="ws-kpi-value">{summary?.by_card?.['2'] ?? 0}</span>
           </div>
-          <div className="ws-kpi-item">
+          <div className="ws-kpi-item ws-kpi-item--quiet">
             <span className="ws-kpi-label">4 卡</span>
             <span className="ws-kpi-value">{summary?.by_card?.['4'] ?? 0}</span>
           </div>
@@ -258,29 +362,68 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
         <div className="ws-section-header">
           <div className="ws-section-header__copy">
             <h3 className="ws-section-title">交叉覆盖探索</h3>
+            <p className="ws-section-subtitle">显式暴露零覆盖盲区组合，支持一键聚焦未覆盖项</p>
           </div>
           <div className="ws-section-actions">
-            <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-              已覆盖组合：{explorerRows.length}
-            </Text>
+            <div className="e2e-explorer-summary">
+              <Text type="secondary">
+                已覆盖 <Text strong>{explorerResult.coveredCount}</Text>
+                {!explorerResult.truncatedCartesian && ` / ${explorerResult.rows.length}`}
+              </Text>
+              {comboCoveragePct !== null && (
+                <div className="e2e-explorer-meter">
+                  <BulletTrack
+                    value={comboCoveragePct}
+                    max={100}
+                    target={80}
+                    tone="auto"
+                    height={6}
+                    ariaLabel={`组合覆盖率 ${comboCoveragePct}%`}
+                  />
+                </div>
+              )}
+              {!explorerResult.truncatedCartesian && (
+                <span className={`e2e-explorer-gap-badge${explorerResult.blindSpotCount > 0 ? ' has-gaps' : ''}`}>
+                  <GeometricStatusGlyph status="untested" size={12} ariaLabel="盲区" />
+                  盲区 {explorerResult.blindSpotCount}
+                </span>
+              )}
+            </div>
           </div>
         </div>
         <div className="ws-section-body">
           <div className="test-coverage-controls">
-            <Space wrap>
-              {DIM_ORDER.map((dimension) => (
-                <Checkbox
-                  key={dimension}
-                  checked={explorerDims.includes(dimension)}
-                  onChange={(event) => {
-                    setComboFilter(null)
-                    setExplorerDims(event.target.checked ? [...explorerDims, dimension] : explorerDims.filter((item) => item !== dimension))
-                  }}
-                >
-                  {DIM_LABEL[dimension]}
-                </Checkbox>
-              ))}
-            </Space>
+            <div className="e2e-explorer-controls-row">
+              <Space wrap>
+                {DIM_ORDER.map((dimension) => (
+                  <Checkbox
+                    key={dimension}
+                    checked={explorerDims.includes(dimension)}
+                    onChange={(event) => {
+                      setComboFilter(null)
+                      setExplorerDims(event.target.checked ? [...explorerDims, dimension] : explorerDims.filter((item) => item !== dimension))
+                    }}
+                  >
+                    {DIM_LABEL[dimension]}
+                  </Checkbox>
+                ))}
+              </Space>
+              <Segmented
+                size="small"
+                aria-label="交叉覆盖视图切换"
+                value={explorerView}
+                onChange={(val) => setExplorerView(val as 'all' | 'blind')}
+                options={[
+                  { label: `全部 (${explorerResult.rows.length})`, value: 'all' },
+                  {
+                    label: explorerResult.truncatedCartesian
+                      ? '仅盲区 (0)'
+                      : `仅盲区 (0) · ${explorerResult.blindSpotCount}`,
+                    value: 'blind',
+                  },
+                ]}
+              />
+            </div>
             <Space wrap>
               {Object.entries(DIM_PRESETS).map(([label, dimensions]) => (
                 <Button
@@ -298,14 +441,22 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
                 </Tag>
               )}
             </Space>
+            {explorerResult.truncatedCartesian && (
+              <Alert
+                type="info"
+                showIcon
+                message={`所选维度笛卡尔组合空间共 ${explorerResult.totalSpace.toLocaleString()} 种，当前仅列举已覆盖组合；请选择 2–3 个维度以完整排查零覆盖盲区。`}
+              />
+            )}
           </div>
           {isLoading && !data ? (
             <LoadingState layout="section" label="正在加载覆盖组合" />
-          ) : explorerRows.length ? (
+          ) : visibleExplorerRows.length ? (
             <div className="ws-table-scroll" role="region" tabIndex={0} aria-label="交叉覆盖探索表格">
               <Table<ComboRow>
-                dataSource={explorerRows}
+                dataSource={visibleExplorerRows}
                 rowKey="key"
+                rowClassName={(row) => (row.count === 0 ? 'e2e-blindspot-row' : '')}
                 size="small"
                 pagination={{ pageSize: 10, showTotal: (total) => `共 ${total} 个组合` }}
                 scroll={{ x: 600 }}
@@ -313,28 +464,59 @@ export default function E2ECoverageTab({ active = true }: E2ECoverageTabProps) {
                   ...explorerDims.map((dimension, index) => ({
                     title: DIM_LABEL[dimension],
                     key: dimension,
-                    render: (_value: unknown, row: ComboRow) => <Tag color={DIM_COLOR[dimension]}>{row.combo[index]}</Tag>,
+                    render: (_value: unknown, row: ComboRow) => (
+                      <Tag color={row.count === 0 ? 'default' : DIM_COLOR[dimension]}>
+                        {row.combo[index]}
+                      </Tag>
+                    ),
                   })),
                   {
-                    title: '测试数',
+                    title: '覆盖状态 / 测试数',
                     dataIndex: 'count',
                     key: 'count',
                     align: 'right' as const,
+                    sorter: (a: ComboRow, b: ComboRow) => a.count - b.count,
                     render: (count: number, row: ComboRow) => (
-                      <Button type="link" size="small" onClick={() => {
-                        const filter: Record<string, string> = {}
-                        explorerDims.forEach((dimension, index) => { filter[dimension] = row.combo[index] })
-                        setComboFilter(filter)
-                      }}>
-                        {count}
-                      </Button>
+                      count === 0 ? (
+                        <Tooltip title="该维度组合在 E2E 用例中暂无覆盖（盲区）">
+                          <span className="e2e-blindspot-cell">
+                            <GeometricStatusGlyph status="untested" size={13} label="0 · 盲区" />
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        <Space size={6}>
+                          <GeometricStatusGlyph status="supported" size={13} ariaLabel="已覆盖" />
+                          <Button
+                            type="link"
+                            size="small"
+                            style={{ paddingInline: 2, fontVariantNumeric: 'tabular-nums' }}
+                            onClick={() => {
+                              const filter: Record<string, string> = {}
+                              explorerDims.forEach((dimension, index) => { filter[dimension] = row.combo[index] })
+                              setComboFilter(filter)
+                            }}
+                          >
+                            {count}
+                          </Button>
+                        </Space>
+                      )
                     ),
                   },
                 ]}
               />
             </div>
           ) : (
-            <Empty className="test-board-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可用的覆盖组合" />
+            <Empty
+              className="test-board-empty"
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                explorerView === 'blind'
+                  ? explorerResult.truncatedCartesian
+                    ? '请减少所选维度至 2–3 个以展示零覆盖盲区'
+                    : '当前所选维度组合无零覆盖盲区'
+                  : '暂无可用的覆盖组合'
+              }
+            />
           )}
         </div>
       </section>

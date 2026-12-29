@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
+  App,
   Button,
   Card,
   Col,
@@ -22,17 +23,16 @@ import {
   Select,
   Space,
   Spin,
-  Statistic,
   Switch,
   Table,
   Tag,
   TimePicker,
   Tooltip,
   Typography,
-  message,
   type TableColumnsType,
 } from 'antd'
 import {
+  AppstoreOutlined,
   BellOutlined,
   BulbOutlined,
   CheckCircleOutlined,
@@ -56,6 +56,7 @@ import {
   ackAlert,
   createTarget,
   deleteTarget,
+  getLineage,
   getRunPublication,
   getOverview,
   getGithubStatus,
@@ -74,6 +75,7 @@ import {
   sendTestEmail,
   startRunAnalysis,
   updateTarget,
+  type LineageGroup,
   type MonitorAlert,
   type AlertDetail,
   type MonitorTarget,
@@ -83,6 +85,7 @@ import {
   type TargetRun,
 } from '../services/imageBuildMonitor'
 import { ImageReferences } from '../components/ImageBuildArchivePanel'
+import { GeometricStatusGlyph, type GeometricStatus } from '../components/charts/primitives'
 
 const { Text } = Typography
 
@@ -262,12 +265,12 @@ const IMAGE_BUILD_MONITOR_STYLE = `
     font-size: 15px;
     cursor: help;
     transition: color 0.2s ease, transform 0.2s ease, filter 0.2s ease;
-    filter: drop-shadow(0 1px 3px color-mix(in srgb, var(--status-warning) 35%, transparent));
+    filter: drop-shadow(0 1px 3px color-mix(in oklab, var(--status-warning) 35%, transparent));
   }
   .help-tip-icon:hover {
     color: var(--status-warning);
     transform: translateY(-1px) scale(1.12);
-    filter: brightness(1.08) drop-shadow(0 2px 6px color-mix(in srgb, var(--status-warning) 48%, transparent));
+    filter: brightness(1.08) drop-shadow(0 2px 6px color-mix(in oklab, var(--status-warning) 48%, transparent));
   }
   .severity-icon {
     display: inline-flex;
@@ -279,23 +282,23 @@ const IMAGE_BUILD_MONITOR_STYLE = `
     transition: transform 0.2s ease, filter 0.2s ease;
   }
   .severity-icon .anticon {
-    filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-primary) 20%, transparent));
+    filter: drop-shadow(0 1px 2px color-mix(in oklab, var(--text-primary) 20%, transparent));
   }
   .severity-critical {
     color: var(--status-danger);
-    filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--status-danger) 35%, transparent));
+    filter: drop-shadow(0 2px 5px color-mix(in oklab, var(--status-danger) 35%, transparent));
   }
   .severity-warning {
     color: var(--status-warning);
-    filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--status-warning) 34%, transparent));
+    filter: drop-shadow(0 2px 5px color-mix(in oklab, var(--status-warning) 34%, transparent));
   }
   .severity-unknown {
     color: var(--text-tertiary);
-    filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--text-tertiary) 28%, transparent));
+    filter: drop-shadow(0 2px 5px color-mix(in oklab, var(--text-tertiary) 28%, transparent));
   }
   .severity-icon:hover {
     transform: translateY(-1px) scale(1.18);
-    filter: brightness(1.08) drop-shadow(0 3px 7px color-mix(in srgb, var(--text-primary) 24%, transparent));
+    filter: brightness(1.08) drop-shadow(0 3px 7px color-mix(in oklab, var(--text-primary) 24%, transparent));
   }
   .image-build-alert-actions .ant-btn {
     padding-inline: 6px;
@@ -307,22 +310,430 @@ const IMAGE_BUILD_MONITOR_STYLE = `
     transform: translateY(-1px);
   }
   .image-build-alert-actions .alert-action-run:hover {
-    background: color-mix(in srgb, var(--brand-600) 12%, transparent);
-    box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 20%, transparent);
+    background: color-mix(in oklab, var(--brand-600) 12%, transparent);
+    box-shadow: 0 2px 6px color-mix(in oklab, var(--brand-600) 20%, transparent);
   }
   .image-build-alert-actions .alert-action-ack:hover {
-    background: color-mix(in srgb, var(--status-warning) 12%, transparent);
-    box-shadow: 0 2px 6px color-mix(in srgb, var(--status-warning) 20%, transparent);
+    background: color-mix(in oklab, var(--status-warning) 12%, transparent);
+    box-shadow: 0 2px 6px color-mix(in oklab, var(--status-warning) 20%, transparent);
   }
   .image-build-alert-actions .alert-action-resolve:hover {
-    background: color-mix(in srgb, var(--status-success) 12%, transparent);
-    box-shadow: 0 2px 6px color-mix(in srgb, var(--status-success) 20%, transparent);
+    background: color-mix(in oklab, var(--status-success) 12%, transparent);
+    box-shadow: 0 2px 6px color-mix(in oklab, var(--status-success) 20%, transparent);
   }
   .image-build-alert-actions .alert-action-renotify:hover {
-    background: color-mix(in srgb, var(--brand-600) 12%, transparent);
-    box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 20%, transparent);
+    background: color-mix(in oklab, var(--brand-600) 12%, transparent);
+    box-shadow: 0 2px 6px color-mix(in oklab, var(--brand-600) 20%, transparent);
+  }
+  .ibm-matrix-card {
+    margin-bottom: 20px;
+  }
+  .ibm-matrix-legend {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .ibm-matrix-scroll {
+    overflow-x: auto;
+    min-width: 0;
+  }
+  .ibm-matrix-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  .ibm-matrix-table th,
+  .ibm-matrix-table td {
+    padding: 5px 4px;
+    border-bottom: 1px solid var(--border-divider);
+    text-align: center;
+    vertical-align: middle;
+  }
+  .ibm-matrix-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .ibm-matrix-table th {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-tertiary);
+    white-space: nowrap;
+  }
+  .ibm-matrix-name-col {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    min-width: 210px;
+    max-width: 260px;
+    text-align: left !important;
+    padding-left: 4px !important;
+    padding-right: 12px !important;
+    background: var(--surface-raised);
+    border-right: 1px solid var(--border-divider);
+  }
+  .ibm-matrix-row:hover .ibm-matrix-name-col,
+  .ibm-matrix-row:hover td {
+    background: var(--surface-hover);
+  }
+  .ibm-matrix-target-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ibm-matrix-target-btn.is-child {
+    padding-left: 14px;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  .ibm-matrix-target-btn:hover {
+    color: var(--brand-600);
+  }
+  .ibm-matrix-target-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ibm-matrix-cell {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: var(--surface-subtle);
+    padding: 0;
+    cursor: default;
+    transition: border-color 0.14s ease, transform 0.14s ease;
+  }
+  .ibm-matrix-cell.is-compact {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+  }
+  .ibm-matrix-cell.is-clickable {
+    cursor: pointer;
+  }
+  .ibm-matrix-cell.is-clickable:hover {
+    transform: translateY(-1px);
+    border-color: var(--border-strong);
+  }
+  .ibm-matrix-cell[data-tone='success'] {
+    background: var(--success-surface);
+    border-color: var(--success-border);
+  }
+  .ibm-matrix-cell[data-tone='danger'] {
+    background: var(--danger-surface);
+    border-color: var(--danger-border);
+  }
+  .ibm-matrix-cell[data-tone='warning'] {
+    background: var(--warning-surface);
+    border-color: var(--warning-border);
+  }
+  .ibm-matrix-cell[data-tone='neutral'] {
+    background: var(--surface-subtle);
+    border-color: var(--border-divider);
+  }
+  .ibm-matrix-stat-col {
+    min-width: 62px;
+    padding-left: 10px !important;
+    text-align: right !important;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    white-space: nowrap;
   }
 `
+
+function mapRunStatusToGlyph(status: string | null | undefined, success?: boolean): {
+  glyph: GeometricStatus
+  tone: 'success' | 'danger' | 'warning' | 'neutral'
+} {
+  const v = (status || '').toLowerCase()
+  if (success || v === 'success' || v === 'completed') return { glyph: 'supported', tone: 'success' }
+  if (v === 'failure' || v === 'timed_out' || v === 'startup_failure') return { glyph: 'unsupported', tone: 'danger' }
+  if (['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(v)) return { glyph: 'partial', tone: 'warning' }
+  if (v === 'cancelled' || v === 'skipped' || v === 'neutral') return { glyph: 'empty', tone: 'neutral' }
+  return { glyph: 'untested', tone: 'neutral' }
+}
+
+interface MatrixCellEntry {
+  status: string | null
+  glyph: GeometricStatus
+  tone: 'success' | 'danger' | 'warning' | 'neutral'
+  runId?: number | null
+  url?: string | null
+  archived?: boolean
+}
+
+interface MatrixRowEntry {
+  key: string
+  targetId: number
+  label: string
+  chip: string | null
+  isChild: boolean
+  cells: Record<string, MatrixCellEntry>
+}
+
+const RunStatusMatrixStrip = memo(function RunStatusMatrixStrip({
+  days,
+  lineageGroups,
+  targets,
+  loading,
+  onSelectTarget,
+}: {
+  days: number
+  lineageGroups: LineageGroup[]
+  targets: MonitorTarget[]
+  loading: boolean
+  onSelectTarget: (target: MonitorTarget) => void
+}) {
+  const targetById = useMemo(
+    () => new Map(targets.map((target) => [target.id, target])),
+    [targets],
+  )
+
+  const dateKeys = useMemo(() => {
+    const batchDates = lineageGroups.flatMap((group) =>
+      group.batches.map((batch) => batch.archive_date).filter(Boolean),
+    )
+    const todayStr = dayjs().format('YYYY-MM-DD')
+    const anchorStr = batchDates.length
+      ? (batchDates.sort().at(-1)! > todayStr ? batchDates.sort().at(-1)! : todayStr)
+      : todayStr
+    const anchor = dayjs(anchorStr)
+    const count = Math.max(1, Math.min(days, 30))
+    return Array.from({ length: count }, (_, idx) =>
+      anchor.subtract(count - 1 - idx, 'day').format('YYYY-MM-DD'),
+    )
+  }, [days, lineageGroups])
+
+  const rows = useMemo<MatrixRowEntry[]>(() => {
+    const result: MatrixRowEntry[] = []
+    const coveredIds = new Set<number>()
+    const dateSet = new Set(dateKeys)
+
+    for (const group of lineageGroups) {
+      coveredIds.add(group.build_target_id)
+      const buildCells: Record<string, MatrixCellEntry> = {}
+      for (const batch of group.batches) {
+        if (!dateSet.has(batch.archive_date)) continue
+        const mapped = mapRunStatusToGlyph(batch.build_run.status)
+        buildCells[batch.archive_date] = {
+          status: batch.build_run.status,
+          glyph: batch.archived ? 'verified' : mapped.glyph,
+          tone: mapped.tone,
+          runId: batch.build_run.github_run_id,
+          url: batch.build_run.url,
+          archived: batch.archived,
+        }
+      }
+      result.push({
+        key: `build-${group.build_target_id}`,
+        targetId: group.build_target_id,
+        label: group.workflow_name,
+        chip: null,
+        isChild: false,
+        cells: buildCells,
+      })
+
+      const childMap = new Map<number, { name: string; chip: string | null }>()
+      for (const child of group.children) {
+        childMap.set(child.target_id, { name: child.workflow_name, chip: child.image_target })
+      }
+      for (const batch of group.batches) {
+        for (const smoke of batch.smoke_runs ?? []) {
+          if (!childMap.has(smoke.target_id)) {
+            childMap.set(smoke.target_id, { name: smoke.workflow_name, chip: smoke.image_target })
+          }
+        }
+      }
+
+      for (const [childId, meta] of childMap.entries()) {
+        coveredIds.add(childId)
+        const smokeCells: Record<string, MatrixCellEntry> = {}
+        for (const batch of group.batches) {
+          if (!dateSet.has(batch.archive_date)) continue
+          const smoke = (batch.smoke_runs ?? []).find((item) => item.target_id === childId)
+          if (!smoke) continue
+          const mapped = mapRunStatusToGlyph(smoke.status, smoke.success)
+          smokeCells[batch.archive_date] = {
+            status: smoke.status,
+            glyph: mapped.glyph,
+            tone: mapped.tone,
+            runId: smoke.github_run_id,
+            url: smoke.url,
+          }
+        }
+        result.push({
+          key: `smoke-${childId}`,
+          targetId: childId,
+          label: meta.name,
+          chip: meta.chip,
+          isChild: true,
+          cells: smokeCells,
+        })
+      }
+    }
+
+    for (const target of targets) {
+      if (coveredIds.has(target.id)) continue
+      const cells: Record<string, MatrixCellEntry> = {}
+      if (target.latest_run?.created_at) {
+        const d = dayjs(target.latest_run.created_at).format('YYYY-MM-DD')
+        if (dateSet.has(d)) {
+          const mapped = mapRunStatusToGlyph(target.latest_run.status)
+          cells[d] = {
+            status: target.latest_run.status,
+            glyph: mapped.glyph,
+            tone: mapped.tone,
+            runId: target.latest_run.github_run_id,
+            url: target.latest_run.url,
+          }
+        }
+      }
+      result.push({
+        key: `target-${target.id}`,
+        targetId: target.id,
+        label: target.workflow_name,
+        chip: target.image_target,
+        isChild: target.target_kind === 'smoke' && !!target.parent_target_id,
+        cells,
+      })
+    }
+
+    return result
+  }, [dateKeys, lineageGroups, targets])
+
+  if (!loading && rows.length === 0) return null
+
+  const compact = dateKeys.length > 14
+
+  return (
+    <section className="ws-section-card ibm-matrix-card" aria-label={`近 ${days} 天目标运行状态矩阵`}>
+      <header className="ws-section-header">
+        <div className="ws-section-header__copy">
+          <h3 className="ws-section-title">近 {days} 天目标运行矩阵</h3>
+        </div>
+        <div className="ws-section-actions ibm-matrix-legend">
+          <GeometricStatusGlyph status="supported" size={12} label="成功" />
+          <GeometricStatusGlyph status="unsupported" size={12} label="失败" />
+          <GeometricStatusGlyph status="partial" size={12} label="进行中" />
+          <GeometricStatusGlyph status="empty" size={12} label="取消/跳过" />
+          <GeometricStatusGlyph status="untested" size={12} label="无记录" />
+        </div>
+      </header>
+      <div className="ws-section-body" style={{ paddingBlock: 10 }}>
+        {loading && rows.length === 0 ? (
+          <div style={{ padding: '18px 0', textAlign: 'center' }}><Spin size="small" /></div>
+        ) : (
+          <div className="ibm-matrix-scroll">
+            <table className="ibm-matrix-table">
+              <thead>
+                <tr>
+                  <th className="ibm-matrix-name-col">监控目标</th>
+                  {dateKeys.map((date) => (
+                    <th key={date} title={date}>{date.slice(5)}</th>
+                  ))}
+                  <th className="ibm-matrix-stat-col">通过</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const target = targetById.get(row.targetId)
+                  let totalActive = 0
+                  let passedCount = 0
+                  for (const date of dateKeys) {
+                    const cell = row.cells[date]
+                    if (cell) {
+                      totalActive += 1
+                      if (cell.tone === 'success') passedCount += 1
+                    }
+                  }
+                  return (
+                    <tr key={row.key} className="ibm-matrix-row">
+                      <td className="ibm-matrix-name-col">
+                        <Tooltip title={row.label}>
+                          <button
+                            type="button"
+                            className={`ibm-matrix-target-btn${row.isChild ? ' is-child' : ''}`}
+                            onClick={() => { if (target) onSelectTarget(target) }}
+                            disabled={!target}
+                          >
+                            {row.chip && (
+                              <Tag color="purple" style={{ margin: 0, fontSize: 11, lineHeight: '16px', paddingInline: 5 }}>
+                                {row.chip.toUpperCase()}
+                              </Tag>
+                            )}
+                            <span className="ibm-matrix-target-label">{row.label}</span>
+                          </button>
+                        </Tooltip>
+                      </td>
+                      {dateKeys.map((date) => {
+                        const cell = row.cells[date]
+                        const glyph: GeometricStatus = cell?.glyph ?? 'untested'
+                        const tone = cell?.tone ?? 'neutral'
+                        const statusText = cell?.status
+                          ? (RUN_STATUS_ZH[cell.status] ?? cell.status)
+                          : '无运行记录'
+                        const tipText = `${row.label} · ${date} · ${statusText}${cell?.archived ? '（已归档）' : ''}${cell?.runId ? ` (#${cell.runId})` : ''}`
+                        const canClick = !!(cell?.url || target)
+                        const cellClass = `ibm-matrix-cell${compact ? ' is-compact' : ''}${canClick ? ' is-clickable' : ''}`
+                        return (
+                          <td key={date}>
+                            <Tooltip title={tipText}>
+                              {cell?.url ? (
+                                <a
+                                  href={cell.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className={cellClass}
+                                  data-tone={tone}
+                                  aria-label={tipText}
+                                >
+                                  <GeometricStatusGlyph status={glyph} size={compact ? 11 : 13} />
+                                </a>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className={cellClass}
+                                  data-tone={tone}
+                                  aria-label={tipText}
+                                  disabled={!target}
+                                  onClick={() => { if (target) onSelectTarget(target) }}
+                                >
+                                  <GeometricStatusGlyph status={glyph} size={compact ? 11 : 13} />
+                                </button>
+                              )}
+                            </Tooltip>
+                          </td>
+                        )
+                      })}
+                      <td className="ibm-matrix-stat-col">
+                        {totalActive > 0 ? `${passedCount}/${totalActive}` : '—'}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+})
 
 interface AnalysisTarget {
   targetId: number
@@ -416,6 +827,7 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
   onRefreshParent: () => void
 }) {
   const can = usePermissions()
+  const { message } = App.useApp()
   const canAnalyze = can('image.monitor.analyze')
   const queryClient = useQueryClient()
   const [runBranch, setRunBranch] = useState<string | undefined>()
@@ -650,34 +1062,37 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
       {
         title: 'Job 统计',
         key: 'job_summary',
-        width: 260,
+        width: 280,
         render: (_, r) => {
           const s = r.job_summary ?? {}
-          const chip = (icon: string, value: number | undefined, color: string, label: string) => (
+          const chip = (icon: ReactNode, value: number | undefined, color: string, label: string) => (
             <Tooltip title={label}>
               <span
                 style={{
-                  display: 'inline-block',
-                  padding: '0 5px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '1px 6px',
                   borderRadius: 4,
-                  background: `color-mix(in srgb, ${color} 12%, transparent)`,
+                  background: `color-mix(in oklab, ${color} 12%, transparent)`,
                   color,
                   fontWeight: 600,
                   fontVariantNumeric: 'tabular-nums',
                   whiteSpace: 'nowrap',
                 }}
               >
-                {icon} {value ?? 0}
+                {icon}
+                <span>{value ?? 0}</span>
               </span>
             </Tooltip>
           )
           return (
             <Space size={6} style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-              {chip('📦', s.total, 'var(--text-secondary)', '总 Job')}
-              {chip('✅', s.success, 'var(--status-success)', '成功')}
-              {chip('❌', s.failure, 'var(--status-danger)', '失败')}
-              {chip('⏭', s.skipped, 'var(--text-tertiary)', '跳过')}
-              {chip('➖', s.other, 'var(--status-warning)', '其他')}
+              {chip(<AppstoreOutlined style={{ fontSize: 12 }} />, s.total, 'var(--text-secondary)', '总 Job')}
+              {chip(<GeometricStatusGlyph status="supported" size={12} ariaLabel="成功" />, s.success, 'var(--success-ink)', '成功')}
+              {chip(<GeometricStatusGlyph status="unsupported" size={12} ariaLabel="失败" />, s.failure, 'var(--danger-ink)', '失败')}
+              {chip(<GeometricStatusGlyph status="empty" size={12} ariaLabel="跳过" />, s.skipped, 'var(--text-tertiary)', '跳过')}
+              {chip(<GeometricStatusGlyph status="partial" size={12} ariaLabel="其他" />, s.other, 'var(--warning-ink)', '其他')}
             </Space>
           )
         },
@@ -700,7 +1115,7 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
         r.status === 'failure' ||
         r.status === 'timed_out' ||
         r.status === 'startup_failure'
-          ? { background: 'color-mix(in srgb, var(--status-danger) 12%, transparent)' }
+          ? { background: 'color-mix(in oklab, var(--status-danger) 12%, transparent)' }
           : undefined,
     }),
     [],
@@ -809,7 +1224,7 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
         onCancel={() => setImageRun(null)}
         footer={null}
         width="min(96vw, 1560px)"
-        destroyOnClose
+        destroyOnHidden
       >
         {publicationQuery.isLoading ? (
           <div style={{ padding: '32px 0', textAlign: 'center' }}>
@@ -959,18 +1374,18 @@ const AlertDetailDrawer = memo(function AlertDetailDrawer({
           </Descriptions>
 
           {!!Object.keys(summary).length && (
-            <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
+            <div className="ws-kpi-band ws-kpi-band--cols-5" style={{ marginBottom: 16 }} aria-label="Job 执行统计">
               {([
-                ['total', '总 Job', 'var(--brand-600)'],
-                ['success', '成功', 'var(--status-success)'],
-                ['failure', '失败', 'var(--status-danger)'],
-                ['skipped', '跳过', 'var(--text-tertiary)'],
-                ['other', '其他', 'var(--status-warning)'],
-              ] as const).map(([key, label, color]) => (
-                <Card size="small" key={key} style={{ flex: 1, height: '100%', textAlign: 'center' }}>
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{label}</div>
-                  <div style={{ fontSize: 20, fontWeight: 600, color, fontVariantNumeric: 'tabular-nums' }}>{summary[key] ?? 0}</div>
-                </Card>
+                ['total', '总 Job', 'ws-kpi-item--brand ws-kpi-item--quiet'],
+                ['success', '成功', 'ws-kpi-item--success ws-kpi-item--quiet'],
+                ['failure', '失败', (summary.failure ?? 0) > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--success ws-kpi-item--quiet'],
+                ['skipped', '跳过', 'ws-kpi-item--quiet'],
+                ['other', '其他', (summary.other ?? 0) > 0 ? 'ws-kpi-item--warning' : 'ws-kpi-item--quiet'],
+              ] as const).map(([key, label, toneClass]) => (
+                <div className={`ws-kpi-item ${toneClass}`} key={key} style={{ padding: '10px 12px', alignItems: 'center' }}>
+                  <span className="ws-kpi-label"><span className="ws-kpi-dot" />{label}</span>
+                  <span className="ws-kpi-value" style={{ fontSize: 20 }}>{summary[key] ?? 0}</span>
+                </div>
               ))}
             </div>
           )}
@@ -1055,6 +1470,7 @@ const CronBuilderModal = memo(function CronBuilderModal({
   onCancel: () => void
   onApply: (cron: string) => void
 }) {
+  const { message } = App.useApp()
   const [cronForm] = Form.useForm()
   const cronFrequency = Form.useWatch('frequency', cronForm)
   const cronValues = Form.useWatch([], cronForm)
@@ -1088,7 +1504,7 @@ const CronBuilderModal = memo(function CronBuilderModal({
       onCancel={onCancel}
       onOk={handleOk}
       okText="应用"
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={cronForm} layout="vertical" onValuesChange={() => cronForm.validateFields().catch(() => undefined)}>
         <Form.Item name="frequency" label="执行频率" rules={[{ required: true }]}>
@@ -1193,7 +1609,7 @@ const RunAnalysisModal = memo(function RunAnalysisModal({
       footer={null}
       width={780}
       zIndex={1100}
-      destroyOnClose
+      destroyOnHidden
     >
       {analysisQuery.isLoading && !analysis ? (
         <div style={{ padding: 32, textAlign: 'center' }}>
@@ -1487,7 +1903,7 @@ const RunAttemptsModal = memo(function RunAttemptsModal({
       onCancel={onClose}
       footer={null}
       width={1020}
-      destroyOnClose
+      destroyOnHidden
     >
       <Table
         size="small"
@@ -1504,6 +1920,7 @@ const RunAttemptsModal = memo(function RunAttemptsModal({
 
 export default function ImageBuildMonitor() {
   const can = usePermissions()
+  const { message } = App.useApp()
   const canEdit = can('image.monitor.edit')
   const canDelete = can('image.monitor.delete')
   const canHandle = can('image.monitor.handle')
@@ -1537,6 +1954,10 @@ export default function ImageBuildMonitor() {
   const overviewQuery = useQuery({
     queryKey: ['image-build-monitor-overview', days],
     queryFn: () => getOverview(days),
+  })
+  const lineageQuery = useQuery({
+    queryKey: ['image-build-monitor-lineage', days],
+    queryFn: () => getLineage(days),
   })
   const githubStatusQuery = useQuery({
     queryKey: ['image-build-monitor-github-status'],
@@ -2230,75 +2651,48 @@ export default function ImageBuildMonitor() {
         />
       )}
 
-      {overview && <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
-        <Col xs={12} md={8} lg={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title="监控目标"
-              value={overview?.targets_total ?? 0}
-              suffix={`/ ${overview?.targets_enabled ?? 0} 启用`}
-              valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
-            />
-          </Card>
-        </Col>
-        <Col xs={12} md={8} lg={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title={`近 ${days} 天运行`}
-              value={overview?.runs_total ?? 0}
-              valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
-            />
-          </Card>
-        </Col>
-        <Col xs={12} md={8} lg={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title="失败运行"
-              value={overview?.failed_runs ?? 0}
-              valueStyle={{
-                color: (overview?.failed_runs ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            />
-          </Card>
-        </Col>
-        <Col xs={12} md={8} lg={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title="定时未触发"
-              value={overview?.by_type?.missing ?? 0}
-              valueStyle={{
-                color: (overview?.by_type?.missing ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            />
-          </Card>
-        </Col>
-        <Col xs={12} md={8} lg={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title="执行卡住"
-              value={overview?.by_type?.stuck ?? 0}
-              valueStyle={{
-                color: (overview?.by_type?.stuck ?? 0) > 0 ? 'var(--status-warning)' : 'var(--status-success)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            />
-          </Card>
-        </Col>
-        <Col xs={12} md={8} lg={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title="未恢复告警"
-              value={overview?.unresolved_alerts ?? 0}
-              valueStyle={{
-                color: (overview?.unresolved_alerts ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            />
-          </Card>
-        </Col>
-      </Row>}
+      {overview && (
+        <section className="ws-kpi-band ws-kpi-band--cols-6" style={{ marginBottom: 20 }} aria-label="镜像构建监控核心指标">
+          <div className="ws-kpi-item ws-kpi-item--brand ws-kpi-item--quiet">
+            <span className="ws-kpi-label"><span className="ws-kpi-dot" />监控目标</span>
+            <span className="ws-kpi-value">{overview.targets_total ?? 0}</span>
+            <span className="ws-kpi-meta">启用 {overview.targets_enabled ?? 0}</span>
+          </div>
+          <div className="ws-kpi-item ws-kpi-item--brand ws-kpi-item--quiet">
+            <span className="ws-kpi-label"><span className="ws-kpi-dot" />近 {days} 天运行</span>
+            <span className="ws-kpi-value">{overview.runs_total ?? 0}</span>
+            <span className="ws-kpi-meta">全部触发</span>
+          </div>
+          <div className={`ws-kpi-item ${(overview.failed_runs ?? 0) > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--success ws-kpi-item--quiet'}`}>
+            <span className="ws-kpi-label"><span className="ws-kpi-dot" />失败运行</span>
+            <span className="ws-kpi-value">{overview.failed_runs ?? 0}</span>
+            <span className="ws-kpi-meta">{(overview.failed_runs ?? 0) > 0 ? '需排查' : '运行健康'}</span>
+          </div>
+          <div className={`ws-kpi-item ${(overview.by_type?.missing ?? 0) > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--success ws-kpi-item--quiet'}`}>
+            <span className="ws-kpi-label"><span className="ws-kpi-dot" />定时未触发</span>
+            <span className="ws-kpi-value">{overview.by_type?.missing ?? 0}</span>
+            <span className="ws-kpi-meta">{(overview.by_type?.missing ?? 0) > 0 ? '调度遗漏' : '调度正常'}</span>
+          </div>
+          <div className={`ws-kpi-item ${(overview.by_type?.stuck ?? 0) > 0 ? 'ws-kpi-item--warning' : 'ws-kpi-item--success ws-kpi-item--quiet'}`}>
+            <span className="ws-kpi-label"><span className="ws-kpi-dot" />执行卡住</span>
+            <span className="ws-kpi-value">{overview.by_type?.stuck ?? 0}</span>
+            <span className="ws-kpi-meta">{(overview.by_type?.stuck ?? 0) > 0 ? '超时风险' : '无卡顿'}</span>
+          </div>
+          <div className={`ws-kpi-item ${(overview.unresolved_alerts ?? 0) > 0 ? 'ws-kpi-item--danger' : 'ws-kpi-item--success ws-kpi-item--quiet'}`}>
+            <span className="ws-kpi-label"><span className="ws-kpi-dot" />未恢复告警</span>
+            <span className="ws-kpi-value">{overview.unresolved_alerts ?? 0}</span>
+            <span className="ws-kpi-meta">{(overview.unresolved_alerts ?? 0) > 0 ? '待处理' : '已清零'}</span>
+          </div>
+        </section>
+      )}
+
+      <RunStatusMatrixStrip
+        days={days}
+        lineageGroups={lineageQuery.data?.items ?? []}
+        targets={targets}
+        loading={lineageQuery.isLoading && targetsQuery.isLoading}
+        onSelectTarget={openRuns}
+      />
 
       <Card
         size="small"
@@ -2477,7 +2871,7 @@ export default function ImageBuildMonitor() {
         confirmLoading={saveMutation.isPending}
         width={880}
         styles={{ body: { overflowX: 'hidden' } }}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form
           form={form}
@@ -2760,7 +3154,7 @@ export default function ImageBuildMonitor() {
         onOk={() => emailForm.submit()}
         confirmLoading={testEmailMutation.isPending}
         okText="发送测试邮件"
-        destroyOnClose
+        destroyOnHidden
       >
         <Alert
           type="info"
@@ -2812,7 +3206,7 @@ export default function ImageBuildMonitor() {
         onCancel={() => setPreview(null)}
         footer={null}
         width={1000}
-        destroyOnClose
+        destroyOnHidden
       >
         <Alert
           type="info"

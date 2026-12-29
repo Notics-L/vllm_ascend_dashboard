@@ -4,6 +4,8 @@ import type { ColumnsType } from 'antd/es/table'
 import { ReloadOutlined } from '@ant-design/icons'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { LoadingState, RefreshProgress } from '../../components/LoadingFeedback'
+import { BulletTrack, SegmentedRatioBar } from '../../components/charts/primitives'
+import { useChartPalette } from '../../utils/chartPalette'
 import {
   getRunnerPools,
   type RunnerRepositoryPool,
@@ -15,6 +17,7 @@ const { Text } = Typography
 const tabularCell = () => ({ style: { fontVariantNumeric: 'tabular-nums' } })
 
 const ScaleSetTable = ({ scaleSets }: { scaleSets: RunnerScaleSetSummary[] }) => {
+  const palette = useChartPalette()
   const columns: ColumnsType<RunnerScaleSetSummary> = [
     {
       title: '集群 / 命名空间',
@@ -30,7 +33,7 @@ const ScaleSetTable = ({ scaleSets }: { scaleSets: RunnerScaleSetSummary[] }) =>
     {
       title: 'Scale Set / Runs-on 标签',
       key: 'labels',
-      width: 360,
+      width: 340,
       render: (_, record) => (
         <Space direction="vertical" size={2}>
           <Text>{record.pool_name}</Text>
@@ -49,7 +52,7 @@ const ScaleSetTable = ({ scaleSets }: { scaleSets: RunnerScaleSetSummary[] }) =>
     {
       title: '容量范围',
       key: 'capacity',
-      width: 100,
+      width: 96,
       align: 'right',
       onCell: tabularCell,
       render: (_, record) => `${record.min_runners} - ${record.max_runners}`,
@@ -57,32 +60,68 @@ const ScaleSetTable = ({ scaleSets }: { scaleSets: RunnerScaleSetSummary[] }) =>
     {
       title: '当前',
       key: 'current',
-      width: 120,
+      width: 92,
       align: 'right',
       onCell: tabularCell,
       render: (_, record) => `${record.active} / ${record.total}`,
     },
     {
-      title: '运行 / 空闲 / 等待',
+      title: '状态分布 (运行/空闲/等待/离线)',
       key: 'states',
-      width: 150,
-      align: 'right',
+      width: 210,
       onCell: tabularCell,
-      render: (_, record) => `${record.busy} / ${record.idle} / ${record.pending}`,
+      render: (_, record) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 164 }}>
+          <SegmentedRatioBar
+            height={8}
+            minSlicePx={4}
+            inlineLabelMinPct={101}
+            ariaLabel={`${record.pool_name} Runner 状态分布`}
+            segments={[
+              { key: 'busy', label: '运行中', value: record.busy, color: palette.brand, tone: 'brand' },
+              { key: 'idle', label: '空闲', value: record.idle, color: palette.neutral, tone: 'neutral' },
+              { key: 'pending', label: '等待调度', value: record.pending, color: palette.warning, tone: 'warning' },
+              { key: 'offline', label: '离线', value: record.offline, color: palette.danger, tone: 'danger' },
+            ]}
+          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, fontSize: 11, color: 'var(--text-tertiary)' }}>
+            <span>运行 {record.busy}</span>
+            <span>空闲 {record.idle}</span>
+            <span>等待 {record.pending}</span>
+            {record.offline > 0 ? <span style={{ color: 'var(--danger-ink)' }}>离线 {record.offline}</span> : null}
+          </div>
+        </div>
+      ),
     },
     {
       title: 'Phase',
       dataIndex: 'phase',
-      width: 100,
-      render: (value: string | null) => <Tag color={value === 'running' ? 'green' : value === 'outdated' ? 'red' : 'gold'}>{value || '-'}</Tag>,
+      width: 96,
+      render: (value: string | null) => <Tag bordered={false} color={value === 'running' ? 'green' : value === 'outdated' ? 'red' : 'gold'}>{value || '-'}</Tag>,
     },
     {
       title: '忙碌率',
       dataIndex: 'utilization',
-      width: 90,
-      align: 'right',
+      width: 150,
       onCell: tabularCell,
-      render: (value: number) => `${Number(value || 0).toFixed(1)}%`,
+      render: (value: number, record) => {
+        const util = Number(value || 0)
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 116 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: util >= 90 ? 'var(--danger-ink)' : 'var(--text-primary)' }}>
+              {util.toFixed(1)}%
+            </span>
+            <BulletTrack
+              value={util}
+              max={100}
+              ticks={[75, 90]}
+              tone={util >= 90 ? 'danger' : util >= 75 ? 'warning' : 'brand'}
+              height={7}
+              ariaLabel={`${record.pool_name} 忙碌率 ${util.toFixed(1)}%`}
+            />
+          </div>
+        )
+      },
     },
   ]
   return (
@@ -92,7 +131,7 @@ const ScaleSetTable = ({ scaleSets }: { scaleSets: RunnerScaleSetSummary[] }) =>
       dataSource={scaleSets}
       columns={columns}
       pagination={false}
-      scroll={{ x: 1140 }}
+      scroll={{ x: 1220 }}
     />
   )
 }
@@ -104,6 +143,7 @@ export default function PoolsTab({
   active: boolean
   onNavigate: (tab: string, params?: Record<string, string>) => void
 }) {
+  const palette = useChartPalette()
   const [keyword, setKeyword] = useState('')
   const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['runner-pools'],
@@ -125,12 +165,12 @@ export default function PoolsTab({
     {
       title: '仓库',
       dataIndex: 'repository',
-      width: 250,
+      width: 240,
       ellipsis: true,
       render: (repository: string, record) => (
         <Space direction="vertical" size={0}>
           <RunnerLink repository={repository} />
-          <Text type="secondary">
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
             {record.scale_sets.length} 个实时 Scale Set
             {record.routes ? ` · ${record.routes} 条台账路由` : ''}
           </Text>
@@ -140,7 +180,7 @@ export default function PoolsTab({
     {
       title: '配置范围',
       key: 'configured',
-      width: 120,
+      width: 108,
       align: 'right',
       onCell: tabularCell,
       render: (_, record) => (
@@ -151,25 +191,78 @@ export default function PoolsTab({
         </Tooltip>
       ),
     },
-    { title: '活跃', dataIndex: 'active', width: 72, align: 'right', onCell: tabularCell },
-    { title: '运行', dataIndex: 'busy', width: 72, align: 'right', onCell: tabularCell },
-    { title: '空闲', dataIndex: 'idle', width: 72, align: 'right', onCell: tabularCell },
-    { title: '等待', dataIndex: 'pending', width: 72, align: 'right', onCell: tabularCell },
+    { title: '活跃', dataIndex: 'active', width: 68, align: 'right', onCell: tabularCell },
+    {
+      title: '状态分布 (运行/空闲/等待/离线)',
+      key: 'state_distribution',
+      width: 224,
+      onCell: tabularCell,
+      render: (_, record) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 180 }}>
+          <SegmentedRatioBar
+            height={10}
+            minSlicePx={4}
+            inlineLabelMinPct={101}
+            ariaLabel={`${record.repository} Runner 状态分布`}
+            segments={[
+              { key: 'busy', label: '运行中', value: record.busy, color: palette.brand, tone: 'brand' },
+              { key: 'idle', label: '空闲', value: record.idle, color: palette.neutral, tone: 'neutral' },
+              { key: 'pending', label: '等待调度', value: record.pending, color: palette.warning, tone: 'warning' },
+              { key: 'offline', label: '离线', value: record.offline, color: palette.danger, tone: 'danger' },
+            ]}
+          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, fontSize: 11, color: 'var(--text-tertiary)' }}>
+            <span>运行 {record.busy}</span>
+            <span>空闲 {record.idle}</span>
+            <span>等待 {record.pending}</span>
+            {record.offline > 0 ? <span style={{ color: 'var(--danger-ink)' }}>离线 {record.offline}</span> : null}
+          </div>
+        </div>
+      ),
+    },
     {
       title: '排队 Job',
       dataIndex: 'queued_jobs',
-      width: 86,
+      width: 82,
       align: 'right',
       onCell: tabularCell,
-      render: (value: number) => value ? <Text style={{ color: 'var(--status-warning)' }}>{value}</Text> : 0,
+      render: (value: number) => (
+        value > 0
+          ? <strong style={{ color: 'var(--danger-ink)' }}>{value}</strong>
+          : <Text type="secondary">0</Text>
+      ),
     },
     {
       title: '忙碌率',
       dataIndex: 'utilization',
-      width: 90,
-      align: 'right',
+      width: 186,
       onCell: tabularCell,
-      render: (value: number) => `${Number(value || 0).toFixed(1)}%`,
+      render: (value: number, record) => {
+        const util = Number(value || 0)
+        const baseCapacity = Math.max(record.active || 0, record.configured_runners || 0, 1)
+        const overhangVal = record.queued_jobs > 0
+          ? Math.max(10, (record.queued_jobs / baseCapacity) * 100)
+          : undefined
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 140 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 12 }}>
+              <strong style={{ color: util >= 90 ? 'var(--danger-ink)' : 'var(--text-primary)' }}>{util.toFixed(1)}%</strong>
+              {record.queued_jobs > 0 ? (
+                <span style={{ fontSize: 11, color: 'var(--danger-ink)' }}>+{record.queued_jobs}q</span>
+              ) : null}
+            </div>
+            <BulletTrack
+              value={util}
+              max={100}
+              ticks={[75, 90]}
+              overhang={overhangVal}
+              tone={util >= 90 ? 'danger' : util >= 75 ? 'warning' : 'brand'}
+              height={7}
+              ariaLabel={`${record.repository} 忙碌率 ${util.toFixed(1)}%`}
+            />
+          </div>
+        )
+      },
     },
     {
       title: '目标集群',

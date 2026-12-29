@@ -136,16 +136,16 @@
 }
 
 [data-workspace-theme="realDark"] .log-list-container {
-  background: color-mix(in srgb, var(--surface-canvas) 35%, var(--surface-raised));
+  background: color-mix(in oklab, var(--surface-canvas) 35%, var(--surface-raised));
 }
 
 [data-workspace-theme="realDark"] .source-stat .count {
-  background: color-mix(in srgb, var(--surface-canvas) 55%, var(--surface-subtle));
+  background: color-mix(in oklab, var(--surface-canvas) 55%, var(--surface-subtle));
   border-color: var(--border-subtle);
 }
 
 [data-workspace-theme="realDark"] .log-list-container:focus-visible {
-  outline-color: color-mix(in srgb, var(--brand-500, #7cb3ff) 85%, #ffffff);
+  outline-color: color-mix(in oklab, var(--brand-500, #7cb3ff) 85%, #ffffff);
 }
 
 @container ws-scope (max-width: 860px) {

@@ -63,9 +63,9 @@ function TimelineNode({
             width: 76,
             height: 36,
             lineHeight: '32px',
-            background: `color-mix(in srgb, ${nodeColor} 14%, var(--surface-raised))`,
+            background: `color-mix(in oklab, ${nodeColor} 14%, var(--surface-raised))`,
             color: nodeColor,
-            border: `1.5px solid color-mix(in srgb, ${nodeColor} 45%, transparent)`,
+            border: `1.5px solid color-mix(in oklab, ${nodeColor} 45%, transparent)`,
             borderRadius: 6,
             fontWeight: 700,
             fontSize: 13,
@@ -584,7 +584,7 @@ export function JobHistoryWorkspace({ job, workflowName }: { job: CIJob; workflo
                   height: 3,
                   borderRadius: 2,
                   background: 'var(--brand-600)',
-                  boxShadow: '0 2px 6px color-mix(in srgb, var(--brand-600) 32%, transparent)',
+                  boxShadow: '0 2px 6px color-mix(in oklab, var(--brand-600) 32%, transparent)',
                   zIndex: 1,
                 }}
               />

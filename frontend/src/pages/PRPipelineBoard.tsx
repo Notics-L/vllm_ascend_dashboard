@@ -2,34 +2,36 @@ import { usePermissions } from '../hooks/usePermissions'
 import { responseErrorText } from '../utils/requestError'
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Card, Tabs, Table, Tag, Space, message, Spin, Typography, Avatar, Tooltip, Badge, Select, Input, Empty } from 'antd'
+import { Button, Card, Tabs, Table, Tag, Space, message, Spin, Typography, Avatar, Tooltip, Badge, Select, Input, Empty, Segmented } from 'antd'
 import { LoadingRing, LoadingState } from '../components/LoadingFeedback'
 import { PullRequestOutlined, SyncOutlined, DashboardOutlined, AppstoreOutlined, UnorderedListOutlined, BarChartOutlined, TeamOutlined, ClockCircleOutlined, BranchesOutlined, CloseCircleOutlined, EditOutlined, InfoCircleOutlined, ArrowRightOutlined } from '@ant-design/icons'
 import * as hooks from '../hooks/usePRPipeline'
 import type { PullRequestResponse, PRPipelineContributor } from '../services/prPipeline'
 import dayjs from 'dayjs'
 import { useChartPalette, chartTooltipStyle, type ChartPalette } from '../utils/chartPalette'
+import { BulletTrack, InlineSparkline, RangeWhisker, SegmentedRatioBar } from '../components/charts/primitives'
+import { EChartBox, type EChartsOption } from '../components/charts/EChartBox'
 import './PRPipelineBoard.css'
-import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer, ReferenceLine, Cell } from 'recharts'
+import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, ReferenceLine, Cell } from 'recharts'
 
 const { Text } = Typography
 
 const PIPELINE_STAGE_COLORS: Record<string, string> = {
   submitted: 'default',
   reviewing: 'processing',
-  approved: 'success',
+  approved: 'cyan',
   ci_running: 'warning',
-  ci_passed: 'lime',
+  ci_passed: 'success',
   ci_failed: 'error',
-  merging: 'purple',
-  merged: 'cyan',
+  merging: 'blue',
+  merged: 'geekblue',
   closed: 'default',
 }
 
 const STATE_COLORS: Record<string, string> = {
   open: 'blue',
-  merged: 'green',
-  closed: 'red',
+  merged: 'geekblue',
+  closed: 'default',
 }
 
 const REVIEW_STATUS_COLORS: Record<string, string> = {
@@ -211,7 +213,7 @@ const BACKLOG_STATUS_LABELS: Record<'success' | 'warning' | 'danger', string> = 
   danger: '积压',
 }
 
-const ACTIVE_PIPELINE_STAGES = new Set([
+const ACTIVE_STAGE_ORDER = [
   'submitted',
   'reviewing',
   'approved',
@@ -219,58 +221,378 @@ const ACTIVE_PIPELINE_STAGES = new Set([
   'ci_passed',
   'ci_failed',
   'merging',
-])
+] as const
+
+type ActiveStageKey = (typeof ACTIVE_STAGE_ORDER)[number]
+type StageViewMode = 'mosaic' | 'sankey'
+
+const MAJOR_STAGE_THRESHOLD = 0.02
+
+interface ActiveStageEntry {
+  stage: ActiveStageKey
+  label: string
+  count: number
+  share: number
+}
+
+const SANKEY_LEAF_LABELS: Record<ActiveStageKey, string> = {
+  submitted: '已提交',
+  reviewing: '评审中',
+  approved: '已通过',
+  ci_running: 'CI 运行中',
+  ci_passed: 'CI 通过·待评审',
+  ci_failed: 'CI 失败',
+  merging: '合并中',
+}
+
+function formatSharePct(share: number): string {
+  const pct = share * 100
+  if (pct >= 0.1) return `${pct.toFixed(1)}%`
+  return pct > 0 ? '<0.1%' : '0%'
+}
+
+interface PipelineSankeyModel {
+  option: EChartsOption
+  nodeFilters: Map<string, DrillDownFilters>
+  linkFilters: Map<string, DrillDownFilters>
+}
+
+function buildPipelineSankeyModel(
+  dist: Record<string, number>,
+  activeTotal: number,
+  palette: ChartPalette,
+): PipelineSankeyModel {
+  const visualFloor = Math.max(1, Math.round(activeTotal * 0.032))
+  const visualWeight = (count: number) => Math.max(count, visualFloor)
+
+  const passedLeaves: Array<{ stage: ActiveStageKey; count: number }> = (
+    ['ci_passed', 'merging'] as const
+  )
+    .map((stage) => ({ stage, count: dist[stage] ?? 0 }))
+    .filter((item) => item.count > 0)
+
+  const earlyLeaves: Array<{ stage: ActiveStageKey; count: number }> = (
+    ['submitted', 'reviewing', 'approved', 'ci_running'] as const
+  )
+    .map((stage) => ({ stage, count: dist[stage] ?? 0 }))
+    .filter((item) => item.count > 0)
+
+  const failedCount = dist.ci_failed ?? 0
+
+  const nodes: Array<{ name: string; depth: number; itemStyle: { color: string } }> = []
+  const links: Array<{ source: string; target: string; value: number }> = []
+  const nodeCounts = new Map<string, number>()
+  const linkCounts = new Map<string, number>()
+  const nodeFilters = new Map<string, DrillDownFilters>()
+  const linkFilters = new Map<string, DrillDownFilters>()
+
+  const addNode = (name: string, depth: number, realCount: number, color: string, filter: DrillDownFilters) => {
+    nodes.push({ name, depth, itemStyle: { color } })
+    nodeCounts.set(name, realCount)
+    nodeFilters.set(name, filter)
+  }
+
+  const addLink = (source: string, target: string, value: number, realCount: number, filter: DrillDownFilters) => {
+    links.push({ source, target, value })
+    const key = `${source}\u0000${target}`
+    linkCounts.set(key, realCount)
+    linkFilters.set(key, filter)
+  }
+
+  addNode('活跃 WIP', 0, activeTotal, palette.brand, { state: 'open' })
+
+  if (passedLeaves.length > 0) {
+    const groupReal = passedLeaves.reduce((sum, item) => sum + item.count, 0)
+    const groupVisual = passedLeaves.reduce((sum, item) => sum + visualWeight(item.count), 0)
+    const groupFilter: DrillDownFilters = { state: 'open', ci_status: 'success' }
+    addNode('CI 已通过', 1, groupReal, palette.success, groupFilter)
+    addLink('活跃 WIP', 'CI 已通过', groupVisual, groupReal, groupFilter)
+    for (const item of passedLeaves) {
+      const targetName = SANKEY_LEAF_LABELS[item.stage]
+      const leafFilter: DrillDownFilters = { pipeline_stage: item.stage, state: 'open' }
+      addNode(targetName, 2, item.count, stageColorFromPalette(item.stage, palette), leafFilter)
+      addLink('CI 已通过', targetName, visualWeight(item.count), item.count, leafFilter)
+    }
+  }
+
+  if (earlyLeaves.length > 0) {
+    const groupReal = earlyLeaves.reduce((sum, item) => sum + item.count, 0)
+    const groupVisual = earlyLeaves.reduce((sum, item) => sum + visualWeight(item.count), 0)
+    const groupFilter: DrillDownFilters = { state: 'open' }
+    addNode('前期 / 运行', 1, groupReal, palette.info, groupFilter)
+    addLink('活跃 WIP', '前期 / 运行', groupVisual, groupReal, groupFilter)
+    for (const item of earlyLeaves) {
+      const targetName = SANKEY_LEAF_LABELS[item.stage]
+      const leafFilter: DrillDownFilters = { pipeline_stage: item.stage, state: 'open' }
+      addNode(targetName, 2, item.count, stageColorFromPalette(item.stage, palette), leafFilter)
+      addLink('前期 / 运行', targetName, visualWeight(item.count), item.count, leafFilter)
+    }
+  }
+
+  // Place CI 阻断 -> CI 失败 last so failed flow drops cleanly downward in Ascend red
+  if (failedCount > 0) {
+    const failedVisual = visualWeight(failedCount)
+    const failedFilter: DrillDownFilters = { pipeline_stage: 'ci_failed', state: 'open' }
+    addNode('CI 阻断', 1, failedCount, palette.danger, failedFilter)
+    addLink('活跃 WIP', 'CI 阻断', failedVisual, failedCount, failedFilter)
+    addNode(SANKEY_LEAF_LABELS.ci_failed, 2, failedCount, palette.danger, failedFilter)
+    addLink('CI 阻断', SANKEY_LEAF_LABELS.ci_failed, failedVisual, failedCount, failedFilter)
+  }
+
+  const option: EChartsOption = {
+    animation: false,
+    tooltip: {
+      trigger: 'item',
+      confine: true,
+      backgroundColor: palette.tooltipBg,
+      borderColor: palette.tooltipBorder,
+      borderWidth: 1,
+      padding: [8, 12],
+      extraCssText: 'border-radius:10px;font-variant-numeric:tabular-nums;',
+      textStyle: { color: palette.text, fontSize: 12.5 },
+      formatter: (params: unknown) => {
+        const item = params as {
+          dataType?: 'node' | 'edge'
+          name?: string
+          data?: { name?: string; source?: string; target?: string }
+        }
+        const isEdge = item.dataType === 'edge'
+        const source = item.data?.source ?? ''
+        const target = item.data?.target ?? ''
+        const nodeName = item.data?.name ?? item.name ?? ''
+        const count = isEdge
+          ? (linkCounts.get(`${source}\u0000${target}`) ?? 0)
+          : (nodeCounts.get(nodeName) ?? 0)
+        const pct = activeTotal > 0 ? ((count / activeTotal) * 100).toFixed(1) : '0.0'
+        const title = isEdge ? `${source} → ${target}` : nodeName
+        return `
+          <div style="font-variant-numeric:tabular-nums;line-height:1.5;">
+            <div style="font-weight:600;color:${palette.text};margin-bottom:2px;">${title}</div>
+            <div style="color:${palette.textSecondary};">
+              <strong style="color:${palette.text};">${count.toLocaleString()}</strong> 个活跃 PR · 占活跃 ${pct}%
+            </div>
+            <div style="color:${palette.textTertiary};font-size:11px;margin-top:2px;">点击下钻明细列表</div>
+          </div>
+        `
+      },
+    },
+    series: [
+      {
+        type: 'sankey',
+        left: 8,
+        right: 148,
+        top: 10,
+        bottom: 10,
+        nodeWidth: 10,
+        nodeGap: 14,
+        nodeAlign: 'justify',
+        layoutIterations: 0,
+        draggable: false,
+        emphasis: { focus: 'adjacency' },
+        lineStyle: {
+          color: 'gradient',
+          curveness: 0.45,
+          opacity: palette.isDark ? 0.42 : 0.34,
+        },
+        label: {
+          color: palette.text,
+          fontSize: 12,
+          formatter: (params: unknown) => {
+            const p = params as { name?: string; data?: { name?: string } }
+            const name = p.data?.name ?? p.name ?? ''
+            const count = nodeCounts.get(name) ?? 0
+            return `${name}  ${count.toLocaleString()}`
+          },
+        },
+        data: nodes,
+        links,
+      },
+    ],
+  }
+
+  return { option, nodeFilters, linkFilters }
+}
 
 const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab }: PeriodTabProps) {
   const { data, isLoading } = hooks.usePRPipelineOverview(period)
+  const { data: trendsData } = hooks.usePRPipelineTrends(period)
   const palette = useChartPalette()
+  const [stageView, setStageView] = useState<StageViewMode>('mosaic')
+  const [hoveredStage, setHoveredStage] = useState<string | null>(null)
 
   const stageStats = useMemo(() => {
-    const stages = Object.entries(data?.pipeline_stage_distribution ?? {})
-    const totalStageCount = stages.reduce((sum, [, count]) => sum + count, 0)
-    const activeStages = stages.filter(([stage]) => ACTIVE_PIPELINE_STAGES.has(stage))
-    const activeStageTotal = activeStages.reduce((sum, [, count]) => sum + count, 0)
-    const topActiveStage = activeStages.reduce<[string, number] | null>(
-      (best, curr) => (curr[1] > (best?.[1] ?? 0) ? curr : best),
+    const dist = data?.pipeline_stage_distribution ?? ({} as Record<string, number>)
+    const activeEntries: ActiveStageEntry[] = ACTIVE_STAGE_ORDER.map((stage) => ({
+      stage,
+      label: STAGE_LABELS[stage] || stage,
+      count: dist[stage] ?? 0,
+      share: 0,
+    }))
+    const activeStageTotal = activeEntries.reduce((sum, item) => sum + item.count, 0)
+    const normalizedActive = activeEntries.map((item) => ({
+      ...item,
+      share: activeStageTotal > 0 ? item.count / activeStageTotal : 0,
+    }))
+
+    const majorStages = normalizedActive
+      .filter((item) => item.count > 0 && item.share >= MAJOR_STAGE_THRESHOLD)
+      .sort((a, b) => b.count - a.count)
+
+    const microStages = normalizedActive.filter(
+      (item) => item.count === 0 || item.share < MAJOR_STAGE_THRESHOLD,
+    )
+
+    const topActiveStage = majorStages[0] ?? normalizedActive.reduce<ActiveStageEntry | null>(
+      (best, curr) => (curr.count > (best?.count ?? 0) ? curr : best),
       null,
     )
-    const ciFailedCount = data?.pipeline_stage_distribution?.ci_failed ?? 0
-    const bottleneckCount = (topActiveStage?.[1] ?? 0)
-      + (topActiveStage && topActiveStage[0] !== 'ci_failed' ? ciFailedCount : 0)
+    const ciFailedCount = dist.ci_failed ?? 0
+    const bottleneckCount = (topActiveStage?.count ?? 0)
+      + (topActiveStage && topActiveStage.stage !== 'ci_failed' ? ciFailedCount : 0)
     const bottleneckPct = activeStageTotal > 0 ? Math.round((bottleneckCount / activeStageTotal) * 100) : 0
-    const maxStageCount = stages.reduce((max, [, count]) => Math.max(max, count), 0)
+
+    const mergedStageCount = dist.merged ?? data?.merged_count ?? 0
+    const closedStageCount = dist.closed ?? data?.closed_count ?? 0
+    const terminalTotal = mergedStageCount + closedStageCount
+
     return {
-      stages,
-      totalStageCount,
+      dist,
       activeStageTotal,
+      majorStages,
+      microStages,
       topActiveStage,
       ciFailedCount,
       bottleneckPct,
-      maxStageCount,
+      mergedStageCount,
+      closedStageCount,
+      terminalTotal,
     }
-  }, [data?.pipeline_stage_distribution])
+  }, [data?.pipeline_stage_distribution, data?.merged_count, data?.closed_count])
+
+  const trendSeries = useMemo(() => {
+    const points = trendsData?.trends ?? []
+    return {
+      openTotals: points.map((pt) => pt.open_total),
+      mergedSeries: points.map((pt) => pt.merged),
+      openedSeries: points.map((pt) => pt.opened),
+    }
+  }, [trendsData?.trends])
+
+  const sankeyModel = useMemo(
+    () => (stageStats.activeStageTotal > 0
+      ? buildPipelineSankeyModel(stageStats.dist, stageStats.activeStageTotal, palette)
+      : null),
+    [stageStats.dist, stageStats.activeStageTotal, palette],
+  )
+
+  const sankeyEvents = useMemo(
+    () => ({
+      click: (params: unknown) => {
+        if (!sankeyModel) return
+        const item = params as {
+          dataType?: 'node' | 'edge'
+          name?: string
+          data?: { name?: string; source?: string; target?: string }
+        }
+        const filter = item.dataType === 'edge'
+          ? sankeyModel.linkFilters.get(`${item.data?.source ?? ''}\u0000${item.data?.target ?? ''}`)
+          : sankeyModel.nodeFilters.get(item.data?.name ?? item.name ?? '')
+        if (filter) {
+          onDrillDown(filter)
+        }
+      },
+    }),
+    [onDrillDown, sankeyModel],
+  )
 
   if (isLoading) return <LoadingState />
   if (!data) return <div className="pr-state-center"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" /></div>
 
   const {
-    stages,
-    totalStageCount,
     activeStageTotal,
+    majorStages,
+    microStages,
     topActiveStage,
     ciFailedCount,
     bottleneckPct,
-    maxStageCount,
+    mergedStageCount,
+    closedStageCount,
+    terminalTotal,
   } = stageStats
 
   const stageColor = (stage: string) => stageColorFromPalette(stage, palette)
   const currentBacklogTone = backlogTone(data.backlog_index)
+  const mergeRatePct = Number((data.merge_rate * 100).toFixed(1))
   const mergeRateTone = data.merge_rate >= 0.6 ? 'success' : 'warning'
   const finishedTotal = data.merged_count + data.closed_count
+  const terminalMergePct = terminalTotal > 0 ? Math.round((mergedStageCount / terminalTotal) * 100) : 0
+
   const recentOpened = data.recent_opened_count ?? 0
   const recentMerged = data.recent_merged_count ?? 0
-  const recentTotal = recentOpened + recentMerged
-  const recentMergedShare = recentTotal > 0 ? Math.round((recentMerged / recentTotal) * 100) : 0
+  const throughputRatio = recentOpened > 0
+    ? Math.round((recentMerged / recentOpened) * 100)
+    : recentMerged > 0
+      ? 100
+      : null
+  const netDelta = recentOpened - recentMerged
+  const isNetGrowing = recentOpened > recentMerged
+  const hasTrendSparkline = trendSeries.mergedSeries.length >= 2 && trendSeries.openedSeries.length >= 2
+  const throughputBarMax = Math.max(recentOpened, recentMerged, 1)
+
+  const firstReviewHours = data.avg_time_to_first_review_hours
+  const avgMergeHours = data.avg_time_to_merge_hours
+  const hasLatencyRatio = firstReviewHours != null && avgMergeHours != null && avgMergeHours > 0
+  const reviewSharePct = hasLatencyRatio
+    ? Math.min(100, Math.max(3, Math.round((firstReviewHours / avgMergeHours) * 100)))
+    : null
+  const postReviewGapHours = hasLatencyRatio
+    ? Math.max(0, avgMergeHours - firstReviewHours)
+    : null
+
+  const primaryStage = majorStages[0] ?? null
+  const secondaryStages = majorStages.slice(1)
+  const secondaryTotal = secondaryStages.reduce((sum, item) => sum + item.count, 0)
+
+  const renderMosaicTile = (entry: ActiveStageEntry, variant: 'primary' | 'secondary' | 'compact') => {
+    const isDimmed = hoveredStage !== null && hoveredStage !== entry.stage
+    const isFailed = entry.stage === 'ci_failed'
+    return (
+      <button
+        key={entry.stage}
+        type="button"
+        className={[
+          'pr-mosaic-tile',
+          `pr-mosaic-tile--${entry.stage}`,
+          `pr-mosaic-tile--${variant}`,
+          isDimmed ? 'is-dimmed' : '',
+        ].filter(Boolean).join(' ')}
+        style={
+          variant === 'primary'
+            ? { flexGrow: Math.max(entry.count, 1) }
+            : { flexGrow: Math.max(entry.count, 1) }
+        }
+        aria-label={`${entry.label}：${entry.count.toLocaleString()} 个活跃 PR，占活跃 ${formatSharePct(entry.share)}，点击查看列表`}
+        onMouseEnter={() => setHoveredStage(entry.stage)}
+        onMouseLeave={() => setHoveredStage(null)}
+        onFocus={() => setHoveredStage(entry.stage)}
+        onBlur={() => setHoveredStage(null)}
+        onClick={() => onDrillDown({ pipeline_stage: entry.stage, state: 'open' })}
+      >
+        <div className="pr-mosaic-tile__head">
+          <span className="pr-mosaic-tile__title">
+            <span className="pr-stage-dot" style={{ background: stageColor(entry.stage) }} aria-hidden="true" />
+            <span className="pr-stage-name">{entry.label}</span>
+          </span>
+          {isFailed && <span className="pr-mosaic-badge pr-mosaic-badge--danger">阻断</span>}
+          <ArrowRightOutlined rotate={-45} className="pr-mosaic-arrow" aria-hidden="true" />
+        </div>
+        <div className="pr-mosaic-tile__metrics">
+          <strong className="pr-mosaic-tile__count">{entry.count.toLocaleString()}</strong>
+          <span className="pr-mosaic-tile__share">占活跃 {formatSharePct(entry.share)}</span>
+        </div>
+      </button>
+    )
+  }
 
   return (
     <div className="pr-overview ws-stack">
@@ -354,51 +676,135 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
             <div className="ws-section-header__copy">
               <div className="pr-stages-title-row">
                 <h4 className="ws-section-title">流水线阶段分布</h4>
-                <span className="pr-stage-total-pill">共 {totalStageCount.toLocaleString()} 个 PR</span>
+                <span className="pr-stage-total-pill">活跃 WIP {activeStageTotal.toLocaleString()}</span>
+                {data.last_sync_at && (
+                  <span className="pr-sync-time">
+                    <ClockCircleOutlined /> 同步 {dayjs(data.last_sync_at).format('MM-DD HH:mm')}
+                  </span>
+                )}
               </div>
             </div>
-            {data.last_sync_at && (
-              <div className="ws-section-actions">
-                <span className="pr-sync-time">
-                  <ClockCircleOutlined /> 最后同步 {dayjs(data.last_sync_at).format('YYYY-MM-DD HH:mm:ss')}
-                </span>
-              </div>
-            )}
+            <div className="ws-section-actions">
+              <Segmented
+                size="small"
+                aria-label="活跃阶段视图切换"
+                value={stageView}
+                onChange={(val) => setStageView(val as StageViewMode)}
+                options={[
+                  { label: '面积', value: 'mosaic' },
+                  { label: '流向', value: 'sankey' },
+                ]}
+              />
+            </div>
           </div>
 
           <div className="ws-section-body pr-stages-body">
-            <div className="pr-stage-bar" aria-hidden="true">
-              {stages.map(([stage, count]) => count > 0 && (
-                <span
-                  key={stage}
-                  style={{ flex: count, background: stageColor(stage) }}
-                  title={`${STAGE_LABELS[stage] || stage}: ${count}`}
-                />
-              ))}
-            </div>
-            <div className="pr-stage-list">
-              {stages.map(([stage, count]) => {
-                const drillState = stage === 'merged' || stage === 'closed' ? stage : 'open'
-                const barWidth = maxStageCount > 0 ? Math.max(count > 0 ? 6 : 0, Math.round((count / maxStageCount) * 100)) : 0
-                const isAlertStage = stage === 'ci_failed' && count > 0
-                return (
-                  <button
-                    key={stage}
-                    type="button"
-                    className={isAlertStage ? 'pr-stage-cell pr-stage-cell--alert' : 'pr-stage-cell'}
-                    onClick={() => onDrillDown({ pipeline_stage: stage, state: drillState })}
+            {activeStageTotal === 0 ? (
+              <div className="pr-stages-empty">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无活跃在途 PR" />
+              </div>
+            ) : stageView === 'mosaic' ? (
+              <div className="pr-mosaic" role="group" aria-label="活跃 PR 阶段面积分布">
+                {primaryStage && renderMosaicTile(primaryStage, 'primary')}
+                {secondaryStages.length > 0 && (
+                  <div
+                    className="pr-mosaic-stack"
+                    style={{ flexGrow: Math.max(secondaryTotal, 1) }}
                   >
-                    <span className="pr-stage-cell-top">
-                      <span className="pr-stage-dot" style={{ background: stageColor(stage) }} />
-                      <span className="pr-stage-name">{STAGE_LABELS[stage] || stage}</span>
-                      <strong>{count.toLocaleString()}</strong>
-                    </span>
-                    <span className="pr-stage-meter" aria-hidden="true">
-                      <span style={{ width: `${barWidth}%`, background: stageColor(stage) }} />
-                    </span>
+                    {secondaryStages.map((entry) =>
+                      renderMosaicTile(
+                        entry,
+                        secondaryStages.length >= 4 ? 'compact' : 'secondary',
+                      ),
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="pr-sankey-wrap">
+                {sankeyModel && (
+                  <EChartBox
+                    option={sankeyModel.option}
+                    height={216}
+                    onEvents={sankeyEvents}
+                    ariaLabel="活跃 PR 流水线门禁流向图"
+                  />
+                )}
+              </div>
+            )}
+
+            {microStages.length > 0 && (
+              <div className="pr-micro-rail" role="group" aria-label="其余活跃阶段">
+                <span className="pr-micro-rail__label">其余活跃</span>
+                <div className="pr-micro-rail__pills">
+                  {microStages.map((entry) => (
+                    <button
+                      key={entry.stage}
+                      type="button"
+                      className={entry.count > 0 ? 'pr-micro-pill pr-micro-pill--nonzero' : 'pr-micro-pill'}
+                      onClick={() => onDrillDown({ pipeline_stage: entry.stage, state: 'open' })}
+                    >
+                      <span className="pr-stage-dot" style={{ background: stageColor(entry.stage) }} aria-hidden="true" />
+                      <span>{entry.label}</span>
+                      <strong>{entry.count.toLocaleString()}</strong>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="pr-terminal-strip" role="region" aria-label="已完结归档统计">
+              <div className="pr-terminal-strip__head">
+                <span className="pr-terminal-strip__title">
+                  已完结归档 <strong>{terminalTotal.toLocaleString()}</strong>
+                </span>
+                <div className="pr-terminal-strip__legend">
+                  <button
+                    type="button"
+                    className="pr-terminal-chip"
+                    onClick={() => onDrillDown({ pipeline_stage: 'merged', state: 'merged' })}
+                  >
+                    <span className="pr-stage-dot" style={{ background: palette.merged }} aria-hidden="true" />
+                    <span>已合并</span>
+                    <strong>{mergedStageCount.toLocaleString()}</strong>
+                    <span className="pr-terminal-chip__pct">({terminalMergePct}%)</span>
                   </button>
-                )
-              })}
+                  <button
+                    type="button"
+                    className="pr-terminal-chip"
+                    onClick={() => onDrillDown({ pipeline_stage: 'closed', state: 'closed' })}
+                  >
+                    <span className="pr-stage-dot" style={{ background: palette.neutral }} aria-hidden="true" />
+                    <span>已关闭</span>
+                    <strong>{closedStageCount.toLocaleString()}</strong>
+                  </button>
+                </div>
+              </div>
+              <SegmentedRatioBar
+                height={12}
+                minSlicePx={6}
+                inlineLabelMinPct={18}
+                ariaLabel={`已完结 PR 归档分布：已合并 ${mergedStageCount}，已关闭 ${closedStageCount}`}
+                segments={[
+                  {
+                    key: 'merged',
+                    label: '已合并',
+                    value: mergedStageCount,
+                    color: palette.merged,
+                    tone: 'merged',
+                    title: `已合并 ${mergedStageCount.toLocaleString()} (${terminalMergePct}%)`,
+                  },
+                  {
+                    key: 'closed',
+                    label: '已关闭',
+                    value: closedStageCount,
+                    color: palette.neutral,
+                    tone: 'neutral',
+                    title: `已关闭 ${closedStageCount.toLocaleString()} (${100 - terminalMergePct}%)`,
+                  },
+                ]}
+                onSelect={(key) => onDrillDown({ pipeline_stage: key, state: key })}
+              />
             </div>
           </div>
 
@@ -407,13 +813,13 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
               <div className="pr-bottleneck-copy">
                 <span
                   className="pr-stage-dot"
-                  style={{ background: stageColor(topActiveStage[0]) }}
+                  style={{ background: stageColor(topActiveStage.stage) }}
                   aria-hidden="true"
                 />
                 <span>
-                  当前主要滞留：<strong>{STAGE_LABELS[topActiveStage[0]] || topActiveStage[0]} ({topActiveStage[1]})</strong>
-                  {topActiveStage[0] !== 'ci_failed' && ciFailedCount > 0 && (
-                    <> 与 <strong className="pr-bottleneck-danger">CI 失败 ({ciFailedCount})</strong></>
+                  当前主要滞留：<strong>{topActiveStage.label} ({topActiveStage.count.toLocaleString()})</strong>
+                  {topActiveStage.stage !== 'ci_failed' && ciFailedCount > 0 && (
+                    <> 与 <strong className="pr-bottleneck-danger">CI 失败 ({ciFailedCount.toLocaleString()})</strong></>
                   )}
                   ，占活跃开启 PR 的 {bottleneckPct}%
                 </span>
@@ -457,9 +863,20 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
                     {BACKLOG_STATUS_LABELS[currentBacklogTone]}
                   </span>
                 </div>
-                <div className="pr-velocity-value-row">
-                  <span className="ws-kpi-value pr-velocity-value">{data.backlog_index.toFixed(1)}</span>
-                  <span className="ws-kpi-meta pr-velocity-unit">天</span>
+                <div className="pr-velocity-value-wrap">
+                  <div className="pr-velocity-value-row">
+                    <span className="ws-kpi-value pr-velocity-value">{data.backlog_index.toFixed(1)}</span>
+                    <span className="ws-kpi-meta pr-velocity-unit">天</span>
+                  </div>
+                  {trendSeries.openTotals.length >= 2 && (
+                    <InlineSparkline
+                      values={trendSeries.openTotals}
+                      tone={currentBacklogTone === 'danger' ? 'danger' : 'brand'}
+                      width={72}
+                      height={28}
+                      ariaLabel={`近 ${period} 天开启 PR 积压走势`}
+                    />
+                  )}
                 </div>
                 <div className="ws-kpi-meta pr-velocity-meta">
                   <span>健康阈值 &lt; 1.5 天</span>
@@ -477,11 +894,20 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
                   <span className="ws-kpi-label pr-velocity-label">
                     <MetricTitle title="合并率" definitionKey="merge_rate" />
                   </span>
+                  <span className="pr-velocity-target-hint">目标 60%</span>
                 </div>
                 <div className="pr-velocity-value-row">
-                  <span className="ws-kpi-value pr-velocity-value">{(data.merge_rate * 100).toFixed(1)}</span>
+                  <span className="ws-kpi-value pr-velocity-value">{mergeRatePct.toFixed(1)}</span>
                   <span className="ws-kpi-meta pr-velocity-unit">%</span>
                 </div>
+                <BulletTrack
+                  value={mergeRatePct}
+                  max={100}
+                  target={60}
+                  tone={mergeRateTone === 'success' ? 'success' : 'warning'}
+                  height={6}
+                  ariaLabel={`合并率 ${mergeRatePct}%，健康目标 60%`}
+                />
                 <div className="ws-kpi-meta pr-velocity-meta">
                   <span>{data.merged_count.toLocaleString()} / {finishedTotal.toLocaleString()} 已完结</span>
                   <ArrowRightOutlined rotate={-45} className="pr-drill-arrow" aria-hidden="true" />
@@ -493,9 +919,12 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
                   <span className="ws-kpi-label pr-velocity-label">
                     <MetricTitle title="平均首次 Review" definitionKey="avg_first_review" />
                   </span>
+                  {reviewSharePct !== null && (
+                    <span className="pr-velocity-target-hint">占周期 {reviewSharePct}%</span>
+                  )}
                 </div>
                 <div className="ws-kpi-value pr-velocity-value">
-                  {formatHours(data.avg_time_to_first_review_hours)}
+                  {formatHours(firstReviewHours)}
                 </div>
                 <div className="ws-kpi-meta pr-velocity-meta">
                   <span>创建 → 首次 Review</span>
@@ -509,11 +938,23 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
                   </span>
                 </div>
                 <div className="ws-kpi-value pr-velocity-value">
-                  {formatHours(data.avg_time_to_merge_hours)}
+                  {formatHours(avgMergeHours)}
                 </div>
-                <div className="ws-kpi-meta pr-velocity-meta">
-                  <span>创建 → 合并入库</span>
-                </div>
+                {hasLatencyRatio && reviewSharePct !== null && postReviewGapHours !== null ? (
+                  <div className="pr-latency-ratio" title={`首次 Review ${formatHours(firstReviewHours)} (${reviewSharePct}%) · 后续评审至合并 ${formatHours(postReviewGapHours)} (${100 - reviewSharePct}%)`}>
+                    <div className="pr-latency-ratio__track" aria-hidden="true">
+                      <span className="pr-latency-ratio__review" style={{ flexGrow: Math.max(reviewSharePct, 4) }} />
+                      <span className="pr-latency-ratio__tail" style={{ flexGrow: Math.max(100 - reviewSharePct, 4) }} />
+                    </div>
+                    <div className="ws-kpi-meta pr-velocity-meta">
+                      <span>Review 后耗时 {formatHours(postReviewGapHours)}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="ws-kpi-meta pr-velocity-meta">
+                    <span>创建 → 合并入库</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -521,15 +962,62 @@ const OverviewTab = memo(function OverviewTab({ period, onDrillDown, onSwitchTab
           <div className="ws-section-footer pr-velocity-footer">
             <div className="pr-velocity-throughput">
               <div className="pr-velocity-throughput-row">
-                <span>周期吞吐</span>
+                <span className="pr-velocity-throughput-title">周期吞吐</span>
                 <span className="pr-velocity-throughput-nums">
                   <strong>合入 {recentMerged.toLocaleString()}</strong>
                   <span aria-hidden="true">·</span>
                   <span>新增 {recentOpened.toLocaleString()}</span>
                 </span>
               </div>
-              <div className="pr-velocity-throughput-bar" aria-hidden="true">
-                <span style={{ width: `${recentMergedShare}%` }} />
+              <div className="pr-velocity-throughput-viz">
+                {hasTrendSparkline ? (
+                  <div className="pr-throughput-spark-wrap">
+                    <InlineSparkline
+                      values={trendSeries.mergedSeries}
+                      compareValues={trendSeries.openedSeries}
+                      tone="success"
+                      width={112}
+                      height={36}
+                      ariaLabel={`近 ${period} 天每日合入（实线）与新增（虚线）走势`}
+                    />
+                    <span className="pr-throughput-spark-legend">实线合入 · 虚线新增</span>
+                  </div>
+                ) : (
+                  <div className="pr-throughput-pair" aria-hidden="true">
+                    <div className="pr-throughput-pair__row">
+                      <span>合入</span>
+                      <span className="pr-throughput-pair__track">
+                        <span
+                          className="pr-throughput-pair__fill pr-throughput-pair__fill--merged"
+                          style={{ width: `${Math.round((recentMerged / throughputBarMax) * 100)}%` }}
+                        />
+                      </span>
+                    </div>
+                    <div className="pr-throughput-pair__row">
+                      <span>新增</span>
+                      <span className="pr-throughput-pair__track">
+                        <span
+                          className={isNetGrowing
+                            ? 'pr-throughput-pair__fill pr-throughput-pair__fill--growing'
+                            : 'pr-throughput-pair__fill pr-throughput-pair__fill--opened'}
+                          style={{ width: `${Math.round((recentOpened / throughputBarMax) * 100)}%` }}
+                        />
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {throughputRatio !== null && (
+                  <span
+                    className={`pr-throughput-pill ${isNetGrowing ? 'pr-throughput-pill--danger' : 'pr-throughput-pill--success'}`}
+                  >
+                    吞吐比 {throughputRatio}% · {netDelta > 0
+                      ? `净增 +${netDelta.toLocaleString()}`
+                      : netDelta < 0
+                        ? `净消化 -${Math.abs(netDelta).toLocaleString()}`
+                        : '净变化 0'}
+                  </span>
+                )}
               </div>
             </div>
             {onSwitchTab && (
@@ -640,7 +1128,7 @@ const KanbanTab = memo(function KanbanTab({
                   style={{
                     fontWeight: 600,
                     fontSize: 14,
-                    backgroundColor: `color-mix(in srgb, ${stageColor(stage)} 12%, var(--surface-raised))`,
+                    backgroundColor: `color-mix(in oklab, ${stageColor(stage)} 12%, var(--surface-raised))`,
                     borderTop: `3px solid ${stageColor(stage)}`,
                   }}
                 >
@@ -1072,6 +1560,7 @@ const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabPr
   const { data, isLoading } = hooks.usePRPipelineMetrics(period)
   const palette = useChartPalette()
   const tooltipStyle = useMemo(() => chartTooltipStyle(palette), [palette])
+  const [percentileScale, setPercentileScale] = useState<'local' | 'global'>('local')
 
   const metricRows: MetricRowItem[] = useMemo(
     () =>
@@ -1087,16 +1576,15 @@ const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabPr
     [data],
   )
 
-  const percentileChartData = useMemo(
-    () =>
-      metricRows.map((r) => ({
-        name: METRIC_SHORT_NAMES[r.key] || r.key,
-        P50: r.metric?.p50 ?? 0,
-        P90: r.metric?.p90 ?? 0,
-        均值: r.metric?.avg ?? 0,
-      })),
-    [metricRows],
-  )
+  const globalPercentileMax = useMemo(() => {
+    let maxVal = 0
+    for (const row of metricRows) {
+      const m = row.metric
+      if (!m) continue
+      maxVal = Math.max(maxVal, m.p50 ?? 0, m.p90 ?? 0, m.avg ?? 0)
+    }
+    return maxVal > 0 ? maxVal : 1
+  }, [metricRows])
 
   const { survivalChartData, p50Day, p90Day } = useMemo(() => {
     const chartData = (data?.survival_distribution || []).map((p) => ({ day: p.day, percent: p.cumulative_percent }))
@@ -1209,27 +1697,77 @@ const MetricsTab = memo(function MetricsTab({ period, onDrillDown }: PeriodTabPr
       <section className="ws-section-card" aria-label="百分位指标（小时）">
         <div className="ws-section-header">
           <div className="ws-section-header__copy">
-            <h4 className="ws-section-title">百分位指标（小时）</h4>
+            <h4 className="ws-section-title">百分位耗时分布（0 ──●P50── P90）</h4>
           </div>
           <div className="ws-section-actions">
+            <Segmented
+              size="small"
+              aria-label="百分位刻度模式"
+              value={percentileScale}
+              onChange={(val) => setPercentileScale(val as 'local' | 'global')}
+              options={[
+                { label: '各阶段独立量程', value: 'local' },
+                { label: '全局同轴', value: 'global' },
+              ]}
+            />
             <Tag color="blue" style={{ marginInlineEnd: 0 }}>近 {period} 天</Tag>
           </div>
         </div>
         <div className="ws-section-body">
           <div className="ws-bento-7-5 ws-bento-align-start">
-            <div className="ws-chart-stage">
-              <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={percentileChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
-                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={{ stroke: palette.axis }} tickLine={false} />
-                  <YAxis tickFormatter={(v) => formatHours(Number(v))} tick={{ fontSize: 12, fill: palette.textTertiary }} axisLine={false} tickLine={false} />
-                  <RechartsTooltip formatter={(v) => formatHours(Number(v))} contentStyle={tooltipStyle} cursor={{ fill: palette.brandSoft }} />
-                  <Legend wrapperStyle={{ color: palette.textSecondary }} />
-                  <Bar dataKey="P50" fill={palette.brand} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
-                  <Bar dataKey="P90" fill={palette.warning} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
-                  <Bar dataKey="均值" fill={palette.success} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="pr-percentile-whiskers" role="list" aria-label="各阶段耗时百分位须线">
+              {metricRows.map((row) => {
+                const m = row.metric
+                const p50 = m?.p50 ?? null
+                const p90 = m?.p90 ?? null
+                const avg = m?.avg ?? null
+                const count = m?.count ?? 0
+                const hasData = p50 !== null || p90 !== null
+                const hi = Math.max(p90 ?? 0, p50 ?? 0)
+                const localMax = Math.max(hi, avg ?? 0, 0.1)
+                const domainMax = percentileScale === 'global' ? globalPercentileMax : localMax
+                const tone = row.key === 'ci_duration_hours'
+                  ? 'success'
+                  : hi >= 72
+                    ? 'warning'
+                    : 'brand'
+                return (
+                  <div key={row.key} className="pr-percentile-row" role="listitem">
+                    <div className="pr-percentile-row__head">
+                      <span className="pr-percentile-row__name">
+                        {row.label}
+                        <span className="pr-percentile-row__count">n={count.toLocaleString()}</span>
+                      </span>
+                      <span className="pr-percentile-row__nums">
+                        <span>P50 <strong>{formatHours(p50)}</strong></span>
+                        <span>均值 <strong>{formatHours(avg)}</strong></span>
+                        <span>P90 <strong>{formatHours(p90)}</strong></span>
+                      </span>
+                    </div>
+                    {hasData ? (
+                      <div className="pr-percentile-row__track">
+                        <RangeWhisker
+                          min={0}
+                          mid={p50 ?? 0}
+                          max={hi}
+                          domainMin={0}
+                          domainMax={domainMax}
+                          format={(v) => formatHours(v)}
+                          tone={tone}
+                          width={320}
+                          showLabels={false}
+                          ariaLabel={`${METRIC_SHORT_NAMES[row.key] || row.key}：P50 ${formatHours(p50)}，均值 ${formatHours(avg)}，P90 ${formatHours(p90)}`}
+                        />
+                        <span className="pr-percentile-row__scale">
+                          量程 0 – {formatHours(domainMax)}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="pr-percentile-row__empty">暂无样本</div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
             <div className="ws-table-scroll" tabIndex={0}>
               <Table

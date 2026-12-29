@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 import type { Dayjs } from 'dayjs'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -9,11 +9,9 @@ import {
   DatePicker,
   Empty,
   Input,
-  Progress,
   Segmented,
   Select,
   Space,
-  Statistic,
   Table,
   Tag,
   Tooltip,
@@ -29,16 +27,6 @@ import {
   PlusCircleOutlined,
   ReloadOutlined,
 } from '@ant-design/icons'
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  ResponsiveContainer,
-  Tooltip as RechartsTooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
 
 import {
   getIssueBoardOverview,
@@ -46,12 +34,8 @@ import {
   type IssueRow,
   type LabelCount,
 } from '../services/issueBoard'
-import {
-  rechartsAxisProps,
-  rechartsGridProps,
-  rechartsTooltipProps,
-  useChartTheme,
-} from '../components/charts/chartTheme'
+import { EChartBox, type EChartsOption } from '../components/charts/EChartBox'
+import { useChartPalette } from '../utils/chartPalette'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import './IssueBoard.css'
 
@@ -98,16 +82,27 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced
 }
 
+const UNLABELED_NAME = '未添加标签'
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function DistributionList({
   items,
-  total,
-  colorOf,
   fallbackColor,
+  activeLabel,
+  onSelectLabel,
 }: {
-  items: { name: string; count: number; open_count?: number }[]
-  total: number
-  colorOf?: (item: { name: string; count: number }) => string
+  items: LabelCount[]
   fallbackColor: string
+  activeLabel: string
+  onSelectLabel: (labelName: string) => void
 }) {
   if (!items.length) {
     return (
@@ -118,44 +113,117 @@ function DistributionList({
       />
     )
   }
+
+  const maxLabelCount = Math.max(...items.map((item) => item.count), 1)
+  const hasOpenSplit = items.some((item) => typeof item.open_count === 'number')
+
   return (
-    <Space direction="vertical" size={8} style={{ width: '100%' }}>
-      {items.map((item) => (
-        <div key={item.name}>
-          <div className="issue-board-dist-head" style={{ fontSize: 12 }}>
-            <Text ellipsis style={{ maxWidth: '52%' }} title={item.name}>
-              {item.name}
-            </Text>
-            <Space size={8}>
-              <Text type="secondary" className="issue-board-tabular" title="该标签下的 issue 总数">
-                总数 {item.count}
-              </Text>
-              {typeof item.open_count === 'number' && (
-                <Text
-                  className="issue-board-tabular"
-                  style={{ color: 'var(--ib-danger)' }}
-                  title="其中仍未关闭的 issue 数"
-                >
-                  未关闭 {item.open_count}
-                </Text>
-              )}
-            </Space>
-          </div>
-          <Progress
-            percent={total > 0 ? Math.round((item.count / total) * 100) : 0}
-            showInfo={false}
-            size="small"
-            strokeColor={colorOf?.(item) ?? fallbackColor}
-          />
+    <div className="issue-board-dist-list">
+      {hasOpenSplit && (
+        <div className="issue-board-dist-legend" aria-hidden="true">
+          <span className="issue-board-dist-legend-item">
+            <span className="issue-board-dist-legend-swatch is-open" />
+            未关闭
+          </span>
+          <span className="issue-board-dist-legend-item">
+            <span className="issue-board-dist-legend-swatch is-closed" />
+            已关闭
+          </span>
+          <span className="issue-board-dist-legend-hint">宽度按最高标签归一化 · 点击筛选</span>
         </div>
-      ))}
-    </Space>
+      )}
+      {items.map((item) => {
+        const isUnlabeled = item.name === UNLABELED_NAME
+        const isActive = !isUnlabeled && activeLabel === item.name
+        const dotColor = labelColor(item.color, fallbackColor)
+        const barWidthPct = Math.max((item.count / maxLabelCount) * 100, item.count > 0 ? 2 : 0)
+        const hasSplit = typeof item.open_count === 'number'
+        const openCount = hasSplit ? Math.min(Math.max(item.open_count ?? 0, 0), item.count) : 0
+        const closedCount = hasSplit ? Math.max(item.count - openCount, 0) : 0
+        const openPct = item.count > 0 ? (openCount / item.count) * 100 : 0
+        const closedPct = item.count > 0 ? (closedCount / item.count) * 100 : 0
+
+        const rowBody = (
+          <>
+            <div className="issue-board-dist-head">
+              <span className="issue-board-dist-name-wrap" title={item.name}>
+                <span
+                  className="issue-board-label-dot"
+                  style={{ backgroundColor: dotColor }}
+                  aria-hidden="true"
+                />
+                <span className="issue-board-dist-name">{item.name}</span>
+              </span>
+              <span className="issue-board-dist-counts issue-board-tabular">
+                <span className="issue-board-dist-total" title="该标签下的 issue 总数">
+                  {item.count}
+                </span>
+                {hasSplit && (
+                  <span
+                    className={`issue-board-dist-open${openCount > 0 ? ' has-open' : ''}`}
+                    title={`未关闭 ${openCount} / 已关闭 ${closedCount}`}
+                  >
+                    未关 {openCount}
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className="issue-board-dist-track" aria-hidden="true">
+              <div className="issue-board-dist-bar" style={{ width: `${barWidthPct}%` }}>
+                {hasSplit ? (
+                  <>
+                    {openCount > 0 && (
+                      <span
+                        className="issue-board-dist-seg is-open"
+                        style={{ width: `${openPct}%` }}
+                      />
+                    )}
+                    {closedCount > 0 && (
+                      <span
+                        className="issue-board-dist-seg is-closed"
+                        style={{ width: `${closedPct}%` }}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <span className="issue-board-dist-seg is-open" style={{ width: '100%' }} />
+                )}
+              </div>
+            </div>
+          </>
+        )
+
+        if (isUnlabeled) {
+          return (
+            <div
+              key={item.name}
+              className="issue-board-dist-row issue-board-dist-row--static"
+              title="无标签聚合项"
+            >
+              {rowBody}
+            </div>
+          )
+        }
+
+        return (
+          <button
+            key={item.name}
+            type="button"
+            className={`issue-board-dist-row${isActive ? ' is-active' : ''}`}
+            aria-pressed={isActive}
+            onClick={() => onSelectLabel(item.name)}
+            title={isActive ? `点击清除标签「${item.name}」筛选` : `点击按标签「${item.name}」筛选下方列表`}
+          >
+            {rowBody}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
 export default function IssueBoard() {
-  const ct = useChartTheme()
-  const axisProps = rechartsAxisProps(ct)
+  const palette = useChartPalette()
   // 默认 30 天：周期内新增 issue 通常不超过 1000 条，趋势与分布不会被截断
   const [days, setDays] = useState(30)
   const [state, setState] = useState<'all' | 'open' | 'closed'>('open')
@@ -214,14 +282,130 @@ export default function IssueBoard() {
   const overview = overviewQuery.data
   const totals = overview?.totals
   const period = overview?.period
-  const trend = overview?.trend ?? []
-  const labels = overview?.labels ?? []
-  const labelsWeekly = overview?.labels_weekly ?? []
-  const labelsDaily = overview?.labels_daily ?? []
-  // 条目很少，直接求和即可，不需要 useMemo
-  const labelTotal = labels.reduce((sum, item) => sum + item.count, 0)
-  const labelWeeklyTotal = labelsWeekly.reduce((sum, item) => sum + item.count, 0)
-  const labelDailyTotal = labelsDaily.reduce((sum, item) => sum + item.count, 0)
+  const trend = useMemo(() => overview?.trend ?? [], [overview?.trend])
+  const labels = useMemo(() => overview?.labels ?? [], [overview?.labels])
+  const labelsWeekly = useMemo(() => overview?.labels_weekly ?? [], [overview?.labels_weekly])
+  const labelsDaily = useMemo(() => overview?.labels_daily ?? [], [overview?.labels_daily])
+
+  const flowChartOption = useMemo<EChartsOption>(() => {
+    const weeks = trend.map((pt) => pt.week)
+    const createdSeries = trend.map((pt) => pt.created)
+    const closedNegSeries = trend.map((pt) => -pt.closed)
+    const netTotal = trend.reduce((sum, pt) => sum + (pt.created - pt.closed), 0)
+    const lineColor = netTotal > 0 ? palette.danger : palette.brand
+    const netSeries = trend.map((pt) => {
+      const delta = pt.created - pt.closed
+      return {
+        value: delta,
+        itemStyle: {
+          color: delta > 0 ? palette.danger : palette.brand,
+          borderColor: palette.surface,
+          borderWidth: 1.5,
+        },
+      }
+    })
+
+    return {
+      animation: false,
+      grid: { top: 36, right: 16, bottom: 26, left: 46, containLabel: false },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: {
+          type: 'shadow',
+          shadowStyle: {
+            color: palette.isDark ? 'rgba(255,255,255,0.04)' : 'rgba(18,35,63,0.04)',
+          },
+        },
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: palette.text, fontSize: 12 },
+        formatter: (raw: unknown) => {
+          const list = Array.isArray(raw) ? raw : [raw]
+          const first = list[0] as { dataIndex?: number } | undefined
+          const idx = first?.dataIndex ?? -1
+          const pt = idx >= 0 ? trend[idx] : undefined
+          if (!pt) return ''
+          const net = pt.created - pt.closed
+          const netSign = net > 0 ? `+${net}` : String(net)
+          const netTone = net > 0 ? palette.danger : net < 0 ? palette.success : palette.textSecondary
+          const netHint = net > 0 ? '积压增加' : net < 0 ? '积压消化' : '持平'
+          return [
+            `<div style="font-weight:600;margin-bottom:6px;font-variant-numeric:tabular-nums">${escapeHtml(dayjs(pt.week).format('YYYY-MM-DD'))} 当周</div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums"><span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${palette.info};margin-right:6px"></span>新增</span><strong>+${pt.created}</strong></div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums"><span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${palette.success};margin-right:6px"></span>关闭</span><strong>-${pt.closed}</strong></div>`,
+            `<div style="margin-top:5px;padding-top:5px;border-top:1px solid ${palette.tooltipBorder};display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums"><span>净积压变化</span><strong style="color:${netTone}">${netSign} (${netHint})</strong></div>`,
+          ].join('')
+        },
+      },
+      legend: {
+        top: 0,
+        right: 8,
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { color: palette.textSecondary, fontSize: 12 },
+      },
+      xAxis: {
+        type: 'category',
+        data: weeks,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          color: palette.textSecondary,
+          fontSize: 11,
+          formatter: (val: string) => dayjs(val).format('MM-DD'),
+        },
+      },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+        axisLabel: {
+          color: palette.textSecondary,
+          fontSize: 11,
+          formatter: (val: number) => (val > 0 ? `+${val}` : String(val)),
+        },
+      },
+      series: [
+        {
+          name: '新增 (+)',
+          type: 'bar',
+          stack: 'flow',
+          barMaxWidth: 22,
+          itemStyle: { color: palette.info, borderRadius: [3, 3, 0, 0] },
+          data: createdSeries,
+          markLine: {
+            silent: true,
+            symbol: ['none', 'none'],
+            label: { show: false },
+            lineStyle: { color: palette.axis, width: 1.5, type: 'solid' },
+            data: [{ yAxis: 0 }],
+          },
+        },
+        {
+          name: '关闭 (-)',
+          type: 'bar',
+          stack: 'flow',
+          barMaxWidth: 22,
+          itemStyle: { color: palette.success, borderRadius: [0, 0, 3, 3] },
+          data: closedNegSeries,
+        },
+        {
+          name: '净积压变化',
+          type: 'line',
+          smooth: false,
+          symbol: 'circle',
+          symbolSize: 6,
+          lineStyle: { color: lineColor, width: 2 },
+          itemStyle: { color: lineColor },
+          z: 5,
+          data: netSeries,
+        },
+      ],
+    }
+  }, [palette, trend])
 
   const resetPageAnd = (apply: () => void) => {
     setPage(1)
@@ -273,7 +457,7 @@ export default function IssueBoard() {
       render: (value: IssueRow['labels']) => (
         <Space size={4} wrap>
           {(value || []).slice(0, 4).map((item) => {
-            const bg = labelColor(item.color, ct.neutral)
+            const bg = labelColor(item.color, palette.neutral)
             return (
               <Tag key={item.name} color={bg} style={{ color: labelTextColor(bg) }}>
                 {item.name}
@@ -325,21 +509,20 @@ export default function IssueBoard() {
           title: '本周新增 issue 标签分布',
           subtitle: overview?.week_start ? `${dayjs(overview.week_start).format('MM-DD')} 起` : undefined,
           items: labelsWeekly,
-          total: labelWeeklyTotal,
         }
       : distScope === 'day'
         ? {
             title: '当天新增 issue 标签分布',
             subtitle: overview?.today ? `${dayjs(overview.today).format('MM-DD')}（UTC）` : undefined,
             items: labelsDaily,
-            total: labelDailyTotal,
           }
         : {
             title: `${days} 天新增 issue 标签分布`,
             subtitle: undefined,
             items: labels,
-            total: labelTotal,
           }
+
+  const periodNetDelta = period ? period.created - period.closed : null
 
   return (
     <div className="issue-board-page ws-container-scope ws-stack">
@@ -404,49 +587,64 @@ export default function IssueBoard() {
         aria-busy={overviewQuery.isFetching}
       >
         {overviewQuery.isFetching && <RefreshProgress label="正在刷新 Issue 概览" />}
-        <Statistic
-          title="开启中"
-          value={totals?.open ?? '-'}
-          valueStyle={{ color: 'var(--ib-danger)' }}
-          prefix={<BugOutlined />}
-        />
-        <Statistic
-          title="已关闭"
-          value={totals?.closed ?? '-'}
-          valueStyle={{ color: 'var(--ib-success)' }}
-          prefix={<CheckCircleOutlined />}
-        />
-        <Statistic
-          title={`${days} 天新增`}
-          value={period?.created ?? '-'}
-          prefix={<PlusCircleOutlined />}
-        />
-        <Statistic
-          title={`${days} 天关闭`}
-          value={period?.closed ?? '-'}
-          prefix={<CheckCircleOutlined />}
-        />
+        <div className="ws-kpi-item ws-kpi-item--quiet">
+          <span className="ws-kpi-label">
+            <BugOutlined aria-hidden="true" />
+            开启中
+          </span>
+          <span className="ws-kpi-value">{totals?.open != null ? totals.open.toLocaleString() : '-'}</span>
+        </div>
+        <div className="ws-kpi-item ws-kpi-item--quiet">
+          <span className="ws-kpi-label">
+            <CheckCircleOutlined aria-hidden="true" />
+            已关闭
+          </span>
+          <span className="ws-kpi-value">{totals?.closed != null ? totals.closed.toLocaleString() : '-'}</span>
+        </div>
+        <div className="ws-kpi-item ws-kpi-item--quiet">
+          <span className="ws-kpi-label">
+            <PlusCircleOutlined aria-hidden="true" />
+            {days} 天新增
+          </span>
+          <span className="ws-kpi-value">{period?.created != null ? period.created.toLocaleString() : '-'}</span>
+        </div>
+        <div className="ws-kpi-item ws-kpi-item--quiet">
+          <span className="ws-kpi-label">
+            <CheckCircleOutlined aria-hidden="true" />
+            {days} 天关闭
+          </span>
+          <span className="ws-kpi-value">{period?.closed != null ? period.closed.toLocaleString() : '-'}</span>
+        </div>
         <Tooltip title={`基于周期内 ${period?.close_sample ?? 0} 个已关闭 issue 计算`}>
-          <Statistic
-            title="平均关闭时长（天）"
-            value={period?.avg_close_days ?? '-'}
-            prefix={<ClockCircleOutlined />}
-          />
+          <div className="ws-kpi-item ws-kpi-item--quiet">
+            <span className="ws-kpi-label">
+              <ClockCircleOutlined aria-hidden="true" />
+              平均关闭时长（天）
+            </span>
+            <span className="ws-kpi-value">{period?.avg_close_days ?? '-'}</span>
+          </div>
         </Tooltip>
-        <Statistic
-          title="周期净变化"
-          value={period ? period.created - period.closed : '-'}
-          valueStyle={{
-            color:
-              period && period.created - period.closed > 0
-                ? 'var(--ib-danger)'
-                : 'var(--ib-success)',
-          }}
-          suffix={period ? '条' : undefined}
-        />
+        <div
+          className={`ws-kpi-item ${
+            periodNetDelta === null
+              ? 'ws-kpi-item--quiet'
+              : periodNetDelta > 0
+                ? 'ws-kpi-item--danger'
+                : 'ws-kpi-item--success'
+          }`}
+        >
+          <span className="ws-kpi-label">
+            <span className="ws-kpi-dot" aria-hidden="true" />
+            周期净变化
+          </span>
+          <span className="ws-kpi-value">
+            {periodNetDelta === null ? '-' : `${periodNetDelta > 0 ? '+' : ''}${periodNetDelta}`}
+            {periodNetDelta !== null && <span className="issue-board-kpi-suffix">条</span>}
+          </span>
+        </div>
       </section>
 
-      {/* 首屏 7/5 Bento：周趋势图 + 标签分布 */}
+      {/* 首屏 7/5 Bento：发散周流量图 + 标签分布 */}
       <div className="ws-bento-7-5">
         <section
           className="ws-section-card"
@@ -458,7 +656,8 @@ export default function IssueBoard() {
           )}
           <div className="ws-section-header">
             <div className="ws-section-header__copy">
-              <div className="ws-section-title">新增与关闭趋势（按周）</div>
+              <div className="ws-section-title">新增与关闭周流量（发散对比）</div>
+              <div className="ws-section-subtitle">零轴上方为每周新增 (+)，下方为关闭 (-)，折线表示净积压变化</div>
             </div>
           </div>
           <div className="ws-section-body">
@@ -466,24 +665,11 @@ export default function IssueBoard() {
               <LoadingState label="正在加载趋势数据..." />
             ) : trend.length ? (
               <div className="ws-chart-stage">
-                <ResponsiveContainer width="100%" height={280}>
-                  <BarChart data={trend} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-                    <CartesianGrid {...rechartsGridProps(ct)} />
-                    <XAxis
-                      {...axisProps}
-                      dataKey="week"
-                      tickFormatter={(value: string) => dayjs(value).format('MM-DD')}
-                    />
-                    <YAxis {...axisProps} allowDecimals={false} />
-                    <RechartsTooltip
-                      {...rechartsTooltipProps(ct)}
-                      labelFormatter={(value: string) => `${dayjs(value).format('YYYY-MM-DD')} 当周`}
-                    />
-                    <Legend wrapperStyle={{ color: ct.textSecondary }} />
-                    <Bar dataKey="created" name="新增" fill={ct.primary} radius={[4, 4, 0, 0]} maxBarSize={28} />
-                    <Bar dataKey="closed" name="关闭" fill={ct.success} radius={[4, 4, 0, 0]} maxBarSize={28} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <EChartBox
+                  option={flowChartOption}
+                  height={280}
+                  ariaLabel="按周新增与关闭发散流量及净积压变化趋势图"
+                />
               </div>
             ) : (
               <div className="ws-empty-state">
@@ -532,9 +718,11 @@ export default function IssueBoard() {
               <div className="issue-board-dist-scroll">
                 <DistributionList
                   items={activeDist.items}
-                  total={activeDist.total}
-                  fallbackColor={ct.primary}
-                  colorOf={(item) => labelColor((item as LabelCount).color, ct.neutral)}
+                  fallbackColor={palette.neutral}
+                  activeLabel={label}
+                  onSelectLabel={(selectedName) =>
+                    resetPageAnd(() => setLabel((prev) => (prev === selectedName ? '' : selectedName)))
+                  }
                 />
               </div>
             )}

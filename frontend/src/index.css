@@ -116,7 +116,6 @@ html { scroll-behavior: smooth; }
 .npu-occupancy-analysis-row { min-height: 46px; font-size: 14px; color: var(--text-primary); }
 /* Sticky group row inside a long scrolling list: solid surface + hairline, never backdrop blur. */
 .npu-occupancy-analysis-group:has(.npu-occupancy-run-table) .npu-occupancy-analysis-row { position: sticky; top: var(--app-header-height, 72px); z-index: 20; margin: 0 -8px; padding: 0 8px; background: var(--surface-raised); border-radius: var(--radius-sm); box-shadow: 0 1px 0 var(--hairline), var(--shadow-sm); }
-.npu-occupancy-analysis-groups-v2 { display: none; }
 .npu-occupancy-analysis-card,
 .npu-occupancy-analysis-card .ant-card-body { overflow: visible; }
 .npu-occupancy-run-table { margin: 4px 0 6px 20px; border: 1px solid var(--border-subtle); border-radius: 8px; overflow: visible; }
@@ -155,8 +154,12 @@ html { scroll-behavior: smooth; }
 .npu-occupancy-range-button.ant-btn { min-width: 132px; text-align: center !important; }
 .npu-occupancy-range-button.ant-btn:hover, .npu-occupancy-refresh-button.ant-btn:hover, .npu-occupancy-range-button.ant-btn:focus, .npu-occupancy-refresh-button.ant-btn:focus { color: var(--on-accent) !important; background: var(--action-blue-hover) !important; }
 .npu-occupancy-timeline { font-size: 12px; color: var(--text-secondary); }
-.npu-occupancy-timeline-axis { display: grid; grid-template-columns: 180px repeat(4, 1fr); color: var(--text-tertiary); border-bottom: 1px solid var(--border-subtle); padding-bottom: 8px; }
-.npu-occupancy-timeline-axis span:not(:first-child) { text-align: right; }
+.npu-occupancy-timeline-axis { display: grid; grid-template-columns: 192px minmax(40px, 1fr) minmax(80px, 2fr) minmax(80px, 2fr) minmax(40px, 1fr); color: var(--text-tertiary); border-bottom: 1px solid var(--border-subtle); padding-bottom: 8px; font-variant-numeric: tabular-nums; }
+.npu-occupancy-timeline-axis span:first-child { padding-right: 12px; }
+.npu-occupancy-timeline-axis span:nth-child(2) { text-align: left; }
+.npu-occupancy-timeline-axis span:nth-child(3),
+.npu-occupancy-timeline-axis span:nth-child(4) { text-align: center; }
+.npu-occupancy-timeline-axis span:last-child { text-align: right; }
 .npu-occupancy-timeline-group { border-bottom: 1px solid var(--border-subtle); }
 .npu-occupancy-timeline-group-head { display: flex; justify-content: space-between; align-items: center; min-height: 48px; padding: 0 2px; }
 .npu-occupancy-timeline-group-head > div { display: grid; gap: 2px; }
@@ -188,7 +191,7 @@ html { scroll-behavior: smooth; }
   .npu-occupancy-drawer-task { grid-template-columns: minmax(140px, 1fr) 58px 1fr; gap: 8px; }
   .npu-occupancy-drawer-task > .ant-tag { display: none; }
   .npu-occupancy-timeline-lane { grid-template-columns: 120px minmax(160px, 1fr); }
-  .npu-occupancy-timeline-axis { grid-template-columns: 120px repeat(4, 1fr); }
+  .npu-occupancy-timeline-axis { grid-template-columns: 132px minmax(26px, 1fr) minmax(54px, 2fr) minmax(54px, 2fr) minmax(26px, 1fr); }
 }
 
 .npu-occupancy-view-indicator {
@@ -1332,8 +1335,8 @@ select {
 }
 
 [data-workspace-theme="realDark"] .app-content .ant-tag:is(.ant-tag-cyan, .ant-tag-geekblue, .ant-tag-purple, .ant-tag-magenta) {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  border-color: color-mix(in srgb, currentColor 32%, transparent);
+  background: color-mix(in oklab, currentColor 12%, transparent);
+  border-color: color-mix(in oklab, currentColor 32%, transparent);
 }
 
 [data-workspace-theme="realDark"] .ant-dropdown .ant-dropdown-arrow::before,

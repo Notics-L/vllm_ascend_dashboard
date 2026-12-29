@@ -1,0 +1,344 @@
+/* Resource Dashboard — Cluster Bento Node Tile Map & Fleet Envelope Controls
+   Strict Ascend Tech tokens (Light + realDark + forced-colors), color-mix(in oklab, ...) only,
+   tabular-nums on all numeric readouts. */
+
+.res-cluster-header-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.res-pinned-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.res-pinned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--brand-200);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--brand-50);
+  color: var(--brand-700);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 120ms) ease, border-color var(--motion-fast, 120ms) ease;
+}
+
+.res-pinned-chip:hover {
+  background: var(--brand-100);
+  border-color: var(--brand-500);
+}
+
+.res-pinned-chip:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-600));
+  outline-offset: 2px;
+}
+
+.res-pinned-clear {
+  margin-inline-start: auto;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--motion-fast, 120ms) ease, background-color var(--motion-fast, 120ms) ease;
+}
+
+.res-pinned-clear:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.res-pinned-clear:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-600));
+  outline-offset: 2px;
+}
+
+/* Cluster Bento Node Tile Map (crisp rectangular tiles, never hexagons) */
+.res-bento-clusters {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.res-bento-cluster-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.res-bento-cluster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.res-bento-cluster-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.res-bento-cluster-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.res-node-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.res-node-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px 10px 13px;
+  border: 1px solid var(--border-subtle);
+  border-inline-start: 3px solid var(--res-tile-accent, var(--brand-600));
+  border-radius: var(--radius-sm, 8px);
+  background: var(--res-tile-bg, var(--surface-raised));
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--motion-fast, 120ms) ease, background-color var(--motion-fast, 120ms) ease;
+}
+
+.res-node-tile:hover {
+  border-color: var(--res-tile-hover-border, var(--brand-200));
+  border-inline-start-color: var(--res-tile-accent, var(--brand-600));
+}
+
+.res-node-tile:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-600));
+  outline-offset: 2px;
+}
+
+.res-node-tile.is-pinned {
+  border-color: var(--brand-600);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-600) 35%, transparent);
+}
+
+.res-node-tile--danger {
+  --res-tile-accent: var(--danger-fill);
+  --res-tile-bg: color-mix(in oklab, var(--danger-surface) 62%, var(--surface-raised));
+  --res-tile-hover-border: var(--danger-border);
+  --res-tile-val: var(--danger-ink);
+}
+
+.res-node-tile--warning {
+  --res-tile-accent: var(--warning-fill);
+  --res-tile-bg: color-mix(in oklab, var(--warning-surface) 58%, var(--surface-raised));
+  --res-tile-hover-border: var(--warning-border);
+  --res-tile-val: var(--warning-ink);
+}
+
+.res-node-tile--brand {
+  --res-tile-accent: var(--brand-600);
+  --res-tile-bg: color-mix(in oklab, var(--brand-50) 54%, var(--surface-raised));
+  --res-tile-hover-border: var(--brand-200);
+  --res-tile-val: var(--brand-700);
+}
+
+.res-node-tile--idle {
+  --res-tile-accent: var(--neutral-fill);
+  --res-tile-bg: var(--surface-subtle);
+  --res-tile-hover-border: var(--border-strong);
+  --res-tile-val: var(--text-secondary);
+}
+
+.res-node-tile__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.res-node-tile__name {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.res-node-tile__avg {
+  flex: 0 0 auto;
+  color: var(--res-tile-val, var(--text-primary));
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.res-node-tile__bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.res-node-tile__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.res-node-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+}
+
+.res-node-badge--hot {
+  color: var(--danger-ink);
+  background: var(--danger-surface);
+  border-color: var(--danger-border);
+}
+
+.res-node-badge--cold {
+  color: var(--info-ink);
+  background: var(--info-surface);
+  border-color: var(--info-border);
+}
+
+.res-node-badge--pinned {
+  color: var(--brand-700);
+  background: var(--brand-50);
+  border-color: var(--brand-200);
+}
+
+.res-node-row--pinned > td {
+  background: color-mix(in oklab, var(--brand-600) 7%, var(--surface-raised)) !important;
+}
+
+.res-node-legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.res-node-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.res-node-legend__swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+/* Realtime cluster/node bullet track row meta */
+.res-usage-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.res-usage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.res-usage-nums {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.res-usage-pct {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+:root[data-workspace-theme='realDark'] .res-node-tile--danger {
+  --res-tile-bg: color-mix(in oklab, var(--danger-fill) 13%, var(--surface-raised));
+}
+
+:root[data-workspace-theme='realDark'] .res-node-tile--warning {
+  --res-tile-bg: color-mix(in oklab, var(--warning-fill) 12%, var(--surface-raised));
+}
+
+:root[data-workspace-theme='realDark'] .res-node-tile--brand {
+  --res-tile-bg: color-mix(in oklab, var(--brand-600) 12%, var(--surface-raised));
+}
+
+:root[data-workspace-theme='realDark'] .res-node-row--pinned > td {
+  background: color-mix(in oklab, var(--brand-600) 14%, var(--surface-raised)) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .res-node-tile,
+  .res-pinned-chip,
+  .res-pinned-clear {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .res-node-tile {
+    border: 1px solid CanvasText;
+    border-inline-start-width: 3px;
+  }
+
+  .res-node-tile.is-pinned {
+    border: 2px solid Highlight;
+  }
+
+  .res-node-badge,
+  .res-pinned-chip {
+    border: 1px solid CanvasText;
+    color: CanvasText;
+    background: Canvas;
+  }
+}

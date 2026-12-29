@@ -42,7 +42,7 @@
   border-radius: var(--radius-comfortable, 10px);
   border: 1px dashed var(--border-subtle);
   background:
-    radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--brand-500) 6%, transparent) 0%, transparent 65%),
+    radial-gradient(circle at 50% 35%, color-mix(in oklab, var(--brand-500) 6%, transparent) 0%, transparent 65%),
     var(--surface-subtle);
 }
 
@@ -121,14 +121,14 @@
 
 [data-workspace-theme="realDark"] .diagnosis-idle-empty {
   background:
-    radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--brand-500) 12%, transparent) 0%, transparent 65%),
-    color-mix(in srgb, var(--surface-canvas) 45%, var(--surface-raised));
+    radial-gradient(circle at 50% 35%, color-mix(in oklab, var(--brand-500) 12%, transparent) 0%, transparent 65%),
+    color-mix(in oklab, var(--surface-canvas) 45%, var(--surface-raised));
   border-color: var(--border-subtle);
 }
 
 [data-workspace-theme="realDark"] .diagnosis-idle-badge {
-  background: color-mix(in srgb, var(--brand-500) 20%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--brand-500) 36%, transparent);
+  background: color-mix(in oklab, var(--brand-500) 20%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--brand-500) 36%, transparent);
   color: var(--brand-500);
 }
 

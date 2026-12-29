@@ -8,7 +8,9 @@ import {
 } from '@ant-design/icons'
 import { LoadingState } from '../components/LoadingFeedback'
 import { QueryFailure } from '../components/QueryFailure'
+import { SegmentedRatioBar } from '../components/charts/primitives'
 import { getUpgrades, type UpgradeKind, type UpgradeRecord, type UpgradeTrack } from '../services/main2main'
+import { useChartPalette } from '../utils/chartPalette'
 import {
   baselineInterval, commitLag, compareUrl, elapsed, guideDays, historyDates, levels, matchUpgrade,
   pullUrl, recentDates, refUrl, tierCounts, timedUpgrade, type TimedUpgrade,
@@ -106,9 +108,21 @@ const limits = ['不足 24h', '24h 至不足 48h', '48h 至不足 96h', '96h 及
 function Distribution({ rows, total, rollbacks, onTier }: {
   rows: TimedUpgrade[]; total: number; rollbacks: number; onTier: (tier: number) => void
 }) {
+  const p = useChartPalette()
+  const [activeTier, setActiveTier] = useState<string | null>(null)
   const counts = tierCounts(rows)
   const excluded = total - rows.length - rollbacks
   const percent = (n: number) => rows.length ? `${(100 * n / rows.length).toFixed(1)}%` : '—'
+  const tierColors = [p.success, p.info, p.warning, p.danger]
+  const tierTones = ['success', 'info', 'warning', 'danger'] as const
+  const segments = levels.map((label, i) => ({
+    key: String(i),
+    label,
+    value: counts[i],
+    color: tierColors[i],
+    tone: tierTones[i],
+    title: `${label}（${limits[i]}）：${counts[i]} 次（${percent(counts[i])}）`,
+  }))
   return (
     <section className="m2m-panel m2m-distribution">
       <div className="m2m-between">
@@ -119,20 +133,41 @@ function Distribution({ rows, total, rollbacks, onTier }: {
           {excluded > 0 && ` · 时间缺失或提前合入 ${excluded} 次`}
         </span>
       </div>
-      <div className="m2m-bar" aria-hidden="true">
-        {counts.map((n, i) => n > 0 && (
-          <span key={i} style={{ flex: n, background: `var(--m2m-c${i})` }} />
-        ))}
-      </div>
+      <SegmentedRatioBar
+        className="m2m-bar"
+        height={22}
+        minSlicePx={6}
+        inlineLabelMinPct={12}
+        activeKey={activeTier}
+        onHover={setActiveTier}
+        onSelect={(key) => onTier(Number(key))}
+        ariaLabel="适配耗时档位分布"
+        segments={segments}
+      />
       <div className="m2m-metrics">
-        {levels.map((label, i) => (
-          <button type="button" key={label} disabled={!counts[i]} onClick={() => onTier(i)}
-            aria-label={`查看 ${label} 的 ${counts[i]} 条明细，${percent(counts[i])}，${limits[i]}`}>
-            <b><i style={{ background: `var(--m2m-c${i})` }} />{label}</b>
-            <span className="m2m-value"><strong>{percent(counts[i])}</strong>{counts[i]} 次</span>
-            <span>{limits[i]}</span>
-          </button>
-        ))}
+        {levels.map((label, i) => {
+          const key = String(i)
+          const isActive = activeTier === key
+          const isDimmed = activeTier !== null && !isActive
+          return (
+            <button
+              type="button"
+              key={label}
+              disabled={!counts[i]}
+              className={isActive ? 'is-active' : isDimmed ? 'is-dimmed' : undefined}
+              onMouseEnter={() => { if (counts[i]) setActiveTier(key) }}
+              onMouseLeave={() => setActiveTier(null)}
+              onFocus={() => { if (counts[i]) setActiveTier(key) }}
+              onBlur={() => setActiveTier(null)}
+              onClick={() => onTier(i)}
+              aria-label={`查看 ${label} 的 ${counts[i]} 条明细，${percent(counts[i])}，${limits[i]}`}
+            >
+              <b><i style={{ background: `var(--m2m-c${i})` }} />{label}</b>
+              <span className="m2m-value"><strong>{percent(counts[i])}</strong>{counts[i]} 次</span>
+              <span>{limits[i]}</span>
+            </button>
+          )
+        })}
       </div>
       <div className="m2m-rates">
         <span>累计达成率</span>
@@ -236,7 +271,7 @@ function History({ rows, syncedAt, complete }: { rows: UpgradeRecord[]; syncedAt
   const [pageSize, setPageSize] = useState(pageSizes[0])
   const [tier, setTier] = useState<number | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
-  const [guides, setGuides] = useState(guideDays.map(() => false))
+  const [guides, setGuides] = useState(() => guideDays.map((_, i) => i === 0))
   const dates = period === 'custom' ? custom
     : period === 'all' ? historyDates(syncedAt, rows) : recentDates(syncedAt, Number(period))
   const invalid = dates.length > 0 && (!dates[0] || !dates[1] || dates[0] > dates[1])

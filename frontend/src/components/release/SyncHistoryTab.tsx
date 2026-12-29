@@ -1,8 +1,8 @@
 import { usePermissions } from '../../hooks/usePermissions'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Table, Tag, Button, Space, Select,
-  message, Progress, Modal, Descriptions, Empty, Typography, Alert, Tooltip,
+  App, Progress, Modal, Descriptions, Empty, Typography, Alert, Tooltip,
 } from 'antd'
 import {
   ReloadOutlined, CheckCircleOutlined, CloseCircleOutlined,
@@ -38,12 +38,14 @@ function StatBlock({ label, value, color, icon }: { label: string; value: string
 }
 
 export default function SyncHistoryTab() {
+  const { message } = App.useApp()
   const can = usePermissions()
   const canSync = can('release.sync')
   const canExport = can('release.export')
   const chartPalette = useChartPalette()
   const [retryingId, setRetryingId] = useState<number | null>(null)
   const [tasks, setTasks] = useState<SyncTask[]>([])
+  const [recentHeartbeat, setRecentHeartbeat] = useState<SyncTask[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 })
@@ -70,6 +72,9 @@ export default function SyncHistoryTab() {
       const result = await getSyncTasks(filterWorkflow, filterStatus, pagination.pageSize, offset)
       setTasks(result.tasks)
       setTotal(result.total)
+      if (filterStatus == null && pagination.current === 1 && pagination.pageSize >= 20) {
+        setRecentHeartbeat(result.tasks.slice(0, 20))
+      }
 
       const allWfs = result.tasks
         .filter(t => t.workflow_id != null && t.workflow_name)
@@ -88,7 +93,15 @@ export default function SyncHistoryTab() {
     } finally {
       setLoading(false)
     }
-  }, [pagination, filterWorkflow, filterStatus])
+  }, [pagination, filterWorkflow, filterStatus, message])
+
+  const loadHeartbeat = useCallback(async () => {
+    if (filterStatus == null && pagination.current === 1 && pagination.pageSize >= 20) return
+    try {
+      const result = await getSyncTasks(filterWorkflow, null, 20, 0)
+      setRecentHeartbeat(result.tasks.slice(0, 20))
+    } catch { /* ignore */ }
+  }, [filterWorkflow, filterStatus, pagination])
 
   const loadSummary = useCallback(async () => {
     try {
@@ -99,8 +112,9 @@ export default function SyncHistoryTab() {
 
   useEffect(() => {
     loadTasks()
+    loadHeartbeat()
     loadSummary()
-  }, [loadTasks, loadSummary])
+  }, [loadTasks, loadHeartbeat, loadSummary])
 
   const runningId = tasks.find((task) => task.status === 'running' || task.status === 'pending')?.id
 
@@ -114,6 +128,7 @@ export default function SyncHistoryTab() {
       try {
         const task = await getSyncTask(runningId)
         setTasks((prev) => prev.map((t) => t.id === runningId ? task : t))
+        setRecentHeartbeat((prev) => prev.map((t) => t.id === runningId ? task : t))
 
         // Update active sync task in parent via event
         const evt = new CustomEvent('release-sync-task-update', { detail: task })
@@ -123,6 +138,7 @@ export default function SyncHistoryTab() {
           if (pollTimerRef.current) clearInterval(pollTimerRef.current)
           pollTimerRef.current = null
           loadTasks()
+          loadHeartbeat()
           loadSummary()
         }
       } catch {
@@ -134,7 +150,7 @@ export default function SyncHistoryTab() {
     return () => {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current)
     }
-  }, [runningId, loadTasks, loadSummary])
+  }, [runningId, loadTasks, loadHeartbeat, loadSummary])
 
   const handleRetry = async (task: SyncTask) => {
     if (retryingId) return
@@ -250,6 +266,21 @@ export default function SyncHistoryTab() {
     scheduled: { color: 'cyan', label: '定时' },
   }
 
+  const heartbeatRuns = useMemo(() => [...recentHeartbeat].reverse(), [recentHeartbeat])
+  const heartbeatStats = useMemo(() => {
+    let completed = 0
+    let failed = 0
+    let active = 0
+    for (const item of heartbeatRuns) {
+      if (item.status === 'completed') completed += 1
+      else if (item.status === 'failed') failed += 1
+      else if (item.status === 'running' || item.status === 'pending') active += 1
+    }
+    const finished = completed + failed
+    const passRate = finished > 0 ? Math.round((completed / finished) * 100) : null
+    return { total: heartbeatRuns.length, completed, failed, active, passRate }
+  }, [heartbeatRuns])
+
   // Row-level style based on status
    const getRowStyle = (_record: SyncTask) => ({})
 
@@ -299,28 +330,63 @@ export default function SyncHistoryTab() {
       render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v || '-'}</span>,
     },
     {
-      title: '进度',
+      title: '进度 / 结果',
       key: 'progress',
-      width: 180,
-      render: (_: unknown, r: SyncTask) => (
-        <div>
-          <Progress
-            percent={r.progress || 0}
-            size="small"
-            strokeColor={
-              r.status === 'completed' ? chartPalette.success
-                : r.status === 'failed' ? chartPalette.danger
-                : r.status === 'cancelled' ? chartPalette.neutral
-                : chartPalette.brand
-            }
-          />
-          {r.progress_message && (
-            <div style={{ fontSize: 11, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {r.progress_message}
+      width: 200,
+      render: (_: unknown, r: SyncTask) => {
+        const isLive = r.status === 'running' || r.status === 'pending'
+        if (isLive) {
+          return (
+            <div>
+              <Progress
+                percent={r.progress || 0}
+                size="small"
+                status="active"
+                strokeColor={chartPalette.brand}
+              />
+              {r.progress_message && (
+                <div
+                  title={r.progress_message}
+                  style={{ fontSize: 11, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {r.progress_message}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      ),
+          )
+        }
+        const countText = r.total_items > 0
+          ? `${r.processed_items}/${r.total_items} 条`
+          : r.collected_items != null
+            ? `${r.collected_items} 条`
+            : '—'
+        const durationText = r.duration_seconds > 0 ? fmtDuration(r.duration_seconds) : '—'
+        const toneColor = r.status === 'completed'
+          ? 'var(--success-ink, var(--status-success))'
+          : r.status === 'failed'
+            ? 'var(--danger-ink, var(--status-danger))'
+            : 'var(--text-tertiary)'
+        const detailHint = r.status === 'failed'
+          ? (r.error_message || r.progress_message)
+          : r.progress_message
+        return (
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+              <span style={{ fontWeight: 600, color: toneColor }}>{countText}</span>
+              <span style={{ color: 'var(--text-tertiary)' }}>·</span>
+              <span style={{ color: 'var(--text-secondary)' }}>{durationText}</span>
+            </div>
+            {detailHint && (
+              <div
+                title={detailHint}
+                style={{ fontSize: 11, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {detailHint}
+              </div>
+            )}
+          </div>
+        )
+      },
     },
     {
       title: '采集数',
@@ -419,22 +485,22 @@ export default function SyncHistoryTab() {
       {/* 精致聚合统计条 — 扁平 hairline 分隔 */}
       {summary && (
         <div className="release-sync-summary" role="region" aria-label="同步记录统计">
-          <StatBlock label="总同步" value={summary.total_syncs} color="var(--brand-text, var(--brand-700))" icon={<FlagOutlined />} />
-          <StatBlock label="成功" value={summary.completed_count} color="var(--status-success)" icon={<CheckCircleOutlined />} />
-          <StatBlock label="失败" value={summary.failed_count} color={summary.failed_count > 0 ? 'var(--status-danger)' : 'var(--text-tertiary)'} icon={<CloseCircleOutlined />} />
-          <StatBlock label="运行中" value={summary.running_count} color={summary.running_count > 0 ? 'var(--status-warning)' : 'var(--text-tertiary)'} icon={<ClockCircleOutlined />} />
-          <StatBlock label="采集记录" value={summary.total_collected} color="var(--brand-text, var(--brand-700))" icon={<CheckCircleOutlined />} />
+          <StatBlock label="总同步" value={summary.total_syncs} color="var(--text-primary)" icon={<FlagOutlined />} />
+          <StatBlock label="成功" value={summary.completed_count} color="var(--text-primary)" icon={<CheckCircleOutlined />} />
+          <StatBlock label="失败" value={summary.failed_count} color={summary.failed_count > 0 ? 'var(--danger-fill, var(--status-danger))' : 'var(--text-tertiary)'} icon={<CloseCircleOutlined />} />
+          <StatBlock label="运行中" value={summary.running_count} color={summary.running_count > 0 ? 'var(--warning-fill, var(--status-warning))' : 'var(--text-tertiary)'} icon={<ClockCircleOutlined />} />
+          <StatBlock label="采集记录" value={summary.total_collected} color="var(--text-primary)" icon={<CheckCircleOutlined />} />
           <StatBlock
             label="上次同步"
             value={summary.last_sync_at ? fromTimezoneNow(summary.last_sync_at) : '-'}
-            color={summary.last_sync_status === 'completed' ? 'var(--status-success)' : 'var(--text-tertiary)'}
+            color={summary.last_sync_status === 'completed' ? 'var(--success-ink, var(--status-success))' : 'var(--text-tertiary)'}
             icon={<ClockCircleOutlined />}
           />
         </div>
       )}
 
       {/* 筛选栏 */}
-      <div style={{ marginBottom: 16, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+      <div style={{ marginBottom: 14, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Space wrap size={12}>
           <Select
             placeholder="选择 Workflow"
@@ -459,12 +525,105 @@ export default function SyncHistoryTab() {
             <Option value="failed">失败</Option>
             <Option value="cancelled">已终止</Option>
           </Select>
-          <Text type="secondary">共 {total} 条记录</Text>
+          <Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>共 {total} 条记录</Text>
         </Space>
-        <Button onClick={() => { loadTasks(); loadSummary() }} icon={<ReloadOutlined />} loading={loading}>
+        <Button onClick={() => { loadTasks(); loadHeartbeat(); loadSummary() }} icon={<ReloadOutlined />} loading={loading}>
           刷新
         </Button>
       </div>
+
+      {/* 近 20 次同步心跳状态条 */}
+      {heartbeatRuns.length > 0 && (
+        <div
+          role="region"
+          aria-label="近 20 次同步健康心跳"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '8px 16px',
+            padding: '10px 0 12px',
+            marginBottom: 12,
+            borderTop: '1px solid var(--hairline, var(--border-subtle))',
+            borderBottom: '1px solid var(--hairline, var(--border-subtle))',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Text strong style={{ fontSize: 12 }}>近 {heartbeatStats.total} 次同步心跳</Text>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+              成功 <strong style={{ color: 'var(--success-ink, var(--status-success))' }}>{heartbeatStats.completed}</strong>
+              {heartbeatStats.failed > 0 && (
+                <> · 失败 <strong style={{ color: 'var(--danger-ink, var(--status-danger))' }}>{heartbeatStats.failed}</strong></>
+              )}
+              {heartbeatStats.active > 0 && (
+                <> · 执行中 <strong style={{ color: 'var(--info-ink, var(--brand-700))' }}>{heartbeatStats.active}</strong></>
+              )}
+              {heartbeatStats.passRate != null && (
+                <> · 通过率 <strong style={{ color: heartbeatStats.passRate >= 80 ? 'var(--success-ink)' : heartbeatStats.passRate >= 60 ? 'var(--warning-ink)' : 'var(--danger-ink)' }}>{heartbeatStats.passRate}%</strong></>
+              )}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 280px', maxWidth: 520, justifyContent: 'flex-end' }}>
+            <span style={{ fontSize: 11, color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>旧</span>
+            <div
+              role="group"
+              aria-label="同步运行状态序列（从旧到新）"
+              style={{ display: 'flex', alignItems: 'flex-end', gap: 3, flex: 1, maxWidth: 440, height: 24 }}
+            >
+              {heartbeatRuns.map((run) => {
+                const cfg = statusConfig[run.status] || { color: 'default', label: run.status, icon: null }
+                const isFailed = run.status === 'failed'
+                const isLive = run.status === 'running' || run.status === 'pending'
+                const fill = run.status === 'completed'
+                  ? 'var(--success-fill, var(--status-success))'
+                  : isFailed
+                    ? 'var(--danger-fill, var(--status-danger))'
+                    : isLive
+                      ? 'var(--info-fill, var(--brand-600))'
+                      : 'var(--neutral-fill, var(--text-tertiary))'
+                const tipTitle = (
+                  <div style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                    <div><strong>#{run.id}</strong> · {run.workflow_name || `Workflow #${run.workflow_id}`}</div>
+                    <div>状态：{cfg.label} · 采集 {run.collected_items ?? 0} 条 · {run.duration_seconds > 0 ? fmtDuration(run.duration_seconds) : '—'}</div>
+                    <div>{formatTimezone(run.created_at, 'YYYY-MM-DD HH:mm')}</div>
+                  </div>
+                )
+                return (
+                  <Tooltip key={run.id} title={tipTitle}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isFailed) {
+                          setErrorTask(run)
+                          setErrorDetailOpen(true)
+                        } else {
+                          setDetailTask(run)
+                        }
+                      }}
+                      aria-label={`同步 #${run.id} ${cfg.label}，采集 ${run.collected_items ?? 0} 条`}
+                      style={{
+                        flex: '1 1 0',
+                        minWidth: 8,
+                        maxWidth: 22,
+                        height: isFailed ? 24 : isLive ? 16 : 20,
+                        padding: 0,
+                        border: isFailed ? '1px solid var(--danger-ink, var(--status-danger))' : '0',
+                        borderRadius: 3,
+                        background: fill,
+                        cursor: 'pointer',
+                        opacity: 0.92,
+                        transition: 'opacity 120ms ease',
+                      }}
+                    />
+                  </Tooltip>
+                )
+              })}
+            </div>
+            <span style={{ fontSize: 11, color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>新</span>
+          </div>
+        </div>
+      )}
 
       {total === 0 && !loading && (
         <Empty

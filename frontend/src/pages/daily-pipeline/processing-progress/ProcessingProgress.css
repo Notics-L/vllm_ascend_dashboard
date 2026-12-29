@@ -114,7 +114,7 @@
 
 .daily-processing-event-trigger:hover .daily-processing-event-dot,
 .daily-processing-event-trigger:focus-visible .daily-processing-event-dot {
-  box-shadow: 0 0 0 5px color-mix(in srgb, var(--daily-stage-color) 12%, transparent);
+  box-shadow: 0 0 0 5px color-mix(in oklab, var(--daily-stage-color) 12%, transparent);
 }
 
 .daily-processing-event-body {

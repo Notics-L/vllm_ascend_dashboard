@@ -9,9 +9,9 @@
 }
 
 [data-workspace-theme="realDark"] .cm-page {
-  --cm-success: color-mix(in srgb, var(--status-success) 62%, var(--text-primary));
-  --cm-warning: color-mix(in srgb, var(--status-warning) 62%, var(--text-primary));
-  --cm-danger: color-mix(in srgb, var(--status-danger) 64%, var(--text-primary));
+  --cm-success: color-mix(in oklab, var(--success-fill) 62%, var(--text-primary));
+  --cm-warning: color-mix(in oklab, var(--warning-fill) 62%, var(--text-primary));
+  --cm-danger: color-mix(in oklab, var(--danger-fill) 64%, var(--text-primary));
 }
 
 /* Page header: title left, actions right, vertically centered */
@@ -164,7 +164,7 @@
 }
 
 [data-workspace-theme="realDark"] .cm-dist-box {
-  background: color-mix(in srgb, var(--surface-canvas) 42%, var(--surface-raised));
+  background: color-mix(in oklab, var(--surface-canvas) 42%, var(--surface-raised));
 }
 
 .cm-dist-list {
@@ -220,4 +220,117 @@
 
 .cm-alert-list li + li {
   margin-top: 4px;
+}
+
+.cm-kpi-suffix {
+  margin-inline-start: 2px;
+  font-size: 0.58em;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+/* Language segmented bar + interactive legend chips */
+.cm-lang-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cm-lang-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cm-lang-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  transition: opacity var(--motion-fast, 120ms) ease, border-color var(--motion-fast, 120ms) ease, background-color var(--motion-fast, 120ms) ease;
+}
+
+.cm-lang-chip.is-clickable {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .cm-lang-chip.is-clickable:hover {
+    border-color: var(--brand-200);
+    background: var(--surface-hover);
+  }
+}
+
+.cm-lang-chip.is-clickable:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-600));
+  outline-offset: 1px;
+}
+
+.cm-lang-chip.is-dimmed {
+  opacity: 0.35;
+}
+
+.cm-lang-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.cm-lang-name {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.cm-lang-val {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.cm-lang-pct {
+  color: var(--text-tertiary);
+}
+
+/* File hotspot Treemap 5-step risk legend */
+.cm-risk-legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.cm-risk-legend-title {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+.cm-risk-legend-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cm-risk-swatch {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 2px;
+  border: 1px solid color-mix(in oklab, var(--text-primary) 16%, transparent);
+  flex: none;
+}
+
+@media (forced-colors: active) {
+  .cm-lang-chip,
+  .cm-risk-swatch {
+    border-color: CanvasText;
+  }
 }

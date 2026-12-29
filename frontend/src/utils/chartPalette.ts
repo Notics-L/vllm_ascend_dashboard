@@ -34,8 +34,8 @@ export interface ChartPalette {
   tooltipBorder: string
 }
 
-const LIGHT_HUES = ['#0d9488', '#4f6bed', '#d97b00', '#e02e3d', '#0e9f64', '#64748b']
-const DARK_HUES = ['#2dd4bf', '#7c9bff', '#fbbf24', '#fb6473', '#34d399', '#94a3b8']
+const LIGHT_HUES = ['#0d9488', '#4f6bed', '#d97b00', '#e02e3d', '#1496e6', '#64748b']
+const DARK_HUES = ['#2dd4bf', '#7c9bff', '#fbbf24', '#fb6473', '#38bdf8', '#94a3b8']
 
 let probe: HTMLSpanElement | null = null
 let ctx: CanvasRenderingContext2D | null = null

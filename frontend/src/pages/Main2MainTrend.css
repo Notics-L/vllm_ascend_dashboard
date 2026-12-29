@@ -1,11 +1,15 @@
 .m2m-trend {
-  --m2m-blue: #63a1fc;
-  --m2m-gold: #ebb431;
-  --m2m-red: #c31d20;
+  --m2m-blue: var(--info-fill);
+  --m2m-gold: var(--warning-fill);
+  --m2m-red: var(--danger-fill);
   container: m2m-trend / inline-size;
   min-width: 0;
   color: var(--m2m-ink);
   font-size: 12px;
+}
+
+.m2m-trend-sla-band {
+  fill: color-mix(in oklab, var(--m2m-c0, var(--success-fill)) 9%, transparent);
 }
 
 .m2m-trend-line,
@@ -47,7 +51,7 @@
   border: 1px solid var(--m2m-edge);
   border-radius: 9px;
   background: var(--m2m-paper);
-  box-shadow: 0 5px 22px color-mix(in srgb, var(--m2m-ink) 14%, transparent);
+  box-shadow: 0 5px 22px color-mix(in oklab, var(--m2m-ink) 14%, transparent);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

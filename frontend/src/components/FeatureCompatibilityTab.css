@@ -1,0 +1,251 @@
+/* FeatureCompatibilityTab — Ascend Tech geometric matrix + crosshair + readiness bar */
+
+.fc-legend-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fc-legend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.fc-matrix-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.fc-matrix-grid {
+  display: inline-block;
+  min-inline-size: 100%;
+}
+
+.fc-matrix-header {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  block-size: 104px;
+  margin-block-end: 6px;
+}
+
+.fc-matrix-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  block-size: 36px;
+  margin-block-end: 2px;
+}
+
+.fc-matrix-row-label {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 2;
+  inline-size: 144px;
+  flex: 0 0 144px;
+  block-size: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 6px 10px;
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color var(--motion-fast, 120ms) ease, color var(--motion-fast, 120ms) ease;
+}
+
+.fc-matrix-row-label.is-crosshair {
+  background: color-mix(in oklab, var(--brand-600) 10%, var(--surface-raised));
+  color: var(--brand-700);
+  font-weight: 600;
+}
+
+.fc-matrix-col-head {
+  inline-size: 36px;
+  flex: 0 0 36px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 4px;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  transition: background-color var(--motion-fast, 120ms) ease, color var(--motion-fast, 120ms) ease;
+}
+
+.fc-matrix-col-head-text {
+  display: inline-block;
+  transform: rotate(-56deg) translate(6px, 14px);
+  transform-origin: bottom center;
+  white-space: nowrap;
+}
+
+.fc-matrix-col-head.is-crosshair {
+  color: var(--brand-700);
+  font-weight: 600;
+  background: color-mix(in oklab, var(--brand-600) 9%, transparent);
+}
+
+.fc-matrix-cell {
+  position: relative;
+  inline-size: 36px;
+  block-size: 34px;
+  flex: 0 0 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  cursor: pointer;
+  background: var(--surface-subtle);
+  transition: border-color var(--motion-fast, 120ms) ease, background-color var(--motion-fast, 120ms) ease, box-shadow var(--motion-fast, 120ms) ease;
+}
+
+.fc-matrix-cell:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-600));
+  outline-offset: -1px;
+  z-index: 3;
+}
+
+.fc-matrix-cell--full {
+  background: color-mix(in oklab, var(--success-fill) 14%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--success-fill) 28%, var(--border-subtle));
+}
+
+.fc-matrix-cell--partial {
+  background: color-mix(in oklab, var(--warning-fill) 15%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--warning-fill) 32%, var(--border-subtle));
+}
+
+.fc-matrix-cell--none {
+  background: color-mix(in oklab, var(--danger-fill) 14%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--danger-fill) 30%, var(--border-subtle));
+}
+
+.fc-matrix-cell--unknown {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+}
+
+.fc-matrix-cell--diagonal {
+  cursor: default;
+  background-color: var(--surface-sunken);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--neutral-fill) 10%, transparent) 0,
+    color-mix(in oklab, var(--neutral-fill) 10%, transparent) 3px,
+    transparent 3px,
+    transparent 7px
+  );
+  border-color: var(--border-divider);
+}
+
+.fc-matrix-cell.is-crosshair {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-600) 28%, transparent);
+}
+
+.fc-matrix-cell.is-active {
+  border-color: var(--brand-600);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--brand-600) 42%, transparent);
+  z-index: 3;
+}
+
+.fc-matrix-readiness-head {
+  inline-size: 124px;
+  flex: 0 0 124px;
+  padding-inline-start: 12px;
+  padding-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-align: right;
+}
+
+.fc-matrix-readiness {
+  inline-size: 124px;
+  flex: 0 0 124px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-start: 12px;
+  border-radius: 4px;
+  transition: background-color var(--motion-fast, 120ms) ease;
+}
+
+.fc-matrix-readiness.is-crosshair {
+  background: color-mix(in oklab, var(--brand-600) 8%, transparent);
+}
+
+.fc-matrix-readiness-pct {
+  inline-size: 34px;
+  flex: 0 0 34px;
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-tooltip {
+  position: fixed;
+  z-index: 1070;
+  pointer-events: none;
+  max-inline-size: 320px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-elevated, var(--surface-raised));
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.fc-tooltip-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.fc-tooltip-note {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--warning-surface);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-ink);
+  font-size: 12px;
+}
+
+[data-workspace-theme="realDark"] .fc-matrix-cell--full {
+  background: color-mix(in oklab, var(--success-fill) 16%, var(--surface-raised));
+}
+
+[data-workspace-theme="realDark"] .fc-matrix-cell--partial {
+  background: color-mix(in oklab, var(--warning-fill) 16%, var(--surface-raised));
+}
+
+[data-workspace-theme="realDark"] .fc-matrix-cell--none {
+  background: color-mix(in oklab, var(--danger-fill) 16%, var(--surface-raised));
+}
+
+@media (forced-colors: active) {
+  .fc-matrix-cell.is-active,
+  .fc-matrix-cell.is-crosshair {
+    outline: 2px solid Highlight;
+    outline-offset: -1px;
+  }
+}

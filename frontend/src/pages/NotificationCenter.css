@@ -32,7 +32,7 @@
   border: 1px solid var(--nc-hairline);
   border-radius: var(--nc-card-radius);
   background:
-    linear-gradient(135deg, color-mix(in srgb, var(--nc-accent) 5%, transparent) 0%, transparent 60%),
+    linear-gradient(135deg, color-mix(in oklab, var(--nc-accent) 5%, transparent) 0%, transparent 60%),
     var(--surface-raised);
   box-shadow: var(--shadow-card);
 }
@@ -324,7 +324,7 @@
 
 .nc-nav-item.is-active {
   background: var(--nc-accent-soft);
-  border-color: color-mix(in srgb, var(--nc-accent) 26%, var(--nc-hairline));
+  border-color: color-mix(in oklab, var(--nc-accent) 26%, var(--nc-hairline));
   color: var(--nc-accent);
 }
 
@@ -358,7 +358,7 @@
 
 .nc-nav-dot.is-ready {
   background: var(--status-success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-success) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-success) 16%, transparent);
 }
 
 /* ---------- Email Detail Bento & Right Aside ---------- */
@@ -503,12 +503,12 @@ button.nc-chain-node {
 }
 
 button.nc-chain-node:hover {
-  border-color: color-mix(in srgb, var(--nc-accent) 40%, var(--nc-hairline));
+  border-color: color-mix(in oklab, var(--nc-accent) 40%, var(--nc-hairline));
   background: var(--nc-accent-soft);
 }
 
 .nc-chain-node.is-current {
-  border-color: color-mix(in srgb, var(--nc-accent) 36%, var(--nc-hairline));
+  border-color: color-mix(in oklab, var(--nc-accent) 36%, var(--nc-hairline));
   background: var(--nc-accent-soft);
 }
 
@@ -596,14 +596,14 @@ button.nc-chain-node:hover {
 
 .nc-section-card.nc-tone-purple {
   --nc-tone: var(--nc-purple);
-  background: color-mix(in srgb, var(--nc-purple) 3%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--nc-purple) 14%, var(--nc-hairline));
+  background: color-mix(in oklab, var(--nc-purple) 3%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--nc-purple) 14%, var(--nc-hairline));
 }
 
 .nc-section-card.nc-tone-orange {
   --nc-tone: var(--nc-orange);
-  background: color-mix(in srgb, var(--nc-orange) 3%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--nc-orange) 14%, var(--nc-hairline));
+  background: color-mix(in oklab, var(--nc-orange) 3%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--nc-orange) 14%, var(--nc-hairline));
 }
 
 .nc-section-head {
@@ -613,7 +613,7 @@ button.nc-chain-node:hover {
   gap: 16px;
   padding-bottom: 12px;
   margin-bottom: 16px;
-  border-bottom: 1px dashed color-mix(in srgb, var(--nc-tone) 16%, var(--nc-hairline));
+  border-bottom: 1px dashed color-mix(in oklab, var(--nc-tone) 16%, var(--nc-hairline));
 }
 
 .nc-section-head-main {
@@ -638,7 +638,7 @@ button.nc-chain-node:hover {
   height: 30px;
   border-radius: 8px;
   color: var(--nc-tone);
-  background: color-mix(in srgb, var(--nc-tone) 12%, var(--surface-raised));
+  background: color-mix(in oklab, var(--nc-tone) 12%, var(--surface-raised));
   font-size: 15px;
   flex: none;
 }
@@ -700,7 +700,7 @@ button.nc-chain-node:hover {
 }
 
 .nc-toggle-row:hover {
-  border-color: color-mix(in srgb, var(--nc-accent) 35%, var(--nc-hairline));
+  border-color: color-mix(in oklab, var(--nc-accent) 35%, var(--nc-hairline));
   background: var(--nc-accent-soft);
 }
 
@@ -731,13 +731,13 @@ button.nc-chain-node:hover {
 }
 
 .nc-provider-card:hover {
-  border-color: color-mix(in srgb, var(--nc-accent) 40%, var(--nc-hairline));
+  border-color: color-mix(in oklab, var(--nc-accent) 40%, var(--nc-hairline));
   box-shadow: var(--shadow-card);
 }
 
 .nc-provider-card.nc-provider-selected {
   border-color: var(--nc-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nc-accent) 16%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--nc-accent) 16%, transparent);
 }
 
 .nc-provider-card.nc-provider-active { background: var(--nc-accent-soft); }
@@ -752,7 +752,7 @@ button.nc-chain-node:hover {
   justify-content: center;
   width: auto;
   min-height: 96px;
-  border: 1px dashed color-mix(in srgb, var(--nc-accent) 40%, var(--border-strong));
+  border: 1px dashed color-mix(in oklab, var(--nc-accent) 40%, var(--border-strong));
   border-radius: var(--nc-inner-radius);
   color: var(--nc-accent);
   font-size: 14px;
@@ -800,7 +800,7 @@ button.nc-chain-node:hover {
 .nc-inbox-row.nc-inbox-voice { --nc-channel: var(--nc-purple); }
 
 .nc-inbox-row:hover {
-  border-color: color-mix(in srgb, var(--nc-channel) 24%, var(--nc-hairline));
+  border-color: color-mix(in oklab, var(--nc-channel) 24%, var(--nc-hairline));
   box-shadow: var(--shadow-card-hover, var(--shadow-card));
 }
 
@@ -814,7 +814,7 @@ button.nc-chain-node:hover {
   justify-content: center;
   font-size: 16px;
   color: var(--nc-channel);
-  background: color-mix(in srgb, var(--nc-channel) 12%, var(--surface-raised));
+  background: color-mix(in oklab, var(--nc-channel) 12%, var(--surface-raised));
 }
 
 .nc-inbox-main { flex: 1; min-width: 0; }
@@ -831,7 +831,7 @@ button.nc-chain-node:hover {
 .nc-inbox-bubble {
   padding: 10px 14px;
   border-radius: var(--nc-inner-radius);
-  border-left: 3px solid color-mix(in srgb, var(--nc-channel) 45%, transparent);
+  border-left: 3px solid color-mix(in oklab, var(--nc-channel) 45%, transparent);
   background: var(--surface-subtle);
   color: var(--text-primary);
   font-size: 13px;
@@ -886,14 +886,14 @@ button.nc-chain-node:hover {
 
 .nc-test-result.nc-test-ok {
   color: var(--status-success);
-  background: color-mix(in srgb, var(--status-success) 9%, var(--surface-raised));
-  border: 1px solid color-mix(in srgb, var(--status-success) 26%, transparent);
+  background: color-mix(in oklab, var(--status-success) 9%, var(--surface-raised));
+  border: 1px solid color-mix(in oklab, var(--status-success) 26%, transparent);
 }
 
 .nc-test-result.nc-test-fail {
   color: var(--status-danger);
-  background: color-mix(in srgb, var(--status-danger) 9%, var(--surface-raised));
-  border: 1px solid color-mix(in srgb, var(--status-danger) 26%, transparent);
+  background: color-mix(in oklab, var(--status-danger) 9%, var(--surface-raised));
+  border: 1px solid color-mix(in oklab, var(--status-danger) 26%, transparent);
 }
 
 .nc-test-row {
@@ -962,7 +962,7 @@ button.nc-chain-node:hover {
 
 [data-workspace-theme="realDark"] .nc-page-header {
   background:
-    linear-gradient(135deg, color-mix(in srgb, var(--nc-accent) 10%, transparent) 0%, transparent 60%),
+    linear-gradient(135deg, color-mix(in oklab, var(--nc-accent) 10%, transparent) 0%, transparent 60%),
     var(--panel-surface);
   box-shadow: var(--glass-shadow);
 }
@@ -984,16 +984,16 @@ button.nc-chain-node:hover {
 
 [data-workspace-theme="realDark"] .nc-section-card.nc-tone-purple,
 [data-workspace-theme="realDark"] .nc-section-card.nc-tone-orange {
-  background: color-mix(in srgb, var(--nc-tone) 7%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--nc-tone) 24%, var(--nc-hairline));
+  background: color-mix(in oklab, var(--nc-tone) 7%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--nc-tone) 24%, var(--nc-hairline));
 }
 
 [data-workspace-theme="realDark"] .nc-section-icon {
-  background: color-mix(in srgb, var(--nc-tone) 20%, var(--surface-raised));
+  background: color-mix(in oklab, var(--nc-tone) 20%, var(--surface-raised));
 }
 
 [data-workspace-theme="realDark"] .nc-inbox-icon {
-  background: color-mix(in srgb, var(--nc-channel) 20%, var(--surface-raised));
+  background: color-mix(in oklab, var(--nc-channel) 20%, var(--surface-raised));
 }
 
 [data-workspace-theme="realDark"] .nc-provider-card {
@@ -1014,28 +1014,28 @@ button.nc-chain-node:hover {
 }
 
 [data-workspace-theme="realDark"] .nc-test-result.nc-test-ok {
-  background: color-mix(in srgb, var(--status-success) 14%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-success) 34%, transparent);
+  background: color-mix(in oklab, var(--status-success) 14%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-success) 34%, transparent);
 }
 
 [data-workspace-theme="realDark"] .nc-test-result.nc-test-fail {
-  background: color-mix(in srgb, var(--status-danger) 14%, var(--surface-raised));
-  border-color: color-mix(in srgb, var(--status-danger) 34%, transparent);
+  background: color-mix(in oklab, var(--status-danger) 14%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--status-danger) 34%, transparent);
 }
 
 [data-workspace-theme="realDark"] .nc-nav-item.is-active {
   background: var(--nc-accent-tint);
-  border-color: color-mix(in srgb, var(--brand-500) 36%, transparent);
+  border-color: color-mix(in oklab, var(--brand-500) 36%, transparent);
   color: var(--brand-700);
 }
 
 [data-workspace-theme="realDark"] .nc-diag-hint,
 [data-workspace-theme="realDark"] .nc-chain-node {
-  background: color-mix(in srgb, var(--surface-canvas) 40%, var(--surface-raised));
+  background: color-mix(in oklab, var(--surface-canvas) 40%, var(--surface-raised));
 }
 
 [data-workspace-theme="realDark"] button.nc-chain-node:hover,
 [data-workspace-theme="realDark"] .nc-chain-node.is-current {
   background: var(--nc-accent-tint);
-  border-color: color-mix(in srgb, var(--brand-500) 36%, transparent);
+  border-color: color-mix(in oklab, var(--brand-500) 36%, transparent);
 }

@@ -1,37 +1,34 @@
 import { memo, useCallback, useMemo, useState, type FocusEvent, type MouseEvent } from 'react'
-import { Typography, Tag, Empty, Space } from 'antd'
+import { Typography, Empty } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { getFeatureCompatibility } from '../services/models'
 import type { FeatureCompatEntry } from '../types/models'
 import { formatTimezone } from '../utils/timezone'
+import { BulletTrack, GeometricStatusGlyph, type GeometricStatus } from './charts/primitives'
 import { LoadingState, RefreshProgress } from './LoadingFeedback'
+import './FeatureCompatibilityTab.css'
 
 const { Text } = Typography
 
-const COMPAT_COLORS: Record<string, string> = {
-  full: 'var(--status-success)',
-  partial: 'var(--status-warning)',
-  none: 'var(--status-danger)',
-  unknown: 'var(--text-tertiary)',
+function toCompatGlyphStatus(compat: string): GeometricStatus {
+  if (compat === 'full') return 'supported'
+  if (compat === 'partial') return 'partial'
+  if (compat === 'none') return 'unsupported'
+  if (compat === 'conflict') return 'conflict'
+  return 'untested'
 }
 
-const COMPAT_CELL_BG: Record<string, string> = {
-  full: 'color-mix(in srgb, var(--status-success) 22%, var(--surface-raised))',
-  partial: 'color-mix(in srgb, var(--status-warning) 22%, var(--surface-raised))',
-  none: 'color-mix(in srgb, var(--status-danger) 22%, var(--surface-raised))',
-  unknown: 'var(--surface-subtle)',
-}
-
-const COMPAT_SYMBOLS: Record<string, string> = {
-  full: '✅',
-  partial: '🟠',
-  none: '❌',
-  unknown: '❔',
+const DEFAULT_COMPAT_LABELS: Record<string, string> = {
+  full: '完全兼容',
+  partial: '部分兼容',
+  none: '不兼容',
+  conflict: '冲突',
+  unknown: '未知 / 未测',
 }
 
 const CELL_SIZE = 36
-const LABEL_WIDTH = 140
-const HEADER_HEIGHT = 100
+const LABEL_WIDTH = 144
+const READINESS_WIDTH = 124
 
 interface HoveredCellState {
   rowFeat: string
@@ -39,114 +36,130 @@ interface HoveredCellState {
   left: number
   top: number
   below: boolean
+  isDiagonal: boolean
+}
+
+interface RowReadiness {
+  full: number
+  partial: number
+  none: number
+  unknown: number
+  total: number
+  pct: number
 }
 
 const CompatMatrixGrid = memo(function CompatMatrixGrid({
   features,
   compatMap,
+  rowReadinessMap,
+  activeRow,
+  activeCol,
 }: {
   features: string[]
   compatMap: Record<string, Record<string, FeatureCompatEntry>>
+  rowReadinessMap: Record<string, RowReadiness>
+  activeRow: string | null
+  activeCol: string | null
 }) {
   return (
-    <div style={{ minWidth: LABEL_WIDTH + features.length * (CELL_SIZE + 2) + 20 }}>
+    <div
+      className="fc-matrix-grid"
+      style={{ minWidth: LABEL_WIDTH + features.length * (CELL_SIZE + 2) + READINESS_WIDTH + 20 }}
+    >
       {/* Header row */}
-      <div style={{ display: 'flex', gap: 2, height: HEADER_HEIGHT, marginBottom: 6 }}>
-        <div className="models-compat-row-label" style={{ width: LABEL_WIDTH, flexShrink: 0 }} />
+      <div className="fc-matrix-header">
+        <div className="fc-matrix-row-label" aria-hidden="true" />
         {features.map((feat) => (
           <div
             key={feat}
-            style={{
-              width: CELL_SIZE,
-              flexShrink: 0,
-              display: 'flex',
-              alignItems: 'flex-end',
-              justifyContent: 'center',
-              transform: 'rotate(-60deg) translateY(20px)',
-              transformOrigin: 'bottom center',
-              fontSize: '11px',
-              whiteSpace: 'nowrap',
-              color: 'var(--text-secondary)',
-            }}
+            className={`fc-matrix-col-head${activeCol === feat ? ' is-crosshair' : ''}`}
+            title={feat}
           >
-            {feat}
+            <span className="fc-matrix-col-head-text">{feat}</span>
           </div>
         ))}
+        <div className="fc-matrix-readiness-head">兼容就绪度</div>
       </div>
 
       {/* Matrix rows */}
-      {features.map((rowFeat) => (
-        <div key={rowFeat} style={{ display: 'flex', gap: 2, height: CELL_SIZE, alignItems: 'center', marginBottom: 2 }}>
-          <div
-            className="models-compat-row-label"
-            style={{
-              width: LABEL_WIDTH,
-              flexShrink: 0,
-              fontSize: '12px',
-              textAlign: 'right',
-              paddingRight: '10px',
-              color: 'var(--text-primary)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-            title={rowFeat}
-          >
-            {rowFeat}
-          </div>
-          {features.map((colFeat) => {
-            const isDiagonal = rowFeat === colFeat
-            if (isDiagonal) {
+      {features.map((rowFeat) => {
+        const readiness = rowReadinessMap[rowFeat] ?? {
+          full: 0,
+          partial: 0,
+          none: 0,
+          unknown: 0,
+          total: 0,
+          pct: 0,
+        }
+        const isRowCrosshair = activeRow === rowFeat
+
+        return (
+          <div key={rowFeat} className="fc-matrix-row">
+            <div
+              className={`fc-matrix-row-label${isRowCrosshair ? ' is-crosshair' : ''}`}
+              title={rowFeat}
+            >
+              {rowFeat}
+            </div>
+            {features.map((colFeat) => {
+              const isDiagonal = rowFeat === colFeat
+              const isColCrosshair = activeCol === colFeat
+              const isActiveCell = isRowCrosshair && isColCrosshair
+              const isCrosshair = !isActiveCell && (isRowCrosshair || isColCrosshair)
+
+              if (isDiagonal) {
+                return (
+                  <div
+                    key={colFeat}
+                    className={`fc-matrix-cell fc-matrix-cell--diagonal${isCrosshair ? ' is-crosshair' : ''}`}
+                    data-compat-row={rowFeat}
+                    data-compat-col={colFeat}
+                    data-compat-diagonal="true"
+                    aria-label={`${rowFeat}（自身）`}
+                  >
+                    <GeometricStatusGlyph status="empty" size={12} ariaLabel={`${rowFeat}（自身）`} />
+                  </div>
+                )
+              }
+
+              const entry = compatMap[rowFeat]?.[colFeat]
+              const compat = entry?.compatibility || 'unknown'
+              const status = toCompatGlyphStatus(compat)
+              const hasNote = Boolean(entry?.footnote)
+              const toneModifier =
+                compat === 'full' || compat === 'partial' || compat === 'none'
+                  ? `fc-matrix-cell--${compat}`
+                  : 'fc-matrix-cell--unknown'
+
               return (
                 <div
                   key={colFeat}
-                  className="models-compat-cell"
-                  style={{
-                    width: CELL_SIZE,
-                    height: CELL_SIZE - 2,
-                    flexShrink: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: 'var(--surface-subtle)',
-                    opacity: 0.72,
-                    fontSize: '14px',
-                  }}
+                  className={`fc-matrix-cell ${toneModifier}${isCrosshair ? ' is-crosshair' : ''}${isActiveCell ? ' is-active' : ''}`}
+                  data-compat-row={rowFeat}
+                  data-compat-col={colFeat}
+                  tabIndex={0}
+                  aria-label={`${rowFeat} × ${colFeat}: ${DEFAULT_COMPAT_LABELS[compat] || compat}${hasNote ? ` (${entry?.footnote})` : ''}`}
                 >
-                  ✅
+                  <GeometricStatusGlyph status={status} hasNote={hasNote} size={14} />
                 </div>
               )
-            }
-
-            const entry = compatMap[rowFeat]?.[colFeat]
-            const compat = entry?.compatibility || 'unknown'
-
-            return (
-              <div
-                key={colFeat}
-                className="models-compat-cell"
-                data-compat-row={rowFeat}
-                data-compat-col={colFeat}
-                tabIndex={0}
-                aria-label={`${rowFeat} × ${colFeat}: ${compat}${entry?.footnote ? ` (${entry.footnote})` : ''}`}
-                style={{
-                  width: CELL_SIZE,
-                  height: CELL_SIZE - 2,
-                  flexShrink: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: COMPAT_CELL_BG[compat] || 'var(--surface-subtle)',
-                  cursor: 'pointer',
-                  fontSize: '14px',
-                }}
-              >
-                {COMPAT_SYMBOLS[compat]}
-              </div>
-            )
-          })}
-        </div>
-      ))}
+            })}
+            <div
+              className={`fc-matrix-readiness${isRowCrosshair ? ' is-crosshair' : ''}`}
+              title={`完全兼容 ${readiness.full} / ${readiness.total} · 部分 ${readiness.partial} · 不兼容 ${readiness.none} · 未测 ${readiness.unknown}`}
+            >
+              <BulletTrack
+                value={readiness.pct}
+                max={100}
+                tone="auto"
+                height={6}
+                ariaLabel={`${rowFeat} 兼容就绪度 ${readiness.pct}%`}
+              />
+              <span className="fc-matrix-readiness-pct">{readiness.pct}%</span>
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 })
@@ -181,6 +194,34 @@ const FeatureCompatibilityTab = memo(function FeatureCompatibilityTab({
     return map
   }, [matrix])
 
+  const rowReadinessMap = useMemo(() => {
+    const map: Record<string, RowReadiness> = {}
+    const total = Math.max(features.length - 1, 0)
+    for (const rowFeat of features) {
+      let full = 0
+      let partial = 0
+      let none = 0
+      let unknown = 0
+      for (const colFeat of features) {
+        if (rowFeat === colFeat) continue
+        const compat = compatMap[rowFeat]?.[colFeat]?.compatibility || 'unknown'
+        if (compat === 'full') full += 1
+        else if (compat === 'partial') partial += 1
+        else if (compat === 'none' || compat === 'conflict') none += 1
+        else unknown += 1
+      }
+      map[rowFeat] = {
+        full,
+        partial,
+        none,
+        unknown,
+        total,
+        pct: total > 0 ? Math.round((full / total) * 100) : 0,
+      }
+    }
+    return map
+  }, [compatMap, features])
+
   const activateTooltipFromTarget = useCallback((target: EventTarget | null) => {
     const cell = target instanceof Element ? target.closest<HTMLElement>('[data-compat-row]') : null
     if (!cell) {
@@ -193,24 +234,29 @@ const FeatureCompatibilityTab = memo(function FeatureCompatibilityTab({
       setHoveredCell(null)
       return
     }
+    const isDiagonal = cell.dataset.compatDiagonal === 'true'
     const rect = cell.getBoundingClientRect()
     const below = rect.top < 120
+    const nextLeft = rect.left + rect.width / 2
+    const nextTop = below ? rect.bottom + 8 : rect.top - 8
     setHoveredCell((prev) => {
       if (
         prev &&
         prev.rowFeat === rowFeat &&
         prev.colFeat === colFeat &&
-        Math.abs(prev.left - (rect.left + rect.width / 2)) < 1 &&
-        Math.abs(prev.top - (below ? rect.bottom + 8 : rect.top - 8)) < 1
+        prev.isDiagonal === isDiagonal &&
+        Math.abs(prev.left - nextLeft) < 1 &&
+        Math.abs(prev.top - nextTop) < 1
       ) {
         return prev
       }
       return {
         rowFeat,
         colFeat,
-        left: rect.left + rect.width / 2,
-        top: below ? rect.bottom + 8 : rect.top - 8,
+        left: nextLeft,
+        top: nextTop,
         below,
+        isDiagonal,
       }
     })
   }, [])
@@ -251,22 +297,27 @@ const FeatureCompatibilityTab = memo(function FeatureCompatibilityTab({
     )
   }
 
-  const hoveredEntry = hoveredCell
-    ? compatMap[hoveredCell.rowFeat]?.[hoveredCell.colFeat]
-    : undefined
+  const hoveredEntry =
+    hoveredCell && !hoveredCell.isDiagonal
+      ? compatMap[hoveredCell.rowFeat]?.[hoveredCell.colFeat]
+      : undefined
   const hoveredCompat = hoveredEntry?.compatibility || 'unknown'
+  const hoveredLabel = data?.legend?.[hoveredCompat] || DEFAULT_COMPAT_LABELS[hoveredCompat] || hoveredCompat
 
   return (
     <div className="ws-stack">
       <section className="ws-command-bar ws-command-bar--subtle" aria-label="特性互操作图例">
         <div className="ws-command-bar__start">
-          <Space size={8} wrap>
+          <div className="fc-legend-strip">
             {data?.legend && Object.entries(data.legend).map(([key, label]) => (
-              <Tag key={key} style={{ fontSize: '13px', marginInlineEnd: 0 }}>
-                <span style={{ color: COMPAT_COLORS[key] }}>{COMPAT_SYMBOLS[key]}</span> {label}
-              </Tag>
+              <span key={key} className="fc-legend-pill">
+                <GeometricStatusGlyph status={toCompatGlyphStatus(key)} label={label} size={14} />
+              </span>
             ))}
-          </Space>
+            <span className="fc-legend-pill">
+              <GeometricStatusGlyph status="supported" hasNote label="含说明脚注" size={14} />
+            </span>
+          </div>
         </div>
         {data?.synced_at && (
           <div className="ws-command-bar__end">
@@ -282,56 +333,48 @@ const FeatureCompatibilityTab = memo(function FeatureCompatibilityTab({
         <div className="ws-section-header">
           <div className="ws-section-header__copy">
             <h2 className="ws-section-title">Feature × Feature 互操作矩阵</h2>
+            <p className="ws-section-subtitle">悬停单元格自动联动行列准星，右侧进度条统计该特性与其他特性的完全兼容率</p>
           </div>
         </div>
         <div
-          className="ws-section-body"
-          style={{ overflowX: 'auto' }}
+          className="ws-section-body fc-matrix-scroll"
           onMouseOver={handleMouseOver}
           onMouseLeave={handleClearHover}
           onFocus={handleFocus}
           onBlur={handleClearHover}
           onScroll={handleClearHover}
         >
-          <CompatMatrixGrid features={features} compatMap={compatMap} />
+          <CompatMatrixGrid
+            features={features}
+            compatMap={compatMap}
+            rowReadinessMap={rowReadinessMap}
+            activeRow={hoveredCell?.rowFeat ?? null}
+            activeCol={hoveredCell?.colFeat ?? null}
+          />
         </div>
       </section>
 
-      {hoveredCell && (
+      {hoveredCell && !hoveredCell.isDiagonal && (
         <div
           role="tooltip"
+          className="fc-tooltip"
           style={{
-            position: 'fixed',
             left: hoveredCell.left,
             top: hoveredCell.top,
             transform: hoveredCell.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
-            zIndex: 1070,
-            pointerEvents: 'none',
-            maxWidth: 320,
-            padding: '8px 10px',
-            borderRadius: 8,
-            background: 'var(--surface-elevated, var(--surface-raised))',
-            color: 'var(--text-primary)',
-            border: '1px solid var(--border-strong)',
-            boxShadow: 'var(--shadow-card-hover)',
-            fontSize: 12,
-            lineHeight: 1.5,
           }}
         >
-          <div style={{ fontWeight: 600 }}>{hoveredCell.rowFeat} × {hoveredCell.colFeat}</div>
-          <div>{COMPAT_SYMBOLS[hoveredCompat]} {hoveredCompat}</div>
+          <div className="fc-tooltip-title">{hoveredCell.rowFeat} × {hoveredCell.colFeat}</div>
+          <div>
+            <GeometricStatusGlyph
+              status={toCompatGlyphStatus(hoveredCompat)}
+              hasNote={Boolean(hoveredEntry?.footnote)}
+              label={hoveredLabel}
+              size={14}
+            />
+          </div>
           {hoveredEntry?.footnote && (
-            <div
-              style={{
-                marginTop: 6,
-                padding: '4px 8px',
-                borderRadius: 6,
-                background: 'var(--warning-surface)',
-                border: '1px solid var(--warning-border)',
-                color: 'var(--status-warning)',
-                fontSize: 12,
-              }}
-            >
+            <div className="fc-tooltip-note">
               {hoveredEntry.footnote}
             </div>
           )}

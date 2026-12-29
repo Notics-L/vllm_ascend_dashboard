@@ -1,5 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react'
-import * as echarts from 'echarts'
+﻿import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Button, Empty, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, message,
 } from 'antd'
@@ -19,6 +18,8 @@ import {
   type Workflow, type WorkflowComparison,
 } from '../../services/releaseManagement'
 import { useChartPalette } from '../../utils/chartPalette'
+import { EChartBox, type EChartsOption } from '../charts/EChartBox'
+import { RangeWhisker } from '../charts/primitives'
 import { LoadingState, RefreshProgress } from '../LoadingFeedback'
 
 const { Option } = Select
@@ -52,45 +53,8 @@ function loadPresets(): ComparePreset[] {
   }
 }
 
-function EChartBox({ option, height = 300 }: { option: echarts.EChartsOption; height?: number }) {
-  const domRef = useRef<HTMLDivElement | null>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
-
-  useEffect(() => {
-    if (!domRef.current) return
-    chartRef.current?.dispose()
-    chartRef.current = echarts.init(domRef.current)
-    if (chartRef.current && option) {
-      chartRef.current.setOption(option)
-    }
-
-    const chart = chartRef.current
-    const resize = () => chart?.resize()
-
-    // Delayed resize for Modal/Tab animation
-    const timers = [0, 100, 200, 300, 400].map((t) => window.setTimeout(resize, t))
-    const rafId = requestAnimationFrame(() => requestAnimationFrame(resize))
-
-    const onResize = resize
-    window.addEventListener('resize', onResize)
-
-    let observer: ResizeObserver | null = null
-    try {
-      observer = new ResizeObserver(resize)
-      observer.observe(domRef.current!)
-    } catch { /* not available */ }
-
-    return () => {
-      timers.forEach(clearTimeout)
-      cancelAnimationFrame(rafId)
-      window.removeEventListener('resize', onResize)
-      observer?.disconnect()
-      chart?.dispose()
-      chartRef.current = null
-    }
-  }, [option])
-
-  return <div ref={domRef} style={{ width: '100%', height }} />
+function shortAxisLabel(label: string, maxLen = 28): string {
+  return label.length > maxLen ? `${label.slice(0, maxLen - 1)}…` : label
 }
 
 export default function ComparisonTab() {
@@ -204,10 +168,10 @@ export default function ComparisonTab() {
 
   const workflowMap = useMemo(() => new Map(workflows.map((w) => [w.id, w])), [workflows])
 
-  const comparisonLabel = (wid: number, fallback: string) => {
+  const comparisonLabel = useCallback((wid: number, fallback: string) => {
     const w = workflowMap.get(wid)
     return w ? workflowLabel(w) : fallback
-  }
+  }, [workflowMap])
 
   const bestIn = useMemo(() => {
     if (comparison.length < 2) return {}
@@ -231,12 +195,323 @@ export default function ComparisonTab() {
     return result
   }, [comparison])
 
-  const renderIndicator = (value: number | null, unit: string, isHigh: boolean, wfId: number, metric: string) => {
+  const colorByWfId = useMemo(() => {
+    const map = new Map<number, string>()
+    comparison.forEach((c, idx) => {
+      map.set(c.workflow_id, chartColors[idx % chartColors.length])
+    })
+    return map
+  }, [comparison, chartColors])
+
+  const execDomain = useMemo(() => {
+    if (comparison.length === 0) return { min: 0, max: 0 }
+    const mins = comparison.map((c) => c.stats.min_exec ?? 0)
+    const maxs = comparison.map((c) => c.stats.max_exec ?? 0)
+    return {
+      min: Math.min(0, ...mins),
+      max: Math.max(0, ...maxs),
+    }
+  }, [comparison])
+
+  const chartHeight = Math.max(220, comparison.length * 46 + 68)
+
+  const {
+    successBulletOption,
+    waitExecOption,
+    cvLollipopOption,
+    buildCountOption,
+  } = useMemo<{
+    successBulletOption: EChartsOption
+    waitExecOption: EChartsOption
+    cvLollipopOption: EChartsOption
+    buildCountOption: EChartsOption
+  }>(() => {
+    const sharedTooltip = {
+      trigger: 'axis' as const,
+      axisPointer: { type: 'shadow' as const },
+      backgroundColor: palette.tooltipBg,
+      borderColor: palette.tooltipBorder,
+      borderWidth: 1,
+      textStyle: { color: palette.text, fontSize: 12 },
+    }
+    const horizontalGrid = { left: 176, right: 56, top: 34, bottom: 26 }
+    const makeCategoryYAxis = (labels: string[]) => ({
+      type: 'category' as const,
+      inverse: true,
+      data: labels.map((n) => shortAxisLabel(n, 24)),
+      axisLine: { lineStyle: { color: palette.axis } },
+      axisTick: { show: false },
+      axisLabel: { color: palette.textSecondary, fontSize: 11, width: 162, overflow: 'truncate' as const },
+    })
+
+    // 1. Success Bullet (sorted descending by success_rate, 80% / 90% SLA lines)
+    const bySuccess = [...comparison].sort((a, b) => b.stats.success_rate - a.stats.success_rate)
+    const successNames = bySuccess.map((c) => comparisonLabel(c.workflow_id, c.workflow_name))
+    const successBullet: EChartsOption = {
+      tooltip: {
+        ...sharedTooltip,
+        formatter: (params: unknown) => {
+          const item = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number }
+          const row = bySuccess[item?.dataIndex ?? -1]
+          if (!row) return ''
+          return `<strong>${comparisonLabel(row.workflow_id, row.workflow_name)}</strong><br/>成功率：<b>${row.stats.success_rate}%</b>（成功 ${row.stats.successful} / 共 ${row.stats.total} 次）`
+        },
+      },
+      grid: horizontalGrid,
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: palette.textTertiary, fontSize: 11, formatter: (v: number) => `${v}%` },
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+      },
+      yAxis: makeCategoryYAxis(successNames),
+      series: [{
+        type: 'bar',
+        name: '成功率',
+        barWidth: 16,
+        showBackground: true,
+        backgroundStyle: { color: palette.grid, borderRadius: [0, 4, 4, 0] },
+        data: bySuccess.map((c) => ({
+          value: c.stats.success_rate,
+          itemStyle: {
+            color: c.stats.success_rate >= 90 ? palette.success : c.stats.success_rate >= 70 ? palette.warning : palette.danger,
+            borderRadius: [0, 4, 4, 0],
+          },
+        })),
+        label: { show: true, position: 'right', color: palette.textSecondary, fontSize: 11, formatter: (p) => `${p.value}%` },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          data: [
+            {
+              xAxis: 80,
+              lineStyle: { type: 'dashed', color: palette.warning, width: 1 },
+              label: { formatter: '80%', position: 'end', color: palette.warningInk, fontSize: 10 },
+            },
+            {
+              xAxis: 90,
+              lineStyle: { type: 'dashed', color: palette.success, width: 1 },
+              label: { formatter: '90%', position: 'end', color: palette.successInk, fontSize: 10 },
+            },
+          ],
+        },
+      }],
+    }
+
+    // 2. Wait + Exec Horizontal Stacked Bar (sorted descending by total avg_wait + avg_exec)
+    const byDuration = [...comparison].sort(
+      (a, b) => ((b.stats.avg_wait || 0) + (b.stats.avg_exec || 0)) - ((a.stats.avg_wait || 0) + (a.stats.avg_exec || 0)),
+    )
+    const durationNames = byDuration.map((c) => comparisonLabel(c.workflow_id, c.workflow_name))
+    const waitExec: EChartsOption = {
+      tooltip: {
+        ...sharedTooltip,
+        formatter: (params: unknown) => {
+          const item = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number }
+          const row = byDuration[item?.dataIndex ?? -1]
+          if (!row) return ''
+          const total = (row.stats.avg_wait || 0) + (row.stats.avg_exec || 0)
+          return [
+            `<strong>${comparisonLabel(row.workflow_id, row.workflow_name)}</strong>`,
+            `排队等待：<b>${fmtDuration(row.stats.avg_wait)}</b>`,
+            `实际执行：<b>${fmtDuration(row.stats.avg_exec)}</b>（${fmtDuration(row.stats.min_exec)} ~ ${fmtDuration(row.stats.max_exec)}）`,
+            `平均合计：<b>${fmtDuration(total)}</b>`,
+          ].join('<br/>')
+        },
+      },
+      legend: { data: ['排队等待', '实际执行'], top: 0, textStyle: { color: palette.textSecondary, fontSize: 11 } },
+      grid: { ...horizontalGrid, right: 68 },
+      xAxis: {
+        type: 'value',
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: palette.textTertiary, fontSize: 11, formatter: (v: number) => fmtDuration(v) },
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+      },
+      yAxis: makeCategoryYAxis(durationNames),
+      series: [
+        {
+          name: '排队等待',
+          type: 'bar',
+          stack: 'dur',
+          barWidth: 16,
+          data: byDuration.map((c) => c.stats.avg_wait || 0),
+          itemStyle: { color: palette.warning },
+        },
+        {
+          name: '实际执行',
+          type: 'bar',
+          stack: 'dur',
+          barWidth: 16,
+          data: byDuration.map((c) => c.stats.avg_exec || 0),
+          itemStyle: { color: palette.brand, borderRadius: [0, 4, 4, 0] },
+          label: {
+            show: true,
+            position: 'right',
+            color: palette.textSecondary,
+            fontSize: 11,
+            formatter: (p) => {
+              const row = byDuration[p.dataIndex]
+              return row ? fmtDuration((row.stats.avg_wait || 0) + (row.stats.avg_exec || 0)) : ''
+            },
+          },
+        },
+      ],
+    }
+
+    // 3. CV% Horizontal Lollipop (sorted descending by cv_exec, 30% & 50% threshold lines)
+    const byCv = [...comparison].sort((a, b) => b.stats.cv_exec - a.stats.cv_exec)
+    const cvNames = byCv.map((c) => comparisonLabel(c.workflow_id, c.workflow_name))
+    const maxCv = Math.max(60, ...byCv.map((c) => c.stats.cv_exec * 1.15))
+    const cvColor = (v: number) => (v > 50 ? palette.danger : v > 30 ? palette.warning : palette.success)
+    const cvLollipop: EChartsOption = {
+      tooltip: {
+        ...sharedTooltip,
+        axisPointer: { type: 'line' },
+        formatter: (params: unknown) => {
+          const item = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number }
+          const row = byCv[item?.dataIndex ?? -1]
+          if (!row) return ''
+          const status = row.stats.cv_exec > 50 ? '高波动 (>50%)' : row.stats.cv_exec > 30 ? '中等波动 (30–50%)' : '稳定 (≤30%)'
+          return `<strong>${comparisonLabel(row.workflow_id, row.workflow_name)}</strong><br/>波动系数 CV：<b>${row.stats.cv_exec}%</b> · ${status}`
+        },
+      },
+      grid: horizontalGrid,
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: Math.ceil(maxCv / 10) * 10,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: palette.textTertiary, fontSize: 11, formatter: (v: number) => `${v}%` },
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+      },
+      yAxis: makeCategoryYAxis(cvNames),
+      series: [
+        {
+          type: 'bar',
+          name: '波动茎线',
+          barWidth: 3,
+          silent: true,
+          tooltip: { show: false },
+          data: byCv.map((c) => ({
+            value: c.stats.cv_exec,
+            itemStyle: { color: cvColor(c.stats.cv_exec), borderRadius: [0, 2, 2, 0] },
+          })),
+        },
+        {
+          type: 'scatter',
+          name: '波动系数',
+          symbolSize: 12,
+          z: 5,
+          data: byCv.map((c, idx) => ({
+            value: [c.stats.cv_exec, idx],
+            itemStyle: {
+              color: cvColor(c.stats.cv_exec),
+              borderColor: palette.surface,
+              borderWidth: 2,
+            },
+          })),
+          label: {
+            show: true,
+            position: 'right',
+            distance: 8,
+            color: palette.textSecondary,
+            fontSize: 11,
+            formatter: (p) => {
+              const row = byCv[p.dataIndex]
+              return row ? `${row.stats.cv_exec}%` : ''
+            },
+          },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            data: [
+              {
+                xAxis: 30,
+                lineStyle: { type: 'dashed', color: palette.warning, width: 1 },
+                label: { formatter: '30% 警戒', position: 'end', color: palette.warningInk, fontSize: 10 },
+              },
+              {
+                xAxis: 50,
+                lineStyle: { type: 'dashed', color: palette.danger, width: 1 },
+                label: { formatter: '50% 高波动', position: 'end', color: palette.dangerInk, fontSize: 10 },
+              },
+            ],
+          },
+        },
+      ],
+    }
+
+    // 4. Build Count Horizontal Stacked Bar (sorted descending by total)
+    const byTotal = [...comparison].sort((a, b) => b.stats.total - a.stats.total)
+    const totalNames = byTotal.map((c) => comparisonLabel(c.workflow_id, c.workflow_name))
+    const buildCount: EChartsOption = {
+      tooltip: {
+        ...sharedTooltip,
+        formatter: (params: unknown) => {
+          const item = (Array.isArray(params) ? params[0] : params) as { dataIndex?: number }
+          const row = byTotal[item?.dataIndex ?? -1]
+          if (!row) return ''
+          return [
+            `<strong>${comparisonLabel(row.workflow_id, row.workflow_name)}</strong>`,
+            `总计：<b>${row.stats.total}</b> 次`,
+            `成功 ${row.stats.successful} · 失败 ${row.stats.failed} · 取消 ${row.stats.cancelled}`,
+          ].join('<br/>')
+        },
+      },
+      legend: { data: ['成功', '失败', '取消'], top: 0, textStyle: { color: palette.textSecondary, fontSize: 11 } },
+      grid: horizontalGrid,
+      xAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: palette.textTertiary, fontSize: 11 },
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+      },
+      yAxis: makeCategoryYAxis(totalNames),
+      series: [
+        { name: '成功', type: 'bar', stack: 't', barWidth: 16, data: byTotal.map((c) => c.stats.successful), itemStyle: { color: palette.success } },
+        { name: '失败', type: 'bar', stack: 't', barWidth: 16, data: byTotal.map((c) => c.stats.failed), itemStyle: { color: palette.danger } },
+        {
+          name: '取消',
+          type: 'bar',
+          stack: 't',
+          barWidth: 16,
+          data: byTotal.map((c) => c.stats.cancelled),
+          itemStyle: { color: palette.neutral, borderRadius: [0, 4, 4, 0] },
+          label: {
+            show: true,
+            position: 'right',
+            color: palette.textSecondary,
+            fontSize: 11,
+            formatter: (p) => {
+              const row = byTotal[p.dataIndex]
+              return row ? String(row.stats.total) : ''
+            },
+          },
+        },
+      ],
+    }
+
+    return {
+      successBulletOption: successBullet,
+      waitExecOption: waitExec,
+      cvLollipopOption: cvLollipop,
+      buildCountOption: buildCount,
+    }
+  }, [comparison, comparisonLabel, palette])
+
+  const renderIndicator = (display: string, color: string, wfId: number, metric: string) => {
     const isBest = bestIn[metric]?.includes(wfId)
     return (
-      <span style={{ fontWeight: 700, fontSize: 20, color: isHigh ? 'var(--status-success)' : 'var(--brand-text, var(--brand-700))', fontVariantNumeric: 'tabular-nums' }}>
-        {value ?? '-'}{unit}
-        {isBest && <Tag color="success" style={{ marginLeft: 4, fontSize: 10 }}>最优</Tag>}
+      <span style={{ fontWeight: 700, fontSize: 20, color, fontVariantNumeric: 'tabular-nums' }}>
+        {display}
+        {isBest && <Tag color="success" style={{ marginLeft: 6, fontSize: 10 }}>最优</Tag>}
       </span>
     )
   }
@@ -247,23 +522,6 @@ export default function ComparisonTab() {
         <LoadingState label="正在加载工作流列表…" layout="section" />
       </section>
     )
-  }
-
-  const baseTooltip = {
-    trigger: 'axis' as const,
-    backgroundColor: palette.tooltipBg,
-    borderColor: palette.tooltipBorder,
-    textStyle: { color: palette.text },
-  }
-  const baseXAxis = {
-    axisLine: { lineStyle: { color: palette.axis } },
-    axisTick: { show: false },
-    axisLabel: { color: palette.textTertiary },
-  }
-  const baseYAxis = {
-    nameTextStyle: { color: palette.textTertiary },
-    axisLabel: { color: palette.textTertiary },
-    splitLine: { lineStyle: { color: palette.grid, type: 'dashed' as const } },
   }
 
   return (
@@ -380,7 +638,7 @@ export default function ComparisonTab() {
                     <span style={{
                       display: 'inline-flex', width: 26, height: 26, borderRadius: 6,
                       alignItems: 'center', justifyContent: 'center',
-                      background: 'color-mix(in srgb, var(--brand-600) 12%, transparent)',
+                      background: 'color-mix(in oklab, var(--brand-600) 12%, transparent)',
                     }}>
                       <FileTextOutlined style={{ color: 'var(--brand-text, var(--brand-700))' }} />
                     </span>
@@ -464,135 +722,97 @@ export default function ComparisonTab() {
 
           {/* 统计对比带 — 单一 L1 面板内 hairline 分列 */}
           <section className="ws-kpi-band release-compare-band" aria-label="工作流对比指标">
-            {comparison.map((c, idx) => (
-              <div key={c.workflow_id} className="ws-kpi-item release-compare-col">
-                <div className="release-compare-col__title">
-                  <span
-                    className="release-compare-col__dot"
-                    style={{ background: chartColors[idx % chartColors.length] }}
-                  />
-                  <span>{comparisonLabel(c.workflow_id, c.workflow_name)}</span>
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>总运行次数</div>
-                  <div style={{ fontSize: 28, fontWeight: 700, color: chartColors[idx % chartColors.length], fontVariantNumeric: 'tabular-nums' }}>
-                    {c.stats.total}
+            {comparison.map((c) => {
+              const wfColor = colorByWfId.get(c.workflow_id) ?? chartColors[0]
+              const rateColor = c.stats.success_rate >= 80
+                ? 'var(--success-fill)'
+                : c.stats.success_rate >= 60
+                  ? 'var(--warning-fill)'
+                  : 'var(--danger-fill)'
+              return (
+                <div key={c.workflow_id} className="ws-kpi-item ws-kpi-item--quiet release-compare-col">
+                  <div className="release-compare-col__title">
+                    <span
+                      className="release-compare-col__dot"
+                      style={{ background: wfColor }}
+                    />
+                    <span>{comparisonLabel(c.workflow_id, c.workflow_name)}</span>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>总运行次数</div>
+                    <div style={{ fontSize: 28, fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                      {c.stats.total}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>成功率</div>
+                    {renderIndicator(`${c.stats.success_rate ?? '-'}%`, rateColor, c.workflow_id, 'success_rate')}
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>平均执行耗时</div>
+                    {renderIndicator(fmtDuration(c.stats.avg_exec), 'var(--text-primary)', c.workflow_id, 'avg_exec')}
+                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                      {fmtDuration(c.stats.min_exec)} ~ {fmtDuration(c.stats.max_exec)}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>平均排队耗时</div>
+                    {renderIndicator(fmtDuration(c.stats.avg_wait), 'var(--text-primary)', c.workflow_id, 'avg_wait')}
+                    <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                      最长排队 {fmtDuration(c.stats.max_wait)}
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>成功率</div>
-                  {renderIndicator(c.stats.success_rate, '%', c.stats.success_rate >= 80, c.workflow_id, 'success_rate')}
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>平均执行耗时</div>
-                  {renderIndicator(c.stats.avg_exec, '', false, c.workflow_id, 'avg_exec')}
-                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-                    {fmtDuration(c.stats.avg_exec)}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 4 }}>平均排队耗时</div>
-                  {renderIndicator(c.stats.avg_wait, '', false, c.workflow_id, 'avg_wait')}
-                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-                    {fmtDuration(c.stats.avg_wait)}
-                  </div>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </section>
 
-          {/* 共享图表 — 成功率与执行耗时 */}
-          <section className="ws-bento-2col" aria-label="成功率与执行耗时对比">
+          {/* 共享图表 — 成功率子弹图与排队+执行水平堆叠条 */}
+          <section className="ws-bento-2col" aria-label="成功率与耗时构成对比">
             <div className="ws-section-card">
               <div className="ws-section-header">
                 <div className="ws-section-header__copy">
-                  <h2 className="ws-section-title">成功率对比</h2>
+                  <h2 className="ws-section-title">成功率对比（80% / 90% 门禁）</h2>
                 </div>
               </div>
               <div className="ws-section-body">
-                <EChartBox height={280} option={{
-                  tooltip: baseTooltip,
-                  grid: { left: 50, right: 20, top: 24, bottom: 30 },
-                  xAxis: {
-                    type: 'category',
-                    ...baseXAxis,
-                    data: comparison.map((c) => { const n = comparisonLabel(c.workflow_id, c.workflow_name); return n.length > 20 ? n.slice(0, 18) + '...' : n }),
-                  },
-                  yAxis: { type: 'value', name: '%', max: 100, ...baseYAxis },
-                  series: [{
-                    type: 'bar',
-                    data: comparison.map((c, i) => ({
-                      value: c.stats.success_rate,
-                      itemStyle: { color: chartColors[i % chartColors.length], borderRadius: [4, 4, 0, 0] },
-                    })),
-                    label: { show: true, position: 'top', color: palette.textSecondary, formatter: (p) => `${p.value}%` },
-                  }],
-                }} />
+                <EChartBox
+                  height={chartHeight}
+                  option={successBulletOption}
+                  ariaLabel="工作流成功率水平子弹图对比"
+                />
               </div>
             </div>
             <div className="ws-section-card">
               <div className="ws-section-header">
                 <div className="ws-section-header__copy">
-                  <h2 className="ws-section-title">执行耗时对比（秒）</h2>
+                  <h2 className="ws-section-title">平均耗时构成（排队 + 执行）</h2>
                 </div>
               </div>
               <div className="ws-section-body">
-                <EChartBox height={280} option={{
-                  tooltip: {
-                    ...baseTooltip,
-                    formatter: (params) => { const p = Array.isArray(params) ? params[0] : params; return `${p.name}\n平均 ${fmtDuration(Number(p.value))}` },
-                  },
-                  grid: { left: 60, right: 20, top: 24, bottom: 60 },
-                  xAxis: {
-                    type: 'category',
-                    ...baseXAxis,
-                    data: comparison.map((c) => { const n = comparisonLabel(c.workflow_id, c.workflow_name); return n.length > 15 ? n.slice(0, 13) + '...' : n }),
-                    axisLabel: { color: palette.textTertiary, rotate: 30 },
-                  },
-                  yAxis: { type: 'value', name: '秒', ...baseYAxis },
-                  series: [{
-                    type: 'bar',
-                    data: comparison.map((c, i) => ({
-                      value: c.stats.avg_exec,
-                      itemStyle: { color: chartColors[i % chartColors.length], borderRadius: [4, 4, 0, 0] },
-                    })),
-                    label: { show: true, position: 'top', color: palette.textSecondary, formatter: (p) => fmtDuration(Number(p.value)) },
-                  }],
-                }} />
+                <EChartBox
+                  height={chartHeight}
+                  option={waitExecOption}
+                  ariaLabel="工作流排队与执行平均耗时水平堆叠图"
+                />
               </div>
             </div>
           </section>
 
-          {/* 共享图表 — 耗时波动 vs 构建次数 */}
+          {/* 共享图表 — 耗时波动棒棒糖图 vs 构建次数水平堆叠条 */}
           <section className="ws-bento-2col" aria-label="耗时波动与构建次数对比">
             <div className="ws-section-card">
               <div className="ws-section-header">
                 <div className="ws-section-header__copy">
-                  <h2 className="ws-section-title">耗时波动系数对比（CV%）</h2>
+                  <h2 className="ws-section-title">耗时波动系数对比（CV% · 30% / 50% 阈值）</h2>
                 </div>
               </div>
               <div className="ws-section-body">
-                <EChartBox height={280} option={{
-                  tooltip: baseTooltip,
-                  grid: { left: 50, right: 20, top: 24, bottom: 30 },
-                  xAxis: {
-                    type: 'category',
-                    ...baseXAxis,
-                    data: comparison.map((c) => { const n = comparisonLabel(c.workflow_id, c.workflow_name); return n.length > 15 ? n.slice(0, 13) + '...' : n }),
-                  },
-                  yAxis: { type: 'value', name: '%', ...baseYAxis },
-                  series: [{
-                    type: 'bar',
-                    data: comparison.map((c, _i) => ({
-                      value: c.stats.cv_exec,
-                      itemStyle: {
-                        color: c.stats.cv_exec > 50 ? palette.danger : c.stats.cv_exec > 30 ? palette.warning : palette.success,
-                        borderRadius: [4, 4, 0, 0],
-                      },
-                    })),
-                    label: { show: true, position: 'top', color: palette.textSecondary, formatter: (p) => `${p.value}%` },
-                  }],
-                }} />
+                <EChartBox
+                  height={chartHeight}
+                  option={cvLollipopOption}
+                  ariaLabel="工作流耗时波动系数水平棒棒糖图"
+                />
               </div>
             </div>
             <div className="ws-section-card">
@@ -602,22 +822,11 @@ export default function ComparisonTab() {
                 </div>
               </div>
               <div className="ws-section-body">
-                <EChartBox height={280} option={{
-                  tooltip: baseTooltip,
-                  grid: { left: 50, right: 20, top: 32, bottom: 30 },
-                  xAxis: {
-                    type: 'category',
-                    ...baseXAxis,
-                    data: comparison.map((c) => { const n = comparisonLabel(c.workflow_id, c.workflow_name); return n.length > 15 ? n.slice(0, 13) + '...' : n }),
-                  },
-                  yAxis: { type: 'value', name: '次数', ...baseYAxis },
-                  series: [
-                    { name: '成功', type: 'bar', stack: 't', data: comparison.map((c) => c.stats.successful), itemStyle: { color: palette.success } },
-                    { name: '失败', type: 'bar', stack: 't', data: comparison.map((c) => c.stats.failed), itemStyle: { color: palette.danger } },
-                    { name: '取消', type: 'bar', stack: 't', data: comparison.map((c) => c.stats.cancelled), itemStyle: { color: palette.neutral } },
-                  ],
-                  legend: { data: ['成功', '失败', '取消'], top: 0, textStyle: { color: palette.textSecondary } },
-                }} />
+                <EChartBox
+                  height={chartHeight}
+                  option={buildCountOption}
+                  ariaLabel="工作流构建结果次数水平堆叠图"
+                />
               </div>
             </div>
           </section>
@@ -661,6 +870,23 @@ export default function ComparisonTab() {
                         const color = v >= 90 ? 'var(--status-success)' : v >= 70 ? 'var(--status-warning)' : 'var(--status-danger)'
                         return <span style={{ color, fontVariantNumeric: 'tabular-nums' }}>{icon} {v}%</span>
                       },
+                    },
+                    {
+                      title: '执行区间 (最短–均–最长)',
+                      key: 'exec_range',
+                      width: 170,
+                      render: (_: unknown, r: WorkflowComparison['stats'] & { workflow_id: number; workflow_name: string }) => (
+                        <RangeWhisker
+                          min={r.min_exec}
+                          mid={r.avg_exec}
+                          max={r.max_exec}
+                          domainMin={execDomain.min}
+                          domainMax={execDomain.max}
+                          format={fmtDuration}
+                          width={144}
+                          tone={r.cv_exec > 50 ? 'danger' : r.cv_exec > 30 ? 'warning' : 'brand'}
+                        />
+                      ),
                     },
                     { title: '平均执行', dataIndex: 'avg_exec', width: 100, align: 'right' as const, sorter: (a, b) => a.avg_exec - b.avg_exec, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },
                     { title: '最短执行', dataIndex: 'min_exec', width: 100, align: 'right' as const, render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDuration(v)}</span> },

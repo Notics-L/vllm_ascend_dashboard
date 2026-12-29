@@ -37,6 +37,8 @@ import {
   sortPreflightFindings,
 } from './PreflightFindingDetail'
 import { LoadingState } from '../LoadingFeedback'
+import { SegmentedRatioBar } from '../charts/primitives'
+import { useChartPalette } from '../../utils/chartPalette'
 
 const { Text } = Typography
 
@@ -83,6 +85,7 @@ export default function BranchPreflightTab({
   branches,
   branchSource,
 }: BranchPreflightTabProps) {
+  const chartPalette = useChartPalette()
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [running, setRunning] = useState(false)
   const [prScanning, setPrScanning] = useState(false)
@@ -496,12 +499,80 @@ export default function BranchPreflightTab({
                 </Text>
               }
             >
-              <Row gutter={16} style={{ marginBottom: 16 }}>
-                <Col xs={12} md={6}><Statistic title="阻断" value={preflight.summary?.block ?? 0} valueStyle={{ color: 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }} /></Col>
-                <Col xs={12} md={6}><Statistic title="告警" value={preflight.summary?.warn ?? 0} valueStyle={{ color: 'var(--status-warning)', fontVariantNumeric: 'tabular-nums' }} /></Col>
-                <Col xs={12} md={6}><Statistic title="提示" value={preflight.summary?.info ?? 0} valueStyle={{ fontVariantNumeric: 'tabular-nums' }} /></Col>
-                <Col xs={12} md={6}><Statistic title="通过" value={preflight.summary?.pass ?? 0} valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }} /></Col>
-              </Row>
+              {(() => {
+                const blockCount = preflight.summary?.block ?? 0
+                const warnCount = preflight.summary?.warn ?? 0
+                const infoCount = preflight.summary?.info ?? 0
+                const passCount = preflight.summary?.pass ?? 0
+                const totalSummaryCount = blockCount + warnCount + infoCount + passCount
+                const verdictSegments = [
+                  { key: 'pass', label: '通过', value: passCount, color: chartPalette.success, tone: 'success' },
+                  { key: 'info', label: '提示', value: infoCount, color: chartPalette.info, tone: 'info' },
+                  { key: 'warn', label: '告警', value: warnCount, color: chartPalette.warning, tone: 'warning' },
+                  { key: 'block', label: '阻断', value: blockCount, color: chartPalette.danger, tone: 'danger' },
+                ]
+                return (
+                  <>
+                    <Row gutter={16} style={{ marginBottom: totalSummaryCount > 0 ? 12 : 16 }}>
+                      <Col xs={12} md={6}>
+                        <Statistic
+                          title="阻断"
+                          value={blockCount}
+                          valueStyle={{
+                            color: blockCount > 0 ? 'var(--danger-fill)' : 'var(--text-primary)',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        />
+                      </Col>
+                      <Col xs={12} md={6}>
+                        <Statistic
+                          title="告警"
+                          value={warnCount}
+                          valueStyle={{
+                            color: warnCount > 0 ? 'var(--warning-fill)' : 'var(--text-primary)',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        />
+                      </Col>
+                      <Col xs={12} md={6}>
+                        <Statistic
+                          title="提示"
+                          value={infoCount}
+                          valueStyle={{ color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}
+                        />
+                      </Col>
+                      <Col xs={12} md={6}>
+                        <Statistic
+                          title="通过"
+                          value={passCount}
+                          valueStyle={{
+                            color: passCount > 0 && blockCount === 0 ? 'var(--success-fill)' : 'var(--text-primary)',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        />
+                      </Col>
+                    </Row>
+                    {totalSummaryCount > 0 && (
+                      <div style={{ marginBottom: 16 }}>
+                        <SegmentedRatioBar
+                          segments={verdictSegments}
+                          height={20}
+                          ariaLabel="提前预检结果分布"
+                        />
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: 6, fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                          <span style={{ color: 'var(--text-tertiary)' }}>共 {totalSummaryCount} 项检查</span>
+                          {verdictSegments.filter((seg) => seg.value > 0).map((seg) => (
+                            <span key={seg.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <span style={{ width: 8, height: 8, borderRadius: 2, background: seg.color, flex: 'none' }} />
+                              <span>{seg.label} {seg.value} ({((seg.value / totalSummaryCount) * 100).toFixed(1)}%)</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
               <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="提前预检风险项表">
                 <Table
                   size="small"

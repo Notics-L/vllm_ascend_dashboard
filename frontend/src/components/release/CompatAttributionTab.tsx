@@ -1,22 +1,20 @@
-﻿import { useCallback, useEffect, useState, type ReactNode } from 'react'
+﻿import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Alert,
+  App,
   Avatar,
   Button,
   Card,
   Divider,
   Drawer,
   Empty,
-  message,
   Modal,
   Pagination,
-  Progress,
   Select,
   Space,
   Switch,
   Table,
   Tag,
-  Timeline,
   Tree,
   Typography,
 } from 'antd'
@@ -46,7 +44,14 @@ import {
   type ThirdPartyRunItem,
 } from '@/services/releaseManagement.ts'
 import { formatTimezone } from '@/utils/timezone'
-import { useChartPalette } from '../../utils/chartPalette'
+import { useChartPalette, type ChartPalette } from '../../utils/chartPalette'
+import {
+  BulletTrack,
+  GeometricStatusGlyph,
+  SegmentedRatioBar,
+  type BulletTone,
+  type SegmentedRatioSegment,
+} from '../charts/primitives'
 import { LoadingState } from '../LoadingFeedback'
 import RunPickerModal from './RunPickerModal'
 
@@ -88,9 +93,9 @@ function avatarToken(name: string) {
 function avatarStyle(name: string, fontSize: number) {
   const tone = avatarToken(name)
   return {
-    backgroundColor: `color-mix(in srgb, ${tone} 16%, transparent)`,
+    backgroundColor: `color-mix(in oklab, ${tone} 16%, transparent)`,
     color: tone,
-    border: `1px solid color-mix(in srgb, ${tone} 30%, transparent)`,
+    border: `1px solid color-mix(in oklab, ${tone} 30%, transparent)`,
     fontSize,
   }
 }
@@ -176,7 +181,7 @@ function PrLinks({ value }: { value?: Array<Record<string, unknown>> }) {
               size={20}
               shape="square"
               style={{
-                backgroundColor: 'color-mix(in srgb, var(--brand-600) 14%, transparent)',
+                backgroundColor: 'color-mix(in oklab, var(--brand-600) 14%, transparent)',
                 color: 'var(--brand-text, var(--brand-700))',
                 fontSize: 10,
                 flex: 'none',
@@ -443,22 +448,438 @@ function FailureLogsView({ logs }: { logs: Array<Record<string, unknown>> }) {
 const FILE_EVIDENCE_KEYS = new Set(['changed_files', 'component_files', 'log_mentioned_files'])
 const LOG_LINE_KEYS = new Set(['error_lines'])
 
-const SCORE_EVIDENCE_META: Record<string, { label: string; delta: string }> = {
-  preflight_finding: { label: '命中配套预检规则', delta: '+0.40' },
-  log_signal: { label: '日志命中组件错误信号', delta: '+0.25' },
-  failed_job_log: { label: '失败 Job 日志命中', delta: '+0.15' },
-  log_mentions_changed_file: { label: '日志提到变更文件', delta: '+0.15' },
-  component_in_changed_files: { label: '组件出现在变更文件', delta: '+0.20' },
-  combo_absent_in_last_success: { label: '上次成功构建未出现该组合', delta: '+0.10' },
-  pr_located: { label: '定位到候选 PR', delta: '+0.05' },
+const SCORE_EVIDENCE_META: Record<string, { label: string; delta: string; weight: number }> = {
+  preflight_finding: { label: '命中配套预检规则', delta: '+0.40', weight: 0.40 },
+  log_signal: { label: '日志命中组件错误信号', delta: '+0.25', weight: 0.25 },
+  failed_job_log: { label: '失败 Job 日志命中', delta: '+0.15', weight: 0.15 },
+  log_mentions_changed_file: { label: '日志提到变更文件', delta: '+0.15', weight: 0.15 },
+  component_in_changed_files: { label: '组件出现在变更文件', delta: '+0.20', weight: 0.20 },
+  combo_absent_in_last_success: { label: '上次成功构建未出现该组合', delta: '+0.10', weight: 0.10 },
+  pr_located: { label: '定位到候选 PR', delta: '+0.05', weight: 0.05 },
 }
 
-const COUNTER_EVIDENCE_META: Record<string, { label: string; delta: string }> = {
-  component_not_in_changed_files: { label: '组件不在变更文件', delta: '-0.15' },
-  combo_present_in_last_success: { label: '上次成功构建已出现该组合', delta: '-0.15' },
-  environment_unknown: { label: '环境信息未知', delta: '-0.15' },
-  confirmed_requires_strong_signal: { label: '确认结论缺少强信号', delta: '降级' },
-  confirmed_downgraded_by_counter_evidence: { label: '存在反证，确认降级为很可能', delta: '降级' },
+const COUNTER_EVIDENCE_META: Record<string, { label: string; delta: string; weight: number }> = {
+  component_not_in_changed_files: { label: '组件不在变更文件', delta: '-0.15', weight: -0.15 },
+  combo_present_in_last_success: { label: '上次成功构建已出现该组合', delta: '-0.15', weight: -0.15 },
+  environment_unknown: { label: '环境信息未知', delta: '-0.15', weight: -0.15 },
+  confirmed_requires_strong_signal: { label: '确认结论缺少强信号', delta: '降级', weight: 0 },
+  confirmed_downgraded_by_counter_evidence: { label: '存在反证，确认降级为很可能', delta: '降级', weight: 0 },
+}
+
+function verdictBulletTone(verdict: string): BulletTone {
+  if (verdict === 'confirmed') return 'danger'
+  if (verdict === 'likely') return 'warning'
+  if (verdict === 'candidate') return 'brand'
+  return 'info'
+}
+
+interface ScoreFactorRow {
+  key: string
+  label: string
+  deltaLabel: string
+  weight: number
+  isCounter: boolean
+  color: string
+}
+
+function ScoreBreakdownPanel({
+  finding,
+  palette,
+}: {
+  finding: AttributionFinding
+  palette: ChartPalette
+}) {
+  const [activeKey, setActiveKey] = useState<string | null>(null)
+
+  const breakdown = useMemo(() => {
+    const ev = finding.evidence || {}
+    const posKeys = Array.isArray(ev.score_evidence)
+      ? Array.from(new Set((ev.score_evidence as unknown[]).map(String)))
+      : []
+    const rawNeg = Array.isArray(ev.counter_evidence)
+      ? (ev.counter_evidence as unknown[]).map(String)
+      : (finding.counter_evidence || []).map(String)
+    const negKeys = Array.from(new Set(rawNeg))
+
+    const positivePalette = [palette.success, palette.brand, palette.info, palette.merged, palette.warning]
+    const factors: ScoreFactorRow[] = []
+
+    posKeys.forEach((key, idx) => {
+      const info = SCORE_EVIDENCE_META[key]
+      factors.push({
+        key: `pos:${key}`,
+        label: info?.label || key,
+        deltaLabel: info?.delta || '+0.10',
+        weight: info?.weight ?? 0.1,
+        isCounter: false,
+        color: positivePalette[idx % positivePalette.length],
+      })
+    })
+
+    negKeys.forEach((key) => {
+      const info = COUNTER_EVIDENCE_META[key]
+      factors.push({
+        key: `neg:${key}`,
+        label: info?.label || key,
+        deltaLabel: info?.delta || '反证',
+        weight: info ? info.weight : -0.1,
+        isCounter: true,
+        color: palette.danger,
+      })
+    })
+
+    const positiveSum = factors.filter((f) => !f.isCounter).reduce((s, f) => s + Math.max(0, f.weight), 0)
+    const negativeSum = factors.filter((f) => f.isCounter).reduce((s, f) => s + Math.abs(f.weight), 0)
+    const maxWeight = Math.max(0.4, ...factors.map((f) => Math.abs(f.weight)))
+    const confidence = Math.max(0, Math.min(1, finding.confidence ?? 0))
+
+    const segments: SegmentedRatioSegment[] = factors
+      .filter((f) => Math.abs(f.weight) > 0)
+      .map((f) => ({
+        key: f.key,
+        label: f.label,
+        value: Math.round(Math.abs(f.weight) * 100),
+        color: f.color,
+        tone: f.isCounter ? 'danger' : 'brand',
+        title: `${f.label} (${f.deltaLabel})`,
+      }))
+
+    const fallbackSegments: SegmentedRatioSegment[] = [
+      {
+        key: 'achieved',
+        label: '已达成置信度',
+        value: Math.max(1, Math.round(confidence * 100)),
+        color: finding.verdict === 'confirmed'
+          ? palette.danger
+          : finding.verdict === 'likely'
+            ? palette.warning
+            : palette.brand,
+        tone: finding.verdict === 'confirmed' ? 'danger' : finding.verdict === 'likely' ? 'warning' : 'brand',
+        title: `已达成置信度 ${Math.round(confidence * 100)}%`,
+      },
+      {
+        key: 'gap',
+        label: '待补充置信度',
+        value: Math.max(0, 100 - Math.round(confidence * 100)),
+        color: palette.neutral,
+        tone: 'neutral',
+        title: `待补充区间 ${Math.max(0, 100 - Math.round(confidence * 100))}%`,
+      },
+    ]
+
+    return {
+      factors,
+      segments: segments.length > 0 ? segments : fallbackSegments,
+      hasExplicitFactors: factors.length > 0,
+      positiveSum,
+      negativeSum,
+      maxWeight,
+      confidence,
+    }
+  }, [finding, palette])
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+        <Space size={12} wrap>
+          {breakdown.hasExplicitFactors ? (
+            <>
+              <span style={{ color: 'var(--text-secondary)' }}>
+                正向因子 <strong style={{ color: 'var(--success-ink, var(--status-success))' }}>+{breakdown.positiveSum.toFixed(2)}</strong>
+              </span>
+              {breakdown.negativeSum > 0 && (
+                <span style={{ color: 'var(--text-secondary)' }}>
+                  反证扣分 <strong style={{ color: 'var(--danger-ink, var(--status-danger))' }}>-{breakdown.negativeSum.toFixed(2)}</strong>
+                </span>
+              )}
+            </>
+          ) : (
+            <span style={{ color: 'var(--text-tertiary)' }}>
+              当前记录未附带细粒度评分因子，展示综合置信度占比
+            </span>
+          )}
+        </Space>
+        <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+          最终置信度 {breakdown.confidence.toFixed(2)}（{Math.round(breakdown.confidence * 100)}%）
+        </span>
+      </div>
+
+      <SegmentedRatioBar
+        segments={breakdown.segments}
+        height={20}
+        activeKey={activeKey}
+        onHover={setActiveKey}
+        ariaLabel="归因评分因子拆解比例条"
+      />
+
+      {breakdown.factors.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {breakdown.factors.map((factor) => {
+            const widthPct = factor.weight === 0
+              ? 12
+              : Math.max(8, Math.round((Math.abs(factor.weight) / breakdown.maxWeight) * 100))
+            const isDimmed = activeKey !== null && activeKey !== factor.key
+            return (
+              <div
+                key={factor.key}
+                onMouseEnter={() => setActiveKey(factor.key)}
+                onMouseLeave={() => setActiveKey(null)}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '56px minmax(140px, 1fr) minmax(90px, 180px)',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '3px 0',
+                  opacity: isDimmed ? 0.32 : 1,
+                  transition: 'opacity 120ms ease',
+                }}
+              >
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '1px 6px',
+                    borderRadius: 4,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: factor.isCounter ? 'var(--danger-ink, var(--status-danger))' : 'var(--success-ink, var(--status-success))',
+                    background: factor.isCounter ? 'var(--danger-surface)' : 'var(--success-surface)',
+                    border: `1px solid ${factor.isCounter ? 'var(--danger-border, var(--border-subtle))' : 'var(--success-border, var(--border-subtle))'}`,
+                  }}
+                >
+                  {factor.deltaLabel}
+                </span>
+                <span style={{ fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={factor.label}>
+                  {factor.label}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div
+                    style={{
+                      flex: 1,
+                      height: 6,
+                      borderRadius: 2,
+                      background: 'var(--surface-sunken)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${widthPct}%`,
+                        height: '100%',
+                        borderRadius: 2,
+                        background: factor.color,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface EvidenceStepNode {
+  step: string
+  label: string
+  value: string
+  count: number
+  mono?: boolean
+}
+
+function EvidenceChainStepper({ finding }: { finding: AttributionFinding }) {
+  const nodes = useMemo<EvidenceStepNode[]>(() => {
+    const ev = finding.evidence || {}
+    const logSignals = Array.isArray(ev.log_signals)
+      ? (ev.log_signals as Array<Record<string, unknown>>)
+      : []
+    const errorLines = Array.isArray(ev.error_lines)
+      ? (ev.error_lines as unknown[])
+      : []
+    const changedFiles = Array.isArray(ev.changed_files)
+      ? (ev.changed_files as unknown[])
+      : []
+    const snapshotChanges = Array.isArray(ev.snapshot_changes)
+      ? (ev.snapshot_changes as unknown[])
+      : []
+    const commits = finding.candidate_commits || []
+    const prs = finding.candidate_prs || []
+    const authors = finding.authors || []
+    const firstCommit = commits[0] as Record<string, unknown> | undefined
+    const firstPr = prs[0] as Record<string, unknown> | undefined
+    const prDisplay = firstPr?.number != null
+      ? `#${firstPr.number}${firstPr.title ? ` ${String(firstPr.title)}` : ''}`
+      : String(firstPr?.html_url || firstPr?.url || '')
+    const commitSha = String(firstCommit?.sha || '')
+    const commitDisplay = commitSha ? commitSha.slice(0, 8) : String(firstCommit?.html_url || '')
+
+    return [
+      {
+        step: '01',
+        label: '日志症状',
+        value: String(logSignals[0]?.line || errorLines[0] || ''),
+        count: logSignals.length || errorLines.length,
+        mono: true,
+      },
+      {
+        step: '02',
+        label: '命中组件',
+        value: finding.component_name || '',
+        count: finding.component_name ? 1 : 0,
+      },
+      {
+        step: '03',
+        label: '快照差异',
+        value: String(snapshotChanges[0] ?? ''),
+        count: snapshotChanges.length,
+        mono: true,
+      },
+      {
+        step: '04',
+        label: '声明文件',
+        value: String(changedFiles[0] || ''),
+        count: changedFiles.length,
+        mono: true,
+      },
+      {
+        step: '05',
+        label: '候选提交',
+        value: commitDisplay,
+        count: commits.length,
+        mono: true,
+      },
+      {
+        step: '06',
+        label: '关联 PR',
+        value: prDisplay,
+        count: prs.length,
+      },
+      {
+        step: '07',
+        label: '责任作者',
+        value: authors[0] || '',
+        count: authors.length,
+      },
+    ]
+  }, [finding])
+
+  const coveredCount = nodes.filter((n) => Boolean(n.value)).length
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+          证据链完整度 <strong style={{ color: 'var(--text-primary)' }}>{coveredCount}/7</strong> 节点
+        </span>
+        <div style={{ width: 120 }}>
+          <BulletTrack
+            value={coveredCount}
+            max={7}
+            tone={coveredCount >= 5 ? 'success' : coveredCount >= 3 ? 'warning' : 'danger'}
+            height={5}
+            ariaLabel={`证据链覆盖 ${coveredCount} / 7 节点`}
+          />
+        </div>
+      </div>
+
+      <div style={{ overflowX: 'auto', paddingBottom: 4 }}>
+        <ol
+          aria-label="7 节点因果证据链"
+          style={{
+            listStyle: 'none',
+            margin: 0,
+            padding: 0,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(7, minmax(128px, 1fr))',
+            gap: 8,
+            minWidth: 920,
+          }}
+        >
+          {nodes.map((node, index) => {
+            const hasValue = Boolean(node.value)
+            const nextHasValue = index < nodes.length - 1 && Boolean(nodes[index + 1].value)
+            const linkSolid = hasValue && nextHasValue
+            return (
+              <li
+                key={node.step}
+                style={{
+                  position: 'relative',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  padding: '8px 10px',
+                  borderRadius: 6,
+                  background: hasValue
+                    ? 'color-mix(in oklab, var(--success-fill) 6%, var(--surface-subtle))'
+                    : 'var(--surface-subtle)',
+                  border: `1px solid ${hasValue ? 'color-mix(in oklab, var(--success-fill) 28%, var(--border-subtle))' : 'var(--border-subtle)'}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <GeometricStatusGlyph
+                    status={hasValue ? 'verified' : 'untested'}
+                    hasNote={node.count > 1}
+                    size={15}
+                    ariaLabel={`${node.label}: ${hasValue ? '已有证据' : '证据缺口'}`}
+                  />
+                  <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                    {node.step}
+                  </span>
+                  {index < nodes.length - 1 && (
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        flex: 1,
+                        height: 0,
+                        borderTop: linkSolid
+                          ? '2px solid var(--success-fill)'
+                          : '1px dashed var(--border-strong, var(--border-subtle))',
+                        marginInlineStart: 2,
+                      }}
+                    />
+                  )}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                  <Text strong style={{ fontSize: 12, color: hasValue ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
+                    {node.label}
+                  </Text>
+                  {node.count > 1 && (
+                    <span style={{ fontSize: 10.5, color: 'var(--warning-ink, var(--text-tertiary))', fontVariantNumeric: 'tabular-nums' }}>
+                      +{node.count - 1}
+                    </span>
+                  )}
+                </div>
+                {hasValue ? (
+                  <div
+                    title={node.value}
+                    style={{
+                      fontSize: 11.5,
+                      lineHeight: 1.45,
+                      color: 'var(--text-secondary)',
+                      fontFamily: node.mono ? 'var(--font-mono)' : undefined,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {node.value}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>
+                    证据缺口
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      </div>
+    </div>
+  )
 }
 
 function ScoreEvidenceView({
@@ -581,6 +1002,7 @@ export default function CompatAttributionTab({
   workflowId: linkedWorkflowId,
   runId: linkedRunId,
 }: CompatAttributionTabProps = {}) {
+  const { message } = App.useApp()
   const chartPalette = useChartPalette()
   const linked = linkedWorkflowId !== undefined
   const [workflows, setWorkflows] = useState<Array<{ value: number; label: string }>>([])
@@ -647,7 +1069,7 @@ export default function CompatAttributionTab({
         message.error('查询溯源结果失败')
       })
       .finally(() => setLoading(false))
-  }, [linked, linkedRunId])
+  }, [linked, linkedRunId, message])
 
   const load = useCallback(async () => {
     if (!runId) {
@@ -662,7 +1084,7 @@ export default function CompatAttributionTab({
     } finally {
       setLoading(false)
     }
-  }, [runId])
+  }, [runId, message])
 
   const handleRecompute = async () => {
     if (!runId) return
@@ -727,13 +1149,28 @@ export default function CompatAttributionTab({
       title: '置信度',
       dataIndex: 'confidence',
       key: 'confidence',
-      width: 90,
-      align: 'right',
-      render: (value: number | null) => (
-        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {value == null ? '—' : value.toFixed(2)}
-        </span>
-      ),
+      width: 136,
+      render: (value: number | null, row: AttributionFinding) => {
+        if (value == null) return <Text type="secondary">—</Text>
+        const pct = Math.max(0, Math.min(100, Math.round(value * 100)))
+        return (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, width: 112 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <BulletTrack
+                value={pct}
+                max={100}
+                ticks={[60, 80]}
+                tone={verdictBulletTone(row.verdict)}
+                height={6}
+                ariaLabel={`置信度 ${value.toFixed(2)}`}
+              />
+            </div>
+            <span style={{ fontSize: 12, fontWeight: 600, fontVariantNumeric: 'tabular-nums', minWidth: 32, textAlign: 'right' }}>
+              {value.toFixed(2)}
+            </span>
+          </div>
+        )
+      },
     },
     {
       title: '原因',
@@ -1086,84 +1523,55 @@ export default function CompatAttributionTab({
                   </Text>
                 )}
               </Space>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 12 }}>
-                <Progress
-                  type="circle"
-                  size={64}
-                  percent={Math.round((detailRow.confidence ?? 0) * 100)}
-                  strokeColor={detailRow.verdict === 'confirmed' ? chartPalette.danger : chartPalette.brand}
-                />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <Text type="secondary" style={{ fontSize: 12 }}>结论原因</Text>
-                  <Paragraph style={{ margin: '2px 0 0' }}>
-                    {detailRow.verdict_reason || '—'}
-                  </Paragraph>
-                  <Text type="secondary" style={{ fontSize: 12 }}>建议动作</Text>
-                  <Paragraph style={{ margin: '2px 0 0', fontWeight: 500 }}>
-                    {VERDICT_ACTION[detailRow.verdict] || '—'}
-                  </Paragraph>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
+                {(() => {
+                  const confPct = Math.max(0, Math.min(100, Math.round((detailRow.confidence ?? 0) * 100)))
+                  return (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                      <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>结论置信度</Text>
+                      <div style={{ flex: '1 1 200px', maxWidth: 320 }}>
+                        <BulletTrack
+                          value={confPct}
+                          max={100}
+                          target={75}
+                          ticks={[40, 60, 80]}
+                          tone={verdictBulletTone(detailRow.verdict)}
+                          height={8}
+                          ariaLabel={`结论置信度 ${confPct}%`}
+                        />
+                      </div>
+                      <span style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>
+                        {confPct}%
+                      </span>
+                      <Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                        ({(detailRow.confidence ?? 0).toFixed(2)})
+                      </Text>
+                    </div>
+                  )
+                })()}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px 20px' }}>
+                  <div>
+                    <Text type="secondary" style={{ fontSize: 12 }}>结论原因</Text>
+                    <Paragraph style={{ margin: '2px 0 0' }}>
+                      {detailRow.verdict_reason || '—'}
+                    </Paragraph>
+                  </div>
+                  <div>
+                    <Text type="secondary" style={{ fontSize: 12 }}>建议动作</Text>
+                    <Paragraph style={{ margin: '2px 0 0', fontWeight: 500 }}>
+                      {VERDICT_ACTION[detailRow.verdict] || '—'}
+                    </Paragraph>
+                  </div>
                 </div>
               </div>
             </div>
 
-            <Section title="因果时间线">
-              <Timeline
-                items={(() => {
-                  const ev = detailRow.evidence || {}
-                  const logSignals = Array.isArray(ev.log_signals)
-                    ? (ev.log_signals as Array<Record<string, unknown>>)
-                    : []
-                  const errorLines = Array.isArray(ev.error_lines)
-                    ? (ev.error_lines as unknown[])
-                    : []
-                  const changedFiles = Array.isArray(ev.changed_files)
-                    ? (ev.changed_files as unknown[])
-                    : []
-                  const snapshotChanges = Array.isArray(ev.snapshot_changes)
-                    ? (ev.snapshot_changes as unknown[])
-                    : []
-                  const firstCommit = (detailRow.candidate_commits || [])[0] as
-                    | Record<string, unknown>
-                    | undefined
-                  const firstPr = (detailRow.candidate_prs || [])[0] as
-                    | Record<string, unknown>
-                    | undefined
-                  const nodes = [
-                    {
-                      color: 'volcano',
-                      label: '日志症状',
-                      value: String(logSignals[0]?.line || errorLines[0] || ''),
-                    },
-                    { color: 'red', label: '命中规则 / 组件', value: detailRow.component_name || '' },
-                    { color: 'orange', label: '快照差异', value: String(snapshotChanges[0] ?? '') },
-                    { color: 'gold', label: '声明文件', value: String(changedFiles[0] || '') },
-                    {
-                      color: 'geekblue',
-                      label: '提交',
-                      value: String(firstCommit?.sha || firstCommit?.html_url || ''),
-                    },
-                    {
-                      color: 'purple',
-                      label: 'PR',
-                      value: String(firstPr?.html_url || firstPr?.number || ''),
-                    },
-                    { color: 'green', label: '作者', value: (detailRow.authors || [])[0] || '' },
-                  ]
-                  return nodes.map((node) => ({
-                    color: node.value ? node.color : 'gray',
-                    children: (
-                      <Space size={8} wrap>
-                        <Text strong>{node.label}</Text>
-                        {node.value ? (
-                          <Text>{node.value}</Text>
-                        ) : (
-                          <Text type="secondary">证据缺口</Text>
-                        )}
-                      </Space>
-                    ),
-                  }))
-                })()}
-              />
+            <Section title="可解释评分拆解">
+              <ScoreBreakdownPanel finding={detailRow} palette={chartPalette} />
+            </Section>
+
+            <Section title="因果证据链">
+              <EvidenceChainStepper finding={detailRow} />
             </Section>
 
             <Section icon={<UserOutlined />} title="作者">

@@ -52,7 +52,7 @@
   padding: 8px 12px;
   margin-bottom: 16px;
   border-inline-start: 3px solid var(--brand-500);
-  background: color-mix(in srgb, var(--brand-500) 6%, transparent);
+  background: color-mix(in oklab, var(--brand-500) 6%, transparent);
 }
 
 .rc-modal-hint .ant-typography {

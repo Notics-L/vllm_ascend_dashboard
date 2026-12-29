@@ -1,10 +1,11 @@
-import { useState } from 'react'
-import { Alert, Button, Progress, Space, Statistic, Table, Tooltip, Typography, message } from 'antd'
+import { useMemo, useState } from 'react'
+import { Alert, App, Button, Space, Statistic, Table, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { DownloadOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { LoadingState, RefreshProgress } from '../../components/LoadingFeedback'
+import { BulletTrack, type BulletTone } from '../../components/charts/primitives'
 import { usePermissions } from '../../hooks/usePermissions'
 import {
   getRunnerCrdSample,
@@ -12,17 +13,65 @@ import {
   refreshRunnerCollection,
   type RunnerClusterHealth,
 } from '../../services/runnerMonitoring'
-import { useChartPalette } from '../../utils/chartPalette'
 import { formatDuration, formatTime, HealthTag, TimeText } from './shared'
 
 const { Text } = Typography
 const tabularCell = () => ({ style: { fontVariantNumeric: 'tabular-nums' } })
 
+const HEALTH_SORT_RANK: Record<string, number> = {
+  failed: 0,
+  stale: 1,
+  partial: 2,
+  ok: 3,
+}
+
+function qualityTone(value: number): BulletTone {
+  if (value >= 95) return 'success'
+  if (value >= 80) return 'warning'
+  return 'danger'
+}
+
+function qualityMeta(value: number): {
+  label: string
+  bg: string
+  border: string
+  color: string
+} {
+  if (value >= 95) {
+    return {
+      label: '健康',
+      bg: 'var(--success-surface)',
+      border: 'var(--success-border)',
+      color: 'var(--success-ink)',
+    }
+  }
+  if (value >= 80) {
+    return {
+      label: '偏低',
+      bg: 'var(--warning-surface)',
+      border: 'var(--warning-border)',
+      color: 'var(--warning-ink)',
+    }
+  }
+  return {
+    label: '异常',
+    bg: 'var(--danger-surface)',
+    border: 'var(--danger-border)',
+    color: 'var(--danger-ink)',
+  }
+}
+
+function formatLatencyMs(durationMs: number): string {
+  const safe = Math.max(0, durationMs || 0)
+  if (safe < 1000) return `${Math.round(safe)}ms`
+  return formatDuration(Math.round(safe / 1000))
+}
+
 export default function CollectionTab({ active }: { active: boolean }) {
+  const { message } = App.useApp()
   const can = usePermissions()
   const canRefresh = can('runner.capture')
   const canDownload = can('runner.sample')
-  const palette = useChartPalette()
   const queryClient = useQueryClient()
   const [refreshing, setRefreshing] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -71,6 +120,24 @@ export default function CollectionTab({ active }: { active: boolean }) {
     }
   }
 
+  const sortedHealth = useMemo(() => {
+    const raw = data?.cluster_health || []
+    return [...raw].sort((a, b) => {
+      const rankDiff = (HEALTH_SORT_RANK[a.status] ?? 2) - (HEALTH_SORT_RANK[b.status] ?? 2)
+      if (rankDiff !== 0) return rankDiff
+      const failDiff = (b.consecutive_failures || 0) - (a.consecutive_failures || 0)
+      if (failDiff !== 0) return failDiff
+      const latencyDiff = (b.duration_ms || 0) - (a.duration_ms || 0)
+      if (latencyDiff !== 0) return latencyDiff
+      return a.cluster_name.localeCompare(b.cluster_name)
+    })
+  }, [data?.cluster_health])
+
+  const maxDurationMs = useMemo(
+    () => Math.max(...sortedHealth.map(item => item.duration_ms || 0), 1),
+    [sortedHealth],
+  )
+
   const columns: ColumnsType<RunnerClusterHealth> = [
     {
       title: '集群',
@@ -95,10 +162,54 @@ export default function CollectionTab({ active }: { active: boolean }) {
     {
       title: '本次耗时',
       dataIndex: 'duration_ms',
-      width: 90,
+      width: 152,
       align: 'right',
       onCell: tabularCell,
-      render: (value: number) => formatDuration(Math.round((value || 0) / 1000)),
+      render: (value: number) => {
+        const ms = Math.max(0, value || 0)
+        const barPct = ms > 0 ? Math.min(100, Math.max((ms / maxDurationMs) * 100, 5)) : 0
+        const barColor =
+          ms >= 10_000
+            ? 'var(--danger-fill)'
+            : ms >= 3_000
+              ? 'var(--warning-fill)'
+              : 'var(--brand-600)'
+        return (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: 8,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            <div
+              aria-hidden="true"
+              style={{
+                flex: '1 1 48px',
+                maxWidth: 68,
+                height: 5,
+                borderRadius: 999,
+                background: 'var(--surface-sunken)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${barPct}%`,
+                  borderRadius: 999,
+                  background: barColor,
+                }}
+              />
+            </div>
+            <span style={{ minWidth: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+              {formatLatencyMs(ms)}
+            </span>
+          </div>
+        )
+      },
     },
     {
       title: '连续失败',
@@ -123,10 +234,10 @@ export default function CollectionTab({ active }: { active: boolean }) {
       width: 150,
       render: (_, record) => {
         if (!['failed', 'stale', 'partial'].includes(record.status)) return <Text type="secondary">-</Text>
-        const error = record.error || ''
-        const label = error.includes('（401）')
+        const recordError = record.error || ''
+        const label = recordError.includes('（401）')
           ? '更新 kubeconfig'
-          : error.includes('（403）')
+          : recordError.includes('（403）')
             ? '检查权限 / 命名空间'
             : '查看集群配置'
         if (!can('config.resource.read')) return <Text type="secondary">需管理员处理</Text>
@@ -135,17 +246,24 @@ export default function CollectionTab({ active }: { active: boolean }) {
     },
   ]
 
-  const qualityColor = (value: number) => (value >= 95 ? palette.success : value >= 80 ? palette.warning : palette.danger)
-  const metrics = [
-    { label: 'Runner 名称', value: data?.runner_name_rate || 0 },
-    { label: '状态识别', value: data?.status_known_rate || 0 },
-    { label: '资源池识别', value: data?.pool_name_rate || 0 },
-    { label: '仓库归属', value: data?.repository_rate || 0 },
-    { label: '节点归属', value: data?.node_name_rate || 0 },
-    { label: '当前 Job 覆盖', value: data?.current_job_rate || 0 },
-    { label: 'Job 链接率', value: data?.job_link_rate || 0 },
-  ]
-  const health = data?.cluster_health || []
+  const metrics = useMemo(
+    () => [
+      { label: 'Runner 名称', value: data?.runner_name_rate || 0 },
+      { label: '状态识别', value: data?.status_known_rate || 0 },
+      { label: '资源池识别', value: data?.pool_name_rate || 0 },
+      { label: '仓库归属', value: data?.repository_rate || 0 },
+      { label: '节点归属', value: data?.node_name_rate || 0 },
+      { label: '当前 Job 覆盖', value: data?.current_job_rate || 0 },
+      { label: 'Job 链接率', value: data?.job_link_rate || 0 },
+    ],
+    [data],
+  )
+
+  const compositeQuality = useMemo(() => {
+    const avg = metrics.reduce((sum, item) => sum + item.value, 0) / metrics.length
+    const belowThreshold = metrics.filter(item => item.value < 80).length
+    return { avg, belowThreshold, meta: qualityMeta(avg) }
+  }, [metrics])
 
   return (
     <div className="ws-stack" style={{ position: 'relative' }} aria-busy={isFetching}>
@@ -180,11 +298,42 @@ export default function CollectionTab({ active }: { active: boolean }) {
       ) : (
         <>
           <section className="ws-kpi-band ws-kpi-band--cols-5" aria-label="采集覆盖统计">
-            <Statistic title="集群总数" loading={isLoading && !data} value={data?.clusters_total || 0} />
-            <Statistic title="实时正常" loading={isLoading && !data} value={data?.clusters_ok || 0} valueStyle={{ color: 'var(--status-success)' }} />
-            <Statistic title="使用最近快照" loading={isLoading && !data} value={data?.stale_clusters || 0} valueStyle={{ color: 'var(--status-warning)' }} />
-            <Statistic title="无可用快照" loading={isLoading && !data} value={data?.failed_clusters || 0} valueStyle={{ color: data?.failed_clusters ? 'var(--status-danger)' : undefined }} />
-            <Statistic title="采集到的 Runner" loading={isLoading && !data} value={data?.runners_total || 0} />
+            <Statistic
+              title="集群总数"
+              loading={isLoading && !data}
+              value={data?.clusters_total || 0}
+              valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+            />
+            <Statistic
+              title="实时正常"
+              loading={isLoading && !data}
+              value={data?.clusters_ok || 0}
+              valueStyle={{ color: 'var(--status-success)', fontVariantNumeric: 'tabular-nums' }}
+            />
+            <Statistic
+              title="使用最近快照"
+              loading={isLoading && !data}
+              value={data?.stale_clusters || 0}
+              valueStyle={{
+                color: data?.stale_clusters ? 'var(--status-warning)' : undefined,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            />
+            <Statistic
+              title="无可用快照"
+              loading={isLoading && !data}
+              value={data?.failed_clusters || 0}
+              valueStyle={{
+                color: data?.failed_clusters ? 'var(--status-danger)' : undefined,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            />
+            <Statistic
+              title="采集到的 Runner"
+              loading={isLoading && !data}
+              value={data?.runners_total || 0}
+              valueStyle={{ fontVariantNumeric: 'tabular-nums' }}
+            />
           </section>
 
           <section
@@ -196,7 +345,9 @@ export default function CollectionTab({ active }: { active: boolean }) {
                 <h2 className="ws-section-title">各集群采集状态</h2>
               </div>
               <div className="ws-section-actions">
-                <Text type="secondary">最近汇总：{formatTime(data?.generated_at)}</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  按异常优先排序 · 最近汇总：<span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatTime(data?.generated_at)}</span>
+                </Text>
               </div>
             </div>
             <div className="ws-section-body">
@@ -207,9 +358,9 @@ export default function CollectionTab({ active }: { active: boolean }) {
                   <Table<RunnerClusterHealth>
                     rowKey="cluster_name"
                     size="small"
-                    dataSource={health}
+                    dataSource={sortedHealth}
                     columns={columns}
-                    scroll={health.length > 0 ? { x: 1320 } : undefined}
+                    scroll={sortedHealth.length > 0 ? { x: 1380 } : undefined}
                     pagination={false}
                     locale={{ emptyText: '未配置已启用的 Kubernetes 集群' }}
                   />
@@ -224,7 +375,30 @@ export default function CollectionTab({ active }: { active: boolean }) {
                 <h2 className="ws-section-title">字段完整度</h2>
               </div>
               <div className="ws-section-actions">
-                <Text type="secondary">基于最近一次成功采集数据</Text>
+                {data && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '2px 10px',
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      fontVariantNumeric: 'tabular-nums',
+                      background: compositeQuality.meta.bg,
+                      border: `1px solid ${compositeQuality.meta.border}`,
+                      color: compositeQuality.meta.color,
+                    }}
+                  >
+                    <span>综合完整度 {compositeQuality.avg.toFixed(1)}%</span>
+                    <span>· {compositeQuality.meta.label}</span>
+                    {compositeQuality.belowThreshold > 0 && (
+                      <span>（{compositeQuality.belowThreshold} 项低于 80%）</span>
+                    )}
+                  </span>
+                )}
+                <Text type="secondary" style={{ fontSize: 12 }}>刻度基线 80% / 95%</Text>
               </div>
             </div>
             <div className="ws-section-body">
@@ -234,16 +408,47 @@ export default function CollectionTab({ active }: { active: boolean }) {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))',
-                    gap: '12px 20px',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))',
+                    gap: '14px 20px',
                   }}
                 >
-                  {metrics.map(metric => (
-                    <div key={metric.label} style={{ display: 'flex', flexDirection: 'column', gap: 2, minInlineSize: 0 }}>
-                      <Text type="secondary">{metric.label}</Text>
-                      <Progress percent={metric.value} strokeColor={qualityColor(metric.value)} size="small" />
-                    </div>
-                  ))}
+                  {metrics.map(metric => {
+                    const meta = qualityMeta(metric.value)
+                    return (
+                      <div key={metric.label} style={{ display: 'flex', flexDirection: 'column', gap: 6, minInlineSize: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <Text type="secondary" style={{ fontSize: 12 }}>{metric.label}</Text>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '0 7px',
+                              borderRadius: 999,
+                              fontSize: 11,
+                              fontWeight: 600,
+                              lineHeight: '18px',
+                              fontVariantNumeric: 'tabular-nums',
+                              background: meta.bg,
+                              border: `1px solid ${meta.border}`,
+                              color: meta.color,
+                            }}
+                          >
+                            {metric.value.toFixed(1)}% · {meta.label}
+                          </span>
+                        </div>
+                        <BulletTrack
+                          value={metric.value}
+                          max={100}
+                          ticks={[80, 95]}
+                          target={95}
+                          tone={qualityTone(metric.value)}
+                          height={7}
+                          ariaLabel={`${metric.label}完整度 ${metric.value.toFixed(1)}%（${meta.label}）`}
+                        />
+                      </div>
+                    )
+                  })}
                 </div>
               )}
             </div>

@@ -337,7 +337,7 @@
 }
 
 .cb-ranking-table .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-left {
-  background: color-mix(in srgb, var(--text-primary) 5%, var(--surface-raised));
+  background: color-mix(in oklab, var(--text-primary) 5%, var(--surface-raised));
 }
 
 .cb-ranking-table .ant-table-ping-left .ant-table-cell-fix-left-last::after {
@@ -582,7 +582,7 @@
 .cb-version-actions .ant-btn-link:hover,
 .cb-version-actions .ant-btn-link:focus-visible {
   color: var(--brand-text, var(--brand-700));
-  background: color-mix(in srgb, var(--brand-500) 10%, transparent);
+  background: color-mix(in oklab, var(--brand-500) 10%, transparent);
   border-color: transparent;
 }
 
@@ -729,14 +729,7 @@
 
 .cb-trend-bars {
   flex: 1;
-  display: flex;
-  gap: 3px;
-}
-
-.cb-trend-seg {
-  block-size: 16px;
-  border-radius: 2px;
-  min-inline-size: 4px;
+  min-inline-size: 0;
 }
 
 .cb-recommendation-list {

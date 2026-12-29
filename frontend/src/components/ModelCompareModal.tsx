@@ -1,18 +1,10 @@
+import { useMemo } from 'react'
 import { Modal, Table, Space, Typography, Tag, Card, Empty, Collapse, Descriptions } from 'antd'
 import type { TableColumnsType } from 'antd'
-import {
-  RadarChart,
-  Radar,
-  PolarGrid,
-  PolarAngleAxis,
-  PolarRadiusAxis,
-  Tooltip as RechartsTooltip,
-  Legend,
-  ResponsiveContainer,
-} from 'recharts'
 import type { ModelComparisonResponse } from '../types/models'
 import dayjs from 'dayjs'
-import { useChartTheme } from './charts/chartTheme'
+import { EChartBox, type EChartsOption } from './charts/EChartBox'
+import { useChartPalette } from '../utils/chartPalette'
 import './Modal.css'
 
 const { Text } = Typography
@@ -23,89 +15,245 @@ interface ModelCompareModalProps {
   onClose: () => void
 }
 
+interface CompareMetricPoint {
+  metric: string
+  baseline: number | null
+  current: number | null
+  rawBaseline: number | null
+  rawCurrent: number | null
+  absoluteChange: number | null
+  percentChange: number | null
+  scaleMode: 'ratio' | 'percent' | 'relative'
+}
+
+// 智能格式化数值（不强制百分比）
+function formatValue(value: unknown): string {
+  if (value === null || value === undefined) return '-'
+  if (typeof value !== 'number') return String(value)
+  if (Math.abs(value) >= 1000000) return `${(value / 1000000).toFixed(2)}M`
+  if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(2)}K`
+  if (value >= 0 && value <= 1) return `${(value * 100).toFixed(2)}%`
+  return Number(value.toFixed(4)).toLocaleString()
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 /**
  * 报告对比弹窗组件
- * 展示两个报告的指标对比和雷达图
+ * 展示两个报告的指标对比和水平分组对比图
  */
 export function ModelCompareModal({
   visible,
   comparisonData,
   onClose,
 }: ModelCompareModalProps) {
-  const chart = useChartTheme()
+  const palette = useChartPalette()
+
+  // 按每个指标自身量纲归一化到 [0, 100] 以便横向并排对比，同时保留真实值供条末标签与 Tooltip 展示
+  const comparePoints = useMemo<CompareMetricPoint[]>(() => {
+    const changes = comparisonData?.changes
+    if (!changes) return []
+    const points = Object.entries(changes).reduce<CompareMetricPoint[]>((acc, [key, change]) => {
+      const rawBaseline = typeof change.baseline === 'number' && Number.isFinite(change.baseline)
+        ? change.baseline
+        : null
+      const rawCurrent = typeof change.current === 'number' && Number.isFinite(change.current)
+        ? change.current
+        : null
+      if (rawBaseline === null && rawCurrent === null) return acc
+
+      const numericValues = [rawBaseline, rawCurrent].filter((v): v is number => v !== null)
+      const minVal = Math.min(...numericValues)
+      const maxVal = Math.max(...numericValues)
+
+      let scaleMode: CompareMetricPoint['scaleMode'] = 'percent'
+      const normalize = (v: number): number => {
+        if (minVal >= 0 && maxVal <= 1) {
+          scaleMode = 'ratio'
+          return Number((v * 100).toFixed(2))
+        }
+        if (minVal >= 0 && maxVal <= 100) {
+          scaleMode = 'percent'
+          return Number(v.toFixed(2))
+        }
+        scaleMode = 'relative'
+        if (minVal >= 0 && maxVal > 0) {
+          return Number(((v / maxVal) * 100).toFixed(2))
+        }
+        if (maxVal === minVal) return 50
+        return Number((((v - minVal) / (maxVal - minVal)) * 100).toFixed(2))
+      }
+
+      const baseline = rawBaseline !== null ? normalize(rawBaseline) : null
+      const current = rawCurrent !== null ? normalize(rawCurrent) : null
+
+      acc.push({
+        metric: key,
+        baseline,
+        current,
+        rawBaseline,
+        rawCurrent,
+        absoluteChange: change.absolute_change,
+        percentChange: change.percent_change,
+        scaleMode,
+      })
+      return acc
+    }, [])
+
+    return points.sort((a, b) => {
+      const diffA = a.percentChange !== null && Number.isFinite(a.percentChange) ? Math.abs(a.percentChange) : -1
+      const diffB = b.percentChange !== null && Number.isFinite(b.percentChange) ? Math.abs(b.percentChange) : -1
+      if (diffB !== diffA) return diffB - diffA
+      const maxA = Math.max(a.current ?? 0, a.baseline ?? 0)
+      const maxB = Math.max(b.current ?? 0, b.baseline ?? 0)
+      if (maxB !== maxA) return maxB - maxA
+      return a.metric.localeCompare(b.metric)
+    })
+  }, [comparisonData?.changes])
+
+  const comparisonChartOption = useMemo<EChartsOption>(() => {
+    const baselineColor = palette.brand
+    const currentColor = palette.series[1] || palette.info
+
+    return {
+      animation: false,
+      color: [baselineColor, currentColor],
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        confine: true,
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        borderWidth: 1,
+        textStyle: { color: palette.text, fontSize: 12 },
+        extraCssText: `border-radius: 10px; box-shadow: ${palette.isDark ? '0 10px 28px rgba(0, 0, 0, 0.45)' : '0 10px 28px rgba(18, 35, 63, 0.12)'};`,
+        formatter: (raw: unknown) => {
+          const rows = Array.isArray(raw) ? raw : [raw]
+          const first = rows[0] as { dataIndex?: number } | undefined
+          const point = first?.dataIndex !== undefined ? comparePoints[first.dataIndex] : undefined
+          if (!point) return ''
+
+          const relBase = point.scaleMode === 'relative' && point.baseline !== null ? `（相对 ${point.baseline}）` : ''
+          const relCurr = point.scaleMode === 'relative' && point.current !== null ? `（相对 ${point.current}）` : ''
+          const dotStyle = 'display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;'
+
+          let deltaLine = ''
+          if (point.percentChange !== null && point.percentChange !== undefined) {
+            const deltaColor = point.percentChange >= 0 ? palette.successInk : palette.dangerInk
+            const sign = point.percentChange >= 0 ? '+' : ''
+            deltaLine = `<div style="margin-top:4px;padding-top:4px;border-top:1px solid ${palette.tooltipBorder};color:${deltaColor};font-weight:600;font-variant-numeric:tabular-nums">变化：${sign}${point.percentChange.toFixed(2)}%</div>`
+          }
+
+          return [
+            `<div style="font-weight:600;margin-bottom:4px;color:${palette.text}">${escapeHtml(point.metric)}</div>`,
+            `<div style="font-variant-numeric:tabular-nums;color:${palette.textSecondary}"><span style="${dotStyle}background:${baselineColor}"></span>基准值：<strong style="color:${palette.text}">${escapeHtml(formatValue(point.rawBaseline))}</strong>${relBase}</div>`,
+            `<div style="font-variant-numeric:tabular-nums;color:${palette.textSecondary}"><span style="${dotStyle}background:${currentColor}"></span>当前值：<strong style="color:${palette.text}">${escapeHtml(formatValue(point.rawCurrent))}</strong>${relCurr}</div>`,
+            deltaLine,
+          ].join('')
+        },
+      },
+      legend: {
+        top: 0,
+        right: 8,
+        icon: 'roundRect',
+        itemWidth: 10,
+        itemHeight: 10,
+        itemGap: 16,
+        textStyle: { color: palette.textSecondary, fontSize: 12 },
+        data: ['基准', '当前'],
+      },
+      grid: {
+        top: 34,
+        left: 12,
+        right: 92,
+        bottom: 24,
+        containLabel: true,
+      },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+        axisLabel: { color: palette.textTertiary, fontSize: 11 },
+      },
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: comparePoints.map((p) => p.metric),
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisTick: { show: false },
+        axisLabel: {
+          color: palette.textSecondary,
+          fontSize: 12,
+          width: 176,
+          overflow: 'truncate',
+        },
+      },
+      series: [
+        {
+          name: '基准',
+          type: 'bar',
+          barMaxWidth: 12,
+          barGap: '24%',
+          barCategoryGap: '34%',
+          itemStyle: {
+            color: baselineColor,
+            borderRadius: [0, 3, 3, 0],
+          },
+          label: {
+            show: true,
+            position: 'right',
+            distance: 6,
+            color: palette.textSecondary,
+            fontSize: 11,
+            formatter: (raw: unknown) => {
+              const idx = (raw as { dataIndex?: number }).dataIndex
+              const point = idx !== undefined ? comparePoints[idx] : undefined
+              return point ? formatValue(point.rawBaseline) : ''
+            },
+          },
+          data: comparePoints.map((p) => p.baseline),
+        },
+        {
+          name: '当前',
+          type: 'bar',
+          barMaxWidth: 12,
+          itemStyle: {
+            color: currentColor,
+            borderRadius: [0, 3, 3, 0],
+          },
+          label: {
+            show: true,
+            position: 'right',
+            distance: 6,
+            color: palette.text,
+            fontSize: 11,
+            fontWeight: 500,
+            formatter: (raw: unknown) => {
+              const idx = (raw as { dataIndex?: number }).dataIndex
+              const point = idx !== undefined ? comparePoints[idx] : undefined
+              return point ? formatValue(point.rawCurrent) : ''
+            },
+          },
+          data: comparePoints.map((p) => p.current),
+        },
+      ],
+    }
+  }, [comparePoints, palette])
+
   if (!comparisonData) return null
 
   const { reports, changes, tasks_comparison } = comparisonData
-
-  // 智能格式化数值（不强制百分比）
-  const formatValue = (value: unknown) => {
-    if (value === null || value === undefined) return '-'
-    if (typeof value !== 'number') return String(value)
-    // 大数值使用 K/M 单位
-    if (value >= 1000000) return (value / 1000000).toFixed(2) + 'M'
-    if (value >= 1000) return (value / 1000).toFixed(2) + 'K'
-    // 0-1 范围的值显示为百分比
-    if (value >= 0 && value <= 1) return (value * 100).toFixed(2) + '%'
-    // 其他数值直接显示
-    return Number(value.toFixed(4)).toLocaleString()
-  }
-
-  interface RadarMetricPoint {
-    metric: string
-    baseline?: number
-    current?: number
-    rawBaseline: number | null
-    rawCurrent: number | null
-    percentChange: number | null
-    scaleMode: 'ratio' | 'percent' | 'relative'
-  }
-
-  // 准备雷达图数据：按每个指标自身量纲归一化到 [0, 100]，同时保留真实值供 Tooltip 展示
-  const radarData: RadarMetricPoint[] = Object.entries(changes).reduce<RadarMetricPoint[]>((acc, [key, change]) => {
-    const rawBaseline = typeof change.baseline === 'number' && Number.isFinite(change.baseline)
-      ? change.baseline
-      : null
-    const rawCurrent = typeof change.current === 'number' && Number.isFinite(change.current)
-      ? change.current
-      : null
-    if (rawBaseline === null && rawCurrent === null) return acc
-
-    const numericValues = [rawBaseline, rawCurrent].filter((v): v is number => v !== null)
-    const minVal = Math.min(...numericValues)
-    const maxVal = Math.max(...numericValues)
-
-    let scaleMode: RadarMetricPoint['scaleMode'] = 'percent'
-    const normalize = (v: number): number => {
-      if (minVal >= 0 && maxVal <= 1) {
-        scaleMode = 'ratio'
-        return Number((v * 100).toFixed(2))
-      }
-      if (minVal >= 0 && maxVal <= 100) {
-        scaleMode = 'percent'
-        return Number(v.toFixed(2))
-      }
-      scaleMode = 'relative'
-      if (minVal >= 0 && maxVal > 0) {
-        return Number(((v / maxVal) * 100).toFixed(2))
-      }
-      if (maxVal === minVal) return 50
-      return Number((((v - minVal) / (maxVal - minVal)) * 100).toFixed(2))
-    }
-
-    const baseline = rawBaseline !== null ? normalize(rawBaseline) : undefined
-    const current = rawCurrent !== null ? normalize(rawCurrent) : undefined
-
-    acc.push({
-      metric: key,
-      baseline,
-      current,
-      rawBaseline,
-      rawCurrent,
-      percentChange: change.percent_change,
-      scaleMode,
-    })
-    return acc
-  }, [])
+  const chartHeight = Math.max(260, Math.min(560, comparePoints.length * 46 + 68))
 
   // 对比表格列
   const columns: TableColumnsType<{ key: string; baseline: unknown; current: unknown; absolute_change: number | null; percent_change: number | null }> = [
@@ -141,7 +289,7 @@ export function ModelCompareModal({
       align: 'right',
       render: (value: number | null) => {
         if (value === null || value === undefined) return '-'
-        const color = value >= 0 ? 'var(--status-success)' : 'var(--status-danger)'
+        const color = value >= 0 ? 'var(--success-ink, var(--status-success))' : 'var(--danger-ink, var(--status-danger))'
         return (
           <Text style={{ color, fontVariantNumeric: 'tabular-nums' }}>
             {value >= 0 ? '+' : ''}{Number(value.toFixed(4)).toLocaleString()}
@@ -157,7 +305,7 @@ export function ModelCompareModal({
       align: 'right',
       render: (value: number | null) => {
         if (value === null || value === undefined) return '-'
-        const color = value >= 0 ? 'var(--status-success)' : 'var(--status-danger)'
+        const color = value >= 0 ? 'var(--success-ink, var(--status-success))' : 'var(--danger-ink, var(--status-danger))'
         return (
           <Text style={{ color, fontVariantNumeric: 'tabular-nums' }}>
             {value >= 0 ? '+' : ''}{value.toFixed(2)}%
@@ -272,72 +420,17 @@ export function ModelCompareModal({
           </Card>
         </div>
 
-        {/* 雷达图 */}
+        {/* 指标水平分组对比图 */}
         <Card
-          title="指标对比雷达图"
-          extra={<Text type="secondary" style={{ fontSize: 12 }}>各指标已按 0–100 标度归一化，悬停查看真实值</Text>}
+          title="指标对比图"
+          extra={<Text type="secondary" style={{ fontSize: 12 }}>各指标按 0–100 标度归一化并按变化幅度排序，条末与悬停显示真实值</Text>}
         >
-          {radarData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={400}>
-              <RadarChart data={radarData} outerRadius="72%">
-                <PolarGrid stroke={chart.grid} />
-                <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10, fill: chart.textSecondary }} />
-                <PolarRadiusAxis angle={90} domain={[0, 100]} tickFormatter={(v) => `${v}`} tick={{ fill: chart.textSecondary }} axisLine={false} />
-                <Radar
-                  name="基准"
-                  dataKey="baseline"
-                  stroke={chart.primary}
-                  strokeWidth={2}
-                  fill={chart.primary}
-                  fillOpacity={0.2}
-                />
-                <Radar
-                  name="当前"
-                  dataKey="current"
-                  stroke={chart.series[1]}
-                  strokeWidth={2}
-                  fill={chart.series[1]}
-                  fillOpacity={0.2}
-                />
-                <RechartsTooltip
-                  content={({ active, payload }) => {
-                    if (!active || !payload?.length) return null
-                    const point = payload[0]?.payload as RadarMetricPoint | undefined
-                    if (!point) return null
-                    return (
-                      <div
-                        style={{
-                          background: chart.tooltipBg,
-                          color: chart.text,
-                          border: `1px solid ${chart.tooltipBorder}`,
-                          borderRadius: 10,
-                          padding: '8px 12px',
-                          boxShadow: chart.isDark ? '0 10px 28px rgba(0, 0, 0, 0.4)' : '0 10px 28px rgba(18, 35, 63, 0.12)',
-                          fontSize: 12,
-                          lineHeight: 1.6,
-                        }}
-                      >
-                        <div style={{ fontWeight: 600, marginBottom: 4 }}>{point.metric}</div>
-                        <div style={{ color: chart.primary, fontVariantNumeric: 'tabular-nums' }}>
-                          基准值：{formatValue(point.rawBaseline)}
-                          {point.scaleMode === 'relative' && point.baseline !== undefined ? `（相对值 ${point.baseline}）` : ''}
-                        </div>
-                        <div style={{ color: chart.series[1], fontVariantNumeric: 'tabular-nums' }}>
-                          当前值：{formatValue(point.rawCurrent)}
-                          {point.scaleMode === 'relative' && point.current !== undefined ? `（相对值 ${point.current}）` : ''}
-                        </div>
-                        {point.percentChange !== null && point.percentChange !== undefined && (
-                          <div style={{ color: point.percentChange >= 0 ? 'var(--status-success)' : 'var(--status-danger)', fontVariantNumeric: 'tabular-nums' }}>
-                            变化：{point.percentChange >= 0 ? '+' : ''}{point.percentChange.toFixed(2)}%
-                          </div>
-                        )}
-                      </div>
-                    )
-                  }}
-                />
-                <Legend />
-              </RadarChart>
-            </ResponsiveContainer>
+          {comparePoints.length > 0 ? (
+            <EChartBox
+              option={comparisonChartOption}
+              height={chartHeight}
+              ariaLabel="基准与当前模型报告指标水平分组对比图"
+            />
           ) : (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无对比数据" />
           )}
@@ -450,23 +543,26 @@ export function ModelCompareModal({
                             dataIndex: 'baseline',
                             key: 'baseline',
                             width: 100,
-                            render: (value: unknown) => formatValue(value),
+                            align: 'right',
+                            render: (value: unknown) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatValue(value)}</span>,
                           },
                           {
                             title: '当前值',
                             dataIndex: 'current',
                             key: 'current',
                             width: 100,
-                            render: (value: unknown) => formatValue(value),
+                            align: 'right',
+                            render: (value: unknown) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatValue(value)}</span>,
                           },
                           {
                             title: '绝对变化',
                             dataIndex: 'absolute_change',
                             key: 'absolute_change',
                             width: 100,
+                            align: 'right',
                             render: (value: number | null) => {
                               if (value === null || value === undefined) return '-'
-                              const color = value >= 0 ? 'var(--status-success)' : 'var(--status-danger)'
+                              const color = value >= 0 ? 'var(--success-ink, var(--status-success))' : 'var(--danger-ink, var(--status-danger))'
                               return (
                                 <Text style={{ color, fontVariantNumeric: 'tabular-nums' }}>
                                   {value >= 0 ? '+' : ''}{Number(value.toFixed(4)).toLocaleString()}

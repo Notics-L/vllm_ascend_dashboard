@@ -7,7 +7,6 @@ import {
   Button,
   Drawer,
   Empty,
-  Progress,
   Segmented,
   Select,
   Slider,
@@ -28,6 +27,7 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -56,6 +56,7 @@ import {
   rechartsTooltipProps,
   useChartTheme,
 } from "../components/charts/chartTheme";
+import { BulletTrack } from "../components/charts/primitives";
 import "./NpuQueueDemand.css";
 
 const { Text } = Typography;
@@ -665,9 +666,6 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
           utilization: cluster.total.npu
             ? Math.round((cluster.used.npu / cluster.total.npu) * 100)
             : null,
-          waitingUtilization: cluster.total.npu
-            ? Math.min(100, (waitingCards / cluster.total.npu) * 100)
-            : 0,
           executingPods: cluster.executing_pods_count,
           // Detail and collapsed summary must use one source. Older persisted
           // responses may contain Pending pods without the newer count fields.
@@ -704,6 +702,44 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
       ? Math.round((physicalRunning / physicalCapacity) * 100)
       : 0;
 
+  const trendCapacity = useMemo(() => {
+    if (trendPool === "all") {
+      const total = resourceQuery.data?.overall.total.npu ?? 0;
+      return total > 0 ? total : null;
+    }
+    const matched = (resourceQuery.data?.clusters ?? []).find(
+      (cluster) => cluster.cluster_name === trendPool,
+    );
+    return matched && matched.total.npu > 0 ? matched.total.npu : null;
+  }, [resourceQuery.data, trendPool]);
+
+  const waitingExceedsCapacity = useMemo(() => {
+    if (!trendCapacity) return false;
+    return trend.some(
+      (pt) => (pt.runningCards || 0) + (pt.waitingCards || 0) > trendCapacity,
+    );
+  }, [trend, trendCapacity]);
+
+  const waitingSeriesColor = waitingExceedsCapacity ? ct.danger : ct.warning;
+
+  const trendYMax = useMemo(() => {
+    const stackedPeak = trend.reduce(
+      (peak, pt) => Math.max(peak, (pt.runningCards || 0) + (pt.waitingCards || 0)),
+      0,
+    );
+    const ceiling = Math.max(stackedPeak, trendCapacity ?? 0);
+    return ceiling > 0 ? Math.ceil(ceiling * 1.08) : undefined;
+  }, [trend, trendCapacity]);
+
+  const historyYMax = useMemo(() => {
+    const linePeak = trend.reduce(
+      (peak, pt) => Math.max(peak, pt.runningCards || 0, pt.waitingCards || 0),
+      0,
+    );
+    const ceiling = Math.max(linePeak, trendCapacity ?? 0);
+    return ceiling > 0 ? Math.ceil(ceiling * 1.08) : undefined;
+  }, [trend, trendCapacity]);
+
   const poolSectionFetching =
     (poolMode === "current" && resourceQuery.isFetching && physicalRows.length > 0) ||
     (poolMode === "usage" && usageQuery.isFetching && dailyPoolUsage.length > 0) ||
@@ -725,28 +761,31 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         render: (_, record) =>
           record.capacity && record.utilization !== null ? (
             <div className="npu-demand-utilization">
-              <Progress
-                percent={record.utilization}
-                showInfo={false}
-                size="small"
-                strokeColor={ct.primary}
-                trailColor="var(--surface-subtle)"
+              <BulletTrack
+                value={record.runningCards}
+                max={record.capacity}
+                ticks={[record.capacity * 0.75, record.capacity * 0.9]}
+                overhang={record.waitingCards > 0 ? record.waitingCards : undefined}
+                overhangLabel={record.waitingCards > 0 ? `+${number(record.waitingCards)} 卡排队` : undefined}
+                tone={
+                  record.utilization >= 90
+                    ? "danger"
+                    : record.utilization >= 75
+                      ? "warning"
+                      : "brand"
+                }
+                height={9}
+                ariaLabel={`${record.name} 已运行 ${record.runningCards} / ${record.capacity} 卡${record.waitingCards > 0 ? `，排队需求 ${number(record.waitingCards)} 卡` : ""}`}
               />
-              <span>
-                {record.runningCards} / {record.capacity} 卡 ·{" "}
-                {record.utilization}%
-              </span>
-              <div
-                className="npu-demand-waiting-demand"
-                title={`等待需求 ${number(record.waitingCards)} 卡`}
-              >
-                <Progress
-                  percent={record.waitingUtilization}
-                  showInfo={false}
-                  size="small"
-                  strokeColor={ct.warning}
-                  trailColor="color-mix(in srgb, var(--status-warning) 16%, transparent)"
-                />
+              <div className="npu-demand-utilization-meta">
+                <span>
+                  {record.runningCards} / {record.capacity} 卡 · {record.utilization}%
+                </span>
+                {record.waitingCards > 0 ? (
+                  <span className="npu-demand-utilization-queue">
+                    等待需求 {number(record.waitingCards)} 卡
+                  </span>
+                ) : null}
               </div>
             </div>
           ) : (
@@ -795,7 +834,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         ),
       },
     ],
-    [ct.primary, ct.warning],
+    [],
   );
 
   const queueColumns: ColumnsType<QueueItem> = useMemo(
@@ -888,15 +927,34 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               {totals.waitingCards > 0 ? "存在排队压力" : "资源充足"}
             </Tag>
           </div>
-          <div
-            className="npu-demand-capacity-bar"
-            aria-label={
-              physicalCapacity === null
-                ? "物理 NPU 资源暂不可用"
-                : `物理 NPU 已运行 ${physicalRunning} 卡，空闲 ${physicalIdle} 卡`
-            }
-          >
-            <span style={{ width: `${physicalUtilization}%` }} />
+          <div className="npu-demand-capacity-track">
+            {physicalCapacity !== null && physicalRunning !== null && physicalCapacity > 0 ? (
+              <BulletTrack
+                value={physicalRunning}
+                max={physicalCapacity}
+                ticks={[physicalCapacity * 0.75, physicalCapacity * 0.9]}
+                overhang={totals.waitingCards > 0 ? totals.waitingCards : undefined}
+                overhangLabel={totals.waitingCards > 0 ? `+${number(totals.waitingCards)} 卡排队` : undefined}
+                tone={
+                  physicalUtilization >= 90
+                    ? "danger"
+                    : physicalUtilization >= 75
+                      ? "warning"
+                      : "brand"
+                }
+                height={12}
+                ariaLabel={`物理 NPU 已运行 ${physicalRunning} / ${physicalCapacity} 卡${totals.waitingCards > 0 ? `，排队需求 ${number(totals.waitingCards)} 卡` : ""}`}
+              />
+            ) : (
+              <BulletTrack
+                value={0}
+                max={100}
+                ticks={[75, 90]}
+                tone="brand"
+                height={12}
+                ariaLabel="物理 NPU 资源暂不可用"
+              />
+            )}
           </div>
           <div className="npu-demand-capacity-label">
             {physicalCapacity === null ? (
@@ -904,7 +962,7 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
             ) : (
               <>
                 <span>
-                  已运行 <b>{physicalRunning}</b> 卡
+                  已运行 <b>{physicalRunning}</b> / <b>{physicalCapacity}</b> 卡 ({physicalUtilization}%)
                 </span>
                 <span>
                   空闲 <b>{physicalIdle}</b> 卡
@@ -914,26 +972,26 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
           </div>
           <div className="ws-kpi-band npu-demand-pressure-metrics">
             <div
-              className={`ws-kpi-item npu-demand-kpi-tile npu-demand-kpi-tile--danger${totals.waitingCards > 0 ? " npu-demand-kpi-tile--alert" : ""}`}
+              className={`ws-kpi-item npu-demand-kpi-tile${totals.waitingCards > 0 ? " npu-demand-kpi-tile--danger npu-demand-kpi-tile--alert" : " ws-kpi-item--quiet"}`}
             >
               <span>当前等待需求</span>
               <strong>
                 {number(totals.waitingCards)} <em>卡</em>
               </strong>
             </div>
-            <div className="ws-kpi-item npu-demand-kpi-tile">
+            <div className="ws-kpi-item ws-kpi-item--quiet npu-demand-kpi-tile">
               <span>等待 Pod</span>
               <strong>
                 {number(totals.waitingJobs)} <em>个</em>
               </strong>
             </div>
-            <div className="ws-kpi-item npu-demand-kpi-tile">
+            <div className={`ws-kpi-item npu-demand-kpi-tile${totals.seriousLast24Hours > 0 ? " npu-demand-kpi-tile--warning" : " ws-kpi-item--quiet"}`}>
               <span>严重等待（近 24h）</span>
               <strong>
                 {number(totals.seriousLast24Hours)} <em>个</em>
               </strong>
             </div>
-            <div className="ws-kpi-item npu-demand-kpi-tile">
+            <div className="ws-kpi-item ws-kpi-item--quiet npu-demand-kpi-tile">
               <span>最长等待（近 24h）</span>
               <strong>
                 {longestWait.value} <em>{longestWait.unit}</em>
@@ -1458,9 +1516,9 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
         )}
         <div className="npu-demand-section-heading">
           <div>
-            <h2 id="npu-running-trend-title">03 Queue / Running 趋势</h2>
+            <h2 id="npu-running-trend-title">04 Queue / Running 趋势</h2>
             <Text type="secondary">
-              Kubernetes 口径采集 Pending / Running Pod 数与申请卡数。
+              Kubernetes 口径采集 Pending / Running Pod 数与申请卡数；运行卡数居底、等待需求堆叠其上，虚线标示物理总容量。
             </Text>
           </div>
         </div>
@@ -1520,29 +1578,39 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                 }
               >
                 <defs>
-                  <linearGradient id="npuWaitingCardsGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={ct.danger} stopOpacity={ct.isDark ? 0.34 : 0.24} />
-                    <stop offset="95%" stopColor={ct.danger} stopOpacity={0.03} />
-                  </linearGradient>
                   <linearGradient id="npuRunningCardsGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={ct.primary} stopOpacity={ct.isDark ? 0.3 : 0.22} />
-                    <stop offset="95%" stopColor={ct.primary} stopOpacity={0.03} />
+                    <stop offset="5%" stopColor={ct.primary} stopOpacity={ct.isDark ? 0.32 : 0.24} />
+                    <stop offset="95%" stopColor={ct.primary} stopOpacity={0.04} />
+                  </linearGradient>
+                  <linearGradient id="npuWaitingCardsGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor={waitingSeriesColor} stopOpacity={ct.isDark ? 0.36 : 0.26} />
+                    <stop offset="95%" stopColor={waitingSeriesColor} stopOpacity={0.04} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid {...gridProps} />
                 <XAxis {...axisProps} dataKey="timestamp" minTickGap={28} />
-                <YAxis {...axisProps} axisLine={false} />
+                <YAxis
+                  {...axisProps}
+                  axisLine={false}
+                  allowDecimals={false}
+                  domain={trendYMax ? [0, trendYMax] : [0, "auto"]}
+                />
                 <Tooltip {...tooltipProps} />
                 <Legend wrapperStyle={{ color: ct.textSecondary }} />
-                <Area
-                  type="monotone"
-                  dataKey="waitingCards"
-                  name="等待卡数"
-                  stackId="cards"
-                  stroke={ct.danger}
-                  strokeWidth={2}
-                  fill="url(#npuWaitingCardsGrad)"
-                />
+                {trendCapacity ? (
+                  <ReferenceLine
+                    y={trendCapacity}
+                    stroke={ct.neutral}
+                    strokeDasharray="6 4"
+                    strokeWidth={1.5}
+                    label={{
+                      value: `物理容量 ${number(trendCapacity)} 卡`,
+                      position: "insideTopRight",
+                      fill: ct.textSecondary,
+                      fontSize: 11,
+                    }}
+                  />
+                ) : null}
                 <Area
                   type="monotone"
                   dataKey="runningCards"
@@ -1551,6 +1619,15 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                   stroke={ct.primary}
                   strokeWidth={2}
                   fill="url(#npuRunningCardsGrad)"
+                />
+                <Area
+                  type="monotone"
+                  dataKey="waitingCards"
+                  name="等待卡数"
+                  stackId="cards"
+                  stroke={waitingSeriesColor}
+                  strokeWidth={2}
+                  fill="url(#npuWaitingCardsGrad)"
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -1572,20 +1649,28 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
               >
                 <CartesianGrid {...gridProps} />
                 <XAxis {...axisProps} dataKey="timestamp" axisLine={false} minTickGap={32} />
-                <YAxis {...axisProps} axisLine={false} />
+                <YAxis
+                  {...axisProps}
+                  axisLine={false}
+                  allowDecimals={false}
+                  domain={historyYMax ? [0, historyYMax] : [0, "auto"]}
+                />
                 <Tooltip {...tooltipProps} />
                 <Legend wrapperStyle={{ color: ct.textSecondary }} />
-                <Line
-                  type="monotone"
-                  dataKey="waitingCards"
-                  stroke={ct.danger}
-                  strokeWidth={2.5}
-                  dot={false}
-                  animationBegin={0}
-                  animationDuration={500}
-                  animationEasing="linear"
-                  name="等待卡数"
-                />
+                {trendCapacity ? (
+                  <ReferenceLine
+                    y={trendCapacity}
+                    stroke={ct.neutral}
+                    strokeDasharray="6 4"
+                    strokeWidth={1.5}
+                    label={{
+                      value: `物理容量 ${number(trendCapacity)} 卡`,
+                      position: "insideTopRight",
+                      fill: ct.textSecondary,
+                      fontSize: 11,
+                    }}
+                  />
+                ) : null}
                 <Line
                   type="monotone"
                   dataKey="runningCards"
@@ -1596,6 +1681,17 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                   animationDuration={500}
                   animationEasing="linear"
                   name="运行卡数"
+                />
+                <Line
+                  type="monotone"
+                  dataKey="waitingCards"
+                  stroke={waitingSeriesColor}
+                  strokeWidth={2.5}
+                  dot={false}
+                  animationBegin={0}
+                  animationDuration={500}
+                  animationEasing="linear"
+                  name="等待卡数"
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -1759,13 +1855,13 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已完成的匹配 CI Job" />
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height={320}>
+              <ResponsiveContainer width="100%" height={336}>
                 <ComposedChart
                   layout="vertical"
                   data={costData}
-                  margin={{ top: 8, right: 58, left: 12, bottom: 8 }}
-                  barGap={1}
-                  barCategoryGap="35%"
+                  margin={{ top: 8, right: 72, left: 12, bottom: 8 }}
+                  barGap={2}
+                  barCategoryGap="30%"
                 >
                   <CartesianGrid {...gridProps} horizontal={false} vertical />
                   <XAxis
@@ -1812,12 +1908,13 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                       dataKey="cardHours"
                       name="成功 Job 卡时"
                       fill={ct.primary}
-                      barSize={8}
+                      barSize={10}
                       radius={[0, 4, 4, 0]}
                     >
                       <LabelList
                         dataKey="cardHours"
                         position="right"
+                        offset={6}
                         formatter={(value: number) =>
                           value ? number(value) : ""
                         }
@@ -1831,12 +1928,13 @@ export default function NpuQueueDemand({ active = true }: { active?: boolean } =
                       dataKey="allCardHours"
                       name="全部 Job 尝试卡时"
                       fill={ct.series[1]}
-                      barSize={8}
+                      barSize={10}
                       radius={[0, 4, 4, 0]}
                     >
                       <LabelList
                         dataKey="allCardHours"
                         position="right"
+                        offset={6}
                         formatter={(value: number) =>
                           value ? number(value) : ""
                         }

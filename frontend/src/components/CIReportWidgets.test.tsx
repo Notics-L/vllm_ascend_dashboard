@@ -152,6 +152,100 @@ describe('CIReportTrendCard failure attribution breakdown', () => {
     )
     expect(breakdownHtml).toContain('ws-section-card')
     expect(breakdownHtml).not.toContain('ci-report-chart-card')
+    expect(breakdownHtml).not.toContain('ant-progress')
+    expect(breakdownHtml).toContain('问题分类占比环形图')
+    expect(breakdownHtml).toContain('ci-report-dist-list')
     expect(breakdownHtml).toContain('高频失败用例 Top 10')
+  })
+
+  it('renders failure categories via thin-ring Donut and aligned tabular list without duplicate horizontal bars or ant-progress', () => {
+    const html = renderToStaticMarkup(
+      <CIReportBreakdownRow
+        distTab="category"
+        setDistTab={vi.fn()}
+        dimTab="hardware"
+        setDimTab={vi.fn()}
+        totalFailed={15}
+        categoryEntries={[
+          ['环境问题', 4],
+          ['代码问题', 9],
+          ['版本配套问题', 2],
+        ]}
+        ciNo={11}
+        ciYes={3}
+        ciUnset={1}
+        activeDimData={[]}
+        caseRankData={[]}
+      />,
+    )
+    expect(html).toContain('问题分类占比环形图')
+    expect(html).not.toContain('viz-bullet')
+    expect(html).not.toContain('recharts-pie')
+    expect(html).not.toContain('ant-progress')
+    expect(html).toContain('首要：代码问题（60%）')
+    expect(html.indexOf('代码问题')).toBeLessThan(html.indexOf('环境问题'))
+    expect(html.indexOf('环境问题')).toBeLessThan(html.indexOf('版本配套问题'))
+  })
+
+  it('never renders phantom zero-count slivers in KPI ratio bars when percentages round below 100', () => {
+    const html = renderToStaticMarkup(
+      <CIReportKpiRow
+        summary={{
+          total_runs: 3,
+          passed_runs: 1,
+          failed_runs: 2,
+          running_runs: 0,
+          skipped_runs: 0,
+          other_runs: 0,
+          success_rate: 33.3,
+          avg_duration_seconds: 600,
+          p90_duration_seconds: 900,
+          max_duration_seconds: 1200,
+          case_total: 3,
+          case_executed: 3,
+          case_pass_rate: 100,
+          total_failed: 2,
+          ci_issue_distribution: {},
+          failure_by_category: {},
+          failure_by_branch: {},
+          failure_by_hardware: {},
+          failure_by_model: {},
+          processing_distribution: {},
+          analysis_distribution: {},
+          unprocessed_failures: 0,
+          top_failure_category: null,
+          top_failure_category_count: 0,
+          hardware_breakdown: [],
+          branch_breakdown: [],
+          fo_breakdown: [],
+          case_ranking: [],
+          evaluation_summary: {
+            total_records: 3,
+            counted: 3,
+            accurate: 1,
+            inaccurate: 2,
+            unlocated: 0,
+            pending: 0,
+            accuracy_rate: 33.3,
+            classification_rated: 3,
+            classification_accuracy: 33.3,
+            localization_rated: 3,
+            localization_accuracy: 33.3,
+          },
+        }}
+        caseStats={{
+          total: 3,
+          executed: 3,
+          passed: 3,
+          failed: 0,
+          skipped: 0,
+          pass_rate: 100,
+          tracked_runs: 1,
+        }}
+      />,
+    )
+    expect(html).toContain('viz-ratio-bar')
+    expect(html).not.toContain('data-segment-key="running"')
+    expect(html).not.toContain('data-segment-key="unlocated"')
   })
 })

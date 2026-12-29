@@ -153,6 +153,14 @@ function DailyReportConfigPage() {
     const ci = report.ci_summary as Record<string, unknown> || {}
     const model = report.model_summary as Record<string, unknown> || {}
     const gh = report.github_summary as Record<string, unknown> || {}
+    const ciTotal = Number(ci.total_runs) || 0
+    const ciSuccess = Number(ci.success_runs) || 0
+    const ciFailure = Number(ci.failure_runs) || 0
+    const ciRate = Number(ci.success_rate) || 0
+    const modelTotal = Number(model.total_reports) || 0
+    const modelPass = Number(model.pass_count) || 0
+    const modelFail = Number(model.fail_count) || 0
+    const modelRate = Number(model.pass_rate) || 0
 
     return (
       <Card className="stripe-card report-latest-card" title={<Space><HistoryOutlined />最新报告详情</Space>} size="small">
@@ -166,19 +174,25 @@ function DailyReportConfigPage() {
         </Descriptions>
         <Divider orientation="left" plain>CI 概况</Divider>
         <div className="report-summary-grid">
-          {renderSummaryCard('总运行数', ci.total_runs as number || 0)}
-          {renderSummaryCard('通过', ci.success_runs as number || 0, 'success')}
-          {renderSummaryCard('失败', ci.failure_runs as number || 0, 'danger')}
-          {renderSummaryCard('通过率', `${(ci.success_rate as number || 0).toFixed(1)}%`,
-            (ci.success_rate as number || 0) >= 90 ? 'success' : (ci.success_rate as number || 0) >= 70 ? 'warning' : 'danger')}
+          {renderSummaryCard('总运行数', ciTotal)}
+          {renderSummaryCard('通过', ciSuccess, ciSuccess > 0 ? 'success' : '')}
+          {renderSummaryCard('失败', ciFailure, ciFailure > 0 ? 'danger' : '')}
+          {renderSummaryCard(
+            '通过率',
+            ciTotal > 0 ? `${ciRate.toFixed(1)}%` : '—',
+            ciTotal === 0 ? '' : ciRate >= 90 ? 'success' : ciRate >= 70 ? 'warning' : 'danger',
+          )}
         </div>
         <Divider orientation="left" plain>模型验证</Divider>
         <div className="report-summary-grid">
-          {renderSummaryCard('报告数', model.total_reports as number || 0)}
-          {renderSummaryCard('Pass', model.pass_count as number || 0, 'success')}
-          {renderSummaryCard('Fail', model.fail_count as number || 0, 'danger')}
-          {renderSummaryCard('通过率', `${(model.pass_rate as number || 0).toFixed(1)}%`,
-            (model.pass_rate as number || 0) >= 90 ? 'success' : 'warning')}
+          {renderSummaryCard('报告数', modelTotal)}
+          {renderSummaryCard('Pass', modelPass, modelPass > 0 ? 'success' : '')}
+          {renderSummaryCard('Fail', modelFail, modelFail > 0 ? 'danger' : '')}
+          {renderSummaryCard(
+            '通过率',
+            modelTotal > 0 ? `${modelRate.toFixed(1)}%` : '—',
+            modelTotal === 0 ? '' : modelRate >= 90 ? 'success' : modelRate >= 70 ? 'warning' : 'danger',
+          )}
         </div>
         <Divider orientation="left" plain>GitHub 活动</Divider>
         <div className="report-summary-grid">
