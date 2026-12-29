@@ -4,6 +4,21 @@ import pytest
 from fastapi import HTTPException
 
 
+@pytest.mark.parametrize(("configured", "expected"), [
+    (" example/one, invalid, example / two ", [("example", "one"), ("example", "two")]),
+    ("", [("example", "fallback")]),
+    ("invalid", [("example", "fallback")]),
+])
+def test_contributor_repository_selection_for_validation_and_sync(monkeypatch, configured, expected):
+    from contributor_board.repositories import resolve_contributor_repos
+    from infrastructure.core.config import settings
+
+    monkeypatch.setattr(settings, "CONTRIBUTOR_REPOS", configured)
+    monkeypatch.setattr(settings, "GITHUB_OWNER", "example")
+    monkeypatch.setattr(settings, "GITHUB_REPO", "fallback")
+    assert resolve_contributor_repos() == expected
+
+
 @pytest.mark.asyncio
 async def test_github_config_rejects_credentials_rejected_by_github(monkeypatch):
     from api.v1 import system_config

@@ -344,9 +344,9 @@ async def add_github_token_endpoint(
         await github_client.close()
 
     # 验证 Token 是否能访问当前配置的采集仓库，避免入池后才发现无权限。
-    from collector.contributor_sync import _resolve_repos
+    from contributor_board.repositories import resolve_contributor_repos
 
-    for owner, repo in _resolve_repos():
+    for owner, repo in resolve_contributor_repos():
         repo_client = GitHubClient(token, owner=owner, repo=repo)
         try:
             await repo_client.get_repo_info()
