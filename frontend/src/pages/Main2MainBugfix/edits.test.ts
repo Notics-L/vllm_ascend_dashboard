@@ -1,11 +1,28 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { bugfix, type Ticket } from '../../services/main2mainBugfix'
+import api from '../../services/api'
+import { bugfix, type Summary, type Ticket } from '../../services/main2mainBugfix'
+import { HiddenConflict } from './Details'
 import { RowEdits } from './edits'
 
-vi.mock('../../services/main2mainBugfix', () => ({ bugfix: { save: vi.fn() } }))
-const save = vi.mocked(bugfix.save)
+vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }))
+const save = vi.spyOn(bugfix, 'save')
 const row = { id: 3, revision: 1, owner: 'A' } as Ticket
 beforeEach(() => save.mockReset())
+
+it('polls only the running flag until sync completes and then reloads statistics', async () => {
+  const get = vi.mocked(api.get)
+  const cached = { sync_running: true, total: 1 } as Summary
+  get
+    .mockResolvedValueOnce({ data: { sync_running: true } })
+    .mockResolvedValueOnce({ data: { sync_running: false } })
+    .mockResolvedValueOnce({ data: { sync_running: false, total: 2 } })
+  expect(await bugfix.summary(cached)).toBe(cached)
+  expect((await bugfix.summary(cached)).total).toBe(2)
+  const probe = { params: { sync_only: true } }
+  expect(get.mock.calls.map((call) => call[1])).toEqual([probe, probe, undefined])
+})
 
 describe('Bugfix inline saves', () => {
   it('queues field edits and uses the last accepted revision', async () => {
@@ -40,6 +57,23 @@ describe('Bugfix inline saves', () => {
     expect(save).toHaveBeenCalledTimes(1)
     edit.discard()
     expect(edit.dirty).toBe(false)
+  })
+
+  it('keeps a filtered-out conflict visible exactly until the row returns or the draft is discarded', async () => {
+    const edit = new RowEdits(row.id, vi.fn(), '123')
+    edit.stage(row, { owner: '', special_owner: 'draft' })
+    save.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    await edit.submit(edit.draft)
+    const banner = (items: Ticket[]) =>
+      renderToStaticMarkup(createElement(HiddenConflict, { edit, items, open: vi.fn() }))
+    expect(banner([row])).toBe('')
+    const hidden = banner([])
+    expect(hidden).toContain('#123 保存冲突')
+    expect(hidden).toContain('（已清空）')
+    expect(hidden).toContain('draft')
+    edit.discard()
+    expect(banner([])).toBe('')
+    expect(save).toHaveBeenCalledTimes(1)
   })
 
   it('retries only failed edits without submitting an unconfirmed closure', async () => {

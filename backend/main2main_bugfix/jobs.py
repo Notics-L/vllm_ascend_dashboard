@@ -1,9 +1,11 @@
 """Independent opt-in collector tasks. Task payloads cannot choose a source or credentials."""
 
 import asyncio
+import logging
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from apscheduler.triggers.cron import CronTrigger  # type: ignore[import-untyped]
 from sqlalchemy import select, text
@@ -15,15 +17,24 @@ from infrastructure.tasks.task_manager import TaskManager
 from main2main_bugfix import closure, sync
 from main2main_bugfix.fields import BEIJING, now
 
+logger = logging.getLogger(__name__)
 SYNC = "main2main_bugfix_sync"
 CLOSURE = "main2main_bugfix_closure"
 
 
+def sync_mode() -> Literal["off", "local", "queue"]:
+    offline = os.getenv("BUGFIX_OFFLINE") == "1"
+    if os.getenv("BUGFIX_SYNC_ENABLED") != "1" or (offline and not os.getenv("BUGFIX_DATA_DIR")):
+        return "off"
+    if os.getenv("BUGFIX_LOCAL_SCHEDULER") == "1":
+        return "local" if offline else "off"
+    return "queue"
+
+
 def enabled(task: str) -> bool:
+    """Only shared queue tasks run in the Scheduler and Collector."""
     if task == SYNC:
-        return os.getenv("BUGFIX_SYNC_ENABLED") == "1" and (
-            bool(os.getenv("BUGFIX_DATA_DIR")) or os.getenv("BUGFIX_OFFLINE") != "1"
-        )
+        return sync_mode() == "queue"
     return (
         task == CLOSURE
         and os.getenv("BUGFIX_CLOSURE_ENABLED") == "1"
@@ -31,29 +42,27 @@ def enabled(task: str) -> bool:
     )
 
 
-def schedule_sync(scheduler, callback, *args) -> None:
+def schedule(scheduler, task: str, callback, *args) -> None:
     # Check for a missed daily run after restart. Recheck every half-hour on failure.
+    immediate = {"next_run_time": datetime.now(UTC)} if task == SYNC else {}
     scheduler.add_job(
         callback,
-        trigger=CronTrigger(minute="0,30", timezone=BEIJING),
-        id=SYNC,
+        trigger=CronTrigger(minute="0,30" if task == SYNC else "*", timezone=BEIJING),
+        id=task,
         args=args,
         replace_existing=True,
-        next_run_time=datetime.now(UTC),
+        **immediate,
     )
 
 
 def register(scheduler) -> None:
-    if enabled(SYNC) and not local_mode():
-        schedule_sync(scheduler, enqueue, SYNC)
-    if enabled(CLOSURE):
-        scheduler.add_job(
-            enqueue,
-            trigger=CronTrigger(minute="*", timezone=BEIJING),
-            id=CLOSURE,
-            args=[CLOSURE],
-            replace_existing=True,
-        )
+    for task in (SYNC, CLOSURE):
+        if not enabled(task):
+            continue
+        try:
+            schedule(scheduler, task, enqueue, task)
+        except Exception:
+            logger.exception("Failed to schedule %s", task)
 
 
 async def sync_due(db: AsyncSession) -> bool:
@@ -67,10 +76,6 @@ async def sync_due(db: AsyncSession) -> bool:
         or not state.last_success_at
         or state.last_success_at < due.astimezone(UTC).replace(tzinfo=None)
     )
-
-
-def local_mode() -> bool:
-    return os.getenv("BUGFIX_LOCAL_SCHEDULER") == "1"
 
 
 class LocalReceiver:

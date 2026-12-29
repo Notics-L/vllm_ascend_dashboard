@@ -22,12 +22,23 @@ import {
 } from '../../services/main2mainBugfix'
 import { formatTimezone } from '../../utils/timezone'
 import { responseErrorText } from '../../utils/requestError'
-import { GithubLink, Imports, ItemDetails } from './Details'
+import { GithubLink, HiddenConflict, Imports, ItemDetails } from './Details'
 import ItemRow from './ItemRow'
 import { RowEdits } from './edits'
 import './index.css'
 
 const count = (value: number) => value.toLocaleString('en-US')
+const summaryKey = [...queryKey, 'summary']
+const columns = [
+  ['PR / 记录', '9%'],
+  ['标题或摘要', 'var(--bf-title, 21%)'],
+  ['影响场景', '15%'],
+  ['Ascend 结论', 'var(--bf-conclusion, 9%)'],
+  ['第一责任人', '9%'],
+  ['专项负责人', '9%'],
+  ['状态', 'var(--bf-status, 10%)'],
+  ['闭环处理', 'auto'],
+]
 
 function commitLink(data: Summary) {
   const repo = data.latest?.upstream_pr_url?.match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?=\/pull\/)/)
@@ -77,6 +88,11 @@ export default function Main2MainBugfix() {
   const refresh = () => void client.invalidateQueries({ queryKey })
   const [messages, messageHolder] = message.useMessage()
   const [editors] = useState(() => new Map<number, RowEdits>())
+  const [conflicts, setConflicts] = useState<RowEdits[]>([])
+  const afterEdit = () => {
+    setConflicts([...editors.values()].filter((edit) => edit.conflict))
+    refresh()
+  }
   const [filters, setFilters] = useState<Filters>({})
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -84,8 +100,11 @@ export default function Main2MainBugfix() {
   const [drawer, setDrawer] = useState<number | 'imports'>()
   const params = { ...filters, page, page_size: size }
   const overview = useQuery({
-    queryKey: [...queryKey, 'summary'],
-    queryFn: bugfix.summary,
+    queryKey: summaryKey,
+    queryFn: () => {
+      const cached = client.getQueryState<Summary>(summaryKey)
+      return bugfix.summary(cached?.isInvalidated ? undefined : cached?.data)
+    },
     refetchInterval: ({ state }) => {
       if (state.data?.sync_running) return 2000
       return state.data?.sync_enabled ? 60000 : false
@@ -116,7 +135,7 @@ export default function Main2MainBugfix() {
       }
     },
     onError: (error) => void messages.error(responseErrorText(error) || '同步请求失败，请刷新查看结果'),
-    onSettled: () => client.invalidateQueries({ queryKey: [...queryKey, 'summary'] }),
+    onSettled: () => client.invalidateQueries({ queryKey: summaryKey }),
   })
   const list = useQuery({
     queryKey: [...queryKey, 'items', params],
@@ -139,7 +158,7 @@ export default function Main2MainBugfix() {
   return (
     <div className="ws-container-scope ws-stack bf-page">
       {messageHolder}
-      <div className="bf-header bf-toolbar">
+      <div className="ws-page-header bf-toolbar">
         <div>
           <div className="bf-heading">
             <Typography.Title level={3} className="stripe-page-title">
@@ -219,16 +238,17 @@ export default function Main2MainBugfix() {
           </div>
         </>
       )}
+      {conflicts.map((edit) => (
+        <HiddenConflict key={edit.id} edit={edit} items={result?.items} open={() => setDrawer(edit.id)} />
+      ))}
       <section className="ws-section-card bf-list">
-        <div className="bf-header">
+        <div className="ws-page-header">
           <h2 className="ws-section-title">
             <BarsOutlined />
             Bugfix 清单
             {result && <span aria-live="polite">筛选命中 {count(result.total)} 条</span>}
           </h2>
-          <small>
-            负责人、责任田和状态自动保存 · 闭环处理需点保存 · 点击 PR 查看详情
-          </small>
+          <small>负责人、责任田和状态自动保存 · 闭环处理需点保存 · 点击 PR 查看详情</small>
         </div>
         <form
           onSubmit={(e) => {
@@ -277,21 +297,14 @@ export default function Main2MainBugfix() {
         ) : (
           result && (
             <>
-              <div className="bf-scroll">
+              <div className="ws-table-scroll" role="region" aria-label="工单列表" tabIndex={0}>
                 <table aria-label="Bugfix 清单">
                   <thead>
                     <tr>
-                      {[
-                        'PR / 记录',
-                        '标题或摘要',
-                        '影响场景',
-                        'Ascend 结论',
-                        '第一责任人',
-                        '专项负责人',
-                        '状态',
-                        '闭环处理',
-                      ].map((label) => (
-                        <th key={label}>{label}</th>
+                      {columns.map(([label, width]) => (
+                        <th key={label} style={{ width }}>
+                          {label}
+                        </th>
                       ))}
                     </tr>
                   </thead>
@@ -299,17 +312,10 @@ export default function Main2MainBugfix() {
                     {result.items.map((row) => {
                       let edit = editors.get(row.id)
                       if (!edit) {
-                        edit = new RowEdits(row.id, refresh)
+                        edit = new RowEdits(row.id, afterEdit, row.pr_number)
                         editors.set(row.id, edit)
                       }
-                      return (
-                        <ItemRow
-                          key={row.id}
-                          row={row}
-                          edit={edit}
-                          open={() => setDrawer(row.id)}
-                        />
-                      )
+                      return <ItemRow key={row.id} row={row} edit={edit} open={() => setDrawer(row.id)} />
                     })}
                   </tbody>
                 </table>

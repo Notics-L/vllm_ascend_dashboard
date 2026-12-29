@@ -8,7 +8,6 @@
   padding: 14px 16px;
   gap: 10px;
 }
-.bf-header,
 .bf-heading,
 .bf-actions,
 .bf-page form,
@@ -17,14 +16,10 @@
   align-items: center;
   gap: 8px;
 }
-.bf-header {
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-.bf-page .bf-header h3 {
+.bf-page .bf-toolbar h3 {
   margin: 0;
 }
-.bf-toolbar {
+.bf-page .bf-toolbar {
   align-items: flex-start;
 }
 .bf-heading,
@@ -187,9 +182,6 @@
 .bf-filters .ant-select-selection-placeholder {
   color: var(--text-secondary);
 }
-.bf-scroll {
-  overflow-x: auto;
-}
 .bf-page table {
   width: 100%;
   min-width: 930px;
@@ -208,23 +200,6 @@
   color: var(--text-secondary);
   font-size: 12px;
   padding-block: 9px;
-}
-.bf-page th:nth-child(1) {
-  width: 9%;
-}
-.bf-page th:nth-child(2) {
-  width: 21%;
-}
-.bf-page th:nth-child(3) {
-  width: 15%;
-}
-.bf-page th:nth-child(4),
-.bf-page th:nth-child(5),
-.bf-page th:nth-child(6) {
-  width: 9%;
-}
-.bf-page th:nth-child(7) {
-  width: 10%;
 }
 .bf-page td {
   vertical-align: top;
@@ -357,14 +332,10 @@
   .bf-page td {
     padding-inline: 5px;
   }
-  .bf-page th:nth-child(2) {
-    width: 19%;
-  }
-  .bf-page th:nth-child(4) {
-    width: 10%;
-  }
-  .bf-page th:nth-child(7) {
-    width: 11%;
+  .bf-list {
+    --bf-title: 19%;
+    --bf-conclusion: 10%;
+    --bf-status: 11%;
   }
   .bf-tag {
     padding-inline: 4px;

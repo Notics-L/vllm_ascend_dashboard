@@ -27,7 +27,7 @@ import {
   SettingOutlined,
   TeamOutlined,
 } from '@ant-design/icons'
-import { canVisit, type Can } from '../utils/routeAccess'
+import { canVisit, preferredLanding, type Can } from '../utils/routeAccess'
 import { appUrl } from '../utils/basePath'
 import { normalizeCommandPath } from './commandShortcuts'
 
@@ -212,11 +212,7 @@ export function getNavigation(can: Can): NavItem[] {
 
 export function getFirstLeafPath(item: NavItem): string | undefined {
   if (!item.children?.length) return item.path
-  for (const child of item.children) {
-    const target = getFirstLeafPath(child)
-    if (target) return target
-  }
-  return item.path
+  return preferredLanding(item.children.map(getFirstLeafPath)) ?? item.path
 }
 
 export function getSectionMenu(items: NavItem[], sectionKey: string): NavItem[] {

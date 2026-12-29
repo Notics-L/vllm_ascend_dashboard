@@ -61,6 +61,7 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:18001 VITE_DEV_PORT=3000 pnpm dev --host 
 - 单进程本地预览按上面的命令开启 `BUGFIX_LOCAL_SCHEDULER=1`，只在离线模式生效，API 在运行期间只调度本模块的目录接收。目录没有变化时不会产生新批次。自动和手动接收互斥，不需要启动全局 Scheduler 或 Collector。
 - 集中调度模式在 API、Scheduler 和负责执行的 Collector 上配置 `BUGFIX_SYNC_ENABLED=1`，不启用 `BUGFIX_LOCAL_SCHEDULER`。手动和定时任务共用独立去重键，需已有统一看板的任务队列表。API 只负责提交和查询队列，数据源由 Collector 配置。
 - Git 模式不配置 `BUGFIX_DATA_DIR`，需要关闭离线开关。Collector 从受管配置读取 `BUGFIX_REPOSITORY` 和 `BUGFIX_BRANCH`，使用来源仓库的只读 Deploy Key。密钥对仓库生效，分支选择由接收程序控制。接收经审计的指定分支，只从临时裸库中读取数据对象，不检出或执行来源仓库的程序。
+- GitHub 操作记录按「模块」筛选「Bugfix 数据同步 · Deploy Key」或「Bugfix 闭环核验」。Deploy Key 不使用 Token，Token 来源留空，旧版本仍可读取审计记录。
 - PR 核验由独立的 `BUGFIX_CLOSURE_ENABLED=1` 控制，API、Scheduler 和 Collector 配置须一致。超时及限流会留下待核验记录，调度器每分钟检查到期任务。后台结果写回前校验 PR 和任务版本，避免覆盖后续编辑。离线开关优先。
 - 启用网络接收前需另做授权、Git 主机校验、真实远端获取、调度运行与故障恢复验收。禁止把私有配置传给前端。
 

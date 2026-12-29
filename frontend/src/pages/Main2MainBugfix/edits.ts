@@ -16,8 +16,12 @@ export class RowEdits {
 
   constructor(
     readonly id: number,
-    private refresh: () => void
+    private refresh: () => void,
+    private prNumber?: string | null
   ) {}
+  get label() {
+    return this.prNumber ? '#' + this.prNumber : '记录 ' + this.id
+  }
   subscribe = (fn: () => void) => {
     this.listeners.add(fn)
     return () => {

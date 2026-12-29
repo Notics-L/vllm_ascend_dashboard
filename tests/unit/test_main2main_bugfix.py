@@ -406,6 +406,42 @@ async def test_late_result_never_overwrites_new_reference(tmp_path, factory, mon
         assert await db.get(ClosureCheck, 1) is None
 
 
+async def test_scheduler_continues_after_bugfix_registration_errors(monkeypatch):
+    from scheduler.service import DataSyncScheduler, settings
+
+    monkeypatch.setenv("BUGFIX_OFFLINE", "0")
+    monkeypatch.delenv("BUGFIX_LOCAL_SCHEDULER", raising=False)
+    monkeypatch.setattr(settings, "PROJECT_DASHBOARD_CACHE_INTERVAL_MINUTES", 1440)
+
+    def scheduled(fail=None):
+        runner = DataSyncScheduler()
+        runner._initialized = True
+        runner.scheduler = Mock(running=False)
+        runner.scheduler.get_jobs.return_value = []
+        registered = set()
+
+        def add_job(*args, **kwargs):
+            if kwargs["id"] == fail:
+                raise ValueError("registration failed")
+            registered.add(kwargs["id"])
+
+        runner.scheduler.add_job.side_effect = add_job
+        runner.start()
+        runner.scheduler.start.assert_called_once()
+        return registered
+
+    monkeypatch.setenv("BUGFIX_SYNC_ENABLED", "0")
+    monkeypatch.setenv("BUGFIX_CLOSURE_ENABLED", "0")
+    baseline = scheduled()
+    assert {"main2main_sync", "cleanup_logs"} <= baseline
+    monkeypatch.setenv("BUGFIX_SYNC_ENABLED", "1")
+    monkeypatch.setenv("BUGFIX_CLOSURE_ENABLED", "1")
+    assert scheduled(jobs.SYNC) == baseline | {jobs.CLOSURE}
+    assert scheduled(jobs.CLOSURE) == baseline | {jobs.SYNC}
+    monkeypatch.setattr(jobs, "register", Mock(side_effect=ImportError))
+    assert scheduled() == baseline
+
+
 async def test_schedule_is_opt_in_and_deduplicated(tmp_path, factory, monkeypatch):
     monkeypatch.delenv("BUGFIX_SYNC_ENABLED", raising=False)
     scheduler = Mock()
@@ -456,6 +492,7 @@ async def test_local_toolbar_receives_new_deltas_and_rejects_concurrent_run(
     monkeypatch.setenv("BUGFIX_DATA_DIR", str(tmp_path))
     async with app.router.lifespan_context(app):
         receiver = app.state.bugfix_receiver
+        assert not jobs.enabled(jobs.SYNC)
         before = (await client.get(PREFIX + "/summary")).json()
         assert before["sync_enabled"] and before["sequence"] == 0
         assert not before["sync_running"]
@@ -487,11 +524,21 @@ async def test_toolbar_disabled_and_queue_modes(sync_app, monkeypatch):
     monkeypatch.setenv("BUGFIX_SYNC_ENABLED", "1")
     monkeypatch.setattr(jobs, "queued", AsyncMock(return_value=True))
     assert (await client.get(PREFIX + "/summary")).json()["sync_running"]
+    stats = AsyncMock(return_value={})
+    monkeypatch.setattr(service, "summary", stats)
+    assert (await client.get(PREFIX + "/summary?sync_only=true")).json() == {
+        "sync_enabled": True,
+        "sync_running": True,
+    }
+    stats.assert_not_awaited()
     assert (await client.post(PREFIX + "/sync")).json() == {"status": "queued"}
     assert (await client.post(PREFIX + "/sync")).json() == {"status": "running"}
     assert all(
         call.args[1:] == (jobs.SYNC, {}, jobs.SYNC + ":active") for call in create.await_args_list
     )
+    monkeypatch.setenv("BUGFIX_LOCAL_SCHEDULER", "1")
+    assert jobs.sync_mode() == "off"
+    assert (await client.post(PREFIX + "/sync")).status_code == 503
 
 
 async def test_daily_local_timer_honors_beijing_cutoff_and_catches_up(
@@ -563,7 +610,8 @@ async def test_deploy_key_transport_is_read_only_and_audited(
     )
     assert "SSH_AUTH_SOCK" not in env and "DATABASE_URL" not in env
     assert github_audit_records[0]["result"] == "success"
-    assert github_audit_records[0]["credential_source"] == "deploy_key"
+    assert github_audit_records[0]["source"] == "main2main_bugfix_deploy_key"
+    assert github_audit_records[0]["credential_source"] is None
     assert github_audit_records[0]["repository"] is None
 
 

@@ -1,7 +1,15 @@
-import { Alert, Collapse, Descriptions, Drawer, Empty, Spin, Table, Tabs, Timeline } from 'antd'
+import { Alert, Button, Collapse, Descriptions, Drawer, Empty, Spin, Table, Tabs, Timeline } from 'antd'
 import { useQuery } from '@tanstack/react-query'
-import { bugfix, filterLabels, queryKey, type Batch, type Fields } from '../../services/main2mainBugfix'
+import {
+  bugfix,
+  filterLabels,
+  queryKey,
+  type Batch,
+  type Fields,
+  type Ticket,
+} from '../../services/main2mainBugfix'
 import { formatTimezone } from '../../utils/timezone'
+import type { RowEdits } from './edits'
 
 const names: Record<string, string> = {
   ...filterLabels,
@@ -52,6 +60,41 @@ function Info({ fields }: { fields: Fields }) {
           label: names[key],
           children: <span className="bf-value">{String(value)}</span>,
         }))}
+    />
+  )
+}
+
+export function HiddenConflict({
+  edit,
+  items,
+  open,
+}: {
+  edit: RowEdits
+  items?: Ticket[]
+  open: () => void
+}) {
+  if (!edit.conflict || items?.some((row) => row.id === edit.id)) return null
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      message={`${edit.label} 保存冲突，工单不在当前列表中。草稿已保留，离开本页前请先复制。`}
+      description={
+        <details>
+          <summary>查看草稿</summary>
+          {Object.entries(edit.draft).map(([key, value]) => (
+            <div key={key} className="bf-value">
+              <strong>{names[key]}</strong> {value || '（已清空）'}
+            </div>
+          ))}
+          <Button type="link" onClick={open}>
+            查看最新工单
+          </Button>
+          <Button type="link" onClick={() => edit.discard()}>
+            放弃草稿并刷新
+          </Button>
+        </details>
+      }
     />
   )
 }

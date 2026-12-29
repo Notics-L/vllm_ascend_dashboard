@@ -1,6 +1,5 @@
 """Bugfix uses the dashboard's authenticated session, including the editor's identity."""
 
-import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -16,12 +15,12 @@ from main2main_bugfix import jobs, service
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if not (jobs.local_mode() and os.getenv("BUGFIX_OFFLINE") == "1" and jobs.enabled(jobs.SYNC)):
+    if jobs.sync_mode() != "local":
         yield
         return
     receiver = jobs.LocalReceiver()
     scheduler = AsyncIOScheduler()
-    jobs.schedule_sync(scheduler, receiver.receive)
+    jobs.schedule(scheduler, jobs.SYNC, receiver.receive)
     scheduler.start()
     app.state.bugfix_receiver = receiver
     try:
@@ -36,10 +35,10 @@ Filter = Annotated[str, Query(max_length=500)]
 
 
 @router.get("/summary")
-async def overview(request: Request, db: DbSession):
-    data = await service.summary(db)
+async def overview(request: Request, db: DbSession, sync_only: bool = False):
+    data = {} if sync_only else await service.summary(db)
     local = getattr(request.app.state, "bugfix_receiver", None)
-    use_queue = jobs.enabled(jobs.SYNC) and not jobs.local_mode()
+    use_queue = jobs.enabled(jobs.SYNC)
     data["sync_enabled"] = local is not None or use_queue
     data["sync_running"] = local.lock.locked() if local else use_queue and await jobs.queued(db)
     return data
@@ -55,7 +54,7 @@ async def manual_sync(request: Request, db: DbSession):
         except RuntimeError:
             raise HTTPException(503, "同步失败，已保留原数据。请检查本地数据源和增量链。") from None
         return {"status": "completed", **result} if result else {"status": "running"}
-    if not jobs.enabled(jobs.SYNC) or jobs.local_mode():
+    if not jobs.enabled(jobs.SYNC):
         raise HTTPException(503, "当前环境未启用 Bugfix 同步")
     created = await jobs.submit(db, jobs.SYNC)
     return {"status": "queued" if created else "running"}

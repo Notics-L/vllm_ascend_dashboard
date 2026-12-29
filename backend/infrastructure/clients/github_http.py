@@ -137,7 +137,8 @@ def _audit_github_git(source: str, repository: str, credential: GitHubCredential
     target = _redact(repository, credential._github_token) if credential is not None else "[private]"
     attempt = wait_for_github_audit(begin_github_operation(
         source=source,
-        credential_source=credential.source if credential is not None else "deploy_key",
+        # A Deploy Key has no Token source. Legacy audit readers accept NULL.
+        credential_source=credential.source if credential is not None else None,
         method=command.upper(),
         endpoint=f"/{target}.git"[:512],
         repository=target if _REPOSITORY.fullmatch(f"/repos/{target}") else None,
@@ -229,7 +230,7 @@ def fetch_private_delivery(
     ref = f"refs/heads/{branch}"
     run("check-ref-format", ref)
     run("init", "--bare", "--template=")
-    with _audit_github_git("main2main_bugfix", repository, None, "fetch"):
+    with _audit_github_git("main2main_bugfix_deploy_key", repository, None, "fetch"):
         run(
             "fetch",
             "--depth=1",

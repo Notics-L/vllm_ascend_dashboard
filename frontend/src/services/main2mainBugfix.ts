@@ -88,7 +88,15 @@ export type SyncResult =
 
 export const queryKey = ['main2main-bugfix'] as const
 export const bugfix = {
-  summary: async () => (await api.get<Summary>(root + '/summary')).data,
+  summary: async (cached?: Summary) => {
+    if (cached?.sync_running) {
+      const { data } = await api.get<Pick<Summary, 'sync_running'>>(root + '/summary', {
+        params: { sync_only: true },
+      })
+      if (data.sync_running) return cached
+    }
+    return (await api.get<Summary>(root + '/summary')).data
+  },
   sync: async () => (await api.post<SyncResult>(root + '/sync')).data,
   items: async (params: Filters & { page: number; page_size: number }) =>
     (await api.get<Page>(root + '/items', { params })).data,
