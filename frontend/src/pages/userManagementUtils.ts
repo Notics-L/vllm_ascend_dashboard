@@ -424,6 +424,34 @@ export function computeUserStats(users: readonly Pick<User, 'role' | 'is_active'
   }
 }
 
+export function buildRoleFilterOptions(
+  users: readonly Pick<User, 'role' | 'is_active'>[],
+): Array<{ label: string; value: RoleFilter }> {
+  if (users.length === 0) {
+    return [
+      { label: '全部角色', value: 'all' },
+      { label: '超级管理员', value: 'super_admin' },
+      { label: '管理员', value: 'admin' },
+      { label: '社区成员', value: 'user' },
+      { label: '管理团队（含超管）', value: 'admins' },
+    ]
+  }
+  const stats = computeUserStats(users)
+  return [
+    { label: `全部角色 (${stats.total})`, value: 'all' },
+    { label: `超级管理员 (${stats.superAdmins})`, value: 'super_admin' },
+    { label: `管理员 (${stats.admins})`, value: 'admin' },
+    { label: `社区成员 (${stats.regularUsers})`, value: 'user' },
+    { label: `管理团队（含超管）(${stats.totalAdmins})`, value: 'admins' },
+  ]
+}
+
+export function clampTablePage(page: number, total: number, pageSize: number): number {
+  const safePageSize = Math.max(1, Math.floor(pageSize))
+  const maxPage = Math.max(1, Math.ceil(Math.max(0, total) / safePageSize))
+  return Math.min(Math.max(1, Math.floor(page)), maxPage)
+}
+
 export function filterUsers<T extends User>(
   users: readonly T[],
   filters: UserFilters,

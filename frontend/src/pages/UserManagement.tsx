@@ -42,8 +42,11 @@ import ResetPasswordModal from '../components/ResetPasswordModal'
 import ImportUsersModal from '../components/ImportUsersModal'
 import CreateUserModal from '../components/CreateUserModal'
 import UserInspectorDrawer from '../components/UserInspectorDrawer'
+import UserAvatar from '../components/UserAvatar'
 import {
+  buildRoleFilterOptions,
   buildUserFilterSearchParams,
+  clampTablePage,
   compareUsersByCreatedAt,
   compareUsersByRole,
   compareUsersByStatus,
@@ -52,7 +55,6 @@ import {
   filterUsers,
   getRoleMeta,
   getUserActionGuards,
-  getUserInitials,
   parseUserFilterParams,
   validateBulkAction,
   type ActionsPermissionFilter,
@@ -66,20 +68,9 @@ import '../components/Modal.css'
 import './UserManagement.css'
 
 const SEARCH_DEBOUNCE_MS = 250
+const DEFAULT_PAGE_SIZE = 20
+const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100']
 const TABLE_SCROLL = { x: 860 }
-const TABLE_PAGINATION: TableProps<User>['pagination'] = {
-  defaultPageSize: 20,
-  showSizeChanger: true,
-  pageSizeOptions: ['10', '20', '50', '100'],
-  showTotal: (total) => `共 ${total} 位成员`,
-}
-const ROLE_FILTER_OPTIONS: Array<{ label: string; value: RoleFilter }> = [
-  { label: '全部角色', value: 'all' },
-  { label: '超级管理员', value: 'super_admin' },
-  { label: '管理员', value: 'admin' },
-  { label: '社区成员', value: 'user' },
-  { label: '管理团队', value: 'admins' },
-]
 const STATUS_FILTER_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
   { label: '全部状态', value: 'all' },
   { label: '正常', value: 'active' },
@@ -98,6 +89,8 @@ function UserManagement() {
 
   const parsedFilters = useMemo(() => parseUserFilterParams(searchParams), [searchParams])
   const [searchInput, setSearchInput] = useState(parsedFilters.q)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const searchDebounceRef = useRef<number | null>(null)
   const lastCommittedQRef = useRef(parsedFilters.q)
   const parsedFiltersRef = useRef(parsedFilters)
@@ -149,6 +142,7 @@ function UserManagement() {
   const handleSearchInputChange = useCallback(
     (value: string) => {
       setSearchInput(value)
+      setCurrentPage(1)
       if (searchDebounceRef.current !== null) {
         window.clearTimeout(searchDebounceRef.current)
         searchDebounceRef.current = null
@@ -168,6 +162,7 @@ function UserManagement() {
   const handleSearchSubmit = useCallback(
     (value: string) => {
       setSearchInput(value)
+      setCurrentPage(1)
       commitFiltersToUrl({ ...parsedFiltersRef.current, q: value })
     },
     [commitFiltersToUrl],
@@ -184,6 +179,7 @@ function UserManagement() {
       if (patch.q !== undefined) {
         setSearchInput(patch.q)
       }
+      setCurrentPage(1)
       commitFiltersToUrl(next)
     },
     [commitFiltersToUrl],
@@ -191,6 +187,7 @@ function UserManagement() {
 
   const resetFilters = useCallback(() => {
     setSearchInput('')
+    setCurrentPage(1)
     commitFiltersToUrl({ q: '', role: 'all', status: 'all', actions: 'all' })
   }, [commitFiltersToUrl])
 
@@ -283,6 +280,37 @@ function UserManagement() {
   const filteredUsers = useMemo(
     () => filterUsers(allUsers, activeFilters, actionsGrantedSet),
     [allUsers, activeFilters, actionsGrantedSet],
+  )
+
+  // Also reset to page 1 on URL Back/Forward or external query param changes.
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [activeFilters.q, activeFilters.role, activeFilters.status, activeFilters.actions])
+
+  const roleFilterOptions = useMemo(
+    () => buildRoleFilterOptions(allUsers),
+    [allUsers],
+  )
+
+  const safeCurrentPage = clampTablePage(currentPage, filteredUsers.length, pageSize)
+
+  const tablePagination = useMemo<TableProps<User>['pagination']>(
+    () => ({
+      current: safeCurrentPage,
+      pageSize,
+      showSizeChanger: true,
+      pageSizeOptions: PAGE_SIZE_OPTIONS,
+      showTotal: (total) => `共 ${total} 位成员`,
+      onChange: (page, nextPageSize) => {
+        if (nextPageSize !== pageSize) {
+          setPageSize(nextPageSize)
+          setCurrentPage(1)
+        } else {
+          setCurrentPage(page)
+        }
+      },
+    }),
+    [pageSize, safeCurrentPage],
   )
 
   const selectedUsers = useMemo(() => {
@@ -460,9 +488,12 @@ function UserManagement() {
           const isSelf = currentUser?.id === record.id
           return (
             <div className="um-member-cell">
-              <span className={`um-avatar um-avatar--${meta.tone}`} aria-hidden="true">
-                {getUserInitials(record.username)}
-              </span>
+              <UserAvatar
+                size={32}
+                className={`um-avatar um-avatar--${meta.tone}`}
+                username={record.username}
+                avatarUrl={record.avatar_url || record.github_avatar_url}
+              />
               <div className="um-member-copy">
                 <div className="um-member-primary">
                   <button
@@ -753,7 +784,8 @@ function UserManagement() {
             aria-label="按角色筛选"
             value={parsedFilters.role}
             onChange={(value) => updateFilters({ role: value })}
-            options={ROLE_FILTER_OPTIONS}
+            options={roleFilterOptions}
+            popupMatchSelectWidth={false}
           />
           <Select<StatusFilter>
             className="um-filter-select--status"
@@ -887,7 +919,7 @@ function UserManagement() {
                 rowSelection={rowSelection}
                 scroll={filteredUsers.length > 0 ? TABLE_SCROLL : undefined}
                 locale={tableLocale}
-                pagination={TABLE_PAGINATION}
+                pagination={tablePagination}
               />
             </div>
           )}
@@ -1016,12 +1048,12 @@ function UserManagement() {
             description="永久删除将移除该账号及其登录凭据。如仅需中止其访问权限，强烈建议先改为「禁用账号」。"
           />
           <div className="um-delete-target">
-            <span
+            <UserAvatar
+              size={32}
               className={`um-avatar um-avatar--${getRoleMeta(deleteTarget.role).tone}`}
-              aria-hidden="true"
-            >
-              {getUserInitials(deleteTarget.username)}
-            </span>
+              username={deleteTarget.username}
+              avatarUrl={deleteTarget.avatar_url || deleteTarget.github_avatar_url}
+            />
             <div className="um-member-copy">
               <div className="um-member-primary">
                 <span className="um-role-card__title">{deleteTarget.username}</span>

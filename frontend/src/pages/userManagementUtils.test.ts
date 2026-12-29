@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { User } from '../services/users'
 import {
+  buildRoleFilterOptions,
   buildUserFilterSearchParams,
   canSaveUserChanges,
+  clampTablePage,
   compareUsersByCreatedAt,
   compareUsersByRole,
   compareUsersByStatus,
@@ -180,6 +182,14 @@ describe('userManagementUtils - filtering, sorting, stats & URL query params', (
     ).toEqual([2])
 
     expect(
+      filterUsers(users, { q: '', role: 'admin', status: 'all', actions: 'all' }, actionsGranted).map((u) => u.username),
+    ).toEqual(['bob'])
+
+    expect(
+      filterUsers(users, { q: '', role: 'super_admin', status: 'all', actions: 'all' }, actionsGranted).map((u) => u.username),
+    ).toEqual(['alice'])
+
+    expect(
       filterUsers(users, { q: '', role: 'admins', status: 'all', actions: 'all' }, actionsGranted).map((u) => u.username),
     ).toEqual(['alice', 'bob'])
 
@@ -194,6 +204,28 @@ describe('userManagementUtils - filtering, sorting, stats & URL query params', (
     expect(
       filterUsers(users, { q: '', role: 'all', status: 'all', actions: 'ungranted' }, actionsGranted).map((u) => u.username),
     ).toEqual(['alice', 'charlie'])
+  })
+
+  it('builds role filter options with live counts and keeps admin/super_admin distinct', () => {
+    const emptyOpts = buildRoleFilterOptions([])
+    expect(emptyOpts.map((o) => o.value)).toEqual(['all', 'super_admin', 'admin', 'user', 'admins'])
+    expect(emptyOpts[2].label).toBe('管理员')
+
+    const populatedOpts = buildRoleFilterOptions(users)
+    expect(populatedOpts).toEqual([
+      { label: '全部角色 (3)', value: 'all' },
+      { label: '超级管理员 (1)', value: 'super_admin' },
+      { label: '管理员 (1)', value: 'admin' },
+      { label: '社区成员 (1)', value: 'user' },
+      { label: '管理团队（含超管）(2)', value: 'admins' },
+    ])
+  })
+
+  it('clamps table pagination safely when filtered totals shrink', () => {
+    expect(clampTablePage(14, 21, 20)).toBe(2)
+    expect(clampTablePage(1, 21, 20)).toBe(1)
+    expect(clampTablePage(3, 0, 20)).toBe(1)
+    expect(clampTablePage(0, 50, 20)).toBe(1)
   })
 
   it('parses and serializes URL query parameters safely', () => {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Flex, Input, Segmented, Select, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
@@ -16,7 +16,7 @@ import RoleTable from './iam/RoleTable'
 import { groupPermissions } from './iam/permissionGroups'
 import { expiredRoles, expiryLabel, permissionSources } from './iam/selection'
 
-const pagination = { defaultPageSize: 15, hideOnSinglePage: true, showSizeChanger: false }
+const MEMBER_PAGE_SIZE = 15
 const tabs = [
   { key: 'roles', label: '角色' },
   { key: 'members', label: '成员与授权' },
@@ -38,6 +38,7 @@ export default function WorkflowActionPermissions() {
   const [roleType, setRoleType] = useState('all')
   const [roleFilter, setRoleFilter] = useState<string>()
   const [actionsOnly, setActionsOnly] = useState(false)
+  const [memberPage, setMemberPage] = useState(1)
   const catalog = useQuery({ queryKey: ['iam', 'permissions'], queryFn: getPermissions, enabled })
   const pages = useMemo(() => groupPermissions(catalog.data ?? []), [catalog.data])
   const roleQuery = useQuery({ queryKey: ['iam', 'roles'], queryFn: getRoles, enabled })
@@ -62,6 +63,7 @@ export default function WorkflowActionPermissions() {
     setRoleType('all')
     setActionsOnly(false)
     setRoleFilter(role)
+    setMemberPage(1)
   }
   const visibleMembers = members.filter((member) =>
     (!selectedId || member.id.toString() === selectedId) &&
@@ -69,6 +71,20 @@ export default function WorkflowActionPermissions() {
     (!roleFilter || member.roles.includes(roleFilter) || expiredRoles(member).includes(roleFilter)) &&
     match(`${member.username} #${member.id}`),
   )
+
+  useEffect(() => {
+    setMemberPage(1)
+  }, [search, roleFilter, actionsOnly, selectedId, tab])
+
+  const maxMemberPage = Math.max(1, Math.ceil(visibleMembers.length / MEMBER_PAGE_SIZE))
+  const memberPagination = {
+    current: Math.min(memberPage, maxMemberPage),
+    pageSize: MEMBER_PAGE_SIZE,
+    hideOnSinglePage: true,
+    showSizeChanger: false,
+    showTotal: (total: number) => `共 ${total} 位成员`,
+    onChange: (page: number) => setMemberPage(page),
+  }
 
   if (!enabled) return null
   if (failed) return (
@@ -133,7 +149,7 @@ export default function WorkflowActionPermissions() {
                     match(r.name + ' ' + r.code))}
                   showMembers={code => switchTab('members', code)} edit={(role, remove) => setEditor({ role, remove })} />
               ) : (
-                <Table<Member> size="small" rowKey="id" pagination={pagination} scroll={{ x: 780 }}
+                <Table<Member> size="small" rowKey="id" pagination={memberPagination} scroll={{ x: 780 }}
                   dataSource={visibleMembers}
                   columns={[
                     { title: '成员', width: 180, render: (_, member) => (
