@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import logging
@@ -17,6 +18,11 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
 
+async def hash_password_async(password: str) -> str:
+    """Offload CPU-bound bcrypt hashing to a worker thread to avoid blocking the event loop."""
+    return await asyncio.to_thread(hash_password, password)
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     try:
         return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
@@ -26,6 +32,11 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except Exception as e:
         _logger.error(f"Unexpected error during password verification: {e}")
         return False
+
+
+async def verify_password_async(plain_password: str, hashed_password: str) -> bool:
+    """Offload CPU-bound bcrypt verification to a worker thread to avoid blocking the event loop."""
+    return await asyncio.to_thread(verify_password, plain_password, hashed_password)
 
 
 def anonymize_ip(ip_address: str) -> str:

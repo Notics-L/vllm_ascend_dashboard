@@ -112,12 +112,17 @@ class HistoryIds(BaseModel):
 
 class ManualTriggerInput(BaseModel):
     includeInRecommendation: bool = True
+    consumeRecommendedCases: bool = False
 
 
 @router.post("/trigger")
 async def manual_trigger(user: CurrentAdminUser, db: DbSession, body: ManualTriggerInput | None = None):
     try:
-        return await trigger_daily_pipeline(db, include_in_recommendation=body.includeInRecommendation if body else True)
+        return await trigger_daily_pipeline(
+            db,
+            include_in_recommendation=body.includeInRecommendation if body else True,
+            consume_recommended_cases=body.consumeRecommendedCases if body else False,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

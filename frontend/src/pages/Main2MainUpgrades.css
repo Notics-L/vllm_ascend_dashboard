@@ -105,7 +105,7 @@
 .m2m-panel button, .m2m-panel select { cursor: pointer; }
 .m2m-panel button:disabled { opacity: .5; cursor: default; }
 .m2m-panel button { font: inherit; color: inherit; background: none; border: 0; }
-.m2m-query :is(select, input), .m2m-history .m2m-group button {
+.m2m-query :is(select, input), .m2m-history .m2m-group :is(button, select) {
   background: var(--m2m-paper);
   border: 1px solid var(--m2m-edge);
   color: var(--m2m-ink);
@@ -227,6 +227,6 @@
   .m2m-history td:nth-child(6)::before { display: inline; margin-right: 8px; }
 }
 @media (pointer: coarse) {
-  .m2m-controls :is(button,input,select), .m2m-history button { min-height: 44px; }
-  .m2m-query :is(input, select) { font-size: 16px; }
+  .m2m-controls :is(button,input,select), .m2m-history .m2m-group :is(button, select) { min-height: 44px; }
+  .m2m-query :is(input, select), .m2m-history .m2m-group select { font-size: 16px; }
 }

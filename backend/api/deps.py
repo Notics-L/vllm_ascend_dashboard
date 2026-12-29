@@ -6,14 +6,13 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from iam.sessions import session_user
+from iam.sessions import session_user_checked
 from infrastructure.core.github_audit import github_actor, github_feature
 from infrastructure.core.security import decode_token
 from infrastructure.db.base import get_db
-from infrastructure.persistence.models import TokenBlacklist, User
+from infrastructure.persistence.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -51,27 +50,16 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    jti = payload.get("jti")
-    if jti:
-        try:
-            stmt = select(TokenBlacklist).where(TokenBlacklist.token_jti == jti)
-            result = await db.execute(stmt)
-            if result.scalar_one_or_none():
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Token 已被撤销",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error("Token blacklist check failed (fail-closed): %s", e)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="认证状态校验服务暂时不可用，请稍后重试",
-            ) from e
-
-    user = await session_user(db, payload)
+    try:
+        user = await session_user_checked(db, payload)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Token/session check failed (fail-closed): %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="认证状态校验服务暂时不可用，请稍后重试",
+        ) from e
     if request is not None:
         request.state.auth_time = payload.get("auth_time", 0)
     github_actor.set(user.username)

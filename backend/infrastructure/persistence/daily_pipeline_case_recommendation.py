@@ -37,14 +37,18 @@ async def window_start_for(db: AsyncSession, repository: str, branch: str, now: 
     ).order_by(Dispatch.scheduled_at.desc()).limit(1))
     if covered is not None:
         return covered
+    # Keep an existing unconsumed recommendation batch intact even if a manual Daily
+    # trigger runs without consuming recommended cases before the first consumed dispatch.
+    latest = await latest_batch(db, repository, branch)
+    if latest is not None:
+        return latest.window_start
     previous = await db.scalar(select(History.triggered_at).where(
         History.repository == repository, History.source_branch == branch, History.workflow == DAILY_WORKFLOW,
         History.run_id.is_not(None),
     ).order_by(History.triggered_at.desc()).limit(1))
     if previous is not None:
         return previous
-    latest = await latest_batch(db, repository, branch)
-    return latest.window_start if latest else now
+    return now
 
 
 async def current_recommendation(db: AsyncSession, settings: dict, now: datetime | None = None):

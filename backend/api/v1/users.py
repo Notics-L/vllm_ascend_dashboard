@@ -29,7 +29,7 @@ from contracts.schemas import (
 from iam.models import RetiredUsername
 from iam.sessions import revoke_sessions
 from iam.store import audit, guard_user_change, name_retired
-from infrastructure.core.security import hash_password
+from infrastructure.core.security import hash_password_async
 from infrastructure.persistence.models import User, UserOAuthAccount
 from services.github_oauth import GITHUB_PROVIDER, user_has_local_password
 
@@ -356,7 +356,7 @@ async def execute_user_import(
             user = User(
                 username=row.username,
                 email=row.email or None,
-                password_hash=hash_password(row.password),
+                password_hash=await hash_password_async(row.password),
                 role="user",
                 is_active=True,
             )
@@ -452,7 +452,7 @@ async def create_user(
     user = User(
         username=user_data.username,
         email=user_data.email,
-        password_hash=hash_password(user_data.password),
+        password_hash=await hash_password_async(user_data.password),
         role="user",
     )
 
@@ -619,7 +619,7 @@ async def reset_user_password(
     user = await guard_user_change(db, current_user.id, user_id)
     await revoke_sessions(db, user_id)
     await audit(db, current_user.id, "iam.user.reset", str(user_id), {}, {}, "重置密码并撤销会话")
-    user.password_hash = hash_password(password_data.new_password)
+    user.password_hash = await hash_password_async(password_data.new_password)
     await db.commit()
 
     return {"message": "用户密码已成功重置"}

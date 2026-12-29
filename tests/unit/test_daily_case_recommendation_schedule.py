@@ -124,3 +124,97 @@ async def test_legacy_early_marker_and_scan_failure_do_not_block_retry(scan):
     await service.scan_recommendations(retry)
     assert batch.checked_at == scan.now
     assert service.next_check(POLICY, CRON, batch, scan.now) == (False, NOON)
+
+
+@pytest.mark.asyncio
+async def test_manual_scan_within_before_daily_window_satisfies_policy(scan):
+    scan.now = SCAN + timedelta(minutes=5)
+    await service.scan_recommendations(manual=True)
+    (batch,) = scan.batches
+    assert batch.requested_manually is True
+    assert batch.planned_for == NOON
+    assert batch.checked_at == SCAN + timedelta(minutes=5)
+    batch.status = "completed"
+    batch.candidates = [{"caseId": "a3:example"}]
+
+    # Even if a new PR merges right after the in-window manual analysis,
+    # the scheduled before_daily policy must not re-scan or re-analyze this slot.
+    scan.pulls.return_value = [*batch.pulls, {"number": 2, "sha": "b" * 40}]
+    scan.now += timedelta(seconds=10)
+    await service.scan_recommendations()
+    assert scan.pulls.await_count == 1
+    assert len(scan.batches) == 1
+    assert scan.batches[0] is batch
+
+    scan.now = NOON
+    assert await service.queue_scheduled_dispatch(CRON[0], NOON)
+    (dispatch,) = scan.dispatches
+    assert dispatch.batch_id == batch.id
+
+
+@pytest.mark.asyncio
+async def test_manual_scan_after_scheduled_scan_within_window_does_not_retrigger_scheduler(scan):
+    scan.now = SCAN
+    await service.scan_recommendations()
+    (scheduled,) = scan.batches
+    assert scheduled.planned_for == NOON
+    scheduled.status = "completed"
+
+    scan.now = SCAN + timedelta(minutes=10)
+    await service.scan_recommendations(manual=True)
+    assert len(scan.batches) == 2
+    manual_batch = scan.batches[-1]
+    assert manual_batch.requested_manually is True
+    assert manual_batch.planned_for == NOON
+
+    scan.pulls.return_value = [*manual_batch.pulls, {"number": 3, "sha": "d" * 40}]
+    scan.now += timedelta(seconds=10)
+    await service.scan_recommendations()
+    assert scan.pulls.await_count == 2
+    assert len(scan.batches) == 2
+
+
+def test_legacy_manual_batch_inside_window_without_planned_for_satisfies_next_check():
+    legacy_manual = SimpleNamespace(
+        checked_at=SCAN + timedelta(minutes=5),
+        planned_for=None,
+        requested_manually=True,
+    )
+    assert service.next_check(POLICY, CRON, legacy_manual, SCAN + timedelta(minutes=6)) == (False, NOON)
+    early_manual = SimpleNamespace(
+        checked_at=SCAN - timedelta(minutes=1),
+        planned_for=None,
+        requested_manually=True,
+    )
+    assert service.next_check(POLICY, CRON, early_manual, SCAN) == (True, NOON)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_scheduled_scan_backs_off_after_manual_scan_commits(scan):
+    scan.now = SCAN
+
+    async def pulls_while_manual_commits(*_args):
+        if len(scan.batches) == 0:
+            manual_batch = service.Batch(
+                repository="example/daily",
+                branch="main",
+                catalog_path="nightly",
+                source_sha="a" * 40,
+                window_start=NOON - timedelta(days=1),
+                scanned_at=SCAN,
+                checked_at=SCAN,
+                planned_for=NOON,
+                pulls=[{"number": 1, "sha": "a" * 40}],
+                status="queued",
+                requested_manually=True,
+            )
+            manual_batch.id = 1
+            scan.batches.append(manual_batch)
+            scan.now = SCAN + timedelta(seconds=2)
+        return [{"number": 1, "sha": "a" * 40}, {"number": 2, "sha": "b" * 40}]
+
+    scan.pulls.side_effect = pulls_while_manual_commits
+    await service.scan_recommendations()
+    assert len(scan.batches) == 1
+    assert scan.batches[0].status == "queued"
+    assert scan.batches[0].requested_manually is True

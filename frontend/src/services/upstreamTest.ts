@@ -355,3 +355,28 @@ export async function getCiDetail(params: {
   const { data } = await api.get<CiDetail>('/upstream-test/ci-detail', { params })
   return data
 }
+
+export interface ReportRisk {
+  risk: string
+  owner: string
+  due_date: string
+}
+
+export interface ReportEmailPayload {
+  recipients: string[]
+  risks: ReportRisk[]
+}
+
+export interface ReportEmailResult {
+  success: boolean
+  recipients: string[]
+  subject?: string
+  error?: string | null
+}
+
+export async function sendUpstreamReportEmail(
+  payload: ReportEmailPayload,
+): Promise<ReportEmailResult> {
+  const { data } = await api.post<ReportEmailResult>('/upstream-test/report-email', payload)
+  return data
+}

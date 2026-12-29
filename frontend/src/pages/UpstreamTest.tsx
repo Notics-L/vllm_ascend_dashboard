@@ -20,6 +20,7 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
+  MailOutlined,
   SyncOutlined,
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
@@ -34,6 +35,7 @@ import {
 import { ISSUE_TABLE_WIDTH } from './upstream-test/constants'
 import { issueColumns } from './upstream-test/columns'
 import { FailureReasonList, StatusBar } from './upstream-test/shared'
+import ReportEmailModal from './upstream-test/ReportEmailModal'
 import { LoadingState, RefreshProgress } from '../components/LoadingFeedback'
 import './upstream-test/upstream-test.css'
 
@@ -149,9 +151,11 @@ function OverviewStats({
 
 export default function UpstreamTest() {
   const canSync = usePermissions()('upstream.sync')
+  const canEmail = usePermissions()('upstream.email')
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [issueState, setIssueState] = useState<'open' | 'resolved' | 'other'>('open')
+  const [emailOpen, setEmailOpen] = useState(false)
 
   const overviewQuery = useQuery({
     queryKey: ['upstream-test', 'overview'],
@@ -246,6 +250,11 @@ export default function UpstreamTest() {
           </Text>
         </div>
         <div className="ws-command-bar__end">
+          {canEmail && (
+            <Button icon={<MailOutlined />} onClick={() => setEmailOpen(true)}>
+              发送邮件
+            </Button>
+          )}
           {overview?.fetched_at && (
             <Text type="secondary" style={{ fontSize: 12 }}>
               <ClockCircleOutlined /> 数据时间 {dayjs(overview.fetched_at).format('YYYY-MM-DD HH:mm')}
@@ -476,6 +485,8 @@ export default function UpstreamTest() {
           )}
         </div>
       </section>
+
+      <ReportEmailModal open={emailOpen} onClose={() => setEmailOpen(false)} />
     </div>
   )
 }

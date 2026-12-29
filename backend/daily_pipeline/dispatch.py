@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import httpx
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from daily_pipeline.case_recommendation.selection import recommended_rows
@@ -37,6 +38,7 @@ WORKFLOW = DAILY_WORKFLOW
 async def trigger_daily_pipeline(
     db: AsyncSession, *, event: Literal["手动触发", "定时触发"] = "手动触发", cron: str | None = None,
     include_in_recommendation: bool = True,
+    consume_recommended_cases: bool = False,
     recommended_case_ids: list[str] | None = None,
     scheduled_dispatch: DailyScheduledDispatch | None = None,
 ):
@@ -48,6 +50,27 @@ async def trigger_daily_pipeline(
     if scheduled_dispatch and (repository, branch) != (scheduled_dispatch.repository, scheduled_dispatch.branch):
         raise ValueError("Daily 仓库或分支已变更")
     case_repository = DailyCaseRepository(db)
+    manual_consumed_batch: DailyCaseRecommendationBatch | None = None
+    if consume_recommended_cases and scheduled_dispatch is None and recommended_case_ids is None:
+        enabled, active_sched_dispatch, current_batch = await case_repository.visible_recommendation()
+        if active_sched_dispatch is not None:
+            raise ValueError("Daily 已锁定本轮推荐批次，请等待定时触发完成后再试，或取消勾选消费推荐用例")
+        if enabled and current_batch is not None:
+            if current_batch.status in ("queued", "running"):
+                raise ValueError("Agent 推荐用例正在分析中，请等待分析完成后再试，或取消勾选消费推荐用例")
+            if current_batch.status == "completed" and (current_batch.repository, current_batch.branch) == (
+                repository, branch
+            ):
+                manual_consumed_batch = current_batch
+                live_keys = {
+                    f'{item["hardware"].lower()}:{item["name"]}'
+                    for item in await case_repository.recommended_cases(current_batch)
+                }
+                recommended_case_ids = [
+                    candidate["caseId"]
+                    for candidate in current_batch.candidates or []
+                    if candidate["caseId"] in live_keys
+                ]
     failure_times = await active_daily_failure_times(db)
     if recommended_case_ids:
         rows = await case_repository.list_cases()
@@ -63,10 +86,14 @@ async def trigger_daily_pipeline(
     recommended_keys = {case_key(row) for row in extra}
     # Freeze PR attribution with the actual selection, never infer it from older batches.
     recommendations = {}
-    if recommended_keys and scheduled_dispatch and scheduled_dispatch.batch_id is not None:
-        batch = await db.get(DailyCaseRecommendationBatch, scheduled_dispatch.batch_id)
-        if batch and batch.status == "completed" and (batch.repository, batch.branch) == (repository, branch):
-            for candidate in batch.candidates or []:
+    consumed_batch = manual_consumed_batch
+    if consumed_batch is None and scheduled_dispatch and scheduled_dispatch.batch_id is not None:
+        consumed_batch = await db.get(DailyCaseRecommendationBatch, scheduled_dispatch.batch_id)
+    if recommended_keys and consumed_batch is not None:
+        if consumed_batch.status == "completed" and (consumed_batch.repository, consumed_batch.branch) == (
+            repository, branch
+        ):
+            for candidate in consumed_batch.candidates or []:
                 if candidate["caseId"] in recommended_keys:
                     recommendations[candidate["caseId"]] = {
                         "recommendedPrNumbers": list(dict.fromkeys(candidate["prNumbers"])),
@@ -96,6 +123,11 @@ async def trigger_daily_pipeline(
                 f"计划触发时间 {scheduled_dispatch.scheduled_at.replace(tzinfo=UTC).isoformat()}，"
                 f"推荐批次 {scheduled_dispatch.batch_id or '—'}，推荐用例 {len(extra)} 条"
             ),
+        })
+    elif manual_consumed_batch is not None:
+        logs.append({
+            "time": started_at.isoformat(), "level": "INFO",
+            "message": f"手动消费推荐批次 {manual_consumed_batch.id}，推荐用例 {len(extra)} 条",
         })
     logger.info(
         "Dispatching Daily workflow: event=%s repository=%s branch=%s workflow=%s enabled_cases=%d",
@@ -159,6 +191,33 @@ async def trigger_daily_pipeline(
             if run_id is not None:
                 # Consume only the live flags. History and batch candidates remain immutable.
                 await case_repository.clear_recommendations(branch)
+        elif manual_consumed_batch is not None and run_id is not None:
+            await case_repository.lock_recommendation_state()
+            consumed_at = started_at.replace(tzinfo=None)
+            # Keep manual consumption timestamps distinct from minute-aligned cron slots.
+            if consumed_at.second == 0 and consumed_at.microsecond == 0:
+                consumed_at = consumed_at.replace(microsecond=1)
+            await db.execute(
+                update(DailyScheduledDispatch)
+                .where(
+                    DailyScheduledDispatch.repository == repository,
+                    DailyScheduledDispatch.branch == branch,
+                    DailyScheduledDispatch.status == "waiting",
+                    DailyScheduledDispatch.batch_id == manual_consumed_batch.id,
+                )
+                .values(batch_id=None)
+            )
+            db.add(DailyScheduledDispatch(
+                repository=repository,
+                branch=branch,
+                cron="",
+                scheduled_at=consumed_at,
+                claimed_at=consumed_at,
+                status="completed",
+                batch_id=manual_consumed_batch.id,
+                history_id=row.id,
+            ))
+            await case_repository.clear_recommendations(branch)
         await db.commit()
     except Exception:
         await db.rollback()

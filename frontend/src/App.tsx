@@ -28,6 +28,7 @@ const WorkflowDetail = lazy(() => import('./pages/WorkflowDetail'))
 const WorkflowCreatePage = lazy(() => import('./components/ActionFunctions').then((m) => ({ default: m.WorkflowCreatePage })))
 const WorkflowCommands = lazy(() => import('./pages/WorkflowActions').then((m) => ({ default: m.WorkflowCommands })))
 const WorkflowActionLogs = lazy(() => import('./pages/WorkflowActions').then((m) => ({ default: m.WorkflowActionLogs })))
+const WorkflowActionSchedules = lazy(() => import('./pages/WorkflowActionSchedules'))
 const JobDetail = lazy(() => import('./pages/JobDetail'))
 const JobRuns = lazy(() => import('./pages/JobRuns'))
 const DailyPipelineOverview = lazy(() => import('./pages/daily-pipeline/overview'))
@@ -404,6 +405,7 @@ function App() {
                     <Route path="commands" element={<WorkflowCommands />} />
                     <Route path="commands/new" element={<WorkflowCreatePage />} />
                     <Route path="commands/:id/edit" element={<WorkflowCreatePage />} />
+                    <Route path="schedules" element={<WorkflowActionSchedules />} />
                     <Route path="logs" element={<WorkflowActionLogs />} />
                   </Route>
                   <Route path="image-build" element={<ImageBuild />} />

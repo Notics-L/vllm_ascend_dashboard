@@ -1,9 +1,10 @@
 import { usePermissions } from '../../../hooks/usePermissions'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, Button, ConfigProvider, Form, Input, Modal, Space, Spin, message } from 'antd'
+import { Alert, Button, Checkbox, ConfigProvider, Form, Input, Modal, Space, Spin, Typography, message } from 'antd'
 import { isAxiosError } from 'axios'
 import { ApiOutlined, PlayCircleOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons'
-import { useDailyCases, useDailySchedulePreview, useDailyTriggerConfig, useSaveDailyTriggerConfig, useSyncDailyTriggerWorkflow, useTestDailyTriggerConnection, useTriggerDailyPipeline } from '../../../hooks/useDailyPipeline'
+import { useDailyCases, useDailyRecommendedCases, useDailySchedulePreview, useDailyTriggerConfig, useSaveDailyTriggerConfig, useSyncDailyTriggerWorkflow, useTestDailyTriggerConnection, useTriggerDailyPipeline } from '../../../hooks/useDailyPipeline'
+import type { ManualTriggerDailyInput } from '../../../services/dailyPipeline'
 import type { DailyTriggerConfigInput } from '../../../types/dailyPipeline'
 import { useDailyRefreshFeedback } from '../shared/useDailyRefreshFeedback'
 import { useDailyQueryError } from '../shared/useDailyQueryError'
@@ -21,6 +22,7 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
   const { data, isFetching, isError, error, refetch } = useDailyTriggerConfig(active)
   const casesQuery = useDailyCases(true, { enabled: active && canSeeCases, staleTime: 0 })
   useDailyQueryError(casesQuery, 'Daily 用例加载失败', active && canSeeCases)
+  const recommendationPreview = useDailyRecommendedCases(active && canSeeCases && canTrigger)
   const saveConfig = useSaveDailyTriggerConfig()
   const testConnection = useTestDailyTriggerConnection()
   const syncWorkflow = useSyncDailyTriggerWorkflow()
@@ -29,6 +31,9 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
   const dirtyRef = useRef(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [triggerConfirmOpen, setTriggerConfirmOpen] = useState(false)
+  const [includeInRecommendation, setIncludeInRecommendation] = useState(true)
+  const [consumeRecommendedCases, setConsumeRecommendedCases] = useState(false)
+  const [consumeTouched, setConsumeTouched] = useState(false)
   const draftCron = Form.useWatch('cron', form) as string | undefined
   const preview = useDailySchedulePreview(draftCron, active)
   const hasCron = Boolean(draftCron?.trim())
@@ -86,7 +91,11 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
     }
   }
   const refresh = useDailyRefreshFeedback(async () => {
-    const [refreshed] = await Promise.all([refetch(), canSeeCases ? casesQuery.refetch() : undefined])
+    const [refreshed] = await Promise.all([
+      refetch(),
+      canSeeCases ? casesQuery.refetch() : undefined,
+      canSeeCases && canTrigger ? recommendationPreview.refetch() : undefined,
+    ])
     if (refreshed.isError) {
       void message.error('刷新失败，请稍后重试')
       return
@@ -122,11 +131,33 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
         ? error.response?.data?.detail || '保存失败，请重试' : '保存失败，请重试')
     }
   }
-  const handleTrigger = async (includeInRecommendation: boolean) => {
+  const recData = recommendationPreview.data
+  const recLocked = Boolean(recData?.analysisLocked)
+  const recAnalyzing = recData?.status === 'queued' || recData?.status === 'running'
+  const readyRecommendedCount = recData?.status === 'completed' ? (recData.cases?.length ?? 0) : 0
+  const consumeDisabled = recLocked || recAnalyzing || (canSeeCases && !recommendationPreview.isError && readyRecommendedCount === 0)
+  const effectiveConsumeRecommended = consumeDisabled ? false : consumeRecommendedCases
+
+  useEffect(() => {
+    if (!triggerConfirmOpen || consumeTouched) return
+    setConsumeRecommendedCases(!recLocked && !recAnalyzing && readyRecommendedCount > 0)
+  }, [triggerConfirmOpen, consumeTouched, recLocked, recAnalyzing, readyRecommendedCount])
+
+  const openTriggerConfirm = () => {
+    setIncludeInRecommendation(true)
+    setConsumeTouched(false)
+    setConsumeRecommendedCases(!recLocked && !recAnalyzing && readyRecommendedCount > 0)
+    setTriggerConfirmOpen(true)
+    if (canSeeCases && canTrigger) {
+      void recommendationPreview.refetch()
+    }
+  }
+
+  const handleTrigger = async (input: ManualTriggerDailyInput) => {
     if (triggerDisabled) return
     setTriggerConfirmOpen(false)
     try {
-      const result = await triggerPipeline.mutateAsync(includeInRecommendation)
+      const result = await triggerPipeline.mutateAsync(input)
       if (result.result === '触发成功') message.success('触发成功')
       else message.error(result.logs[result.logs.length - 1]?.message || '触发失败')
     } catch (error) {
@@ -206,7 +237,7 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
               icon={<PlayCircleOutlined />}
               loading={triggerPipeline.isPending}
               disabled={triggerDisabled}
-              onClick={() => setTriggerConfirmOpen(true)}
+              onClick={openTriggerConfirm}
             >手动触发</Button>
           </div>}
           <div className="daily-trigger-history-entry">
@@ -251,12 +282,62 @@ function DailyTriggerSettings({ active, canEdit }: { active: boolean; canEdit: b
           maskTransitionName=""
           footer={
             <Space className="daily-cases-actions" size={8}>
-              <Button size="small" disabled={triggerDisabled} onClick={() => void handleTrigger(false)}>否，仅触发</Button>
-              <Button size="small" type="primary" disabled={triggerDisabled} onClick={() => void handleTrigger(true)}>是，加入推荐</Button>
+              <Button size="small" onClick={() => setTriggerConfirmOpen(false)}>取消</Button>
+              <Button
+                size="small"
+                type="primary"
+                disabled={triggerDisabled}
+                onClick={() => void handleTrigger({
+                  includeInRecommendation,
+                  consumeRecommendedCases: effectiveConsumeRecommended,
+                })}
+              >
+                确认触发
+              </Button>
             </Space>
           }
         >
-          此次触发是否加入到推荐系统？
+          <div className="daily-trigger-confirm-options">
+            <div className="daily-trigger-confirm-option">
+              <Checkbox
+                checked={includeInRecommendation}
+                onChange={(event) => setIncludeInRecommendation(event.target.checked)}
+              >
+                加入推荐系统
+              </Checkbox>
+              <Typography.Text type="secondary" className="daily-trigger-confirm-hint">
+                本次触发结果将参与源码推荐 SHA 计算
+              </Typography.Text>
+            </div>
+            <div className="daily-trigger-confirm-option">
+              <Checkbox
+                checked={effectiveConsumeRecommended}
+                disabled={consumeDisabled}
+                onChange={(event) => {
+                  setConsumeTouched(true)
+                  setConsumeRecommendedCases(event.target.checked)
+                }}
+              >
+                消费 Agent 推荐用例
+              </Checkbox>
+              <Typography.Text
+                type={recLocked || recAnalyzing ? 'warning' : 'secondary'}
+                className="daily-trigger-confirm-hint"
+              >
+                {recLocked
+                  ? '定时 Daily 已锁定本轮推荐批次，当前不可消费'
+                  : recAnalyzing
+                    ? 'Agent 推荐用例正在分析中，请等待分析完成后再消费'
+                    : canSeeCases && recommendationPreview.isLoading && !recData
+                      ? '正在检查当前推荐用例状态…'
+                      : canSeeCases && !recommendationPreview.isError && readyRecommendedCount > 0
+                        ? `当前有 ${readyRecommendedCount} 条待消费的推荐用例，触发成功后将一并下发并清空本轮推荐`
+                        : canSeeCases && !recommendationPreview.isError
+                          ? '当前暂无待消费的推荐用例'
+                          : '如存在已完成的 Agent 推荐批次，触发成功后将一并下发并消费'}
+              </Typography.Text>
+            </div>
+          </div>
         </Modal>
       </ConfigProvider>
       <DailyTriggerHistory open={historyOpen} onClose={() => setHistoryOpen(false)} />

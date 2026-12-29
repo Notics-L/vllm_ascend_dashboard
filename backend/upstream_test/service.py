@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.clients.llm_client import LLMClient
 from infrastructure.core.config import settings
+from infrastructure.core.email import get_smtp_config, send_email
 from infrastructure.persistence.models import (
     UpstreamTestCaseResult,
     UpstreamTestIssue,
@@ -23,6 +25,8 @@ from upstream_test.collector import (
     UPSTREAM_TEST_REPO,
     UpstreamTestCollector,
     UpstreamTestUnavailable,
+    _is_removed,
+    _norm_status,
     _request_error,
 )
 from upstream_test.feature_review import (
@@ -34,6 +38,7 @@ from upstream_test.feature_review import (
     parse_selection,
 )
 from upstream_test.landscape import LANDSCAPE_SCHEMA, build_landscape
+from upstream_test.report_email import format_beijing_time, render_report_email
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +60,37 @@ def _aware(value: datetime | None) -> datetime | None:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value
+
+
+def _version_sort_key(value: str) -> tuple[int, ...]:
+    """版本号按语义升序排列；local（v0.32.0 之前的历史）排在最前。"""
+    name = value.strip().lower()
+    if not name or name == "local":
+        return (-1,)
+    numbers = tuple(int(part) for part in re.findall(r"\d+", name))
+    return (0, *numbers) if numbers else (1,)
+
+
+def _full_failure_reasons(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """邮件用：按原因分类聚合全部未通过用例，不截断分类名、不限制分类数量。
+
+    与首页用的 ``_failure_reasons``（截断到 40 字、只取前 8 类）不同，
+    邮件要求把完整分类都写出来。没有「原因分类」时退回完整「分析」。
+    """
+    counts: dict[str, int] = {}
+    for row in rows:
+        if _norm_status(row.get("status")) == "passed":
+            continue
+        category = (row.get("category") or "").strip()
+        analysis = (row.get("analysis") or "").strip()
+        label = category or analysis or "未分类"
+        counts[label] = counts.get(label, 0) + 1
+    # 「无法执行」开头的原因优先展示，其次按数量从多到少
+    ordered = sorted(
+        counts.items(),
+        key=lambda item: (0 if item[0].startswith("无法执行") else 1, -item[1], item[0]),
+    )
+    return [{"reason": reason, "count": count} for reason, count in ordered]
 
 
 class UpstreamTestService:
@@ -273,6 +309,268 @@ class UpstreamTestService:
             "upstream_tests": snapshot.upstream_tests or {"available": False},
             "ci": snapshot.ci_summary or {"available": False},
         }
+
+    # ---------------------------------------------------------------- 周报邮件
+
+    async def send_report_email(
+        self,
+        *,
+        recipients: list[str],
+        risks: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        """把最新快照渲染成周报邮件并发送（使用系统配置里的 SMTP）。"""
+        snapshot = await self._latest_snapshot()
+        if snapshot is None:
+            return {
+                "success": False,
+                "recipients": recipients,
+                "error": "尚未同步上游测试结果，无法生成周报邮件",
+            }
+        history = await self._upstream_history(snapshot)
+        context = await self._report_context(snapshot, history)
+        subject, html_content = render_report_email(context, risks)
+        smtp_config = await get_smtp_config(self.db)
+        if not str(smtp_config.get("smtp_host") or "").strip():
+            return {
+                "success": False,
+                "recipients": recipients,
+                "subject": subject,
+                "error": "SMTP 未配置：请先在「管理 → 通知服务」填写 SMTP 服务器、账号与发件人",
+            }
+        result = await send_email(
+            subject=subject,
+            html_content=html_content,
+            recipients=recipients,
+            smtp_host=str(smtp_config.get("smtp_host") or ""),
+            smtp_port=int(smtp_config.get("smtp_port") or 587),
+            smtp_username=str(smtp_config.get("smtp_username") or ""),
+            smtp_password=str(smtp_config.get("smtp_password") or ""),
+            smtp_use_tls=bool(smtp_config.get("smtp_use_tls", True)),
+            from_email=str(smtp_config.get("from_email") or ""),
+        )
+        return {
+            "success": bool(result.get("success")),
+            "recipients": recipients,
+            "subject": subject,
+            "error": result.get("error"),
+        }
+
+    async def _report_context(
+        self,
+        snapshot: UpstreamTestSnapshot,
+        upstream_history: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """把快照整理成邮件渲染需要的上下文（口径与页面一致）。"""
+        fetched = _aware(cast(datetime | None, snapshot.fetched_at))
+        fetched_at_text = format_beijing_time(fetched)
+        report_date = fetched_at_text[:10] if fetched_at_text != "-" else ""
+
+        weekly_summary = dict(cast(dict[str, Any], snapshot.weekly_summary or {}))
+        version_summary = dict(cast(dict[str, Any], snapshot.version_summary or {}))
+        issue_summary = dict(cast(dict[str, Any], snapshot.issue_summary or {}))
+        upstream_meta = dict(cast(dict[str, Any], snapshot.upstream_tests or {}))
+        ci_summary = dict(cast(dict[str, Any], snapshot.ci_summary or {}))
+
+        weekly_rows = cast(list[dict[str, Any]], snapshot.weekly_cases or [])
+        version_rows = cast(list[dict[str, Any]], snapshot.version_cases or [])
+        issue_rows_all = cast(list[dict[str, Any]], snapshot.issues or [])
+
+        weekly_paths = {
+            str(row.get("test_path"))
+            for row in weekly_rows
+            if row.get("test_path")
+        }
+        version_paths = {
+            str(row.get("test_path"))
+            for row in version_rows
+            if row.get("test_path") and not _is_removed(row.get("removed"))
+        }
+        # 本版待迁移上 CI：只算「本版已通过」且「还没进入本周 CI 用例集合」的用例。
+        # 已经包含在本周 CI 全量（1246 条）里的不能再重复计入分子。
+        version_passed_paths = {
+            str(row.get("test_path"))
+            for row in version_rows
+            if row.get("test_path")
+            and not _is_removed(row.get("removed"))
+            and row.get("status") == "passed"
+        }
+        pending = len(version_passed_paths - weekly_paths)
+
+        weekly_total = int(weekly_summary.get("total") or 0)
+        weekly_passed = int(weekly_summary.get("passed") or 0)
+        version_total = int(version_summary.get("total") or 0)
+        upstream_available = bool(upstream_meta.get("available"))
+        upstream_count: int | None = None
+        if upstream_available and upstream_meta.get("count") is not None:
+            try:
+                upstream_count = int(upstream_meta["count"])
+            except (TypeError, ValueError):
+                upstream_count = None
+
+        numerator = weekly_total + pending
+        rate_text = f"{numerator / upstream_count * 100:.1f}%" if upstream_count else "-"
+        weekly_pass_rate = (
+            f"{weekly_passed / weekly_total * 100:.1f}%" if weekly_total else "-"
+        )
+
+        version_name = cast(str | None, snapshot.version_name) or upstream_meta.get("version")
+        previous_version = cast(str | None, snapshot.previous_version_name)
+
+        # 本版新增 issue：与最新版本用例关联的未关闭 issue（与首页「新增 issue」口径一致）
+        version_issue_rows = [
+            item
+            for item in issue_rows_all
+            if item.get("state") == "open"
+            and item.get("test_path")
+            and str(item.get("test_path")) in version_paths
+        ]
+        version_issue_rows.sort(key=lambda item: -(item.get("issue_number") or 0))
+        added_issues = (
+            snapshot.issue_added_count
+            if snapshot.issue_added_count is not None
+            else len(version_issue_rows)
+        )
+
+        weekly_issue_count = await self._count_issues_for_failed_cases(
+            cast(int, snapshot.id), "weekly"
+        )
+
+        local_summary = dict(
+            cast(dict[str, Any], getattr(snapshot, "local_case_summary", None) or {})
+        )
+        version_trend = sorted(
+            local_summary.get("files") or [],
+            key=lambda row: _version_sort_key(str(row.get("version") or "")),
+        )
+
+        # 邮件里原因分类要完整列出：基于明细行重新聚合，不使用首页那份被截断的列表
+        weekly_failure_reasons = _full_failure_reasons(weekly_rows)
+        version_failure_reasons = _full_failure_reasons(version_rows)
+
+        # 看板详情链接：沿用每日报告的公开地址口径（DASHBOARD_PUBLIC_URL / CORS 来源）
+        dashboard_base = settings.report_base_url().rstrip("/")
+        dashboard_link = f"{dashboard_base}/upstream-test" if dashboard_base else ""
+
+        delta_text = "-"
+        for index, row in enumerate(upstream_history):
+            if row["version"] == str(version_name or ""):
+                if index > 0:
+                    delta = int(row["count"]) - int(upstream_history[index - 1]["count"])
+                    delta_text = f"+{delta}" if delta > 0 else str(delta)
+                break
+
+        opened = int(issue_summary.get("open") or 0)
+        if upstream_count:
+            conclusion = (
+                f"{version_name or '当前版本'} 上游共 {upstream_count} 条用例："
+                f"本周 CI 执行 {weekly_total} 条（通过率 {weekly_pass_rate}），"
+                f"本版新增用例 {version_total} 条（其中 {pending} 条待迁入 CI），"
+                f"需迁移率 {rate_text}；当前未关闭 issue {opened} 个、"
+                f"本版新增 issue {added_issues} 个。"
+            )
+        else:
+            conclusion = (
+                f"{version_name or '当前版本'} 本周 CI 执行 {weekly_total} 条"
+                f"（通过率 {weekly_pass_rate}），本版新增用例 {version_total} 条"
+                f"（其中 {pending} 条待迁入 CI）；当前未关闭 issue {opened} 个、"
+                f"本版新增 issue {added_issues} 个。"
+                "上游全量用例数暂不可用，需迁移率无法计算。"
+            )
+
+        return {
+            "version": version_name,
+            "previous_version": previous_version,
+            "report_date": report_date,
+            "fetched_at_text": fetched_at_text,
+            "source_repo": snapshot.source_repo,
+            "dashboard_link": dashboard_link,
+            "conclusion": conclusion,
+            "migration": {
+                "weekly": weekly_total,
+                "pending": pending,
+                "numerator": numerator,
+                "denominator": upstream_count,
+                "rate_text": rate_text,
+            },
+            "upstream": {
+                "available": upstream_available,
+                "count": upstream_count,
+                "reason": upstream_meta.get("reason"),
+            },
+            "upstream_delta_text": delta_text,
+            "weekly": {
+                "file": snapshot.weekly_file,
+                "summary": weekly_summary,
+                "failure_reasons": weekly_failure_reasons,
+                "issue_count": weekly_issue_count,
+            },
+            "version_info": {
+                "name": version_name,
+                "previous_name": previous_version,
+                "summary": version_summary,
+                "failure_reasons": version_failure_reasons,
+            },
+            "issues": {
+                "summary": issue_summary,
+                "added_count": added_issues,
+                "version_issues": version_issue_rows,
+            },
+            "ci": {
+                "available": bool(ci_summary.get("available")),
+                "workflow_name": ci_summary.get("workflow_name"),
+                "latest": ci_summary.get("latest"),
+            },
+            "version_trend": version_trend,
+            "upstream_history": upstream_history,
+        }
+
+    async def _upstream_history(
+        self, current: UpstreamTestSnapshot
+    ) -> list[dict[str, Any]]:
+        """各版本的上游全量用例数（用于规模与增减），按版本号升序。"""
+        rows = (
+            await self.db.execute(
+                select(UpstreamTestSnapshot)
+                .where(UpstreamTestSnapshot.status == "success")
+                .order_by(UpstreamTestSnapshot.fetched_at.desc())
+                .limit(60)
+            )
+        ).scalars().all()
+        by_version: dict[str, int] = {}
+        for snap in rows:
+            meta = dict(cast(dict[str, Any], snap.upstream_tests or {}))
+            name = cast(str | None, snap.version_name) or meta.get("version")
+            if not name or str(name) in by_version:
+                continue
+            if not meta.get("available") or meta.get("count") is None:
+                continue
+            try:
+                by_version[str(name)] = int(meta["count"])
+            except (TypeError, ValueError):
+                continue
+        current_meta = dict(cast(dict[str, Any], current.upstream_tests or {}))
+        current_name = cast(str | None, current.version_name) or current_meta.get("version")
+        if (
+            current_name
+            and current_meta.get("available")
+            and current_meta.get("count") is not None
+        ):
+            try:
+                by_version[str(current_name)] = int(current_meta["count"])
+            except (TypeError, ValueError):
+                pass
+        history: list[dict[str, Any]] = []
+        previous: int | None = None
+        for name, count in sorted(by_version.items(), key=lambda item: _version_sort_key(item[0])):
+            history.append(
+                {
+                    "version": name,
+                    "count": count,
+                    "delta": None if previous is None else count - previous,
+                }
+            )
+            previous = count
+        return history
 
     async def _load_landscape_cache(self) -> UpstreamTestLandscapeCache | None:
         """读取全景缓存（只保留一行）。"""

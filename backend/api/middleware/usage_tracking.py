@@ -1,9 +1,6 @@
 import asyncio
 import logging
 
-from fastapi import Request, Response
-from starlette.middleware.base import BaseHTTPMiddleware
-
 from infrastructure.core.github_audit import github_actor, github_feature
 from infrastructure.core.security import decode_token
 from infrastructure.db.base import SessionLocal
@@ -31,6 +28,9 @@ EXCLUDED_PATHS = (
     "/api/v1/auth/login",
     "/api/v1/auth/register",
     "/api/v1/auth/refresh",
+    "/api/v1/auth/github/status",
+    "/api/v1/auth/github/authorize",
+    "/api/v1/auth/github/callback",
     "/api/v1/test-board",
 )
 
@@ -165,32 +165,58 @@ def _enqueue_usage_record(record: dict[str, object]) -> None:
         logger.warning("Feature usage queue is full; dropping one usage record")
 
 
-class UsageTrackingMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
+class UsageTrackingMiddleware:
+    """Pure ASGI middleware recording authenticated API usage without BaseHTTPMiddleware overhead."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        status_code: int | None = None
+
+        async def send_wrapper(message):
+            nonlocal status_code
+            if message.get("type") == "http.response.start":
+                status_code = int(message.get("status", 200))
+            await send(message)
+
         actor_context = github_actor.set(None)
         feature_context = github_feature.set(None)
         try:
-            response: Response = await call_next(request)
+            await self.app(scope, receive, send_wrapper)
         finally:
             github_actor.reset(actor_context)
             github_feature.reset(feature_context)
-        path = request.url.path
-        if any(path.startswith(e) for e in EXCLUDED_PATHS) or request.method == "OPTIONS":
-            return response
 
-        auth_header = request.headers.get("Authorization")
-        if not auth_header or not auth_header.startswith("Bearer "):
-            return response
+        if status_code is None:
+            return
 
-        payload = decode_token(auth_header.split(" ")[1])
+        method = str(scope.get("method", ""))
+        path = str(scope.get("path", ""))
+        if method == "OPTIONS" or any(path.startswith(e) for e in EXCLUDED_PATHS):
+            return
+
+        auth_header = ""
+        for key, value in scope.get("headers") or ():
+            if key.lower() == b"authorization":
+                auth_header = value.decode("latin-1")
+                break
+        if not auth_header.startswith("Bearer "):
+            return
+
+        payload = decode_token(auth_header[7:])
         if not payload:
-            return response
+            return
 
         raw_user_id = payload.get("user_id")
         try:
             user_id = int(raw_user_id)
         except (TypeError, ValueError):
-            return response
+            return
 
         _enqueue_usage_record(
             {
@@ -198,9 +224,8 @@ class UsageTrackingMiddleware(BaseHTTPMiddleware):
                 "feature_name": _feature_name(path),
                 "request_path": path,
                 "metadata_json": {
-                    "method": request.method,
-                    "status_code": response.status_code,
+                    "method": method,
+                    "status_code": status_code,
                 },
             }
         )
-        return response

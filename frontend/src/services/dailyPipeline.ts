@@ -128,8 +128,15 @@ export const testDailyTriggerConnection = async (githubToken?: string) => {
   return response.data
 }
 
-export const triggerDailyPipeline = async (includeInRecommendation: boolean): Promise<DailyTriggerHistoryDetail> => {
-  const response = await api.post<DailyTriggerHistoryDetail>('/daily-pipeline/trigger', { includeInRecommendation })
+export interface ManualTriggerDailyInput {
+  includeInRecommendation: boolean
+  consumeRecommendedCases: boolean
+}
+
+export const triggerDailyPipeline = async (
+  input: ManualTriggerDailyInput,
+): Promise<DailyTriggerHistoryDetail> => {
+  const response = await api.post<DailyTriggerHistoryDetail>('/daily-pipeline/trigger', input)
   return response.data
 }
 

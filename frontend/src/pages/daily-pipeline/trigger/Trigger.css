@@ -189,6 +189,25 @@
   margin-bottom: 12px;
 }
 
+.daily-trigger-confirm-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.daily-trigger-confirm-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.daily-trigger-confirm-hint {
+  padding-left: 24px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 [data-workspace-theme="realDark"] .daily-trigger-actions .daily-trigger-refresh.ant-btn:not(:disabled),
 [data-workspace-theme="realDark"] .daily-notification-actions .daily-trigger-refresh.ant-btn:not(:disabled) {
   background: var(--surface-subtle);

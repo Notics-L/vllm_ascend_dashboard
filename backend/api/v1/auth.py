@@ -31,8 +31,8 @@ from infrastructure.core.security import (
     anonymize_ip,
     decode_token,
     hash_ip,
-    hash_password,
-    verify_password,
+    hash_password_async,
+    verify_password_async,
 )
 from infrastructure.persistence.models import TokenBlacklist, User, UserLoginLog
 from services.github_oauth import (
@@ -115,7 +115,10 @@ async def register(request: Request, db: DbSession, data: RegisterRequest):
 
     if await name_retired(db, data.username):
         raise HTTPException(400, "注册信息已被使用，请更换用户名或邮箱")
-    user = User(username=data.username, email=data.email, password_hash=hash_password(data.password), role="user", is_active=True)
+    if hasattr(db, "rollback"):
+        await db.rollback()
+    password_hash = await hash_password_async(data.password)
+    user = User(username=data.username, email=data.email, password_hash=password_hash, role="user", is_active=True)
     db.add(user)
     try:
         await db.commit()
@@ -141,7 +144,15 @@ async def login(request: Request, db: DbSession, data: LoginRequest):
 
     result = await db.execute(select(User).where(User.username == data.username))
     user = result.scalar_one_or_none()
-    if not user or not verify_password(data.password, user.password_hash):
+    password_hash = user.password_hash if user is not None else None
+    # Detach and end the read transaction so bcrypt work never holds a DB pool connection.
+    if user is not None and hasattr(db, "expunge"):
+        db.expunge(user)
+        await db.rollback()
+    elif user is None:
+        await db.rollback()
+
+    if not user or not password_hash or not await verify_password_async(data.password, password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误", headers={"WWW-Authenticate": "Bearer"})
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="用户账号已被禁用")
@@ -149,12 +160,11 @@ async def login(request: Request, db: DbSession, data: LoginRequest):
     ip = _client_ip(request)
     try:
         db.add(UserLoginLog(user_id=user.id, ip_address=anonymize_ip(ip), ip_address_hashed=hash_ip(ip), user_agent=request.headers.get("User-Agent", "")[:500], login_method="password"))
-        await db.commit()
+        return await begin_session(db, user)
     except Exception as e:
         logger.warning(f"Failed to log login event: {e}")
         await db.rollback()
-
-    return await begin_session(db, user)
+        return await begin_session(db, user)
 
 
 @router.post("/logout", response_model=Message)
@@ -224,9 +234,9 @@ async def refresh_token(request: Request, db: DbSession):
 @router.post("/change-password", response_model=Message)
 async def change_password(db: DbSession, data: PasswordChange, current_user: User = Depends(get_current_user)):
     if user_has_local_password(current_user):
-        if not data.old_password or not verify_password(data.old_password, current_user.password_hash):
+        if not data.old_password or not await verify_password_async(data.old_password, current_user.password_hash):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="当前密码不正确")
-    current_user.password_hash = hash_password(data.new_password)
+    current_user.password_hash = await hash_password_async(data.new_password)
     await revoke_sessions(db, current_user.id)
     await db.commit()
     return {"message": "密码已成功修改"}
@@ -342,7 +352,7 @@ async def github_oauth_callback(
     next_path = sanitize_next_path(state_payload.get("next_path"))  # type: ignore[arg-type]
     code_verifier = str(state_payload.get("code_verifier") or "")
 
-    bind_user: User | None = None
+    bind_user_id: int | None = None
     if mode == "bind":
         auth_header = request.headers.get("Authorization") or ""
         if not auth_header.startswith("Bearer "):
@@ -361,6 +371,9 @@ async def github_oauth_callback(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="绑定请求与当前登录账号不一致，请重新发起绑定",
             )
+        bind_user_id = int(bind_user.id)
+        # End the read transaction so external GitHub HTTP calls never hold a DB pool connection.
+        await db.rollback()
 
     gh_token = await exchange_code_for_access_token(
         cfg,
@@ -374,9 +387,15 @@ async def github_oauth_callback(
     )
 
     if mode == "bind":
-        assert bind_user is not None
-        binding = await bind_github_to_user(db, bind_user, identity)
-        logger.info("User %s bound GitHub account @%s", bind_user.username, binding.provider_login)
+        assert bind_user_id is not None
+        reloaded_bind_user = (await db.execute(select(User).where(User.id == bind_user_id))).scalar_one_or_none()
+        if reloaded_bind_user is None or not reloaded_bind_user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="当前账号状态异常，请重新登录后再绑定",
+            )
+        binding = await bind_github_to_user(db, reloaded_bind_user, identity)
+        logger.info("User %s bound GitHub account @%s", reloaded_bind_user.username, binding.provider_login)
         return GitHubOAuthCallbackResponse(
             mode="bind",
             next_path=next_path,
@@ -385,7 +404,7 @@ async def github_oauth_callback(
         )
 
     enforce_allowed_orgs(cfg, identity)
-    user, created = await find_or_create_github_user(db, identity)
+    user, created = await find_or_create_github_user(db, identity, commit=False)
     try:
         db.add(
             UserLoginLog(
@@ -396,14 +415,22 @@ async def github_oauth_callback(
                 login_method="github",
             )
         )
-        await db.commit()
+        session_tokens = await begin_session(db, user, prune_expired=not created)
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="创建 GitHub 关联账号发生并发冲突，请重试登录",
+        ) from None
     except Exception as e:
         logger.warning("Failed to log GitHub login event: %s", e)
         await db.rollback()
+        user, created = await find_or_create_github_user(db, identity, commit=False)
+        session_tokens = await begin_session(db, user, prune_expired=not created)
 
     return GitHubOAuthCallbackResponse(
         mode="login",
-        **await begin_session(db, user),
+        **session_tokens,
         next_path=next_path,
         created=created,
         github_login=identity.login,

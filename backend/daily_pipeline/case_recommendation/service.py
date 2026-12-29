@@ -64,21 +64,29 @@ async def scope_settings(db: AsyncSession) -> dict:
     )
 
 
+def pre_daily_slot(policy, cron, now: datetime) -> tuple[datetime | None, datetime | None]:
+    if policy.strategy != "before_daily" or cron is None:
+        return None, None
+    next_run = schedule_trigger(*cron).get_next_fire_time(None, now.replace(tzinfo=UTC))
+    if next_run is None:
+        return None, None
+    scheduled_at = next_run.astimezone(UTC).replace(tzinfo=None)
+    scan_from = scheduled_at - timedelta(minutes=policy.leadMinutes)
+    return scheduled_at, scan_from
+
+
 def next_check(policy, cron, latest, now: datetime) -> tuple[bool, datetime | None]:
     if policy.strategy == "interval":
         return latest is None or (now - latest.checked_at).total_seconds() >= policy.intervalMinutes * 60, None
-    if cron is None:
+    scheduled_at, scan_from = pre_daily_slot(policy, cron, now)
+    if scheduled_at is None or scan_from is None:
         return False, None
-    next_run = schedule_trigger(*cron).get_next_fire_time(None, now.replace(tzinfo=UTC))
-    if next_run is None:
-        return False, None
-    scheduled_at = next_run.astimezone(UTC).replace(tzinfo=None)
-    scan_from = scheduled_at - timedelta(minutes=policy.leadMinutes)
-    # Older manual scans populated planned_for even before the scan window.
+    # A scan (scheduled or manual) that already ran inside [scan_from, scheduled_at)
+    # satisfies this pre-Daily slot, whereas an earlier manual scan must still be rechecked.
     already_checked = (
         latest is not None
-        and latest.planned_for == scheduled_at
         and latest.checked_at >= scan_from
+        and (latest.planned_for == scheduled_at or latest.requested_manually)
     )
     return now >= scan_from and not already_checked, scheduled_at
 
@@ -170,16 +178,29 @@ async def scan_recommendations(retry: ScanRetry | None = None, *, manual: bool =
             if manual:
                 raise RecommendationConflict("PR 推荐批次已更新，请重试")
             return
+        if manual:
+            current_policy = CaseRecommendationSchedule.model_validate_json(
+                current.get(CASE_RECOMMENDATION_SCHEDULE_KEY) or "{}"
+            )
+            current_schedule = await enabled_schedule(db, TRIGGER_TASK)
+            scheduled_at, scan_from = pre_daily_slot(current_policy, current_schedule, cutoff)
+            if scheduled_at is not None and scan_from is not None and cutoff >= scan_from:
+                planned_for = scheduled_at
+        else:
+            due_now, planned_for = next_check(policy, schedule, latest, cutoff)
+            if not due_now:
+                return
         current_prs = [(pull["number"], pull["sha"]) for pull in pulls]
         same_pulls = latest is not None and latest.catalog_path == path and current_prs == [
             (pull["number"], pull["sha"]) for pull in latest.pulls
         ]
         if same_pulls and (not manual or latest.status in ("queued", "running")):
             latest.checked_at = cutoff
+            if planned_for is not None:
+                latest.planned_for = planned_for
             if manual:
                 latest.requested_manually = True
                 return {"status": latest.status}
-            latest.planned_for = planned_for
             if latest.status == "completed":
                 latest.scanned_at = cutoff
             if planned_for is not None:

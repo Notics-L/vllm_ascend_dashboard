@@ -1,9 +1,10 @@
 """上游测试 API。"""
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
@@ -12,9 +13,22 @@ from upstream_test.service import UpstreamTestService
 
 router = APIRouter()
 
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
 
 class FeatureReviewRequest(BaseModel):
     feature: str = Field(min_length=1, max_length=120, description="要视察的特性，如 v1/messages")
+
+
+class ReportRisk(BaseModel):
+    risk: str = Field(min_length=1, max_length=500, description="风险描述")
+    owner: str = Field(min_length=1, max_length=100, description="责任人")
+    due_date: str = Field(min_length=1, max_length=50, description="计划完成时间")
+
+
+class ReportEmailRequest(BaseModel):
+    recipients: list[str] = Field(min_length=1, max_length=50, description="收件人邮箱")
+    risks: list[ReportRisk] = Field(default_factory=list, max_length=50, description="风险列表")
 
 
 @router.get("/overview")
@@ -126,3 +140,33 @@ async def trigger_sync(db: DbSession, _: CurrentAdminUser) -> dict[str, Any]:
         removed = await service.prune_history(keep=30)
         result["pruned"] = removed
     return result
+
+
+@router.post("/report-email")
+async def send_report_email(
+    body: ReportEmailRequest, db: DbSession, _: CurrentAdminUser
+) -> dict[str, Any]:
+    """把当前上游测试周报以邮件发送给指定收件人（管理员）。"""
+    recipients = [item.strip() for item in body.recipients if item.strip()]
+    if not recipients:
+        raise HTTPException(status_code=400, detail="请至少填写一个收件邮箱")
+    invalid = [item for item in recipients if not _EMAIL_RE.fullmatch(item)]
+    if invalid:
+        raise HTTPException(status_code=400, detail=f"邮箱格式不正确：{', '.join(invalid)}")
+    recipients = list(dict.fromkeys(recipients))
+    risks = [
+        {
+            "risk": item.risk.strip(),
+            "owner": item.owner.strip(),
+            "due_date": item.due_date.strip(),
+        }
+        for item in body.risks
+    ]
+    if any(not r["risk"] or not r["owner"] or not r["due_date"] for r in risks):
+        raise HTTPException(
+            status_code=400,
+            detail="风险的「风险」「责任人」「计划完成时间」都不能为空",
+        )
+    return await UpstreamTestService(db).send_report_email(
+        recipients=recipients, risks=risks
+    )

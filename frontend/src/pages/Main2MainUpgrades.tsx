@@ -100,7 +100,7 @@ function Summary({ kind, track, history }: {
   )
 }
 
-const pageSize = 5
+const pageSizes = [5, 10, 20, 30, 50]
 const limits = ['不足 24h', '24h 至不足 48h', '48h 至不足 96h', '96h 及以上']
 
 function Distribution({ rows, total, rollbacks, onTier }: {
@@ -145,8 +145,9 @@ function Distribution({ rows, total, rollbacks, onTier }: {
   )
 }
 
-function HistoryTable({ rows, tier, page, onPage, onLocate, onClear }: {
-  rows: UpgradeRecord[]; tier: number | null; page: number; onPage: (page: number) => void
+function HistoryTable({ rows, tier, page, pageSize, onPage, onLocate, onClear }: {
+  rows: UpgradeRecord[]; tier: number | null; page: number; pageSize: number
+  onPage: (page: number, size?: number) => void
   onLocate: (sha: string) => void; onClear: () => void
 }) {
   const pages = Math.ceil(rows.length / pageSize)
@@ -159,7 +160,18 @@ function HistoryTable({ rows, tier, page, onPage, onLocate, onClear }: {
           <h3>历史合入记录</h3><span className="m2m-muted">{rows.length} 条</span>
           {tier !== null && <button type="button" onClick={onClear} aria-label="清除档位筛选">{levels[tier]} ×</button>}
         </div>
-        {visible.some(timedUpgrade) && <span className="m2m-muted">点击档位可在图中定位</span>}
+        <div className="m2m-group m2m-muted">
+          {visible.some(timedUpgrade) && <span>点击档位可在图中定位</span>}
+          <label className="m2m-group">每页
+            <select aria-label="每页条数" value={pageSize} onChange={e => {
+              const size = Number(e.target.value)
+              // Keep the first visible record on the new page.
+              onPage(Math.floor(current * pageSize / size), size)
+            }}>
+              {pageSizes.map(size => <option key={size} value={size}>{size} 条</option>)}
+            </select>
+          </label>
+        </div>
       </div>
       <div className="m2m-scroll">
         <table aria-label="历史合入记录">
@@ -202,7 +214,7 @@ function HistoryTable({ rows, tier, page, onPage, onLocate, onClear }: {
         </table>
       </div>
       <div className="m2m-between">
-        <span className="m2m-muted">北京时间 · 每页 {pageSize} 条</span>
+        <span className="m2m-muted">北京时间</span>
         <div className="m2m-group">
           <button type="button" disabled={!current} onClick={() => onPage(current - 1)}>上一页</button>
           <span>{pages ? current + 1 : 0} / {pages}</span>
@@ -221,6 +233,7 @@ function History({ rows, syncedAt, complete }: { rows: UpgradeRecord[]; syncedAt
   const [custom, setCustom] = useState(() => recentDates(syncedAt, 30))
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState(pageSizes[0])
   const [tier, setTier] = useState<number | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
   const [guides, setGuides] = useState(guideDays.map(() => false))
@@ -311,7 +324,13 @@ function History({ rows, syncedAt, complete }: { rows: UpgradeRecord[]; syncedAt
       </section>
       <div ref={results} className="m2m-results">
         {invalid ? <Alert type="warning" showIcon message="请选择有效的合入日期范围" /> : table ? (
-          <HistoryTable rows={details} tier={tier} page={page} onPage={setPage} onClear={reset} onLocate={showChart} />
+          <HistoryTable rows={details} tier={tier} page={page} pageSize={pageSize}
+            onPage={(next, size = pageSize) => {
+              setPage(next)
+              setPageSize(size)
+              results.current?.scrollIntoView({ block: 'start' })
+            }}
+            onClear={reset} onLocate={showChart} />
         ) : (
           <>
             <Distribution rows={timed} total={matching.length} rollbacks={matching.filter(row => row.is_rollback).length}
