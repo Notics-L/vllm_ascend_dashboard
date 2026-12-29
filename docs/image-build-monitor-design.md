@@ -145,6 +145,8 @@ Workflow 菜单下拆分为三个独立入口：
 
 镜像卡片按来源展示 Docker 拉取命令，包括蓝区 SWR、绿区 Harbor、atlas_inference、quay.io、DaoCloud 和 NJU 镜像源。蓝区、绿区等内部来源通过 `image.monitor.registry.internal` 权限控制，后端在返回前过滤，未授权用户不会收到内部镜像地址。PR 预冒烟隔离构建会标注为 presmoke，不参与日构建归档。
 
+失败的镜像构建批次在总览和历史记录中会返回 `failure_summary`，包含 Job 汇总、失败 Job、失败步骤和每个失败 Job 的 GitHub 链接。日构建卡片在不存在 `build-info` 产物时优先展示构建失败原因，并关联已有的 AI 根因分析结果（`analysis`）。具备 `image.monitor.analyze` 权限的用户可在卡片中触发生成或重试分析，分析完成后结果会回写到总览和历史记录。
+
 预冒烟的 `--publish` 镜像与正式 nightly 镜像分开收集：正式构建读取 `build-info-run-*` 发布汇总；预冒烟构建读取 `build-info-image-*` 产物并识别 `-presmoke` 仓库，结合 merge Job 日志中的 `Adding patch tag` 记录判断唯一标签是否额外推送到 `atlas_inference`。预冒烟镜像只在执行记录的查看镜像弹窗中展示，不覆盖正式 nightly 稳定标签，也不进入日构建归档。
 
 ## 8. 调度与运维
@@ -162,6 +164,8 @@ Workflow 菜单下拆分为三个独立入口：
 重试事件写入 `image_build_monitor_retry_events`，区分 `auto`（监控自动触发）、`manual`（Actions 操作日志可归因）和 `external`（观察到 attempt 增长但无操作记录）。自动重试未耗尽前不发送最终失败邮件；成功或耗尽后的 attempt 变化会同步到执行记录和重跑记录。重试成功时同一 run 的更高 attempt 可恢复失败告警。
 
 告警邮件使用紧凑卡片布局，最大宽度 760px，展示异常统计、失败 Job 明细和自动重试次数。
+
+镜像构建目标的最新一次失败运行（24 小时内且未处于自动重试等待期）会由监控自动排队生成 AI 根因分析，`triggered_by=system:image-monitor-auto`。历史记录或超过窗口的失败批次不会自动调用 AI，由有分析权限的用户在日构建失败卡片中手动触发生成。自动触发开关与时间窗口分别为 `IMAGE_BUILD_MONITOR_AUTO_ANALYZE_ENABLED` 和 `IMAGE_BUILD_MONITOR_AUTO_ANALYZE_MAX_AGE_HOURS`。
 
 ## 9. 实施阶段
 

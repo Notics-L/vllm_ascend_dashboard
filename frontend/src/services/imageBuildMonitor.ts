@@ -330,6 +330,31 @@ export interface LineageBatch {
   all_green: boolean
   archived: boolean
   archive_id: number | null
+  failure_summary?: BuildFailureSummary | null
+  analysis?: RunAnalysis | null
+}
+
+export interface BuildFailureJob {
+  name: string
+  target?: string | null
+  os?: string | null
+  phase?: string | null
+  architecture?: string | null
+  status: string | null
+  url: string | null
+  failed_steps: Array<{
+    name: string
+    number?: number | null
+    status?: string | null
+    duration?: number | null
+  }>
+}
+
+export interface BuildFailureSummary {
+  status: string | null
+  message: string
+  failed_jobs: BuildFailureJob[]
+  job_summary: Record<string, number>
 }
 
 export interface LineageGroup {

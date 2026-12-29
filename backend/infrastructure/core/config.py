@@ -240,6 +240,8 @@ class Settings(BaseSettings):
     IMAGE_BUILD_MONITOR_ENABLED: bool = True
     IMAGE_BUILD_MONITOR_INTERVAL_MINUTES: int = 10
     IMAGE_BUILD_MONITOR_SYNC_REMOTE: bool = True
+    IMAGE_BUILD_MONITOR_AUTO_ANALYZE_ENABLED: bool = True
+    IMAGE_BUILD_MONITOR_AUTO_ANALYZE_MAX_AGE_HOURS: int = 24
 
     # 每日运行报告邮件推送配置（调度相关）
     REPORT_ENABLED: bool = True
