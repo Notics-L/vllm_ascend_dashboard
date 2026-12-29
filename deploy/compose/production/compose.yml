@@ -352,6 +352,7 @@ services:
       - CAPABILITIES=python
       - BUGFIX_KEY_FILE=/run/bugfix-ssh/deploy_key
       - BUGFIX_KNOWN_HOSTS=/run/bugfix-ssh/known_hosts
+      - BUGFIX_TOKEN_FILE=/run/bugfix-pat/token
       - CI_AUTO_FAILURE_ANALYSIS_MAX_CONCURRENT=${CI_AUTO_FAILURE_ANALYSIS_MAX_CONCURRENT:-2}
     command: python -m collector
     volumes:
@@ -361,6 +362,12 @@ services:
       - type: bind
         source: ${DASHBOARD_BUGFIX_SSH_DIR:-../../config-templates/bugfix-ssh}
         target: /run/bugfix-ssh
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DASHBOARD_BUGFIX_TOKEN_DIR:-../../config-templates/bugfix-pat}
+        target: /run/bugfix-pat
         read_only: true
         bind:
           create_host_path: false

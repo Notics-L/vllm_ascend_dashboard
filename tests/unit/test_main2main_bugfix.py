@@ -1,7 +1,9 @@
 """Local-only receiver, edit, IAM and closure checks using fictional records."""
 
 import asyncio
+import base64
 import json
+import subprocess
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -613,6 +615,114 @@ async def test_deploy_key_transport_is_read_only_and_audited(
     assert github_audit_records[0]["source"] == "main2main_bugfix_deploy_key"
     assert github_audit_records[0]["credential_source"] is None
     assert github_audit_records[0]["repository"] is None
+
+
+def https_source(monkeypatch, path):
+    monkeypatch.setenv("BUGFIX_AUTH_MODE", "https")
+    monkeypatch.setenv("BUGFIX_REPOSITORY", "example/dashboard")
+    monkeypatch.setenv("BUGFIX_BRANCH", "data/example")
+    monkeypatch.setenv("BUGFIX_TOKEN_FILE", str(path))
+    monkeypatch.setenv("BUGFIX_OFFLINE", "0")
+    monkeypatch.delenv("BUGFIX_KEY_FILE", raising=False)
+    monkeypatch.delenv("BUGFIX_KNOWN_HOSTS", raising=False)
+
+
+async def test_https_delivery_survives_move_and_rotation(tmp_path, monkeypatch, github_audit_records):
+    from infrastructure.clients import github_http
+    from main2main_bugfix import delivery
+
+    git = Mock()
+    monkeypatch.setattr(github_http.subprocess, "run", git)
+    monkeypatch.setattr(github_http, "wait_for_github_audit", asyncio.run)
+    monkeypatch.setattr(delivery, "read_tree", Mock(return_value="sample"))
+    monkeypatch.setenv("GIT_TRACE_CURL", "1")
+    monkeypatch.setenv("GITHUB_TOKEN", "unrelated")
+    remote = "https://github.com/example/dashboard.git"
+    for host, suffix in (("first", "one"), ("second", "one"), ("second", "two")):
+        path = tmp_path / host / "token"
+        path.parent.mkdir(exist_ok=True)
+        token = "github_pat_" + suffix
+        path.write_text(token + "\n")
+        https_source(monkeypatch, path)
+        git.reset_mock()
+        assert await asyncio.to_thread(delivery.fetch) == "sample"
+        check, init, fetch = git.call_args_list
+        assert check.args[0][1] == "check-ref-format" and "--bare" in init.args[0]
+        assert fetch.args[0][-2:] == [remote, "refs/heads/data/example"]
+        assert "--no-recurse-submodules" in fetch.args[0]
+        env = fetch.kwargs["env"]
+        assert env["GIT_ALLOW_PROTOCOL"] == "https" and env["GIT_TERMINAL_PROMPT"] == "0"
+        assert not {"GIT_TRACE_CURL", "GITHUB_TOKEN", "GIT_SSH_COMMAND", "DATABASE_URL"} & env.keys()
+        config = {
+            env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"]
+            for i in range(int(env["GIT_CONFIG_COUNT"]))
+        }
+        expected = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        assert config[f"http.{remote}.extraHeader"] == f"Authorization: Basic {expected}"
+        assert config["credential.helper"] == "" and config["http.followRedirects"] == "false"
+        outside = repr((check, init, fetch.args, github_audit_records))
+        assert expected not in outside and token not in outside
+        record = github_audit_records[-1]
+        assert record["source"] == "main2main_bugfix_https_pat"
+        assert record["result"] == "success" and record["repository"] is None
+        assert record["credential_source"] is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [None, "", "wrong-type", "github_pat_a\nsecond", "github_pat_" + "a" * 520],
+    ids=["missing", "empty", "wrong-type", "multiple-lines", "oversized"],
+)
+async def test_https_invalid_secret_never_falls_back(tmp_path, monkeypatch, content):
+    from main2main_bugfix import delivery
+
+    path = tmp_path / "token"
+    if content is not None:
+        path.write_text(content)
+    https_source(monkeypatch, path)
+    monkeypatch.setenv("BUGFIX_KEY_FILE", str(path))
+    monkeypatch.setenv("BUGFIX_KNOWN_HOSTS", str(path))
+    git = Mock()
+    monkeypatch.setattr(subprocess, "run", git)
+    with pytest.raises(ValueError):
+        delivery.fetch()
+    git.assert_not_called()
+
+
+async def test_invalid_auth_mode_rejected_before_git(monkeypatch):
+    from main2main_bugfix import delivery
+
+    monkeypatch.setenv("BUGFIX_OFFLINE", "0")
+    monkeypatch.setenv("BUGFIX_REPOSITORY", "example/dashboard")
+    monkeypatch.setenv("BUGFIX_BRANCH", "data/example")
+    monkeypatch.setenv("BUGFIX_AUTH_MODE", "http")
+    git = Mock()
+    monkeypatch.setattr(subprocess, "run", git)
+    with pytest.raises(ValueError, match="authentication mode"):
+        delivery.fetch()
+    git.assert_not_called()
+
+
+async def test_https_fetch_failure_preserves_edits(
+    tmp_path, factory, monkeypatch, github_audit_records
+):
+    from infrastructure.clients import github_http
+
+    seed(tmp_path)
+    await sync.receive(factory, tmp_path)
+    await write(factory, 1, owner="saved")
+    path = tmp_path / "token"
+    path.write_text("github_pat_" + "fixture")
+    https_source(monkeypatch, path)
+    git = Mock(side_effect=[None, None, subprocess.CalledProcessError(128, "git")])
+    monkeypatch.setattr(subprocess, "run", git)
+    monkeypatch.setattr(github_http, "wait_for_github_audit", asyncio.run)
+    with pytest.raises(RuntimeError, match="已保留原数据"):
+        await sync.receive(factory)
+    assert git.call_count == 3 and github_audit_records[-1]["result"] == "failed"
+    async with factory() as db:
+        assert (await db.get(Item, 1)).owner == "saved"
+        assert (await db.get(SyncState, 1)).last_failure_at is not None
 
 
 async def test_offline_mode_never_fetches(monkeypatch):

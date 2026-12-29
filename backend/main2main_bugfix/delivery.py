@@ -76,7 +76,9 @@ def fetch() -> Feed:
             cwd=str(cwd),
             repository=os.environ["BUGFIX_REPOSITORY"],
             branch=os.environ["BUGFIX_BRANCH"],
-            key_file=os.environ["BUGFIX_KEY_FILE"],
-            hosts_file=os.environ["BUGFIX_KNOWN_HOSTS"],
+            auth_mode=os.getenv("BUGFIX_AUTH_MODE", "ssh"),
+            token_file=os.getenv("BUGFIX_TOKEN_FILE", ""),
+            key_file=os.getenv("BUGFIX_KEY_FILE", ""),
+            hosts_file=os.getenv("BUGFIX_KNOWN_HOSTS", ""),
         )
         return read_tree(cwd, Path(tmp) / "data", "FETCH_HEAD")
