@@ -22,6 +22,7 @@ import {
   getLineage,
   listArchives,
   type ArchiveRecord,
+  type BuildFailureSummary,
   type LineageBatch,
   type LineageGroup,
   type LineageSmokeRun,
@@ -309,6 +310,73 @@ function ArchiveBadge({ archived, allGreen, buildStatus }: {
   return <Tag>配套未完成</Tag>
 }
 
+function BuildFailurePanel({ summary }: { summary: BuildFailureSummary }) {
+  const failedSteps = summary.failed_jobs.reduce(
+    (total, job) => total + (job.failed_steps?.length || 0),
+    0,
+  )
+  return (
+    <div
+      style={{
+        border: '1px solid #ffd6d6',
+        background: '#fff7f7',
+        borderRadius: 8,
+        padding: '12px 14px',
+        marginBottom: 12,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <Text strong style={{ color: '#c92a2a', fontSize: 14 }}>构建失败原因</Text>
+        <Tag color="error">{statusLabel(summary.status)}</Tag>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          {summary.failed_jobs.length} 个失败 Job
+          {failedSteps > 0 ? ` · ${failedSteps} 个失败步骤` : ''}
+        </Text>
+      </div>
+      <div style={{ marginTop: 8, fontSize: 13, lineHeight: 1.8, color: '#475467' }}>
+        {summary.message}
+      </div>
+      {summary.failed_jobs.length > 0 && (
+        <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+          {summary.failed_jobs.map((job, index) => (
+            <div
+              key={`${job.name}-${index}`}
+              style={{
+                borderTop: '1px solid #ffe3e3',
+                paddingTop: 8,
+                minWidth: 0,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Text strong style={{ fontSize: 13 }}>{job.name}</Text>
+                <Tag color="error">{statusLabel(job.status)}</Tag>
+                {job.url && (
+                  <Button
+                    size="small"
+                    type="link"
+                    icon={<LinkOutlined />}
+                    href={job.url}
+                    target="_blank"
+                    style={{ padding: 0, height: 'auto' }}
+                  >
+                    GitHub Job
+                  </Button>
+                )}
+              </div>
+              {job.failed_steps?.length > 0 && (
+                <div style={{ marginTop: 4, fontSize: 12, color: '#667085', lineHeight: 1.7 }}>
+                  失败步骤：
+                  {job.failed_steps.map((step) => step.name).join(' / ')}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function mapGateGlyphStatus(status: string | null | undefined, success?: boolean): GeometricStatus {
   const value = (status || '').toLowerCase()
   if (success || value === 'success' || value === 'completed') return 'verified'
@@ -517,6 +585,7 @@ function BatchCard({ batch, group, archivedAt, defaultOpen = false }: BatchCardP
   const [open, setOpen] = useState(defaultOpen)
   const publication = batch.publication
   const images = publication?.images || []
+  const failureSummary = batch.failure_summary
   return (
     <Card
       key={`${group.build_target_id}-${batch.build_run.github_run_id}`}
@@ -603,12 +672,16 @@ function BatchCard({ batch, group, archivedAt, defaultOpen = false }: BatchCardP
           </Text>
         ) : (
           <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
-            {publication?.error || '暂未获取到镜像发布汇总'}
+            {failureSummary
+              ? '构建失败，未生成镜像发布汇总'
+              : publication?.error || '暂未获取到镜像发布汇总'}
           </Text>
         )}
       </div>
       {images.length > 0 ? (
         <ImageReferences images={images} />
+      ) : failureSummary ? (
+        <BuildFailurePanel summary={failureSummary} />
       ) : (
         <Alert
           type="info"

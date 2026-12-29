@@ -1264,6 +1264,7 @@ class ImageBuildMonitorService:
         now = datetime.now(UTC)
         start = now - timedelta(days=days)
         items: list[dict[str, Any]] = []
+        failure_remote_budget = 4
         for build_target, build_wf in builds:
             children = children_by_parent.get(int(build_target.id), [])
             runs = (
@@ -1330,6 +1331,16 @@ class ImageBuildMonitorService:
                 )
                 publication_ready = publication is not None and publication.status == "published"
                 archive = archive_by_run.get(run.github_run_id)
+                failure_summary = None
+                if (run.status or "").lower() in {"failure", "timed_out", "startup_failure"}:
+                    allow_remote = failure_remote_budget > 0
+                    failure_summary = await self._build_failure_summary(
+                        build_wf,
+                        run,
+                        allow_remote=allow_remote,
+                    )
+                    if allow_remote:
+                        failure_remote_budget -= 1
                 batches.append(
                     {
                         "archive_date": (
@@ -1357,6 +1368,7 @@ class ImageBuildMonitorService:
                             publication,
                             include_internal=include_internal,
                         ),
+                        "failure_summary": failure_summary,
                         "smoke_runs": [
                             filter_smoke_binding(
                                 item,
@@ -1506,6 +1518,7 @@ class ImageBuildMonitorService:
         }
 
         items: list[dict[str, Any]] = []
+        failure_remote_budget = 6
         for entry in page_entries:
             build_target = entry["target"]
             build_wf = entry["workflow"]
@@ -1524,6 +1537,16 @@ class ImageBuildMonitorService:
             archive = archive_map.get(
                 (int(build_target.id), int(run.github_run_id))
             )
+            failure_summary = None
+            if (run.status or "").lower() in {"failure", "timed_out", "startup_failure"}:
+                allow_remote = failure_remote_budget > 0
+                failure_summary = await self._build_failure_summary(
+                    build_wf,
+                    run,
+                    allow_remote=allow_remote,
+                )
+                if allow_remote:
+                    failure_remote_budget -= 1
             items.append(
                 {
                     "group": {
@@ -1573,6 +1596,7 @@ class ImageBuildMonitorService:
                             publication,
                             include_internal=include_internal,
                         ),
+                        "failure_summary": failure_summary,
                         "smoke_runs": [
                             filter_smoke_binding(
                                 item,
@@ -1876,6 +1900,50 @@ class ImageBuildMonitorService:
             for job in jobs
             if str(job.get("conclusion") or job.get("status") or "").lower() in FAILED_STATUSES
         ]
+
+    async def _build_failure_summary(
+        self,
+        wf: ReleaseWorkflow,
+        run: ReleaseBuildRun,
+        *,
+        allow_remote: bool = True,
+    ) -> dict[str, Any] | None:
+        status = (run.status or "").lower()
+        if status not in FAILED_STATUSES and status != "timed_out":
+            return None
+        failed_jobs = await self._failed_jobs_for_run(
+            wf,
+            run,
+            allow_remote=allow_remote,
+        )
+        job_summary = self._parse_job_summary(run.conclusion_summary)
+        parts: list[str] = []
+        for job in failed_jobs[:6]:
+            name = str(job.get("name") or "未命名 Job")
+            job_status = str(job.get("status") or "-")
+            steps = "、".join(
+                str(step.get("name") or "-")
+                for step in (job.get("failed_steps") or [])
+                if step.get("name")
+            )
+            part = f"{name}[{job_status}]"
+            if steps:
+                part += f" 失败步骤：{steps}"
+            parts.append(part)
+        if len(failed_jobs) > 6:
+            parts.append(f"另有 {len(failed_jobs) - 6} 个失败 Job")
+        message = "；".join(parts)
+        if not message:
+            message = (
+                f"run #{run.github_run_id} 执行失败"
+                f"（状态 {run.status}，分支 {run.branch or '-'}）"
+            )
+        return {
+            "status": run.status,
+            "message": message,
+            "failed_jobs": failed_jobs[:10],
+            "job_summary": job_summary,
+        }
 
     async def get_alert_detail(self, alert_id: int) -> dict[str, Any] | None:
         alert = await self.db.get(ImageBuildAlert, alert_id)
