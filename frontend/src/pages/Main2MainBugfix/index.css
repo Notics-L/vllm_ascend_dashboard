@@ -1,0 +1,439 @@
+.bf-page {
+  gap: 12px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.bf-page .ws-section-card {
+  padding: 14px 16px;
+  gap: 10px;
+}
+.bf-heading,
+.bf-actions,
+.bf-page form,
+.bf-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bf-page .bf-toolbar h3 {
+  margin: 0;
+}
+.bf-page .bf-toolbar {
+  align-items: flex-start;
+}
+.bf-heading,
+.bf-actions {
+  flex-wrap: wrap;
+}
+.bf-toolbar small {
+  display: block;
+  margin-top: 4px;
+}
+.bf-sync-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+.bf-sync-badge[data-enabled='true'] {
+  background: var(--success-surface);
+  color: var(--status-success);
+}
+.bf-page small,
+.bf-page code,
+.bf-page .bf-link {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+.bf-page .bf-link,
+.bf-areas button {
+  display: block;
+  background: none;
+  padding: 0;
+  border: 0;
+  text-align: start;
+  cursor: pointer;
+  color: var(--brand-text);
+  font: inherit;
+}
+.bf-page .bf-link:hover {
+  text-decoration: underline;
+}
+.bf-page .bf-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.22fr 1fr 1.45fr;
+  gap: 0;
+  padding-inline: 0;
+}
+.bf-metrics > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 0 18px;
+  line-height: 1.55;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.bf-metrics > div + div {
+  border-inline-start: 1px solid var(--hairline);
+}
+.bf-metrics b {
+  font-size: 24px;
+  font-weight: 650;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+.bf-metrics strong {
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+.bf-metrics > div:nth-child(2) b,
+.bf-page .ws-section-title .anticon {
+  color: var(--brand-600);
+}
+.bf-distributions,
+.bf-tiles,
+.bf-filters {
+  display: grid;
+  gap: 8px;
+}
+.bf-distributions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.bf-tiles {
+  grid-template-columns: repeat(2, 1fr) 1.18fr 0.9fr;
+}
+.bf-page [data-tone] {
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 7%, var(--surface-raised));
+  border: 1px solid color-mix(in srgb, var(--tone) 24%, transparent);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.bf-page [data-tone='0'] {
+  --tone: var(--status-success);
+}
+.bf-page [data-tone='1'] {
+  --tone: var(--brand-text);
+}
+.bf-page [data-tone='2'] {
+  --tone: var(--status-danger);
+}
+.bf-page [data-tone='3'] {
+  --tone: var(--status-warning);
+}
+.bf-tiles button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  text-align: start;
+  line-height: 1.4;
+  min-height: 36px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.bf-tiles button small {
+  color: inherit;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.bf-tiles b {
+  font-size: 15px;
+  font-weight: 650;
+}
+.bf-tiles button:hover,
+.bf-tiles button[aria-pressed='true'] {
+  border-color: currentColor;
+}
+.bf-tiles button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.bf-page .ws-section-title > span[aria-live],
+.bf-areas span {
+  color: var(--brand-text);
+  background: var(--surface-active);
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-weight: 500;
+}
+.bf-page form .ant-input-prefix {
+  color: var(--text-tertiary);
+  margin-right: 7px;
+}
+.bf-filters {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.bf-filters .ant-select {
+  width: 100%;
+  min-width: 0;
+}
+.bf-filters .ant-select-selection-placeholder {
+  color: var(--text-secondary);
+}
+.bf-page table {
+  width: 100%;
+  min-width: 930px;
+  text-align: start;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.bf-page th,
+.bf-page td {
+  padding: 11px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--hairline);
+}
+.bf-page th {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding-block: 9px;
+}
+.bf-page td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.bf-page tbody tr:hover {
+  background: var(--surface-hover);
+}
+.bf-page td:first-child > * {
+  display: block;
+  margin-bottom: 4px;
+}
+.bf-date {
+  white-space: nowrap;
+  letter-spacing: -0.2px;
+}
+.bf-page td .bf-link {
+  font-size: 14px;
+  font-weight: 650;
+}
+.bf-page td strong {
+  font-weight: 600;
+}
+.bf-areas button {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.bf-areas button:hover span {
+  text-decoration: underline;
+}
+.bf-areas span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.bf-page summary {
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.bf-page summary::before {
+  content: '▸';
+  margin-right: 5px;
+  color: var(--brand-text);
+}
+.bf-page details[open] summary::before {
+  content: '▾';
+}
+.bf-page details[open] summary {
+  display: block;
+  white-space: pre-wrap;
+}
+.bf-page details:not([open]) summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bf-tag {
+  display: inline-block;
+  padding: 3px 7px;
+}
+.bf-page td input,
+.bf-page select {
+  width: 100%;
+  font-size: 12px;
+  min-height: 27px;
+  padding-inline: 6px;
+}
+.bf-page select {
+  cursor: pointer;
+}
+.bf-page select option {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+.bf-closure {
+  display: grid;
+  gap: 5px;
+}
+.bf-save small {
+  font-size: 11px;
+}
+.bf-closure [role='alert'] {
+  color: var(--status-danger);
+  font-size: 12px;
+}
+.bf-page .ant-pagination {
+  justify-content: end;
+}
+.bf-value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bf-history {
+  padding: 12px 4px;
+}
+@container ws-scope (max-width: 1250px) {
+  .bf-tiles button {
+    padding-inline: 6px;
+  }
+  .bf-tiles button small {
+    display: block;
+    font-size: 10px;
+  }
+  .bf-metrics > div {
+    padding-inline: 12px;
+  }
+}
+@container ws-scope (max-width: 1100px) {
+  .bf-date {
+    font-size: 11px;
+  }
+  .bf-page .bf-metrics > div {
+    padding-inline: 9px;
+  }
+  .bf-tiles {
+    gap: 5px;
+    grid-template-columns: 1fr 1.27fr 1.05fr 0.85fr;
+  }
+  .bf-tiles button {
+    padding-inline: 5px;
+  }
+  .bf-tiles b {
+    font-size: 13px;
+  }
+  .bf-page th,
+  .bf-page td {
+    padding-inline: 5px;
+  }
+  .bf-list {
+    --bf-title: 19%;
+    --bf-conclusion: 10%;
+    --bf-status: 11%;
+  }
+  .bf-tag {
+    padding-inline: 4px;
+  }
+  .bf-page select {
+    padding-inline: 3px;
+  }
+}
+@container ws-scope (max-width: 963px) {
+  .bf-page .bf-metrics {
+    grid-template-columns: repeat(3, 1fr);
+    row-gap: 14px;
+  }
+  .bf-metrics > div:nth-child(4) {
+    border: 0;
+  }
+  .bf-distributions {
+    grid-template-columns: 1fr;
+  }
+  .bf-tiles button small {
+    display: inline;
+  }
+  .bf-tiles b {
+    font-size: 15px;
+  }
+}
+@container ws-scope (max-width: 760px) {
+  .bf-actions {
+    gap: 6px;
+  }
+  .bf-actions .ant-btn {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .bf-page .ws-section-card {
+    padding: 12px;
+  }
+  .bf-page .bf-metrics {
+    grid-template-columns: repeat(2, 1fr);
+    padding-inline: 0;
+  }
+  .bf-metrics > div:nth-child(odd) {
+    border: 0;
+  }
+  .bf-metrics > div:nth-child(even) {
+    border-left: 1px solid var(--hairline);
+  }
+  .bf-metrics strong {
+    font-size: 12px;
+  }
+  .bf-filters,
+  .bf-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bf-filters > :last-child {
+    grid-column: 1/-1;
+  }
+  .bf-page table,
+  .bf-page tbody {
+    display: block;
+    min-width: 0;
+  }
+  .bf-page thead {
+    display: none;
+  }
+  .bf-page tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding-block: 14px;
+    border-top: 1px solid var(--hairline);
+  }
+  .bf-page td {
+    display: block;
+    grid-column: 1/-1;
+    padding: 0;
+    border: 0;
+  }
+  .bf-page td[data-label]:not(:last-child) {
+    grid-column: auto;
+  }
+  .bf-page td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--text-tertiary);
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .bf-page td:first-child {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+}
+@container ws-scope (max-width: 380px) {
+  .bf-actions .ant-btn {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+}

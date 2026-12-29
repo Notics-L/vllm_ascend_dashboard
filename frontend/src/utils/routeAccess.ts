@@ -4,9 +4,10 @@ import communityPages from '../communityPages.json'
 
 export type Can = (code: string) => boolean
 
-export function permissionCheck(codes: unknown): Can {
+export function permissionCheck(codes: unknown, authenticated = false): Can {
   const granted = new Set<string>(Array.isArray(codes) ? codes : [])
-  return code => granted.has(code)
+  // Session status comes from the current user, never from an assigned grant.
+  return code => code === 'session.authenticated' ? authenticated : granted.has(code)
 }
 
 const menu = new Map(Object.entries(menuPermissions))
@@ -70,8 +71,11 @@ export function canVisit(target: string, can: Can): boolean {
   return can(menuPermissions[owner]) && required.every(can)
 }
 
+// 登录即可访问的页面只作为兜底，不抢占已有授权页面的默认入口。
+export function preferredLanding(paths: (string | undefined)[]): string | undefined {
+  return paths.find(path => path && menu.get(path) !== 'session.authenticated') ?? paths.find(Boolean)
+}
+
 export function firstAllowedPage(can: Can, group = ''): string | undefined {
-  for (const path of menu.keys()) {
-    if (path.startsWith(group + '/') && canVisit(path, can)) return path
-  }
+  return preferredLanding([...menu.keys()].filter(path => path.startsWith(group + '/') && canVisit(path, can)))
 }

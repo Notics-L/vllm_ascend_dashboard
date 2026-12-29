@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getNavigation } from '../components/navigation'
+import { getNavigation, getSectionTarget } from '../components/navigation'
 import { flattenNavigationCommands } from '../components/commandShortcuts'
 import menu from '../permissions.json'
 import communityPages from '../communityPages.json'
@@ -26,7 +26,7 @@ describe('workspace authorization', () => {
     const primary = Object.keys(menu).filter(path => path !== '/image-build-overview')
     expect(entries.filter(entry => entry.path !== '/logs').map(entry => entry.path)).toEqual(primary.flatMap(views))
     for (const [path, code] of Object.entries(menu)) {
-      const can = permissionCheck([code])
+      const can = path === '/main2main/bugfix' ? permissionCheck([], true) : permissionCheck([code])
       const landing = code === 'image.monitor.read' ? '/image-build-monitor' : path
       expect(flattenNavigationCommands(getNavigation(can)).map(entry => entry.path)).toEqual(views(landing))
       expect(firstAllowedPage(can)).toBe(landing)
@@ -56,6 +56,33 @@ describe('workspace authorization', () => {
     expect(firstAllowedPage(can, '/daily-pipeline')).toBeUndefined()
     expect(firstAllowedPage(can, '/main2main')).toBeUndefined()
     expect(firstAllowedPage(permissionCheck(['main2main.read']), '/main2main')).toBe('/main2main/upgrades')
+  })
+
+  it('opens Bugfix for active sessions without granting Main2Main upgrades or other pages', () => {
+    const bugfix = permissionCheck([], true)
+    expect(firstAllowedPage(bugfix)).toBe('/main2main/bugfix')
+    expect(firstAllowedPage(bugfix, '/main2main')).toBe('/main2main/bugfix')
+    expect(canVisit('/main2main/bugfix', bugfix)).toBe(true)
+    expect(canVisit('/main2main/upgrades', bugfix)).toBe(false)
+    expect(flattenNavigationCommands(getNavigation(bugfix)).map(entry => entry.path)).toEqual(['/main2main/bugfix'])
+    expect(canVisit('/main2main/bugfix/other', bugfix)).toBe(false)
+    expect(canVisit('/main2main/bugfix', permissionCheck(['session.authenticated']))).toBe(false)
+    const member = permissionCheck(['main2main.read'], true)
+    expect(firstAllowedPage(member, '/main2main')).toBe('/main2main/upgrades')
+    expect(canVisit('/main2main/bugfix?q=123', member)).toBe(true)
+  })
+
+  it.each([
+    ['model.read', '/models', '/main2main/bugfix'],
+    ['release.read', '/release-management', '/release-management'],
+    ['contributor.summary', '/contributor-board', '/contributor-board'],
+  ])('preserves the home and delivery defaults for %s while honoring history', (grant, home, target) => {
+    const can = permissionCheck([grant], true)
+    const delivery = getNavigation(can).find(section => section.key === 'delivery')!
+    expect(firstAllowedPage(can)).toBe(home)
+    expect(getSectionTarget(delivery, can)).toBe(target)
+    const remembered = '/main2main/bugfix?q=123'
+    expect(getSectionTarget(delivery, can, remembered)).toBe(remembered)
   })
 
   it.each([

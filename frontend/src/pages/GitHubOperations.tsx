@@ -21,6 +21,8 @@ const results = {
   failed: { label: '失败', color: 'red' },
 }
 const sources: Record<string, string> = {
+  main2main_bugfix_deploy_key: 'Bugfix 数据同步 · Deploy Key',
+  main2main_bugfix: 'Bugfix 闭环核验',
   github_client: '通用 GitHub 客户端',
   github_api: 'GitHub REST',
   system_config: '系统配置',
@@ -115,7 +117,7 @@ const columns: ProColumns<GitHubOperation>[] = [
     width: 175,
     render: (_, row) => <span className="github-operation-mono">{timeFormat.format(new Date(row.occurred_at))}</span>,
   },
-  { title: 'Token 来源', dataIndex: 'credential_source', width: 150, render: (_, row) => row.credential_source ? credentialSources[row.credential_source] : '—' },
+  { title: 'Token 来源', dataIndex: 'credential_source', width: 150, render: (_, row) => row.credential_source ? credentialSources[row.credential_source] ?? row.credential_source : '—' },
   { title: '模块', dataIndex: 'source', width: 140, render: (_, row) => sources[row.source] ?? row.source },
   { title: '操作人', dataIndex: 'actor', width: 115, ellipsis: true, render: (_, row) => row.actor ?? (processes[row.process] || row.process) },
   { title: '操作', key: 'action', ellipsis: true, render: (_, row) => describeOperation(row) },

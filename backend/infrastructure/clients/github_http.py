@@ -7,6 +7,7 @@ import base64
 import logging
 import os
 import re
+import shlex
 import subprocess
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
@@ -132,11 +133,12 @@ class GitHubAsyncClient(httpx.AsyncClient):
 
 
 @contextmanager
-def _audit_github_git(source: str, repository: str, credential: GitHubCredential, command: str):
-    target = _redact(repository, credential._github_token)
+def _audit_github_git(source: str, repository: str, credential: GitHubCredential | None, command: str):
+    target = _redact(repository, credential._github_token) if credential is not None else "[private]"
     attempt = wait_for_github_audit(begin_github_operation(
         source=source,
-        credential_source=credential.source,
+        # A Deploy Key has no Token source. Legacy audit readers accept NULL.
+        credential_source=credential.source if credential is not None else None,
         method=command.upper(),
         endpoint=f"/{target}.git"[:512],
         repository=target if _REPOSITORY.fullmatch(f"/repos/{target}") else None,
@@ -173,6 +175,70 @@ def github_git_environment() -> dict[str, str]:
         GIT_CONFIG_VALUE_1="",
     )
     return env
+
+
+def fetch_private_delivery(
+    *, cwd: str, repository: str, branch: str, key_file: str, hosts_file: str
+) -> None:
+    """Fetch one configured branch into an empty, disposable bare repository. No checkout."""
+    if not _REPOSITORY.fullmatch(f"/repos/{repository}") or repository.split("/")[-1] in {
+        ".",
+        "..",
+    }:
+        raise ValueError("Invalid delivery repository")
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", branch):
+        raise ValueError("Invalid delivery branch")
+    if any(not os.path.isabs(path) or not os.path.isfile(path) for path in (key_file, hosts_file)):
+        raise ValueError("Missing delivery configuration")
+    env = {
+        "PATH": os.defpath + os.pathsep + os.environ.get("PATH", ""),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_SSH_VARIANT": "ssh",
+        "GIT_ALLOW_PROTOCOL": "ssh",
+        "GIT_SSH_COMMAND": shlex.join(
+            [
+                "ssh",
+                "-F",
+                os.devnull,
+                "-i",
+                key_file,
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "IdentityAgent=none",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "UpdateHostKeys=no",
+                "-o",
+                "GlobalKnownHostsFile=" + os.devnull,
+                "-o",
+                "UserKnownHostsFile=" + hosts_file,
+            ]
+        ),
+    }
+
+    def run(*args: str) -> None:
+        subprocess.run(
+            ["git", *args], cwd=cwd, env=env, capture_output=True, check=True, timeout=180
+        )
+
+    ref = f"refs/heads/{branch}"
+    run("check-ref-format", ref)
+    run("init", "--bare", "--template=")
+    with _audit_github_git("main2main_bugfix_deploy_key", repository, None, "fetch"):
+        run(
+            "fetch",
+            "--depth=1",
+            "--no-tags",
+            "--no-recurse-submodules",
+            f"git@github.com:{repository}.git",
+            ref,
+        )
 
 
 def run_github_git(

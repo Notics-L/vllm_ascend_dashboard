@@ -61,7 +61,7 @@ async def github_audit_writer(process: str) -> AsyncIterator[None]:
 async def begin_github_operation(
     *,
     source: str,
-    credential_source: CredentialSource,
+    credential_source: CredentialSource | None,
     method: str,
     endpoint: str,
     repository: str | None,

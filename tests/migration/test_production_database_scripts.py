@@ -106,6 +106,7 @@ def test_collector_purge_permissions_are_table_scoped():
         "daily_failure_records",
         "nightly_test_cases",
         "ci_run_inputs_cache",
+        "main2main_bugfix_closure_checks",
     }
 
 

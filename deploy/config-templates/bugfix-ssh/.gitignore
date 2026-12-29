@@ -1,0 +1,3 @@
+# Empty mount for disabled sync. Supply real files outside the checkout.
+*
+!.gitignore
