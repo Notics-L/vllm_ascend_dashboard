@@ -699,6 +699,7 @@
   "GET /api/v1/upstream-test/feature-review/hot": "upstream.read",
   "POST /api/v1/upstream-test/feature-review": "upstream.review",
   "POST /api/v1/upstream-test/sync": "upstream.sync",
+  "POST /api/v1/upstream-test/report-email": "upstream.email",
   "POST /api/v1/users/import/parse": "iam.user.import",
   "POST /api/v1/users/import/preview": "iam.user.import",
   "POST /api/v1/users/import/execute": "iam.user.import",

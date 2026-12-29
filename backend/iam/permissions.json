@@ -202,6 +202,7 @@
   {"code":"upstream.read","name":"查看上游测试","feature":"上游测试","level":"O","description":"详情随本页，评审与同步独立","requires":[]},
   {"code":"upstream.review","name":"执行特性评审","feature":"上游测试","level":"D","description":"另选此项，需所属功能可见","requires":["upstream.read"]},
   {"code":"upstream.sync","name":"同步上游数据","feature":"上游测试","level":"O","description":"需所属功能可见，保留对象限制","requires":["upstream.read"]},
+  {"code":"upstream.email","name":"发送上游测试邮件","feature":"上游测试","level":"O","description":"发送上游测试周报邮件，需所属功能可见","requires":["upstream.read"]},
   {"code":"issue.read","name":"查看Issue 看板","feature":"Issue 看板","level":"O","description":"仅看 Issue，不能触发 Daily 处置","requires":[]},
   {"code":"code.read","name":"查看代码健康","feature":"代码健康","level":"O","description":"源文件细节、导出、清理分别控制","requires":[]},
   {"code":"code.upload","name":"上传快照","feature":"代码健康","level":"M","description":"仅运维及超管，执行前核验对象","requires":["code.read"]},
