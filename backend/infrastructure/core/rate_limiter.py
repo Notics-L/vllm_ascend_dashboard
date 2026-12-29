@@ -7,6 +7,8 @@ from infrastructure.core.config import settings
 logger = logging.getLogger(__name__)
 
 _rate_store: dict[str, list[float]] = defaultdict(list)
+_PURGE_INTERVAL_SECONDS = 60.0
+_last_purge_at: float = 0.0
 
 RATE_LIMITS = {
     "register": {"max_requests": 30, "window_seconds": 3600},
@@ -41,7 +43,10 @@ def check_rate_limit(ip_address: str, action: str) -> None:
     now = time.time()
     window = config["window_seconds"]
     max_req = _resolve_max_requests(action, config["max_requests"])
-    _purge_expired(now)
+    global _last_purge_at
+    if now - _last_purge_at >= _PURGE_INTERVAL_SECONDS:
+        _purge_expired(now)
+        _last_purge_at = now
     timestamps = _rate_store[key]
     timestamps[:] = [t for t in timestamps if now - t < window]
     if len(timestamps) >= max_req:

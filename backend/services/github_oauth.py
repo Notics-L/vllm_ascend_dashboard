@@ -10,11 +10,13 @@ import asyncio
 import base64
 import hashlib
 import logging
+import os
 import re
 import secrets
+import time
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlencode, urlparse
@@ -59,8 +61,113 @@ _OAUTH_TRANSIENT_READ_ERRORS = (
     httpx.ReadTimeout,
     httpx.RemoteProtocolError,
 )
+_OAUTH_CONFIG_CACHE_TTL_SECONDS = 30.0
+_OAUTH_HTTP_LIMITS = httpx.Limits(
+    max_connections=300,
+    max_keepalive_connections=100,
+    keepalive_expiry=30.0,
+)
+_OAUTH_HTTP_TIMEOUT = httpx.Timeout(15.0, connect=8.0)
+_REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+_REAL_GITHUB_ASYNC_CLIENT = GitHubAsyncClient
+_PROXY_ENV_KEYS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+)
 
 _USERNAME_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+
+
+class _SharedPoolTransport(httpx.AsyncBaseTransport):
+    """Share an underlying AsyncClient's TCP/TLS connection pools without sharing cookies/headers."""
+
+    def __init__(self, pool_client: httpx.AsyncClient) -> None:
+        self._pool_client = pool_client
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        transport = self._pool_client._transport_for_url(request.url)
+        return await transport.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        # Lifecycle is managed explicitly via close_github_oauth_http_clients().
+        return None
+
+
+_oauth_config_cache: dict[int, tuple[float, GitHubOAuthConfig]] = {}
+_oauth_pool_client: httpx.AsyncClient | None = None
+_oauth_pool_transport: _SharedPoolTransport | None = None
+_oauth_pool_loop: asyncio.AbstractEventLoop | None = None
+_oauth_pool_proxy_sig: tuple[tuple[str, str], ...] | None = None
+
+
+def _current_proxy_env_signature() -> tuple[tuple[str, str], ...]:
+    return tuple((key, os.environ.get(key, "")) for key in _PROXY_ENV_KEYS)
+
+
+def _get_shared_oauth_transport() -> _SharedPoolTransport:
+    """Return a per-event-loop shared TCP/TLS transport pool for GitHub OAuth HTTP calls."""
+    global _oauth_pool_client, _oauth_pool_transport, _oauth_pool_loop, _oauth_pool_proxy_sig
+    loop = asyncio.get_running_loop()
+    proxy_sig = _current_proxy_env_signature()
+    if (
+        _oauth_pool_client is not None
+        and _oauth_pool_transport is not None
+        and not _oauth_pool_client.is_closed
+        and _oauth_pool_loop is loop
+        and _oauth_pool_proxy_sig == proxy_sig
+    ):
+        return _oauth_pool_transport
+
+    # Create a pool carrier using standard httpx proxy & TLS initialization.
+    # It never stores cookies or per-user headers because only its transports are invoked.
+    pool_client = _REAL_HTTPX_ASYNC_CLIENT(
+        verify=True,
+        limits=_OAUTH_HTTP_LIMITS,
+        timeout=_OAUTH_HTTP_TIMEOUT,
+        trust_env=True,
+    )
+    _oauth_pool_client = pool_client
+    _oauth_pool_transport = _SharedPoolTransport(pool_client)
+    _oauth_pool_loop = loop
+    _oauth_pool_proxy_sig = proxy_sig
+    return _oauth_pool_transport
+
+
+async def close_github_oauth_http_clients() -> None:
+    """Close shared GitHub OAuth HTTP connection pools during application shutdown."""
+    global _oauth_pool_client, _oauth_pool_transport, _oauth_pool_loop, _oauth_pool_proxy_sig
+    client = _oauth_pool_client
+    _oauth_pool_client = None
+    _oauth_pool_transport = None
+    _oauth_pool_loop = None
+    _oauth_pool_proxy_sig = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
+def invalidate_github_oauth_config_cache() -> None:
+    """Clear the short-lived in-process GitHub OAuth config cache."""
+    _oauth_config_cache.clear()
+
+
+def _config_cache_key(db: AsyncSession) -> int | None:
+    if not isinstance(db, AsyncSession):
+        return None
+    try:
+        bind = db.get_bind()
+    except Exception:
+        return None
+    return id(bind) if bind is not None else None
+
+
+def _clone_oauth_config(cfg: GitHubOAuthConfig) -> GitHubOAuthConfig:
+    return replace(cfg, allowed_orgs=list(cfg.allowed_orgs))
 
 
 @dataclass(slots=True)
@@ -159,8 +266,18 @@ def sanitize_next_path(next_path: str | None) -> str:
     return "/"
 
 
-async def load_github_oauth_config(db: AsyncSession) -> GitHubOAuthConfig:
-    """从 MySQL 控制面读取 GitHub OAuth 配置。"""
+async def load_github_oauth_config(
+    db: AsyncSession,
+    *,
+    use_cache: bool = True,
+) -> GitHubOAuthConfig:
+    """从 MySQL 控制面读取 GitHub OAuth 配置（带短 TTL 内存缓存以减轻突发登录读库压力）。"""
+    cache_key = _config_cache_key(db) if use_cache else None
+    if cache_key is not None:
+        cached = _oauth_config_cache.get(cache_key)
+        if cached is not None and cached[0] > time.monotonic():
+            return _clone_oauth_config(cached[1])
+
     result = await db.execute(
         select(ProjectDashboardConfig).where(
             ProjectDashboardConfig.config_key == GITHUB_OAUTH_CONFIG_KEY
@@ -175,18 +292,24 @@ async def load_github_oauth_config(db: AsyncSession) -> GitHubOAuthConfig:
     allowed_orgs = _normalize_orgs(data.get("allowed_orgs"))
     enabled = bool(data.get("enabled", False))
 
-    return GitHubOAuthConfig(
+    cfg = GitHubOAuthConfig(
         enabled=enabled,
         client_id=client_id,
         client_secret=client_secret,
         redirect_uri=redirect_uri,
         allowed_orgs=allowed_orgs,
     )
+    if cache_key is not None:
+        _oauth_config_cache[cache_key] = (
+            time.monotonic() + _OAUTH_CONFIG_CACHE_TTL_SECONDS,
+            _clone_oauth_config(cfg),
+        )
+    return cfg
 
 
 async def get_github_oauth_admin_view(db: AsyncSession) -> dict[str, object]:
     """返回供超级管理员查看的脱敏配置（绝不返回 client_secret 明文）。"""
-    cfg = await load_github_oauth_config(db)
+    cfg = await load_github_oauth_config(db, use_cache=False)
     return {
         "enabled": cfg.enabled,
         "client_id": cfg.client_id,
@@ -266,6 +389,7 @@ async def save_github_oauth_config(
         row.config_value = payload
 
     await db.commit()
+    invalidate_github_oauth_config_cache()
     return {
         "enabled": next_enabled,
         "client_id": next_client_id,
@@ -386,13 +510,6 @@ async def consume_oauth_state_token(db: AsyncSession, state_token: str) -> dict[
             detail="GitHub 登录状态缺少唯一标识",
         )
 
-    existing = await db.execute(select(TokenBlacklist).where(TokenBlacklist.token_jti == jti))
-    if existing.scalar_one_or_none() is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该 GitHub 回调链接已被使用，请重新登录",
-        )
-
     exp = payload.get("exp")
     expires_at = (
         datetime.fromtimestamp(exp, UTC)
@@ -455,38 +572,45 @@ async def exchange_code_for_access_token(
 
     response: httpx.Response | None = None
     total_attempts = len(_OAUTH_CONNECT_RETRY_DELAYS) + 1
-    for attempt in range(total_attempts):
-        try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=8.0), verify=True) as client:
+    client_kwargs: dict[str, object] = {
+        "timeout": _OAUTH_HTTP_TIMEOUT,
+        "verify": True,
+    }
+    if httpx.AsyncClient is _REAL_HTTPX_ASYNC_CLIENT:
+        client_kwargs["transport"] = _get_shared_oauth_transport()
+
+    async with httpx.AsyncClient(**client_kwargs) as client:  # type: ignore[arg-type]
+        for attempt in range(total_attempts):
+            try:
                 response = await client.post(
                     GITHUB_TOKEN_URL,
                     data=form_data,
                     headers={"Accept": "application/json"},
                 )
-            break
-        except _OAUTH_TRANSIENT_CONNECT_ERRORS as exc:
-            if attempt < len(_OAUTH_CONNECT_RETRY_DELAYS):
-                delay = _OAUTH_CONNECT_RETRY_DELAYS[attempt]
-                logger.warning(
-                    "GitHub OAuth token exchange %s (attempt %d/%d); retrying in %.2fs",
-                    type(exc).__name__,
-                    attempt + 1,
-                    total_attempts,
-                    delay,
-                )
-                await asyncio.sleep(delay)
-                continue
-            logger.warning("GitHub OAuth token exchange network error: %s", type(exc).__name__)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="连接 GitHub 授权服务失败，请稍后重试",
-            ) from None
-        except httpx.RequestError as exc:
-            logger.warning("GitHub OAuth token exchange network error: %s", type(exc).__name__)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="连接 GitHub 授权服务失败，请稍后重试",
-            ) from None
+                break
+            except _OAUTH_TRANSIENT_CONNECT_ERRORS as exc:
+                if attempt < len(_OAUTH_CONNECT_RETRY_DELAYS):
+                    delay = _OAUTH_CONNECT_RETRY_DELAYS[attempt]
+                    logger.warning(
+                        "GitHub OAuth token exchange %s (attempt %d/%d); retrying in %.2fs",
+                        type(exc).__name__,
+                        attempt + 1,
+                        total_attempts,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                logger.warning("GitHub OAuth token exchange network error: %s", type(exc).__name__)
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="连接 GitHub 授权服务失败，请稍后重试",
+                ) from None
+            except httpx.RequestError as exc:
+                logger.warning("GitHub OAuth token exchange network error: %s", type(exc).__name__)
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="连接 GitHub 授权服务失败，请稍后重试",
+                ) from None
 
     assert response is not None
 
@@ -542,27 +666,54 @@ async def _github_oauth_get_with_retry(
     raise AssertionError("unreachable")
 
 
+async def _fetch_github_emails_optional(client: GitHubAsyncClient) -> httpx.Response | None:
+    try:
+        return await _github_oauth_get_with_retry(client, "/user/emails")
+    except httpx.RequestError as exc:
+        logger.warning("GitHub OAuth /user/emails network error (non-fatal): %s", type(exc).__name__)
+        return None
+
+
 async def fetch_github_identity(
     access_token: str,
     *,
     fetch_orgs: bool = False,
 ) -> GitHubIdentity:
-    """通过受审计的 GitHubAsyncClient 获取当前授权用户的 GitHub 身份信息。"""
+    """通过受审计的 GitHubAsyncClient 并行获取当前授权用户的 GitHub 身份信息。"""
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "vllm-ascend-dashboard",
     }
     credential = oauth_github_credential(access_token)
+    api_client_kwargs: dict[str, object] = {
+        "audit_source": "github_oauth",
+        "credential": credential,
+        "base_url": GITHUB_API_URL,
+        "headers": headers,
+        "timeout": _OAUTH_HTTP_TIMEOUT,
+    }
+    if GitHubAsyncClient is _REAL_GITHUB_ASYNC_CLIENT:
+        api_client_kwargs["transport"] = _get_shared_oauth_transport()
     try:
-        async with GitHubAsyncClient(
-            audit_source="github_oauth",
-            credential=credential,
-            base_url=GITHUB_API_URL,
-            headers=headers,
-            timeout=httpx.Timeout(15.0, connect=8.0),
-        ) as client:
-            user_resp = await _github_oauth_get_with_retry(client, "/user")
+        async with GitHubAsyncClient(**api_client_kwargs) as client:  # type: ignore[arg-type]
+            if fetch_orgs:
+                user_resp, emails_resp, orgs_resp = await asyncio.gather(
+                    _github_oauth_get_with_retry(client, "/user"),
+                    _fetch_github_emails_optional(client),
+                    _github_oauth_get_with_retry(
+                        client,
+                        "/user/orgs",
+                        params={"per_page": 100},
+                    ),
+                )
+            else:
+                user_resp, emails_resp = await asyncio.gather(
+                    _github_oauth_get_with_retry(client, "/user"),
+                    _fetch_github_emails_optional(client),
+                )
+                orgs_resp = None
+
             if user_resp.status_code != 200:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
@@ -578,11 +729,6 @@ async def fetch_github_identity(
                 )
 
             verified_email: str | None = None
-            try:
-                emails_resp = await _github_oauth_get_with_retry(client, "/user/emails")
-            except httpx.RequestError as exc:
-                logger.warning("GitHub OAuth /user/emails network error (non-fatal): %s", type(exc).__name__)
-                emails_resp = None
             if emails_resp is not None and emails_resp.status_code == 200 and isinstance(emails_resp.json(), list):
                 emails = emails_resp.json()
                 primary_verified = next(
@@ -604,18 +750,12 @@ async def fetch_github_identity(
                 verified_email = primary_verified or any_verified
 
             orgs: list[str] = []
-            if fetch_orgs:
-                orgs_resp = await _github_oauth_get_with_retry(
-                    client,
-                    "/user/orgs",
-                    params={"per_page": 100},
-                )
-                if orgs_resp.status_code == 200 and isinstance(orgs_resp.json(), list):
-                    orgs = [
-                        str(item.get("login")).strip()
-                        for item in orgs_resp.json()
-                        if isinstance(item, dict) and item.get("login")
-                    ]
+            if orgs_resp is not None and orgs_resp.status_code == 200 and isinstance(orgs_resp.json(), list):
+                orgs = [
+                    str(item.get("login")).strip()
+                    for item in orgs_resp.json()
+                    if isinstance(item, dict) and item.get("login")
+                ]
     except HTTPException:
         raise
     except httpx.RequestError as exc:
@@ -671,6 +811,8 @@ async def _allocate_unique_username(db: AsyncSession, gh_login: str, gh_id: str)
 async def find_or_create_github_user(
     db: AsyncSession,
     identity: GitHubIdentity,
+    *,
+    commit: bool = True,
 ) -> tuple[User, bool]:
     """按 provider_user_id 查找绑定账号；未绑定则自动创建新用户（绝不按邮箱自动关联老账号）。"""
     binding_result = await db.execute(
@@ -696,8 +838,10 @@ async def find_or_create_github_user(
         binding.provider_login = identity.login
         binding.provider_email = identity.email
         binding.avatar_url = identity.avatar_url
-        await db.commit()
-        await db.refresh(user)
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
         return user, False
 
     # 首次登录：按产品策略自动注册新账号，不按邮箱自动关联已有账号
@@ -718,21 +862,23 @@ async def find_or_create_github_user(
         is_active=True,
     )
     db.add(new_user)
-    await db.flush()
-
-    db.add(
-        UserOAuthAccount(
-            user_id=new_user.id,
-            provider=GITHUB_PROVIDER,
-            provider_user_id=identity.provider_user_id,
-            provider_login=identity.login,
-            provider_email=identity.email,
-            avatar_url=identity.avatar_url,
-        )
-    )
     try:
-        await db.commit()
-        await db.refresh(new_user)
+        await db.flush()
+
+        db.add(
+            UserOAuthAccount(
+                user_id=new_user.id,
+                provider=GITHUB_PROVIDER,
+                provider_user_id=identity.provider_user_id,
+                provider_login=identity.login,
+                provider_email=identity.email,
+                avatar_url=identity.avatar_url,
+            )
+        )
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
     except IntegrityError as exc:
         await db.rollback()
         logger.warning("GitHub auto-registration race/conflict for %s: %s", identity.login, exc)

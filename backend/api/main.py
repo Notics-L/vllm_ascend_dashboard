@@ -444,6 +444,9 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down application...")
 
     try:
+        from services.github_oauth import close_github_oauth_http_clients
+
+        await close_github_oauth_http_clients()
         await stop_usage_tracking_worker()
         await engine.dispose()
         logger.info("Database engine disposed successfully")
