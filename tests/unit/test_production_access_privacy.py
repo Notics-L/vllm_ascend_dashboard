@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = (
@@ -16,20 +15,6 @@ TOOLS = (
     "operations/cluster/auto_failover_windows.py",
     "operations/cluster/auto_failover.py",
 )
-
-
-def test_bugfix_pat_mount_is_external_and_collector_only():
-    compose = ROOT / "deploy/compose/production"
-    for file in (compose / "compose.yml", ROOT / ".env.production.example"):
-        assert "DASHBOARD_BUGFIX_TOKEN_DIR" not in file.read_text(encoding="utf-8")
-    services = yaml.safe_load((compose / "bugfix-https.yml").read_text())["services"]
-    assert set(services) == {"collector"}
-    collector = services["collector"]
-    (mount,) = collector["volumes"]
-    assert mount["type"] == "bind" and mount["read_only"]
-    assert "DASHBOARD_BUGFIX_TOKEN_DIR:?" in mount["source"]
-    assert mount["bind"]["create_host_path"] is False
-    assert collector["environment"] == {"BUGFIX_TOKEN_FILE": f"{mount['target']}/token"}
 
 
 def test_deployment_files_do_not_publish_public_addresses():

@@ -57,6 +57,7 @@ def serve_git(root, monkeypatch):
                     events.append("rejected")
                 self.send_response(401)
                 self.send_header("WWW-Authenticate", 'Basic realm="fixture"')
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
 
@@ -78,7 +79,10 @@ def serve_git(root, monkeypatch):
             self.send_response(200)
             for line in headers.decode().splitlines():
                 name, value = line.split(":", 1)
-                self.send_header(name, value.strip())
+                if name.lower() != "content-length":
+                    self.send_header(name, value.strip())
+            # GnuTLS must be able to finish the response before the TLS socket closes.
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 

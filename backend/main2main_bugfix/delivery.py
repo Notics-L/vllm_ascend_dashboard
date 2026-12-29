@@ -74,7 +74,8 @@ def fetch() -> Feed:
             repository=os.environ["BUGFIX_REPOSITORY"],
             branch=os.environ["BUGFIX_BRANCH"],
             auth_mode=os.getenv("BUGFIX_AUTH_MODE", "ssh"),
-            token_file=os.getenv("BUGFIX_TOKEN_FILE", ""),
+            # Production already mounts a read-only directory only on Collector.
+            token_file=os.getenv("BUGFIX_TOKEN_FILE", "/run/bugfix-ssh/token"),
             key_file=os.getenv("BUGFIX_KEY_FILE", ""),
             hosts_file=os.getenv("BUGFIX_KNOWN_HOSTS", ""),
         )

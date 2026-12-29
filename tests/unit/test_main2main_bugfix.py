@@ -5,12 +5,14 @@ import json
 import secrets
 import subprocess
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 import pytest_asyncio
+import yaml
 from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -622,7 +624,10 @@ def https_source(monkeypatch, path):
     monkeypatch.setenv("BUGFIX_AUTH_MODE", "https")
     monkeypatch.setenv("BUGFIX_REPOSITORY", "example/dashboard")
     monkeypatch.setenv("BUGFIX_BRANCH", "data/example")
-    monkeypatch.setenv("BUGFIX_TOKEN_FILE", str(path))
+    if path is None:
+        monkeypatch.delenv("BUGFIX_TOKEN_FILE", raising=False)
+    else:
+        monkeypatch.setenv("BUGFIX_TOKEN_FILE", str(path))
     monkeypatch.setenv("BUGFIX_OFFLINE", "0")
     monkeypatch.delenv("BUGFIX_KEY_FILE", raising=False)
     monkeypatch.delenv("BUGFIX_KNOWN_HOSTS", raising=False)
@@ -655,6 +660,30 @@ async def test_invalid_https_configuration_never_falls_back(tmp_path, monkeypatc
     with pytest.raises(ValueError):
         delivery.fetch()
     git.assert_not_called()
+
+
+async def test_https_default_uses_only_the_existing_collector_mount(monkeypatch):
+    from main2main_bugfix import delivery
+
+    root = Path(__file__).resolve().parents[2]
+    services = yaml.safe_load((root / "deploy/compose/production/compose.yml").read_text())["services"]
+    mounts = [
+        (name, volume)
+        for name, service in services.items()
+        for volume in service.get("volumes", [])
+        if isinstance(volume, dict) and "DASHBOARD_BUGFIX_SSH_DIR" in volume.get("source", "")
+    ]
+    assert len(mounts) == 1
+    name, mount = mounts[0]
+    assert name == "collector" and mount["type"] == "bind" and mount["read_only"]
+    assert mount["bind"]["create_host_path"] is False
+    assert not (root / "deploy/config-templates/bugfix-ssh/token").exists()
+    https_source(monkeypatch, None)
+    fetch = Mock()
+    monkeypatch.setattr(delivery, "fetch_private_delivery", fetch)
+    monkeypatch.setattr(delivery, "read_tree", Mock())
+    delivery.fetch()
+    assert fetch.call_args.kwargs["token_file"] == f"{mount['target']}/token"
 
 
 async def test_https_delivery_move_and_rotation(factory, tmp_path, github_audit_records, monkeypatch):

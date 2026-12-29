@@ -67,27 +67,37 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:18001 VITE_DEV_PORT=3000 pnpm dev --host 
 
 ## 选择 Git 认证方式
 
-所有承接同步任务的 Collector 均需具备相同的读取能力。[生产 Compose](../../deploy/compose/production/compose.yml) 默认无需 PAT 目录。禁止在仓库、共享卷、镜像、Git URL 或环境变量中存放 PAT。
+[生产 Compose](../../deploy/compose/production/compose.yml) 已为 Collector 提供只读目录。沿用现有挂载变量 `DASHBOARD_BUGFIX_SSH_DIR`，两种模式分别准备独立目录，每次只挂载所选模式的文件。
 
-| `BUGFIX_AUTH_MODE` | 部署方准备 | Collector 文件配置 |
+| `BUGFIX_AUTH_MODE` | 目录内容 | Collector 使用方式 |
 | --- | --- | --- |
-| `ssh`（默认） | `DASHBOARD_BUGFIX_SSH_DIR` 仅含只读 `deploy_key` 和已核验的 `known_hosts` | Compose 设置 `BUGFIX_KEY_FILE` 和 `BUGFIX_KNOWN_HOSTS` |
-| `https` | 仅向发布进程提供 `DASHBOARD_BUGFIX_TOKEN_DIR`，指向仓库外的独立绝对目录，仅含 `token` 文件。允许 HTTPS 443 出站 | [HTTPS 覆盖配置](../../deploy/compose/production/bugfix-https.yml) 仅为 Collector 设置 `BUGFIX_TOKEN_FILE` 并只读挂载目录 |
+| `ssh`（默认） | 只读 `deploy_key` 和已核验的 `known_hosts` | 沿用 `BUGFIX_KEY_FILE` 和 `BUGFIX_KNOWN_HOSTS` |
+| `https` | 仅含单行 `token` 文件 | 默认读取 `/run/bugfix-ssh/token`，自定义编排可在 Collector 设置容器内绝对路径 `BUGFIX_TOKEN_FILE` |
 
-数据仓库所有者创建 [Fine-grained PAT](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)，仅选择交付仓库，授予 Contents 只读及默认 Metadata 只读。设置有效期与轮换提醒，通过受管 Secret 将单行 PAT 交付到仅 Collector 运行用户可读的文件。Git 通过指定仓库的临时凭据助手按需读取，不保存凭据。凭据缺失、无效或认证失败时保留原数据，不尝试其他凭据。轮换时原子替换文件，确认接收成功后撤销旧 PAT。
+HTTPS 由数据仓库所有者创建 [Fine-grained PAT](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)，仅授权交付仓库的 Contents 只读及默认 Metadata 只读。由受管 Secret 分发，限制为 Collector 运行用户可读。禁止将凭据写入仓库、镜像、共享卷、Git URL 或环境变量。允许 Collector 通过 HTTPS 访问 GitHub。
 
-启用远程 HTTPS 同步时，发布进程每次运行（含预检和回退）均需从外部环境获取目录变量。不得写入共享运行配置。发布脚本在服务操作前检查绝对目录和非空文件，有误则停止发布。部署前另行确认容器用户可读、授权有效。关闭同步、SSH、离线或目录模式均不加载 HTTPS 挂载。
+仅向部署进程提供仓库外的宿主机绝对目录。启用 HTTPS 时，移除共享运行配置中的 `DASHBOARD_BUGFIX_SSH_DIR` 赋值（包括空值），避免覆盖外部设置。宿主机目录由运维预先创建并保持稳定。Docker 无法挂载不存在的目录，建议只在 HTTPS 部署环境按下例选择目录，未就绪时沿用 Compose 的空占位目录。
+
+```bash
+# HTTPS 专用，DASHBOARD_BUGFIX_TOKEN_DIR 由部署环境提供，不写入共享运行配置。
+unset DASHBOARD_BUGFIX_SSH_DIR
+if [[ "${DASHBOARD_BUGFIX_TOKEN_DIR:-}" = /* && -f "$DASHBOARD_BUGFIX_TOKEN_DIR/token" && -s "$DASHBOARD_BUGFIX_TOKEN_DIR/token" ]]; then
+    export DASHBOARD_BUGFIX_SSH_DIR="$DASHBOARD_BUGFIX_TOKEN_DIR"
+fi
+```
+
+使用空占位目录启动后，需要重新挂载有效目录才能同步。已挂载有效目录时，原子替换文件即可轮换，验证同步成功后再撤销旧 PAT。Git 临时凭据助手按需读取文件。文件缺失、认证失败或交付校验失败时，保留原数据，不切换凭据来源。
 
 ## 统一服务器接入条件
 
 1. 参考 [生产配置模板](../../.env.production.example)，在运行配置填写数据仓标识、交付分支和认证方式。同步及闭环核验开关默认关闭。
-2. 首次接入应先以关闭同步的配置发布支持 HTTPS 的代码和脚本。按上表准备凭据，SSH 目录在 HTTPS 模式下留空。先在隔离库验证后再启用生产同步，启动时可能立即补收。
+2. 在隔离库验证所有承接任务的 Collector 均能读取所选凭据并完成同步，再启用生产同步。启动时可能立即补收。
 3. 按统一看板的[生产升级指南](production-upgrade-guide.md)完成备份验证及迁移。确认 7 张 Bugfix 表就绪。Collector 仅需对 Bugfix 重试表 `main2main_bugfix_closure_checks` 增加表级 `DELETE`，用于清理已完成的核验任务。[服务权限迁移](../../database/migrations/service_permissions.py)负责授予和校验，工单表和审计表不增加删除权限。
 4. 在获准的隔离环境验证首次全量、重复接收零变更、自动增量、手动同步以及核验重试。按业务键和发布序号比对原服务，另外核对人工编辑和审计历史。确认两端数据一致并确定唯一写入端后再切换。
 
 ### HTTPS 换机验收
 
-1. 新主机部署相同镜像和运行配置，由受管 Secret 重新提供同一份有效 PAT。若目录不同，调整发布环境的 `DASHBOARD_BUGFIX_TOKEN_DIR` 后按升级指南发布。目录变更会触发运行配置核对。无需改代码或重新授权仓库，跨主机分发由部署系统负责。
+1. 新主机部署相同镜像和运行配置，由受管 Secret 提供同一份有效 PAT。宿主机目录不同时，在部署环境调整 `DASHBOARD_BUGFIX_SSH_DIR`。仅修改外部目录变量不会触发发布，需按升级指南确认 Collector 实际使用了新挂载。无需改代码或重新授权仓库。
 2. 沿用原数据库或恢复已核验的完整备份，记录迁移前的发布序号、工单及人工修改历史。停止旧端写入和调度后再切换，关闭同步开关本身不会禁止编辑。
 3. 在新端检查手动和定时接收。相同发布应无新增，后续增量应只入库一次，人工编辑及清空值保留。认证失败时暂停切换，核对挂载及有效期，恢复后重试。勿用重新导入 Git 数据替代数据库恢复。
 

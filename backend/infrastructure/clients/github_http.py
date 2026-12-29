@@ -10,7 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Literal
 
@@ -27,7 +27,6 @@ from infrastructure.core.github_audit import (
 from infrastructure.core.github_credentials import GitHubCredential
 
 GITHUB_API_URL = "https://api.github.com"
-_GIT_AUTH_DEFAULTS = ("-c", "credential.helper=", "-c", "http.followRedirects=false")
 logger = logging.getLogger(__name__)
 _TOKEN = re.compile(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+", re.IGNORECASE)
 _REPOSITORY = re.compile(r"/repos?/([A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100})(?:/|$)")
@@ -140,7 +139,7 @@ def _audit_github_git(source: str, repository: str, credential: GitHubCredential
     target = _redact(repository, credential._github_token) if credential is not None else "[private]"
     attempt = wait_for_github_audit(begin_github_operation(
         source=source,
-        # Private deliveries identify the transport by module, outside the shared token pool.
+        # A Deploy Key has no Token source. Legacy audit readers accept NULL.
         credential_source=credential.source if credential is not None else None,
         method=command.upper(),
         endpoint=f"/{target}.git"[:512],
@@ -247,7 +246,8 @@ def fetch_private_delivery(
         source = "main2main_bugfix_https_pat"
         helper = shlex.join([sys.executable, "-I", "-S", delivery_pat.__file__])
         options = (
-            *_GIT_AUTH_DEFAULTS,
+            "-c", "credential.helper=",
+            "-c", "http.followRedirects=false",
             "-c", "credential.useHttpPath=true",
             "-c", f"credential.{remote}.helper=!{helper}",
         )
@@ -281,7 +281,7 @@ def run_github_git(
     remote = command in {"fetch", "ls-remote", "push"}
     env = github_git_environment()
     env["LC_ALL"] = "C"
-    audit: AbstractContextManager[None] = nullcontext()
+    audit = nullcontext()
     if remote:
         if not _REPOSITORY.fullmatch(f"/repos/{repository}") or f"https://github.com/{repository}.git" not in args:
             raise ValueError("GitHub remote must match the configured repository")
@@ -293,7 +293,7 @@ def run_github_git(
             audit = _audit_github_git(audit_source, repository, credential, command)
     with audit:
         return subprocess.run(
-            ["git", *_GIT_AUTH_DEFAULTS,
+            ["git", "-c", "credential.helper=", "-c", "http.followRedirects=false",
              "-c", f"user.name={name}", "-c", f"user.email={email}", *args],
             cwd=cwd, env=env, input=stdin, encoding="utf-8", errors="replace",
             capture_output=True, check=True, timeout=120,
