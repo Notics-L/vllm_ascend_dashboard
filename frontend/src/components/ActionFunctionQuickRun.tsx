@@ -58,7 +58,7 @@ export function buildParamInitialValues(params: FunctionParam[]): Record<string,
   return values
 }
 
-export function ParamFormFields({ params }: { params: FunctionParam[] }) {
+export function ParamFormFields({ params, namePrefix }: { params: FunctionParam[]; namePrefix?: string }) {
   return (
     <>
       {params.map((param) => {
@@ -143,7 +143,7 @@ export function ParamFormFields({ params }: { params: FunctionParam[] }) {
         return (
           <Form.Item
             key={param.name}
-            name={param.name}
+            name={namePrefix ? [namePrefix, param.name] : param.name}
             label={param.label}
             rules={rules}
             extra={param.help}

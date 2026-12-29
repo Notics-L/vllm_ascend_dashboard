@@ -51,6 +51,7 @@ const navigation: NavItem[] = [
         name: '触发命令',
         children: [
           { path: '/workflow-actions/commands', name: '命令触发' },
+          { path: '/workflow-actions/schedules', name: '定时任务' },
           { path: '/workflow-actions/logs', name: '操作日志' },
         ],
       },

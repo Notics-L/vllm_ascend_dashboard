@@ -21,6 +21,22 @@ from workflow_actions.credentials import (
 )
 from workflow_actions.function_models import FunctionRun
 from workflow_actions.function_policy import get_github_policy, save_github_policy
+from workflow_actions.function_schedules import (
+    CommandScheduleEnabled,
+    CommandScheduleGroupPayload,
+    CommandScheduleGroupUpdate,
+    CommandSchedulePayload,
+    create_command_schedule,
+    create_command_schedule_group,
+    delete_command_schedule,
+    delete_command_schedule_group,
+    list_command_schedule_groups,
+    list_command_schedules,
+    set_command_schedule_enabled,
+    set_command_schedule_group,
+    trigger_command_schedule,
+    update_command_schedule,
+)
 from workflow_actions.permissions import has_actions_permission
 from workflow_actions.schedule_schemas import (
     SCHEDULE_TIMEZONE,
@@ -174,6 +190,133 @@ async def list_schedules(db: DbSession, current_user: CurrentUser):
         select(WorkflowActionSchedule).order_by(WorkflowActionSchedule.id.desc())
     )
     return {"items": [_schedule_dict(item) for item in result.scalars().all()]}
+
+
+@router.get("/command-schedules")
+async def list_command_schedules_endpoint(db: DbSession, current_user: CurrentUser):
+    return {"items": await list_command_schedules(db)}
+
+
+@router.post("/command-schedules", status_code=status.HTTP_201_CREATED)
+async def create_command_schedule_endpoint(
+    request: CommandSchedulePayload,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    try:
+        return await create_command_schedule(db, current_user, request)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.put("/command-schedules/{schedule_id}")
+async def update_command_schedule_endpoint(
+    schedule_id: int,
+    request: CommandSchedulePayload,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    try:
+        schedule = await update_command_schedule(db, current_user, schedule_id, request)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="定时任务不存在")
+    return schedule
+
+
+@router.patch("/command-schedules/{schedule_id}/enabled")
+async def set_command_schedule_enabled_endpoint(
+    schedule_id: int,
+    request: CommandScheduleEnabled,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    try:
+        schedule = await set_command_schedule_enabled(db, current_user, schedule_id, request.enabled)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="定时任务不存在")
+    return schedule
+
+
+@router.delete("/command-schedules/{schedule_id}")
+async def delete_command_schedule_endpoint(schedule_id: int, db: DbSession, current_user: CurrentUser):
+    try:
+        deleted = await delete_command_schedule(db, current_user, schedule_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="定时任务不存在")
+    return {"deleted": True}
+
+
+@router.post("/command-schedules/{schedule_id}/trigger", status_code=status.HTTP_202_ACCEPTED)
+async def trigger_command_schedule_endpoint(schedule_id: int, db: DbSession, current_user: CurrentUser):
+    try:
+        run_id = await trigger_command_schedule(db, current_user, schedule_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if run_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="定时任务不存在")
+    return {"id": run_id}
+
+
+@router.get("/command-schedule-groups")
+async def list_command_schedule_groups_endpoint(db: DbSession, current_user: CurrentUser):
+    return {"items": await list_command_schedule_groups(db)}
+
+
+@router.post("/command-schedule-groups", status_code=status.HTTP_201_CREATED)
+async def create_command_schedule_group_endpoint(
+    request: CommandScheduleGroupPayload,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    try:
+        return await create_command_schedule_group(db, current_user, request)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.delete("/command-schedule-groups/{group_id}")
+async def delete_command_schedule_group_endpoint(group_id: int, db: DbSession, current_user: CurrentUser):
+    try:
+        deleted = await delete_command_schedule_group(db, current_user, group_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="分组不存在")
+    return {"deleted": True}
+
+
+@router.patch("/command-schedules/{schedule_id}/group")
+async def set_command_schedule_group_endpoint(
+    schedule_id: int,
+    request: CommandScheduleGroupUpdate,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    try:
+        schedule = await set_command_schedule_group(db, current_user, schedule_id, request.group_name)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="定时任务不存在")
+    return schedule
 
 
 @router.get("/schedules/cron-preview")

@@ -289,3 +289,123 @@ export const getMyActionsPermission = async (): Promise<boolean> => {
   )
   return response.data.allowed
 }
+
+// ==================== 命令定时任务 ====================
+
+export interface CommandSchedule {
+  id: number
+  function_id: number
+  function_name: string | null
+  event: Record<string, unknown>
+  kind: 'once' | 'daily' | 'weekly'
+  run_at: string | null
+  time_hhmm: string | null
+  weekdays: number[]
+  enabled: boolean
+  setter_username: string
+  next_run_at: string | null
+  last_run_at: string | null
+  last_ok: boolean | null
+  last_msg: string | null
+  // 生效分组：手动归属优先，否则取参数里的 BRANCH，都没有为“其他”
+  group: string
+  group_name: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CommandSchedulePayload {
+  function_id: number
+  event: Record<string, unknown>
+  kind: 'once' | 'daily' | 'weekly'
+  run_at?: string | null
+  time_hhmm?: string | null
+  weekdays?: number[]
+  enabled: boolean
+}
+
+export const getCommandSchedules = async (): Promise<CommandSchedule[]> => {
+  const response = await api.get<{ items: CommandSchedule[] }>(
+    '/workflow-actions/command-schedules',
+  )
+  return response.data.items
+}
+
+export const createCommandSchedule = async (
+  data: CommandSchedulePayload,
+): Promise<CommandSchedule> => {
+  const response = await api.post<CommandSchedule>(
+    '/workflow-actions/command-schedules',
+    data,
+  )
+  return response.data
+}
+
+export const updateCommandSchedule = async (
+  id: number,
+  data: CommandSchedulePayload,
+): Promise<CommandSchedule> => {
+  const response = await api.put<CommandSchedule>(
+    `/workflow-actions/command-schedules/${id}`,
+    data,
+  )
+  return response.data
+}
+
+export const setCommandScheduleEnabled = async (
+  id: number,
+  enabled: boolean,
+): Promise<CommandSchedule> => {
+  const response = await api.patch<CommandSchedule>(
+    `/workflow-actions/command-schedules/${id}/enabled`,
+    { enabled },
+  )
+  return response.data
+}
+
+export const deleteCommandSchedule = async (id: number): Promise<void> => {
+  await api.delete(`/workflow-actions/command-schedules/${id}`)
+}
+
+export const triggerCommandSchedule = async (id: number): Promise<number> => {
+  const response = await api.post<{ id: number }>(
+    `/workflow-actions/command-schedules/${id}/trigger`,
+  )
+  return response.data.id
+}
+
+export interface CommandScheduleGroup {
+  id: number
+  name: string
+}
+
+export const getCommandScheduleGroups = async (): Promise<CommandScheduleGroup[]> => {
+  const response = await api.get<{ items: CommandScheduleGroup[] }>(
+    '/workflow-actions/command-schedule-groups',
+  )
+  return response.data.items
+}
+
+export const createCommandScheduleGroup = async (name: string): Promise<CommandScheduleGroup> => {
+  const response = await api.post<CommandScheduleGroup>(
+    '/workflow-actions/command-schedule-groups',
+    { name },
+  )
+  return response.data
+}
+
+export const deleteCommandScheduleGroup = async (id: number): Promise<void> => {
+  await api.delete(`/workflow-actions/command-schedule-groups/${id}`)
+}
+
+// null 表示清除手动归属，回到按分支参数自动归组
+export const setCommandScheduleGroup = async (
+  id: number,
+  groupName: string | null,
+): Promise<CommandSchedule> => {
+  const response = await api.patch<CommandSchedule>(
+    `/workflow-actions/command-schedules/${id}/group`,
+    { group_name: groupName },
+  )
+  return response.data
+}

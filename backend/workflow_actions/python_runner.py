@@ -26,6 +26,7 @@ from infrastructure.persistence.models import WorkflowActionLog
 from workflow_actions.function_cron import enqueue_due_functions
 from workflow_actions.function_github import GitHubDispatch
 from workflow_actions.function_models import FunctionRun
+from workflow_actions.function_schedules import enqueue_due_command_schedules
 from workflow_actions.permissions import require_function_user
 
 log = logging.getLogger(__name__)
@@ -208,6 +209,7 @@ async def schedule_loop(stop: asyncio.Event):
     while not stop.is_set():
         try:
             await enqueue_due_functions()
+            await enqueue_due_command_schedules()
             mark_progress("schedule")
         except Exception:
             log.exception("Python function scheduling failed")

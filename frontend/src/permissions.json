@@ -2,6 +2,7 @@
   "/": "home.read",
   "/pr-pipeline": "pr.read",
   "/workflow-actions/commands": "actions.command.read",
+  "/workflow-actions/schedules": "actions.schedule.read",
   "/workflow-actions/logs": "actions.log.read",
   "/image-build": "image.build.read",
   "/image-build-monitor": "image.monitor.read",

@@ -72,6 +72,7 @@ const ROUTE_KEYWORDS: Record<string, readonly string[]> = {
   '/ci/agent-evaluation': ['ci', 'agent', 'ai', 'evaluation', '评价', '评估'],
   '/runners': ['runner', 'runners', 'machine', 'node', 'npu', 'host', '机器', '节点', '执行器'],
   '/workflow-actions/commands': ['actions', 'command', 'trigger', 'dispatch', '命令', '触发'],
+  '/workflow-actions/schedules': ['actions', 'schedule', 'cron', '定时', '任务', '计划'],
   '/workflow-actions/logs': ['actions', 'log', 'audit', 'history', '操作日志', '记录'],
   '/image-build': ['image', 'docker', 'build', 'container', '镜像', '构建'],
   '/image-build-monitor': ['workflow', 'nightly', 'smoke', 'image', 'monitor', '定时', '冒烟', '镜像', '监控'],

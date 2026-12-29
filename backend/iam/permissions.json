@@ -105,6 +105,7 @@
   {"code":"actions.command.trigger","name":"立即执行计划","feature":"Actions / 命令触发","level":"D","description":"另查模块授权及目标操作","requires":["actions.command.read","actions.command.schedule_view"]},
   {"code":"actions.command.dispatch","name":"直接操作工作流","feature":"Actions / 命令触发","level":"D","description":"按工作流路径核验原有授权，不等同函数调用","requires":["actions.command.read"]},
   {"code":"actions.log.read","name":"查看Actions / 操作日志","feature":"Actions / 操作日志","level":"O","description":"脱敏，日志不包含凭据或敏感入参","requires":[]},
+  {"code":"actions.schedule.read","name":"查看Actions / 定时任务","feature":"Actions / 定时任务","level":"O","description":"定时任务列表与分组；维护、删除和立即执行另授","requires":[]},
   {"code":"image.build.read","name":"查看Workflow / 镜像构建","feature":"Workflow / 镜像构建","level":"O","description":"采集详情跟随本页，执行与重跑分离","requires":[]},
   {"code":"image.build.sync","name":"更新工作流或采集结果","feature":"Workflow / 镜像构建","level":"O","description":"需所属功能可见，保留对象限制","requires":["image.build.read"]},
   {"code":"image.build.schedule","name":"编辑构建任务","feature":"Workflow / 镜像构建","level":"M","description":"涉及自动执行时核验执行资格","requires":["image.build.read"]},
