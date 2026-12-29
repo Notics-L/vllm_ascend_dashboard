@@ -21,7 +21,11 @@ from workflow_actions.function_models import (
     PythonFunction,
 )
 from workflow_actions.function_params import build_event, get_quick_config, resolve_function_meta
-from workflow_actions.permissions import require_actions_permission, require_function_user
+from workflow_actions.permissions import (
+    require_actions_permission,
+    require_execution_user,
+    require_function_user,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +221,8 @@ def _plan(payload: CommandSchedulePayload, now: datetime) -> tuple[datetime | No
 
 async def create_command_schedule(db: AsyncSession, user: User, payload: CommandSchedulePayload) -> dict:
     await require_actions_permission(db, user)
+    if payload.enabled:
+        await require_execution_user(db, user.id, "actions.schedule.toggle")
     total = int((await db.execute(select(func.count()).select_from(ActionFunctionSchedule))).scalar_one())
     if total >= MAX_SCHEDULES:
         raise ValueError(f"最多创建 {MAX_SCHEDULES} 个定时任务")
@@ -243,6 +249,9 @@ async def update_command_schedule(
     schedule = await db.get(ActionFunctionSchedule, schedule_id, with_for_update=True)
     if schedule is None:
         return None
+    # Saving replaces the accountable user and next run, even if enabled stays true.
+    if schedule.enabled or payload.enabled:
+        await require_execution_user(db, user.id, "actions.schedule.toggle")
     function = await _function(db, payload.function_id)
     event = await _effective_event(db, function, payload.event)
     run_at, fire = _plan(payload, datetime.now(UTC).replace(tzinfo=None))
@@ -301,9 +310,9 @@ async def trigger_command_schedule(db: AsyncSession, user: User, schedule_id: in
         return None
     function = await _function(db, schedule.function_id)
     event = await _effective_event(db, function, schedule.event or {})
-    owner = await require_function_user(db, user.id, scheduled=False)
+    owner = await require_function_user(db, user.id, scheduled=False, command_schedule_id=schedule.id)
     run = FunctionRun(user_id=owner.id, username=owner.username, source=function.source,
-                      event=event, status="queued", is_scheduled=False)
+                      event=event, status="queued", is_scheduled=False, command_schedule_id=schedule.id)
     db.add(run)
     await db.flush()
     db.add(WorkflowActionLog(username=owner.username, action="运行函数", workflow_path="",
@@ -397,7 +406,9 @@ async def enqueue_due_command_schedules() -> None:
                 schedule.last_run_at, schedule.last_ok, schedule.last_msg = now, False, "命令不存在"
                 continue
             try:
-                owner = await require_function_user(db, schedule.setter_user_id, scheduled=True)
+                owner = await require_function_user(
+                    db, schedule.setter_user_id, scheduled=True, command_schedule_id=schedule.id,
+                )
             except PermissionError as exc:
                 reason = f"定时任务已暂停：{exc}"
                 schedule.enabled, schedule.next_run_at = False, None
@@ -411,7 +422,7 @@ async def enqueue_due_command_schedules() -> None:
                 schedule.last_run_at, schedule.last_ok, schedule.last_msg = now, False, f"参数无效：{exc}"
                 continue
             run = FunctionRun(user_id=owner.id, username=owner.username, source=function.source,
-                              event=event, status="queued", is_scheduled=True)
+                              event=event, status="queued", is_scheduled=True, command_schedule_id=schedule.id)
             db.add(run)
             await db.flush()
             db.add(WorkflowActionLog(username=owner.username, action="定时运行函数", workflow_path="",

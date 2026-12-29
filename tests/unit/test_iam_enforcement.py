@@ -81,6 +81,41 @@ def test_page_grants_are_self_contained_and_only_include_reads():
         assert ROUTE_PERMISSIONS[path] == grant
 
 
+def test_command_schedule_roles_have_six_separate_grants_and_cannot_control_legacy_schedules():
+    routes = {
+        "GET command-schedules": "read",
+        "GET command-schedule-groups": "read",
+        "POST command-schedules": "edit",
+        "PUT command-schedules/{schedule_id}": "edit",
+        "PATCH command-schedules/{schedule_id}/enabled": "toggle",
+        "POST command-schedules/{schedule_id}/trigger": "trigger",
+        "DELETE command-schedules/{schedule_id}": "delete",
+        "POST command-schedule-groups": "groups",
+        "DELETE command-schedule-groups/{group_id}": "groups",
+        "PATCH command-schedules/{schedule_id}/group": "groups",
+    }
+    page = "actions.schedule.read"
+    feature = PERMISSIONS[page]["feature"]
+    codes = {code for code, item in PERMISSIONS.items() if item["feature"] == feature}
+    assert codes == {f"actions.schedule.{suffix}" for suffix in routes.values()}
+    assert codes <= builtin_permissions("super_admin")
+    assert codes & builtin_permissions("admin") == {page}
+    assert not codes & builtin_permissions("user")
+    for route, suffix in routes.items():
+        method, path = route.split()
+        code = ROUTE_PERMISSIONS[f"{method} /api/v1/workflow-actions/{path}"]
+        assert code == f"actions.schedule.{suffix}"
+        assert REQUIRED[code] & codes == {page, code}
+        assert guard.allows({page}, code) == (suffix == "read")
+        assert "actions.command.schedule" not in REQUIRED[code]
+    assert ROUTE_PERMISSIONS["POST /api/v1/workflow-actions/schedules"] == "actions.command.schedule"
+    assert REQUIRED["actions.schedule.groups"] == {page, "actions.schedule.groups"}
+    assert REQUIRED["actions.schedule.delete"] == {page, "actions.schedule.delete"}
+    assert "actions.command.read" in REQUIRED["actions.schedule.edit"]
+    for operation in ("toggle", "trigger"):
+        assert "actions.command.run" in REQUIRED[f"actions.schedule.{operation}"]
+
+
 def test_retired_grants_never_create_new_access_or_break_retained_pages():
     from iam.store import delegable_permissions
 
@@ -176,6 +211,43 @@ def test_member_overview_does_not_grant_report_or_source_details(monkeypatch):
             path = route.split()[1].format(project="ascend")
             assert client.get(path).status_code == status, path
         assert client.get("/api/v1/community/pull-requests").status_code == 403
+
+
+def test_evaluation_trend_and_demo_cleanup_enforce_separate_grants(monkeypatch):
+    app = create_app()
+    db = MagicMock(execute=AsyncMock(), commit=AsyncMock())
+    db.execute.return_value = MagicMock(rowcount=2)
+    db.execute.return_value.scalars.return_value.all.return_value = []
+    actor = SimpleNamespace(id=10, role="super_admin", username="operator", is_active=True)
+    access = {"permissions": [], "authorization_version": "v1"}
+    auth_time = 0
+
+    async def authenticate(credentials, session, *, request):
+        request.state.auth_time = auth_time
+        return actor
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: actor
+    monkeypatch.setattr(guard, "get_current_user", authenticate)
+    monkeypatch.setattr(guard, "effective_access", AsyncMock(return_value=access))
+    client = TestClient(app, headers={"Authorization": "Bearer unit-test"})
+    base = "/api/v1/release-management/evaluations"
+    trend, cleanup = f"{base}/trend?workflow_id=1", f"{base}/demo-seed"
+    assert ROUTE_PERMISSIONS[f"GET {base}/trend"] == "release.read"
+    assert ROUTE_PERMISSIONS[f"DELETE {cleanup}"] == "release.maintain"
+    access["permissions"] = ["release.maintain"]
+    assert client.get(trend).status_code == 403
+    assert client.delete(cleanup).status_code == 403
+    db.execute.assert_not_awaited()
+    access["permissions"] = ["release.read"]
+    assert client.get(trend).json()["points"] == []
+    assert client.delete(cleanup).status_code == 403
+    access["permissions"].append("release.maintain")
+    assert client.delete(cleanup).status_code == 428
+    db.commit.assert_not_awaited()
+    auth_time = int(time.time())
+    assert client.delete(cleanup).json() == {"deleted": 2}
+    db.commit.assert_awaited_once()
 
 
 def test_shared_release_todos_require_runtime_config_access_and_recent_login(monkeypatch):

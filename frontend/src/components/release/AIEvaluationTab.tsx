@@ -48,6 +48,7 @@ import {
   type ThirdPartyModuleOverview,
   type Workflow,
 } from '../../services/releaseManagement'
+import { usePermissions } from '../../hooks/usePermissions'
 import { useChartPalette, type ChartPalette } from '../../utils/chartPalette'
 import { EChartBox, type EChartsOption } from '../charts/EChartBox'
 import {
@@ -1020,6 +1021,7 @@ function HistoryTable({
   const [minScore, setMinScore] = useState<number | null>(null)
   const [maxScore, setMaxScore] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
+  const canClearDemo = usePermissions()('release.maintain')
   const [cleaningDemo, setCleaningDemo] = useState(false)
   const [viewingEv, setViewingEv] = useState<AIEvaluationSummary | null>(null)
   const [viewLoading, setViewLoading] = useState(false)
@@ -1232,14 +1234,15 @@ function HistoryTable({
   }
 
   const handleCleanupDemo = async () => {
+    if (!canClearDemo || cleaningDemo) return
     setCleaningDemo(true)
     try {
       const result = await deleteDemoSeedEvaluations()
       message.success(`已清理 ${result.deleted} 条演示评估数据`)
       setSelectedEvalKeys([])
       await loadData()
-    } catch {
-      message.error('清理演示数据失败，请确认管理员权限')
+    } catch (error) {
+      message.error(responseErrorText(error) || '清理演示数据失败')
     } finally {
       setCleaningDemo(false)
     }
@@ -1430,16 +1433,18 @@ function HistoryTable({
             <Button icon={<ReloadOutlined />} onClick={() => { void loadData() }}>
               刷新
             </Button>
-            <Popconfirm
-              title="删除所有 generated_by=demo-seed 的评估记录？"
-              okText="清理"
-              cancelText="取消"
-              onConfirm={() => void handleCleanupDemo()}
-            >
-              <Button danger loading={cleaningDemo}>
-                清理演示数据
-              </Button>
-            </Popconfirm>
+            {canClearDemo && (
+              <Popconfirm
+                title="删除所有 generated_by=demo-seed 的评估记录？"
+                okText="清理"
+                cancelText="取消"
+                onConfirm={handleCleanupDemo}
+              >
+                <Button danger loading={cleaningDemo}>
+                  清理演示数据
+                </Button>
+              </Popconfirm>
+            )}
           </div>
         </div>
         <div className="ws-section-body">

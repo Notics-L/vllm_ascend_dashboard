@@ -27,6 +27,7 @@ from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contributor_board.classifier import classify_commit
+from contributor_board.repositories import resolve_contributor_repos
 from contributor_board.role_analytics import detect_roles
 from contributor_board.scoring_engine import (
     assign_tier,
@@ -1989,24 +1990,6 @@ class ContributorSyncCollector:
             return None
 
 
-# ── 仓库解析 ─────────────────────────────────────────────────────
-
-def _resolve_repos() -> list[tuple[str, str]]:
-    """解析需要采集的仓库列表。"""
-    repos_cfg = settings.CONTRIBUTOR_REPOS.strip()
-    if repos_cfg:
-        parsed: list[tuple[str, str]] = []
-        for entry in repos_cfg.split(","):
-            entry = entry.strip()
-            if "/" not in entry:
-                continue
-            parts = entry.split("/", 1)
-            parsed.append((parts[0].strip(), parts[1].strip()))
-        if parsed:
-            return parsed
-    return [(settings.GITHUB_OWNER, settings.GITHUB_REPO)]
-
-
 # ── 模块级入口函数 ──────────────────────────────────────────────
 
 async def sync_contributors(
@@ -2026,7 +2009,7 @@ async def sync_contributors(
         logger.warning("GITHUB_TOKEN is not configured, skipping contributor sync")
         return SyncResult(errors=["GITHUB_TOKEN not configured"])
 
-    all_repos = _resolve_repos()
+    all_repos = resolve_contributor_repos()
     if repo_name:
         if "/" in repo_name:
             target_repos = [repo_name.split("/", 1)]
@@ -2386,7 +2369,7 @@ async def backfill_daily_data(
     if until_date is None:
         until_date = datetime.now(UTC)
 
-    all_repos = _resolve_repos()
+    all_repos = resolve_contributor_repos()
     if repo_name:
         if "/" in repo_name:
             target_repos = [repo_name.split("/", 1)]

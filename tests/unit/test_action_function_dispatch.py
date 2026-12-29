@@ -28,6 +28,23 @@ def broker(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scheduled", [False, True])
+async def test_schedule_origin_is_rechecked_for_every_request(broker, scheduled):
+    _, request, _ = broker
+    dispatch = function_github.GitHubDispatch(7, scheduled=scheduled, command_schedule_id=9)
+    await dispatch({"op": "credential"})
+    check = function_github.require_function_user
+    check.side_effect = PermissionError("已撤权")
+    with pytest.raises(PermissionError, match="撤权"):
+        await dispatch({"op": "request"})
+    assert check.await_count == 2
+    for invocation in check.await_args_list:
+        assert invocation.args[1:] == (7, scheduled)
+        assert invocation.kwargs == {"command_schedule_id": 9}
+    request.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_permission_revoked_after_handle_blocks_dispatch(broker):
     dispatch, request, _ = broker
     handle = (await dispatch({"op": "credential"}))["handle"]

@@ -134,19 +134,23 @@ export default function WorkflowActionSchedules() {
   const [newGroup, setNewGroup] = useState('')
 
   const permission = useQuery({ queryKey: ['workflow-actions-permission'], queryFn: getMyActionsPermission })
-  const allowed = permission.data === true && !permission.isError
-  const canManage = allowed && can('actions.command.schedule')
-  const canDelete = allowed && can('actions.command.unschedule')
-  const canTrigger = allowed && can('actions.command.trigger')
+  const canRead = can('actions.schedule.read')
+  const allowed = canRead && permission.data === true && !permission.isError
+  const canEdit = allowed && can('actions.schedule.edit') && can('actions.command.read')
+  const canGroup = allowed && can('actions.schedule.groups')
+  const canToggle = allowed && can('actions.schedule.toggle') && can('actions.command.run')
+  const canDelete = allowed && can('actions.schedule.delete')
+  const canTrigger = allowed && can('actions.schedule.trigger') && can('actions.command.run')
 
   const commandsQuery = useQuery({
     queryKey: commandKey,
+    enabled: canEdit,
     queryFn: async () => (await api.get<{ items: CommandOption[] }>('/action-functions')).data.items,
   })
-  const schedules = useQuery({ queryKey: listKey, queryFn: getCommandSchedules, refetchInterval: 30000 })
-  const groupsQuery = useQuery({ queryKey: groupKey, queryFn: getCommandScheduleGroups })
+  const schedules = useQuery({ queryKey: listKey, queryFn: getCommandSchedules, enabled: canRead, refetchInterval: 30000 })
+  const groupsQuery = useQuery({ queryKey: groupKey, queryFn: getCommandScheduleGroups, enabled: canRead })
 
-  const commands = commandsQuery.data ?? []
+  const commands = canEdit ? commandsQuery.data ?? [] : []
   const rows = schedules.data ?? NO_ROWS
   const userGroups = groupsQuery.data ?? NO_GROUPS
   const functionId = Form.useWatch('function_id', form) as number | undefined
@@ -242,7 +246,7 @@ export default function WorkflowActionSchedules() {
       run_at: atTwoAm(dayjs().add(1, 'day')),
       time_hhmm: atTwoAm(dayjs()),
       weekdays: [],
-      enabled: true,
+      enabled: canToggle,
       event: buildParamInitialValues(first?.params ?? []) as Record<string, EventValue>,
     })
   }
@@ -251,7 +255,7 @@ export default function WorkflowActionSchedules() {
     if (!commands.length || form.getFieldValue('function_id') !== undefined) return
     resetForm()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commandsQuery.data])
+  }, [commandsQuery.data, canEdit])
 
   const startEdit = (row: CommandSchedule) => {
     const target = commands.find(item => item.id === row.function_id)
@@ -279,7 +283,11 @@ export default function WorkflowActionSchedules() {
   }
 
   const onFinish = (values: ScheduleFormValues) => {
-    if (!values.function_id) return
+    if (!canEdit || !values.function_id) return
+    if (!canToggle && editingId !== null && rows.find(row => row.id === editingId)?.enabled !== false) {
+      message.warning('任务状态已变化，请刷新后重试。修改启用中的任务需要启停权限。')
+      return
+    }
     const target = commands.find(item => item.id === values.function_id)
     const event: Record<string, unknown> = {}
     for (const param of target?.params ?? []) {
@@ -293,7 +301,7 @@ export default function WorkflowActionSchedules() {
       run_at: values.kind === 'once' ? values.run_at?.format('YYYY-MM-DD HH:mm') ?? null : null,
       time_hhmm: values.kind === 'once' ? null : values.time_hhmm?.format('HH:mm') ?? null,
       weekdays: values.kind === 'weekly' ? values.weekdays ?? [] : [],
-      enabled: values.enabled,
+      enabled: canToggle && values.enabled,
     }
     save.mutate({ id: editingId, payload })
   }
@@ -324,18 +332,19 @@ export default function WorkflowActionSchedules() {
     onOk: () => removeGroup.mutateAsync(id),
   })
 
-  const onDrop = (group: string, transfer: DataTransfer) => {
-    const id = Number(transfer.getData('text/plain')) || draggingId
+  const onDrop = (group: string) => {
     setDropGroup(null)
     setDraggingId(null)
-    if (!id) return
-    const row = rows.find(item => item.id === id)
+    if (!canGroup || draggingId === null) return
+    const row = rows.find(item => item.id === draggingId)
     const target = group === OTHER_GROUP ? null : group
     if (!row || row.group_name === target) return
-    assign.mutate({ id, group: target })
+    assign.mutate({ id: row.id, group: target })
   }
 
-  const pageError = schedules.error ?? commandsQuery.error ?? permission.error ?? groupsQuery.error
+  if (!canRead) return null
+
+  const pageError = schedules.error ?? (canEdit ? commandsQuery.error : null) ?? permission.error ?? groupsQuery.error
   const groupStyle = {
     '--sch-border': token.colorBorderSecondary,
     '--sch-primary': token.colorPrimary,
@@ -348,7 +357,7 @@ export default function WorkflowActionSchedules() {
     <DailyCasePage>
       {context}
       <div>
-        {canManage ? (
+        {canEdit ? (
           <section style={{
             border: '1px solid var(--ant-color-border-secondary, #f0f0f0)',
             borderRadius: 8,
@@ -400,7 +409,7 @@ export default function WorkflowActionSchedules() {
                 )}
                 <Col xs={6} md={3} lg={2}>
                   <Form.Item name="enabled" label="启用定时" valuePropName="checked">
-                    <Switch size="small" />
+                    <Switch size="small" disabled={!canToggle} />
                   </Form.Item>
                 </Col>
               </Row>
@@ -411,6 +420,9 @@ export default function WorkflowActionSchedules() {
                   {editingId === null ? '定时任务' : '保存修改'}
                 </Button>
                 {editingId !== null && <Button onClick={cancelEdit}>取消修改</Button>}
+                {!canToggle && (
+                  <Typography.Text type="secondary">仅可新建或修改停用的任务。修改启用中的任务需要启停权限。</Typography.Text>
+                )}
               </Space>
             </Form>
           </section>
@@ -418,7 +430,7 @@ export default function WorkflowActionSchedules() {
         <Space wrap className="daily-cases-actions" style={{ marginBottom: 12 }}>
           <Button size="small" icon={<ReloadOutlined />} loading={schedules.isFetching}
             onClick={() => schedules.refetch()}>刷新</Button>
-          {canManage && (
+          {canGroup && (
             <>
               <Input
                 size="small"
@@ -434,9 +446,10 @@ export default function WorkflowActionSchedules() {
             </>
           )}
           <Typography.Text type="secondary">
-            到点由服务器自动触发（北京时间）；最多 {MAX_SCHEDULES} 个，当前 {rows.length} 个。默认按参数里的分支自动归组，可拖动到分组上覆盖。
+            到点由服务器自动触发（北京时间）；最多 {MAX_SCHEDULES} 个，当前 {rows.length} 个。默认按参数里的分支自动归组。
+            {canGroup && '可拖动任务调整分组。'}
           </Typography.Text>
-          {!permission.isPending && !canManage && !canDelete && !canTrigger && (
+          {!permission.isPending && !canEdit && !canGroup && !canToggle && !canDelete && !canTrigger && (
             <Typography.Text type="secondary">只读。请联系超级管理员检查角色权限和 Actions 专项授权。</Typography.Text>
           )}
         </Space>
@@ -461,6 +474,7 @@ export default function WorkflowActionSchedules() {
                 key={group.name}
                 className={`schedule-group${dropGroup === group.name ? ' drop-target' : ''}`}
                 onDragOver={event => {
+                  if (!canGroup || draggingId === null) return
                   event.preventDefault()
                   event.dataTransfer.dropEffect = 'move'
                   if (dropGroup !== group.name) setDropGroup(group.name)
@@ -470,21 +484,21 @@ export default function WorkflowActionSchedules() {
                 }}
                 onDrop={event => {
                   event.preventDefault()
-                  onDrop(group.name, event.dataTransfer)
+                  onDrop(group.name)
                 }}
               >
                 <header className="schedule-group-head">
                   <span className="schedule-group-name">{group.name}</span>
                   <span className="schedule-group-count">{group.rows.length} 个任务</span>
                   <span className="spacer" />
-                  {group.id !== undefined && canManage && (
+                  {group.id !== undefined && canGroup && (
                     <Button type="text" size="small" danger icon={<DeleteOutlined />}
                       aria-label={`删除分组 ${group.name}`} onClick={() => confirmDeleteGroup(group.name, group.id!)} />
                   )}
                 </header>
                 {group.rows.length === 0 ? (
                   <div className="schedule-group-empty">
-                    {group.name === OTHER_GROUP
+                    {!canGroup ? '暂无定时任务' : group.name === OTHER_GROUP
                       ? '没有未归组的定时任务；把任务拖到这里可清除手动归属'
                       : `把定时任务拖到这里归入「${group.name}」`}
                   </div>
@@ -492,15 +506,16 @@ export default function WorkflowActionSchedules() {
                   <div
                     key={row.id}
                     className={`schedule-row${draggingId === row.id ? ' dragging' : ''}`}
-                    draggable={canManage}
+                    draggable={canGroup}
                     onDragStart={event => {
+                      if (!canGroup) return
                       event.dataTransfer.effectAllowed = 'move'
                       event.dataTransfer.setData('text/plain', String(row.id))
                       setDraggingId(row.id)
                     }}
                     onDragEnd={() => { setDraggingId(null); setDropGroup(null) }}
                   >
-                    <span className="schedule-handle" title="拖动到分组">⠿</span>
+                    {canGroup ? <span className="schedule-handle" title="拖动到分组">⠿</span> : <span />}
                     <div className="schedule-cell" title={row.function_name ?? undefined}>
                       {row.function_name ?? '（命令已删除）'}
                     </div>
@@ -526,7 +541,7 @@ export default function WorkflowActionSchedules() {
                         size="small"
                         aria-label={`${row.function_name ?? '定时任务'} 启用状态`}
                         checked={row.enabled}
-                        disabled={!canManage || toggle.isPending}
+                        disabled={!canToggle || toggle.isPending}
                         loading={toggle.isPending && toggle.variables?.id === row.id}
                         onChange={enabled => toggle.mutate({ id: row.id, enabled })}
                       />
@@ -536,15 +551,18 @@ export default function WorkflowActionSchedules() {
                         size="small"
                         style={{ width: 130 }}
                         value={row.group_name ?? AUTO_GROUP}
-                        disabled={!canManage}
+                        disabled={!canGroup}
                         options={manualOptions}
                         onChange={value => assign.mutate({ id: row.id, group: value === AUTO_GROUP ? null : value })}
                       />
                       <Tag color={row.group_name ? 'blue' : 'default'}>{row.group_name ? '手动' : '自动'}</Tag>
                     </div>
                     <div className="schedule-actions">
-                      {canManage && (
-                        <Button type="link" size="small" icon={<EditOutlined />} onClick={() => startEdit(row)}>修改</Button>
+                      {canEdit && (
+                        <Button type="link" size="small" icon={<EditOutlined />}
+                          aria-label={`修改定时任务 ${row.function_name ?? row.id}`}
+                          disabled={(!canToggle && row.enabled) || !commandsQuery.isSuccess}
+                          onClick={() => startEdit(row)}>修改</Button>
                       )}
                       {canTrigger && (
                         <Button type="link" size="small" icon={<PlayCircleOutlined />} disabled={trigger.isPending}

@@ -189,6 +189,7 @@ from database.migrations.release_runtime_signals import (
 from database.migrations.failure_analysis_quality import run as migrate_failure_analysis_quality
 from database.migrations.action_python_functions import run as migrate_python_functions
 from database.migrations.action_python_schedules import run as migrate_python_schedules
+from database.migrations.action_schedule_grants import run as migrate_action_schedule_grants
 from database.migrations.workflow_actions import run as migrate_workflow_actions
 from database.migrations.workflow_action_schedules import run as migrate_workflow_action_schedules
 from infrastructure.db.base import SessionLocal, engine
@@ -303,6 +304,7 @@ async def migrate() -> None:
     await migrate_workflow_action_schedules()
     await migrate_python_functions()
     await migrate_python_schedules()
+    await migrate_action_schedule_grants()
     await migrate_ci_workflow_watch_config()
     await migrate_ci_soft_delete()
     await migrate_ci_analysis_evaluations()
