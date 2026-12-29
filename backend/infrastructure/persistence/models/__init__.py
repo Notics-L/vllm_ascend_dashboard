@@ -31,7 +31,7 @@ Base = declarative_base()
 
 # 导出所有模型类，方便其他地方导入
 __all__ = [
-    "Base", "User", "ModelConfig", "ModelReport", "CIResult", "CIJob",
+    "Base", "User", "UserAvatar", "ModelConfig", "ModelReport", "CIResult", "CIJob",
     "CIBranchCardArchive", "CIRunInputsCache", "CIWorkflowWatchConfig",
     "DailyFailureRecord", "DailyPipelineTestCase", "DailyPipelineScheduledTask", "DailyPipelineConfig",
     "DailyPipelineTriggerHistory", "DailyPipelineCollectionRun",
@@ -170,6 +170,33 @@ class User(Base):
     login_logs = relationship("UserLoginLog", back_populates="user", cascade="all, delete-orphan")
     usage_logs = relationship("FeatureUsageLog", back_populates="user", cascade="all, delete-orphan")
     oauth_accounts = relationship("UserOAuthAccount", back_populates="user", cascade="all, delete-orphan")
+    avatar = relationship("UserAvatar", back_populates="user", uselist=False, cascade="all, delete-orphan")
+
+
+class UserAvatar(Base):
+    """用户头像存储表（支持自定义上传头像与 GitHub 头像本地缓存）"""
+    __tablename__ = "user_avatars"
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    custom_content_type = Column(String(64), nullable=True)
+    custom_size_bytes = Column(Integer, nullable=True)
+    custom_image_data = Column(LargeBinary().with_variant(mysql.MEDIUMBLOB, "mysql"), nullable=True)
+    custom_updated_at = Column(TIMESTAMP, nullable=True)
+    github_content_type = Column(String(64), nullable=True)
+    github_size_bytes = Column(Integer, nullable=True)
+    github_image_data = Column(LargeBinary().with_variant(mysql.MEDIUMBLOB, "mysql"), nullable=True)
+    github_updated_at = Column(TIMESTAMP, nullable=True)
+    created_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC))
+    updated_at = Column(TIMESTAMP, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+
+    user = relationship("User", back_populates="avatar")
 
 
 class UserOAuthAccount(Base):

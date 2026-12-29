@@ -18,6 +18,7 @@ const Layout = lazy(() => import('./components/Layout'))
 const Login = lazy(() => import('./pages/Login'))
 const GitHubCallback = lazy(() => import('./pages/GitHubCallback'))
 const Register = lazy(() => import('./pages/Register'))
+const AccountSettings = lazy(() => import('./pages/AccountSettings'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const CommunityBoard = lazy(() => import('./pages/community/CommunityBoard'))
 const CIBoard = lazy(() => import('./pages/CIBoard'))
@@ -137,6 +138,7 @@ function PermissionBoundary() {
   const navigate = useNavigate()
   const { pathname, search, hash } = useLocation()
   const path = pathname.replace(/\/+$/, '') || '/'
+  if (path === '/account/settings' && canVisit(path, can)) return <Outlet />
   const landing = firstAllowedPage(can)
   if (!landing) {
     return (
@@ -385,6 +387,7 @@ function App() {
               >
                 <Route element={<PermissionBoundary />}>
                   <Route index element={<Dashboard />} />
+                  <Route path="account/settings" element={<AccountSettings />} />
                   <Route path="ci" element={<CIRouteLayout />}>
                     <Route index element={<CIBoard />} />
                     <Route path="workflow-status" element={<CIBoard section="workflow-status" />} />

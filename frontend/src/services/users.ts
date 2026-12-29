@@ -1,4 +1,5 @@
 import api from './api'
+import type { AvatarSource } from './auth'
 
 // ============ Types ============
 
@@ -15,7 +16,11 @@ export interface User {
   has_password?: boolean
   github_login?: string | null
   github_avatar_url?: string | null
+  avatar_url?: string | null
+  avatar_source?: AvatarSource
 }
+
+export type UserItem = User
 
 export interface UserCreate {
   username: string

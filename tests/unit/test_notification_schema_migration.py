@@ -108,6 +108,7 @@ async def test_bootstrap_creates_split_notifications_before_metadata(monkeypatch
     monkeypatch.setattr(bootstrap, "engine", engine)
     monkeypatch.setattr(bootstrap, "ensure_notification_contacts", ensure_contacts)
     monkeypatch.setattr(bootstrap, "ensure_user_oauth_accounts", AsyncMock())
+    monkeypatch.setattr(bootstrap, "ensure_user_avatars", AsyncMock())
     monkeypatch.setattr(bootstrap, "ensure_user_feedbacks", AsyncMock())
     monkeypatch.setattr(bootstrap, "ensure_iam_user_view_tables", AsyncMock())
     monkeypatch.setattr(bootstrap, "_ensure_github_cache", AsyncMock())
@@ -119,6 +120,7 @@ async def test_bootstrap_creates_split_notifications_before_metadata(monkeypatch
     await bootstrap.create_tables_with_latest_schema()
 
     bootstrap.ensure_user_oauth_accounts.assert_awaited_once_with(conn, view_only=True)
+    bootstrap.ensure_user_avatars.assert_awaited_once_with(conn, view_only=True)
     bootstrap.ensure_user_feedbacks.assert_awaited_once_with(conn, view_only=True)
     bootstrap.ensure_iam_user_view_tables.assert_awaited_once_with(conn)
     assert events == ["contacts", "metadata"]

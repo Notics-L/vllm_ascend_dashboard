@@ -2,8 +2,9 @@
 Pydantic Schemas 定义
 """
 import json
+import re
 from datetime import date, datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, field_validator
 
@@ -12,7 +13,7 @@ from infrastructure.core.config import settings
 # 导出所有 Schema 类
 __all__ = [
     # User
-    "UserBase", "UserCreate", "UserUpdate", "UserResponse", "PasswordChange", "PasswordReset",
+    "UserBase", "UserCreate", "UserUpdate", "UpdateMyProfileRequest", "UserResponse", "UserAvatarResponse", "PasswordChange", "PasswordReset",
     "UserImportParseResponse", "UserImportRow", "UserImportUsernameRules", "UserImportRequest",
     "UserImportPreviewRow", "UserImportPreviewResponse", "UserImportExecuteResponse",
     # Auth
@@ -140,6 +141,42 @@ class UserUpdate(BaseModel):
         return v
 
 
+_PROFILE_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_PROFILE_PHONE_RE = re.compile(r"^[0-9+\-\s()]+$")
+
+
+class UpdateMyProfileRequest(BaseModel):
+    """当前用户修改个人资料请求 Schema（仅允许修改邮箱与手机号）"""
+    model_config = ConfigDict(extra="forbid")
+
+    email: str | None = Field(default=None, max_length=100)
+    phone: str | None = Field(default=None, max_length=32)
+
+    @field_validator("email", "phone", mode="before")
+    @classmethod
+    def normalize_optional_str(cls, v: object) -> object:
+        if isinstance(v, str):
+            trimmed = v.strip()
+            return trimmed or None
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def validate_profile_email(cls, v: str | None) -> str | None:
+        if v is not None and not _PROFILE_EMAIL_RE.fullmatch(v):
+            raise ValueError("无效的邮箱格式")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def validate_profile_phone(cls, v: str | None) -> str | None:
+        if v is not None:
+            digit_count = sum(ch.isdigit() for ch in v)
+            if not _PROFILE_PHONE_RE.fullmatch(v) or digit_count < 5:
+                raise ValueError("无效的手机号格式")
+        return v
+
+
 class PasswordChange(BaseModel):
     """用户修改密码 Schema（OAuth 首次设置本地密码时 old_password 可省略）"""
     old_password: str | None = Field(None, min_length=6, description="当前密码")
@@ -184,6 +221,15 @@ class UserResponse(UserBase):
     authorization_version: str = ""
     actions_permission: bool = False
     github_login: str | None = None
+    github_avatar_url: str | None = None
+    avatar_url: str | None = None
+    avatar_source: Literal["custom", "github"] | None = None
+
+
+class UserAvatarResponse(BaseModel):
+    """用户头像响应 Schema"""
+    avatar_url: str | None = None
+    avatar_source: Literal["custom", "github"] | None = None
     github_avatar_url: str | None = None
 
 
@@ -299,6 +345,8 @@ class GitHubOAuthCallbackResponse(BaseModel):
     created: bool = False
     github_login: str | None = None
     github_avatar_url: str | None = None
+    avatar_url: str | None = None
+    avatar_source: Literal["custom", "github"] | None = None
 
 
 class GitHubOAuthConfigResponse(BaseModel):

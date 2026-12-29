@@ -244,6 +244,16 @@ export function getSectionTarget(section: NavItem, can: Can, remembered?: string
 
 export function getPageContext(items: NavItem[], pathname: string): PageContext {
   const normalizedPath = pathname.replace(/\/+$/, '') || '/'
+  if (normalizedPath === '/account/settings') {
+    return {
+      key: '/account/settings',
+      sectionKey: 'account',
+      sectionName: '个人设置',
+      parents: [],
+      titles: ['个人设置'],
+      isDetail: false,
+    }
+  }
   let match: PageContext = {
     key: '/',
     sectionKey: '/',

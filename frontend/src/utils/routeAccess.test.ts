@@ -72,6 +72,16 @@ describe('workspace authorization', () => {
     expect(canVisit('/main2main/bugfix?q=123', member)).toBe(true)
   })
 
+  it('allows /account/settings for all authenticated sessions without altering landing navigation', () => {
+    const basicUser = permissionCheck([], true)
+    expect(canVisit('/account/settings', basicUser)).toBe(true)
+    expect(canVisit('/account/settings?tab=security', basicUser)).toBe(true)
+    expect(canVisit('/account/settings/', basicUser)).toBe(true)
+    expect(canVisit('/account/settings', permissionCheck([], false))).toBe(false)
+    expect(canVisit('/account/settings', permissionCheck(['session.authenticated'], false))).toBe(false)
+    expect(firstAllowedPage(basicUser)).toBe('/main2main/bugfix')
+  })
+
   it.each([
     ['model.read', '/models', '/main2main/bugfix'],
     ['release.read', '/release-management', '/release-management'],

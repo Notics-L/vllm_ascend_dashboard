@@ -4,6 +4,7 @@
 type Loader = () => Promise<unknown>
 
 const ROUTE_LOADERS: ReadonlyArray<readonly [string, Loader]> = [
+  ['/account/settings', () => import('../pages/AccountSettings')],
   ['/ci', () => import('../pages/CIBoard')],
   ['/runners', () => import('../pages/RunnerMonitoring')],
   ['/workflow-actions/schedules', () => import('../pages/WorkflowActionSchedules')],

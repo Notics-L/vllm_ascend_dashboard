@@ -9,6 +9,7 @@
   {"code":"entry.oauth","name":"GitHub登录","feature":"身份与外部调用","level":"N","description":"分步校验，回调验证一次性状态和意图","requires":[]},
   {"code":"self.oauth","name":"绑定或解绑GitHub","feature":"身份与外部调用","level":"N","description":"核验当前账号，保留至少一种登录方式","requires":[]},
   {"code":"self.feedback","name":"提交与查看本人反馈","feature":"身份与外部调用","level":"N","description":"所有登录用户可提交反馈并查看本人反馈处理进度","requires":[]},
+  {"code":"self.profile","name":"维护个人资料与头像","feature":"身份与外部调用","level":"N","description":"修改本人联系方式、自定义头像及查看平台用户头像","requires":[]},
   {"code":"share.ci.read","name":"读取分享的分析报告","feature":"身份与外部调用","level":"N","description":"限令牌指定对象、期限和阅读能力","requires":[]},
   {"code":"share.ci.download","name":"下载分享的分析报告","feature":"身份与外部调用","level":"N","description":"另查下载能力","requires":[]},
   {"code":"consumer.claim","name":"领取通知","feature":"身份与外部调用","level":"N","description":"专用服务身份，领取会改变状态","requires":[]},

@@ -32,6 +32,12 @@ from iam.store import audit, guard_user_change, name_retired
 from infrastructure.core.security import hash_password_async
 from infrastructure.persistence.models import User, UserOAuthAccount
 from services.github_oauth import GITHUB_PROVIDER, user_has_local_password
+from services.user_avatar import (
+    AvatarMetadata,
+    resolve_user_avatar,
+    safe_load_user_avatar_map,
+    safe_load_user_avatar_meta,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -388,7 +394,10 @@ async def execute_user_import(
 def _serialize_user_response(
     user: User,
     binding: UserOAuthAccount | None = None,
+    avatar_meta: AvatarMetadata | None = None,
 ) -> UserResponse:
+    gh_avatar_url = binding.avatar_url if binding else None
+    resolved = resolve_user_avatar(user.id, avatar_meta, gh_avatar_url)
     return UserResponse(
         id=user.id,
         username=user.username,
@@ -399,7 +408,9 @@ def _serialize_user_response(
         created_at=user.created_at,
         has_password=user_has_local_password(user),
         github_login=binding.provider_login if binding else None,
-        github_avatar_url=binding.avatar_url if binding else None,
+        github_avatar_url=gh_avatar_url,
+        avatar_url=resolved.avatar_url,
+        avatar_source=resolved.avatar_source,
     )
 
 
@@ -415,6 +426,7 @@ async def list_users(
     )
     users = result.scalars().all()
     bindings_by_uid: dict[int, UserOAuthAccount] = {}
+    avatars_by_uid: dict[int, AvatarMetadata] = {}
     if users:
         try:
             binding_rows = (
@@ -425,7 +437,11 @@ async def list_users(
             bindings_by_uid = {row.user_id: row for row in binding_rows}
         except Exception:
             bindings_by_uid = {}
-    return [_serialize_user_response(u, bindings_by_uid.get(u.id)) for u in users]
+        avatars_by_uid = await safe_load_user_avatar_map(db, [u.id for u in users])
+    return [
+        _serialize_user_response(u, bindings_by_uid.get(u.id), avatars_by_uid.get(u.id))
+        for u in users
+    ]
 
 
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -462,7 +478,7 @@ async def create_user(
     await db.commit()
     await db.refresh(user)
 
-    return user
+    return _serialize_user_response(user)
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -494,7 +510,8 @@ async def get_user(
         ).scalar_one_or_none()
     except Exception:
         binding = None
-    return _serialize_user_response(user, binding)
+    avatar_meta = await safe_load_user_avatar_meta(db, user.id)
+    return _serialize_user_response(user, binding, avatar_meta)
 
 
 @router.put("/{user_id}", response_model=UserResponse)
@@ -538,7 +555,20 @@ async def update_user(
         )
     await db.refresh(user)
 
-    return user
+    binding = None
+    try:
+        binding = (
+            await db.execute(
+                select(UserOAuthAccount).where(
+                    UserOAuthAccount.provider == GITHUB_PROVIDER,
+                    UserOAuthAccount.user_id == user.id,
+                )
+            )
+        ).scalar_one_or_none()
+    except Exception:
+        binding = None
+    avatar_meta = await safe_load_user_avatar_meta(db, user.id)
+    return _serialize_user_response(user, binding, avatar_meta)
 
 
 @router.delete("/{user_id}", response_model=Message)

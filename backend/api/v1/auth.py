@@ -4,12 +4,12 @@
 import ipaddress
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from api.deps import DbSession, get_current_user
+from api.deps import CurrentUser, DbSession, get_current_user
 from contracts.schemas import (
     GitHubOAuthAuthorizeRequest,
     GitHubOAuthAuthorizeResponse,
@@ -21,6 +21,8 @@ from contracts.schemas import (
     PasswordChange,
     RegisterRequest,
     Token,
+    UpdateMyProfileRequest,
+    UserAvatarResponse,
     UserResponse,
 )
 from iam.sessions import begin_session, revoke_sessions, session_user, tokens
@@ -51,6 +53,16 @@ from services.github_oauth import (
     sanitize_next_path,
     unbind_github_from_user,
     user_has_local_password,
+)
+from services.user_avatar import (
+    MAX_AVATAR_BYTES,
+    cache_github_avatar,
+    clear_custom_avatar,
+    clear_github_avatar,
+    load_resolved_avatar_bytes,
+    resolve_user_avatar,
+    safe_load_user_avatar_meta,
+    set_custom_avatar,
 )
 
 router = APIRouter()
@@ -177,26 +189,148 @@ async def logout(request: Request, db: DbSession, current_user: User = Depends(g
     return {"message": "已成功登出"}
 
 
+async def _build_me_response(db: DbSession, user: User) -> UserResponse:
+    binding = None
+    try:
+        binding = await get_user_github_binding(db, user.id)
+    except Exception as e:
+        logger.debug("Skipped GitHub binding lookup on /auth/me: %s", e)
+    avatar_meta = await safe_load_user_avatar_meta(db, user.id)
+    gh_avatar_url = binding.avatar_url if binding else None
+    resolved_avatar = resolve_user_avatar(user.id, avatar_meta, gh_avatar_url)
+    access = await effective_access(db, user)
+    return UserResponse(
+        **access,
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        phone=user.phone,
+        role=user.role,
+        is_active=user.is_active,
+        created_at=user.created_at,
+        has_password=user_has_local_password(user),
+        github_login=binding.provider_login if binding else None,
+        github_avatar_url=gh_avatar_url,
+        avatar_url=resolved_avatar.avatar_url,
+        avatar_source=resolved_avatar.avatar_source,
+    )
+
+
 @router.get("/me", response_model=UserResponse)
 async def get_me(db: DbSession, current_user: User = Depends(get_current_user)):
+    return await _build_me_response(db, current_user)
+
+
+@router.put("/me/profile", response_model=UserResponse)
+async def update_my_profile(
+    db: DbSession,
+    data: UpdateMyProfileRequest,
+    current_user: CurrentUser,
+):
+    """更新当前登录用户的个人资料（仅允许修改邮箱与手机号）。"""
+    user = (await db.execute(select(User).where(User.id == current_user.id))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在")
+
+    update_data = data.model_dump(exclude_unset=True)
+    if "email" in update_data:
+        new_email = update_data["email"]
+        if new_email is not None:
+            duplicate = (
+                await db.execute(
+                    select(User.id).where(
+                        func.lower(User.email) == new_email.lower(),
+                        User.id != user.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if duplicate is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="该邮箱已被其他账号使用",
+                )
+        user.email = new_email
+
+    if "phone" in update_data:
+        user.phone = update_data["phone"]
+
+    if update_data:
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="该邮箱已被其他账号使用",
+            ) from None
+        await db.refresh(user)
+
+    return await _build_me_response(db, user)
+
+
+@router.put("/me/avatar", response_model=UserAvatarResponse)
+async def upload_my_avatar(
+    db: DbSession,
+    current_user: CurrentUser,
+    file: UploadFile = File(...),
+):
+    """上传并设置当前用户的自定义头像（优先于 GitHub 头像展示）。"""
+    raw = await file.read(MAX_AVATAR_BYTES + 1)
+    avatar_meta = await set_custom_avatar(db, current_user.id, raw)
     binding = None
     try:
         binding = await get_user_github_binding(db, current_user.id)
     except Exception as e:
-        logger.debug("Skipped GitHub binding lookup on /auth/me: %s", e)
-    access = await effective_access(db, current_user)
-    return UserResponse(
-        **access,
-        id=current_user.id,
-        username=current_user.username,
-        email=current_user.email,
-        phone=current_user.phone,
-        role=current_user.role,
-        is_active=current_user.is_active,
-        created_at=current_user.created_at,
-        has_password=user_has_local_password(current_user),
-        github_login=binding.provider_login if binding else None,
-        github_avatar_url=binding.avatar_url if binding else None,
+        logger.debug("Skipped GitHub binding lookup on PUT /auth/me/avatar: %s", e)
+    gh_avatar_url = binding.avatar_url if binding else None
+    resolved = resolve_user_avatar(current_user.id, avatar_meta, gh_avatar_url)
+    return UserAvatarResponse(
+        avatar_url=resolved.avatar_url,
+        avatar_source=resolved.avatar_source,
+        github_avatar_url=gh_avatar_url,
+    )
+
+
+@router.delete("/me/avatar", response_model=UserAvatarResponse)
+async def delete_my_avatar(
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """清除当前用户的自定义头像（若已绑定 GitHub 则自动回退为 GitHub 头像）。"""
+    avatar_meta = await clear_custom_avatar(db, current_user.id)
+    binding = None
+    try:
+        binding = await get_user_github_binding(db, current_user.id)
+    except Exception as e:
+        logger.debug("Skipped GitHub binding lookup on DELETE /auth/me/avatar: %s", e)
+    gh_avatar_url = binding.avatar_url if binding else None
+    resolved = resolve_user_avatar(current_user.id, avatar_meta, gh_avatar_url)
+    return UserAvatarResponse(
+        avatar_url=resolved.avatar_url,
+        avatar_source=resolved.avatar_source,
+        github_avatar_url=gh_avatar_url,
+    )
+
+
+@router.get("/avatars/{user_id}")
+async def get_user_avatar(
+    user_id: int,
+    db: DbSession,
+    _current_user: CurrentUser,
+):
+    """读取数据库存储的用户头像二进制内容（自定义头像优先于 GitHub 缓存头像）。"""
+    payload = await load_resolved_avatar_bytes(db, user_id)
+    if payload is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="头像不存在")
+    raw, content_type, etag_ts = payload
+    return Response(
+        content=raw,
+        media_type=content_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
+            "ETag": f'"{user_id}-{etag_ts}"',
+        },
     )
 
 
@@ -395,12 +529,24 @@ async def github_oauth_callback(
                 detail="当前账号状态异常，请重新登录后再绑定",
             )
         binding = await bind_github_to_user(db, reloaded_bind_user, identity)
-        logger.info("User %s bound GitHub account @%s", reloaded_bind_user.username, binding.provider_login)
+        target_user_id = int(reloaded_bind_user.id)
+        binding_login = binding.provider_login
+        binding_avatar_url = binding.avatar_url
+        logger.info("User %s bound GitHub account @%s", reloaded_bind_user.username, binding_login)
+        # End any post-commit read transaction (from db.refresh) before external HTTP fetch.
+        if hasattr(db, "rollback"):
+            await db.rollback()
+        avatar_meta = await cache_github_avatar(db, target_user_id, binding_avatar_url)
+        if avatar_meta is None:
+            avatar_meta = await safe_load_user_avatar_meta(db, target_user_id)
+        resolved = resolve_user_avatar(target_user_id, avatar_meta, binding_avatar_url)
         return GitHubOAuthCallbackResponse(
             mode="bind",
             next_path=next_path,
-            github_login=binding.provider_login,
-            github_avatar_url=binding.avatar_url,
+            github_login=binding_login,
+            github_avatar_url=binding_avatar_url,
+            avatar_url=resolved.avatar_url,
+            avatar_source=resolved.avatar_source,
         )
 
     enforce_allowed_orgs(cfg, identity)
@@ -428,6 +574,15 @@ async def github_oauth_callback(
         user, created = await find_or_create_github_user(db, identity, commit=False)
         session_tokens = await begin_session(db, user, prune_expired=not created)
 
+    target_user_id = int(user.id)
+    # End any post-commit read transaction (from expired-session check) before external HTTP fetch.
+    if hasattr(db, "rollback"):
+        await db.rollback()
+    avatar_meta = await cache_github_avatar(db, target_user_id, identity.avatar_url)
+    if avatar_meta is None:
+        avatar_meta = await safe_load_user_avatar_meta(db, target_user_id)
+    resolved = resolve_user_avatar(target_user_id, avatar_meta, identity.avatar_url)
+
     return GitHubOAuthCallbackResponse(
         mode="login",
         **session_tokens,
@@ -435,6 +590,8 @@ async def github_oauth_callback(
         created=created,
         github_login=identity.login,
         github_avatar_url=identity.avatar_url,
+        avatar_url=resolved.avatar_url,
+        avatar_source=resolved.avatar_source,
     )
 
 
@@ -445,5 +602,6 @@ async def github_oauth_unbind(
 ):
     """解绑当前用户的 GitHub 账号。"""
     await unbind_github_from_user(db, current_user)
+    await clear_github_avatar(db, current_user.id)
     logger.info("User %s unbound GitHub account", current_user.username)
     return {"message": "已成功解绑 GitHub 账号"}

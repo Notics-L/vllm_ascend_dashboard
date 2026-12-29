@@ -59,7 +59,7 @@ html {
 .app-header {
   width: 100%;
   height: 100%;
-  padding: 0 var(--workspace-gap);
+  padding: 0 var(--workspace-gap) 0 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -79,7 +79,7 @@ html {
   height: 100%;
   min-width: 0;
   flex: 1;
-  gap: 14px;
+  gap: 0;
 }
 
 .app-header .mobile-menu-toggle {
@@ -93,16 +93,20 @@ html {
 .app-header-brand {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex: none;
-  padding: 4px 2px;
+  width: calc(var(--app-sider-width, 232px) - 1px);
+  height: 100%;
+  padding: 0 14px;
   border: 0;
   background: transparent;
   cursor: pointer;
-  border-radius: var(--radius-sm, 8px);
+  border-radius: 0;
 }
 
 .app-header-brand .brand-logo-image {
   width: 196px;
+  max-width: 100%;
   height: auto;
 }
 
@@ -226,12 +230,12 @@ html {
 .app-header .header-action-button:focus-visible,
 .app-header .header-search-button:focus-visible,
 .app-header .user-menu-trigger:focus-visible,
-.app-header-brand:focus-visible,
 .app-shell .app-sider-footer .sider-collapse-button.ant-btn:focus-visible {
   outline: 2px solid var(--focus-ring, var(--brand-600));
   outline-offset: 2px;
 }
 
+.app-header-brand:focus-visible,
 .app-top-nav-item:focus-visible {
   outline: 2px solid var(--focus-ring, var(--brand-600));
   outline-offset: -3px;
@@ -807,6 +811,10 @@ html {
     display: none !important;
   }
 
+  .app-header {
+    padding: 0 var(--workspace-gap);
+  }
+
   .app-header .mobile-menu-toggle {
     display: inline-flex;
     align-items: center;
@@ -816,6 +824,14 @@ html {
   .app-header-divider,
   .app-top-nav {
     display: none;
+  }
+
+  .app-header-brand {
+    width: auto;
+    height: auto;
+    justify-content: flex-start;
+    padding: 4px 2px;
+    border-radius: var(--radius-sm, 8px);
   }
 
   .app-header-brand .brand-logo-image {

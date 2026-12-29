@@ -172,4 +172,17 @@ describe('workspace navigation', () => {
     const managementSection = adminItems.find(item => item.key === 'management')!
     expect(getFirstLeafPath(managementSection)).toBe('/admin/users/permissions')
   })
+
+  it('resolves /account/settings cleanly without highlighting a top section or rendering a sider', () => {
+    const items = getNavigation(all)
+    expect(getPageContext(items, '/account/settings')).toEqual({
+      key: '/account/settings',
+      sectionKey: 'account',
+      sectionName: '个人设置',
+      parents: [],
+      titles: ['个人设置'],
+      isDetail: false,
+    })
+    expect(getSectionMenu(items, 'account')).toEqual([])
+  })
 })

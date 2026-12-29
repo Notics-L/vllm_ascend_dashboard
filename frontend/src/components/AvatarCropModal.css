@@ -1,0 +1,72 @@
+.avatar-crop-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.avatar-crop-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-sunken);
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.avatar-crop-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.avatar-crop-stage.is-loading {
+  cursor: default;
+}
+
+.avatar-crop-image {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+  will-change: transform;
+}
+
+.avatar-crop-mask {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.86);
+  box-shadow: 0 0 0 9999px rgba(10, 18, 32, 0.56);
+  pointer-events: none;
+}
+
+.avatar-crop-spinner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.avatar-crop-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 280px;
+}
+
+.avatar-crop-zoom-icon {
+  color: var(--text-tertiary);
+  font-size: 15px;
+  flex: none;
+}
+
+.avatar-crop-slider {
+  flex: 1;
+  margin: 0;
+}

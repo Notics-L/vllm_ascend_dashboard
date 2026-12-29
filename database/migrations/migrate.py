@@ -88,6 +88,7 @@ from database.migrations.upstream_test import run as migrate_upstream_test
 from database.migrations.model_fo_mapping_seed import run as migrate_model_fo_mapping_seed
 from database.migrations.mysql_schema import migrate as migrate_mysql_schema
 from database.migrations.notifications import run as migrate_notifications
+from database.migrations.user_avatars import run as migrate_user_avatars
 from database.migrations.user_feedbacks import run as migrate_user_feedbacks
 from database.migrations.user_oauth_accounts import run as migrate_user_oauth_accounts
 from database.migrations.users_email_optional import run as migrate_users_email_optional
@@ -310,6 +311,7 @@ async def migrate() -> None:
     await migrate_ci_analysis_evaluations()
     notifications_result = await migrate_notifications()
     await migrate_user_oauth_accounts()
+    await migrate_user_avatars()
     await migrate_user_feedbacks()
     await migrate_users_email_optional()
     users_after = await _user_count()

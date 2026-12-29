@@ -26,6 +26,7 @@ export function communityPageFor(path: string, can: Can) {
 // 只有已登记的完整路由可继承菜单权限。不能用面包屑或父路径推断权限。
 // 详情页没有独立菜单项时直接声明所需权限码。
 const permissionRoutes: Array<readonly [pattern: string, permission: string]> = [
+  ['/account/settings', 'session.authenticated'],
   ['/github-activity/:project', 'project.read'],
   ['/github-activity/:project/commits/:sha', 'project.read'],
 ]

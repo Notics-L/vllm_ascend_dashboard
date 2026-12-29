@@ -23,9 +23,9 @@ import { formatTimezone, fromTimezoneNow } from '../utils/timezone'
 import {
   getRoleMeta,
   getUserActionGuards,
-  getUserInitials,
   normalizeOptionalField,
 } from '../pages/userManagementUtils'
+import UserAvatar from './UserAvatar'
 import '../pages/UserManagement.css'
 
 type InspectorTabKey = 'profile' | 'security'
@@ -145,9 +145,12 @@ const UserInspectorDrawer: React.FC<UserInspectorDrawerProps> = ({
       title={
         user && roleMeta ? (
           <div className="um-drawer-header">
-            <span className={`um-avatar um-avatar--lg um-avatar--${roleMeta.tone}`} aria-hidden="true">
-              {getUserInitials(user.username)}
-            </span>
+            <UserAvatar
+              size={42}
+              className={`um-avatar um-avatar--lg um-avatar--${roleMeta.tone}`}
+              username={user.username}
+              avatarUrl={user.avatar_url || user.github_avatar_url}
+            />
             <div className="um-drawer-header__copy">
               <div className="um-drawer-header__title-row">
                 <span className="um-drawer-header__name">{user.username}</span>

@@ -12,10 +12,13 @@ export interface TokenResponse {
   expires_in: number
 }
 
+export type AvatarSource = 'custom' | 'github' | null
+
 export interface UserResponse {
   id: number
   username: string
   email: string | null
+  phone?: string | null
   role: string
   roles?: string[]
   permissions?: string[]
@@ -25,6 +28,19 @@ export interface UserResponse {
   has_password?: boolean
   github_login?: string | null
   github_avatar_url?: string | null
+  avatar_url?: string | null
+  avatar_source?: AvatarSource
+}
+
+export interface UserAvatarResponse {
+  avatar_url: string | null
+  avatar_source: AvatarSource
+  github_avatar_url: string | null
+}
+
+export interface UpdateMyProfilePayload {
+  email?: string | null
+  phone?: string | null
 }
 
 export interface GitHubOAuthStatusResponse {
@@ -55,6 +71,8 @@ export interface GitHubOAuthCallbackResponse {
   created: boolean
   github_login?: string | null
   github_avatar_url?: string | null
+  avatar_url?: string | null
+  avatar_source?: AvatarSource
 }
 
 export interface RegisterRequest {
@@ -137,6 +155,83 @@ export const completeGitHubOAuthCallback = async (
 export const unbindGitHubAccount = async (): Promise<{ message: string }> => {
   const response = await api.delete<{ message: string }>('/auth/github/bind')
   return response.data
+}
+
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024
+export const ALLOWED_AVATAR_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+])
+
+export function isApiAvatarUrl(avatarUrl?: string | null): boolean {
+  if (!avatarUrl) return false
+  const trimmed = avatarUrl.trim()
+  if (!trimmed) return false
+  if (/^(https?:|blob:|data:)/i.test(trimmed)) return false
+  return (
+    trimmed.startsWith('/api/v1/') ||
+    trimmed.startsWith('/auth/avatars/') ||
+    trimmed.includes('/api/v1/auth/avatars/')
+  )
+}
+
+export function normalizeAvatarRequestUrl(
+  avatarUrl: string,
+  baseURL: string = api.defaults.baseURL ?? '/api/v1',
+): string {
+  const trimmed = avatarUrl.trim()
+  if (!trimmed) return trimmed
+  const normalizedBase = baseURL.trim().replace(/\/+$/, '')
+  if (normalizedBase && trimmed.startsWith(`${normalizedBase}/`)) {
+    return trimmed.slice(normalizedBase.length)
+  }
+  if (normalizedBase.endsWith('/api/v1') && trimmed.startsWith('/api/v1/')) {
+    return trimmed.slice('/api/v1'.length)
+  }
+  return trimmed
+}
+
+export const uploadMyAvatar = async (file: File): Promise<UserAvatarResponse> => {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.put<UserAvatarResponse>('/auth/me/avatar', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return response.data
+}
+
+export const deleteMyAvatar = async (): Promise<UserAvatarResponse> => {
+  const response = await api.delete<UserAvatarResponse>('/auth/me/avatar')
+  return response.data
+}
+
+export const updateMyProfile = async (
+  data: UpdateMyProfilePayload,
+): Promise<UserResponse> => {
+  const payload: UpdateMyProfilePayload = {}
+  if ('email' in data) {
+    const trimmedEmail = typeof data.email === 'string' ? data.email.trim() : data.email
+    payload.email = trimmedEmail ? trimmedEmail : null
+  }
+  if ('phone' in data) {
+    const trimmedPhone = typeof data.phone === 'string' ? data.phone.trim() : data.phone
+    payload.phone = trimmedPhone ? trimmedPhone : null
+  }
+  const response = await api.put<UserResponse>('/auth/me/profile', payload)
+  return response.data
+}
+
+export const fetchAvatarObjectUrl = async (avatarUrl: string): Promise<string> => {
+  const requestUrl = normalizeAvatarRequestUrl(avatarUrl)
+  const response = await api.get<Blob>(requestUrl, {
+    responseType: 'blob',
+  })
+  if (!(response.data instanceof Blob) || response.data.size === 0) {
+    throw new Error('头像图片响应为空')
+  }
+  return URL.createObjectURL(response.data)
 }
 
 export const register = async (data: RegisterRequest): Promise<UserResponse> => {
