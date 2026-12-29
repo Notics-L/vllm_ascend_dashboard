@@ -350,10 +350,20 @@ services:
       - DATA_DIR=/app/data
       - NODE_ID=collector-prod-1
       - CAPABILITIES=python
+      - BUGFIX_KEY_FILE=/run/bugfix-ssh/deploy_key
+      - BUGFIX_KNOWN_HOSTS=/run/bugfix-ssh/known_hosts
       - CI_AUTO_FAILURE_ANALYSIS_MAX_CONCURRENT=${CI_AUTO_FAILURE_ANALYSIS_MAX_CONCURRENT:-2}
     command: python -m collector
     volumes:
       - backend_data:/app/data
+      # Empty placeholder until the operator opts in. Never share these files
+      # through backend_data or bake them into an application image.
+      - type: bind
+        source: ${DASHBOARD_BUGFIX_SSH_DIR:-../../config-templates/bugfix-ssh}
+        target: /run/bugfix-ssh
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - dashboard-network
     restart: unless-stopped

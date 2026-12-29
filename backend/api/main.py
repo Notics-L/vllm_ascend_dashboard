@@ -50,6 +50,7 @@ from api.v1 import (
     issue_diagnosis,
     job_owners,
     logs,
+    main2main_bugfix,
     model_sync_configs,
     models,
     notifications,
@@ -571,6 +572,9 @@ def create_app() -> FastAPI:
     app.include_router(job_owners.router, prefix="/api/v1/job-owners", tags=["Job 责任人"])
     app.include_router(system_config.router, prefix="/api/v1/system/config", tags=["系统配置"])
     app.include_router(project_dashboard.router, prefix="/api/v1/project-dashboard", tags=["项目看板"])
+    app.include_router(
+        main2main_bugfix.router, prefix="/api/v1/main2main/bugfix", tags=["Bugfix 适配"]
+    )
     app.include_router(resource_dashboard.router, prefix="/api/v1/resource-dashboard", tags=["资源看板"])
     app.include_router(runners.router, prefix="/api/v1/runners", tags=["Runner 管理"])
     app.include_router(resource_metrics.router, prefix="/api/v1/resource-dashboard", tags=["资源看板"])

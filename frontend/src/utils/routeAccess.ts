@@ -4,9 +4,10 @@ import communityPages from '../communityPages.json'
 
 export type Can = (code: string) => boolean
 
-export function permissionCheck(codes: unknown): Can {
+export function permissionCheck(codes: unknown, authenticated = false): Can {
   const granted = new Set<string>(Array.isArray(codes) ? codes : [])
-  return code => granted.has(code)
+  // Session status comes from the current user, never from an assigned grant.
+  return code => code === 'session.authenticated' ? authenticated : granted.has(code)
 }
 
 const menu = new Map(Object.entries(menuPermissions))

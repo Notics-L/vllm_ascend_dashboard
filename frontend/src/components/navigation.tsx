@@ -107,6 +107,7 @@ const navigation: NavItem[] = [
         name: 'main2main 专项',
         children: [
           { path: '/main2main/upgrades', name: 'Main2Main 升级' },
+          { path: '/main2main/bugfix', name: 'Bugfix 适配' },
         ],
       },
       { path: '/release-management', icon: <CloudUploadOutlined />, name: '发布件管理' },

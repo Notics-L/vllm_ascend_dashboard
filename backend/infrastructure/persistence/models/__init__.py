@@ -1835,5 +1835,7 @@ class RunnerCollectionSnapshot(Base):
     )
 
 
-# Register session and grant tables for bootstrap, including when imported via iam.models.
+# Register session, grant and Bugfix tables for bootstrap, including via iam.models.
 import iam.models as _iam_models  # noqa: E402,F401
+
+from . import main2main_bugfix as _bugfix_models  # noqa: E402,F401

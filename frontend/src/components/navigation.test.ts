@@ -62,6 +62,12 @@ describe('workspace navigation', () => {
     const runners = menu.findIndex(item => item.name === 'Runner 管理')
     expect(menu.slice(runners, runners + 3).map(item => item.key)).toEqual(['/runners', '/main2main', '/release-management'])
     expect(getFirstLeafPath(menu[runners + 1])).toBe('/main2main/upgrades')
+    expect(menu[runners + 1].children?.map(item => item.key)).toEqual(['/main2main/upgrades', '/main2main/bugfix'])
+    expect(getPageContext(items, '/main2main/bugfix')).toMatchObject({
+      sectionKey: 'delivery',
+      parents: ['/main2main'],
+      titles: ['研发交付', 'main2main 专项', 'Bugfix 适配'],
+    })
     expect(getPageContext(items, '/main2main/upgrades')).toMatchObject({
       key: '/main2main/upgrades',
       sectionKey: 'delivery',

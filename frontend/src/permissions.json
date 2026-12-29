@@ -20,6 +20,7 @@
   "/ci/agent-evaluation": "ci.evaluation.read",
   "/runners": "runner.read",
   "/main2main/upgrades": "main2main.read",
+  "/main2main/bugfix": "session.authenticated",
   "/release-management": "release.read",
   "/contributor-board": "contributor.read",
   "/test-board": "test.read",

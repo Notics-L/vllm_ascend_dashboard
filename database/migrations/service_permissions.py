@@ -1,9 +1,7 @@
 """Apply the least-privilege grants required by split production services.
 
-The Collector owns CI ingestion and its derived failure records.  Filtering a
-previously persisted ``/nightly pr`` run therefore requires deleting only that
-run from four Collector-owned tables.  Keep these grants table-scoped so the
-service still cannot delete arbitrary application data or execute DDL.
+The Collector purges filtered CI records and removes completed Bugfix retry
+jobs. Keep DELETE table-scoped. Ticket and audit records stay outside this list.
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ from infrastructure.db.base import SessionLocal, engine
 
 logger = logging.getLogger("service_permission_migration")
 
-MIGRATION_VERSION = "20260821_01_collector_pr_nightly_purge"
+MIGRATION_VERSION = "20261229_01_collector_bugfix_closure_cleanup"
 COLLECTOR_DELETE_TABLES = (
     "ci_results",
     "ci_jobs",
@@ -26,6 +24,7 @@ COLLECTOR_DELETE_TABLES = (
     "daily_failure_records",
     "nightly_test_cases",
     "ci_run_inputs_cache",
+    "main2main_bugfix_closure_checks",
 )
 _MYSQL_IDENTIFIER = re.compile(r"^[A-Za-z0-9_]+$")
 
@@ -98,7 +97,7 @@ async def run() -> dict[str, object]:
                 "version": MIGRATION_VERSION,
                 "description": (
                     "Grant Collector table-scoped DELETE permissions for "
-                    "/nightly pr cleanup"
+                    "CI cleanup and completed Bugfix closure checks"
                 ),
             },
         )

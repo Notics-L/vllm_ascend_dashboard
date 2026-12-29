@@ -53,9 +53,12 @@ async def authorize_request(request: Request, db: DbSession) -> None:
     if code in SPECIAL:
         return
 
-    user = await get_current_user(await security(request), db, request=request)
+    credentials = await security(request)
+    if credentials is None:
+        raise HTTPException(401, "请先登录", headers={"WWW-Authenticate": "Bearer"})
+    user = await get_current_user(credentials, db, request=request)
     request.state.authenticated_user = user
-    if code.startswith("self."):
+    if code.startswith("self.") or code == "session.authenticated":
         return
     if PERMISSIONS[code]["level"] == "N":
         raise HTTPException(403, "身份类型不匹配")

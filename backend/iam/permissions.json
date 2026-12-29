@@ -3,6 +3,7 @@
   {"code":"entry.login","name":"密码登录","feature":"身份与外部调用","level":"N","description":"建立用户会话，不发业务权限","requires":[]},
   {"code":"self.logout","name":"注销","feature":"身份与外部调用","level":"N","description":"当前会话及其刷新链","requires":[]},
   {"code":"self.access","name":"读取本人的权限","feature":"身份与外部调用","level":"N","description":"只读自身权限，旧接口返回受限投影","requires":[]},
+  {"code":"session.authenticated","name":"已登录会话","feature":"身份与外部调用","level":"N","description":"校验有效会话和账号状态，无需分配业务权限","requires":[]},
   {"code":"entry.refresh","name":"刷新会话","feature":"身份与外部调用","level":"N","description":"验证会话和刷新凭据，重新检查账号","requires":[]},
   {"code":"self.password","name":"修改本人密码","feature":"身份与外部调用","level":"N","description":"校验旧凭据并撤销旧会话","requires":[]},
   {"code":"entry.oauth","name":"GitHub登录","feature":"身份与外部调用","level":"N","description":"分步校验，回调验证一次性状态和意图","requires":[]},

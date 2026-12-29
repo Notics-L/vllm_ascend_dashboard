@@ -89,6 +89,7 @@ packages = [
     "image_build_monitor",
     "infrastructure",
     "log_center",
+    "main2main_bugfix",
     "model_sync",
     "nightly_gantt",
     "pr_pipeline",

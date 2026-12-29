@@ -362,6 +362,10 @@ class DataSyncScheduler:
         except Exception:
             logger.exception("Failed to add Main2Main upgrade sync job")
 
+        from main2main_bugfix.jobs import register
+
+        register(self.scheduler)
+
         try:
             self.scheduler.add_job(
                 self._cleanup_logs_job,

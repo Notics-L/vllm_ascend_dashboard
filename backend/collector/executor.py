@@ -106,6 +106,7 @@ class CollectorRunner:
             "nightly_data_sync",
             "pr_sync",
             "main2main_sync",
+            "main2main_bugfix_closure",
             "pr_historical_sync",
             "model_sync",
             "test_board_sync",
@@ -135,6 +136,10 @@ class CollectorRunner:
                 await self._run_pr_sync(ctx, task_params)
             elif task_type == "main2main_sync":
                 await self._run_main2main_sync()
+            elif task_type in {"main2main_bugfix_sync", "main2main_bugfix_closure"}:
+                from main2main_bugfix.jobs import run
+
+                await run(task_type, SessionLocal)
             elif task_type == "pr_historical_sync":
                 await self._run_pr_historical_sync(ctx, task_params)
             elif task_type == "failure_analysis":
