@@ -4,7 +4,10 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from workflow_actions import function_cron, python_runner
+from database.migrations.action_python_schedules import _ensure_command_schedule_origin
+from sqlalchemy import create_engine, text
+
+from workflow_actions import function_cron, permissions, python_runner
 from workflow_actions.function_models import FunctionRun
 
 ROOTLESS_INFO = {
@@ -19,6 +22,30 @@ ROOTLESS_INFO = {
 
 
 class SandboxTest(unittest.IsolatedAsyncioTestCase):
+    def test_schedule_origin_migration_preserves_old_and_new_runs(self):
+        with create_engine("sqlite:///:memory:").begin() as conn:
+            conn.execute(text("CREATE TABLE action_python_runs (id INT PRIMARY KEY)"))
+            conn.execute(text("INSERT INTO action_python_runs (id) VALUES (1)"))
+            _ensure_command_schedule_origin(conn)
+            conn.execute(text("INSERT INTO action_python_runs (id, command_schedule_id) VALUES (2, 9)"))
+            _ensure_command_schedule_origin(conn)
+            rows = conn.execute(text("SELECT id, command_schedule_id FROM action_python_runs ORDER BY id"))
+            self.assertEqual(rows.all(), [(1, None), (2, 9)])
+
+    async def test_function_user_checks_the_invocation_source(self):
+        db = MagicMock()
+        for scheduled, schedule_id, required in [
+            (False, None, ()),
+            (True, None, ("actions.command.schedule",)),
+            (False, 9, ("actions.schedule.trigger",)),
+            (True, 9, ("actions.schedule.toggle",)),
+        ]:
+            with self.subTest(scheduled=scheduled, schedule_id=schedule_id), patch.object(
+                permissions, "require_execution_user",
+            ) as check:
+                await permissions.require_function_user(db, 2, scheduled, command_schedule_id=schedule_id)
+                check.assert_awaited_once_with(db, 2, "actions.command.run", *required)
+
     def test_rejects_unsafe_sandbox(self):
         for key, value in [
             ("SecurityOptions", ["name=seccomp"]),
@@ -123,6 +150,23 @@ class SandboxTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("用户归属", audit.command_text)
         db.commit.assert_awaited_once()
 
+    async def test_worker_propagates_command_schedule_origin(self):
+        run = FunctionRun(id=7, user_id=2, username="tester", is_scheduled=False, command_schedule_id=9,
+                          status="queued", source="code", event={})
+        db = MagicMock()
+        db.scalar, db.execute, db.commit = AsyncMock(return_value=run), AsyncMock(), AsyncMock()
+        db.__aenter__.return_value = db
+        with (
+            patch.object(python_runner, "SessionLocal", return_value=db),
+            patch.object(permissions, "require_execution_user", return_value=SimpleNamespace(id=2, username="tester")) as check,
+            patch.object(python_runner, "execute", return_value="done") as guest,
+        ):
+            self.assertTrue(await python_runner.process_next())
+            check.assert_awaited_once_with(db, 2, "actions.command.run", "actions.schedule.trigger")
+            dispatch = guest.await_args.args[2]
+            self.assertEqual(dispatch.command_schedule_id, 9)
+            self.assertFalse(dispatch.scheduled)
+
     async def test_revoked_queued_invocation_never_starts_guest(self):
         run = FunctionRun(id=7, user_id=2, username="tester", is_scheduled=True,
                           status="queued", source="code", event={"param": 1})
@@ -135,7 +179,7 @@ class SandboxTest(unittest.IsolatedAsyncioTestCase):
             patch.object(python_runner, "execute") as guest,
         ):
             self.assertTrue(await python_runner.process_next())
-            check.assert_awaited_once_with(db, 2, True)
+            check.assert_awaited_once_with(db, 2, True, command_schedule_id=None)
             guest.assert_not_awaited()
         self.assertEqual(run.status, "failed")
         self.assertIn("已撤权", run.output)

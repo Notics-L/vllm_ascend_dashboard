@@ -35,15 +35,18 @@ def _parse_github_target(url: str) -> tuple[str, str]:
 
 
 class GitHubDispatch:
-    def __init__(self, user_id: int, *, scheduled: bool = False):
+    def __init__(self, user_id: int, *, scheduled: bool = False, command_schedule_id: int | None = None):
         self.runs = []
         self.user_id = user_id
         self.scheduled = scheduled
+        self.command_schedule_id = command_schedule_id
         self.handle = secrets.token_urlsafe(32)
 
     async def __call__(self, message):
         async with SessionLocal() as db:
-            await require_function_user(db, self.user_id, self.scheduled)
+            await require_function_user(
+                db, self.user_id, self.scheduled, command_schedule_id=self.command_schedule_id,
+            )
             credential = await get_github_credential(db)
             policy = await get_github_policy(db)
         if message["op"] == "credential":

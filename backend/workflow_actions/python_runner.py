@@ -158,7 +158,9 @@ async def process_next():
             await db.commit()
             return False
         try:
-            user = await require_function_user(db, row.user_id, row.is_scheduled)
+            user = await require_function_user(
+                db, row.user_id, row.is_scheduled, command_schedule_id=row.command_schedule_id,
+            )
         except PermissionError as exc:
             row.status, row.output = "failed", f"执行已阻止：{exc}"
             row.source, row.event = "", {}
@@ -168,7 +170,7 @@ async def process_next():
             return True
         row.status, row.started_at = "running", now
         run_id, source, event, username = row.id, row.source, row.event, user.username
-        dispatch = GitHubDispatch(user.id, scheduled=row.is_scheduled)
+        dispatch = GitHubDispatch(user.id, scheduled=row.is_scheduled, command_schedule_id=row.command_schedule_id)
         await db.commit()
     actor = github_actor.set(username)
     try:

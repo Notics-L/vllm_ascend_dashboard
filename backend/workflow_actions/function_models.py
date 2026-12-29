@@ -28,6 +28,9 @@ class FunctionRun(Base):
     username: Mapped[str] = mapped_column(String(50))
     user_id: Mapped[int | None] = mapped_column()
     is_scheduled: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # Snapshot, not a foreign key: deleting a schedule must not change the
+    # permission checked for its queued or running invocations.
+    command_schedule_id: Mapped[int | None] = mapped_column()
     source: Mapped[str] = mapped_column(Text)
     event: Mapped[dict] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(16), index=True)

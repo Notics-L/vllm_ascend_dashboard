@@ -72,7 +72,7 @@ export default function PermissionList({
   const toggle = (codes: string[], checked: boolean) => {
     if (!onChange) return
     const explicit = new Set(codes)
-    const next = changeSelection(catalog, value, codes, checked, baseRole)
+    const next = changeSelection(catalog, value, codes, checked, baseRole, automatic)
     const after = new Set(next)
     onAutomaticChange?.(updateAutomatic(automatic ?? new Set(), baseline, selected, after, explicit))
     const linked = (checked ? next : value).filter(key => !explicit.has(key) && after.has(key) !== selected.has(key))

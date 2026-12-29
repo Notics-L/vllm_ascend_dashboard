@@ -9,6 +9,42 @@ const item = (code: string, feature: string, ...requires: string[]): Permission 
   ({ code, name: code, description: '', feature, level: 'O', requires })
 
 describe('permission center grouping', () => {
+  it('selects command schedules separately from workflow scheduling, including page-wide changes', () => {
+    const command = 'Actions / 命令触发'
+    const schedule = 'Actions / 定时任务'
+    const read = 'actions.schedule.read'
+    const catalog = [
+      item('actions.command.read', command),
+      item('actions.command.run', command, 'actions.command.read'),
+      item('actions.command.schedule', command, 'actions.command.read'),
+      item(read, schedule),
+      item('actions.schedule.edit', schedule, read, 'actions.command.read'),
+      item('actions.schedule.groups', schedule, read),
+      item('actions.schedule.toggle', schedule, read, 'actions.command.run'),
+      item('actions.schedule.trigger', schedule, read, 'actions.command.run'),
+      item('actions.schedule.delete', schedule, read),
+    ]
+    const page = groupPermissions(catalog).find(p => p.full === read)!
+    expect(page.label).toBe('触发命令 / 定时任务')
+    expect([...permissionRows(page)].map(([kind, entries]) => [kind, entries.map(p => p.code)])).toEqual([
+      ['页面与数据', [read]],
+      ['编辑与分派', ['actions.schedule.edit', 'actions.schedule.groups']],
+      ['执行与调度', ['actions.schedule.toggle', 'actions.schedule.trigger']],
+      ['删除与回退', ['actions.schedule.delete']],
+    ])
+    const targets = page.items.map(p => p.code)
+    expect(changeSelection(catalog, [], 'actions.schedule.groups', true)).toEqual(['actions.schedule.groups', read])
+    const all = changeSelection(catalog, [], targets, true)
+    expect(all).toEqual(['actions.command.read', 'actions.command.run', ...targets].sort())
+    const automatic = updateAutomatic(new Set(), new Set(), new Set(), new Set(all), new Set(targets))
+    expect(changeSelection(catalog, all, targets, false, undefined, automatic)).toEqual([])
+    expect(changeSelection(catalog, all, 'actions.schedule.toggle', false, undefined, automatic))
+      .toContain('actions.command.run') // still required by "立即执行"
+    const manual = updateAutomatic(automatic, new Set(), new Set(all), new Set(all), new Set(['actions.command.run']))
+    expect(changeSelection(catalog, all, read, false, undefined, manual)).toEqual(['actions.command.read', 'actions.command.run'])
+    expect(changeSelection(catalog, all, read, false)).toEqual(['actions.command.read', 'actions.command.run'])
+  })
+
   it('lists image pages in sidebar order without duplicating the shared monitor grant', () => {
     const pages = groupPermissions([
       item('image.monitor.read', '定时监控'), item('image.build.read', '镜像构建'),

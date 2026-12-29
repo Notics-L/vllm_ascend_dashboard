@@ -8,6 +8,7 @@ export const canDelegate = (item: Permission, baseRole?: string) =>
 // clears downstream actions so a hidden selection cannot become active later.
 export function changeSelection(
   catalog: Permission[], selected: string[], targets: string | readonly string[], checked: boolean, baseRole?: string,
+  automatic?: ReadonlySet<string>,
 ): string[] {
   const allowed = new Map(catalog.filter((item) => canDelegate(item, baseRole)).map((item) => [item.code, item]))
   const chosen = new Set(selected.filter((item) => allowed.has(item)))
@@ -28,6 +29,13 @@ export function changeSelection(
     size = chosen.size
     for (const key of chosen) {
       if (allowed.get(key)?.requires.some((req) => !chosen.has(req))) chosen.delete(key)
+    }
+    // Undo only prerequisites added by this edit, never a stored or manually chosen grant.
+    if (!checked && automatic?.size) {
+      const required = new Set([...chosen].flatMap(key => allowed.get(key)?.requires ?? []))
+      for (const key of automatic) {
+        if (!required.has(key)) chosen.delete(key)
+      }
     }
   } while (chosen.size !== size)
   return [...chosen].sort()

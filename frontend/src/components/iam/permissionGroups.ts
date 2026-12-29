@@ -89,6 +89,7 @@ for (const [category, suffixes] of categories) {
   for (const suffix of suffixes.split(' ')) actionCategories.set(suffix, category)
 }
 const overrides: Record<string, string> = {
+  'actions.schedule.groups': '编辑与分派', 'actions.schedule.toggle': '执行与调度',
   'release.maintain': '配置与管理', 'contributor.publish': '配置与管理',
   'daily.config.contacts': '专项查看', 'notify.contacts': '配置与管理',
   'system.status': '专项查看', 'iam.user.status': '配置与管理',
@@ -121,9 +122,11 @@ export function updateAutomatic(
   explicit: ReadonlySet<string>,
 ) {
   const result = new Set(previous)
+  // A later explicit batch selection adopts any already checked prerequisites.
+  for (const code of explicit) result.delete(code)
   for (const code of new Set([...before, ...after])) {
-    if (before.has(code) === after.has(code)) continue
-    if (explicit.has(code) || after.has(code) === original.has(code)) result.delete(code)
+    if (explicit.has(code) || before.has(code) === after.has(code)) continue
+    if (after.has(code) === original.has(code)) result.delete(code)
     else result.add(code)
   }
   return result

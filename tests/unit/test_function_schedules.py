@@ -1,9 +1,12 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import ValidationError
 
+from workflow_actions import function_schedules as schedules
+from workflow_actions.function_models import ActionFunctionSchedule, FunctionRun, PythonFunction
 from workflow_actions.function_schedules import (
     CommandScheduleGroupPayload,
     CommandScheduleGroupUpdate,
@@ -88,3 +91,52 @@ def test_group_payload_validation():
     assert CommandScheduleGroupUpdate(group_name="其他").group_name is None
     assert CommandScheduleGroupUpdate(group_name="  ").group_name is None
     assert CommandScheduleGroupUpdate().group_name is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("existing", "enabled"), [(None, True), (False, True), (True, False), (True, True)])
+async def test_edit_cannot_enable_disable_or_rewrite_an_active_task(monkeypatch, existing, enabled):
+    user = SimpleNamespace(id=8, username="editor")
+    db = MagicMock(get=AsyncMock(return_value=ActionFunctionSchedule(enabled=existing)))
+    monkeypatch.setattr(schedules, "require_actions_permission", AsyncMock())
+    check = AsyncMock(side_effect=PermissionError("missing toggle"))
+    monkeypatch.setattr(schedules, "require_execution_user", check)
+    payload = CommandSchedulePayload(function_id=2, kind="daily", time_hhmm="02:00", enabled=enabled)
+    with pytest.raises(PermissionError, match="missing toggle"):
+        if existing is None:
+            await schedules.create_command_schedule(db, user, payload)
+        else:
+            await schedules.update_command_schedule(db, user, 1, payload)
+    check.assert_awaited_once_with(db, user.id, "actions.schedule.toggle")
+    db.add.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scheduled", [True, False])
+async def test_command_schedule_run_preserves_origin_before_queueing(monkeypatch, scheduled):
+    now = datetime.now(UTC).replace(tzinfo=None)
+    user = SimpleNamespace(id=8, username="operator")
+    task = ActionFunctionSchedule(
+        id=7, function_id=4, enabled=True, kind="daily", time_hhmm="02:00", next_run_at=now,
+        setter_user_id=5, event={},
+    )
+    function = PythonFunction(id=4, name="example", source="pass")
+    db = MagicMock(
+        get=AsyncMock(side_effect=[function] if scheduled else [task, function]),
+        scalars=AsyncMock(return_value=[task]), flush=AsyncMock(), commit=AsyncMock(),
+    )
+    db.__aenter__.return_value = db
+    check = AsyncMock(return_value=user)
+    monkeypatch.setattr(schedules, "SessionLocal", lambda: db)
+    monkeypatch.setattr(schedules, "require_actions_permission", AsyncMock())
+    monkeypatch.setattr(schedules, "require_function_user", check)
+    monkeypatch.setattr(schedules, "_effective_event", AsyncMock(return_value={}))
+    if scheduled:
+        await schedules.enqueue_due_command_schedules()
+    else:
+        await schedules.trigger_command_schedule(db, user, task.id)
+    check.assert_awaited_once_with(
+        db, task.setter_user_id if scheduled else user.id, scheduled=scheduled, command_schedule_id=task.id,
+    )
+    run, = [call.args[0] for call in db.add.call_args_list if isinstance(call.args[0], FunctionRun)]
+    assert (run.is_scheduled, run.command_schedule_id) == (scheduled, task.id)

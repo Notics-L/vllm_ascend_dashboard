@@ -34,8 +34,12 @@ async def require_execution_user(db: AsyncSession, user_id: int | None, *codes: 
     return grants.user
 
 
-async def require_function_user(db: AsyncSession, user_id: int | None, scheduled: bool) -> User:
+async def require_function_user(
+    db: AsyncSession, user_id: int | None, scheduled: bool, command_schedule_id: int | None = None,
+) -> User:
     codes = ["actions.command.run"]
-    if scheduled:
+    if command_schedule_id is not None:
+        codes.append("actions.schedule.toggle" if scheduled else "actions.schedule.trigger")
+    elif scheduled:
         codes.append("actions.command.schedule")
     return await require_execution_user(db, user_id, *codes)

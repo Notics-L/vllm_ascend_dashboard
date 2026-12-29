@@ -81,6 +81,41 @@ def test_page_grants_are_self_contained_and_only_include_reads():
         assert ROUTE_PERMISSIONS[path] == grant
 
 
+def test_command_schedule_roles_have_six_separate_grants_and_cannot_control_legacy_schedules():
+    routes = {
+        "GET command-schedules": "read",
+        "GET command-schedule-groups": "read",
+        "POST command-schedules": "edit",
+        "PUT command-schedules/{schedule_id}": "edit",
+        "PATCH command-schedules/{schedule_id}/enabled": "toggle",
+        "POST command-schedules/{schedule_id}/trigger": "trigger",
+        "DELETE command-schedules/{schedule_id}": "delete",
+        "POST command-schedule-groups": "groups",
+        "DELETE command-schedule-groups/{group_id}": "groups",
+        "PATCH command-schedules/{schedule_id}/group": "groups",
+    }
+    page = "actions.schedule.read"
+    feature = PERMISSIONS[page]["feature"]
+    codes = {code for code, item in PERMISSIONS.items() if item["feature"] == feature}
+    assert codes == {f"actions.schedule.{suffix}" for suffix in routes.values()}
+    assert codes <= builtin_permissions("super_admin")
+    assert codes & builtin_permissions("admin") == {page}
+    assert not codes & builtin_permissions("user")
+    for route, suffix in routes.items():
+        method, path = route.split()
+        code = ROUTE_PERMISSIONS[f"{method} /api/v1/workflow-actions/{path}"]
+        assert code == f"actions.schedule.{suffix}"
+        assert REQUIRED[code] & codes == {page, code}
+        assert guard.allows({page}, code) == (suffix == "read")
+        assert "actions.command.schedule" not in REQUIRED[code]
+    assert ROUTE_PERMISSIONS["POST /api/v1/workflow-actions/schedules"] == "actions.command.schedule"
+    assert REQUIRED["actions.schedule.groups"] == {page, "actions.schedule.groups"}
+    assert REQUIRED["actions.schedule.delete"] == {page, "actions.schedule.delete"}
+    assert "actions.command.read" in REQUIRED["actions.schedule.edit"]
+    for operation in ("toggle", "trigger"):
+        assert "actions.command.run" in REQUIRED[f"actions.schedule.{operation}"]
+
+
 def test_retired_grants_never_create_new_access_or_break_retained_pages():
     from iam.store import delegable_permissions
 
