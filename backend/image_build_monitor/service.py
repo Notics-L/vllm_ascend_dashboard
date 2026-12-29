@@ -20,7 +20,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from image_build import collection_source as image_build_source
-from image_build_monitor.analysis_service import load_analysis_map
+from image_build_monitor.analysis_service import (
+    ImageBuildRunAnalysisService,
+    load_analysis_map,
+)
 from image_build_monitor.email_template import render_alert_email
 from image_build_monitor.registry_sources import (
     filter_smoke_binding,
@@ -29,6 +32,7 @@ from image_build_monitor.registry_sources import (
 from infrastructure.clients.github_client import GitHubClient
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import global_github_configured
+from infrastructure.db.base import SessionLocal
 from infrastructure.persistence.models import (
     ImageBuildAlert,
     ImageBuildMonitorArchive,
@@ -2567,6 +2571,80 @@ class ImageBuildMonitorService:
         )
         return "retrying" if event.status in {"submitted", "uncertain"} else "failed"
 
+    async def _maybe_auto_analyze_latest_failure(
+        self,
+        target: ImageBuildMonitorTarget,
+        wf: ReleaseWorkflow,
+        runs: list[ReleaseBuildRun],
+        retry_hold_runs: set[int],
+        now: datetime,
+    ) -> bool:
+        if not settings.IMAGE_BUILD_MONITOR_AUTO_ANALYZE_ENABLED:
+            return False
+        if _infer_target_kind(target, wf) != TARGET_KIND_BUILD:
+            return False
+        latest = max(
+            runs,
+            key=lambda run: (
+                _as_utc(run.completed_at_remote)
+                or _as_utc(run.created_at_remote)
+                or datetime(1970, 1, 1, tzinfo=UTC)
+            ),
+            default=None,
+        )
+        if latest is None:
+            return False
+        status = (latest.status or "").lower()
+        if status not in {"failure", "timed_out", "startup_failure"}:
+            return False
+        if int(latest.github_run_id) in retry_hold_runs:
+            return False
+        finished_at = _as_utc(latest.completed_at_remote) or _as_utc(
+            latest.created_at_remote
+        )
+        max_age = timedelta(
+            hours=max(int(settings.IMAGE_BUILD_MONITOR_AUTO_ANALYZE_MAX_AGE_HOURS or 24), 1)
+        )
+        if finished_at is None or finished_at < now - max_age:
+            return False
+        attempt = max(int(latest.run_attempt or 1), 1)
+        try:
+            async with SessionLocal() as analysis_db:
+                service = ImageBuildRunAnalysisService(analysis_db)
+                existing = await service.get_analysis(
+                    int(target.id),
+                    int(latest.github_run_id),
+                    attempt,
+                )
+                if existing is not None and existing.get("status") in {
+                    "pending",
+                    "analyzing",
+                    "completed",
+                    "failed",
+                }:
+                    return False
+                await service.start_analysis(
+                    int(target.id),
+                    int(latest.github_run_id),
+                    attempt,
+                    user="system:image-monitor-auto",
+                )
+            logger.info(
+                "Auto AI analysis queued target=%s run=%s attempt=%s",
+                target.id,
+                latest.github_run_id,
+                attempt,
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Failed to queue auto AI analysis target=%s run=%s: %s",
+                target.id,
+                latest.github_run_id,
+                exc,
+            )
+            return False
+
     async def _sync_recent_runs(
         self,
         wf: ReleaseWorkflow,
@@ -2721,6 +2799,13 @@ class ImageBuildMonitorService:
                 outcome = await self._maybe_auto_retry_failure(target, wf, run, now)
                 if outcome in {"retrying", "waiting"}:
                     retry_hold_runs.add(int(run.github_run_id))
+        await self._maybe_auto_analyze_latest_failure(
+            target,
+            wf,
+            runs,
+            retry_hold_runs,
+            now,
+        )
 
         # ---- failure ----
         if target.notify_on_failure:

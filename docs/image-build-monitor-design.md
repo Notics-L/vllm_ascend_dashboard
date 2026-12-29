@@ -165,6 +165,8 @@ Workflow 菜单下拆分为三个独立入口：
 
 告警邮件使用紧凑卡片布局，最大宽度 760px，展示异常统计、失败 Job 明细和自动重试次数。
 
+镜像构建目标的最新一次失败运行（24 小时内且未处于自动重试等待期）会由监控自动排队生成 AI 根因分析，`triggered_by=system:image-monitor-auto`。历史记录或超过窗口的失败批次不会自动调用 AI，由有分析权限的用户在日构建失败卡片中手动触发生成。自动触发开关与时间窗口分别为 `IMAGE_BUILD_MONITOR_AUTO_ANALYZE_ENABLED` 和 `IMAGE_BUILD_MONITOR_AUTO_ANALYZE_MAX_AGE_HOURS`。
+
 ## 9. 实施阶段
 
 - 第一阶段（本次）：failure/missing/stuck 检测、邮件通知、目标配置、告警闭环、看板页面。
