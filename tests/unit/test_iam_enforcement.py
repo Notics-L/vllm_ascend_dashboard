@@ -213,6 +213,43 @@ def test_member_overview_does_not_grant_report_or_source_details(monkeypatch):
         assert client.get("/api/v1/community/pull-requests").status_code == 403
 
 
+def test_evaluation_trend_and_demo_cleanup_enforce_separate_grants(monkeypatch):
+    app = create_app()
+    db = MagicMock(execute=AsyncMock(), commit=AsyncMock())
+    db.execute.return_value = MagicMock(rowcount=2)
+    db.execute.return_value.scalars.return_value.all.return_value = []
+    actor = SimpleNamespace(id=10, role="super_admin", username="operator", is_active=True)
+    access = {"permissions": [], "authorization_version": "v1"}
+    auth_time = 0
+
+    async def authenticate(credentials, session, *, request):
+        request.state.auth_time = auth_time
+        return actor
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: actor
+    monkeypatch.setattr(guard, "get_current_user", authenticate)
+    monkeypatch.setattr(guard, "effective_access", AsyncMock(return_value=access))
+    client = TestClient(app, headers={"Authorization": "Bearer unit-test"})
+    base = "/api/v1/release-management/evaluations"
+    trend, cleanup = f"{base}/trend?workflow_id=1", f"{base}/demo-seed"
+    assert ROUTE_PERMISSIONS[f"GET {base}/trend"] == "release.read"
+    assert ROUTE_PERMISSIONS[f"DELETE {cleanup}"] == "release.maintain"
+    access["permissions"] = ["release.maintain"]
+    assert client.get(trend).status_code == 403
+    assert client.delete(cleanup).status_code == 403
+    db.execute.assert_not_awaited()
+    access["permissions"] = ["release.read"]
+    assert client.get(trend).json()["points"] == []
+    assert client.delete(cleanup).status_code == 403
+    access["permissions"].append("release.maintain")
+    assert client.delete(cleanup).status_code == 428
+    db.commit.assert_not_awaited()
+    auth_time = int(time.time())
+    assert client.delete(cleanup).json() == {"deleted": 2}
+    db.commit.assert_awaited_once()
+
+
 def test_shared_release_todos_require_runtime_config_access_and_recent_login(monkeypatch):
     from release_management import third_party_todo_store
 

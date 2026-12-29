@@ -566,6 +566,8 @@
   "GET /api/v1/release-management/third-party/dependency-tree/{run_id}/diff": "release.read",
   "POST /api/v1/release-management/evaluate": "release.evaluate",
   "GET /api/v1/release-management/evaluations": "release.read",
+  "GET /api/v1/release-management/evaluations/trend": "release.read",
+  "DELETE /api/v1/release-management/evaluations/demo-seed": "release.maintain",
   "GET /api/v1/release-management/evaluations/latest": "release.read",
   "GET /api/v1/release-management/evaluations/{evaluation_id}": "release.read",
   "POST /api/v1/release-management/export/excel": "release.export",
