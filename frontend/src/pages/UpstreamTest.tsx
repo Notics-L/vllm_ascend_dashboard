@@ -124,7 +124,7 @@ function OverviewStats({
           migratedCount={ciTotal}
           passedCount={ciPassed}
           stageLabels={['上游全量', 'CI 已迁移', 'CI 通过']}
-          sliceLabels={['CI 已通过', '已迁移未通过', '尚未迁移']}
+          sliceLabels={['CI 已通过', '已迁移未通过', '尚未或不可迁移']}
           ariaLabel="上游全量到 CI 迁移通过的三阶段漏斗"
         />
       </div>
