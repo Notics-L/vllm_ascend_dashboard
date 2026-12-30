@@ -200,8 +200,8 @@ function Results({ isAnalysis }: { isAnalysis: boolean }) {
 export default function DailyAgentEvaluation() {
   const [params, setParams] = useSearchParams()
   const tab = params.get('tab') === 'interceptions' ? 'interceptions' : 'analyses'
-  return <DailyCasePage>
-    <Tabs size="small" animated={false} activeKey={tab} onChange={key => setParams({ tab: key }, { replace: true })}
+  return <DailyCasePage viewport>
+    <Tabs className="daily-evaluation-tabs" size="small" animated={false} activeKey={tab} onChange={key => setParams({ tab: key }, { replace: true })}
       items={[{ key: 'analyses', label: '失败分析评价' }, { key: 'interceptions', label: '推荐用例拦截记录' }]} />
     <Results key={tab} isAnalysis={tab === 'analyses'} />
   </DailyCasePage>
