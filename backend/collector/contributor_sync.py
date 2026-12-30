@@ -1530,7 +1530,11 @@ class ContributorSyncCollector:
         if not logins:
             return {}
         rows = (
-            await self.db.execute(select(Contributor).where(Contributor.login.in_(logins)))
+            await self.db.execute(
+                select(Contributor)
+                .where(Contributor.login.in_(logins))
+                .with_for_update()
+            )
         ).scalars().all()
         by_login = {row.login: row for row in rows}
 
@@ -1542,7 +1546,9 @@ class ContributorSyncCollector:
         if github_ids:
             id_rows = (
                 await self.db.execute(
-                    select(Contributor).where(Contributor.github_id.in_(github_ids))
+                    select(Contributor)
+                    .where(Contributor.github_id.in_(github_ids))
+                    .with_for_update()
                 )
             ).scalars().all()
             for row in id_rows:
@@ -1751,11 +1757,16 @@ class ContributorSyncCollector:
         active_cutoff = (now - timedelta(days=90)).date()
         weights = await self._load_scoring_weights()
 
+        # 长事务在 MySQL REPEATABLE READ 下会固定早期快照；使用锁定读读取
+        # 最新已提交记录，避免并发任务已插入的画像行不可见而再次 INSERT。
         existing_rows = (
             await self.db.execute(
-                select(ContributorProfile).where(
-                    ContributorProfile.repo_name == self.repo_name
+                select(ContributorProfile)
+                .where(
+                    ContributorProfile.repo_name == self.repo_name,
+                    ContributorProfile.login.in_(set(profiles)),
                 )
+                .with_for_update()
             )
         ).scalars().all()
         existing_map = {row.login: row for row in existing_rows}
