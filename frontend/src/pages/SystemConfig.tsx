@@ -66,6 +66,7 @@ import {
   useUpdateSystemPromptConfig,
 } from '../hooks/useDailySummary'
 import api from '../services/api'
+import { queryKey as bugfixQueryKey } from '../services/main2mainBugfix'
 import { formatTimezone } from '../utils/timezone'
 import { useSyncProgress } from '../hooks/useCI'
 import { getGitCacheStatus, syncGitCache } from '../services/systemConfig'
@@ -1016,6 +1017,72 @@ const LLMConfigTab = memo(function LLMConfigTab({
   )
 })
 
+const bugfixTokenUrl = '/system/config/github/bugfix-token'
+const tokenStates = {
+  unset: ['default', '未配置'],
+  pending: ['processing', '已保存，等待拉取验证'],
+  verified: ['green', '拉取验证通过'],
+  failed: ['red', '首次拉取失败，请检查凭据和数据源'],
+  retained: ['orange', '更新验证失败，已保留原 Token'],
+}
+
+function BugfixTokenSettings() {
+  const client = useQueryClient()
+  const [form] = Form.useForm()
+  const [saving, setSaving] = useState(false)
+  const { data, isError, refetch } = useQuery({
+    queryKey: ['bugfix-token-status'],
+    queryFn: async () => (await api.get<{ status: keyof typeof tokenStates | 'disabled' }>(bugfixTokenUrl)).data.status,
+    refetchInterval: ({ state }) => {
+      if (state.data === 'pending') return 5_000
+      return state.data === 'failed' ? 30_000 : false
+    },
+  })
+  if (isError) return <Button type="link" onClick={() => refetch()}>Bugfix 配置读取失败，点击重试</Button>
+  if (!data || data === 'disabled' || !tokenStates[data]) return null
+  const [color, label] = tokenStates[data]
+  const configured = data !== 'unset'
+
+  const update = async (token: string | null) => {
+    setSaving(true)
+    form.resetFields()
+    try {
+      if (token === null) await api.delete(bugfixTokenUrl)
+      else await api.put(bugfixTokenUrl, { token: token.trim() })
+      void client.invalidateQueries({ queryKey: bugfixQueryKey })
+      await refetch()
+    } catch (error) {
+      message.error(responseErrorText(error) || 'Bugfix Token 更新失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="sysconf-subsection">
+      <div className="sysconf-section-header">
+        <Title level={5} className="sysconf-section-title">Bugfix 数据同步 <Tag color={color}>{label}</Tag></Title>
+        {configured && (
+          <Popconfirm title="移除专用 Token 并停止后续同步？" onConfirm={() => update(null)} okText="移除">
+            <Button danger size="small" disabled={saving}>移除 Token</Button>
+          </Popconfirm>
+        )}
+      </div>
+      <Form form={form} onFinish={({ token }) => update(token)} style={{ maxWidth: 600 }}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
+          <Form.Item name="token" style={{ flex: 1, minWidth: 0, marginBottom: 0 }}
+            rules={[{ required: true, whitespace: true, message: '请输入专用 Token' }]}>
+            <Input.Password aria-label="Bugfix 专用 Token" autoComplete="new-password" disabled={saving}
+              placeholder="输入 Bugfix 专用 Fine-grained PAT" />
+          </Form.Item>
+          <Button type="primary" htmlType="submit" loading={saving}>{configured ? '更新' : '保存'}</Button>
+        </div>
+        <Text type="secondary">专用 Token 独立加密保存。每天北京时间 10:30 自动同步，入库结果见「Bugfix 适配」。</Text>
+      </Form>
+    </div>
+  )
+}
+
 function SystemConfig() {
   const can = usePermissions()
   const queryClient = useQueryClient()
@@ -1903,6 +1970,7 @@ function SystemConfig() {
                   style={{ marginTop: 16 }}
                 />
               )}
+              {can('system.github') && <BugfixTokenSettings />}
             </div>
 
             {/* GitHub OAuth 登录配置 */}

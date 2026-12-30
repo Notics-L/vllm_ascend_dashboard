@@ -3,8 +3,10 @@
 import asyncio
 import json
 import secrets
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
+from time import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -12,17 +14,22 @@ import httpx
 import pytest
 import pytest_asyncio
 import yaml
+from database.migrations.task_queue import COLLECTION_TASKS_DDL
 from fastapi import Depends, FastAPI, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.schema import CreateTable
 from tests.bugfix_https import publish_fixture, serve_git
 from tests.mysql_test_db import create_test_engine, reset_tables
 
+from api.v1 import system_config
 from api.v1.main2main_bugfix import router
 from iam import guard
 from iam.catalog import PERMISSIONS, ROUTE_PERMISSIONS, builtin_permissions
 from infrastructure.clients import github_http
+from infrastructure.core import github_config
 from infrastructure.db.base import get_db
+from infrastructure.persistence.models import ProjectDashboardConfig
 from infrastructure.persistence.models.main2main_bugfix import (
     Applied,
     Audit,
@@ -438,7 +445,8 @@ async def test_scheduler_continues_after_bugfix_registration_errors(monkeypatch)
     monkeypatch.setenv("BUGFIX_SYNC_ENABLED", "0")
     monkeypatch.setenv("BUGFIX_CLOSURE_ENABLED", "0")
     baseline = scheduled()
-    assert {"main2main_sync", "cleanup_logs"} <= baseline
+    assert {"main2main_sync", "cleanup_logs", jobs.SYNC} <= baseline
+    baseline.remove(jobs.SYNC)  # The default online mode polls for a saved token.
     monkeypatch.setenv("BUGFIX_SYNC_ENABLED", "1")
     monkeypatch.setenv("BUGFIX_CLOSURE_ENABLED", "1")
     assert scheduled(jobs.SYNC) == baseline | {jobs.CLOSURE}
@@ -681,6 +689,126 @@ async def test_https_default_uses_only_the_existing_collector_mount(git_source):
     with patch.object(delivery, "fetch_private_delivery") as fetch, patch.object(delivery, "read_tree"):
         delivery.fetch()
     assert fetch.call_args.kwargs["token_file"] == f"{mount['target']}/token"
+
+
+TOKEN_URL = "/api/v1/system/config/github/bugfix-token"
+
+
+@pytest_asyncio.fixture
+async def token_api(sync_app, factory, monkeypatch):
+    app, client = sync_app
+    app.include_router(system_config.router, prefix="/api/v1/system/config",
+                       dependencies=[Depends(guard.authorize_request)])
+    client.headers["Authorization"] = "Bearer unit-test"
+    actor = SimpleNamespace(id=1, role="super_admin", auth_time=int(time()))
+    grants = {"permissions": builtin_permissions(actor.role), "authorization_version": "v1"}
+
+    async def user(*args, request, **kwargs):
+        request.state.auth_time = actor.auth_time
+        return actor
+
+    monkeypatch.setattr(guard, "get_current_user", user)
+    monkeypatch.setattr(guard, "effective_access", AsyncMock(return_value=grants))
+    del app.dependency_overrides[get_db]  # Exercise the actual rollback and exception logger.
+    monkeypatch.setattr("infrastructure.db.base.SessionLocal", factory)
+    monkeypatch.setenv("BUGFIX_OFFLINE", "0")
+    monkeypatch.setenv("BUGFIX_SYNC_ENABLED", "0")
+    # Shadow shared tables only on this test's connection.
+    async with factory.kw["bind"].connect() as conn:
+        config = CreateTable(ProjectDashboardConfig.__table__).compile(dialect=conn.dialect)
+        for ddl in (str(config), COLLECTION_TASKS_DDL):
+            await conn.exec_driver_sql(ddl.replace("CREATE TABLE", "CREATE TEMPORARY TABLE", 1))
+        await conn.commit()
+        factory.configure(bind=conn)
+        yield client, actor, grants
+
+
+async def test_bugfix_token_permissions_and_redaction(token_api, monkeypatch, caplog):
+    client, actor, grants = token_api
+    actor.auth_time = 0
+    for method in ("GET", "PUT", "DELETE"):
+        for permission in ("system.read", "system.github"):
+            grants["permissions"] = [permission]
+            assert (await client.request(method, TOKEN_URL)).status_code == 403
+        grants["permissions"] = builtin_permissions(actor.role)
+        assert (await client.request(method, TOKEN_URL)).status_code == (200 if method == "GET" else 428)
+    actor.auth_time = int(time())
+    marker = secrets.token_hex(12)
+    for body in ({"other": marker}, {"token": [marker]}, {"token": marker}):
+        response = await client.put(TOKEN_URL, json=body)
+        assert response.status_code == 400 and marker not in response.text + caplog.text
+    monkeypatch.setenv("BUGFIX_SYNC_ENABLED", "1")
+    assert (await client.get(TOKEN_URL)).json() == {"status": "disabled"}
+    assert (await client.delete(TOKEN_URL)).status_code == 409
+
+
+async def test_bugfix_token_atomic_queue_and_removal(token_api, factory, caplog):
+    client, _, _ = token_api
+    payload = {"token": "github_pat_" + secrets.token_hex(16)}
+    await jobs.enqueue(jobs.SYNC)
+    assert (await client.post(PREFIX + "/sync")).status_code == 503
+    with patch.object(jobs.TaskManager, "create_task", side_effect=RuntimeError("queue down")):
+        reply = await client.put(TOKEN_URL, json=payload)
+        assert reply.status_code == 503 and "queue down" not in reply.text + caplog.text
+    assert (await client.get(TOKEN_URL)).json() == {"status": "unset"}
+    assert (await client.put(TOKEN_URL, json=payload)).json() == {"status": "pending"}
+    assert (await client.post(PREFIX + "/sync")).json() == {"status": "running"}
+    other = {"token": "github_pat_" + secrets.token_hex(16)}
+    assert (await client.put(TOKEN_URL, json=other)).status_code == 409
+    async with factory() as db:
+        row = (await db.scalars(select(ProjectDashboardConfig))).one()
+        assert row.config_key == github_config.BUGFIX_TOKEN_KEY and payload["token"] not in str(row.config_value)
+        assert await db.scalar(text("SELECT task_params FROM collection_tasks")) == "{}"
+    async with github_config.bugfix_token_file(factory) as path:
+        assert Path(path).read_text() == payload["token"]
+        assert (await client.delete(TOKEN_URL)).status_code == 200
+    assert not Path(path).exists()
+    with patch.object(delivery, "fetch") as fetch:
+        await jobs.run(jobs.SYNC, factory)
+        fetch.assert_not_called()
+    async with factory() as db:
+        assert not await jobs.sync_enabled(db) and not await db.get(SyncState, 1)
+
+
+async def test_bugfix_token_rotation(token_api, factory, tmp_path, monkeypatch, github_audit_records):
+    client, _, _ = token_api
+    monkeypatch.setattr(github_http, "wait_for_github_audit", asyncio.run)
+    monkeypatch.setattr(delivery, "DEFAULT_REPOSITORY", "example/dashboard")
+    monkeypatch.setattr(delivery, "DEFAULT_BRANCH", "data/example")
+    seed(tmp_path / "feed")
+    publish_fixture(tmp_path)
+    first, new = ("github_pat_" + secrets.token_hex(16) for _ in range(2))
+    with serve_git(tmp_path, monkeypatch) as (server, events):
+        for supplied, accepted, status in (
+            (first, new, "failed"), (None, first, "verified"),
+            (new, first, "retained"), (new, new, "verified"),
+        ):
+            server.token = accepted.encode()
+            if supplied:
+                assert (await client.put(TOKEN_URL, json={"token": supplied})).status_code == 200
+                # A cancelled worker must leave both initial setup and rotation retryable.
+                with (
+                    patch.object(delivery, "fetch", side_effect=asyncio.CancelledError),
+                    pytest.raises(asyncio.CancelledError),
+                ):
+                    await jobs.run(jobs.SYNC, factory)
+                assert (await client.get(TOKEN_URL)).json() == {"status": "pending"}
+            else:
+                await jobs.enqueue(jobs.SYNC)  # Retry the first credential without another PUT.
+            async with factory() as db:
+                assert await jobs.queued(db)
+            with nullcontext() if status == "verified" else pytest.raises(RuntimeError, match="已保留原数据"):
+                await jobs.run(jobs.SYNC, factory)
+            assert (await client.get(TOKEN_URL)).json() == {"status": status}
+            if status == "retained":
+                async with github_config.bugfix_token_file(factory) as path:
+                    assert Path(path).read_text() == first
+            async with factory.begin() as db:
+                await db.execute(text("UPDATE collection_tasks SET status='completed' WHERE status='pending'"))
+        assert events.count("rejected") == 2
+        assert [r["result"] for r in github_audit_records] == ["failed", "success"] * 2
+    async with factory() as db:
+        assert (await db.get(Item, 1)).pr_title == "Example 100%"
 
 
 async def test_https_delivery_move_and_rotation(

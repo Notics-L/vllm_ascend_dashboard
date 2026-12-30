@@ -38,7 +38,7 @@ Filter = Annotated[str, Query(max_length=500)]
 async def overview(request: Request, db: DbSession, sync_only: bool = False):
     data = {} if sync_only else await service.summary(db)
     local = getattr(request.app.state, "bugfix_receiver", None)
-    use_queue = jobs.enabled(jobs.SYNC)
+    use_queue = await jobs.sync_enabled(db)
     data["sync_enabled"] = local is not None or use_queue
     data["sync_running"] = local.lock.locked() if local else use_queue and await jobs.queued(db)
     return data
@@ -54,7 +54,7 @@ async def manual_sync(request: Request, db: DbSession):
         except RuntimeError:
             raise HTTPException(503, "同步失败，已保留原数据。请检查本地数据源和增量链。") from None
         return {"status": "completed", **result} if result else {"status": "running"}
-    if not jobs.enabled(jobs.SYNC):
+    if not await jobs.sync_enabled(db):
         raise HTTPException(503, "当前环境未启用 Bugfix 同步")
     created = await jobs.submit(db, jobs.SYNC)
     return {"status": "queued" if created else "running"}

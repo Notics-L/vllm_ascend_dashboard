@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from infrastructure.core.github_config import bugfix_token_file
 from infrastructure.persistence.models.main2main_bugfix import (
     Applied,
     Batch,
@@ -146,12 +147,18 @@ async def apply(db: AsyncSession, feed: Feed) -> dict:
     }
 
 
-async def receive(factory, source: Path | None = None) -> dict:
+async def receive(factory, source: Path | None = None, *, database_token: bool = False) -> dict:
     try:
         if source is None:
             from main2main_bugfix.delivery import fetch
 
-            feed = await asyncio.to_thread(fetch)
+            if database_token:
+                async with bugfix_token_file(factory) as token_file:
+                    if token_file is None:
+                        return {}
+                    feed = await asyncio.to_thread(fetch, token_file)
+            else:
+                feed = await asyncio.to_thread(fetch)
         else:
             feed = await asyncio.to_thread(load, source)
         async with factory.begin() as db:

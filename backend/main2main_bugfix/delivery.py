@@ -9,6 +9,9 @@ from pathlib import Path
 from infrastructure.clients.github_http import delivery_git_environment, fetch_private_delivery
 from main2main_bugfix.feed import LIMIT, Feed, check, load
 
+DEFAULT_REPOSITORY = "zhao-stack/main2main-dashboard"
+DEFAULT_BRANCH = "codex/dashboard-selected-data-20261215"
+
 _ALLOWED = re.compile(
     r"selected-data/(inventory\.json|records/[\w-]+\.jsonl)"
     r"|updates/(\.gitkeep|\d{8}/(manifest\.json|\d{5}\.jsonl))"
@@ -63,20 +66,25 @@ def read_tree(cwd: Path, root: Path, revision: str) -> Feed:
     return load(root)
 
 
-def fetch() -> Feed:
+def fetch(database_token_file: str | None = None) -> Feed:
     if os.getenv("BUGFIX_OFFLINE") == "1":
         raise RuntimeError("离线模式仅允许本地目录")
     with tempfile.TemporaryDirectory(prefix="bugfix-") as tmp:
         cwd = Path(tmp) / "input.git"
         cwd.mkdir()
-        fetch_private_delivery(
-            cwd=str(cwd),
-            repository=os.environ["BUGFIX_REPOSITORY"],
-            branch=os.environ["BUGFIX_BRANCH"],
-            auth_mode=os.getenv("BUGFIX_AUTH_MODE", "ssh"),
-            # Production already mounts a read-only directory only on Collector.
-            token_file=os.getenv("BUGFIX_TOKEN_FILE", "/run/bugfix-ssh/token"),
-            key_file=os.getenv("BUGFIX_KEY_FILE", ""),
-            hosts_file=os.getenv("BUGFIX_KNOWN_HOSTS", ""),
-        )
+        if database_token_file is not None:
+            source = {
+                "repository": DEFAULT_REPOSITORY, "branch": DEFAULT_BRANCH,
+                "auth_mode": "https", "token_file": database_token_file,
+            }
+        else:
+            source = {
+                "repository": os.environ["BUGFIX_REPOSITORY"],
+                "branch": os.environ["BUGFIX_BRANCH"],
+                "auth_mode": os.getenv("BUGFIX_AUTH_MODE", "ssh"),
+                "token_file": os.getenv("BUGFIX_TOKEN_FILE", "/run/bugfix-ssh/token"),
+                "key_file": os.getenv("BUGFIX_KEY_FILE", ""),
+                "hosts_file": os.getenv("BUGFIX_KNOWN_HOSTS", ""),
+            }
+        fetch_private_delivery(cwd=str(cwd), **source)
         return read_tree(cwd, Path(tmp) / "data", "FETCH_HEAD")
