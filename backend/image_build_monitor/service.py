@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from image_build import collection_source as image_build_source
 from image_build_monitor.analysis_service import (
+    STALE_AFTER,
     ImageBuildRunAnalysisService,
     load_analysis_map,
 )
@@ -2620,13 +2621,29 @@ class ImageBuildMonitorService:
                     int(latest.github_run_id),
                     attempt,
                 )
-                if existing is not None and existing.get("status") in {
-                    "pending",
-                    "analyzing",
-                    "completed",
-                    "failed",
-                }:
-                    return False
+                if existing is not None:
+                    status = str(existing.get("status") or "")
+                    updated = None
+                    if existing.get("updated_at"):
+                        try:
+                            updated = _as_utc(datetime.fromisoformat(str(existing["updated_at"])))
+                        except ValueError:
+                            updated = None
+                    if status == "completed":
+                        return False
+                    if status in {"pending", "analyzing"}:
+                        if updated is None or now - updated <= STALE_AFTER:
+                            return False
+                    elif status == "failed":
+                        error_text = str(existing.get("error") or "")
+                        retryable = any(
+                            marker in error_text
+                            for marker in ("超时", "执行进程", "重启", "租约", "timeout", "interrupted")
+                        )
+                        if not retryable:
+                            return False
+                        if updated is not None and now - updated < timedelta(minutes=10):
+                            return False
                 await service.start_analysis(
                     int(target.id),
                     int(latest.github_run_id),

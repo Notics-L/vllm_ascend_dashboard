@@ -9,7 +9,10 @@ from sqlalchemy import select
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from iam.guard import allows, require
-from image_build_monitor.analysis_service import ImageBuildRunAnalysisService
+from image_build_monitor.analysis_service import (
+    ImageBuildRunAnalysisService,
+    recover_stale_image_build_analyses,
+)
 from image_build_monitor.service import (
     TARGET_KIND_BUILD,
     TARGET_KIND_SMOKE,
@@ -393,6 +396,7 @@ async def get_run_analysis(
     _: CurrentUser,
 ) -> dict[str, Any]:
     try:
+        await recover_stale_image_build_analyses(db)
         analysis = await ImageBuildRunAnalysisService(db).get_analysis(
             target_id, github_run_id, run_attempt
         )
