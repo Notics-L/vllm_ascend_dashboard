@@ -13,6 +13,7 @@ import { useDailyCaseMutations, useDailyCasesPage } from '../../../hooks/useDail
 import type { DailyCase, DailyCasePageFilterOptions } from '../../../services/dailyPipeline'
 import DailyCaseTag from './DailyCaseTag'
 import { dailyTableRefresh } from '../shared/dailyTableRefresh'
+import '../shared/DailyViewportTable.css'
 import './DailyCases.css'
 
 type TagRenderProps = Parameters<NonNullable<SelectProps['tagRender']>>[0]
@@ -278,7 +279,7 @@ function DailyPipelineCases() {
 
   return (
     <Space
-      className="daily-cases-page"
+      className="daily-cases-page daily-viewport-page"
       direction="vertical"
       size={16}
       style={{ width: '100%' }}
@@ -381,7 +382,7 @@ function DailyPipelineCases() {
             onChange: (keys) => setSelectedRowKeys(keys.map(String)),
           } : undefined}
 
-          scroll={{ x: 1380, y: 'var(--daily-case-body-height)' }}
+          scroll={{ x: 1380 }}
         />
       </ConfigProvider>
     </Space>

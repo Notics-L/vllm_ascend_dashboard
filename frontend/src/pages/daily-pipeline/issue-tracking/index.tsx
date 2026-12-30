@@ -215,7 +215,7 @@ function DailyPipelineIssueTracking() {
     }
   }
   useDailyQueryError(failedCases, '失败用例加载失败', showFailures)
-  return <DailyCasePage>
+  return <DailyCasePage viewport>
     <Tabs className="daily-stable-tabs daily-issue-tracking-tabs" size="small" animated={false} activeKey={activeTab}
       onChange={(key) => setSearchParams((current) => {
         const next = new URLSearchParams(current)

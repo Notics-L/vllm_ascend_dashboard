@@ -1,0 +1,225 @@
+/* Single-viewport table layout for Daily 冒烟 tables (aligned with Nightly .ci-viewport-section).
+ * Locks the page within the viewport height on desktop screens so tabs, filters, toolbars,
+ * and pagination stay anchored while only the table body scrolls with a sticky header. */
+@media (min-height: 580px) {
+  .app-content:has(> .daily-viewport-page) {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--app-header-height, 60px));
+    min-height: 0;
+    padding: 16px 24px 16px;
+    overflow: visible;
+  }
+
+  .app-content:has(> .daily-config-viewport-page) {
+    padding: 18px var(--workspace-gap) 16px;
+  }
+
+  .daily-viewport-page {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .daily-viewport-page > .ant-space-item:has(.ant-pro-card, .ant-pro-table),
+  .daily-viewport-page .ant-pro-card:not(.ant-pro-table-search),
+  .daily-viewport-page .ant-pro-card:not(.ant-pro-table-search) > .ant-pro-card-body,
+  .daily-viewport-page .daily-collection-page,
+  .daily-viewport-page .daily-notification-records,
+  .daily-viewport-page .daily-notification-records > div,
+  .daily-viewport-page .ant-tabs:not(.daily-evaluation-tabs),
+  .daily-viewport-page .ant-tabs:not(.daily-evaluation-tabs) > .ant-tabs-content-holder,
+  .daily-viewport-page .ant-tabs:not(.daily-evaluation-tabs) > .ant-tabs-content-holder > .ant-tabs-content,
+  .daily-viewport-page .ant-tabs:not(.daily-evaluation-tabs) > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active,
+  .daily-viewport-page .ant-pro-table,
+  .daily-viewport-page .ant-pro-table > div:not(.ant-pro-table-search):not(.ant-pro-table-extra):has(.ant-table-wrapper),
+  .daily-viewport-page .daily-table-refresh-layout,
+  .daily-viewport-page .ant-table-wrapper,
+  .daily-viewport-page .ant-table-wrapper > .ant-spin-nested-loading,
+  .daily-viewport-page .ant-table-wrapper > .ant-spin-nested-loading > .ant-spin-container,
+  .daily-viewport-page .ant-table-wrapper .ant-table,
+  .daily-viewport-page .ant-table-wrapper .ant-table-container {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .daily-viewport-page > .ant-space-item:has(.ant-pro-card, .ant-pro-table) {
+    width: 100%;
+    max-height: 100%;
+  }
+
+  /* Inside viewport-locked tabs, cards already span 100% width with no outer scrollbar jump,
+     so inactive forceRender panes should not stretch the active pane height. */
+  .daily-viewport-page .daily-stable-tabs > .ant-tabs-content-holder > .ant-tabs-content {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .daily-viewport-page .daily-stable-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane[aria-hidden="true"] {
+    display: none !important;
+  }
+
+  /* Keep the configuration tab bar anchored; form tabs scroll locally inside their pane. */
+  .daily-config-viewport-page .daily-configuration-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active:has(> .daily-trigger-settings) {
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding-inline: 4px;
+    margin-inline: -4px;
+  }
+
+  /* Non-scrolling chrome: headers, tabs nav, filters, toolbars, pagination, and action bars. */
+  .daily-viewport-page > .ant-space-item:has(> .daily-case-page-header, > .daily-cases-toolbar),
+  .daily-viewport-page .ant-tabs-nav,
+  .daily-viewport-page .daily-evaluation-tabs,
+  .daily-viewport-page .daily-evaluation-filters,
+  .daily-viewport-page .ant-pro-table-search,
+  .daily-viewport-page .ant-pro-table-extra,
+  .daily-viewport-page .ant-pro-table-list-toolbar,
+  .daily-viewport-page .ant-pro-table-alert,
+  .daily-viewport-page .ant-table-pagination,
+  .daily-viewport-page .daily-table-refresh-action,
+  .daily-viewport-page .daily-notification-config,
+  .daily-viewport-page .daily-notification-records-title,
+  .daily-viewport-page .daily-notification-actions {
+    flex: 0 0 auto;
+  }
+
+  .daily-viewport-page .daily-table-refresh-layout {
+    padding-bottom: 0;
+  }
+
+  .daily-viewport-page .daily-cases-table {
+    padding-block-end: 0;
+  }
+
+  .daily-viewport-page .ant-table-wrapper .ant-table-content {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: auto !important;
+    overscroll-behavior: contain;
+    scroll-padding-top: 44px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  /* Never allow expanded query filters to collapse the table beneath its header,
+     while avoiding excess blank space on tables with only a few rows. */
+  .daily-viewport-page .ant-pro-table > .ant-pro-card:not(.ant-pro-table-search):has(.ant-table-wrapper) {
+    min-height: 200px;
+    overflow: hidden;
+  }
+
+  .daily-viewport-page .ant-pro-table > div:not(.ant-pro-table-search):not(.ant-pro-table-extra):not(.ant-pro-card):has(.ant-table-wrapper) {
+    min-height: 200px;
+  }
+
+  .daily-viewport-page .ant-table-wrapper .ant-table-thead > tr > th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--surface-subtle);
+    box-shadow: inset 0 -1px 0 var(--border-subtle);
+  }
+
+  .daily-viewport-page .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell-fix-left,
+  .daily-viewport-page .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell-fix-right {
+    z-index: 5 !important;
+    background: var(--surface-subtle);
+  }
+
+  .daily-viewport-page .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix-left,
+  .daily-viewport-page .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix-right {
+    z-index: 2;
+  }
+
+  /* Keep nested preview tables inside the trigger form scrolling naturally with the form pane. */
+  .daily-viewport-page .daily-trigger-preview .ant-tabs,
+  .daily-viewport-page .daily-trigger-preview .ant-tabs-content-holder,
+  .daily-viewport-page .daily-trigger-preview .ant-tabs-content,
+  .daily-viewport-page .daily-trigger-preview .ant-tabs-tabpane-active,
+  .daily-viewport-page .daily-trigger-preview .ant-pro-table,
+  .daily-viewport-page .daily-trigger-preview .ant-pro-table > div,
+  .daily-viewport-page .daily-trigger-preview .ant-table-wrapper,
+  .daily-viewport-page .daily-trigger-preview .ant-spin-nested-loading,
+  .daily-viewport-page .daily-trigger-preview .ant-spin-container,
+  .daily-viewport-page .daily-trigger-preview .ant-table,
+  .daily-viewport-page .daily-trigger-preview .ant-table-container {
+    display: block;
+    min-height: 0;
+  }
+
+  .daily-viewport-page .daily-trigger-preview .ant-table-wrapper .ant-table-content {
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+  }
+
+  .daily-viewport-page .daily-trigger-preview .ant-table-wrapper .ant-table-thead > tr > th {
+    position: static;
+    box-shadow: none;
+  }
+}
+
+[data-workspace-theme="realDark"] .daily-viewport-page .ant-table-wrapper .ant-table-thead > tr > th {
+  color: var(--text-secondary);
+  border-bottom-color: var(--border-subtle);
+}
+
+/* ProTable renders a flush (padding: 0) ProCard when headerTitle/toolBarRender are disabled
+   (e.g. Daily 用例). Give the bottom pagination bar clean inner breathing room on all sizes. */
+.daily-cases-page.daily-viewport-page .ant-table-wrapper .ant-table-pagination.ant-pagination {
+  margin: 0 !important;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-divider);
+}
+
+.daily-cases-page.daily-viewport-page .daily-table-refresh-action {
+  padding: 8px 16px;
+}
+
+.daily-viewport-page:not(.daily-cases-page) .ant-table-wrapper .ant-table-pagination.ant-pagination {
+  margin: 14px 0 2px !important;
+}
+
+/* Let the document grow naturally on compact tablets/phones and short viewports,
+   retaining tab-local scrolling on configuration tabs (mirrors Nightly .ci-config-section). */
+@media (max-width: 991px), (max-height: 679px) {
+  .app-content:has(> .daily-viewport-page:not(.daily-config-viewport-page)) {
+    height: auto;
+    min-height: calc(100dvh - var(--app-header-height, 60px));
+    padding: 16px var(--workspace-gap) 28px;
+  }
+
+  .daily-viewport-page:not(.daily-config-viewport-page) {
+    height: auto;
+  }
+
+  .daily-viewport-page:not(.daily-config-viewport-page) .ant-table-wrapper .ant-table-content {
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .daily-config-viewport-page .ant-pro-card > .ant-pro-card-body {
+    padding: 14px;
+  }
+}
+
+/* Pinned columns can obscure row content on narrow screens; keep vertical sticky headers
+   while allowing fixed columns to scroll horizontally with the rest of the row. */
+@media (max-width: 767px) {
+  .daily-viewport-page .ant-table-wrapper :is(.ant-table-cell-fix-left, .ant-table-cell-fix-right) {
+    inset-inline: auto !important;
+  }
+
+  .daily-viewport-page .ant-table-wrapper :is(.ant-table-cell-fix-left-last, .ant-table-cell-fix-right-first)::after {
+    box-shadow: none !important;
+  }
+}

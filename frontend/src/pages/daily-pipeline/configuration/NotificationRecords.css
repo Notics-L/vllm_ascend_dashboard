@@ -11,11 +11,6 @@
   font-size: 13px;
   font-weight: 400;
 }
-.daily-notification-records .ant-table-body {
-  height: 480px;
-  overflow-y: auto !important;
-  overflow-x: auto !important;
-}
 .daily-notification-records .ant-table-thead > tr > th,
 .daily-notification-records .ant-table-tbody > tr > td {
   font-weight: 400;
@@ -23,6 +18,10 @@
 
 .daily-notification-records .ant-table-pagination.ant-pagination {
   margin-block: 16px 0;
+}
+
+.daily-notification-actions {
+  margin-top: 16px;
 }
 
 

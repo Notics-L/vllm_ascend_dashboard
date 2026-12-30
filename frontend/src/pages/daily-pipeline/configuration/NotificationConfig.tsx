@@ -111,7 +111,7 @@ export default function NotificationConfig({ active, canEdit = false }: { active
           pageSizeOptions: ['5', '10', '20', '50'],
           onChange: (nextPage, nextSize) => { setPage(nextSize === pageSize ? nextPage : 1); setPageSize(nextSize) },
         }, query)}
-        scroll={{ x: 1400, y: 480 }} />
+        scroll={{ x: 1400 }} />
       <Space className="daily-cases-actions daily-notification-actions">
         {canEdit && <Button type="primary" icon={<SaveOutlined />}
           loading={saveRecipients.isPending} disabled={!githubNames || (recipients.isFetching && !pageBusy)} onClick={() => void save()}>保存</Button>}
