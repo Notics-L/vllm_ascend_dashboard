@@ -2270,13 +2270,14 @@ class ImageBuildMonitorService:
     # ------------------------------------------------------------------
 
     async def evaluate_all(self, sync_remote: bool = False) -> dict[str, Any]:
-        targets = (
+        all_targets = (
             await self.db.execute(
                 select(ImageBuildMonitorTarget, ReleaseWorkflow)
                 .join(ReleaseWorkflow, ReleaseWorkflow.id == ImageBuildMonitorTarget.release_workflow_id)
-                .where(ImageBuildMonitorTarget.enabled.is_(True), ReleaseWorkflow.enabled.is_(True))
+                .where(ReleaseWorkflow.enabled.is_(True))
             )
         ).all()
+        targets = [(target, wf) for target, wf in all_targets if target.enabled]
         summary = {
             "targets": len(targets),
             "synced_runs": 0,
@@ -2287,7 +2288,8 @@ class ImageBuildMonitorService:
             "errors": [],
         }
         health_errors: dict[int, str | None] = {}
-        for target, wf in targets:
+        for target, wf in all_targets:
+            enabled = bool(target.enabled)
             target_id = target.id
             target_error: str | None = None
             try:
@@ -2306,10 +2308,11 @@ class ImageBuildMonitorService:
                         )
                         target_error = f"GitHub 同步失败: {exc}"
                         summary["errors"].append(f"{wf.workflow_name} 同步 GitHub 失败: {exc}")
-                stats = await self._evaluate_target(target, wf)
-                summary["created"] += stats["created"]
-                summary["notified"] += stats["notified"]
-                summary["resolved"] += stats["resolved"]
+                if enabled:
+                    stats = await self._evaluate_target(target, wf)
+                    summary["created"] += stats["created"]
+                    summary["notified"] += stats["notified"]
+                    summary["resolved"] += stats["resolved"]
             except Exception as exc:  # noqa: BLE001
                 target_error = str(exc)
                 logger.error(
@@ -2320,7 +2323,8 @@ class ImageBuildMonitorService:
                 )
                 summary["errors"].append(f"{wf.workflow_name}: {exc}")
                 await self.db.rollback()
-            health_errors[target_id] = target_error
+            if enabled:
+                health_errors[target_id] = target_error
 
         try:
             await self._evaluate_lineage(summary)
