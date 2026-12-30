@@ -183,6 +183,36 @@ function fmtTime(value: string | null | undefined) {
   return dayjs(value).format('YYYY-MM-DD HH:mm')
 }
 
+function summarizeRetryEvents(events: TargetRun['retry_events'] = []) {
+  const groups = new Map<
+    string,
+    { triggerType: string; count: number; details: string[]; requestedBy: string | null }
+  >()
+  for (const event of events ?? []) {
+    const existing = groups.get(event.trigger_type)
+    const detail = (
+      `Attempt ${event.from_attempt} → ${event.to_attempt ?? '-'} · ${event.status}`
+      + (event.requested_by ? ` · ${event.requested_by}` : '')
+      + (event.error ? ` · ${event.error}` : '')
+    )
+    if (existing) {
+      existing.count += 1
+      existing.details.push(detail)
+      if (!existing.requestedBy && event.requested_by) {
+        existing.requestedBy = event.requested_by
+      }
+    } else {
+      groups.set(event.trigger_type, {
+        triggerType: event.trigger_type,
+        count: 1,
+        details: [detail],
+        requestedBy: event.requested_by,
+      })
+    }
+  }
+  return [...groups.values()]
+}
+
 function fmtDuration(seconds: number | null | undefined) {
   if (!seconds) return '-'
   const m = Math.floor(seconds / 60)
@@ -933,27 +963,34 @@ const TargetRunsDrawer = memo(function TargetRunsDrawer({
                 </Tag>
               </div>
             )}
-            {(r.retry_events?.length ?? 0) > 0 && (
+            {summarizeRetryEvents(r.retry_events).length > 0 && (
               <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                {r.retry_events!.map((event) => (
+                {summarizeRetryEvents(r.retry_events).map((summary) => (
                   <Tooltip
-                    key={event.id}
-                    title={`Attempt ${event.from_attempt} → ${event.to_attempt ?? '-'} · ${event.status}${event.error ? ` · ${event.error}` : ''}`}
+                    key={summary.triggerType}
+                    title={
+                      <div>
+                        <div>共 {summary.count} 次</div>
+                        {summary.details.map((detail, index) => (
+                          <div key={index}>{detail}</div>
+                        ))}
+                      </div>
+                    }
                   >
                     <Tag
                       color={
-                        event.trigger_type === 'auto'
+                        summary.triggerType === 'auto'
                           ? 'blue'
-                          : event.trigger_type === 'manual'
+                          : summary.triggerType === 'manual'
                             ? 'gold'
                             : 'default'
                       }
                       style={{ marginRight: 0 }}
                     >
-                      {event.trigger_type === 'auto'
+                      {summary.triggerType === 'auto'
                         ? '自动重试'
-                        : event.trigger_type === 'manual'
-                          ? `手动重试${event.requested_by ? ` · ${event.requested_by}` : ''}`
+                        : summary.triggerType === 'manual'
+                          ? '手动重试'
                           : '外部重试'}
                     </Tag>
                   </Tooltip>
