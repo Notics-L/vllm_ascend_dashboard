@@ -1,3 +1,5 @@
+import { isAxiosError } from 'axios'
+import { getListBoard, getListMetrics, getListOverview, listFilters } from './prPipelineLegacy'
 import api, { longTimeoutApiClient } from './api'
 
 export interface PullRequestResponse {
@@ -153,78 +155,101 @@ export interface PRPipelineTrendsResponse {
   period_days: number
 }
 
-export const getOverview = async (days?: number): Promise<PRPipelineOverview> => {
-  const response = await api.get<PRPipelineOverview>('/pr-pipeline/overview', { params: { days } })
-  return response.data
-}
+export type PRScope = {
+  base_branch?: string[]
+  legacy?: true
+} & (
+  | { start_date: string; end_date: string; all_time?: never }
+  | { all_time: true; start_date?: never; end_date?: never }
+)
 
-export const getKanban = async (
-  state?: string,
-  includeDraft?: boolean,
-  limitPerStage?: number
-): Promise<PRPipelineKanban> => {
-  const response = await api.get<PRPipelineKanban>('/pr-pipeline/kanban', {
-    params: { state, include_draft: includeDraft, limit_per_stage: limitPerStage },
-  })
-  return response.data
-}
-
-export const getList = async (params?: {
+export type PRListParams = {
+  scope?: PRScope
+  date_from?: string
   state?: string
   pipeline_stage?: string
   author?: string
   review_status?: string
   ci_status?: string
   is_draft?: boolean
-  base_branch?: string
-  date_from?: string
-  date_to?: string
   label?: string
   search?: string
   sort_by?: string
   sort_order?: string
   page?: number
   page_size?: number
-}): Promise<PRPipelineListResponse> => {
-  const response = await api.get<PRPipelineListResponse>('/pr-pipeline/list', { params })
+}
+
+async function readPipeline<T>(path: string, params: object, signal: AbortSignal): Promise<T> {
+  // FastAPI accepts repeated base_branch keys. Keep slashes and commas in branch names intact.
+  const timeout = AbortSignal.timeout(15_000)
+  const response = await api.get<T>(`/pr-pipeline/${path}`, {
+    params,
+    paramsSerializer: { indexes: null },
+    signal: AbortSignal.any([signal, timeout]),
+  })
   return response.data
 }
 
-export const getMetrics = async (days?: number): Promise<PRPipelineMetrics> => {
-  const response = await api.get<PRPipelineMetrics>('/pr-pipeline/metrics', { params: { days } })
-  return response.data
+export async function getBranches(signal: AbortSignal) {
+  try {
+    const branches = await readPipeline<string[]>('branches', {}, signal)
+    return { branches, legacy: false }
+  } catch (error) {
+    // Older servers route /branches to /{pr_number}. Never downgrade on an auth or network error.
+    if (!isAxiosError(error) || ![404, 422].includes(error.response?.status ?? 0)) throw error
+    const recent = await readPipeline<PRPipelineListResponse>('list', { page_size: 20 }, signal)
+    const branches = recent.items.flatMap(pr => pr.base_branch ? [pr.base_branch] : [])
+    return { branches, legacy: true }
+  }
 }
 
-export const getContributors = async (
-  days?: number,
-  type?: string,
-  skip?: number,
-  limit?: number,
+const readList = (params: object, signal: AbortSignal) =>
+  readPipeline<PRPipelineListResponse>('list', params, signal)
+
+export const getOverview = async (scope: PRScope, signal: AbortSignal) =>
+  scope.legacy && (!scope.all_time || scope.base_branch?.length)
+    ? getListOverview(readList, scope, signal)
+    : readPipeline<PRPipelineOverview>('overview', scope.legacy ? {} : scope, signal)
+
+export const getKanban = async (
+  signal: AbortSignal,
+  state: string,
+  includeDraft: boolean,
+  limitPerStage: number,
+) => {
+  const board = await readPipeline<PRPipelineKanban>('kanban', {
+    state, include_draft: includeDraft, limit_per_stage: limitPerStage,
+  }, signal)
+  // Older APIs could return an empty board for "all" or for non-drafts.
+  if ((includeDraft && state !== 'all') || Object.values(board).some(items => items.length)) return board
+  return getListBoard(readList, signal, state, includeDraft, limitPerStage)
+}
+
+export const getList = ({ scope, ...params }: PRListParams, signal: AbortSignal) => {
+  const selection = scope?.legacy ? listFilters(scope) : scope
+  return readList({ ...params, ...selection }, signal)
+}
+
+export const getMetrics = async (scope: PRScope, signal: AbortSignal) =>
+  scope.legacy
+    ? getListMetrics(readList, child => readPipeline<PRPipelineMetrics>('metrics', { days: 365 }, child), scope, signal)
+    : readPipeline<PRPipelineMetrics>('metrics', scope, signal)
+
+export const getContributors = (
+  days: number,
+  signal: AbortSignal,
+  type: string,
+  skip: number,
+  limit: number,
   company?: string,
   sortBy?: string,
-): Promise<PRPipelineContributorsResponse> => {
-  const response = await api.get<PRPipelineContributorsResponse>('/pr-pipeline/contributors', {
-    params: { days, type, skip, limit, company, sort_by: sortBy },
-  })
-  return response.data
-}
+) => readPipeline<PRPipelineContributorsResponse>('contributors', {
+  days, type, skip, limit, company, sort_by: sortBy,
+}, signal)
 
-export const getTrends = async (days?: number): Promise<PRPipelineTrendsResponse> => {
-  const response = await api.get<PRPipelineTrendsResponse>('/pr-pipeline/trends', { params: { days } })
-  return response.data
-}
-
-export const syncPRPipeline = async (daysBack?: number): Promise<{ message: string; running?: boolean }> => {
-  const response = await longTimeoutApiClient.post<{ message: string; running?: boolean }>('/pr-pipeline/sync', {
-    days_back: daysBack,
-  })
-  return response.data
-}
-
-export const getSyncStatus = async (): Promise<{ running: boolean }> => {
-  const response = await api.get<{ running: boolean }>('/pr-pipeline/sync/status')
-  return response.data
-}
+export const getTrends = (scope: PRScope, signal: AbortSignal) =>
+  readPipeline<PRPipelineTrendsResponse>('trends', scope, signal)
 
 export const historicalSyncPRPipeline = async (
   phases?: string[],

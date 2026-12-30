@@ -178,7 +178,8 @@ const PageContent = memo(function PageContent({
       {/* Keep the revealed Suspense boundary while a new page chunk loads. */}
       <ErrorBoundary resetKey={pathname} compact onGoHome={handleGoHome}>
         <Suspense fallback={<LoadingState layout="page" />}>
-          <Outlet key={page.key} />
+          {/* PR 子页面共用筛选和分页状态，切换时只替换当前内容。 */}
+          <Outlet key={page.parents.includes('pr-pipeline') ? 'pr-pipeline' : page.key} />
         </Suspense>
       </ErrorBoundary>
     </div>
@@ -340,7 +341,10 @@ function Workspace({
     () => new Set(flattenNavigationCommands(navigation).map(entry => entry.path)),
     [navigation],
   )
-  const page = useMemo(() => getPageContext(navigation, location.pathname), [navigation, location.pathname])
+  const page = useMemo(
+    () => getPageContext(navigation, location.pathname, location.state?.prOrigin),
+    [navigation, location.pathname, location.state?.prOrigin],
+  )
   const activeSection = useMemo(
     () => navigation.find(item => item.key === page.sectionKey),
     [navigation, page.sectionKey],

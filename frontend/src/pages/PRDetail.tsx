@@ -1,9 +1,10 @@
 import { errorText } from '../utils/requestError'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useLocation, useParams, useNavigate } from 'react-router-dom'
 import { Card, Descriptions, Tag, Spin, Typography, Space, Button, Row, Col, Statistic, Timeline, Badge, Avatar } from 'antd'
 import { ArrowLeftOutlined, GithubOutlined, ExclamationCircleOutlined } from '@ant-design/icons'
 import { usePRDetail } from '../hooks/usePRPipeline'
-import dayjs from 'dayjs'
+import { formatTimezone } from '../utils/timezone'
+import { prStageLabels as stageLabelMap } from '../utils/prPipelineViews'
 
 const { Title, Text } = Typography
 
@@ -38,18 +39,6 @@ const ciStatusColorMap: Record<string, string> = {
   in_progress: 'processing',
   queued: 'default',
   cancelled: 'warning',
-}
-
-const stageLabelMap: Record<string, string> = {
-  submitted: '已提交',
-  reviewing: '评审中',
-  approved: '已通过',
-  ci_running: 'CI 运行中',
-  ci_passed: 'CI 通过',
-  ci_failed: 'CI 失败',
-  merging: '合并中',
-  merged: '已合并',
-  closed: '已关闭',
 }
 
 const stateLabelMap: Record<string, string> = {
@@ -91,6 +80,14 @@ const reviewerStateLabelMap: Record<string, string> = {
 const PRDetail = () => {
   const { prNumber } = useParams<{ prNumber: string }>()
   const navigate = useNavigate()
+  const { state } = useLocation()
+  const returnToPipeline = () => {
+    if (['kanban', 'list', 'metrics'].includes(state?.prOrigin)) {
+      navigate(-1)
+    } else {
+      navigate('/pr-pipeline')
+    }
+  }
   const parsedNumber = prNumber ? Number(prNumber) : NaN
   const { data: pr, isLoading, error } = usePRDetail(parsedNumber)
 
@@ -102,7 +99,7 @@ const PRDetail = () => {
             <ExclamationCircleOutlined style={{ fontSize: 48, color: 'var(--status-danger)' }} />
             <Title level={4}>无效的 PR 编号</Title>
             <Text>请提供有效的 PR 编号</Text>
-            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
+            <Button icon={<ArrowLeftOutlined />} onClick={returnToPipeline}>
               返回 PR 流水线
             </Button>
           </Space>
@@ -119,7 +116,7 @@ const PRDetail = () => {
             <ExclamationCircleOutlined style={{ fontSize: 48, color: 'var(--status-danger)' }} />
             <Title level={4}>加载失败</Title>
             <Text>{errorText(error) || '无法获取 PR 详情'}</Text>
-            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
+            <Button icon={<ArrowLeftOutlined />} onClick={returnToPipeline}>
               返回 PR 流水线
             </Button>
           </Space>
@@ -144,7 +141,7 @@ const PRDetail = () => {
             <ExclamationCircleOutlined style={{ fontSize: 48, color: 'var(--status-danger)' }} />
             <Title level={4}>PR 不存在</Title>
             <Text>找不到该 PR 的信息</Text>
-            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
+            <Button icon={<ArrowLeftOutlined />} onClick={returnToPipeline}>
               返回 PR 流水线
             </Button>
           </Space>
@@ -160,7 +157,7 @@ const PRDetail = () => {
         <div>
           <Text strong>创建</Text>
           <br />
-          <Text type="secondary">{dayjs(pr.created_at).format('YYYY-MM-DD HH:mm')}</Text>
+          <Text type="secondary">{formatTimezone(pr.created_at, 'YYYY-MM-DD HH:mm')}</Text>
         </div>
       ),
     },
@@ -172,7 +169,7 @@ const PRDetail = () => {
               <div>
                 <Text strong>首次 Review</Text>
                 <br />
-                <Text type="secondary">{dayjs(pr.first_review_at).format('YYYY-MM-DD HH:mm')}</Text>
+                <Text type="secondary">{formatTimezone(pr.first_review_at, 'YYYY-MM-DD HH:mm')}</Text>
                 {pr.time_to_first_review_hours != null && (
                   <Tag color="blue" style={{ marginLeft: 8 }}>
                     {pr.time_to_first_review_hours.toFixed(1)}h
@@ -191,7 +188,7 @@ const PRDetail = () => {
               <div>
                 <Text strong>首次 Approved</Text>
                 <br />
-                <Text type="secondary">{dayjs(pr.first_approved_at).format('YYYY-MM-DD HH:mm')}</Text>
+                <Text type="secondary">{formatTimezone(pr.first_approved_at, 'YYYY-MM-DD HH:mm')}</Text>
               </div>
             ),
           },
@@ -205,7 +202,7 @@ const PRDetail = () => {
               <div>
                 <Text strong>CI 开始</Text>
                 <br />
-                <Text type="secondary">{dayjs(pr.ci_started_at).format('YYYY-MM-DD HH:mm')}</Text>
+                <Text type="secondary">{formatTimezone(pr.ci_started_at, 'YYYY-MM-DD HH:mm')}</Text>
               </div>
             ),
           },
@@ -219,7 +216,7 @@ const PRDetail = () => {
               <div>
                 <Text strong>CI 完成</Text>
                 <br />
-                <Text type="secondary">{dayjs(pr.ci_completed_at).format('YYYY-MM-DD HH:mm')}</Text>
+                <Text type="secondary">{formatTimezone(pr.ci_completed_at, 'YYYY-MM-DD HH:mm')}</Text>
                 {pr.ci_duration_hours != null && (
                   <Tag color={pr.ci_status === 'success' ? 'success' : 'error'} style={{ marginLeft: 8 }}>
                     {pr.ci_duration_hours.toFixed(1)}h
@@ -238,7 +235,7 @@ const PRDetail = () => {
               <div>
                 <Text strong>合并</Text>
                 <br />
-                <Text type="secondary">{dayjs(pr.merged_at).format('YYYY-MM-DD HH:mm')}</Text>
+                <Text type="secondary">{formatTimezone(pr.merged_at, 'YYYY-MM-DD HH:mm')}</Text>
                 {pr.time_to_merge_hours != null && (
                   <Tag color="cyan" style={{ marginLeft: 8 }}>
                     {pr.time_to_merge_hours.toFixed(1)}h
@@ -257,7 +254,7 @@ const PRDetail = () => {
               <div>
                 <Text strong>关闭</Text>
                 <br />
-                <Text type="secondary">{dayjs(pr.closed_at).format('YYYY-MM-DD HH:mm')}</Text>
+                <Text type="secondary">{formatTimezone(pr.closed_at, 'YYYY-MM-DD HH:mm')}</Text>
               </div>
             ),
           },
@@ -268,7 +265,7 @@ const PRDetail = () => {
   return (
     <div className="stripe-page-container">
       <Space style={{ marginBottom: 16 }} size="middle">
-        <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/pr-pipeline')}>
+        <Button icon={<ArrowLeftOutlined />} onClick={returnToPipeline}>
           返回
         </Button>
         {pr.html_url && (

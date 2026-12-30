@@ -45,9 +45,11 @@ export function groupPermissions(catalog: Permission[]): PermissionPage[] {
     if (!items) continue
     // A shared menu grant must be selectable only once, but name every affected page.
     const linked = routes.filter(other => other.full === route.full)
+    const prefix = route.label.slice(0, route.label.lastIndexOf(' / ') + 3)
+    const compact = linked.length > 2 && route.label.includes(' / ') && linked.every(entry => entry.label.startsWith(prefix))
     result.push({
       ...route, items, paths: linked.map(entry => entry.path),
-      label: linked.map(entry => entry.label).join('、'),
+      label: linked.map((entry, i) => compact && i > 0 ? entry.label.slice(prefix.length) : entry.label).join('、'),
     })
     features.delete(feature)
   }

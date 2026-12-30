@@ -45,6 +45,14 @@ describe('permission center grouping', () => {
     expect(changeSelection(catalog, all, read, false)).toEqual(['actions.command.read', 'actions.command.run'])
   })
 
+  it('groups the PR views under one grant while counting only the overview for summary access', () => {
+    const pages = groupPermissions([item('pr.read', 'PR 流水线'), item('pr.summary', 'PR 流水线')])
+    expect(pages).toHaveLength(1)
+    expect(pages[0].label).toBe('PR 流水线 / 流水线概览、阶段看板、PR 列表、效能指标、作者与评审人')
+    expect(moduleCoverage(pages, new Set(['pr.read'])).get('delivery')?.count).toBe(5)
+    expect(moduleCoverage(pages, new Set(['pr.summary'])).get('delivery')?.count).toBe(1)
+  })
+
   it('lists image pages in sidebar order without duplicating the shared monitor grant', () => {
     const pages = groupPermissions([
       item('image.monitor.read', '定时监控'), item('image.build.read', '镜像构建'),

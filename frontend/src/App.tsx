@@ -12,6 +12,7 @@ import { loadingTheme } from './components/appearance'
 import { LoadingRing, LoadingState } from './components/LoadingFeedback'
 import { clearSession, credentialsRejected, serviceUnavailable } from './services/api'
 import { appBasePath } from './utils/basePath'
+import { prPipelineViews } from './utils/prPipelineViews'
 
 // Route-level code splitting: keeps the initial JS payload lean while preserving every route.
 const Layout = lazy(() => import('./components/Layout'))
@@ -463,9 +464,10 @@ function App() {
                   {/* GitHub 动态详情页面 */}
                   <Route path="github-activity/:project" element={<GitHubActivityDetail />} />
                   <Route path="github-activity/:project/commits/:sha" element={<CommitAnalysisDetail />} />
-                  {/* PR Pipeline Kanban */}
-                  <Route path="pr-pipeline" element={<PRPipelineBoard />} />
-                  <Route path="pr-pipeline/:prNumber" element={<PRDetail />} />
+                  {prPipelineViews.map(view => (
+                    <Route key={view.id} path={view.path} element={<PRPipelineBoard view={view} />} />
+                  ))}
+                  <Route path="pr-pipeline/:prNumber" element={<PRPipelineBoard><PRDetail /></PRPipelineBoard>} />
                   {/* Test Observability Dashboard */}
                   <Route path="test-board" element={<TestObservabilityDashboard />} />
                   {/* 发布件管理 */}

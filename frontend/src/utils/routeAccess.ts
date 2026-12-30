@@ -1,6 +1,7 @@
 import { matchPath } from 'react-router-dom'
 import menuPermissions from '../permissions.json'
 import communityPages from '../communityPages.json'
+import { isPRDetailPath } from './prPipelineViews'
 
 export type Can = (code: string) => boolean
 
@@ -32,7 +33,6 @@ const permissionRoutes: Array<readonly [pattern: string, permission: string]> = 
 ]
 
 const routes: Array<[pattern: string, owner: keyof typeof menuPermissions, ...required: string[]]> = [
-  ['/pr-pipeline/:prNumber', '/pr-pipeline'],
   ['/ci/config/rules/new', '/ci/config', 'ci.config.edit', 'ci.config.watch'],
   ['/ci/config/rules/:ruleId/edit', '/ci/config', 'ci.config.edit', 'ci.config.watch'],
   ['/ci/runs/:runId', '/ci/workflow-status'],
@@ -64,6 +64,8 @@ export function canVisit(target: string, can: Can): boolean {
   const path = target.split(/[?#]/)[0].replace(/\/+$/, '') || '/'
   const direct = menu.get(path)
   if (direct) return can(direct) || !!communityPageFor(path, can)
+  // PR views are explicit menu entries. Only numeric PR links are details.
+  if (isPRDetailPath(path)) return can(menuPermissions['/pr-pipeline'])
   const explicit = permissionRoutes.find(([pattern]) => matchPath(pattern, path))
   if (explicit) return can(explicit[1])
   const rule = routes.find(([pattern]) => matchPath(pattern, path))

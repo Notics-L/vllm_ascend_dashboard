@@ -29,6 +29,7 @@ import {
 } from '@ant-design/icons'
 import { canVisit, preferredLanding, type Can } from '../utils/routeAccess'
 import { appUrl } from '../utils/basePath'
+import { isPRDetailPath, prPipelineViews } from '../utils/prPipelineViews'
 import { normalizeCommandPath } from './commandShortcuts'
 
 export type NavItem = MenuDataItem & {
@@ -44,7 +45,12 @@ const navigation: NavItem[] = [
     icon: <RocketOutlined />,
     name: '研发交付',
     children: [
-      { path: '/pr-pipeline', icon: <PullRequestOutlined />, name: 'PR 流水线' },
+      {
+        key: 'pr-pipeline',
+        icon: <PullRequestOutlined />,
+        name: 'PR 流水线',
+        children: prPipelineViews.map(({ path, name }) => ({ path, name })),
+      },
       {
         path: '/workflow-actions',
         icon: <PlayCircleOutlined />,
@@ -242,8 +248,15 @@ export function getSectionTarget(section: NavItem, can: Can, remembered?: string
   return getFirstLeafPath(section)
 }
 
-export function getPageContext(items: NavItem[], pathname: string): PageContext {
+export function getPageContext(items: NavItem[], pathname: string, prOrigin?: string): PageContext {
   const normalizedPath = pathname.replace(/\/+$/, '') || '/'
+  if (isPRDetailPath(normalizedPath)) {
+    const path = prOrigin === 'kanban' || prOrigin === 'metrics' ? `/pr-pipeline/${prOrigin}` : '/pr-pipeline/list'
+    const source = getPageContext(items, path)
+    if (source.key === path) {
+      return { ...source, titles: [...source.titles.slice(0, -1), 'PR 详情'], isDetail: true }
+    }
+  }
   if (normalizedPath === '/account/settings') {
     return {
       key: '/account/settings',

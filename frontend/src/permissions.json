@@ -1,6 +1,10 @@
 {
   "/": "home.read",
   "/pr-pipeline": "pr.read",
+  "/pr-pipeline/kanban": "pr.read",
+  "/pr-pipeline/list": "pr.read",
+  "/pr-pipeline/metrics": "pr.read",
+  "/pr-pipeline/contributors": "pr.read",
   "/workflow-actions/commands": "actions.command.read",
   "/workflow-actions/schedules": "actions.schedule.read",
   "/workflow-actions/logs": "actions.log.read",

@@ -464,6 +464,7 @@
   "GET /api/v1/performance/compare": "model.read",
   "POST /api/v1/performance/upload": "model.upload",
   "POST /api/v1/performance/sync": "model.sync",
+  "GET /api/v1/pr-pipeline/branches": "pr.read",
   "GET /api/v1/pr-pipeline/overview": "pr.read",
   "GET /api/v1/pr-pipeline/kanban": "pr.read",
   "GET /api/v1/pr-pipeline/list": "pr.read",

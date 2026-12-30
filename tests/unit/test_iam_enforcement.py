@@ -35,13 +35,21 @@ def test_every_registered_api_has_an_explicit_policy():
     assert menus["/image-build-overview"] == menus["/image-build-monitor"] == "image.monitor.read"
     assert menus["/image-build"] == "image.build.read"
     assert menus.pop("/main2main/bugfix") == "session.authenticated"
-    assert len(menus) == 44
+    assert {path for path, permission in menus.items() if permission == "pr.read"} == {
+        "/pr-pipeline", "/pr-pipeline/kanban", "/pr-pipeline/list",
+        "/pr-pipeline/metrics", "/pr-pipeline/contributors",
+    }
+    assert len(menus) == 48
     assert len(set(menus.values())) == 43
     assert all(code.endswith(".read") and code in builtin_permissions("super_admin") for code in menus.values())
     paths = create_app().openapi()["paths"]
     methods = {"get", "post", "patch", "put", "delete", "head", "options"}
     actual = {f"{m.upper()} {path}" for path, spec in paths.items() for m in spec if m in methods}
     assert actual == set(ROUTE_PERMISSIONS)
+    assert ROUTE_PERMISSIONS["GET /api/v1/pr-pipeline/branches"] == "pr.read"
+    for view in ("overview", "kanban", "list", "metrics", "contributors", "trends"):
+        query = paths[f"/api/v1/pr-pipeline/{view}"]["get"]["parameters"]
+        assert {"base_branch", "start_date", "end_date", "all_time"} <= {param["name"] for param in query}
     assert not builtin_permissions("invalid")
     for code, rule in PERMISSIONS.items():
         if rule["level"] in {"O", "D"}:
