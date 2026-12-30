@@ -761,7 +761,7 @@ function UserManagement() {
   if (!isSuperAdmin) return null
 
   return (
-    <div className="stripe-page-container ws-container-scope ws-stack um-page">
+    <div className="stripe-page-container ws-container-scope ws-stack um-page ws-viewport-page">
       {/* 语义化搜索与筛选命令栏 */}
       <search
         className="ws-command-bar ws-command-bar--subtle um-command-bar"

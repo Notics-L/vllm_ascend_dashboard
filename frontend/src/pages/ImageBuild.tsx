@@ -889,7 +889,7 @@ export default function ImageBuild() {
   }
 
   return (
-    <DailyCasePage>
+    <DailyCasePage viewport>
       <Tabs
         className="daily-stable-tabs"
         activeKey={activeTab}

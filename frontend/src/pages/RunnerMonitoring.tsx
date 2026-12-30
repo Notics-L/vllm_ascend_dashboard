@@ -54,8 +54,10 @@ export default function RunnerMonitoring() {
 
   const tabKey = (key: string) => `${key}-${queryString}`
 
+  const isViewportTab = activeTab === 'instances' || activeTab === 'jobs' || activeTab === 'alerts'
+
   return (
-    <div className="ws-container-scope ws-stack">
+    <div className={`ws-container-scope ws-stack${isViewportTab ? ' ws-viewport-page' : ''}`}>
       <Tabs
         className="workspace-tabs"
         activeKey={activeTab}

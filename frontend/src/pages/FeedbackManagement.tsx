@@ -513,7 +513,7 @@ function FeedbackManagement() {
   )
 
   return (
-    <div className="ws-page fbm-page">
+    <div className="ws-page fbm-page ws-viewport-page">
       <section className="ws-section-card fbm-card">
         {feedbackQuery.isFetching && !feedbackQuery.isLoading && (
           <RefreshProgress label="正在刷新反馈列表…" />

@@ -412,7 +412,7 @@ function AlertRulesManagement() {
   ]
 
   return (
-    <div className="stripe-page-container ws-container-scope ws-stack">
+    <div className="stripe-page-container ws-container-scope ws-stack ws-viewport-page">
       {/* Client-derived 4-col KPI summary band */}
       <section className="ws-kpi-band ws-kpi-band--cols-4" aria-label="告警规则概览">
         <button

@@ -94,7 +94,7 @@ export default function WorkflowActionPermissions() {
   if (!catalog.data || !roleQuery.data || !memberQuery.data) return <LoadingState label="正在加载权限数据" />
 
   return (
-    <div className="stripe-page-container ws-container-scope ws-stack">
+    <div className={`stripe-page-container ws-container-scope ws-stack${tab !== 'actions' ? ' ws-viewport-page' : ''}`}>
       <Tabs
         className="iam-tabs"
         activeKey={tab}

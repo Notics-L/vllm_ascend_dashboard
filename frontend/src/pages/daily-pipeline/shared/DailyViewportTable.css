@@ -28,6 +28,9 @@
   .daily-viewport-page > .ant-space-item:has(.ant-pro-card, .ant-pro-table),
   .daily-viewport-page .ant-pro-card:not(.ant-pro-table-search),
   .daily-viewport-page .ant-pro-card:not(.ant-pro-table-search) > .ant-pro-card-body,
+  .daily-viewport-page .ant-pro-card-body > .ant-space:has(.ant-table-wrapper),
+  .daily-viewport-page .ant-tabs-tabpane-active > .ant-space:has(.ant-table-wrapper),
+  .daily-viewport-page .ant-space:has(.ant-table-wrapper) > .ant-space-item:has(.ant-table-wrapper),
   .daily-viewport-page .daily-collection-page,
   .daily-viewport-page .daily-notification-records,
   .daily-viewport-page .daily-notification-records > div,
@@ -67,7 +70,8 @@
   }
 
   /* Keep the configuration tab bar anchored; form tabs scroll locally inside their pane. */
-  .daily-config-viewport-page .daily-configuration-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active:has(> .daily-trigger-settings) {
+  .daily-config-viewport-page .daily-configuration-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active:has(> .daily-trigger-settings),
+  .daily-viewport-page .ant-tabs-tabpane-active:has(.daily-case-config-form) {
     overflow: auto;
     overscroll-behavior: contain;
     padding-inline: 4px;
@@ -76,6 +80,10 @@
 
   /* Non-scrolling chrome: headers, tabs nav, filters, toolbars, pagination, and action bars. */
   .daily-viewport-page > .ant-space-item:has(> .daily-case-page-header, > .daily-cases-toolbar),
+  .daily-viewport-page .ant-space:has(.ant-table-wrapper) > .ant-space-item:not(:has(.ant-table-wrapper)),
+  .daily-viewport-page .daily-collection-page > .ant-space,
+  .daily-viewport-page .daily-collection-page > .ant-alert,
+  .daily-viewport-page .ant-tabs-tabpane-active > .ant-alert,
   .daily-viewport-page .ant-tabs-nav,
   .daily-viewport-page .daily-evaluation-tabs,
   .daily-viewport-page .daily-evaluation-filters,

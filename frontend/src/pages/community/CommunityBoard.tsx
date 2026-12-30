@@ -76,7 +76,7 @@ export default function CommunityBoard({ page }: { page: CommunityPage }) {
   }, [query.data, fields, search])
 
   return (
-    <div className="ws-container-scope ws-stack">
+    <div className="ws-container-scope ws-stack ws-viewport-page">
       <h1 className="visually-hidden">{page.title}</h1>
       {query.isError && <QueryFailure subject={page.title} error={query.error} hasData={!!query.data}
         retrying={query.isFetching} onRetry={() => query.refetch()} />}
