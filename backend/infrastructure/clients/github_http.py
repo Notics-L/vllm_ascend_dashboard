@@ -9,12 +9,14 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Literal
 
 import httpx
 
+from infrastructure.clients import delivery_pat
 from infrastructure.core.github_audit import (
     GitHubAuditAttempt,
     GitHubAuditUnavailable,
@@ -177,24 +179,10 @@ def github_git_environment() -> dict[str, str]:
     return env
 
 
-def fetch_private_delivery(
-    *, cwd: str, repository: str, branch: str, key_file: str, hosts_file: str
-) -> None:
-    """Fetch one configured branch into an empty, disposable bare repository. No checkout."""
-    if not _REPOSITORY.fullmatch(f"/repos/{repository}") or repository.split("/")[-1] in {
-        ".",
-        "..",
-    }:
-        raise ValueError("Invalid delivery repository")
-    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", branch):
-        raise ValueError("Invalid delivery branch")
+def _delivery_ssh(key_file: str, hosts_file: str) -> dict[str, str]:
     if any(not os.path.isabs(path) or not os.path.isfile(path) for path in (key_file, hosts_file)):
         raise ValueError("Missing delivery configuration")
-    env = {
-        "PATH": os.defpath + os.pathsep + os.environ.get("PATH", ""),
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-        "GIT_TERMINAL_PROMPT": "0",
+    return {
         "GIT_SSH_VARIANT": "ssh",
         "GIT_ALLOW_PROTOCOL": "ssh",
         "GIT_SSH_COMMAND": shlex.join(
@@ -222,23 +210,67 @@ def fetch_private_delivery(
         ),
     }
 
-    def run(*args: str) -> None:
+
+def delivery_git_environment() -> dict[str, str]:
+    """Only the private fetch and local blob reader use this isolated environment."""
+    return {
+        "PATH": os.defpath + os.pathsep + os.environ.get("PATH", ""),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
+def fetch_private_delivery(
+    *,
+    cwd: str,
+    repository: str,
+    branch: str,
+    auth_mode: str = "ssh",
+    key_file: str = "",
+    hosts_file: str = "",
+    token_file: str = "",
+) -> None:
+    """Fetch one configured branch into an empty, disposable bare repository. No checkout."""
+    if not _REPOSITORY.fullmatch(f"/repos/{repository}") or repository.split("/")[-1] in {
+        ".",
+        "..",
+    }:
+        raise ValueError("Invalid delivery repository")
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", branch):
+        raise ValueError("Invalid delivery branch")
+    options: tuple[str, ...] = ()
+    if auth_mode == "https":
+        delivery_pat.read(token_file)  # Fail before contacting Git, even for public repos.
+        remote = f"https://github.com/{repository}.git"
+        source = "main2main_bugfix_https_pat"
+        helper = shlex.join([sys.executable, "-I", "-S", delivery_pat.__file__])
+        options = (
+            "-c", "credential.helper=",
+            "-c", "http.followRedirects=false",
+            "-c", "credential.useHttpPath=true",
+            "-c", f"credential.{remote}.helper=!{helper}",
+        )
+        transport = {"GIT_ALLOW_PROTOCOL": "https", "BUGFIX_TOKEN_FILE": token_file}
+    elif auth_mode == "ssh":
+        remote = f"git@github.com:{repository}.git"
+        source = "main2main_bugfix_deploy_key"
+        transport = _delivery_ssh(key_file, hosts_file)
+    else:
+        raise ValueError("Invalid delivery authentication mode")
+
+    env = delivery_git_environment()
+
+    def run(*args: str, **overrides: str) -> None:
         subprocess.run(
-            ["git", *args], cwd=cwd, env=env, capture_output=True, check=True, timeout=180
+            ["git", *args], cwd=cwd, env=env | overrides, capture_output=True, check=True, timeout=180
         )
 
     ref = f"refs/heads/{branch}"
     run("check-ref-format", ref)
     run("init", "--bare", "--template=")
-    with _audit_github_git("main2main_bugfix_deploy_key", repository, None, "fetch"):
-        run(
-            "fetch",
-            "--depth=1",
-            "--no-tags",
-            "--no-recurse-submodules",
-            f"git@github.com:{repository}.git",
-            ref,
-        )
+    with _audit_github_git(source, repository, None, "fetch"):
+        run(*options, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", remote, ref, **transport)
 
 
 def run_github_git(

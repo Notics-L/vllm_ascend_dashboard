@@ -2,21 +2,26 @@
 
 import asyncio
 import json
+import secrets
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import pytest
 import pytest_asyncio
+import yaml
 from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from tests.bugfix_https import publish_fixture, serve_git
 from tests.mysql_test_db import create_test_engine, reset_tables
 
 from api.v1.main2main_bugfix import router
 from iam import guard
 from iam.catalog import PERMISSIONS, ROUTE_PERMISSIONS, builtin_permissions
+from infrastructure.clients import github_http
 from infrastructure.db.base import get_db
 from infrastructure.persistence.models.main2main_bugfix import (
     Applied,
@@ -27,7 +32,7 @@ from infrastructure.persistence.models.main2main_bugfix import (
     Snapshot,
     SyncState,
 )
-from main2main_bugfix import closure, jobs, service, sync
+from main2main_bugfix import closure, delivery, jobs, service, sync
 from main2main_bugfix.feed import BATCH, ITEM, SNAP, InvalidFeed, digest, load
 from main2main_bugfix.fields import LIST_FIELDS, now, utc
 
@@ -575,8 +580,6 @@ async def test_bugfix_requires_only_an_authenticated_session():
 async def test_deploy_key_transport_is_read_only_and_audited(
     tmp_path, monkeypatch, github_audit_records
 ):
-    from infrastructure.clients import github_http
-
     calls = []
 
     def fake_run(args, **kwargs):
@@ -615,9 +618,121 @@ async def test_deploy_key_transport_is_read_only_and_audited(
     assert github_audit_records[0]["repository"] is None
 
 
-async def test_offline_mode_never_fetches(monkeypatch):
-    from main2main_bugfix import delivery
+@pytest.fixture
+def git_source(monkeypatch):
+    monkeypatch.setenv("BUGFIX_REPOSITORY", "example/dashboard")
+    monkeypatch.setenv("BUGFIX_BRANCH", "data/example")
+    for key in ("BUGFIX_KEY_FILE", "BUGFIX_KNOWN_HOSTS", "BUGFIX_TOKEN_FILE"):
+        monkeypatch.delenv(key, raising=False)
 
+    def configure(path=None, *, mode="https"):
+        monkeypatch.setenv("BUGFIX_OFFLINE", "0")
+        monkeypatch.setenv("BUGFIX_AUTH_MODE", mode)
+        if path is not None:
+            monkeypatch.setenv("BUGFIX_TOKEN_FILE", str(path))
+
+    return configure
+
+
+@pytest.mark.parametrize(
+    "mode, content",
+    [
+        pytest.param("https", None, id="missing"),
+        pytest.param("https", "", id="empty"),
+        pytest.param("https", "wrong-type", id="wrong-type"),
+        pytest.param("https", "github_pat_a\nsecond", id="multiple-lines"),
+        pytest.param("https", "github_pat_" + "a" * 520, id="oversized"),
+        pytest.param("http", "github_pat_" + "fixture", id="unknown-mode"),
+    ],
+)
+async def test_invalid_https_configuration_never_falls_back(
+    tmp_path, monkeypatch, git_source, mode, content
+):
+    path = tmp_path / "token"
+    if content is not None:
+        path.write_text(content)
+    git_source(path, mode=mode)
+    # Keep SSH preflight viable even when the token is missing.
+    for key in ("BUGFIX_KEY_FILE", "BUGFIX_KNOWN_HOSTS"):
+        ssh_file = tmp_path / key
+        ssh_file.touch()
+        monkeypatch.setenv(key, str(ssh_file))
+    error = "token file" if mode == "https" else "authentication mode"
+    with patch("subprocess.run") as git, pytest.raises(ValueError, match=error):
+        delivery.fetch()
+    git.assert_not_called()
+
+
+async def test_https_default_uses_only_the_existing_collector_mount(git_source):
+    root = Path(__file__).resolve().parents[2]
+    services = yaml.safe_load((root / "deploy/compose/production/compose.yml").read_text())["services"]
+    mounts = [
+        (name, volume)
+        for name, service in services.items()
+        for volume in service.get("volumes", [])
+        if isinstance(volume, dict) and "DASHBOARD_BUGFIX_SSH_DIR" in volume.get("source", "")
+    ]
+    assert len(mounts) == 1
+    name, mount = mounts[0]
+    assert name == "collector" and mount["type"] == "bind" and mount["read_only"]
+    assert mount["bind"]["create_host_path"] is False
+    assert not (root / "deploy/config-templates/bugfix-ssh/token").exists()
+    git_source()
+    with patch.object(delivery, "fetch_private_delivery") as fetch, patch.object(delivery, "read_tree"):
+        delivery.fetch()
+    assert fetch.call_args.kwargs["token_file"] == f"{mount['target']}/token"
+
+
+async def test_https_delivery_move_and_rotation(
+    factory, tmp_path, github_audit_records, monkeypatch, git_source
+):
+    monkeypatch.setattr(github_http, "wait_for_github_audit", asyncio.run)
+    monkeypatch.setenv("GIT_TRACE_CURL", "1")
+    monkeypatch.setenv("GITHUB_TOKEN", "unrelated")
+    feed = tmp_path / "feed"
+    item, parent = seed(feed)
+    publish_fixture(tmp_path)
+    with serve_git(tmp_path, monkeypatch) as (server, events):
+        server.token, rotated = (b"github_pat_" + secrets.token_hex(16).encode() for _ in range(2))
+        first, second = (tmp_path / host / "token" for host in ("first", "second"))
+        for path in (first, second):
+            path.parent.mkdir()
+            path.write_bytes(server.token + b"\n")
+
+        git_source(first)
+        assert (await sync.receive(factory))["sequence"] == 0
+        await write(factory, 1, owner="manual")
+        first.unlink()
+        git_source(second)
+        repeat = await sync.receive(factory)
+        assert repeat["applied"] == 0 and not any(repeat["rows"].values())
+
+        delta(feed, dict(item, pr_title="new analysis", owner="upstream"), parent)
+        publish_fixture(tmp_path)
+        server.token = rotated
+        with pytest.raises(RuntimeError, match="已保留原数据"):
+            await sync.receive(factory)
+        async with factory() as db:
+            assert (await db.get(Item, 1)).owner == "manual"
+            assert (await db.get(SyncState, 1)).last_failure_at is not None
+            assert await db.get(Applied, 1) is None
+
+        replacement = second.with_suffix(".new")
+        replacement.write_bytes(server.token)
+        replacement.replace(second)
+        assert (await sync.receive(factory))["sequence"] == 1
+        async with factory() as db:
+            row = await db.get(Item, 1)
+            assert row.owner == "manual" and row.pr_title == "new analysis"
+            assert (await db.get(SyncState, 1)).last_failure_at is None
+    assert events.count("rejected") == 1 and events.count("POST") >= 3
+    assert [r["result"] for r in github_audit_records] == ["success", "success", "failed", "success"]
+    for record in github_audit_records:
+        assert record["source"] == "main2main_bugfix_https_pat"
+        assert record["repository"] is None and record["credential_source"] is None
+
+
+async def test_offline_mode_never_fetches(monkeypatch):
     monkeypatch.setenv("BUGFIX_OFFLINE", "1")
     monkeypatch.setenv("BUGFIX_SYNC_ENABLED", "1")
     monkeypatch.delenv("BUGFIX_DATA_DIR", raising=False)

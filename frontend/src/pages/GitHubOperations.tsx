@@ -22,6 +22,7 @@ const results = {
 }
 const sources: Record<string, string> = {
   main2main_bugfix_deploy_key: 'Bugfix 数据同步 · Deploy Key',
+  main2main_bugfix_https_pat: 'Bugfix 数据同步 · HTTPS PAT',
   main2main_bugfix: 'Bugfix 闭环核验',
   github_client: '通用 GitHub 客户端',
   github_api: 'GitHub REST',

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from infrastructure.clients.github_http import fetch_private_delivery
+from infrastructure.clients.github_http import delivery_git_environment, fetch_private_delivery
 from main2main_bugfix.feed import LIMIT, Feed, check, load
 
 _ALLOWED = re.compile(
@@ -16,12 +16,9 @@ _ALLOWED = re.compile(
 
 
 def read_tree(cwd: Path, root: Path, revision: str) -> Feed:
+    env = delivery_git_environment()
+
     def git(*args: str, stdin: bytes | None = None) -> bytes:
-        env = {
-            "PATH": os.environ["PATH"],
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_SYSTEM": os.devnull,
-        }
         return subprocess.run(
             ["git", *args],
             cwd=cwd,
@@ -76,7 +73,10 @@ def fetch() -> Feed:
             cwd=str(cwd),
             repository=os.environ["BUGFIX_REPOSITORY"],
             branch=os.environ["BUGFIX_BRANCH"],
-            key_file=os.environ["BUGFIX_KEY_FILE"],
-            hosts_file=os.environ["BUGFIX_KNOWN_HOSTS"],
+            auth_mode=os.getenv("BUGFIX_AUTH_MODE", "ssh"),
+            # Production already mounts a read-only directory only on Collector.
+            token_file=os.getenv("BUGFIX_TOKEN_FILE", "/run/bugfix-ssh/token"),
+            key_file=os.getenv("BUGFIX_KEY_FILE", ""),
+            hosts_file=os.getenv("BUGFIX_KNOWN_HOSTS", ""),
         )
         return read_tree(cwd, Path(tmp) / "data", "FETCH_HEAD")
