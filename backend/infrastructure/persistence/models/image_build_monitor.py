@@ -131,6 +131,7 @@ class ImageBuildRunAnalysis(Base):
     provider = Column(String(100), nullable=True)
     model = Column(String(200), nullable=True)
     triggered_by = Column(String(100), nullable=True)
+    run_token = Column(String(36), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
     updated_at = Column(
         DateTime,

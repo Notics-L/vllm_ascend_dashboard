@@ -2350,8 +2350,10 @@ class DataSyncScheduler:
         """Evaluate image build monitor targets and send alerts."""
         async with SessionLocal() as db:
             try:
+                from image_build_monitor.analysis_service import recover_stale_image_build_analyses
                 from image_build_monitor.service import ImageBuildMonitorService
 
+                await recover_stale_image_build_analyses(db)
                 result = await ImageBuildMonitorService(db).evaluate_all(
                     sync_remote=getattr(settings, 'IMAGE_BUILD_MONITOR_SYNC_REMOTE', True)
                 )

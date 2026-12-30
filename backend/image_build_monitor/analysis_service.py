@@ -10,6 +10,8 @@ import asyncio
 import json
 import logging
 import re
+import threading
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -33,7 +35,8 @@ IMAGE_BUILD_DSH_PATCH_FILE = Path(__file__).resolve().parent / "dsh_patch.yml"
 BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 _ANALYSIS_SEMAPHORE: asyncio.Semaphore | None = None
 ACTIVE_STATUSES = {"pending", "analyzing"}
-STALE_AFTER = timedelta(minutes=20)
+STALE_AFTER = timedelta(minutes=30)
+ANALYSIS_TIMEOUT = timedelta(minutes=25)
 
 JsonCategory = Literal[
     "code",
@@ -68,6 +71,46 @@ def _is_stale(row: ImageBuildRunAnalysis) -> bool:
     if updated is None:
         return True
     return datetime.now(UTC) - updated > STALE_AFTER
+
+
+async def recover_stale_image_build_analyses(
+    db: AsyncSession | None = None,
+) -> int:
+    """把执行进程已退出或超时的 AI 分析记录落为失败，解除永久 analyzing。"""
+    now = datetime.now(UTC)
+    cutoff = now - STALE_AFTER
+
+    async def _recover(session: AsyncSession) -> int:
+        rows = (
+            await session.execute(
+                select(ImageBuildRunAnalysis).where(
+                    ImageBuildRunAnalysis.status.in_(list(ACTIVE_STATUSES))
+                )
+            )
+        ).scalars().all()
+        recovered = 0
+        for row in rows:
+            updated = _as_utc(row.updated_at) or _as_utc(row.created_at)
+            if updated is not None and updated >= cutoff:
+                continue
+            row.status = "failed"
+            row.error = (
+                f"AI 分析超过 {int(STALE_AFTER.total_seconds() // 60)} 分钟无进度，"
+                "执行进程可能已退出，已自动终止"
+            )
+            row.result = None
+            row.run_token = None
+            row.updated_at = now
+            recovered += 1
+        if recovered:
+            await session.commit()
+            logger.warning("Recovered %d stale image build AI analysis record(s)", recovered)
+        return recovered
+
+    if db is not None:
+        return await _recover(db)
+    async with SessionLocal() as session:
+        return await _recover(session)
 
 
 def _semaphore() -> asyncio.Semaphore:
@@ -317,6 +360,7 @@ class ImageBuildRunAnalysisService:
                 run_attempt=run_attempt,
                 status="pending",
                 triggered_by=user,
+                run_token=uuid.uuid4().hex,
             )
             self.db.add(row)
         else:
@@ -327,11 +371,12 @@ class ImageBuildRunAnalysisService:
             row.provider = None
             row.model = None
             row.triggered_by = user
+            row.run_token = uuid.uuid4().hex
             row.updated_at = datetime.now(UTC)
         await self.db.commit()
         await self.db.refresh(row)
 
-        task = asyncio.create_task(_run_analysis(row.id))
+        task = asyncio.create_task(_run_analysis(row.id, row.run_token))
         BACKGROUND_TASKS.add(task)
         task.add_done_callback(BACKGROUND_TASKS.discard)
         logger.info(
@@ -348,10 +393,11 @@ async def _mark_failed(db: AsyncSession, row: ImageBuildRunAnalysis, error: str)
     row.status = "failed"
     row.error = error[:2000]
     row.result = None
+    row.run_token = None
     await db.commit()
 
 
-async def _run_analysis(analysis_id: int) -> None:
+async def _run_analysis(analysis_id: int, run_token: str | None = None) -> None:
     """后台执行一次分析，不在请求生命周期内等待 Agent 完成。"""
     async with _semaphore():
         context_payload: ImageBuildAnalysisContext | None = None
@@ -362,6 +408,8 @@ async def _run_analysis(analysis_id: int) -> None:
             async with SessionLocal() as db:
                 row = await db.get(ImageBuildRunAnalysis, analysis_id)
                 if not row or row.status not in ACTIVE_STATUSES:
+                    return
+                if run_token is not None and row.run_token != run_token:
                     return
                 row.status = "analyzing"
                 row.error = None
@@ -421,19 +469,30 @@ async def _run_analysis(analysis_id: int) -> None:
                 )
 
             assert context_payload is not None and dsh_config is not None
-            content, _steps = await run_ci_dsh_analysis(
-                dsh_config,
-                prompt=build_analysis_prompt(context_payload),
-                context=context_payload,
-                patch_file=IMAGE_BUILD_DSH_PATCH_FILE,
-            )
+            cancel_event = threading.Event()
+            try:
+                content, _steps = await asyncio.wait_for(
+                    run_ci_dsh_analysis(
+                        dsh_config,
+                        prompt=build_analysis_prompt(context_payload),
+                        context=context_payload,
+                        cancel_event=cancel_event,
+                        patch_file=IMAGE_BUILD_DSH_PATCH_FILE,
+                    ),
+                    timeout=ANALYSIS_TIMEOUT.total_seconds(),
+                )
+            except TimeoutError as exc:
+                cancel_event.set()
+                raise TimeoutError(
+                    f"AI 分析超过 {int(ANALYSIS_TIMEOUT.total_seconds() // 60)} 分钟未完成，已自动终止"
+                ) from exc
             parsed, structured = parse_image_build_output(content)
             result_payload = parsed.model_dump()
             result_payload["structured"] = structured
 
             async with SessionLocal() as db:
                 row = await db.get(ImageBuildRunAnalysis, analysis_id)
-                if not row:
+                if not row or (run_token is not None and row.run_token != run_token):
                     return
                 row.status = "completed"
                 row.result = result_payload
@@ -441,6 +500,7 @@ async def _run_analysis(analysis_id: int) -> None:
                 row.error = None
                 row.provider = provider or None
                 row.model = model or None
+                row.run_token = None
                 row.updated_at = datetime.now(UTC)
                 await db.commit()
             logger.info("Image build AI analysis completed id=%s", analysis_id)
@@ -449,10 +509,11 @@ async def _run_analysis(analysis_id: int) -> None:
             try:
                 async with SessionLocal() as db:
                     row = await db.get(ImageBuildRunAnalysis, analysis_id)
-                    if row:
+                    if row and (run_token is None or row.run_token == run_token):
                         row.status = "failed"
                         row.error = str(exc)[:2000]
                         row.result = None
+                        row.run_token = None
                         row.updated_at = datetime.now(UTC)
                         await db.commit()
             except Exception:  # noqa: BLE001
