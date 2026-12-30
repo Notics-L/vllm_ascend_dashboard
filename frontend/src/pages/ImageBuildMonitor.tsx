@@ -1962,10 +1962,10 @@ const RunAttemptsModal = memo(function RunAttemptsModal({
       {
         title: '触发来源',
         key: 'trigger',
-        width: 170,
+        width: 230,
         render: (_, r) =>
           r.trigger_type ? (
-            <Space size={4}>
+            <Space size={4} style={{ whiteSpace: 'nowrap' }}>
               <Tag
                 color={
                   r.trigger_type === 'auto'
