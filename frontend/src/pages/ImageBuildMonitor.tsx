@@ -9,6 +9,7 @@ import {
   Button,
   Card,
   Col,
+  Collapse,
   DatePicker,
   Descriptions,
   Drawer,
@@ -85,6 +86,7 @@ import {
   type TargetRun,
 } from '../services/imageBuildMonitor'
 import { ImageReferences } from '../components/ImageBuildArchivePanel'
+import MarkdownRenderer from '../components/MarkdownRenderer'
 import { GeometricStatusGlyph, type GeometricStatus } from '../components/charts/primitives'
 
 const { Text } = Typography
@@ -1613,7 +1615,7 @@ const RunAnalysisModal = memo(function RunAnalysisModal({
       open={!!analysisTarget}
       onCancel={onClose}
       footer={null}
-      width={780}
+      width={900}
       zIndex={1100}
       destroyOnHidden
     >
@@ -1657,92 +1659,201 @@ const RunAnalysisModal = memo(function RunAnalysisModal({
       ) : !result ? (
         <Alert type="warning" showIcon message="分析已完成，但没有返回结果内容" />
       ) : (
-        <div>
+        <div style={{ display: 'grid', gap: 16 }}>
           <div
             style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-start',
-              gap: 12,
-              marginBottom: 12,
+              padding: '16px 18px',
+              borderRadius: 10,
+              border: '1px solid #d6e6ff',
+              background: 'linear-gradient(135deg, #f0f7ff 0%, #ffffff 100%)',
             }}
           >
-            <Typography.Title level={5} style={{ margin: 0 }}>
-              {result.headline || 'AI 分析结果'}
-            </Typography.Title>
-            <Space size={4} style={{ flexShrink: 0 }}>
-              {result.category && (
-                <Tag color="blue">
-                  {ANALYSIS_CATEGORY_ZH[result.category] || result.category}
-                </Tag>
-              )}
-              {result.confidence && (
-                <Tag
-                  color={
-                    result.confidence === 'high'
-                      ? 'green'
-                      : result.confidence === 'low'
-                        ? 'orange'
-                        : 'gold'
-                  }
-                >
-                  {ANALYSIS_CONFIDENCE_ZH[result.confidence] || result.confidence}
-                </Tag>
-              )}
-            </Space>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+              <div style={{ minWidth: 0 }}>
+                <Text type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>AI 根因结论</Text>
+                <div style={{ marginTop: 6, fontSize: 18, fontWeight: 700, lineHeight: 1.5, color: '#1f2937' }}>
+                  {result.headline || 'AI 分析结果'}
+                </div>
+              </div>
+              <Space size={6} wrap style={{ flexShrink: 0 }}>
+                {result.category && (
+                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                    {ANALYSIS_CATEGORY_ZH[result.category] || result.category}
+                  </Tag>
+                )}
+                {result.confidence && (
+                  <Tag
+                    color={
+                      result.confidence === 'high'
+                        ? 'green'
+                        : result.confidence === 'low'
+                          ? 'orange'
+                          : 'gold'
+                    }
+                    style={{ marginInlineEnd: 0 }}
+                  >
+                    {ANALYSIS_CONFIDENCE_ZH[result.confidence] || result.confidence}
+                  </Tag>
+                )}
+              </Space>
+            </div>
           </div>
-          <Card size="small" title="根因定位" style={{ marginBottom: 12 }}>
-            <Text style={{ whiteSpace: 'pre-wrap' }}>{result.root_cause || '-'}</Text>
-            <Descriptions
-              size="small"
-              column={1}
-              style={{ marginTop: 12 }}
-              labelStyle={{ width: 84, whiteSpace: 'nowrap' }}
+
+          <section>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <span style={{ width: 3, height: 14, borderRadius: 2, background: 'var(--brand-600)' }} />
+              <Text strong style={{ fontSize: 14 }}>根因分析</Text>
+            </div>
+            <div
+              style={{
+                padding: '12px 16px',
+                borderRadius: 8,
+                border: '1px solid #e4e7ec',
+                background: '#fafbfc',
+              }}
             >
-              {result.failed_job && (
-                <Descriptions.Item label="失败 Job">{result.failed_job}</Descriptions.Item>
-              )}
-              {result.failed_step && (
-                <Descriptions.Item label="失败步骤">{result.failed_step}</Descriptions.Item>
+              <MarkdownRenderer
+                content={result.root_cause || '-'}
+                style={{ fontSize: 14, lineHeight: 1.85, color: '#344054' }}
+              />
+            </div>
+          </section>
+
+          {(result.failed_job || result.failed_step || result.error_signal) && (
+            <section>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <span style={{ width: 3, height: 14, borderRadius: 2, background: '#98a2b3' }} />
+                <Text strong style={{ fontSize: 14 }}>定位信息</Text>
+              </div>
+              {(result.failed_job || result.failed_step) && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                  {result.failed_job && (
+                    <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid #e4e7ec', background: '#ffffff' }}>
+                      <Text type="secondary" style={{ fontSize: 12 }}>失败 Job</Text>
+                      <div style={{ marginTop: 4, fontSize: 13.5, lineHeight: 1.7, color: '#344054', overflowWrap: 'anywhere' }}>
+                        {result.failed_job}
+                      </div>
+                    </div>
+                  )}
+                  {result.failed_step && (
+                    <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid #e4e7ec', background: '#ffffff' }}>
+                      <Text type="secondary" style={{ fontSize: 12 }}>失败步骤</Text>
+                      <div style={{ marginTop: 4, fontSize: 13.5, lineHeight: 1.7, color: '#344054' }}>
+                        {result.failed_step}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
               {result.error_signal && (
-                <Descriptions.Item label="关键报错">
-                  <Text type="danger" style={{ whiteSpace: 'pre-wrap' }}>
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: '12px 14px',
+                    borderRadius: 8,
+                    border: '1px solid #ffd6d6',
+                    background: '#fff5f5',
+                  }}
+                >
+                  <Text strong style={{ fontSize: 12, color: '#c92a2a' }}>关键报错</Text>
+                  <div
+                    style={{
+                      marginTop: 5,
+                      fontSize: 13,
+                      lineHeight: 1.75,
+                      color: '#c92a2a',
+                      whiteSpace: 'pre-wrap',
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
                     {result.error_signal}
-                  </Text>
-                </Descriptions.Item>
+                  </div>
+                </div>
               )}
-            </Descriptions>
-          </Card>
-          {!!result.evidence?.length && (
-            <Card size="small" title="证据" style={{ marginBottom: 12 }}>
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {result.evidence.map((item, index) => (
-                  <li key={`evidence-${index}`} style={{ marginBottom: 4 }}>
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </Card>
+            </section>
           )}
+
+          {!!result.evidence?.length && (
+            <Collapse
+              size="small"
+              ghost
+              items={[
+                {
+                  key: 'evidence',
+                  label: (
+                    <Space size={6}>
+                      <Text strong style={{ fontSize: 14 }}>支撑证据</Text>
+                      <Text type="secondary" style={{ fontSize: 12 }}>{result.evidence.length} 条</Text>
+                    </Space>
+                  ),
+                  children: (
+                    <ol style={{ margin: 0, paddingLeft: 20 }}>
+                      {result.evidence.map((item, index) => (
+                        <li key={`evidence-${index}`} style={{ marginBottom: 8, lineHeight: 1.75, fontSize: 13.5, color: '#475467' }}>
+                          {item}
+                        </li>
+                      ))}
+                    </ol>
+                  ),
+                },
+              ]}
+              style={{ border: '1px solid #e4e7ec', borderRadius: 8, background: '#fafbfc' }}
+            />
+          )}
+
           {!!result.suggestions?.length && (
-            <Card size="small" title="处理建议">
-              <ol style={{ margin: 0, paddingLeft: 18 }}>
+            <section>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <span style={{ width: 3, height: 14, borderRadius: 2, background: '#2b8a3e' }} />
+                <Text strong style={{ fontSize: 14 }}>处理建议</Text>
+              </div>
+              <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 8 }}>
                 {result.suggestions.map((item, index) => (
-                  <li key={`suggestion-${index}`} style={{ marginBottom: 4 }}>
-                    {item}
+                  <li
+                    key={`suggestion-${index}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid #d9f2e1',
+                      background: '#f6fbf8',
+                    }}
+                  >
+                    <span
+                      style={{
+                        flex: '0 0 22px',
+                        width: 22,
+                        height: 22,
+                        borderRadius: 11,
+                        background: '#2b8a3e',
+                        color: '#ffffff',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        lineHeight: '22px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      {index + 1}
+                    </span>
+                    <span style={{ fontSize: 13.5, lineHeight: 1.75, color: '#344054' }}>
+                      {item}
+                    </span>
                   </li>
                 ))}
               </ol>
-            </Card>
+            </section>
           )}
+
           <div
             style={{
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
               gap: 12,
-              marginTop: 12,
+              paddingTop: 12,
+              borderTop: '1px solid #eef1f5',
             }}
           >
             <Text type="secondary" style={{ fontSize: 12 }}>
@@ -1751,7 +1862,8 @@ const RunAnalysisModal = memo(function RunAnalysisModal({
             </Text>
             <Button
               icon={<ReloadOutlined />}
-              disabled={!canAnalyze} loading={isStarting}
+              disabled={!canAnalyze}
+              loading={isStarting}
               onClick={() => analysisTarget && onRetry({ ...analysisTarget, force: true })}
             >
               重新分析
