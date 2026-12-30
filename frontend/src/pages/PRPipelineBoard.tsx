@@ -1087,7 +1087,7 @@ const KanbanTab = memo(function KanbanTab({
   const stageColor = (stage: string) => stageColorFromPalette(stage, palette)
 
   return (
-    <div className="ws-stack">
+    <div className="ws-stack pr-list-view">
       <div className="ws-command-bar ws-command-bar--subtle pr-toolbar">
         <div className="ws-command-bar__start">
           <Select
@@ -1451,7 +1451,7 @@ const ListTab = memo(function ListTab({ filters, onFiltersChange, page, pageSize
     || Object.values(filters).some(value => value != null && value !== '')
 
   return (
-    <div className="ws-stack">
+    <div className="ws-stack pr-list-view">
       <div className="ws-command-bar ws-command-bar--subtle pr-toolbar">
         <div className="ws-command-bar__start">
           <Select
@@ -1930,7 +1930,7 @@ const ContributorsTab = memo(function ContributorsTab({ period, onDrillDown }: P
   )
 
   return (
-    <div className="ws-bento-7-5 ws-bento-align-start">
+    <div className="ws-bento-7-5 ws-bento-align-start pr-contributors-grid">
       <Card
         variant="borderless"
         title="作者"
@@ -2161,9 +2161,14 @@ const PRPipelineBoard = () => {
     contributors: [contributorsPeriod, setContributorsPeriod],
   } as const
   const period = periods[activeTab as keyof typeof periods]
+  const viewportClass = activeTab === 'list'
+    ? ' pr-board--viewport pr-board--list'
+    : activeTab === 'contributors'
+      ? ' pr-board--viewport pr-board--contributors'
+      : ''
 
   return (
-    <div className="pr-board ws-container-scope ws-stack">
+    <div className={`pr-board ws-container-scope ws-stack${viewportClass}`}>
       <Tabs
         activeKey={activeTab}
         onChange={setActiveTab}

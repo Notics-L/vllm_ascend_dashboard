@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Alert, AutoComplete, Button, DatePicker, Descriptions, Form, Input, Select, Space, Tag } from 'antd'
-import { ProTable } from '@ant-design/pro-components'
+import { ProForm, ProTable, QueryFilter } from '@ant-design/pro-components'
 import type { ProColumns } from '@ant-design/pro-components'
 import { useQuery } from '@tanstack/react-query'
 import type { Dayjs } from 'dayjs'
@@ -113,7 +113,7 @@ function describeOperation({ method, endpoint }: GitHubOperation) {
 
 const columns: ProColumns<GitHubOperation>[] = [
   {
-    title: '操作时间（北京时间）',
+    title: '操作时间',
     dataIndex: 'occurred_at',
     width: 175,
     render: (_, row) => <span className="github-operation-mono">{timeFormat.format(new Date(row.occurred_at))}</span>,
@@ -150,6 +150,7 @@ function OperationDetails({ row }: { row: GitHubOperation }) {
 
 export default function GitHubOperations() {
   const [form] = Form.useForm<FilterFields>()
+  const [filterCollapsed, setFilterCollapsed] = useState(true)
   const [filters, setFilters] = useState<GitHubOperationFilters>({})
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
@@ -171,13 +172,30 @@ export default function GitHubOperations() {
     setPage(1)
   }
 
-  return <DailyCasePage>
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Form form={form} className="github-operation-filters" layout="vertical" onFinish={applyFilters}>
-        <Form.Item name="credential_source" label="Token 来源">
+  return <DailyCasePage viewport>
+    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      <QueryFilter<FilterFields>
+        form={form}
+        className="github-operation-filters"
+        labelWidth="auto"
+        collapsed={filterCollapsed}
+        onCollapse={setFilterCollapsed}
+        defaultCollapsed
+        span={{ xs: 24, sm: 12, md: 8, lg: 6, xl: 6, xxl: 4 }}
+        submitter={{ searchConfig: { submitText: '查询', resetText: '重置' } }}
+        onFinish={async (values) => {
+          applyFilters(values)
+          return true
+        }}
+        onReset={() => applyFilters({})}
+      >
+        <ProForm.Item name="dates" label="操作日期" colSize={2}>
+          <DatePicker.RangePicker style={{ width: '100%' }} />
+        </ProForm.Item>
+        <ProForm.Item name="credential_source" label="Token 来源">
           <Select options={credentialOptions} placeholder="全部" allowClear />
-        </Form.Item>
-        <Form.Item name="source" label="模块">
+        </ProForm.Item>
+        <ProForm.Item name="source" label="模块">
           <AutoComplete
             options={sourceOptions}
             filterOption={(value, option) => Boolean(option && (option.label.includes(value) || option.value.includes(value.toLowerCase())))}
@@ -185,30 +203,23 @@ export default function GitHubOperations() {
             maxLength={40}
             allowClear
           />
-        </Form.Item>
-        <Form.Item name="actor" label="操作人">
+        </ProForm.Item>
+        <ProForm.Item name="actor" label="操作人">
           <Input placeholder="看板用户名" maxLength={50} allowClear />
-        </Form.Item>
-        <Form.Item name="repository" label="仓库">
-          <Input placeholder="owner/repo" maxLength={140} allowClear />
-        </Form.Item>
-        <Form.Item name="operation_type" label="类型">
-          <Select options={operationOptions} placeholder="全部" allowClear />
-        </Form.Item>
-        <Form.Item name="result" label="结果">
+        </ProForm.Item>
+        <ProForm.Item name="result" label="结果">
           <Select
             options={Object.entries(results).map(([value, { label }]) => ({ value, label }))}
             placeholder="全部" allowClear
           />
-        </Form.Item>
-        <Form.Item name="dates" label="操作日期（北京时间）" className="github-operation-dates">
-          <DatePicker.RangePicker style={{ width: '100%' }} />
-        </Form.Item>
-        <Space>
-          <Button type="primary" htmlType="submit">查询</Button>
-          <Button onClick={() => { form.resetFields(); applyFilters({}) }}>重置</Button>
-        </Space>
-      </Form>
+        </ProForm.Item>
+        <ProForm.Item name="repository" label="仓库">
+          <Input placeholder="owner/repo" maxLength={140} allowClear />
+        </ProForm.Item>
+        <ProForm.Item name="operation_type" label="类型">
+          <Select options={operationOptions} placeholder="全部" allowClear />
+        </ProForm.Item>
+      </QueryFilter>
       {history.isError && <Alert type="error" showIcon message="GitHub 操作记录加载失败"
         action={<Button size="small" onClick={() => history.refetch()} loading={history.isFetching}>重试</Button>} />}
       <ProTable<GitHubOperation>

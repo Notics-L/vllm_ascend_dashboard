@@ -1,31 +1,20 @@
-.github-operation-filters.ant-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
-  align-items: end;
-  gap: 12px 16px;
-  padding: 16px 20px;
-  background: var(--surface-raised);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-comfortable, 10px);
-  box-shadow: var(--shadow-card);
+.github-operation-filters.ant-pro-query-filter {
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--hairline, var(--border-divider));
 }
 
-.github-operation-filters .ant-form-item {
-  min-width: 0;
-  margin: 0;
+.github-operation-filters .ant-pro-query-filter-row {
+  row-gap: 12px;
 }
 
 .github-operation-filters .ant-form-item-label > label {
   color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 400;
 }
 
-.github-operation-filters .github-operation-dates {
-  grid-column: span 2;
-}
-
-.github-operation-filters > .ant-space {
-  justify-self: end;
-  align-self: end;
+.github-operation-filters .ant-pro-query-filter-collapse-button {
+  color: var(--brand-text, var(--brand-700));
 }
 
 .github-operation-details {
@@ -47,22 +36,4 @@
 
 .github-operation-mono {
   font-variant-numeric: tabular-nums;
-}
-
-[data-workspace-theme="realDark"] .github-operation-filters.ant-form {
-  box-shadow: var(--glass-shadow);
-}
-
-@media (max-width: 575px) {
-  .github-operation-filters.ant-form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-    padding: 12px 14px;
-  }
-
-  .github-operation-filters > .ant-space {
-    grid-column: 1 / -1;
-    justify-self: end;
-    justify-content: end;
-  }
 }

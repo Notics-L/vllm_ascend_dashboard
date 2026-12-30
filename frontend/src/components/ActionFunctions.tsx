@@ -345,7 +345,7 @@ export default function ActionFunctions() {
         message={getWorkflowActionError(functions.error ?? permission.error ?? remove.error)} />}
       <ProTable<FunctionRow> className="daily-collection-table" size="small" rowKey="id" search={false}
         cardProps={false} toolBarRender={false} tableAlertRender={false} dataSource={functions.data ?? []}
-        scroll={{ x: 760, y: 'var(--daily-collection-body-height)' }}
+        scroll={{ x: 760 }}
         rowSelection={canEdit || canDelete ? { selectedRowKeys: selected.map(row => row.id), preserveSelectedRowKeys: true,
           onChange: keys => setIds(keys.map(Number)) } : undefined}
         {...dailyTableRefresh(functions.refetch, functions.isFetching, { defaultPageSize: 10, showSizeChanger: true }, functions)}
@@ -371,7 +371,7 @@ export default function ActionFunctions() {
         ]} />
     </div>
   )
-  return <DailyCasePage>
+  return <DailyCasePage viewport={activeTab === 'manage'}>
     {context}
     <Tabs
       className="action-commands-tabs"
