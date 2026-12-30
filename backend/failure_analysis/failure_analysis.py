@@ -10,7 +10,6 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import httpx
 from sqlalchemy import and_, desc, func, select
@@ -39,6 +38,7 @@ from infrastructure.persistence.models import (
     ProjectDashboardConfig,
 )
 from infrastructure.persistence.run_attempts import extract_run_attempt
+from infrastructure.storage.analysis_workspaces import analysis_workspace
 from infrastructure.storage.artifact_lifecycle import release_artifacts_after_analysis
 from infrastructure.storage.failure_analysis_file_store import FailureAnalysisFileStore
 from services.ci_agent_config import resolve_ci_agent_runtime_config, run_ci_dsh_analysis
@@ -193,20 +193,7 @@ class FailureAnalysisService:
 
     @contextmanager
     def _temporary_analysis_logs(self):
-        root = self._data_root() / "failure-analysis"
-        root.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=root, prefix="analysis-logs-") as directory:
-            workspace = Path(directory)
-            # The CLI runs as appuser when the backend itself runs as root.
-            if getattr(os, "geteuid", lambda: -1)() == 0:
-                import pwd
-
-                try:
-                    cli_user = pwd.getpwnam("appuser")
-                except KeyError:
-                    pass
-                else:
-                    os.chown(workspace, cli_user.pw_uid, cli_user.pw_gid)
+        with analysis_workspace(self._data_root(), "analysis-logs-") as workspace:
             scope = _analysis_log_workspace.set(workspace)
             try:
                 yield workspace
@@ -1324,6 +1311,15 @@ class FailureAnalysisService:
             "failed": failed_tasks,
         }
 
+    @staticmethod
+    def _inline_job_log(path: str, limit: int = 20_000) -> str:
+        # Four bytes per UTF-8 character is sufficient even for a non-ASCII tail.
+        with Path(path).open("rb") as stream:
+            offset = max(0, stream.seek(0, os.SEEK_END) - 4 * limit)
+            stream.seek(offset)
+            text = stream.read(4 * limit).decode("utf-8", errors="replace")
+        return "...(truncated)...\n" + text[-limit:] if offset or len(text) > limit else text
+
     async def _build_job_context(
         self,
         job: CIJob,
@@ -1377,27 +1373,19 @@ class FailureAnalysisService:
         logs = await self._download_all_logs(
             job,
             db,
-            materialize_artifacts=True,
+            materialize_artifacts=not inline_logs,
+            job_log_only=inline_logs,
         )
         # Put the primary failure evidence before historical comparisons and
         # commit diffs. Those sections can be large enough to push a log placed
         # at the end of the prompt outside the model's effective context.
         if inline_logs and logs.get("job_log"):
             try:
-                from pathlib import Path
-
-                log_text = Path(logs["job_log"]).read_text(
-                    encoding="utf-8", errors="replace"
-                )
-                if len(log_text) > 20000:
-                    log_text = "...(truncated)...\n" + log_text[-20000:]
+                log_text = self._inline_job_log(logs["job_log"])
                 lines.append(
                     "\n### Primary Job failure log (required evidence; read this first):"
                     f"\n```text\n{log_text}\n```\n"
                 )
-                # The later cache section should list paths instead of adding
-                # the same 20k excerpt a second time.
-                inline_logs = False
             except OSError as exc:
                 raise RuntimeError(
                     f"Required Job log could not be read for prompt construction: {exc}"
@@ -1425,6 +1413,7 @@ class FailureAnalysisService:
             db,
             tested_branch=tested_branch,
             tested_commit=tested_commit,
+            inline_logs=inline_logs,
         )
         lines.append(last_good_evidence)
 
@@ -1488,9 +1477,14 @@ class FailureAnalysisService:
                     else:
                         lines.append(f"  - [{level}] {message}")
 
-            # The custom pipeline receives annotations inline.  Historical
-            # evidence is already prepared above using stricter branch checks;
-            # do not replace it with the legacy workflow-SHA comparison.
+        if inline_logs:
+            # The streaming diagnosis client has no access to local tools or
+            # files. Finish its prompt before the temporary evidence expires.
+            lines.append(
+                "\n仅根据以上证据分析。有同分支成功记录时，先对比成功与失败日志。"
+                "未提供的 Artifact 和源码不可读取，不得声称已验证或据此锁定引入 PR。"
+            )
+            return self._finish_job_prompt(lines, job)
 
         # 纭繚鏈湴 Git 浠撳簱宸?clone
         from infrastructure.clients.github_cache import (
@@ -1561,28 +1555,16 @@ class FailureAnalysisService:
         ref_value = tested_commit or (ci_result.head_sha if ci_result and ci_result.head_sha else "main")
 
         # 棰勬媺鍙栨墍鏈夊彲鐢ㄦ棩蹇楀埌鏈湴锛孋LI 鍙鏈湴鏂囦欢涓?curl
-        if inline_logs:
-            lines.append("\n### 本地已缓存的数据（已内联，无需额外拉取）\n")
-            if logs["job_log"]:
-                try:
-                    from pathlib import Path
-                    log_text = Path(logs["job_log"]).read_text(encoding="utf-8", errors="replace")
-                    if len(log_text) > 20000:
-                        log_text = "...(truncated)...\n" + log_text[-20000:]
-                    lines.append(f"#### Job 日志:\n```\n{log_text}\n```\n")
-                except Exception:
-                    lines.append(f"- Job 日志文件：{logs['job_log']}（读取失败）")
-        else:
-            lines.append("\n### 后台已准备的本地证据\n")
-            lines.append("请用本地工具读取以下文件。若证据缺失，请在报告中注明，由看板后台负责从 GitHub 下载。")
-            if logs["job_log"]:
-                lines.append(f"- Job 日志：`{logs['job_log']}`")
-            if logs["run_log_zip"]:
-                lines.append(f"- Run 全部日志 ZIP：`{logs['run_log_zip']}`，需要时读取解压后的相关 job 日志")
-            if logs["artifacts_dir"]:
-                lines.append(f"- Artifacts：`{logs['artifacts_dir']}`，需要时列目录并读取关键文件")
-            if logs["jobs_list"]:
-                lines.append(f"- Run 全部 job 列表：`{logs['jobs_list']}`，用于定位多节点/worker job 日志")
+        lines.append("\n### 后台已准备的本地证据\n")
+        lines.append("请用本地工具读取以下文件。若证据缺失，请在报告中注明，由看板后台负责从 GitHub 下载。")
+        if logs["job_log"]:
+            lines.append(f"- Job 日志：`{logs['job_log']}`")
+        if logs["run_log_zip"]:
+            lines.append(f"- Run 全部日志 ZIP：`{logs['run_log_zip']}`，需要时读取解压后的相关 job 日志")
+        if logs["artifacts_dir"]:
+            lines.append(f"- Artifacts：`{logs['artifacts_dir']}`，需要时列目录并读取关键文件")
+        if logs["jobs_list"]:
+            lines.append(f"- Run 全部 job 列表：`{logs['jobs_list']}`，用于定位多节点/worker job 日志")
         if preload_evidence:
             lines.append("- Annotations、Steps：下方已预加载；last-good 证据包见上方")
         else:
@@ -1619,6 +1601,10 @@ class FailureAnalysisService:
         lines.append(f"- vllm-ascend source repository: `{analysis_repos['vllm_ascend']}`")
         lines.append(f"- vLLM upstream source repository: `{analysis_repos['vllm']}`")
         lines.append("- Use vllm_git for upstream vLLM history/source; other git_* tools inspect vllm-ascend.")
+        return self._finish_job_prompt(lines, job, max_turns)
+
+    @staticmethod
+    def _finish_job_prompt(lines: list[str], job: CIJob, max_turns: int | None = None) -> str:
         github_url = f"https://github.com/{settings.GITHUB_OWNER}/{settings.GITHUB_REPO}/actions/runs/{job.run_id}/job/{job.job_id}"
         lines.append(f"\n- **GitHub Job URL**: {github_url}")
         lines.append("\n请按 CI 失败分析报告模板输出中文报告。")
@@ -1626,8 +1612,9 @@ class FailureAnalysisService:
         lines.append("```json")
         lines.append('{"problem_category": "基础设施|测试用例|开发代码|其他", "root_cause_summary": "根因摘要", "improvement_measures_summary": "改进措施摘要"}')
         lines.append("```")
-        lines.append(f"\n轮次上限为 {max_turns}；完成足够证据后可以提前停止，不必跑满。")
-        lines.append("\n根因分析必须在日志、artifact、代码仓、commit diff、调用链和相关测试之间往返验证；如果证据链未闭合，保持候选/证据不足措辞。")
+        if max_turns is not None:
+            lines.append(f"\n轮次上限为 {max_turns}；完成足够证据后可以提前停止，不必跑满。")
+            lines.append("\n根因分析必须在日志、artifact、代码仓、commit diff、调用链和相关测试之间往返验证；如果证据链未闭合，保持候选/证据不足措辞。")
         return "\n".join(lines)
 
     async def _fetch_job_annotations(self, job_id: int, db: AsyncSession) -> list[dict]:
@@ -1655,6 +1642,7 @@ class FailureAnalysisService:
         *,
         tested_branch: str | None,
         tested_commit: str | None,
+        inline_logs: bool = False,
     ) -> tuple[str, dict[str, str | None]]:
         """Resolve and materialize the only safe last-good comparison target.
 
@@ -1695,7 +1683,7 @@ class FailureAnalysisService:
         expected_branch = self._normalize_matrix_ref(tested_branch)
         rejected_branches: list[str] = []
         for run, candidate_job in rows:
-            candidate_logs = await self._download_all_logs(candidate_job, db)
+            candidate_logs = await self._download_all_logs(candidate_job, db, job_log_only=inline_logs)
             candidate_ref = self._extract_tested_repo_ref_from_log(
                 candidate_logs.get("job_log")
             )
@@ -1711,13 +1699,6 @@ class FailureAnalysisService:
                 rejected_branches.append(candidate_branch or "unknown")
                 continue
 
-            # Cache the success-side artifacts only after the job is proven
-            # compatible. This keeps disk use bounded to one selected run.
-            candidate_logs = await self._download_all_logs(
-                candidate_job,
-                db,
-                materialize_artifacts=True,
-            )
             good_commit = candidate_ref.get("commit")
             bad_commit = tested_commit
             lines = ["\n### Last-good 对比证据（必须调查）\n"]
@@ -1730,6 +1711,19 @@ class FailureAnalysisService:
                 f"Job #{candidate_job.job_id} / 被测分支 `{candidate_branch or 'unknown'}` / "
                 f"good_commit `{good_commit or 'unknown'}`"
             )
+            comparison = {
+                "good_commit": good_commit,
+                "good_branch": candidate_branch,
+                "good_run_id": str(run.run_id),
+            }
+            if inline_logs:
+                log_path = candidate_logs.get("job_log")
+                if log_path:
+                    lines.append(f"- 成功 Job 日志：\n```text\n{self._inline_job_log(log_path)}\n```")
+                return "\n".join(lines), comparison
+
+            # Only local-tool analyses can use the compatible run's artifacts.
+            candidate_logs = await self._download_all_logs(candidate_job, db, materialize_artifacts=True)
             lines.append(f"- 成功 Job 日志：`{candidate_logs.get('job_log') or 'unavailable'}`")
             lines.append(
                 f"- 成功 Run Artifact：`{candidate_logs.get('artifacts_dir') or 'unavailable'}`"
@@ -1754,11 +1748,7 @@ class FailureAnalysisService:
                     f"审查 `{good_commit}`..`{bad_commit}` 提交区间；先用日志和 Artifact 差异筛选候选，"
                     "再验证完整源码、调用链、配置和测试。"
                 )
-            return "\n".join(lines), {
-                "good_commit": good_commit,
-                "good_branch": candidate_branch,
-                "good_run_id": str(run.run_id),
-            }
+            return "\n".join(lines), comparison
 
         details = ", ".join(sorted(set(rejected_branches))) or "unknown"
         return (
@@ -2878,6 +2868,7 @@ class FailureAnalysisService:
         db: AsyncSession | None = None,
         *,
         materialize_artifacts: bool = False,
+        job_log_only: bool = False,
     ) -> dict[str, str | None]:
         """Download run-scoped evidence and return local paths.
 
@@ -2940,6 +2931,8 @@ class FailureAnalysisService:
                     await asyncio.sleep(2 ** (attempt - 1))
         if job_log_path.exists() and job_log_path.stat().st_size > 0:
             result["job_log"] = str(job_log_path)
+            if job_log_only:
+                return result
 
         # 2. Run-level log ZIP fallback.  This is especially useful for expired
         # or missing per-job blobs and for startup failures that never produced
@@ -2996,6 +2989,9 @@ class FailureAnalysisService:
                 "the per-job log may have expired or been removed, and the run-level "
                 f"fallback could not recover it ({job_detail}; {fallback_detail})"
             )
+
+        if job_log_only:
+            return result
 
         # 3. Artifacts are normally materialized by CI sync for failed runs.
         # A last-good run is explicitly cached here when comparison is needed.

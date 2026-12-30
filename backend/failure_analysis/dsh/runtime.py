@@ -19,11 +19,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
 from infrastructure.core.config import settings
 from infrastructure.core.security import decrypt_api_key
+from infrastructure.storage.analysis_workspaces import analysis_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -210,8 +210,7 @@ def _run_dsh_session_sync(
             except Exception as exc:  # noqa: BLE001
                 logger.debug("CI DSH on_event callback failed: %s", exc)
 
-    with TemporaryDirectory(prefix="ci-dsh-") as tmp_dir:
-        tmp_path = Path(tmp_dir)
+    with analysis_workspace(Path(settings.DATA_DIR), "ci-dsh-") as tmp_path:
         is_nightly = isinstance(context, CIAnalysisContext) and (patch_file is None or patch_file == CI_DSH_PATCH_FILE)
         evidence_file = tmp_path / "ci-evidence.jsonl"
         if is_nightly:

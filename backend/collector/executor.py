@@ -730,6 +730,7 @@ class CollectorRunner:
         """Prune dated disk artifacts while preserving the required windows."""
         from pathlib import Path
 
+        from infrastructure.storage.analysis_workspaces import remove_abandoned_analysis_workspaces
         from infrastructure.storage.data_retention import (
             remove_expired_coverage,
             remove_older_than_days,
@@ -741,11 +742,13 @@ class CollectorRunner:
             data_root / "claude_logs",
             retention_days=settings.CLAUDE_LOG_RETENTION_DAYS,
         )
+        workspaces_removed = await asyncio.to_thread(remove_abandoned_analysis_workspaces, data_root)
         logger.info(
-            "Data artifact cleanup task %d removed coverage_files=%d claude_log_dates=%d",
+            "Data artifact cleanup task %d removed coverage_files=%d claude_log_dates=%d analysis_workspaces=%d",
             ctx.task_id,
             len(coverage_removed),
             len(claude_removed),
+            workspaces_removed,
         )
 
     async def _run_issues_derivation(self, ctx: TaskContext):

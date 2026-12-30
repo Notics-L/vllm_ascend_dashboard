@@ -89,8 +89,9 @@ class IssueDiagnosisService:
 
         from failure_analysis.failure_analysis import FailureAnalysisService
         fa_service = FailureAnalysisService()
-        context = await fa_service._build_job_context(job, db, inline_logs=True)
-        return context
+        # The streaming client only consumes the assembled text, not local files.
+        with fa_service._temporary_analysis_logs():
+            return await fa_service._build_job_context(job, db, inline_logs=True)
 
     async def _collect_commit_context(
         self,
