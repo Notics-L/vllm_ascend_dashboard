@@ -102,7 +102,7 @@ export interface MigrationFunnelBarProps {
   passedCount: number
   /** 3 个阶段的名称 */
   stageLabels?: [string, string, string]
-  /** 3 个互斥切片的图例标签：[已通过, 已迁移待通过, 尚未迁移] */
+  /** 3 个互斥切片的图例标签：[已通过, 已迁移待通过, 尚未或不可迁移] */
   sliceLabels?: [string, string, string]
   /** 嵌入卡片内部时使用边框衬底样式 */
   embedded?: boolean
@@ -118,7 +118,7 @@ export function MigrationFunnelBar({
   migratedCount,
   passedCount,
   stageLabels = ['上游全量', 'CI 已迁移', 'CI 通过'],
-  sliceLabels = ['CI 已通过', '已迁移未通过', '尚未迁移'],
+  sliceLabels = ['CI 已通过', '已迁移未通过', '尚未或不可迁移'],
   embedded = false,
   ariaLabel = '上游用例三阶段迁移漏斗',
 }: MigrationFunnelBarProps) {
