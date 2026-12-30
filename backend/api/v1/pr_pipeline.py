@@ -1,6 +1,8 @@
 import logging
+from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from api.deps import CurrentAdminUser, CurrentUser, DbSession
 from contracts.schemas.pr_pipeline import (
@@ -27,37 +29,61 @@ OWNER = settings.GITHUB_OWNER
 REPO = settings.GITHUB_REPO
 
 
+def _pipeline(
+    base_branch: Annotated[list[str] | None, Query(description="PR 目标分支，可重复传入")] = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    all_time: bool = False,
+) -> PRPipelineService:
+    if (start_date is None) != (end_date is None):
+        raise HTTPException(422, "请同时提供创建日期的起止日期")
+    if start_date and end_date:
+        if all_time or not date(1970, 1, 1) <= start_date <= end_date <= date(2100, 12, 31):
+            raise HTTPException(422, "创建日期范围无效")
+    return PRPipelineService(base_branch, start_date=start_date, end_date=end_date, all_time=all_time)
+
+
+ScopedPipeline = Annotated[PRPipelineService, Depends(_pipeline)]
+
+
+@router.get("/branches", response_model=list[str])
+async def get_branches(db: DbSession, current_user: CurrentUser):
+    return await service.get_branches(db, OWNER, REPO)
+
+
 @router.get("/overview", response_model=PRPipelineOverview)
 async def get_overview(
     db: DbSession,
     current_user: CurrentUser,
+    pipeline: ScopedPipeline,
     days: int = Query(default=30, ge=1, le=365),
 ):
-    return await service.get_overview(db, OWNER, REPO, days)
+    return await pipeline.get_overview(db, OWNER, REPO, days)
 
 
 @router.get("/kanban", response_model=PRPipelineKanban)
 async def get_kanban(
     db: DbSession,
     current_user: CurrentUser,
+    pipeline: ScopedPipeline,
     state: str | None = Query(default="open"),
     include_draft: bool = Query(default=False),
     limit_per_stage: int = Query(default=20, ge=1, le=100),
 ):
-    return await service.get_kanban(db, OWNER, REPO, state, include_draft, limit_per_stage)
+    return await pipeline.get_kanban(db, OWNER, REPO, state, include_draft, limit_per_stage)
 
 
 @router.get("/list", response_model=PRPipelineListResponse)
 async def get_list(
     db: DbSession,
     current_user: CurrentUser,
+    pipeline: ScopedPipeline,
     state: str | None = Query(default=None),
     author: str | None = Query(default=None),
     pipeline_stage: str | None = Query(default=None),
     review_status: str | None = Query(default=None),
     ci_status: str | None = Query(default=None),
     is_draft: bool | None = Query(default=None),
-    base_branch: str | None = Query(default=None),
     date_from: str | None = Query(default=None),
     date_to: str | None = Query(default=None),
     label: str | None = Query(default=None),
@@ -67,11 +93,11 @@ async def get_list(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ):
-    return await service.get_list(
+    return await pipeline.get_list(
         db, OWNER, REPO,
         state=state, author=author, pipeline_stage=pipeline_stage,
         review_status=review_status, ci_status=ci_status,
-        is_draft=is_draft, base_branch=base_branch,
+        is_draft=is_draft,
         date_from=date_from, date_to=date_to,
         label=label, search=search,
         sort_by=sort_by, sort_order=sort_order,
@@ -83,15 +109,17 @@ async def get_list(
 async def get_metrics(
     db: DbSession,
     current_user: CurrentUser,
+    pipeline: ScopedPipeline,
     days: int = Query(default=30, ge=1, le=365),
 ):
-    return await service.get_metrics(db, OWNER, REPO, days)
+    return await pipeline.get_metrics(db, OWNER, REPO, days)
 
 
 @router.get("/contributors", response_model=PRPipelineContributorsResponse)
 async def get_contributors(
     db: DbSession,
     current_user: CurrentUser,
+    pipeline: ScopedPipeline,
     days: int = Query(default=30, ge=1, le=365),
     type: str | None = Query(default=None),
     skip: int = Query(default=0, ge=0),
@@ -99,16 +127,17 @@ async def get_contributors(
     company: str | None = Query(default=None),
     sort_by: str = Query(default="pr_count"),
 ):
-    return await service.get_contributors(db, OWNER, REPO, days, type, skip, limit, company, sort_by)
+    return await pipeline.get_contributors(db, OWNER, REPO, days, type, skip, limit, company, sort_by)
 
 
 @router.get("/trends", response_model=PRPipelineTrendsResponse)
 async def get_trends(
     db: DbSession,
     current_user: CurrentUser,
+    pipeline: ScopedPipeline,
     days: int = Query(default=30, ge=1, le=365),
 ):
-    return await service.get_trends(db, OWNER, REPO, days)
+    return await pipeline.get_trends(db, OWNER, REPO, days)
 
 
 @router.post("/sync")

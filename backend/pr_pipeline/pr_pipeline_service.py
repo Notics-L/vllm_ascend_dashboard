@@ -2,10 +2,14 @@ import json
 import logging
 import re
 from collections import Counter, defaultdict
-from datetime import UTC, datetime, timedelta
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from math import ceil
+from statistics import median
 from typing import Any
 
-from sqlalchemy import and_, case, desc, func, literal_column, select
+from sqlalchemy import and_, case, desc, extract, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.types import Unicode
 
@@ -26,6 +30,7 @@ from infrastructure.persistence.models import CIJob, CIResult, PullRequest, Reso
 from tooling.company_detector import detect_company
 
 logger = logging.getLogger(__name__)
+BEIJING = timezone(timedelta(hours=8))
 
 ACTIVE_CI_JOB_STATUSES = {"queued", "in_progress", "pending", "waiting", "requested"}
 PR_CI_EVENTS = {"pull_request", "pull_request_target", "push"}
@@ -40,7 +45,70 @@ NPU_CARD_PATTERNS = (
 )
 
 
+def _stage():
+    # Older PRs can be missing the classification. Count and filter them alike.
+    return func.coalesce(func.nullif(PullRequest.pipeline_stage, ""), "submitted")
+
+
+@dataclass(frozen=True)
+class _Volume:
+    opened: int
+    merged: int
+    closed: int
+    drafts: int
+    recent_opened: int
+    recent_merged: int
+    last_update: datetime | None
+    days: int
+
+    @property
+    def merge_rate(self) -> float:
+        return round(self.merged / max(self.merged + self.closed, 1), 2)
+
+    @property
+    def backlog_index(self) -> float:
+        pending = self.opened - self.drafts
+        return round(pending * self.days / self.recent_merged, 1) if self.recent_merged else float(pending)
+
+
 class PRPipelineService:
+
+    def __init__(
+        self,
+        base_branches: Sequence[str] | None = None,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        all_time: bool = False,
+    ):
+        # Each request gets its own immutable selection. Scheduled reports use all branches.
+        self.base_branches = tuple(dict.fromkeys(b.strip() for b in base_branches or () if b.strip()))
+        self.start_date = start_date
+        self.end_date = end_date
+        self.by_creation = all_time or start_date is not None
+
+    def _scope(self, owner: str, repo: str, days: int | None = None) -> list[Any]:
+        filters = [PullRequest.owner == owner, PullRequest.repo == repo]
+        if self.base_branches:
+            filters.append(PullRequest.base_branch.in_(self.base_branches))
+        if self.start_date and self.end_date:
+            # The picker includes the whole last Beijing day. DB timestamps are UTC.
+            start = datetime.combine(self.start_date, time.min, BEIJING)
+            end = datetime.combine(self.end_date + timedelta(days=1), time.min, BEIJING)
+            filters.extend([PullRequest.created_at >= start.astimezone(UTC), PullRequest.created_at < end.astimezone(UTC)])
+        elif not self.by_creation and days is not None:
+            # Scheduled reports and older API clients still use a rolling window.
+            filters.append(PullRequest.created_at >= datetime.now(UTC) - timedelta(days=days))
+        return filters
+
+    async def get_branches(self, db: AsyncSession, owner: str, repo: str) -> list[str]:
+        """All target branches present in this repository's PR records."""
+        branch = PullRequest.base_branch
+        stmt = select(branch).where(
+            PullRequest.owner == owner, PullRequest.repo == repo,
+            branch.isnot(None), branch != "",
+        ).distinct().order_by(branch)
+        return list((await db.execute(stmt)).scalars())
 
     async def get_overview(
         self,
@@ -49,21 +117,15 @@ class PRPipelineService:
         repo: str,
         days: int = 30,
     ) -> PRPipelineOverview:
-        now = datetime.now(UTC)
-        since = now - timedelta(days=days)
+        volume = await self._volume(db, owner, repo, days)
 
-        open_count = await self._count_by_state(db, owner, repo, "open")
-        merged_count = await self._count_by_state(db, owner, repo, "merged")
-        closed_count = await self._count_by_state(db, owner, repo, "closed")
-        draft_count = await self._count_by_state(db, owner, repo, "open", is_draft=True)
-
-        stmt = select(PullRequest.pipeline_stage, func.count(PullRequest.id)).where(
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
+        stage = _stage()
+        stmt = select(stage, func.count(PullRequest.id)).where(
+            *self._scope(owner, repo),
             PullRequest.state == "open",
-        ).group_by(PullRequest.pipeline_stage)
+        ).group_by(stage)
         result = await db.execute(stmt)
-        stage_counts = {row[0] or "submitted": row[1] for row in result.all()}
+        stage_counts = dict(result.all())
 
         distribution = PRPipelineStageDistribution(
             submitted=stage_counts.get("submitted", 0),
@@ -73,46 +135,29 @@ class PRPipelineService:
             ci_passed=stage_counts.get("ci_passed", 0),
             ci_failed=stage_counts.get("ci_failed", 0),
             merging=stage_counts.get("merging", 0),
-            merged=merged_count,
-            closed=closed_count,
+            merged=volume.merged,
+            closed=volume.closed,
         )
 
-        recent_opened = await self._count_since(db, owner, repo, "open", since)
-        recent_merged = await self._count_since(db, owner, repo, "merged", since)
-
-        open_non_draft = open_count - draft_count
-        daily_merge_avg = recent_merged / days if days > 0 else 0.0
-        if daily_merge_avg > 0:
-            backlog_index = round(open_non_draft / daily_merge_avg, 1)
-        else:
-            backlog_index = round(float(open_non_draft), 1) if open_non_draft > 0 else 0.0
+        backlog_index = volume.backlog_index
         backlog_level = "green" if backlog_index < 1.5 else ("yellow" if backlog_index < 3 else "red")
-        merge_rate = round(merged_count / max(merged_count + closed_count, 1), 2)
-
         avg_first_review = await self._avg_hours(db, owner, repo, "first_review_at", "created_at", days)
         avg_merge = await self._avg_hours(db, owner, repo, "merged_at", "created_at", days)
 
-        stmt = select(PullRequest.updated_at).where(
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
-        ).order_by(desc(PullRequest.updated_at)).limit(1)
-        result = await db.execute(stmt)
-        last_sync_row = result.scalar_one_or_none()
-
         return PRPipelineOverview(
-            open_count=open_count,
-            merged_count=merged_count,
-            closed_count=closed_count,
-            draft_count=draft_count,
+            open_count=volume.opened,
+            merged_count=volume.merged,
+            closed_count=volume.closed,
+            draft_count=volume.drafts,
             backlog_index=backlog_index,
             backlog_level=backlog_level,
-            merge_rate=merge_rate,
+            merge_rate=volume.merge_rate,
             avg_time_to_first_review_hours=avg_first_review,
             avg_time_to_merge_hours=avg_merge,
             pipeline_stage_distribution=distribution,
-            recent_opened_count=recent_opened,
-            recent_merged_count=recent_merged,
-            last_sync_at=last_sync_row,
+            recent_opened_count=volume.recent_opened,
+            recent_merged_count=volume.recent_merged,
+            last_sync_at=volume.last_update,
         )
 
     async def get_kanban(
@@ -124,16 +169,24 @@ class PRPipelineService:
         include_draft: bool = False,
         limit_per_stage: int = 20,
     ) -> PRPipelineKanban:
-        conditions = [
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
-        ]
-        if state:
+        conditions = self._scope(owner, repo)
+        if state and state != "all":
             conditions.append(PullRequest.state == state)
         if not include_draft:
-            conditions.append(not PullRequest.is_draft)
+            conditions.append(PullRequest.is_draft.is_(False))
 
-        stmt = select(PullRequest).where(*conditions).order_by(PullRequest.updated_at.desc())
+        # Limit before loading full PRs and looking up their CI jobs and NPU demand.
+        order = (PullRequest.updated_at.desc(), PullRequest.id.desc())
+        ranked = select(
+            PullRequest.id,
+            func.row_number().over(partition_by=_stage(), order_by=order).label("position"),
+        ).where(*conditions).subquery()
+        stmt = (
+            select(PullRequest)
+            .join(ranked, ranked.c.id == PullRequest.id)
+            .where(ranked.c.position <= limit_per_stage)
+            .order_by(*order)
+        )
         result = await db.execute(stmt)
         all_prs = result.scalars().all()
         npu_stats = await self._get_npu_stats(db, all_prs)
@@ -146,9 +199,7 @@ class PRPipelineService:
 
         for pr in all_prs:
             stage = pr.pipeline_stage or "submitted"
-            resp = self._pr_response_with_npu(pr, npu_stats)
-            if len(stages.get(stage, [])) < limit_per_stage:
-                stages.setdefault(stage, []).append(resp)
+            stages.setdefault(stage, []).append(self._pr_response_with_npu(pr, npu_stats))
 
         return PRPipelineKanban(**stages)
 
@@ -173,16 +224,13 @@ class PRPipelineService:
         page: int = 1,
         page_size: int = 20,
     ) -> PRPipelineListResponse:
-        conditions = [
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
-        ]
-        if state:
+        conditions = self._scope(owner, repo)
+        if state and state != "all":
             conditions.append(PullRequest.state == state)
         if author:
             conditions.append(PullRequest.author == author)
         if pipeline_stage:
-            conditions.append(PullRequest.pipeline_stage == pipeline_stage)
+            conditions.append(_stage() == pipeline_stage)
         if review_status:
             conditions.append(PullRequest.review_status == review_status)
         if ci_status:
@@ -216,7 +264,10 @@ class PRPipelineService:
         if sort_order == "desc":
             sort_col = desc(sort_col)
 
-        stmt = select(PullRequest).where(*conditions).order_by(sort_col).offset((page - 1) * page_size).limit(page_size)
+        stmt = (
+            select(PullRequest).where(*conditions)
+            .order_by(sort_col, PullRequest.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        )
         result = await db.execute(stmt)
         prs = result.scalars().all()
 
@@ -237,46 +288,25 @@ class PRPipelineService:
         repo: str,
         days: int = 30,
     ) -> PRPipelineMetrics:
-        now = datetime.now(UTC)
-        since = now - timedelta(days=days)
-
-        conditions = [
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
-            PullRequest.created_at >= since,
-        ]
+        conditions = self._scope(owner, repo, days)
 
         first_response = await self._percentile(db, conditions, "first_review_at", "created_at")
         review_to_approval = await self._percentile(db, conditions, "first_approved_at", "first_review_at")
         ci_duration = await self._percentile(db, conditions, "ci_completed_at", "ci_started_at")
-        merge_hours = await self._percentile(db, conditions, "merged_at", "created_at")
         total_cycle = await self._percentile(db, conditions, "merged_at", "created_at", require_state="merged")
 
-        merged_count = await self._count_by_state(db, owner, repo, "merged")
-        closed_count = await self._count_by_state(db, owner, repo, "closed")
-        open_count = await self._count_by_state(db, owner, repo, "open")
-        draft_count = await self._count_by_state(db, owner, repo, "open", is_draft=True)
-
-        merge_rate = round(merged_count / max(merged_count + closed_count, 1), 2)
-        recent_merged = await self._count_since(db, owner, repo, "merged", since)
-        open_non_draft = open_count - draft_count
-        daily_merge_avg = recent_merged / days if days > 0 else 0.0
-        if daily_merge_avg > 0:
-            backlog_index = round(open_non_draft / daily_merge_avg, 1)
-        else:
-            backlog_index = round(float(open_non_draft), 1) if open_non_draft > 0 else 0.0
-
+        volume = await self._volume(db, owner, repo, days)
         survival = await self._survival_distribution(db, owner, repo, days)
-        slowest = await self._slowest_prs(db, owner, repo, since)
+        slowest = await self._slowest_prs(db, owner, repo, days)
 
         return PRPipelineMetrics(
             first_response_hours=first_response,
             review_to_approval_hours=review_to_approval,
             ci_duration_hours=ci_duration,
-            merge_hours=merge_hours,
+            merge_hours=total_cycle,
             total_cycle_hours=total_cycle,
-            merge_rate=merge_rate,
-            backlog_index=backlog_index,
+            merge_rate=volume.merge_rate,
+            backlog_index=volume.backlog_index,
             survival_distribution=survival,
             slowest_prs=slowest,
         )
@@ -293,9 +323,6 @@ class PRPipelineService:
         company: str | None = None,
         sort_by: str = "pr_count",
     ) -> PRPipelineContributorsResponse:
-        now = datetime.now(UTC)
-        since = now - timedelta(days=days)
-
         # Map sort_by to actual column
         author_sort_map = {
             "pr_count": desc("pr_count"),
@@ -316,9 +343,7 @@ class PRPipelineService:
                 func.max(PullRequest.author_avatar_base64).label("author_avatar_base64"),
                 func.max(PullRequest.author_email).label("author_email"),
             ).where(
-                PullRequest.owner == owner,
-                PullRequest.repo == repo,
-                PullRequest.created_at >= since,
+                *self._scope(owner, repo, days),
             )
 
             # Company filter at SQL level
@@ -359,7 +384,7 @@ class PRPipelineService:
                 owner,
                 repo,
                 author_names,
-                since,
+                days,
                 fallback_emails,
             )
 
@@ -382,10 +407,8 @@ class PRPipelineService:
 
         if type is None or type == "reviewer":
             stmt = select(PullRequest.reviewers, PullRequest.first_review_at, PullRequest.created_at).where(
-                PullRequest.owner == owner,
-                PullRequest.repo == repo,
+                *self._scope(owner, repo, days),
                 PullRequest.first_review_at.isnot(None),
-                PullRequest.created_at >= since,
             )
             result = await db.execute(stmt)
             reviewer_stats: dict[str, dict[str, Any]] = {}
@@ -412,8 +435,7 @@ class PRPipelineService:
                     PullRequest.author,
                     PullRequest.author_email,
                 ).where(
-                    PullRequest.owner == owner,
-                    PullRequest.repo == repo,
+                    *self._scope(owner, repo),
                     PullRequest.author.in_(reviewer_logins),
                     PullRequest.author_email.isnot(None),
                 ).distinct()
@@ -477,17 +499,15 @@ class PRPipelineService:
         owner: str,
         repo: str,
         authors: list[str],
-        since: datetime,
+        days: int,
         fallback_emails: dict[str, str | None],
     ) -> dict[str, list[str]]:
         if not authors:
             return {}
 
         stmt = select(PullRequest.author, PullRequest.data).where(
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
+            *self._scope(owner, repo, days),
             PullRequest.author.in_(authors),
-            PullRequest.created_at >= since,
         )
         result = await db.execute(stmt)
         counts_by_author = {author: Counter() for author in authors}
@@ -519,6 +539,33 @@ class PRPipelineService:
             for author, counts in counts_by_author.items()
         }
 
+    async def _creation_trends(self, db: AsyncSession, owner: str, repo: str) -> PRPipelineTrendsResponse:
+        """Group outcomes by PR creation date, matching the overview and its drill-downs."""
+        # Split UTC dates at 16:00 to get Beijing days on both SQLite and MySQL.
+        utc_day = func.date(PullRequest.created_at)
+        next_day = case((extract("hour", PullRequest.created_at) >= 16, 1), else_=0)
+        stmt = select(utc_day, next_day, PullRequest.state, func.count(PullRequest.id)).where(
+            *self._scope(owner, repo),
+        ).group_by(utc_day, next_day, PullRequest.state)
+        counts: dict[date, Counter[str]] = defaultdict(Counter)
+        for day, offset, state, count in (await db.execute(stmt)).all():
+            local_day = date.fromisoformat(str(day)) + timedelta(days=offset)
+            counts[local_day][state] += count
+
+        start = self.start_date or min(counts, default=None)
+        end = self.end_date or datetime.now(BEIJING).date()
+        trends = []
+        open_total = 0
+        while start and start <= end:
+            states = counts[start]
+            open_total += states["open"]
+            trends.append(PRPipelineTrendPoint(
+                date=start.isoformat(), opened=sum(states.values()), merged=states["merged"],
+                closed=states["closed"], open_total=open_total,
+            ))
+            start += timedelta(days=1)
+        return PRPipelineTrendsResponse(trends=trends, period_days=len(trends))
+
     async def get_trends(
         self,
         db: AsyncSession,
@@ -526,26 +573,41 @@ class PRPipelineService:
         repo: str,
         days: int = 30,
     ) -> PRPipelineTrendsResponse:
-        now = datetime.now(UTC)
-        since = now - timedelta(days=days)
+        if self.by_creation:
+            return await self._creation_trends(db, owner, repo)
+        # Keep the existing series of complete UTC days. A PR merged later
+        # was still open at preceding day ends. GitHub also sets closed_at on
+        # merge, so split the two terminal events before accumulating balances.
+        end = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = end - timedelta(days=days)
+        scope = self._scope(owner, repo)
+        opening = select(func.count(PullRequest.id)).where(
+            *scope,
+            PullRequest.created_at < start,
+            (PullRequest.state == "open") | (PullRequest.merged_at >= start) | (PullRequest.closed_at >= start),
+        )
+        open_total = (await db.execute(opening)).scalar() or 0
 
+        async def daily_counts(column: Any, *conditions: Any) -> dict[str, int]:
+            day = func.date(column)
+            stmt = select(day, func.count(PullRequest.id)).where(
+                *scope, column >= start, column < end, *conditions,
+            ).group_by(day)
+            return {str(date): count for date, count in (await db.execute(stmt)).all()}
+
+        opened = await daily_counts(PullRequest.created_at)
+        merged = await daily_counts(PullRequest.merged_at)
+        closed = await daily_counts(PullRequest.closed_at, PullRequest.state == "closed")
         trends: list[PRPipelineTrendPoint] = []
         for i in range(days):
-            day = since + timedelta(days=i)
-            day_start = day.replace(hour=0, minute=0, second=0, microsecond=0)
-            day_end = day_start + timedelta(days=1)
-
-            opened = await self._count_in_range(db, owner, repo, "created_at", day_start, day_end)
-            merged = await self._count_in_range(db, owner, repo, "merged_at", day_start, day_end, state="merged")
-            closed = await self._count_in_range(db, owner, repo, "closed_at", day_start, day_end)
-
-            open_total = await self._count_open_on_date(db, owner, repo, day_end)
-
+            date = (start + timedelta(days=i)).date().isoformat()
+            new, done, declined = opened.get(date, 0), merged.get(date, 0), closed.get(date, 0)
+            open_total += new - done - declined
             trends.append(PRPipelineTrendPoint(
-                date=day_start.strftime("%Y-%m-%d"),
-                opened=opened,
-                merged=merged,
-                closed=closed,
+                date=date,
+                opened=new,
+                merged=done,
+                closed=declined,
                 open_total=open_total,
             ))
 
@@ -749,48 +811,29 @@ class PRPipelineService:
         response = PullRequestResponse.model_validate(pr)
         return response.model_copy(update=npu_stats.get(int(pr.pr_number), {}))
 
-    async def _count_by_state(
-        self,
-        db: AsyncSession,
-        owner: str,
-        repo: str,
-        state: str,
-        is_draft: bool | None = None,
-    ) -> int:
-        conditions = [
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
-            PullRequest.state == state,
-        ]
-        if is_draft is not None:
-            conditions.append(PullRequest.is_draft == is_draft)
-        stmt = select(func.count(PullRequest.id)).where(*conditions)
-        result = await db.execute(stmt)
-        return result.scalar() or 0
-
-    async def _count_since(
-        self,
-        db: AsyncSession,
-        owner: str,
-        repo: str,
-        state: str,
-        since: datetime,
-    ) -> int:
-        conditions = [
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
-            PullRequest.state == state,
-        ]
-        if state == "merged":
-            conditions.append(PullRequest.merged_at >= since)
-        elif state == "open":
-            conditions.append(PullRequest.created_at >= since)
-        else:
-            conditions.append(PullRequest.closed_at >= since)
-
-        stmt = select(func.count(PullRequest.id)).where(*conditions)
-        result = await db.execute(stmt)
-        return result.scalar() or 0
+    async def _volume(self, db: AsyncSession, owner: str, repo: str, days: int) -> _Volume:
+        # One snapshot for the cards, draft subset, merge rate and freshness label.
+        since = datetime.now(UTC) - timedelta(days=days)
+        is_open = PullRequest.state == "open"
+        stmt = select(
+            func.count(case((is_open, 1))),
+            func.count(case((PullRequest.state == "merged", 1))),
+            func.count(case((PullRequest.state == "closed", 1))),
+            func.count(case((and_(is_open, PullRequest.is_draft.is_(True)), 1))),
+            func.count(case((PullRequest.created_at >= since, 1))),
+            func.count(case((PullRequest.merged_at >= since, 1))),
+            func.min(PullRequest.created_at),
+            func.max(PullRequest.updated_at),
+        ).where(*self._scope(owner, repo))
+        opened, merged, closed, drafts, created, done, first, last = (await db.execute(stmt)).one()
+        if self.by_creation:
+            created, done = opened + merged + closed, merged
+            if self.start_date and self.end_date:
+                days = (self.end_date - self.start_date).days + 1
+            elif first:
+                oldest = first.replace(tzinfo=UTC) if first.tzinfo is None else first
+                days = max(1, (datetime.now(BEIJING).date() - oldest.astimezone(BEIJING).date()).days + 1)
+        return _Volume(opened, merged, closed, drafts, created, done, last, days)
 
     async def _avg_hours(
         self,
@@ -801,17 +844,14 @@ class PRPipelineService:
         start_col: str,
         days: int,
     ) -> float | None:
-        since = datetime.now(UTC) - timedelta(days=days)
         stmt = select(
             PullRequest.id,
             getattr(PullRequest, end_col),
             getattr(PullRequest, start_col),
         ).where(
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
+            *self._scope(owner, repo, days),
             getattr(PullRequest, end_col).isnot(None),
             getattr(PullRequest, start_col).isnot(None),
-            PullRequest.created_at >= since,
         )
         result = await db.execute(stmt)
         rows = result.all()
@@ -861,8 +901,9 @@ class PRPipelineService:
         values.sort()
         n = len(values)
         avg = round(sum(values) / n, 1)
-        p50 = round(values[int(n * 0.5)], 1) if n > 0 else None
-        p90 = round(values[int(n * 0.9)], 1) if n > 1 else round(values[-1], 1) if n > 0 else None
+        p50 = round(median(values), 1)
+        # Nearest-rank P90 is one-based, e.g. the ninth of ten observations.
+        p90 = round(values[ceil(n * 0.9) - 1], 1)
 
         return PRPipelinePercentileMetric(p50=p50, p90=p90, avg=avg, count=n)
 
@@ -871,7 +912,7 @@ class PRPipelineService:
         db: AsyncSession,
         owner: str,
         repo: str,
-        since: datetime,
+        days: int,
         limit: int = 10,
     ) -> list[dict]:
         """最慢合并的 PR（按 created_at → merged_at 耗时倒序）Top N。"""
@@ -884,11 +925,9 @@ class PRPipelineService:
             PullRequest.merged_at,
             PullRequest.created_at,
         ).where(
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
+            *self._scope(owner, repo, days),
             PullRequest.state == "merged",
             PullRequest.merged_at.isnot(None),
-            PullRequest.created_at >= since,
         )
         result = await db.execute(stmt)
         rows = result.all()
@@ -915,23 +954,13 @@ class PRPipelineService:
         repo: str,
         days: int,
     ) -> list[dict[str, Any]]:
-        since = datetime.now(UTC) - timedelta(days=days)
-        stmt = select(PullRequest).where(
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
+        stmt = select(PullRequest.created_at, PullRequest.merged_at).where(
+            *self._scope(owner, repo, days),
+            PullRequest.state == "merged",
             PullRequest.merged_at.isnot(None),
-            PullRequest.created_at >= since,
         )
         result = await db.execute(stmt)
-        merged_prs = result.scalars().all()
-
-        if not merged_prs:
-            return []
-
-        hours_list = []
-        for pr in merged_prs:
-            if pr.merged_at and pr.created_at:
-                hours_list.append((pr.merged_at - pr.created_at).total_seconds() / 3600)
+        hours_list = [(merged - created).total_seconds() / 3600 for created, merged in result.all()]
 
         if not hours_list:
             return []
@@ -952,43 +981,3 @@ class PRPipelineService:
             })
 
         return distribution
-
-    async def _count_in_range(
-        self,
-        db: AsyncSession,
-        owner: str,
-        repo: str,
-        col: str,
-        start: datetime,
-        end: datetime,
-        state: str | None = None,
-    ) -> int:
-        attr = getattr(PullRequest, col)
-        conditions = [
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
-            attr >= start,
-            attr < end,
-        ]
-        if state:
-            conditions.append(PullRequest.state == state)
-        stmt = select(func.count(PullRequest.id)).where(*conditions)
-        result = await db.execute(stmt)
-        return result.scalar() or 0
-
-    async def _count_open_on_date(
-        self,
-        db: AsyncSession,
-        owner: str,
-        repo: str,
-        date: datetime,
-    ) -> int:
-        conditions = [
-            PullRequest.owner == owner,
-            PullRequest.repo == repo,
-            PullRequest.state == "open",
-            PullRequest.created_at < date,
-        ]
-        stmt = select(func.count(PullRequest.id)).where(*conditions)
-        result = await db.execute(stmt)
-        return result.scalar() or 0

@@ -15,24 +15,38 @@ describe('workspace authorization', () => {
       expect(communityPageFor(path, permissionCheck([page.permission, menu[path as keyof typeof menu]]))).toBeUndefined()
     }
   })
-  it('grants exactly the catalog pages for each permission, including both monitor views', () => {
+  it('grants exactly the catalog pages for each permission, including shared views', () => {
     const entries = flattenNavigationCommands(getNavigation(() => true))
     expect(menu['/image-build-overview']).toBe('image.monitor.read')
     expect(menu['/image-build-monitor']).toBe('image.monitor.read')
     expect(menu['/image-build']).toBe('image.build.read')
-    const views = (path: string) => path === '/image-build-monitor'
-      ? ['/image-build-overview', '/image-build-monitor']
-      : [path]
-    const primary = Object.keys(menu).filter(path => path !== '/image-build-overview')
-    expect(entries.filter(entry => entry.path !== '/logs').map(entry => entry.path)).toEqual(primary.flatMap(views))
+    const shared: Record<string, string[]> = {
+      'image.monitor.read': ['/image-build-overview', '/image-build-monitor'],
+      'pr.read': ['/pr-pipeline', '/pr-pipeline/kanban', '/pr-pipeline/list', '/pr-pipeline/metrics', '/pr-pipeline/contributors'],
+    }
+    const primary = new Map<string, string>()
+    for (const [path, code] of Object.entries(menu)) if (!primary.has(code)) primary.set(code, path)
+    expect(entries.filter(entry => entry.path !== '/logs').map(entry => entry.path)).toEqual(
+      [...primary].flatMap(([code, path]) => shared[code] ?? [path]),
+    )
     for (const [path, code] of Object.entries(menu)) {
       const can = path === '/main2main/bugfix' ? permissionCheck([], true) : permissionCheck([code])
-      const landing = code === 'image.monitor.read' ? '/image-build-monitor' : path
-      expect(flattenNavigationCommands(getNavigation(can)).map(entry => entry.path)).toEqual(views(landing))
+      const landing = primary.get(code)
+      expect(flattenNavigationCommands(getNavigation(can)).map(entry => entry.path)).toEqual(shared[code] ?? [path])
       expect(firstAllowedPage(can)).toBe(landing)
       expect(canVisit(path, can)).toBe(true)
       expect(canVisit(path, permissionCheck([]))).toBe(false)
     }
+  })
+
+  it('limits the PR summary to the original URL and rejects unregistered views', () => {
+    const summary = permissionCheck(['pr.summary'])
+    expect(canVisit('/pr-pipeline', summary)).toBe(true)
+    for (const suffix of ['kanban', 'list', 'metrics', 'contributors', '42']) {
+      expect(canVisit('/pr-pipeline/' + suffix, summary)).toBe(false)
+    }
+    expect(canVisit('/pr-pipeline/unknown', permissionCheck(['pr.read']))).toBe(false)
+    expect(canVisit('/pr-pipeline/42/extra', () => true)).toBe(false)
   })
 
   it('never substitutes role names, missing grants or path prefixes for explicit permissions', () => {

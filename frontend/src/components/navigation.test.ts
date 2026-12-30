@@ -56,6 +56,26 @@ describe('workspace navigation', () => {
     }
   })
 
+  it('keeps the PR overview as the landing page and highlights the source of a detail link', () => {
+    const items = getNavigation(permissionCheck(['pr.read']))
+    const [group] = getSectionMenu(items, 'delivery')
+    expect(group.key).toBe('pr-pipeline')
+    expect(group.children?.map(child => child.name)).toEqual([
+      '流水线概览', '阶段看板', 'PR 列表', '效能指标', '作者与评审人',
+    ])
+    expect(getFirstLeafPath(group)).toBe('/pr-pipeline')
+    expect(getPageContext(items, '/pr-pipeline/metrics')).toMatchObject({
+      key: '/pr-pipeline/metrics', parents: ['pr-pipeline'], isDetail: false,
+      titles: ['研发交付', 'PR 流水线', '效能指标'],
+    })
+    expect(getPageContext(items, '/pr-pipeline/42')).toMatchObject({
+      key: '/pr-pipeline/list', parents: ['pr-pipeline'], isDetail: true,
+      titles: ['研发交付', 'PR 流水线', 'PR 详情'],
+    })
+    expect(getPageContext(items, '/pr-pipeline/42', 'kanban').key).toBe('/pr-pipeline/kanban')
+    expect(getPageContext(items, '/pr-pipeline/42', 'metrics').key).toBe('/pr-pipeline/metrics')
+  })
+
   it('places Main2Main immediately after Runner management under delivery for authorized readers', () => {
     const items = getNavigation(all)
     const menu = getSectionMenu(items, 'delivery')
