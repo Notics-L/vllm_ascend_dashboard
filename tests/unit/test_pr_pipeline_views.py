@@ -113,7 +113,7 @@ async def test_all_views_use_the_same_target_branches_and_creation_days(pipeline
     unfiltered, db = pipeline
     assert await unfiltered.get_branches(db, "demo", "sample") == ["main", "release/1"]
     today = datetime.now(UTC).date()
-    dates = dict(start_date=today - timedelta(days=3), end_date=today - timedelta(days=2))
+    dates = {"start_date": today - timedelta(days=3), "end_date": today - timedelta(days=2)}
     service = PRPipelineService(["main"], **dates)
     service._get_npu_stats = AsyncMock(return_value={})
     overview = await service.get_overview(db, "demo", "sample")
