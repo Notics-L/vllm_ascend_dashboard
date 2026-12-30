@@ -147,6 +147,8 @@ Workflow 菜单下拆分为三个独立入口：
 
 失败的镜像构建批次在总览和历史记录中会返回 `failure_summary`，包含 Job 汇总、失败 Job、失败步骤和每个失败 Job 的 GitHub 链接。日构建卡片在不存在 `build-info` 产物时优先展示构建失败原因，并关联已有的 AI 根因分析结果（`analysis`）。具备 `image.monitor.analyze` 权限的用户可在卡片中触发生成或重试分析，分析完成后结果会回写到总览和历史记录。
 
+目标运行矩阵依赖监控目标对应的全部 Workflow 运行状态。监控检测会同步所有已登记目标（包括未启用告警但用于配套展示的子目标）的 GitHub 运行状态，避免子目标被禁用后矩阵长期停留在旧状态；前端在窗口重新聚焦时刷新数据，并在存在进行中运行时自动轮询。
+
 预冒烟的 `--publish` 镜像与正式 nightly 镜像分开收集：正式构建读取 `build-info-run-*` 发布汇总；预冒烟构建读取 `build-info-image-*` 产物并识别 `-presmoke` 仓库，结合 merge Job 日志中的 `Adding patch tag` 记录判断唯一标签是否额外推送到 `atlas_inference`。预冒烟镜像只在执行记录的查看镜像弹窗中展示，不覆盖正式 nightly 稳定标签，也不进入日构建归档。
 
 ## 8. 调度与运维

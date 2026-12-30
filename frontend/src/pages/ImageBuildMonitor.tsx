@@ -468,6 +468,12 @@ function mapRunStatusToGlyph(status: string | null | undefined, success?: boolea
   return { glyph: 'untested', tone: 'neutral' }
 }
 
+function isActiveRunStatus(status: string | null | undefined): boolean {
+  return ['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(
+    (status || '').toLowerCase(),
+  )
+}
+
 interface MatrixCellEntry {
   status: string | null
   glyph: GeometricStatus
@@ -1954,10 +1960,23 @@ export default function ImageBuildMonitor() {
   const overviewQuery = useQuery({
     queryKey: ['image-build-monitor-overview', days],
     queryFn: () => getOverview(days),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   })
   const lineageQuery = useQuery({
     queryKey: ['image-build-monitor-lineage', days],
     queryFn: () => getLineage(days),
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => {
+      const groups = query.state.data?.items ?? []
+      const hasActive = groups.some((group) =>
+        group.batches.some((batch) =>
+          isActiveRunStatus(batch.build_run.status)
+          || (batch.smoke_runs ?? []).some((smoke) => isActiveRunStatus(smoke.status)),
+        ),
+      )
+      return hasActive ? 60_000 : 180_000
+    },
   })
   const githubStatusQuery = useQuery({
     queryKey: ['image-build-monitor-github-status'],
@@ -1967,6 +1986,8 @@ export default function ImageBuildMonitor() {
   const targetsQuery = useQuery({
     queryKey: ['image-build-monitor-targets'],
     queryFn: listTargets,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   })
   const candidatesQuery = useQuery({
     queryKey: ['image-build-monitor-candidates'],
