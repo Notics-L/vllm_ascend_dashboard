@@ -1,5 +1,6 @@
 import asyncio
 import json
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -9,6 +10,7 @@ import httpx
 import pytest
 
 from failure_analysis.failure_analysis import FailureAnalysisService
+from failure_analysis.issue_diagnosis_service import IssueDiagnosisService
 from infrastructure.clients import github_cache
 from infrastructure.clients.claude_code_cli import ClaudeCodeCLI
 from infrastructure.clients.github_http import GitHubAsyncClient
@@ -279,6 +281,62 @@ class _RowsDb:
 
     async def execute(self, _statement):
         return _RowsResult(self.rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_archive", [False, True])
+async def test_issue_diagnosis_inlines_both_jobs_and_releases_downloads(
+    tmp_path, monkeypatch, github_audit_records, use_archive,
+):
+    job = SimpleNamespace(
+        job_id=2, run_id=200, workflow_name="Nightly", job_name="example", hardware="A3",
+        runner_name=None, runner_labels=None, conclusion="failure", duration_seconds=1,
+        started_at=None, completed_at=None, steps_data=None,
+    )
+    good = SimpleNamespace(job_id=1, run_id=100, workflow_name="Nightly", job_name="example")
+    run = SimpleNamespace(run_number=10, run_id=100)
+    db = AsyncMock()
+    db.execute.side_effect = [SimpleNamespace(scalar_one_or_none=lambda: job), _RowsResult([(run, good)])]
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path))
+    saved_report = tmp_path / "failure-analysis" / "Nightly" / "example" / "1.md"
+    saved_report.parent.mkdir(parents=True)
+    saved_report.write_text("retained", encoding="utf-8")
+    monkeypatch.setattr(FailureAnalysisService, "_get_ci_result", AsyncMock(return_value=None))
+    monkeypatch.setattr(FailureAnalysisService, "_fetch_job_annotations", AsyncMock(return_value=[]))
+    monkeypatch.setattr("failure_analysis.failure_analysis.global_github_credential", lambda: None)
+    requested = []
+
+    def respond(request):
+        endpoint = request.url.path.split("/actions/")[-1]
+        requested.append(endpoint)
+        if use_archive and endpoint == "jobs/2/logs":
+            return httpx.Response(404)
+        tag = "good-tail" if endpoint == "jobs/1/logs" else "bad-tail"
+        checkout = "b" * 40 if tag == "bad-tail" else "a" * 40
+        log = f"Branch: main\nCommit hash: {checkout}\n" + "x" * 21000 + tag
+        if endpoint == "runs/200/logs":
+            payload = BytesIO()
+            with ZipFile(payload, "w") as archive:
+                archive.writestr("example/0_Setup.txt", log)
+            return httpx.Response(200, content=payload.getvalue())
+        return httpx.Response(200, text=log)
+
+    monkeypatch.setattr(
+        "failure_analysis.failure_analysis.GitHubAsyncClient",
+        lambda **kwargs: GitHubAsyncClient(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    context = await IssueDiagnosisService()._collect_ci_job_context(job.job_id, db)
+    if use_archive:
+        assert requested == ["jobs/2/logs"] * 3 + ["runs/200/logs", "jobs/1/logs"]
+    else:
+        assert requested == ["jobs/2/logs", "jobs/1/logs"]
+    assert context.count("bad-tail") == context.count("good-tail") == 1
+    assert context.count("...(truncated)...") == 2
+    assert "a" * 40 in context and "b" * 40 in context
+    assert "analysis-logs-" not in context and str(tmp_path) not in context
+    assert not list(tmp_path.rglob("analysis-logs-*"))
+    assert saved_report.read_text(encoding="utf-8") == "retained"
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == [saved_report]
 
 
 @pytest.mark.asyncio
