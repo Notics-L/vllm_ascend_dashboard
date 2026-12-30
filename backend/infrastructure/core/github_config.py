@@ -65,7 +65,7 @@ async def bugfix_token_file(factory):
         return
     pending = value.get("pending")
     encrypted = pending or value["token_encrypted"]
-    verified = False
+    result = None
     try:
         token = decrypt_api_key(encrypted)
         if not token or token == encrypted:
@@ -75,21 +75,22 @@ async def bugfix_token_file(factory):
             stream.write(delivery_pat.validate(token.encode()))
             stream.flush()
             yield stream.name
-        verified = True
+        result = {"token_encrypted": pending, "status": "verified"}
+    except Exception:
+        if "token_encrypted" in value:
+            result = {"token_encrypted": value["token_encrypted"], "status": "retained"}
+        else:
+            result = {"pending": pending, "status": "failed"}
+        raise
     finally:
-        if pending:
-            if verified:
-                value = {"token_encrypted": pending, "status": "verified"}
-            elif "token_encrypted" in value:
-                value = {"token_encrypted": value["token_encrypted"], "status": "retained"}
-            else:
-                value["status"] = "failed"  # First setup can retry after a transient failure.
+        # Cancellation leaves no result. The next worker must retry the same candidate.
+        if pending and result is not None:
             # Do not restore a credential removed while Git was running.
             stmt = update(ProjectDashboardConfig).where(
                 _BUGFIX_ROW, _BUGFIX_VALUE["pending"].as_string() == pending
             )
             async with factory.begin() as db:
-                await db.execute(stmt.values(config_value=value))
+                await db.execute(stmt.values(config_value=result))
 
 
 def _as_mapping(value: object) -> dict[str, object]:

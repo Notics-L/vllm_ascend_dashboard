@@ -1033,7 +1033,10 @@ function BugfixTokenSettings() {
   const { data, isError, refetch } = useQuery({
     queryKey: ['bugfix-token-status'],
     queryFn: async () => (await api.get<{ status: keyof typeof tokenStates | 'disabled' }>(bugfixTokenUrl)).data.status,
-    refetchInterval: query => query.state.data === 'pending' ? 5000 : false,
+    refetchInterval: ({ state }) => {
+      if (state.data === 'pending') return 5_000
+      return state.data === 'failed' ? 30_000 : false
+    },
   })
   if (isError) return <Button type="link" onClick={() => refetch()}>Bugfix 配置读取失败，点击重试</Button>
   if (!data || data === 'disabled' || !tokenStates[data]) return null

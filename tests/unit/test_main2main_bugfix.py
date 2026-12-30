@@ -786,6 +786,13 @@ async def test_bugfix_token_rotation(token_api, factory, tmp_path, monkeypatch, 
             server.token = accepted.encode()
             if supplied:
                 assert (await client.put(TOKEN_URL, json={"token": supplied})).status_code == 200
+                # A cancelled worker must leave both initial setup and rotation retryable.
+                with (
+                    patch.object(delivery, "fetch", side_effect=asyncio.CancelledError),
+                    pytest.raises(asyncio.CancelledError),
+                ):
+                    await jobs.run(jobs.SYNC, factory)
+                assert (await client.get(TOKEN_URL)).json() == {"status": "pending"}
             else:
                 await jobs.enqueue(jobs.SYNC)  # Retry the first credential without another PUT.
             async with factory() as db:
