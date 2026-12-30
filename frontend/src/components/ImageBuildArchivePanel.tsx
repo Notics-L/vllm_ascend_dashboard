@@ -6,8 +6,11 @@ import {
   Button,
   Card,
   Collapse,
+  DatePicker,
   Empty,
+  Input,
   Pagination,
+  Select,
   Segmented,
   Space,
   Spin,
@@ -39,6 +42,24 @@ const { Text } = Typography
 
 function fmtTime(value: string | null | undefined) {
   return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '-'
+}
+
+function branchSortKey(branch: string) {
+  return branch === 'main' ? 0 : branch.startsWith('releases/') ? 1 : 2
+}
+
+function compareBranch(left: string, right: string) {
+  return branchSortKey(left) - branchSortKey(right) || left.localeCompare(right)
+}
+
+function compareHistoryItems(
+  left: { group: LineageGroup; batch: LineageBatch },
+  right: { group: LineageGroup; batch: LineageBatch },
+) {
+  return (
+    left.group.workflow_name.localeCompare(right.group.workflow_name)
+    || (right.batch.build_run.created_at || '').localeCompare(left.batch.build_run.created_at || '')
+  )
 }
 
 function statusColor(status: string | null | undefined) {
@@ -948,8 +969,12 @@ export default function ImageBuildArchivePanel({
 }) {
   const [archivePage, setArchivePage] = useState(1)
   const [archivePageSize, setArchivePageSize] = useState(6)
-  const [historyPage, setHistoryPage] = useState(1)
-  const [historyPageSize, setHistoryPageSize] = useState(6)
+  const [overviewBranch, setOverviewBranch] = useState<string | undefined>()
+  const [historyDate, setHistoryDate] = useState<string | undefined>()
+  const [historyBranch, setHistoryBranch] = useState<string | undefined>()
+  const [historySearchInput, setHistorySearchInput] = useState('')
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyView, setHistoryView] = useState<'date' | 'branch'>('date')
   const canInternalRegistry = usePermissions()('image.monitor.registry.internal')
   const lineageQuery = useQuery({
     queryKey: ['image-build-monitor-lineage', days],
@@ -971,8 +996,35 @@ export default function ImageBuildArchivePanel({
     refetchOnWindowFocus: true,
   })
   const historyQuery = useQuery({
-    queryKey: ['image-build-monitor-history', historyPage, historyPageSize],
-    queryFn: () => getImageBuildHistory({ page: historyPage, page_size: historyPageSize }),
+    queryKey: [
+      'image-build-monitor-history',
+      days,
+      historyDate,
+      historyBranch,
+      historySearch,
+    ],
+    queryFn: async () => {
+      const items: Array<{ group: LineageGroup; batch: LineageBatch }> = []
+      let branches: string[] = []
+      let dates: string[] = []
+      let total = 0
+      for (let page = 1; page <= 20; page += 1) {
+        const data = await getImageBuildHistory({
+          page,
+          page_size: 200,
+          days_back: days,
+          archive_date: historyDate,
+          branch: historyBranch,
+          search: historySearch || undefined,
+        })
+        items.push(...data.items)
+        total = data.total
+        branches = data.branches ?? branches
+        dates = data.dates ?? dates
+        if (items.length >= total || data.items.length === 0) break
+      }
+      return { total, items, branches, dates }
+    },
     enabled: mode === 'history',
     refetchOnWindowFocus: true,
     refetchInterval: (query) => {
@@ -994,7 +1046,7 @@ export default function ImageBuildArchivePanel({
     )
   }, [lineageQuery.data?.items, mode])
 
-  const overviewBranchGroups = useMemo(() => {
+  const overviewAllBranchGroups = useMemo(() => {
     const grouped = new Map<string, Array<{ group: LineageGroup; batch: LineageBatch }>>()
     for (const item of overviewItems) {
       const branch = item.batch.branch || 'main'
@@ -1003,23 +1055,88 @@ export default function ImageBuildArchivePanel({
       grouped.set(branch, items)
     }
     return Array.from(grouped.entries())
-      .sort(([left], [right]) => {
-        const rank = (branch: string) => (branch === 'main' ? 0 : branch.startsWith('releases/') ? 1 : 2)
-        return rank(left) - rank(right) || left.localeCompare(right)
-      })
+      .sort(([left], [right]) => compareBranch(left, right))
       .map(([branch, items]) => [
         branch,
-        [...items].sort((left, right) => (
-          left.group.workflow_name.localeCompare(right.group.workflow_name)
-          || (right.batch.build_run.created_at || '').localeCompare(left.batch.build_run.created_at || '')
-        )),
+        [...items].sort(compareHistoryItems),
       ] as const)
   }, [overviewItems])
+
+  const overviewBranchGroups = useMemo(
+    () => overviewAllBranchGroups.filter(([branch]) => !overviewBranch || branch === overviewBranch),
+    [overviewAllBranchGroups, overviewBranch],
+  )
+
+  useEffect(() => {
+    if (
+      overviewBranch
+      && !overviewAllBranchGroups.some(([branch]) => branch === overviewBranch)
+    ) {
+      setOverviewBranch(undefined)
+    }
+  }, [overviewAllBranchGroups, overviewBranch])
+
+  const historyItems = historyQuery.data?.items ?? []
+
+  const historyGroups = useMemo(() => {
+    if (mode !== 'history') return []
+    const items = historyQuery.data?.items ?? []
+    if (historyView === 'branch') {
+      const byBranch = new Map<string, Map<string, Array<{ group: LineageGroup; batch: LineageBatch }>>>()
+      for (const item of items) {
+        const branch = item.batch.branch || 'main'
+        const date = item.batch.archive_date || ''
+        const dates = byBranch.get(branch) ?? new Map()
+        const list = dates.get(date) ?? []
+        list.push(item)
+        dates.set(date, list)
+        byBranch.set(branch, dates)
+      }
+      return Array.from(byBranch.entries())
+        .sort(([left], [right]) => compareBranch(left, right))
+        .map(([branch, dates]) => ({
+          key: `branch:${branch}`,
+          label: branch,
+          count: Array.from(dates.values()).reduce((sum, list) => sum + list.length, 0),
+          subGroups: Array.from(dates.entries())
+            .sort(([left], [right]) => right.localeCompare(left))
+            .map(([date, list]) => ({
+              key: `branch:${branch}:date:${date}`,
+              label: date || '未记录日期',
+              items: [...list].sort(compareHistoryItems),
+            })),
+        }))
+    }
+
+    const byDate = new Map<string, Map<string, Array<{ group: LineageGroup; batch: LineageBatch }>>>()
+    for (const item of items) {
+      const date = item.batch.archive_date || ''
+      const branch = item.batch.branch || 'main'
+      const branches = byDate.get(date) ?? new Map()
+      const list = branches.get(branch) ?? []
+      list.push(item)
+      branches.set(branch, list)
+      byDate.set(date, branches)
+    }
+    return Array.from(byDate.entries())
+      .sort(([left], [right]) => right.localeCompare(left))
+      .map(([date, branches]) => ({
+        key: `date:${date}`,
+        label: date || '未记录日期',
+        count: Array.from(branches.values()).reduce((sum, list) => sum + list.length, 0),
+        subGroups: Array.from(branches.entries())
+          .sort(([left], [right]) => compareBranch(left, right))
+          .map(([branch, list]) => ({
+            key: `date:${date}:branch:${branch}`,
+            label: branch,
+            items: [...list].sort(compareHistoryItems),
+          })),
+      }))
+  }, [historyItems, historyView, mode])
 
   const latestDate = overviewItems[0]?.batch.archive_date || ''
   const today = dayjs().format('YYYY-MM-DD')
   const archiveItems = archivesQuery.data?.items ?? []
-  const historyItems = historyQuery.data?.items ?? []
 
   const pagination = (
     page: number,
@@ -1058,14 +1175,25 @@ export default function ImageBuildArchivePanel({
           size="small"
           title="日构建镜像配套"
           extra={
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              loading={lineageQuery.isRefetching}
-              onClick={() => lineageQuery.refetch()}
-            >
-              刷新
-            </Button>
+            <Space wrap>
+              <Select
+                allowClear
+                size="small"
+                placeholder="筛选分支"
+                value={overviewBranch}
+                onChange={setOverviewBranch}
+                style={{ width: 180 }}
+                options={overviewAllBranchGroups.map(([branch]) => ({ label: branch, value: branch }))}
+              />
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                loading={lineageQuery.isRefetching}
+                onClick={() => lineageQuery.refetch()}
+              >
+                刷新
+              </Button>
+            </Space>
           }
         >
           {lineageQuery.isError && (
@@ -1073,23 +1201,33 @@ export default function ImageBuildArchivePanel({
           )}
           {lineageQuery.isLoading ? (
             <div style={{ padding: '32px 0', textAlign: 'center' }}><Spin /></div>
-          ) : overviewItems.length ? (
-            overviewBranchGroups.map(([branch, items], branchIndex) => (
-              <div key={branch} style={{ marginBottom: 16 }}>
-                <Space size={8} style={{ margin: '4px 0 12px' }}>
-                  <Text strong>{branch}</Text>
-                  <Tag>{items.length} 个构建批次</Tag>
-                </Space>
-                {items.map(({ group, batch }, index) => (
-                  <BatchCard
-                    key={`${group.build_target_id}-${batch.build_run.github_run_id}`}
-                    group={group}
-                    batch={batch}
-                    defaultOpen={branchIndex === 0 && index === 0}
-                  />
-                ))}
-              </div>
-            ))
+          ) : overviewBranchGroups.length ? (
+            <Collapse
+              key={overviewBranch || 'all'}
+              size="small"
+              defaultActiveKey={overviewBranchGroups.length ? [`branch:${overviewBranchGroups[0][0]}`] : []}
+              items={overviewBranchGroups.map(([branch, items]) => ({
+                key: `branch:${branch}`,
+                label: (
+                  <Space size={8}>
+                    <Text strong>{branch}</Text>
+                    <Tag>{items.length} 个构建批次</Tag>
+                  </Space>
+                ),
+                children: (
+                  <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                    {items.map(({ group, batch }) => (
+                      <BatchCard
+                        key={`${group.build_target_id}-${batch.build_run.github_run_id}`}
+                        group={group}
+                        batch={batch}
+                        defaultOpen={false}
+                      />
+                    ))}
+                  </Space>
+                ),
+              }))}
+            />
           ) : (
             <Empty description="所选时间范围内暂无镜像构建记录" />
           )}
@@ -1112,14 +1250,57 @@ export default function ImageBuildArchivePanel({
           size="small"
           title="构建历史卡片"
           extra={
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              loading={historyQuery.isRefetching}
-              onClick={() => historyQuery.refetch()}
-            >
-              刷新
-            </Button>
+            <Space wrap>
+              <DatePicker
+                allowClear
+                size="small"
+                placeholder="筛选日期"
+                value={historyDate ? dayjs(historyDate) : null}
+                onChange={(value) => setHistoryDate(value ? value.format('YYYY-MM-DD') : undefined)}
+                style={{ width: 130 }}
+              />
+              <Select
+                allowClear
+                size="small"
+                placeholder="筛选分支"
+                value={historyBranch}
+                onChange={setHistoryBranch}
+                style={{ width: 180 }}
+                options={(historyQuery.data?.branches ?? []).map((branch) => ({
+                  label: branch,
+                  value: branch,
+                }))}
+              />
+              <Input.Search
+                allowClear
+                size="small"
+                placeholder="搜索工作流/分支/提交"
+                value={historySearchInput}
+                onChange={(event) => {
+                  setHistorySearchInput(event.target.value)
+                  if (!event.target.value) setHistorySearch('')
+                }}
+                onSearch={(value) => setHistorySearch(value.trim())}
+                style={{ width: 220 }}
+              />
+              <Segmented
+                size="small"
+                value={historyView}
+                onChange={(value) => setHistoryView(value as 'date' | 'branch')}
+                options={[
+                  { label: '按日期', value: 'date' },
+                  { label: '按分支', value: 'branch' },
+                ]}
+              />
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                loading={historyQuery.isRefetching}
+                onClick={() => historyQuery.refetch()}
+              >
+                刷新
+              </Button>
+            </Space>
           }
         >
           {historyQuery.isError && (
@@ -1129,23 +1310,45 @@ export default function ImageBuildArchivePanel({
             <div style={{ padding: '32px 0', textAlign: 'center' }}><Spin /></div>
           ) : historyItems.length ? (
             <>
-              {historyItems.map(({ group, batch }, index) => (
-                <BatchCard
-                  key={`${group.build_target_id}-${batch.build_run.github_run_id}`}
-                  group={group}
-                  batch={batch}
-                  defaultOpen={index === 0}
-                />
-              ))}
-              {pagination(
-                historyPage,
-                historyPageSize,
-                historyQuery.data?.total ?? 0,
-                (nextPage, nextSize) => {
-                  setHistoryPage(nextSize === historyPageSize ? nextPage : 1)
-                  setHistoryPageSize(nextSize)
-                },
-              )}
+              <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+                共 {historyQuery.data?.total ?? 0} 个构建批次
+              </Text>
+              <Collapse
+                key={historyView}
+                size="small"
+                defaultActiveKey={historyGroups.length ? [historyGroups[0].key] : []}
+                items={historyGroups.map((group) => ({
+                  key: group.key,
+                  label: (
+                    <Space size={8}>
+                      <Text strong>{group.label}</Text>
+                      <Tag>{group.count} 个批次</Tag>
+                    </Space>
+                  ),
+                  children: (
+                    <Space direction="vertical" size={14} style={{ width: '100%' }}>
+                      {group.subGroups.map((subGroup) => (
+                        <div key={subGroup.key}>
+                          <Space size={8} style={{ marginBottom: 10 }}>
+                            <Text strong>{subGroup.label}</Text>
+                            <Tag>{subGroup.items.length} 个批次</Tag>
+                          </Space>
+                          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                            {subGroup.items.map(({ group: itemGroup, batch }) => (
+                              <BatchCard
+                                key={`${itemGroup.build_target_id}-${batch.build_run.github_run_id}`}
+                                group={itemGroup}
+                                batch={batch}
+                                defaultOpen={false}
+                              />
+                            ))}
+                          </Space>
+                        </div>
+                      ))}
+                    </Space>
+                  ),
+                }))}
+              />
             </>
           ) : (
             <Empty description="暂无历史构建记录" />

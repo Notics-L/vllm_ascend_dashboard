@@ -1432,6 +1432,9 @@ class ImageBuildMonitorService:
         page_size: int = 10,
         days_back: int = 365,
         include_internal: bool = True,
+        archive_date: date | None = None,
+        branch: str | None = None,
+        search: str | None = None,
     ) -> dict[str, Any]:
         """Paginated daily image build history, including unarchived batches."""
         rows = (
@@ -1501,6 +1504,15 @@ class ImageBuildMonitorService:
                 entries.append(
                     {
                         "created_at": _as_utc(run.created_at_remote),
+                        "archive_date": (
+                            _local_date(run.created_at_remote, build_target.timezone)
+                            or now.date()
+                        ),
+                        "branch": (
+                            (publication.source_branch if publication is not None else None)
+                            or run.branch
+                            or "main"
+                        ),
                         "target": build_target,
                         "workflow": build_wf,
                         "children": children,
@@ -1514,6 +1526,34 @@ class ImageBuildMonitorService:
             or datetime(1970, 1, 1, tzinfo=UTC),
             reverse=True,
         )
+        all_dates = sorted(
+            {item["archive_date"].isoformat() for item in entries},
+            reverse=True,
+        )
+        all_branches = sorted({item["branch"] for item in entries})
+        if archive_date is not None:
+            entries = [item for item in entries if item["archive_date"] == archive_date]
+        if branch:
+            entries = [item for item in entries if item["branch"] == branch]
+        if search and search.strip():
+            term = search.strip().lower()
+            filtered_entries = []
+            for item in entries:
+                run = item["run"]
+                workflow = item["workflow"]
+                haystack = " ".join([
+                    str(workflow.workflow_name or ""),
+                    str(workflow.workflow_path or ""),
+                    str(workflow.repo_owner or ""),
+                    str(workflow.repo_name or ""),
+                    str(item["branch"] or ""),
+                    str(run.display_title or ""),
+                    str(run.commit_sha or ""),
+                    str(item["archive_date"]),
+                ]).lower()
+                if term in haystack:
+                    filtered_entries.append(item)
+            entries = filtered_entries
         total = len(entries)
         start_index = max(page - 1, 0) * page_size
         page_entries = entries[start_index:start_index + page_size]
@@ -1655,6 +1695,8 @@ class ImageBuildMonitorService:
             "page": page,
             "page_size": page_size,
             "items": items,
+            "branches": all_branches,
+            "dates": all_dates,
         }
 
     @staticmethod

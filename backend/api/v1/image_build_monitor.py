@@ -1,6 +1,7 @@
 """镜像构建监控 API。"""
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -361,14 +362,20 @@ async def get_history(
     _: CurrentUser,
     request: Request,
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=10, ge=1, le=100),
+    page_size: int = Query(default=10, ge=1, le=500),
     days_back: int = Query(default=365, ge=1, le=3650),
+    archive_date: date | None = Query(default=None, description="按构建日期筛选"),
+    branch: str | None = Query(default=None, description="按分支筛选"),
+    search: str | None = Query(default=None, description="按工作流、分支、提交或标题搜索"),
 ) -> dict[str, Any]:
     return await ImageBuildMonitorService(db).get_history(
         page=page,
         page_size=page_size,
         days_back=days_back,
         include_internal=_include_internal_registry(request),
+        archive_date=archive_date,
+        branch=branch,
+        search=search,
     )
 
 

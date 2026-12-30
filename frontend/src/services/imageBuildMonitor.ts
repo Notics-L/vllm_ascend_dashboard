@@ -533,11 +533,16 @@ export const getImageBuildHistory = async (params?: {
   page?: number
   page_size?: number
   days_back?: number
+  archive_date?: string
+  branch?: string
+  search?: string
 }): Promise<{
   total: number
   page: number
   page_size: number
   items: ImageBuildHistoryItem[]
+  branches?: string[]
+  dates?: string[]
 }> => {
   const { data } = await api.get('/image-build-monitor/history', { params })
   return data
