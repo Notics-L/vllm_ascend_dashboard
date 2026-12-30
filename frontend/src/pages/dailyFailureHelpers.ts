@@ -126,12 +126,12 @@ export const TABLE_COLUMN_OPTIONS: Array<{ key: string; label: string }> = [
 export const ALL_TABLE_COLUMN_KEYS = TABLE_COLUMN_OPTIONS.map((col) => col.key)
 
 export const DEFAULT_PROBLEM_CATEGORY_ITEMS: DailyFailureProblemCategoryItem[] = [
-  { name: '代码问题', color: 'blue', enabled: true },
-  { name: '版本配套问题', color: 'purple', enabled: true },
-  { name: '环境问题', color: 'orange', enabled: true },
-  { name: '用例问题', color: 'cyan', enabled: true },
-  { name: 'workflow执行问题', color: 'magenta', enabled: true },
-  { name: '未能分类', color: 'default', enabled: true },
+  { id: 'cat_code', name: '代码问题', color: 'blue', enabled: true },
+  { id: 'cat_version', name: '版本配套问题', color: 'purple', enabled: true },
+  { id: 'cat_environment', name: '环境问题', color: 'orange', enabled: true },
+  { id: 'cat_test_case', name: '用例问题', color: 'cyan', enabled: true },
+  { id: 'cat_workflow', name: 'workflow执行问题', color: 'magenta', enabled: true },
+  { id: 'cat_unclassified', name: '未能分类', color: 'default', enabled: true },
 ]
 
 export const PROBLEM_CATEGORIES = DEFAULT_PROBLEM_CATEGORY_ITEMS.map((item) => item.name)
@@ -157,13 +157,70 @@ export function getEnabledProblemCategories(
   return items.filter((item) => item.enabled)
 }
 
+export const AI_CATEGORY_CODE_TO_ID: Record<string, string> = {
+  code: 'cat_code',
+  version_compatibility: 'cat_version',
+  environment: 'cat_environment',
+  test_case: 'cat_test_case',
+  workflow_execution: 'cat_workflow',
+  unclassified: 'cat_unclassified',
+  insufficient_evidence: 'cat_unclassified',
+}
+
+export const BUILTIN_CATEGORY_ID_DEFAULT_NAME: Record<string, string> = {
+  cat_code: '代码问题',
+  cat_version: '版本配套问题',
+  cat_environment: '环境问题',
+  cat_test_case: '用例问题',
+  cat_workflow: 'workflow执行问题',
+  cat_unclassified: '未能分类',
+}
+
+export type ProblemCategoryMeta = { color: string; label: string; enabled: boolean }
+
 export function buildProblemCategoryMetaMap(
   items: DailyFailureProblemCategoryItem[],
-): Record<string, { color: string; label: string; enabled: boolean }> {
-  const map: Record<string, { color: string; label: string; enabled: boolean }> = {}
+): Record<string, ProblemCategoryMeta> {
+  const map: Record<string, ProblemCategoryMeta> = {}
   for (const [key, info] of Object.entries(PROBLEM_CATEGORY_MAP)) {
     map[key] = { color: info.color, label: info.label, enabled: false }
   }
+
+  const byId = new Map<string, ProblemCategoryMeta>()
+  for (const item of items) {
+    const name = item.name.trim()
+    if (!name) continue
+    const meta: ProblemCategoryMeta = {
+      color: item.color || 'default',
+      label: name,
+      enabled: item.enabled,
+    }
+    if (item.id) {
+      byId.set(item.id, meta)
+    }
+  }
+
+  // Bind stable AI classification codes (and legacy built-in default labels) to the live ID-configured tag.
+  for (const [aiCode, catId] of Object.entries(AI_CATEGORY_CODE_TO_ID)) {
+    const live = byId.get(catId)
+    if (live) {
+      map[aiCode] = live
+    } else {
+      const defaultName = BUILTIN_CATEGORY_ID_DEFAULT_NAME[catId]
+      const fallback = defaultName ? PROBLEM_CATEGORY_MAP[defaultName] : undefined
+      if (fallback) {
+        map[aiCode] = { color: fallback.color, label: fallback.label, enabled: false }
+      }
+    }
+  }
+  for (const [catId, defaultName] of Object.entries(BUILTIN_CATEGORY_ID_DEFAULT_NAME)) {
+    const live = byId.get(catId)
+    if (live) {
+      map[defaultName] = live
+    }
+  }
+
+  // Exact configured names always take highest precedence (safe even when two tags swap names).
   for (const item of items) {
     const name = item.name.trim()
     if (!name) continue
@@ -174,6 +231,62 @@ export function buildProblemCategoryMetaMap(
     }
   }
   return map
+}
+
+export function resolveProblemCategoryMeta(
+  key: string | null | undefined,
+  metaMap: Record<string, ProblemCategoryMeta>,
+  fallbackColor = 'default',
+): { color: string; label: string } | null {
+  const cleaned = (key || '').trim()
+  if (!cleaned) return null
+  const hit = metaMap[cleaned]
+  if (hit) return { color: hit.color, label: hit.label }
+  const fallback = PROBLEM_CATEGORY_MAP[cleaned]
+  if (fallback) return { color: fallback.color, label: fallback.label }
+  return { color: fallbackColor, label: cleaned }
+}
+
+export function resolveAnalysisCategoryDisplay(
+  analysis: Pick<FailureAnalysis, 'problem_category' | 'evidence_ledger'> | null | undefined,
+  metaMap: Record<string, ProblemCategoryMeta>,
+  fallbackPrimaryColor = 'blue',
+): {
+  primary: { color: string; label: string } | null
+  secondary: Array<{ key: string; color: string; label: string }>
+} {
+  if (!analysis) return { primary: null, secondary: [] }
+  const ledgerCls = (
+    analysis.evidence_ledger && typeof analysis.evidence_ledger === 'object'
+      ? (analysis.evidence_ledger as {
+          classification?: { category?: string; secondary_categories?: string[] }
+        }).classification
+      : undefined
+  )
+  const primaryKey = ledgerCls?.category || analysis.problem_category || ''
+  const primary = resolveProblemCategoryMeta(primaryKey, metaMap, fallbackPrimaryColor)
+    ?? resolveProblemCategoryMeta(analysis.problem_category, metaMap, fallbackPrimaryColor)
+
+  const seenLabels = new Set<string>(primary ? [primary.label] : [])
+  const secondary: Array<{ key: string; color: string; label: string }> = []
+  for (const raw of ledgerCls?.secondary_categories || []) {
+    const resolved = resolveProblemCategoryMeta(raw, metaMap, 'default')
+    if (!resolved || seenLabels.has(resolved.label)) continue
+    seenLabels.add(resolved.label)
+    secondary.push({ key: `${raw}:${resolved.label}`, ...resolved })
+  }
+  return { primary, secondary }
+}
+
+export function getUnclassifiedCategoryNames(
+  items: DailyFailureProblemCategoryItem[],
+): Set<string> {
+  const names = new Set<string>(['未能分类', '证据不足', 'unclassified', 'insufficient_evidence'])
+  const liveUnclassified = items.find((item) => item.id === 'cat_unclassified')
+  if (liveUnclassified?.name.trim()) {
+    names.add(liveUnclassified.name.trim())
+  }
+  return names
 }
 
 export const SECONDARY_CATEGORY_CODE_MAP: Record<string, string> = {

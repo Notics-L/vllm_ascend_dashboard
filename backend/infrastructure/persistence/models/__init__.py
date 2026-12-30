@@ -908,7 +908,7 @@ class JobFailureAnalysis(Base):
     failure_fingerprint = Column(String(32), index=True)
     reused_analysis_id = Column(Integer)
 
-    problem_category = Column(String(20), index=True)
+    problem_category = Column(String(64), index=True)
     root_cause_summary = Column(String(500))
     improvement_measures_summary = Column(String(500))
     report_file_path = Column(String(200))

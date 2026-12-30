@@ -22,26 +22,36 @@ from infrastructure.persistence.models import (
     JobFailureAnalysis,
 )
 from services.ci_run_sync import _extract_case_name_from_job
+from services.problem_categories import resolve_special_category_names
 
 Verdict = Literal["bingo", "garbage"]
 RatingStatusFilter = Literal["all", "rated", "unrated", "garbage"]
 
-_CODE_CATEGORY_NAMES = {"代码问题", "code"}
-_UNCLASSIFIED_CATEGORY_NAMES = {"", "未能分类", "证据不足", "unclassified", "insufficient_evidence"}
+_CODE_CATEGORY_NAMES = frozenset({"代码问题", "code"})
+_UNCLASSIFIED_CATEGORY_NAMES = frozenset({"", "未能分类", "证据不足", "unclassified", "insufficient_evidence"})
 
 
-def _is_code_issue_row(problem_category: str | None, secondary_categories: list[Any] | None) -> bool:
+def _is_code_issue_row(
+    problem_category: str | None,
+    secondary_categories: list[Any] | None,
+    code_names: frozenset[str] = _CODE_CATEGORY_NAMES,
+) -> bool:
     cat = (problem_category or "").strip()
-    if cat in _CODE_CATEGORY_NAMES:
+    if cat in code_names:
         return True
     if isinstance(secondary_categories, list):
         for sec in secondary_categories:
-            if str(sec or "").strip() in _CODE_CATEGORY_NAMES:
+            if str(sec or "").strip() in code_names:
                 return True
     return False
 
 
-def evaluate_ci_analysis_outcome(row: CIAnalysisEvaluation) -> tuple[str, str | None]:
+def evaluate_ci_analysis_outcome(
+    row: CIAnalysisEvaluation,
+    *,
+    code_names: frozenset[str] = _CODE_CATEGORY_NAMES,
+    unclassified_names: frozenset[str] = _UNCLASSIFIED_CATEGORY_NAMES,
+) -> tuple[str, str | None]:
     """Classify an evaluation row into (outcome, unlocated_reason).
 
     Business rules:
@@ -56,11 +66,11 @@ def evaluate_ci_analysis_outcome(row: CIAnalysisEvaluation) -> tuple[str, str | 
     cat = (row.problem_category or "").strip()
     secondary = row.secondary_categories if isinstance(row.secondary_categories, list) else []
 
-    if not row.has_classification or cat in _UNCLASSIFIED_CATEGORY_NAMES:
-        reason = "分析失败" if not row.has_classification else "未能分类"
+    if not row.has_classification or cat in unclassified_names:
+        reason = "分析失败" if not row.has_classification else (cat or "未能分类")
         return ("unlocated", reason)
 
-    is_code = _is_code_issue_row(cat, secondary)
+    is_code = _is_code_issue_row(cat, secondary, code_names=code_names)
     _, culprit_url = reported_attribution(row.pr_verdict, row.culprit_pr_url)
     if is_code and not culprit_url:
         return ("unlocated", "代码问题未定位到具体 PR")
@@ -78,7 +88,12 @@ def evaluate_ci_analysis_outcome(row: CIAnalysisEvaluation) -> tuple[str, str | 
     return ("pending", None)
 
 
-def summarize_ci_evaluations(rows: list[CIAnalysisEvaluation]) -> dict[str, Any]:
+def summarize_ci_evaluations(
+    rows: list[CIAnalysisEvaluation],
+    *,
+    code_names: frozenset[str] = _CODE_CATEGORY_NAMES,
+    unclassified_names: frozenset[str] = _UNCLASSIFIED_CATEGORY_NAMES,
+) -> dict[str, Any]:
     """Compute overall Agent accuracy & breakdown directly from evaluation rows."""
     accurate = 0
     inaccurate = 0
@@ -90,7 +105,11 @@ def summarize_ci_evaluations(rows: list[CIAnalysisEvaluation]) -> dict[str, Any]
     loc_bingo = 0
 
     for row in rows:
-        outcome, _ = evaluate_ci_analysis_outcome(row)
+        outcome, _ = evaluate_ci_analysis_outcome(
+            row,
+            code_names=code_names,
+            unclassified_names=unclassified_names,
+        )
         if outcome == "accurate":
             accurate += 1
         elif outcome == "inaccurate":
@@ -301,6 +320,7 @@ def _build_filters(
     keyword: str,
     category: str | None,
     rating_status: RatingStatusFilter,
+    unclassified_names: frozenset[str] = _UNCLASSIFIED_CATEGORY_NAMES,
 ) -> list[Any]:
     if start_date and end_date and start_date > end_date:
         raise ValueError("开始日期不能晚于结束日期")
@@ -326,8 +346,9 @@ def _build_filters(
 
     cat = (category or "").strip()
     if cat:
-        if cat == "未能分类":
-            filters.append(CIAnalysisEvaluation.problem_category.in_(("未能分类", "证据不足")))
+        if cat in unclassified_names:
+            non_empty_unclassified = tuple(sorted(name for name in unclassified_names if name))
+            filters.append(CIAnalysisEvaluation.problem_category.in_(non_empty_unclassified))
         else:
             filters.append(CIAnalysisEvaluation.problem_category == cat)
 
@@ -368,12 +389,14 @@ async def list_ci_evaluations(
     rating_status: RatingStatusFilter = "all",
 ) -> dict[str, Any]:
     """Return server-paginated rows directly from ``ci_analysis_evaluations``."""
+    code_names, unclassified_names = await resolve_special_category_names(db)
     filters = _build_filters(
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,
         category=category,
         rating_status=rating_status,
+        unclassified_names=unclassified_names,
     )
 
     total = int(
@@ -405,7 +428,11 @@ async def list_ci_evaluations(
         secondary = row.secondary_categories if isinstance(row.secondary_categories, list) else []
         candidate_prs = row.candidate_prs if isinstance(row.candidate_prs, list) else []
         pr_verdict, culprit_pr_url = reported_attribution(row.pr_verdict, row.culprit_pr_url)
-        outcome, unlocated_reason = evaluate_ci_analysis_outcome(row)
+        outcome, unlocated_reason = evaluate_ci_analysis_outcome(
+            row,
+            code_names=code_names,
+            unclassified_names=unclassified_names,
+        )
         items.append(
             {
                 "id": row.id,

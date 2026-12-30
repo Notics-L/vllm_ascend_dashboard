@@ -14,14 +14,19 @@ import {
   RobotOutlined,
   FileSearchOutlined,
 } from '@ant-design/icons'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useJobDetail } from '../hooks/useCI'
+import { useDailyFailureProblemCategories, useJobDetail } from '../hooks/useCI'
 import { useJobOwners } from '../hooks/useJobOwners'
 import { usePermissions } from '../hooks/usePermissions'
 import { useJobFailureAnalysis, useFailureAnalysisReport, useAnalyzeFailedJob } from '../hooks/useFailureAnalysis'
-import { PROBLEM_CATEGORY_MAP, getAnalysisStatusInfo } from '../services/failureAnalysis'
+import { getAnalysisStatusInfo } from '../services/failureAnalysis'
+import {
+  buildProblemCategoryMetaMap,
+  DEFAULT_PROBLEM_CATEGORY_ITEMS,
+  resolveAnalysisCategoryDisplay,
+} from './dailyFailureHelpers'
 import { formatTimezone } from '../utils/timezone'
 import { renderStatusTag, renderConclusionTag, formatDuration, renderHardwareTag } from '../utils/ciRenderers'
 
@@ -121,11 +126,17 @@ function JobDetail() {
 
   const isFailed = job?.conclusion === 'failure' || job?.conclusion === 'cancelled'
 
+  const { data: problemCategoriesData } = useDailyFailureProblemCategories(can('ci.failure.read'))
+  const categoryMetaMap = useMemo(
+    () => buildProblemCategoryMetaMap(problemCategoriesData?.items ?? DEFAULT_PROBLEM_CATEGORY_ITEMS),
+    [problemCategoriesData?.items],
+  )
   const statusInfo = analysis ? getAnalysisStatusInfo(analysis) : null
 
-  const categoryInfo = analysis?.problem_category
-    ? PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: 'default', label: analysis.problem_category }
-    : null
+  const categoryInfo = useMemo(
+    () => resolveAnalysisCategoryDisplay(analysis, categoryMetaMap, 'default').primary,
+    [analysis, categoryMetaMap],
+  )
 
   if (isLoading) {
     return (

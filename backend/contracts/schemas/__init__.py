@@ -819,6 +819,7 @@ class DailyFailureDeletedPageResponse(BaseModel):
 
 class DailyFailureProblemCategoryItem(BaseModel):
     """每日失败追踪 - 实际问题分类标签配置项"""
+    id: str | None = Field(default=None, max_length=64)
     name: str = Field(..., min_length=1, max_length=40)
     color: str = Field(default="blue", max_length=32)
     enabled: bool = True
@@ -828,6 +829,7 @@ class DailyFailureProblemCategoriesResponse(BaseModel):
     """每日失败追踪 - 实际问题分类配置响应"""
     items: list[DailyFailureProblemCategoryItem]
     updated_at: datetime | None = None
+    renamed_records: int = 0
 
 
 class DailyFailureProblemCategoriesUpdateRequest(BaseModel):

@@ -1,5 +1,5 @@
 import type { FailureAnalysis } from '../services/failureAnalysis'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { Card, Table, Space, Tag, Typography, Button, Descriptions, Alert, Select, Tooltip } from 'antd'
 import {
@@ -14,9 +14,14 @@ import { useQuery } from '@tanstack/react-query'
 import api from '../services/api'
 import { formatDuration, renderStatusTag, renderConclusionTag } from '../utils/ciRenderers'
 import { formatTimezone, fromTimezoneNow } from '../utils/timezone'
+import { useDailyFailureProblemCategories } from '../hooks/useCI'
 import { useFailureAnalysisList, useAnalyzeFailedJob } from '../hooks/useFailureAnalysis'
 import { usePermissions } from '../hooks/usePermissions'
-import { PROBLEM_CATEGORY_MAP } from '../services/failureAnalysis'
+import {
+  buildProblemCategoryMetaMap,
+  DEFAULT_PROBLEM_CATEGORY_ITEMS,
+  resolveAnalysisCategoryDisplay,
+} from './dailyFailureHelpers'
 import { FailureAnalysisDetailModal } from '../components/FailureAnalysisDetailModal'
 
 const { Text, Title } = Typography
@@ -94,6 +99,11 @@ function JobRuns() {
     workflow_name: workflowName || undefined,
     days_back: daysFilter === 'all' ? 90 : (daysFilter as number),
   }, can('ci.failure.report'))
+  const { data: problemCategoriesData } = useDailyFailureProblemCategories(can('ci.failure.read'))
+  const categoryMetaMap = useMemo(
+    () => buildProblemCategoryMetaMap(problemCategoriesData?.items ?? DEFAULT_PROBLEM_CATEGORY_ITEMS),
+    [problemCategoriesData?.items],
+  )
 
   const analyzeMutation = useAnalyzeFailedJob()
 
@@ -246,8 +256,8 @@ function JobRuns() {
       width: 100,
       render: (_: unknown, record: JobRun) => {
         const analysis = analysisMap.get(record.job_id)
-        if (!analysis || !analysis.problem_category) return '-'
-        const catInfo = PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: 'default', label: analysis.problem_category }
+        const catInfo = resolveAnalysisCategoryDisplay(analysis, categoryMetaMap, 'default').primary
+        if (!catInfo) return '-'
         return <Tag color={toPresetTagColor(catInfo.color)}>{catInfo.label}</Tag>
       },
     },

@@ -449,6 +449,14 @@ export const useUpdateDailyFailureProblemCategories = () => {
     onSuccess: (updated) => {
       queryClient.setQueryData(['daily-failure-problem-categories'], updated)
       void queryClient.invalidateQueries({ queryKey: ['daily-failure-problem-categories'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-page'] })
+      void queryClient.invalidateQueries({ queryKey: ['daily-failures-deleted'] })
+      void queryClient.invalidateQueries({ queryKey: ['failure-analysis-list'] })
+      void queryClient.invalidateQueries({ queryKey: ['failure-analysis'] })
+      void queryClient.invalidateQueries({ queryKey: ['job-failure-analysis'] })
+      void queryClient.invalidateQueries({ queryKey: ['ci-comprehensive-report'] })
+      void queryClient.invalidateQueries({ queryKey: ['ci-agent-evaluation'] })
     },
   })
 }

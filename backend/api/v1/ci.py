@@ -54,7 +54,6 @@ from contracts.schemas import (
     DailyFailurePageResponse,
     DailyFailureProblemCategoriesResponse,
     DailyFailureProblemCategoriesUpdateRequest,
-    DailyFailureProblemCategoryItem,
     DailyFailureRestoreRequest,
     DailyFailureStats,
     DailyFailureUpdateRequest,
@@ -102,7 +101,6 @@ from infrastructure.persistence.models import (
     JobLogSummary,
     ModelFoMaster,
     NightlyTestCase,
-    ProjectDashboardConfig,
     WorkflowConfig,
 )
 from infrastructure.persistence.run_attempts import (
@@ -134,6 +132,21 @@ from services.ci_workflow_watch import (
     rule_matches_workflow,
     rules_need_inputs,
     save_watch_config,
+)
+from services.problem_categories import (
+    DAILY_FAILURE_PROBLEM_CATEGORIES_CONFIG_KEY as DAILY_FAILURE_PROBLEM_CATEGORIES_CONFIG_KEY,
+)
+from services.problem_categories import (
+    DEFAULT_DAILY_FAILURE_PROBLEM_CATEGORIES as DEFAULT_DAILY_FAILURE_PROBLEM_CATEGORIES,
+)
+from services.problem_categories import (
+    load_daily_failure_problem_categories as _load_daily_failure_problem_categories,
+)
+from services.problem_categories import (
+    normalize_problem_categories_str as _normalize_problem_categories_str,
+)
+from services.problem_categories import (
+    save_daily_failure_problem_categories,
 )
 from tooling.ci_version_snapshot import (
     get_version_snapshot,
@@ -1606,7 +1619,20 @@ async def list_workflow_status_runs(
     if categories is not None:
         parsed_categories = {c.strip() for c in categories.split(",") if c.strip()}
         selected_categories = parsed_categories or None
-    branch_filter = (branch or "").strip() or None
+    branch_filters: list[str] = []
+    if branch is not None:
+        seen_branches: set[str] = set()
+        for raw_br in branch.split(","):
+            cleaned_br = raw_br.strip()
+            if not cleaned_br:
+                continue
+            lowered_br = cleaned_br.lower()
+            if lowered_br == "all":
+                branch_filters = []
+                break
+            if lowered_br not in seen_branches:
+                seen_branches.add(lowered_br)
+                branch_filters.append(lowered_br)
     hardware_filter = (hardware or "").strip() or None
 
     watch_config = await get_watch_config(db)
@@ -1628,7 +1654,7 @@ async def list_workflow_status_runs(
     failure_count = 0
     running_count = 0
 
-    if not apply_watch_filter and selected_categories is None and not tracked_only and branch_filter is None:
+    if not apply_watch_filter and selected_categories is None and not tracked_only and not branch_filters:
         # 真正的数据库侧聚合 + LIMIT/OFFSET 分页，避免把全表 CIResult.data 拉进内存
         summary_stmt = select(CIResult.status, CIResult.conclusion, func.count(CIResult.id))
         if base_conditions:
@@ -1816,8 +1842,7 @@ async def list_workflow_status_runs(
         else:
             matched_candidates = candidates
 
-        if branch_filter is not None:
-            branch_lower = branch_filter.lower()
+        if branch_filters:
             filtered_by_branch: list[dict[str, Any]] = []
             for entry in matched_candidates:
                 rid = entry["run_id"]
@@ -1829,10 +1854,10 @@ async def list_workflow_status_runs(
                     or ""
                 )
                 eff_lower = eff_branch.lower()
-                if branch_lower == "releases":
-                    if not eff_lower.startswith("releases"):
-                        continue
-                elif eff_lower != branch_lower:
+                if not any(
+                    eff_lower.startswith("releases") if target == "releases" else eff_lower == target
+                    for target in branch_filters
+                ):
                     continue
                 filtered_by_branch.append(entry)
             matched_candidates = filtered_by_branch
@@ -4300,7 +4325,7 @@ async def get_comprehensive_report(
     end: str | None = Query(default=None, description="窗口结束，北京时间 'YYYY-MM-DD HH:MM'；缺省默认当日 09:00"),
     all_time: bool = Query(default=False, description="为 true 时查询全部保留周期内的数据"),
     hardware: str | None = Query(default=None, description="硬件过滤（如 A3），缺省全部"),
-    branch: str | None = Query(default=None, description="分支过滤（如 main/release），缺省全部"),
+    branch: str | None = Query(default=None, description="分支过滤（支持逗号分隔多选，如 main,releases/v0.34.0），缺省全部"),
     collect_raw_logs: bool = Query(default=False, description="自动抓取 GitHub 原始日志并解析报错线索（失败项较多时较慢）"),
     include_charts: bool = Query(default=False, description="是否同步生成 matplotlib base64 图表（前端页面默认关闭以提速）"),
 ):
@@ -5559,151 +5584,13 @@ def _serialize_daily_failure_job(
     )
 
 
-def _split_problem_categories(raw: str | None) -> list[str]:
-    """拆分逗号分隔的多选问题分类并保序去重。"""
-    if not raw:
-        return []
-    out: list[str] = []
-    seen: set[str] = set()
-    for part in re.split(r"[,，;；]+", str(raw)):
-        item = part.strip()
-        if item and item not in seen:
-            seen.add(item)
-            out.append(item)
-    return out
-
-
-def _normalize_problem_categories_str(raw: str | None) -> str | None:
-    cats = _split_problem_categories(raw)
-    if not cats:
-        return None
-    joined = ",".join(cats)
-    if len(joined) > 255:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="实际问题分类总长度不能超过 255 个字符",
-        )
-    return joined
-
-
-DAILY_FAILURE_PROBLEM_CATEGORIES_CONFIG_KEY = "daily_failure_problem_categories"
-DEFAULT_DAILY_FAILURE_PROBLEM_CATEGORIES: tuple[dict[str, Any], ...] = (
-    {"name": "代码问题", "color": "blue", "enabled": True},
-    {"name": "版本配套问题", "color": "purple", "enabled": True},
-    {"name": "环境问题", "color": "orange", "enabled": True},
-    {"name": "用例问题", "color": "cyan", "enabled": True},
-    {"name": "workflow执行问题", "color": "magenta", "enabled": True},
-    {"name": "未能分类", "color": "default", "enabled": True},
-)
-ALLOWED_PROBLEM_CATEGORY_COLORS: frozenset[str] = frozenset({
-    "blue",
-    "purple",
-    "orange",
-    "cyan",
-    "magenta",
-    "green",
-    "red",
-    "geekblue",
-    "gold",
-    "volcano",
-    "lime",
-    "default",
-})
-_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-_CATEGORY_SEPARATOR_RE = re.compile(r"[,，;；]")
-
-
-def _sanitize_problem_category_color(color: str | None) -> str:
-    cleaned = (color or "").strip()
-    if cleaned in ALLOWED_PROBLEM_CATEGORY_COLORS or _HEX_COLOR_RE.fullmatch(cleaned):
-        return cleaned
-    return "default"
-
-
-def _validate_problem_category_items(
-    raw_items: list[DailyFailureProblemCategoryItem],
-) -> list[DailyFailureProblemCategoryItem]:
-    normalized: list[DailyFailureProblemCategoryItem] = []
-    seen: set[str] = set()
-    for item in raw_items:
-        name = item.name.strip()
-        if not name:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="分类名称不能为空",
-            )
-        if name == "__unset__":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="分类名称不能使用系统保留值",
-            )
-        if _CATEGORY_SEPARATOR_RE.search(name):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"分类名称「{name}」不能包含逗号或分号",
-            )
-        if name in seen:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"分类名称「{name}」重复",
-            )
-        seen.add(name)
-        normalized.append(
-            DailyFailureProblemCategoryItem(
-                name=name,
-                color=_sanitize_problem_category_color(item.color),
-                enabled=bool(item.enabled),
-            )
-        )
-    return normalized
-
-
-async def _load_daily_failure_problem_categories(
-    db: AsyncSession,
-) -> DailyFailureProblemCategoriesResponse:
-    row = (
-        await db.execute(
-            select(ProjectDashboardConfig).where(
-                ProjectDashboardConfig.config_key == DAILY_FAILURE_PROBLEM_CATEGORIES_CONFIG_KEY
-            )
-        )
-    ).scalar_one_or_none()
-    if row is not None and isinstance(row.config_value, dict):
-        raw_list = row.config_value.get("items")
-        if isinstance(raw_list, list):
-            parsed: list[DailyFailureProblemCategoryItem] = []
-            seen: set[str] = set()
-            for entry in raw_list:
-                if not isinstance(entry, dict):
-                    continue
-                name = str(entry.get("name") or "").strip()
-                if not name or name == "__unset__" or _CATEGORY_SEPARATOR_RE.search(name) or name in seen:
-                    continue
-                seen.add(name)
-                parsed.append(
-                    DailyFailureProblemCategoryItem(
-                        name=name[:40],
-                        color=_sanitize_problem_category_color(str(entry.get("color") or "default")),
-                        enabled=bool(entry.get("enabled", True)),
-                    )
-                )
-            return DailyFailureProblemCategoriesResponse(
-                items=parsed,
-                updated_at=getattr(row, "updated_at", None),
-            )
-    return DailyFailureProblemCategoriesResponse(
-        items=[DailyFailureProblemCategoryItem(**item) for item in DEFAULT_DAILY_FAILURE_PROBLEM_CATEGORIES],
-        updated_at=None,
-    )
-
-
 @router.get(
     "/daily-failures/problem-categories",
     response_model=DailyFailureProblemCategoriesResponse,
     summary="获取实际问题分类配置",
 )
 async def get_daily_failure_problem_categories(db: DbSession):
-    """获取每日失败追踪「实际问题分类」可自定义标签列表与启用状态。"""
+    """获取每日失败追踪与 AI 分析共享的问题分类标签列表与启用状态。"""
     return await _load_daily_failure_problem_categories(db)
 
 
@@ -5717,36 +5604,11 @@ async def update_daily_failure_problem_categories(
     current_user: CurrentUser,
     db: DbSession,
 ):
-    """保存每日失败追踪「实际问题分类」自定义标签列表、颜色、顺序与启用状态。"""
-    normalized = _validate_problem_category_items(payload.items)
-    now = datetime.now(UTC)
-    row = (
-        await db.execute(
-            select(ProjectDashboardConfig).where(
-                ProjectDashboardConfig.config_key == DAILY_FAILURE_PROBLEM_CATEGORIES_CONFIG_KEY
-            )
-        )
-    ).scalar_one_or_none()
-    config_payload = {
-        "items": [item.model_dump() for item in normalized],
-        "updated_by": current_user.username,
-    }
-    if row is None:
-        row = ProjectDashboardConfig(
-            config_key=DAILY_FAILURE_PROBLEM_CATEGORIES_CONFIG_KEY,
-            config_value=config_payload,
-            description="每日失败追踪 - 实际问题分类自定义标签与启用配置",
-            updated_at=now,
-        )
-        db.add(row)
-    else:
-        row.config_value = config_payload
-        row.updated_at = now
-    await db.commit()
-    await db.refresh(row)
-    return DailyFailureProblemCategoriesResponse(
-        items=normalized,
-        updated_at=getattr(row, "updated_at", now),
+    """保存共享问题分类标签配置；同一 ID 更名时自动同步历史失败记录、AI 分析报告与 Agent 评价。"""
+    return await save_daily_failure_problem_categories(
+        db,
+        raw_items=payload.items,
+        updated_by=current_user.username,
     )
 
 

@@ -28,10 +28,10 @@ import type { DailyFailureJob } from '../services/ci'
 import { PROBLEM_CATEGORY_MAP, type FailureAnalysis } from '../services/failureAnalysis'
 import { formatTimezone } from '../utils/timezone'
 import {
-  SECONDARY_CATEGORY_CODE_MAP,
   formatProblemCategories,
   isProgressResolved,
   parseProblemCategories,
+  resolveAnalysisCategoryDisplay,
   resolveBranch,
   resolveHardwareInfo,
   resolveModelName,
@@ -40,6 +40,7 @@ import {
   type InlineRowUpdates,
   type InlineTagOption,
   type PageRowSpans,
+  type ProblemCategoryMeta,
 } from './dailyFailureHelpers'
 
 const { Text } = Typography
@@ -460,7 +461,7 @@ export function buildJobColumns(
   onUpdateProgress: (record: DailyFailureRow, progress: string) => void,
   onUpdateField: (record: DailyFailureRow, patch: InlineRowUpdates) => void,
   enabledCategoryOptions: InlineTagOption[],
-  categoryMetaMap: Record<string, { color: string; label: string; enabled: boolean }>,
+  categoryMetaMap: Record<string, ProblemCategoryMeta>,
   can: (code: string) => boolean,
   canUpdate: (job: DailyFailureJob) => boolean,
   canSelect: boolean,
@@ -726,17 +727,8 @@ export function buildJobColumns(
         }
 
         if (analysis.analysis_status === 'completed' || analysis.analysis_status === 'reused') {
-          const catInfo = analysis.problem_category
-            ? PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: 'blue', label: analysis.problem_category }
-            : { color: 'success', label: '已完成' }
-          const ledgerCls = (
-            analysis.evidence_ledger && typeof analysis.evidence_ledger === 'object'
-              ? (analysis.evidence_ledger as { classification?: { secondary_categories?: string[] } }).classification
-              : undefined
-          )
-          const secondaryTags = (ledgerCls?.secondary_categories || [])
-            .map((code) => SECONDARY_CATEGORY_CODE_MAP[code] || code)
-            .filter((label) => Boolean(label) && label !== catInfo.label)
+          const resolved = resolveAnalysisCategoryDisplay(analysis, categoryMetaMap, 'blue')
+          const catInfo = resolved.primary ?? { color: 'success', label: '已完成' }
           return (
             <Tooltip title="点击查看分析报告">
               <Space
@@ -751,14 +743,11 @@ export function buildJobColumns(
                 <Tag color={catInfo.color} style={{ marginInlineEnd: 0 }}>
                   {catInfo.label}
                 </Tag>
-                {secondaryTags.map((label) => {
-                  const secInfo = PROBLEM_CATEGORY_MAP[label] || { color: 'default', label }
-                  return (
-                    <Tag key={label} color={secInfo.color} style={{ marginInlineEnd: 0 }}>
-                      {secInfo.label}
-                    </Tag>
-                  )
-                })}
+                {resolved.secondary.map((secInfo) => (
+                  <Tag key={secInfo.key} color={secInfo.color} style={{ marginInlineEnd: 0 }}>
+                    {secInfo.label}
+                  </Tag>
+                ))}
               </Space>
             </Tooltip>
           )

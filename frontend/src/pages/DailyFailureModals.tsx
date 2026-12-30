@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Button,
   Checkbox,
@@ -1029,6 +1029,10 @@ export function DailyFailureDeletedDrawer({
 
 const CATEGORY_SEPARATOR_RE = /[,，;；]/
 
+interface DraftCategoryItem extends DailyFailureProblemCategoryItem {
+  _rowKey: string
+}
+
 export function DailyFailureCategoryConfigModal({
   open,
   items,
@@ -1043,13 +1047,19 @@ export function DailyFailureCategoryConfigModal({
   onCancel: () => void
 }) {
   const [message, messageContext] = antdMessage.useMessage()
-  const [draft, setDraft] = useState<DailyFailureProblemCategoryItem[]>(items)
+  const nextLocalKeyRef = useRef(1)
+  const toDraftItems = (source: DailyFailureProblemCategoryItem[]): DraftCategoryItem[] =>
+    source.map((item, idx) => ({
+      ...item,
+      _rowKey: item.id ? `id:${item.id}` : `init:${idx}:${item.name}`,
+    }))
+  const [draft, setDraft] = useState<DraftCategoryItem[]>(() => toDraftItems(items))
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState('blue')
 
   useEffect(() => {
     if (open) {
-      setDraft(items.map((item) => ({ ...item })))
+      setDraft(toDraftItems(items))
       setNewName('')
       setNewColor('blue')
     }
@@ -1079,7 +1089,8 @@ export function DailyFailureCategoryConfigModal({
       message.warning('最多支持配置 50 个分类')
       return
     }
-    setDraft((prev) => [...prev, { name: trimmed, color: newColor, enabled: true }])
+    const rowKey = `new:${nextLocalKeyRef.current++}`
+    setDraft((prev) => [...prev, { name: trimmed, color: newColor, enabled: true, _rowKey: rowKey }])
     setNewName('')
   }
 
@@ -1096,8 +1107,8 @@ export function DailyFailureCategoryConfigModal({
 
   const handleConfirm = async () => {
     const pendingName = newName.trim()
-    const candidateItems = pendingName
-      ? [...draft, { name: pendingName, color: newColor, enabled: true }]
+    const candidateItems: DraftCategoryItem[] = pendingName
+      ? [...draft, { name: pendingName, color: newColor, enabled: true, _rowKey: `pending:${nextLocalKeyRef.current++}` }]
       : draft
     if (candidateItems.length > 50) {
       message.error('最多支持配置 50 个分类')
@@ -1125,6 +1136,7 @@ export function DailyFailureCategoryConfigModal({
       }
       seen.add(trimmed)
       normalized.push({
+        ...(item.id ? { id: item.id } : {}),
         name: trimmed,
         color: item.color || 'default',
         enabled: Boolean(item.enabled),
@@ -1154,7 +1166,7 @@ export function DailyFailureCategoryConfigModal({
             description="将草稿重置为默认 6 个分类，点击「保存配置」后生效。"
             okText="恢复"
             cancelText="取消"
-            onConfirm={() => setDraft(DEFAULT_PROBLEM_CATEGORY_ITEMS.map((item) => ({ ...item })))}
+            onConfirm={() => setDraft(toDraftItems(DEFAULT_PROBLEM_CATEGORY_ITEMS))}
           >
             <Button size="small" type="link" style={{ paddingInline: 0 }}>
               恢复默认
@@ -1172,7 +1184,7 @@ export function DailyFailureCategoryConfigModal({
       {messageContext}
       <Space direction="vertical" size={14} style={{ width: '100%' }}>
         <Text type="secondary" style={{ fontSize: 13 }}>
-          可自定义标签名称、配色与顺序；仅开启「启用」的分类会在行内选择和编辑弹窗中展示，已停用分类仍保留历史记录展示与筛选。
+          实际问题分类与 AI 分析报告共用此标签组；修改已有标签名称或配色会自动同步更新失败追踪、AI 分析报告与 Agent 评价，不会停用旧标签；仅开启「启用」的分类会在行内选择和编辑弹窗中展示。
         </Text>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <Input
@@ -1221,7 +1233,7 @@ export function DailyFailureCategoryConfigModal({
           ) : (
             draft.map((item, idx) => (
               <div
-                key={`cat-row-${idx}`}
+                key={item._rowKey}
                 style={{
                   display: 'flex',
                   alignItems: 'center',

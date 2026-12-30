@@ -8,6 +8,7 @@ import {
   changedFailureFields,
   filterDailyFailureJobs,
   getEnabledProblemCategories,
+  resolveAnalysisCategoryDisplay,
 } from './dailyFailureHelpers'
 
 const member = { username: 'alice', role: 'user' }
@@ -89,5 +90,30 @@ describe('community failure tracking', () => {
     expect(meta['算子问题']).toEqual({ color: 'green', label: '算子问题', enabled: true })
     expect(meta['代码问题']).toEqual({ color: 'geekblue', label: '代码问题', enabled: false })
     expect(meta['环境问题']?.color).toBe('orange')
+  })
+
+  it('resolves AI analysis primary and secondary tags to renamed configured labels via stable IDs', () => {
+    const items = [
+      { id: 'cat_code', name: '代码缺陷', color: 'geekblue', enabled: true },
+      { id: 'cat_environment', name: '环境问题a', color: 'gold', enabled: true },
+    ]
+    const meta = buildProblemCategoryMetaMap(items)
+    expect(meta.environment).toEqual({ color: 'gold', label: '环境问题a', enabled: true })
+    expect(meta['环境问题']).toEqual({ color: 'gold', label: '环境问题a', enabled: true })
+
+    const display = resolveAnalysisCategoryDisplay(
+      {
+        problem_category: '环境问题',
+        evidence_ledger: {
+          classification: {
+            category: 'environment',
+            secondary_categories: ['code', 'environment'],
+          },
+        },
+      },
+      meta,
+    )
+    expect(display.primary).toEqual({ color: 'gold', label: '环境问题a' })
+    expect(display.secondary).toEqual([{ key: 'code:代码缺陷', color: 'geekblue', label: '代码缺陷' }])
   })
 })

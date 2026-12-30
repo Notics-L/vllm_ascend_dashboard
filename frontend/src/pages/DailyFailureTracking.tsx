@@ -338,9 +338,56 @@ function DailyFailureTracking() {
   }, [configuredCategories, enabledCategories])
 
   const handleSaveProblemCategories = async (nextItems: DailyFailureProblemCategoryItem[]) => {
+    const prevNameById = new Map<string, string>()
+    for (const item of configuredCategories) {
+      if (item.id) prevNameById.set(item.id, item.name)
+    }
     try {
-      await updateProblemCategoriesMutation.mutateAsync(nextItems)
-      message.success('实际问题分类配置已保存')
+      const updated = await updateProblemCategoriesMutation.mutateAsync(nextItems)
+      const renameMap = new Map<string, string>()
+      for (const item of updated.items) {
+        if (item.id) {
+          const prevName = prevNameById.get(item.id)
+          if (prevName && prevName !== item.name) {
+            renameMap.set(prevName, item.name)
+          }
+        }
+      }
+      if (renameMap.size > 0) {
+        setFilters((prev) => {
+          if (!prev.problemCategories?.length) return prev
+          const remapped = Array.from(
+            new Set(prev.problemCategories.map((name) => renameMap.get(name) ?? name)),
+          )
+          filterForm.ref.current?.setFieldValue('problemCategories', remapped)
+          return { ...prev, problemCategories: remapped }
+        })
+        setFieldDrafts((prev) => {
+          let changed = false
+          const nextDrafts: Record<number, InlineRowUpdates> = {}
+          for (const [idKey, draft] of Object.entries(prev)) {
+            const numId = Number(idKey)
+            if (draft.problem_category) {
+              const tokens = parseProblemCategories(draft.problem_category)
+              const mappedTokens = tokens.map((tok) => renameMap.get(tok) ?? tok)
+              const formatted = formatProblemCategories(mappedTokens)
+              if (formatted !== draft.problem_category) {
+                changed = true
+                nextDrafts[numId] = { ...draft, problem_category: formatted }
+                continue
+              }
+            }
+            nextDrafts[numId] = draft
+          }
+          return changed ? nextDrafts : prev
+        })
+      }
+      const renamedCount = updated.renamed_records ?? 0
+      message.success(
+        renamedCount > 0
+          ? `实际问题分类配置已保存，已同步更新 ${renamedCount} 条历史记录`
+          : '实际问题分类配置已保存',
+      )
       setCategoryConfigOpen(false)
     } catch (error) {
       message.error(responseErrorText(error) || '分类配置保存失败')

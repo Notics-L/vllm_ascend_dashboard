@@ -33,7 +33,13 @@ import { confirmedPrLink, isUnlocatedCodeIssue } from '../components/ciAnalysisH
 import { CIAnalysisDrawer } from '../components/CIAnalysisDrawer'
 import { RefreshButton, RefreshLayout } from './daily-pipeline/shared/DailyTableRefreshLayout'
 import { QueryFailure } from '../components/QueryFailure'
-import { PROBLEM_CATEGORY_MAP } from '../services/failureAnalysis'
+import { useDailyFailureProblemCategories } from '../hooks/useCI'
+import {
+  buildProblemCategoryMetaMap,
+  DEFAULT_PROBLEM_CATEGORY_ITEMS,
+  getUnclassifiedCategoryNames,
+  resolveProblemCategoryMeta,
+} from './dailyFailureHelpers'
 import {
   deleteCIAgentEvaluation,
   deleteCIAgentEvaluations,
@@ -53,25 +59,6 @@ import './CIAgentEvaluation.css'
 const { Text } = Typography
 
 const CI_EVAL_QUERY_PREFIX = ['ci-agent-evaluation', 'analyses'] as const
-
-const CATEGORY_OPTIONS = [
-  '代码问题',
-  '版本配套问题',
-  '环境问题',
-  '用例问题',
-  'workflow执行问题',
-  '未能分类',
-]
-
-const SECONDARY_CATEGORY_CODE_MAP: Record<string, string> = {
-  code: '代码问题',
-  version_compatibility: '版本配套问题',
-  environment: '环境问题',
-  test_case: '用例问题',
-  workflow_execution: 'workflow执行问题',
-  unclassified: '未能分类',
-  insufficient_evidence: '未能分类',
-}
 
 const RATINGS = [
   { key: 'bingo' as const, label: 'Bingo（准确）', symbol: '✓', color: 'success' },
@@ -221,6 +208,26 @@ export default function CIAgentEvaluation() {
   const editable = can('ci.evaluation.rate')
   const canDelete = can('ci.evaluation.delete')
   const canOpen = can('ci.failure.report')
+  const { data: problemCategoriesData } = useDailyFailureProblemCategories(can('ci.failure.read'))
+  const configuredCategories = useMemo(
+    () => problemCategoriesData?.items ?? DEFAULT_PROBLEM_CATEGORY_ITEMS,
+    [problemCategoriesData?.items],
+  )
+  const categoryMetaMap = useMemo(
+    () => buildProblemCategoryMetaMap(configuredCategories),
+    [configuredCategories],
+  )
+  const categoryFilterOptions = useMemo(
+    () => configuredCategories.map((item) => ({
+      label: item.enabled ? item.name : `${item.name}（已停用）`,
+      value: item.name,
+    })),
+    [configuredCategories],
+  )
+  const unclassifiedNames = useMemo(
+    () => getUnclassifiedCategoryNames(configuredCategories),
+    [configuredCategories],
+  )
 
   const [datePreset, setDatePreset] = useState<CIDatePreset | 'custom'>('all')
   const [customDateRange, setCustomDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(null)
@@ -488,21 +495,24 @@ export default function CIAgentEvaluation() {
             )
           }
           const primary = row.problem_category || '未能分类'
-          const catInfo = PROBLEM_CATEGORY_MAP[primary] || { color: 'blue', label: primary }
-          const secondaryLabels = (row.secondary_categories || [])
-            .map((code) => SECONDARY_CATEGORY_CODE_MAP[code] || code)
-            .filter((label) => label && label !== catInfo.label)
+          const catInfo = resolveProblemCategoryMeta(primary, categoryMetaMap, 'blue')
+            ?? { color: 'blue', label: primary }
+          const seenSecondary = new Set<string>([catInfo.label])
+          const secondaryMetas: Array<{ key: string; color: string; label: string }> = []
+          for (const code of row.secondary_categories || []) {
+            const secInfo = resolveProblemCategoryMeta(code, categoryMetaMap, 'default')
+            if (!secInfo || seenSecondary.has(secInfo.label)) continue
+            seenSecondary.add(secInfo.label)
+            secondaryMetas.push({ key: `${code}:${secInfo.label}`, ...secInfo })
+          }
           return (
             <Space size={4} wrap>
               <Tag color={catInfo.color} style={{ marginInlineEnd: 0 }}>{catInfo.label}</Tag>
-              {secondaryLabels.map((label) => {
-                const secInfo = PROBLEM_CATEGORY_MAP[label] || { color: 'default', label }
-                return (
-                  <Tag key={label} color={secInfo.color} style={{ marginInlineEnd: 0 }}>
-                    {secInfo.label}
-                  </Tag>
-                )
-              })}
+              {secondaryMetas.map((secInfo) => (
+                <Tag key={secInfo.key} color={secInfo.color} style={{ marginInlineEnd: 0 }}>
+                  {secInfo.label}
+                </Tag>
+              ))}
             </Space>
           )
         },
@@ -513,7 +523,7 @@ export default function CIAgentEvaluation() {
         width: 86,
         align: 'center',
         render: (_, row) => {
-          if (!row.has_classification || row.problem_category === '未能分类') {
+          if (!row.has_classification || unclassifiedNames.has((row.problem_category || '').trim())) {
             return (
               <Tooltip title={`${row.unlocated_reason || '未能定位问题'}，自动计为失败`}>
                 <Tag color="error" style={{ marginInlineEnd: 0 }}>未定位</Tag>
@@ -607,7 +617,7 @@ export default function CIAgentEvaluation() {
     }
 
     return base
-  }, [drafts, editable, canDelete, canOpen, handleDeleteOne, renderRatingCell, update])
+  }, [categoryMetaMap, drafts, editable, canDelete, canOpen, handleDeleteOne, renderRatingCell, unclassifiedNames, update])
 
   return (
     <div className="ci-board-section daily-cases-pro-table ci-viewport-section">
@@ -657,7 +667,7 @@ export default function CIAgentEvaluation() {
               setCategory(nextVal)
               setPage(1)
             }}
-            options={CATEGORY_OPTIONS.map((item) => ({ label: item, value: item }))}
+            options={categoryFilterOptions}
           />
           <Select
             style={{ width: 140 }}

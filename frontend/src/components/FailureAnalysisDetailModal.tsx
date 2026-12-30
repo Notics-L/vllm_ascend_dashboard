@@ -1,7 +1,7 @@
 import { CIReportShare } from './CIReportShare'
 import { usePermissions } from '../hooks/usePermissions'
 import { errorText, responseErrorText } from '../utils/requestError'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Drawer, Modal, Alert, Space, Tag, Descriptions, Button, Typography, message, Tabs } from 'antd'
 import { LoadingState } from './LoadingFeedback'
 import { QueryFailure } from './QueryFailure'
@@ -14,12 +14,17 @@ import {
   useAnalyzeFailedJob,
   useCancelAnalysis,
 } from '../hooks/useFailureAnalysis'
+import { useDailyFailureProblemCategories } from '../hooks/useCI'
 import {
-  PROBLEM_CATEGORY_MAP,
   getAnalysisStatusInfo,
   ERROR_CATEGORY_MAP,
   type FailureAnalysis,
 } from '../services/failureAnalysis'
+import {
+  buildProblemCategoryMetaMap,
+  DEFAULT_PROBLEM_CATEGORY_ITEMS,
+  resolveAnalysisCategoryDisplay,
+} from '../pages/dailyFailureHelpers'
 import { FailureAnalysisKnowledgeGraph } from './FailureAnalysisKnowledgeGraph'
 import { CIAnalysisProgressPanel } from './CIAnalysisProgress'
 
@@ -81,11 +86,17 @@ export const FailureAnalysisDetailModal: React.FC<FailureAnalysisDetailModalProp
     analyzeMutation.mutate({ jobId, force: true })
   }
 
+  const { data: problemCategoriesData } = useDailyFailureProblemCategories(open && can('ci.failure.read'))
+  const categoryMetaMap = useMemo(
+    () => buildProblemCategoryMetaMap(problemCategoriesData?.items ?? DEFAULT_PROBLEM_CATEGORY_ITEMS),
+    [problemCategoriesData?.items],
+  )
   const statusInfo = currentAnalysis ? getAnalysisStatusInfo(currentAnalysis) : null
 
-  const categoryInfo = currentAnalysis?.problem_category
-    ? PROBLEM_CATEGORY_MAP[currentAnalysis.problem_category] || { color: 'default', label: currentAnalysis.problem_category }
-    : null
+  const categoryInfo = useMemo(
+    () => resolveAnalysisCategoryDisplay(currentAnalysis, categoryMetaMap, 'default').primary,
+    [categoryMetaMap, currentAnalysis],
+  )
 
   const errorInfo = currentAnalysis?.error_category
     ? ERROR_CATEGORY_MAP[currentAnalysis.error_category] || { color: 'default', label: currentAnalysis.error_category }

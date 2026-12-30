@@ -3,7 +3,7 @@ import type { CIJob } from '../services/ci'
 import { responseErrorText } from '../utils/requestError'
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { Card, Table, Tag, Button, Space, Typography, Descriptions, Divider, Alert, Tooltip, Switch, Result, message } from 'antd'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -15,11 +15,16 @@ import {
   RobotOutlined,
   HistoryOutlined,
 } from '@ant-design/icons'
-import { useJobsByRun, useRunDetail } from '../hooks/useCI'
+import { useDailyFailureProblemCategories, useJobsByRun, useRunDetail } from '../hooks/useCI'
 import { useJobOwners } from '../hooks/useJobOwners'
 import { useFailureAnalysisList, useAnalyzeFailedJob } from '../hooks/useFailureAnalysis'
 import { usePermissions } from '../hooks/usePermissions'
-import { PROBLEM_CATEGORY_MAP, ERROR_CATEGORY_MAP } from '../services/failureAnalysis'
+import { ERROR_CATEGORY_MAP } from '../services/failureAnalysis'
+import {
+  buildProblemCategoryMetaMap,
+  DEFAULT_PROBLEM_CATEGORY_ITEMS,
+  resolveAnalysisCategoryDisplay,
+} from './dailyFailureHelpers'
 import { FailureAnalysisDetailModal } from '../components/FailureAnalysisDetailModal'
 import dayjs from 'dayjs'
 import duration from 'dayjs/plugin/duration'
@@ -93,6 +98,11 @@ function WorkflowDetail() {
   const canReadReport = can('ci.failure.report')
   const canAnalyze = canReadReport && can('ci.failure.analyze')
   const { data: jobOwners } = useJobOwners(undefined, canReadOwners)
+  const { data: problemCategoriesData } = useDailyFailureProblemCategories(can('ci.failure.read'))
+  const categoryMetaMap = useMemo(
+    () => buildProblemCategoryMetaMap(problemCategoriesData?.items ?? DEFAULT_PROBLEM_CATEGORY_ITEMS),
+    [problemCategoriesData?.items],
+  )
   const analyzeMutation = useAnalyzeFailedJob()
 
   const resolvedWorkflowName = currentRun?.workflow_name ?? jobs?.[0]?.workflow_name
@@ -358,8 +368,8 @@ function WorkflowDetail() {
       width: 100,
       render: (_: unknown, record: CIJob) => {
         const analysis = analysisMap.get(record.job_id)
-        if (!analysis || !analysis.problem_category) return '-'
-        const catInfo = PROBLEM_CATEGORY_MAP[analysis.problem_category] || { color: 'default', label: analysis.problem_category }
+        const catInfo = resolveAnalysisCategoryDisplay(analysis, categoryMetaMap, 'default').primary
+        if (!catInfo) return '-'
         return <Tag color={toPresetTagColor(catInfo.color)}>{catInfo.label}</Tag>
       },
     },

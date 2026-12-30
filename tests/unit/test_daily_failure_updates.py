@@ -600,3 +600,221 @@ async def test_problem_categories_config_crud_and_validation():
             await db.close()
     finally:
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_problem_categories_rename_by_stable_id_syncs_existing_records():
+    from datetime import date, datetime
+
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+
+    from api.v1.ci import (
+        DAILY_FAILURE_PROBLEM_CATEGORIES_CONFIG_KEY,
+        get_daily_failure_problem_categories,
+        update_daily_failure_problem_categories,
+    )
+    from contracts.schemas import (
+        DailyFailureProblemCategoriesUpdateRequest,
+        DailyFailureProblemCategoryItem,
+    )
+    from infrastructure.persistence.models import (
+        CIAnalysisEvaluation,
+        DailyFailureRecord,
+        JobFailureAnalysis,
+        ProjectDashboardConfig,
+    )
+    from services.problem_categories import resolve_ai_category_label
+
+    class _AsyncSessionAdapter:
+        def __init__(self, sync_session):
+            self._session = sync_session
+
+        def add(self, obj) -> None:
+            self._session.add(obj)
+
+        def add_all(self, objs) -> None:
+            self._session.add_all(objs)
+
+        async def execute(self, stmt, *args, **kwargs):
+            return self._session.execute(stmt, *args, **kwargs)
+
+        async def commit(self) -> None:
+            self._session.commit()
+
+        async def refresh(self, obj) -> None:
+            self._session.refresh(obj)
+
+        async def close(self) -> None:
+            self._session.close()
+
+    engine = create_engine("sqlite:///:memory:", future=True)
+    ProjectDashboardConfig.__table__.create(engine)
+    DailyFailureRecord.__table__.create(engine)
+    JobFailureAnalysis.__table__.create(engine)
+    CIAnalysisEvaluation.__table__.create(engine)
+    session_factory = sessionmaker(bind=engine, future=True)
+    actor = SimpleNamespace(username="admin", role="super_admin")
+
+    try:
+        # Seed legacy config (without id fields) + historical records + AI analyses + evaluations
+        db = _AsyncSessionAdapter(session_factory())
+        try:
+            db.add(
+                ProjectDashboardConfig(
+                    config_key=DAILY_FAILURE_PROBLEM_CATEGORIES_CONFIG_KEY,
+                    config_value={
+                        "items": [
+                            {"name": "代码问题", "color": "blue", "enabled": True},
+                            {"name": "环境问题", "color": "orange", "enabled": True},
+                            {"name": "自定义旧标签", "color": "green", "enabled": True},
+                        ]
+                    },
+                )
+            )
+            db.add_all(
+                [
+                    DailyFailureRecord(
+                        job_id=1001,
+                        run_id=501,
+                        workflow_name="Nightly-A3",
+                        job_name="case-1",
+                        report_date=date(2026, 12, 30),
+                        problem_category="环境问题",
+                    ),
+                    DailyFailureRecord(
+                        job_id=1002,
+                        run_id=501,
+                        workflow_name="Nightly-A3",
+                        job_name="case-2",
+                        report_date=date(2026, 12, 30),
+                        problem_category="代码问题,环境问题,自定义旧标签",
+                    ),
+                    DailyFailureRecord(
+                        job_id=1003,
+                        run_id=501,
+                        workflow_name="Nightly-A3",
+                        job_name="case-3",
+                        report_date=date(2026, 12, 30),
+                        problem_category="其他独立标签",
+                    ),
+                    DailyFailureRecord(
+                        job_id=1004,
+                        run_id=501,
+                        workflow_name="Nightly-A3",
+                        job_name="case-4",
+                        report_date=date(2026, 12, 30),
+                        problem_category="环境问题",
+                        deleted_at=datetime(2026, 12, 30, 8, 0, 0),
+                    ),
+                    JobFailureAnalysis(
+                        job_id=1001,
+                        run_id=501,
+                        workflow_name="Nightly-A3",
+                        job_name="case-1",
+                        failure_date=datetime(2026, 12, 30, 8, 0, 0),
+                        problem_category="环境问题",
+                        analysis_status="completed",
+                        evidence_ledger={"classification": {"category": "environment", "secondary_categories": []}},
+                    ),
+                    CIAnalysisEvaluation(
+                        job_id=1001,
+                        run_id=501,
+                        workflow_name="Nightly-A3",
+                        job_name="case-1",
+                        case_name="case-1",
+                        failure_date=datetime(2026, 12, 30, 8, 0, 0),
+                        problem_category="环境问题",
+                        secondary_categories=["代码问题", "环境问题"],
+                    ),
+                ]
+            )
+            await db.commit()
+
+            loaded = await get_daily_failure_problem_categories(db=db)  # type: ignore[arg-type]
+            assert [i.id for i in loaded.items[:2]] == ["cat_code", "cat_environment"]
+            custom_id = loaded.items[2].id
+            assert custom_id and custom_id.startswith("cat_")
+
+            # 1) Rename existing tags keeping their IDs + add one brand new tag
+            updated = await update_daily_failure_problem_categories(
+                payload=DailyFailureProblemCategoriesUpdateRequest(
+                    items=[
+                        DailyFailureProblemCategoryItem(id="cat_code", name="代码问题", color="blue", enabled=True),
+                        DailyFailureProblemCategoryItem(id="cat_environment", name="算力环境问题", color="gold", enabled=True),
+                        DailyFailureProblemCategoryItem(id=custom_id, name="自定义新标签", color="green", enabled=True),
+                        DailyFailureProblemCategoryItem(name="全新标签", color="cyan", enabled=True),
+                    ]
+                ),
+                current_user=actor,  # type: ignore[arg-type]
+                db=db,  # type: ignore[arg-type]
+            )
+            # 3 daily_failure_records + 1 job_failure_analysis + 1 ci_analysis_evaluations = 5
+            assert updated.renamed_records == 5
+            assert updated.items[1].id == "cat_environment"
+            assert updated.items[1].name == "算力环境问题"
+            new_tag_id = updated.items[3].id
+            assert new_tag_id and new_tag_id.startswith("cat_")
+
+            rows = {
+                r.job_id: r.problem_category
+                for r in (await db.execute(select(DailyFailureRecord))).scalars().all()
+            }
+            assert rows[1001] == "算力环境问题"
+            assert rows[1002] == "代码问题,算力环境问题,自定义新标签"
+            assert rows[1003] == "其他独立标签"
+            assert rows[1004] == "算力环境问题"
+
+            analysis_row = (await db.execute(select(JobFailureAnalysis))).scalar_one()
+            assert analysis_row.problem_category == "算力环境问题"
+
+            eval_row = (await db.execute(select(CIAnalysisEvaluation))).scalar_one()
+            assert eval_row.problem_category == "算力环境问题"
+            assert eval_row.secondary_categories == ["代码问题", "算力环境问题"]
+
+            # Future AI analysis code resolution picks up the live renamed label
+            assert await resolve_ai_category_label(db, "environment") == "算力环境问题"  # type: ignore[arg-type]
+
+            # 2) Swap two tag names in a single save (cat_code <-> cat_environment)
+            swapped = await update_daily_failure_problem_categories(
+                payload=DailyFailureProblemCategoriesUpdateRequest(
+                    items=[
+                        DailyFailureProblemCategoryItem(id="cat_code", name="算力环境问题", color="blue", enabled=True),
+                        DailyFailureProblemCategoryItem(id="cat_environment", name="代码问题", color="gold", enabled=True),
+                        DailyFailureProblemCategoryItem(id=custom_id, name="自定义新标签", color="green", enabled=True),
+                        DailyFailureProblemCategoryItem(id=new_tag_id, name="全新标签V2", color="cyan", enabled=True),
+                    ]
+                ),
+                current_user=actor,  # type: ignore[arg-type]
+                db=db,  # type: ignore[arg-type]
+            )
+            assert swapped.renamed_records == 5
+            rows_after_swap = {
+                r.job_id: r.problem_category
+                for r in (await db.execute(select(DailyFailureRecord))).scalars().all()
+            }
+            assert rows_after_swap[1001] == "代码问题"
+            assert rows_after_swap[1002] == "算力环境问题,代码问题,自定义新标签"
+            assert rows_after_swap[1004] == "代码问题"
+            assert (await db.execute(select(JobFailureAnalysis))).scalar_one().problem_category == "代码问题"
+            eval_after_swap = (await db.execute(select(CIAnalysisEvaluation))).scalar_one()
+            assert eval_after_swap.problem_category == "代码问题"
+            assert eval_after_swap.secondary_categories == ["算力环境问题", "代码问题"]
+
+            # 3) Duplicate IDs rejected with HTTP 400
+            with pytest.raises(HTTPException) as exc_info:
+                await update_daily_failure_problem_categories(
+                    payload=DailyFailureProblemCategoriesUpdateRequest(
+                        items=[
+                            DailyFailureProblemCategoryItem(id="cat_code", name="A", color="blue", enabled=True),
+                            DailyFailureProblemCategoryItem(id="cat_code", name="B", color="orange", enabled=True),
+                        ]
+                    ),
+                    current_user=actor,  # type: ignore[arg-type]
+                    db=db,  # type: ignore[arg-type]
+                )
+            assert exc_info.value.status_code == 400
+        finally:
+            await db.close()
+    finally:
+        engine.dispose()
