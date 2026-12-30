@@ -59,13 +59,25 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:18001 VITE_DEV_PORT=3000 pnpm dev --host 
 同步默认关闭。离线预览和集中调度使用同一套增量校验与人工修改保护。启用同步后，北京时间每日 10:30 到期，启动时和每半小时检查是否需要补收或重试。上次检查成功后等下一轮，手动同步可立即检查。页面打开时会定期查询同步状态。
 
 - 单进程本地预览按上面的命令开启 `BUGFIX_LOCAL_SCHEDULER=1`，只在离线模式生效，API 在运行期间只调度本模块的目录接收。目录没有变化时不会产生新批次。自动和手动接收互斥，不需要启动全局 Scheduler 或 Collector。
-- 集中调度模式在 API、Scheduler 和负责执行的 Collector 上配置 `BUGFIX_SYNC_ENABLED=1`，不启用 `BUGFIX_LOCAL_SCHEDULER`。手动和定时任务共用独立去重键，需已有统一看板的任务队列表。API 只负责提交和查询队列，数据源由 Collector 配置。
-- Git 模式不配置 `BUGFIX_DATA_DIR`，关闭离线开关。Collector 从受管配置读取 `BUGFIX_REPOSITORY` 和 `BUGFIX_BRANCH`。两种认证方式均按仓库授权，接收程序只拉取指定分支，在临时裸库中读取交付数据，不检出或执行来源仓库的程序。
+- 集中调度时，API 和 Scheduler 只提交任务，手动和定时同步共用去重键。Collector 只拉取指定分支，在临时裸库中读取交付数据，不检出或执行来源仓库的程序。
 - GitHub 操作记录按「模块」区分「Bugfix 数据同步 · Deploy Key」「Bugfix 数据同步 · HTTPS PAT」和「Bugfix 闭环核验」。两种同步方式都不使用共享 Token 池，仓库和 Token 来源字段留空。
 - PR 核验由独立的 `BUGFIX_CLOSURE_ENABLED=1` 控制，API、Scheduler 和 Collector 配置须一致。超时及限流会留下待核验记录，调度器每分钟检查到期任务。后台结果写回前校验 PR 和任务版本，避免覆盖后续编辑。离线开关优先。
 - 启用网络接收前需另做授权、Git 主机校验、真实远端获取、调度运行与故障恢复验收。禁止把私有配置传给前端。
 
 ## 选择 Git 认证方式
+
+### 在页面配置专用 Token（默认）
+
+沿用生产模板即可，无需额外脚本、宿主机凭据文件或环境变量。超级管理员登录后 15 分钟内，在「系统配置 → 应用配置 → GitHub 配置 → Bugfix 数据同步」填入仅授权交付仓库 Contents 只读的 Fine-grained PAT。
+
+- 保存凭据和提交同步任务在同一事务中完成。已有同步任务时，本次更新不会保存，请等待该任务结束后重试。
+- 保存后显示「等待拉取验证」。Collector 成功拉取并读取交付数据后才替换原凭据。首次拉取失败会保留待验证凭据以便重试。轮换失败保留原凭据，可重新提交新的 Token。实际入库结果以「Bugfix 适配」最近同步和入库记录为准。
+- 在线环境未设置 `BUGFIX_SYNC_ENABLED` 或使用模板值 `0` 时，由页面凭据控制启停。未配置时只检查配置，不入队、不拉取。保存后无需重启，按北京时间每日 10:30 接收，每半小时检查是否需要补收。移除后保留工单，已读取凭据的任务可能继续完成，后续任务跳过拉取。
+- 只有 Collector 在拉取时解密专用凭据，使用任务级临时文件调用 HTTPS 助手，退出时清理。数据源固定在 [delivery.py](../../backend/main2main_bugfix/delivery.py)。换机时恢复数据库及原有应用加密密钥，确保 API 与 Collector 使用相同密钥。解密或认证失败时保留工单，不回退到公共池或其他认证方式。
+
+### 已有 SSH 或 HTTPS 文件部署
+
+原有部署在 API、Scheduler、Collector 上显式设置 `BUGFIX_SYNC_ENABLED=1`，由 Collector 的 `BUGFIX_REPOSITORY`、`BUGFIX_BRANCH` 及下表的认证方式接管，页面凭据不生效。切换模式前请确认各节点配置一致。离线和本地目录接收不启用页面凭据。
 
 [生产 Compose](../../deploy/compose/production/compose.yml) 已为 Collector 提供只读目录。沿用现有挂载变量 `DASHBOARD_BUGFIX_SSH_DIR`，两种模式分别准备独立目录，每次只挂载所选模式的文件。
 
@@ -90,12 +102,12 @@ fi
 
 ## 统一服务器接入条件
 
-1. 参考 [生产配置模板](../../.env.production.example)，在运行配置填写数据仓标识、交付分支和认证方式。同步及闭环核验开关默认关闭。
+1. 参考 [生产配置模板](../../.env.production.example)，选择页面配置或文件认证。闭环核验仍由独立开关控制。
 2. 在隔离库验证所有承接任务的 Collector 均能读取所选凭据并完成同步，再启用生产同步。启动时可能立即补收。
 3. 按统一看板的[生产升级指南](production-upgrade-guide.md)完成备份验证及迁移。确认 7 张 Bugfix 表就绪。Collector 仅需对 Bugfix 重试表 `main2main_bugfix_closure_checks` 增加表级 `DELETE`，用于清理已完成的核验任务。[服务权限迁移](../../database/migrations/service_permissions.py)负责授予和校验，工单表和审计表不增加删除权限。
 4. 在获准的隔离环境验证首次全量、重复接收零变更、自动增量、手动同步以及核验重试。按业务键和发布序号比对原服务，另外核对人工编辑和审计历史。确认两端数据一致并确定唯一写入端后再切换。
 
-### HTTPS 换机验收
+### HTTPS 文件模式换机验收
 
 1. 新主机部署相同镜像和运行配置，由受管 Secret 提供同一份有效 PAT。宿主机目录不同时，在部署环境调整 `DASHBOARD_BUGFIX_SSH_DIR`。仅修改外部目录变量不会触发发布，需按升级指南确认 Collector 实际使用了新挂载。无需改代码或重新授权仓库。
 2. 沿用原数据库或恢复已核验的完整备份，记录迁移前的发布序号、工单及人工修改历史。停止旧端写入和调度后再切换，关闭同步开关本身不会禁止编辑。

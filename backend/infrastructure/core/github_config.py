@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import tempfile
 import uuid
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from infrastructure.clients import delivery_pat
 from infrastructure.core.config import settings
 from infrastructure.core.github_credentials import set_global_github_token_pool
 from infrastructure.core.security import decrypt_api_key, encrypt_api_key
@@ -27,6 +31,65 @@ logger = logging.getLogger(__name__)
 GITHUB_RUNTIME_CONFIG_KEY = "github_runtime_config"
 TOKEN_POOL_FIELD = "token_pool"
 TOKEN_POOL_INITIALIZED_FIELD = "token_pool_initialized"
+
+# A separate row, never passed to the runtime pool or its legacy plaintext fallback.
+BUGFIX_TOKEN_KEY = "main2main_bugfix_delivery"
+_BUGFIX_ROW = ProjectDashboardConfig.config_key == BUGFIX_TOKEN_KEY
+_BUGFIX_VALUE = ProjectDashboardConfig.config_value
+
+
+async def bugfix_token_status(db: AsyncSession) -> str | None:
+    return await db.scalar(select(_BUGFIX_VALUE["status"].as_string()).where(_BUGFIX_ROW))
+
+
+async def store_bugfix_token(db: AsyncSession, token: str | None) -> None:
+    """Keep the last verified ciphertext until Collector validates its replacement."""
+    if token is None:
+        await db.execute(update(ProjectDashboardConfig).where(_BUGFIX_ROW).values(config_value={}))
+        return
+    pending = encrypt_api_key(delivery_pat.validate(token.strip().encode()).decode())
+    stmt = insert(ProjectDashboardConfig).values(
+        config_key=BUGFIX_TOKEN_KEY, config_value={"pending": pending, "status": "pending"}
+    )
+    value = func.json_merge_patch(_BUGFIX_VALUE, stmt.inserted.config_value)
+    await db.execute(stmt.on_duplicate_key_update(config_value=value))
+
+
+@asynccontextmanager
+async def bugfix_token_file(factory):
+    """Read once. A queued job may outlive the credential."""
+    async with factory() as db:
+        value = await db.scalar(select(_BUGFIX_VALUE).where(_BUGFIX_ROW))
+    if not value:
+        yield None
+        return
+    pending = value.get("pending")
+    encrypted = pending or value["token_encrypted"]
+    verified = False
+    try:
+        token = decrypt_api_key(encrypted)
+        if not token or token == encrypted:
+            raise ValueError("Bugfix Token 无法解密")
+        directory = "/dev/shm" if Path("/dev/shm").is_dir() else None
+        with tempfile.NamedTemporaryFile(dir=directory) as stream:
+            stream.write(delivery_pat.validate(token.encode()))
+            stream.flush()
+            yield stream.name
+        verified = True
+    finally:
+        if pending:
+            if verified:
+                value = {"token_encrypted": pending, "status": "verified"}
+            elif "token_encrypted" in value:
+                value = {"token_encrypted": value["token_encrypted"], "status": "retained"}
+            else:
+                value["status"] = "failed"  # First setup can retry after a transient failure.
+            # Do not restore a credential removed while Git was running.
+            stmt = update(ProjectDashboardConfig).where(
+                _BUGFIX_ROW, _BUGFIX_VALUE["pending"].as_string() == pending
+            )
+            async with factory.begin() as db:
+                await db.execute(stmt.values(config_value=value))
 
 
 def _as_mapping(value: object) -> dict[str, object]:

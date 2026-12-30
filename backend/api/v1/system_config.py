@@ -8,12 +8,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.deps import (
+    CurrentSuperAdminUser,
+    DbSession,
     get_current_active_admin_user,
     get_current_active_super_admin_user,
     get_current_user,
@@ -25,8 +27,10 @@ from contracts.schemas import (
 )
 from infrastructure.core.config import settings
 from infrastructure.core.email import SMTP_CONFIG_KEY
+from infrastructure.core.github_config import bugfix_token_status, store_bugfix_token
 from infrastructure.core.github_credentials import global_github_configured
 from infrastructure.persistence.models import ProjectDashboardConfig, User
+from main2main_bugfix import jobs as bugfix_jobs
 from services.github_oauth import (
     get_github_oauth_admin_view,
     save_github_oauth_config,
@@ -289,6 +293,43 @@ async def update_github_config(
         "message": "配置已更新：" + ", ".join(updates) if updates else "无更新",
         "updates": updates,
     }
+
+
+@router.get("/github/bugfix-token")
+async def get_bugfix_token_status(db: DbSession, current_user: CurrentSuperAdminUser):
+    if bugfix_jobs.sync_mode() != "database":
+        return {"status": "disabled"}
+    return {"status": await bugfix_token_status(db) or "unset"}
+
+
+@router.put("/github/bugfix-token")
+@router.delete("/github/bugfix-token")
+async def update_bugfix_token(
+    request: Request, db: DbSession, current_user: CurrentSuperAdminUser
+):
+    if bugfix_jobs.sync_mode() != "database":
+        raise HTTPException(409, "当前环境由部署配置控制 Bugfix 同步")
+    # FastAPI's default validation errors include the rejected input.
+    token = None
+    try:
+        if request.method == "PUT":
+            body = await request.json()
+            if not isinstance(body, dict) or not isinstance(body.get("token"), str):
+                raise ValueError
+            token = body["token"]
+        await store_bugfix_token(db, token)
+        if token is None:
+            await db.commit()
+            return {"status": "unset"}
+        if await bugfix_jobs.submit(db, bugfix_jobs.SYNC):
+            return {"status": "pending"}
+    except ValueError:
+        raise HTTPException(400, "请输入有效的 Fine-grained PAT") from None
+    except Exception:
+        # A database exception may include bound ciphertext. Keep it out of get_db logs.
+        raise HTTPException(503, "Bugfix 凭据操作失败，请检查数据库和任务队列") from None
+    # get_db rolls back the pending replacement along with the rejected queue insert.
+    raise HTTPException(409, "已有同步任务，请在任务结束后更新，原凭据未变")
 
 
 @router.get("/github/tokens")

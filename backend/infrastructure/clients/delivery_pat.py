@@ -10,6 +10,10 @@ def read(path: str) -> bytes:
         raise ValueError("Missing delivery token file")
     with open(path, "rb") as stream:
         raw = stream.read(513)
+    return validate(raw)
+
+
+def validate(raw: bytes) -> bytes:
     if len(raw) > 512 or not re.fullmatch(rb"github_pat_[A-Za-z0-9_]+(?:\r?\n)?", raw):
         raise ValueError("Invalid delivery token file")
     return raw.rstrip(b"\r\n")
