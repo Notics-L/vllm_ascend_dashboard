@@ -84,6 +84,19 @@ const ANALYSIS_CONFIDENCE_ZH: Record<string, string> = {
   low: '低置信度',
 }
 
+function isActiveRunStatus(status: string | null | undefined): boolean {
+  return ['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(
+    (status || '').toLowerCase(),
+  )
+}
+
+function hasActiveBatch(batch: LineageBatch): boolean {
+  return (
+    isActiveRunStatus(batch.build_run.status)
+    || (batch.smoke_runs ?? []).some((smoke) => isActiveRunStatus(smoke.status))
+  )
+}
+
 function ImageVersionCard({
   image,
   singleLine = false,
@@ -942,16 +955,31 @@ export default function ImageBuildArchivePanel({
     queryKey: ['image-build-monitor-lineage', days],
     queryFn: () => getLineage(days),
     enabled: mode === 'overview',
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => {
+      const groups = query.state.data?.items ?? []
+      const hasActive = groups.some((group) =>
+        group.batches.some((batch) => hasActiveBatch(batch)),
+      )
+      return hasActive ? 60_000 : 180_000
+    },
   })
   const archivesQuery = useQuery({
     queryKey: ['image-build-monitor-archives', archivePage, archivePageSize],
     queryFn: () => listArchives({ page: archivePage, page_size: archivePageSize }),
     enabled: mode === 'archives',
+    refetchOnWindowFocus: true,
   })
   const historyQuery = useQuery({
     queryKey: ['image-build-monitor-history', historyPage, historyPageSize],
     queryFn: () => getImageBuildHistory({ page: historyPage, page_size: historyPageSize }),
     enabled: mode === 'history',
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? []
+      const hasActive = items.some((item) => hasActiveBatch(item.batch))
+      return hasActive ? 60_000 : 180_000
+    },
   })
 
   const overviewItems = useMemo(() => {
