@@ -50,7 +50,6 @@ import {
   useSystemConfig,
   useSystemStatus,
   useUpdateAppConfig,
-  useUpdateGitHubConfig,
   useUpdateGitHubOAuthConfig,
   useAddGitHubToken,
   useDeleteGitHubToken,
@@ -1148,7 +1147,6 @@ function SystemConfig() {
   )
 
   const updateAppMutation = useUpdateAppConfig()
-  const updateGitHubMutation = useUpdateGitHubConfig()
   const addGitHubTokenMutation = useAddGitHubToken()
   const deleteGitHubTokenMutation = useDeleteGitHubToken()
   const updateGitHubOAuthMutation = useUpdateGitHubOAuthConfig()
@@ -1517,20 +1515,6 @@ function SystemConfig() {
       },
       onError: (error) => {
         message.error(responseErrorText(error) || '删除 Token 失败')
-      },
-    })
-  }
-
-  // 清除 GitHub Token（回退到 .env 启动值）
-  const handleClearGitHubToken = () => {
-    updateGitHubMutation.mutate({ clear_token: true }, {
-      onSuccess: (data: { message: string }) => {
-        message.success(data.message)
-        setIsGitHubConfigModalOpen(false)
-        queryClient.invalidateQueries({ queryKey: ['system-config'] })
-      },
-      onError: (error) => {
-        message.error(responseErrorText(error) || '清除失败')
       },
     })
   }

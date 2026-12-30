@@ -994,6 +994,28 @@ export default function ImageBuildArchivePanel({
     )
   }, [lineageQuery.data?.items, mode])
 
+  const overviewBranchGroups = useMemo(() => {
+    const grouped = new Map<string, Array<{ group: LineageGroup; batch: LineageBatch }>>()
+    for (const item of overviewItems) {
+      const branch = item.batch.branch || 'main'
+      const items = grouped.get(branch) ?? []
+      items.push(item)
+      grouped.set(branch, items)
+    }
+    return Array.from(grouped.entries())
+      .sort(([left], [right]) => {
+        const rank = (branch: string) => (branch === 'main' ? 0 : branch.startsWith('releases/') ? 1 : 2)
+        return rank(left) - rank(right) || left.localeCompare(right)
+      })
+      .map(([branch, items]) => [
+        branch,
+        [...items].sort((left, right) => (
+          left.group.workflow_name.localeCompare(right.group.workflow_name)
+          || (right.batch.build_run.created_at || '').localeCompare(left.batch.build_run.created_at || '')
+        )),
+      ] as const)
+  }, [overviewItems])
+
   const latestDate = overviewItems[0]?.batch.archive_date || ''
   const today = dayjs().format('YYYY-MM-DD')
   const archiveItems = archivesQuery.data?.items ?? []
@@ -1052,13 +1074,21 @@ export default function ImageBuildArchivePanel({
           {lineageQuery.isLoading ? (
             <div style={{ padding: '32px 0', textAlign: 'center' }}><Spin /></div>
           ) : overviewItems.length ? (
-            overviewItems.map(({ group, batch }, index) => (
-              <BatchCard
-                key={`${group.build_target_id}-${batch.build_run.github_run_id}`}
-                group={group}
-                batch={batch}
-                defaultOpen={index === 0}
-              />
+            overviewBranchGroups.map(([branch, items], branchIndex) => (
+              <div key={branch} style={{ marginBottom: 16 }}>
+                <Space size={8} style={{ margin: '4px 0 12px' }}>
+                  <Text strong>{branch}</Text>
+                  <Tag>{items.length} 个构建批次</Tag>
+                </Space>
+                {items.map(({ group, batch }, index) => (
+                  <BatchCard
+                    key={`${group.build_target_id}-${batch.build_run.github_run_id}`}
+                    group={group}
+                    batch={batch}
+                    defaultOpen={branchIndex === 0 && index === 0}
+                  />
+                ))}
+              </div>
             ))
           ) : (
             <Empty description="所选时间范围内暂无镜像构建记录" />
