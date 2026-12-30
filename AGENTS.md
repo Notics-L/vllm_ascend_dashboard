@@ -26,6 +26,23 @@
 - 修改建表初始化步骤时，同步检查依赖该流程的测试替身；对新增步骤验证连接、参数及必要的执行顺序，保留原有保护性断言。涉及存量表或授权的迁移还需验证重复运行及数据保留。
 - 修改上述流程后，在 `backend` 目录运行 `uv run pytest ../tests/unit/test_architecture_boundaries.py ../tests/unit/test_notification_schema_migration.py -q` 和相关模块测试。
 
+## 前端 UI 与视觉开发规范
+
+涉及前端页面、组件、样式或图表改动前，先查阅以下现行设计规范（均位于 `docs/current/`）：
+
+- **[看板色彩设计规范](docs/current/color-design-spec.md)**：Ascend Tech 色系、三层语义 Token（Fill / Ink / Surface）、Light / `realDark` / 6 套 Ascend 主题色、KPI 克制用色原则与 WCAG 2.1 对比度要求。
+- **[看板按钮设计规范](docs/current/button-design-spec.md)**：晴朗亮蓝纯平主按钮、三档统一尺寸（`sm 28px / md 32px / lg 40px`）、字重分层（实心/危险/选中 `500`，常规/文本 `400`）、双汉字间距归零与四级语义状态。
+- **[数据可视化设计规范](docs/current/data-viz-spec.md)**：10 类图表选型标准、反模式禁令、页面视觉节奏与防单调规则、共享微原语（`frontend/src/components/charts/primitives/`）及 `EChartBox`。
+- 早期布局参考 [ui_design.md](docs/current/ui_design.md) 仅作历史背景；色彩、按钮与图表规范一律以上述三份文档为准。
+
+### 前端开发硬性红线
+
+1. **消费单一数据源，禁止硬编码。** 颜色、圆角、阴影与按钮尺寸必须复用 `frontend/src/stripe-design.css` Token 与 `frontend/src/components/appearance.ts` 主题配置，图表必须通过 `useChartPalette()` / `useChartTheme()` 取色；禁止在业务 CSS 中散落硬编码色值或自定义非标按钮高度（如 `24/30/36/46px`）与 `600/700` 字重。
+2. **混色与性能红线。** 动态派生色统一使用 `color-mix(in oklab, ...)`，**禁止** `color-mix(in srgb, ...)` 与中性色 `in oklch`；**禁止**新增 `backdrop-filter`、`transition: all`、旧版按钮渐变/高光斜角、悬浮位移/缩放弹跳，以及使用 `!important` 覆盖 `.ant-btn`。
+3. **布局与克制原则。** 列表/表格页优先复用单视口内滚布局（`.ws-viewport-page`，定义于 `frontend/src/components/common.css`），保持筛选区与底部分页固定、仅表格内部滚动；避免堆砌冗余提示横幅，常规计数类 KPI 使用克制主色（`.ws-kpi-item--quiet`），不滥用红绿高亮。
+4. **双主题与无障碍必检。** 所有改动必须同时适配 Light、`realDark`、6 套 Ascend 主题色、`:focus-visible` 与 `@media (forced-colors: active)`；禁止仅靠颜色区分状态。
+5. **前端提交前验证。** 在 `frontend` 目录运行相关单测（`pnpm test`）、代码检查（`pnpm lint`）与构建（`pnpm build`），并在本地页面核对亮暗双主题渲染效果。
+
 ## 生产环境部署红线
 
 ### 绝对禁止的操作
@@ -72,6 +89,7 @@ uv run uvicorn api.main:app --reload  # 开发服务器
 cd frontend
 pnpm install               # 安装依赖
 pnpm dev                   # 开发服务器
+pnpm test                  # 运行单元测试
 pnpm build                 # 构建生产版本
 pnpm lint                  # 代码检查
 ```

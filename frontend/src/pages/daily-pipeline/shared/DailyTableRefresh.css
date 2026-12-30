@@ -45,18 +45,25 @@
   }
 }
 
-.daily-table-refresh-button.ant-btn {
+.daily-table-refresh-button.ant-btn.ant-btn-text {
   color: var(--text-tertiary);
 }
 
 .daily-table-refresh-action .daily-table-refresh-button.ant-btn {
-  width: 30px;
-  height: 30px;
+  width: var(--btn-height-sm);
+  min-width: var(--btn-height-sm);
+  height: var(--btn-height-sm);
+  border-radius: var(--btn-radius-sm);
 }
 
-.daily-table-refresh-button.ant-btn:not(:disabled):hover,
-.daily-table-refresh-button.ant-btn:not(:disabled):active {
-  color: var(--brand-700);
+.daily-table-refresh-button.ant-btn.ant-btn-text:not(:disabled):not(.ant-btn-disabled):hover {
+  color: var(--brand-text);
+  background: var(--btn-text-hover-bg);
+}
+
+.daily-table-refresh-button.ant-btn.ant-btn-text:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--brand-text);
+  background: var(--btn-text-active-bg);
 }
 
 .daily-table-refresh-layout:has(> .ant-table-wrapper > .ant-spin-nested-loading > .ant-spin-container > .ant-table-pagination .daily-table-pagination-total) > .daily-table-refresh-action {

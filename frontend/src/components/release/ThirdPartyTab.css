@@ -227,9 +227,14 @@
   margin-inline-end: 4px;
 }
 
-.tp-action-btn.ant-btn-text {
+.ant-btn.ant-btn-text.tp-action-btn {
   color: var(--brand-text, var(--brand-700));
   padding-inline: 6px;
+}
+
+.ant-btn.ant-btn-text.tp-action-btn:not(:disabled):not(.ant-btn-disabled):hover {
+  color: var(--brand-text, var(--brand-700));
+  background: var(--btn-link-hover-bg, var(--brand-50));
 }
 
 .tp-danger-action-btn.ant-btn-text {

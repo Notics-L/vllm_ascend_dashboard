@@ -26,18 +26,29 @@
 }
 
 .daily-cases-actions .ant-btn {
-  height: 28px;
-  padding-inline: 10px;
-  gap: 4px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 20px;
-  box-shadow: none;
+  height: var(--btn-height-sm);
+  gap: var(--btn-gap-sm);
+  border-radius: var(--btn-radius-sm);
+  font-size: var(--btn-fs-sm);
+  line-height: var(--btn-lh-sm);
+}
+
+.daily-cases-actions .ant-btn:not(.ant-btn-icon-only, .ant-btn-link) {
+  padding-inline: var(--btn-px-sm);
+}
+
+.daily-cases-actions .ant-btn.ant-btn-icon-only {
+  width: var(--btn-height-sm);
+  min-width: var(--btn-height-sm);
+  padding-inline: 0;
 }
 
 .daily-cases-actions .ant-btn .anticon {
-  font-size: 12px;
+  font-size: var(--btn-icon-sm);
+}
+
+.daily-cases-actions .ant-btn.ant-btn-icon-only .anticon {
+  font-size: var(--btn-only-icon-sm);
 }
 
 .daily-cases-pro-table .ant-pro-table-search {
@@ -62,16 +73,10 @@
 .daily-cases-pro-table .ant-pro-query-filter .ant-select-selection-item,
 .daily-cases-pro-table .ant-pro-query-filter .ant-select-selection-placeholder,
 .daily-cases-pro-table .ant-pro-query-filter .ant-select-selection-search-input,
-.daily-cases-pro-table .ant-pro-query-filter .ant-btn,
 .daily-cases-pro-table .ant-pro-query-filter a {
   font-family: inherit;
   font-size: 13px;
   font-weight: 400;
-}
-
-.daily-cases-pro-table .ant-pro-query-filter .ant-btn {
-  font-weight: 400;
-  box-shadow: none;
 }
 
 /* Let each filter size independently; the action buttons only use the space they need. */

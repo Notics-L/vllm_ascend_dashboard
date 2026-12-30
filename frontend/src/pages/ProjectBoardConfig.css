@@ -69,24 +69,26 @@
 }
 
 /* Feature toggle button in matrix table */
-.pbc-feature-toggle.ant-btn {
+:root .pbc-feature-toggle.ant-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: var(--btn-height-sm, 28px);
+  height: var(--btn-height-sm, 28px);
+  padding-inline: 6px;
   background-color: transparent;
   border: 1px solid transparent;
   box-shadow: none;
   cursor: pointer;
-  border-radius: 6px;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  border-radius: var(--btn-radius-sm, 6px);
 }
 
-.pbc-feature-toggle.ant-btn:hover {
-  background-color: var(--surface-subtle);
+:root .pbc-feature-toggle.ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
+  background-color: var(--btn-text-hover-bg, var(--surface-hover));
   border-color: var(--border-subtle);
 }
 
-.pbc-feature-toggle--unset.ant-btn {
+:root .pbc-feature-toggle--unset.ant-btn {
   color: var(--text-tertiary);
 }
 

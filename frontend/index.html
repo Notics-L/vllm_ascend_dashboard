@@ -22,6 +22,14 @@
             '#485c78': '#475569'
           }
           var palette = ['#1668dc', '#4f6bed', '#7c4dff', '#e02e3d', '#d97b00', '#475569']
+          var actionPalette = {
+            '#1668dc': '#2574f5',
+            '#4f6bed': '#5874f5',
+            '#7c4dff': '#885cff',
+            '#e02e3d': '#e83d4c',
+            '#d97b00': '#e5880b',
+            '#475569': '#526278',
+          }
           var theme = saved && saved.navTheme === 'realDark' ? 'realDark' : 'light'
           var rawAccent = saved && typeof saved.colorPrimary === 'string'
             ? (legacy[saved.colorPrimary.toLowerCase()] || saved.colorPrimary)
@@ -30,6 +38,7 @@
           var root = document.documentElement
           root.dataset.workspaceTheme = theme
           root.style.setProperty('--accent-base', accent)
+          root.style.setProperty('--action-base', actionPalette[accent] || '#2574f5')
         } catch (e) {
           // Ignore storage access errors in restricted environments.
         }

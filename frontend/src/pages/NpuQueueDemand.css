@@ -269,19 +269,6 @@
 }
 
 /* Section 02: Task queue timeline */
-.npu-demand-task-toolbar .npu-demand-toolbar-actions > .ant-btn {
-  border: 1px solid var(--border-strong);
-  color: var(--text-secondary);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-card);
-}
-
-.npu-demand-task-toolbar .npu-demand-toolbar-actions > .ant-btn:hover {
-  color: var(--brand-text, var(--brand-700));
-  background: var(--brand-50);
-  border-color: var(--brand-200);
-}
-
 .npu-demand-wait-slider {
   display: flex;
   align-items: center;
@@ -348,13 +335,21 @@
   box-shadow: var(--shadow-card);
 }
 
-.npu-demand-timeline-nav .ant-btn {
+.npu-demand-timeline-axis .npu-demand-timeline-nav .ant-btn {
+  width: var(--btn-height-sm, 28px);
+  min-width: var(--btn-height-sm, 28px);
+  height: var(--btn-height-sm, 28px);
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
   color: var(--text-secondary);
 }
 
-.npu-demand-timeline-nav .ant-btn:hover {
+.npu-demand-timeline-axis .npu-demand-timeline-nav .ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
   color: var(--brand-text, var(--brand-700));
   background: var(--brand-50);
+  border-color: transparent;
 }
 
 .npu-demand-timeline-row {
@@ -748,15 +743,15 @@
 
 .npu-demand-pool-expand {
   display: inline-grid;
-  width: 30px;
-  height: 30px;
+  width: var(--btn-height-sm, 28px);
+  height: var(--btn-height-sm, 28px);
   place-items: center;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--btn-radius-sm, 6px);
   background: transparent;
   color: var(--brand-text, var(--brand-700));
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--btn-only-icon-sm, 14px);
   transition: background-color var(--motion-fast, 120ms) ease;
 }
 
@@ -771,7 +766,7 @@
 }
 
 .npu-demand-pool-expand:focus-visible {
-  outline: 2px solid var(--brand-500);
+  outline: 2px solid var(--focus-ring, var(--brand-500));
   outline-offset: 2px;
 }
 
@@ -1100,7 +1095,7 @@
 }
 
 .npu-demand-cost-toggle button:focus-visible {
-  outline: 2px solid var(--brand-500);
+  outline: 2px solid var(--focus-ring, var(--brand-500));
   outline-offset: 3px;
 }
 
@@ -1294,11 +1289,10 @@
   box-shadow: var(--shadow-sm, var(--glass-shadow));
 }
 
-[data-workspace-theme="realDark"] .npu-demand-task-toolbar .npu-demand-toolbar-actions > .ant-btn:hover,
-[data-workspace-theme="realDark"] .npu-demand-timeline-nav .ant-btn:hover {
+[data-workspace-theme="realDark"] .npu-demand-timeline-axis .npu-demand-timeline-nav .ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
   color: var(--brand-text, var(--brand-700));
-  background: color-mix(in oklab, var(--brand-500) 16%, transparent);
-  border-color: color-mix(in oklab, var(--brand-500) 34%, transparent);
+  background: var(--brand-100);
+  border-color: transparent;
 }
 
 [data-workspace-theme="realDark"] .npu-demand-timeline-hover-card,

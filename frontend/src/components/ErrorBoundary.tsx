@@ -56,6 +56,7 @@ class ErrorBoundary extends Component<Props, State> {
 
       return (
         <div
+          className="ws-error-boundary"
           style={
             compact
               ? {
@@ -95,29 +96,15 @@ class ErrorBoundary extends Component<Props, State> {
               }
               extra={
                 <Space size={12}>
-                  <Button type="primary" onClick={this.handleReset}>
+                  <Button type="primary" autoInsertSpace={false} onClick={this.handleReset}>
                     重试
                   </Button>
                   {onGoHome ? (
-                    <Button
-                      onClick={this.handleGoHome}
-                      style={{
-                        color: 'var(--text-primary)',
-                        background: 'var(--surface-subtle)',
-                        borderColor: 'var(--border-strong)',
-                      }}
-                    >
+                    <Button onClick={this.handleGoHome}>
                       返回首页
                     </Button>
                   ) : (
-                    <Button
-                      href={resolvedHomeHref}
-                      style={{
-                        color: 'var(--text-primary)',
-                        background: 'var(--surface-subtle)',
-                        borderColor: 'var(--border-strong)',
-                      }}
-                    >
+                    <Button href={resolvedHomeHref}>
                       返回首页
                     </Button>
                   )}
