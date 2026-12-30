@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import sys
@@ -29,6 +30,8 @@ from infrastructure.persistence.models import (
     ImageBuildMonitorArchive,
     ImageBuildMonitorPublication,
     ImageBuildMonitorTarget,
+    ImageBuildRunAnalysis,
+    ReleaseBuildGroup,
     ReleaseBuildRun,
     ReleaseWorkflow,
 )
@@ -72,6 +75,30 @@ async def upsert(db: Any, model: Any, filters: dict[str, Any], values: dict[str,
 
 def _digest(seed: str) -> str:
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+def _demo_failure_analysis(
+    *,
+    headline: str,
+    root_cause: str,
+    failed_job: str,
+    error_signal: str,
+    evidence: list[str],
+    suggestions: list[str],
+    category: str = "dependency",
+) -> dict[str, Any]:
+    return {
+        "headline": headline,
+        "root_cause": root_cause,
+        "category": category,
+        "failed_job": failed_job,
+        "failed_step": "Build and push",
+        "error_signal": error_signal,
+        "evidence": evidence,
+        "suggestions": suggestions,
+        "confidence": "high",
+        "structured": True,
+    }
 
 
 def _demo_images(build_date: datetime) -> list[dict[str, Any]]:
@@ -353,6 +380,157 @@ async def seed_demo() -> None:
                     "images": images,
                     "smoke_summary": summary,
                     "archived_at": batch_utc + timedelta(hours=4),
+                },
+            )
+
+        failed_batches = [
+            {
+                "run_id": 990000201,
+                "local_time": build_local + timedelta(hours=3),
+                "commit": "73cd6bd9d" + "0" * 31,
+                "jobs": [
+                    "Build nightly-a5 (openeuler) / Base build image",
+                    "Build nightly-a5 (ubuntu) / Base build image",
+                    "Build nightly-a5 (openeuler) / Build nightly image",
+                    "Build nightly-a5 (ubuntu) / Build nightly image",
+                ],
+                "analysis": _demo_failure_analysis(
+                    headline="A5 基础镜像构建因 CANN 新包与 epilogue 接口不兼容失败",
+                    root_cause=(
+                        "四个 A5 基础镜像 Job 均在 `Dockerfile.a5` 的 "
+                        "`python3 -m pip install -e /vllm-workspace/vllm-ascend/` 处失败。"
+                        "编译自定义算子 `gmm_swiglu_oai_mx_quant_apt` 时，CANN 9.3.0.P036 "
+                        "内置头文件使用 `BlockEpilogue::ENABLE_SMOOTH_SCALE`，而仓库 "
+                        "`csrc/gmm/gmm_swiglu_oai_mx_quant/op_kernel/arch35/` 中的 "
+                        "`GmmSwigluOaiMxQuantEpilogue` 尚未定义该成员，随后 TBE 编译报错"
+                        "并导致 `pip install -e` 失败。本次分支相对最近成功提交引入了"
+                        " CANN ops-transformer 包版本升级，因此优先怀疑这次依赖版本变化。"
+                    ),
+                    failed_job="Build nightly-a5 (openeuler) / Base build image",
+                    error_signal=(
+                        "kernel_qgmm_swiglu_mx.h:414:46: error: no member named "
+                        "'ENABLE_SMOOTH_SCALE' in 'GmmSwigluOaiMxQuantEpilogue<...>'"
+                    ),
+                    evidence=[
+                        "四个 A5 基础镜像 / Nightly 镜像 Job 的失败步骤均为 `Build and push`，关键报错一致。",
+                        "日志显示 CANN 9.3.0.P036 头文件引用了 `BlockEpilogue::ENABLE_SMOOTH_SCALE`。",
+                        "日志末尾出现 `ERROR: Failed building editable for vllm-ascend`，pip 退出码为 1。",
+                        "本次提交中 Dockerfile.a5 的 ops-transformer 包版本发生变化，源码目录没有对应接口变更。",
+                    ],
+                    suggestions=[
+                        "先回退或固定 Dockerfile.a5 的 ops-transformer 包版本，确认 CANN 头文件与当前源码匹配。",
+                        "若必须升级 CANN 包，同步补齐 `GmmSwigluOaiMxQuantEpilogue` 的 `ENABLE_SMOOTH_SCALE` 接口实现。",
+                        "修复后在相同的 amd64/arm64 和 ubuntu/openEuler 组合上重跑失败的 A5 Job。",
+                    ],
+                ),
+            },
+            {
+                "run_id": 990000202,
+                "local_time": build_local - timedelta(days=1) + timedelta(hours=3),
+                "commit": "a9801b16c47" + "0" * 29,
+                "jobs": [
+                    "Build nightly-a3 (ubuntu) / Build nightly image",
+                    "Build nightly-a3 (openeuler) / Build nightly image",
+                ],
+                "analysis": _demo_failure_analysis(
+                    headline="A3 Nightly 镜像推送阶段因网络中断失败",
+                    root_cause=(
+                        "A3 的 Ubuntu 与 openEuler Nightly 构建均已完成本地构建，失败发生在"
+                        " `Build and push` 步骤的临时镜像仓库推送阶段。日志显示推送连接在"
+                        "上传 layer 时被重置，并出现多次 `TLS handshake timeout`，"
+                        "失败前后构建产物、编译步骤与单元测试均为成功，因此更符合网络波动"
+                        "而非代码编译问题。"
+                    ),
+                    failed_job="Build nightly-a3 (ubuntu) / Build nightly image",
+                    error_signal="failed to push image: TLS handshake timeout / connection reset by peer",
+                    evidence=[
+                        "A3 Ubuntu 和 openEuler 两个 Job 都在 `Build and push` 阶段失败，编译与测试步骤成功。",
+                        "失败日志包含 `TLS handshake timeout` 和 `connection reset by peer`。",
+                        "同一提交的 A2 构建成功，失败集中在镜像仓库网络连接阶段。",
+                    ],
+                    suggestions=[
+                        "等待镜像仓库网络恢复后重跑失败的 A3 Job 即可，无需重新修改代码。",
+                        "确认临时仓库地址和凭证配置在本次运行期间没有变更或过期。",
+                        "若同类错误重复出现，再检查 Runner 到镜像仓库的网络与代理配置。",
+                    ],
+                    category="infrastructure",
+                ),
+            },
+        ]
+        for failed in failed_batches:
+            failed_time = failed["local_time"].astimezone(UTC).replace(tzinfo=None)
+            failed_run = await upsert(
+                db,
+                ReleaseBuildRun,
+                {"workflow_id": build_wf.id, "github_run_id": failed["run_id"]},
+                {
+                    "run_attempt": 1,
+                    "status": "failure",
+                    "event": "workflow_dispatch",
+                    "display_title": "Nightly Image Build (with base)",
+                    "branch": "main",
+                    "commit_sha": failed["commit"],
+                    "created_at_remote": failed_time,
+                    "started_at_remote": failed_time + timedelta(minutes=1),
+                    "completed_at_remote": failed_time + timedelta(hours=1, minutes=20),
+                    "wall_duration": 4800,
+                    "num_jobs": 22,
+                    "conclusion_summary": json.dumps(
+                        {
+                            "total": 22,
+                            "success": 22 - len(failed["jobs"]),
+                            "failure": len(failed["jobs"]),
+                        },
+                        separators=(",", ":"),
+                    ),
+                },
+            )
+            for index, job_name in enumerate(failed["jobs"]):
+                await upsert(
+                    db,
+                    ReleaseBuildGroup,
+                    {"run_id": failed_run.id, "group_name": job_name},
+                    {
+                        "target": "a5" if failed["run_id"] == 990000201 else "a3",
+                        "os_name": "openeuler" if "openeuler" in job_name else "ubuntu",
+                        "phase": "Base" if "Base" in job_name else "Nightly",
+                        "status": "failure",
+                        "total_duration": 600 + index * 60,
+                        "architecture": "amd64" if index % 2 == 0 else "arm64",
+                        "sub_job_name": job_name,
+                        "steps_json": json.dumps(
+                            [
+                                {"name": "Prepare", "conclusion": "success"},
+                                {
+                                    "name": "Build and push",
+                                    "conclusion": "failure",
+                                    "number": 6,
+                                    "duration": 420,
+                                },
+                            ],
+                            separators=(",", ":"),
+                        ),
+                    },
+                )
+            await upsert(
+                db,
+                ImageBuildRunAnalysis,
+                {
+                    "target_id": build_target.id,
+                    "github_run_id": failed["run_id"],
+                    "run_attempt": 1,
+                },
+                {
+                    "release_workflow_id": build_wf.id,
+                    "status": "completed",
+                    "result": failed["analysis"],
+                    "raw_output": json.dumps(failed["analysis"], ensure_ascii=False),
+                    "error": None,
+                    "provider": "demo-agent",
+                    "model": "deepseek-v3.2-demo",
+                    "triggered_by": "system:image-monitor-auto",
+                    "created_at": failed_time + timedelta(hours=1, minutes=25),
+                    "updated_at": failed_time + timedelta(hours=1, minutes=28),
                 },
             )
 
