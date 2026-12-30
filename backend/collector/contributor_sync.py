@@ -16,6 +16,7 @@ contributor_profiles 宽表（每贡献者一行），并保留 ImageBuildPlan �
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -393,26 +394,39 @@ class ContributorSyncCollector:
             else:
                 if skipped:
                     logger.info("Skipped %d already-processed PRs from checkpoint", skipped)
-                # 先把最后一批日度明细落库，避免画像重建期间长事务继续膨胀
-                try:
-                    await self.db.commit()
-                except Exception as flush_exc:
-                    logger.warning("Final daily flush failed: %s", flush_exc)
+                # 画像最终合并前再次确认任务仍归当前执行者所有。部署或租约
+                # 回收后，旧进程不应继续提交画像，避免与新任务并发写入。
+                expired_owner = False
+                if self.cancel_check_func:
                     try:
-                        await self.db.rollback()
+                        expired_owner = bool(await self.cancel_check_func())
                     except Exception:
                         pass
-                processed_since_flush = 0
-                # 全量重建：在同一事务内清空并写入，commit 才一次性生效（原子化）
-                # commit_profiles=False 时，由调用方统一 commit（便于外层原子控制）
-                if full_resync:
-                    await self._rebuild_profiles(profiles, result, commit_on_success=commit_profiles)
-                    # 仅全量同步才清理窗口外的历史日度明细
-                    await self._cleanup_stale_daily()
+                if expired_owner:
+                    logger.warning("Sync owner lost before profile commit; aborting %s", self.repo_name)
+                    result.errors.append("CANCELLED before profile commit: task ownership lost")
+                    result.contributors_synced = 0
                 else:
-                    await self._merge_profiles(profiles, result, commit_on_success=commit_profiles)
-                # 同步完成：清除断点
-                await self._clear_checkpoint()
+                    # 先把最后一批日度明细落库，避免画像重建期间长事务继续膨胀
+                    try:
+                        await self.db.commit()
+                    except Exception as flush_exc:
+                        logger.warning("Final daily flush failed: %s", flush_exc)
+                        try:
+                            await self.db.rollback()
+                        except Exception:
+                            pass
+                    processed_since_flush = 0
+                    # 全量重建：在同一事务内清空并写入，commit 才一次性生效（原子化）
+                    # commit_profiles=False 时，由调用方统一 commit（便于外层原子控制）
+                    if full_resync:
+                        await self._rebuild_profiles(profiles, result, commit_on_success=commit_profiles)
+                        # 仅全量同步才清理窗口外的历史日度明细
+                        await self._cleanup_stale_daily()
+                    else:
+                        await self._merge_profiles(profiles, result, commit_on_success=commit_profiles)
+                    # 同步完成：清除断点
+                    await self._clear_checkpoint()
 
         except Exception as e:
             logger.error("Contributor sync failed: %s", e, exc_info=True)
@@ -2030,6 +2044,32 @@ async def sync_contributors(
 
     async def _sync_single_repo(owner: str, repo: str, repo_idx: int, total: int) -> SyncResult:
         repo_key = f"{owner}/{repo}"
+        lock_name = "contributor_sync:" + hashlib.sha1(repo_key.encode("utf-8")).hexdigest()[:32]
+        lock_db = AsyncSessionLocal()
+        lock_acquired = False
+        try:
+            lock_result = await lock_db.execute(
+                text("SELECT GET_LOCK(:lock_name, 0)"),
+                {"lock_name": lock_name},
+            )
+            lock_acquired = int(lock_result.scalar() or 0) == 1
+            if not lock_acquired:
+                logger.warning("Another contributor sync is already running for %s", repo_key)
+                return SyncResult(errors=[f"Repo {repo_key}: 已有另一个同步任务正在执行"])
+            return await _sync_single_repo_core(owner, repo, repo_idx, total)
+        finally:
+            if lock_acquired:
+                try:
+                    await lock_db.execute(
+                        text("SELECT RELEASE_LOCK(:lock_name)"),
+                        {"lock_name": lock_name},
+                    )
+                except Exception as exc:
+                    logger.warning("Failed to release sync lock for %s: %s", repo_key, exc)
+            await lock_db.close()
+
+    async def _sync_single_repo_core(owner: str, repo: str, repo_idx: int, total: int) -> SyncResult:
+        repo_key = f"{owner}/{repo}"
         repo_base_pct = (repo_idx - 1) / total * 100 if total > 1 else 0
         repo_pct_range = 100 / total if total > 1 else 100
         repo_since = since_date
@@ -2154,7 +2194,7 @@ async def _sync_heartbeat_loop(
     record_id: int | None,
     *,
     interval_seconds: float = 20.0,
-    lease_seconds: int = 300,
+    lease_seconds: int = 600,
 ):
     """任务存活时持续刷新租约；进程退出后租约到期，后续触发可回收记录。"""
     if not record_id:
@@ -2174,8 +2214,8 @@ async def _sync_heartbeat_loop(
                         await db.commit()
                     elif rec and rec.status not in ("running", "pending", "cancelling"):
                         return
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Sync heartbeat update failed for record %s: %s", record_id, exc)
             await asyncio.sleep(interval_seconds)
     except asyncio.CancelledError:
         raise
@@ -2217,7 +2257,7 @@ async def sync_full_task_func(params: dict, tracker) -> dict:
                         rec.progress_percent = pct
                         rec.progress_message = msg
                         rec.heartbeat_at = now
-                        rec.lease_expires_at = now + timedelta(minutes=5)
+                        rec.lease_expires_at = now + timedelta(minutes=10)
                         await db.commit()
             except Exception:
                 pass
@@ -2234,7 +2274,7 @@ async def sync_full_task_func(params: dict, tracker) -> dict:
                     now = datetime.now(UTC)
                     rec.progress_message = msg[:500]
                     rec.heartbeat_at = now
-                    rec.lease_expires_at = now + timedelta(minutes=5)
+                    rec.lease_expires_at = now + timedelta(minutes=10)
                     await db.commit()
         except Exception:
             pass
@@ -2278,7 +2318,7 @@ async def sync_full_task_func(params: dict, tracker) -> dict:
             try:
                 async with _SL() as db:
                     rec = await db.get(_CSR, record_id)
-                    if rec:
+                    if rec and rec.status not in ("cancelled", "cancelling"):
                         rec.status = "failed"
                         rec.errors = [f"Sync failed: {e}"]
                         rec.completed_at = datetime.now(UTC)
@@ -2299,7 +2339,7 @@ async def sync_full_task_func(params: dict, tracker) -> dict:
                     rec.errors = result.errors or ["任务被用户取消"]
                     rec.completed_at = datetime.now(UTC)
                     rec.progress_message = "任务已取消"
-                elif rec and rec.status != "cancelled":
+                elif rec and rec.status in ("running", "pending"):
                     if not result.errors:
                         rec.status = "completed"
                     elif result.contributors_synced > 0:
@@ -2748,7 +2788,7 @@ async def backfill_daily_task_func(params: dict, tracker) -> None:
                         rec.progress_percent = pct
                         rec.progress_message = msg
                         rec.heartbeat_at = now
-                        rec.lease_expires_at = now + timedelta(minutes=5)
+                        rec.lease_expires_at = now + timedelta(minutes=10)
                         await db.commit()
             except Exception:
                 pass
@@ -2764,7 +2804,7 @@ async def backfill_daily_task_func(params: dict, tracker) -> None:
                     now = _dt.now(_UTC)
                     rec.progress_message = msg[:500]
                     rec.heartbeat_at = now
-                    rec.lease_expires_at = now + timedelta(minutes=5)
+                    rec.lease_expires_at = now + timedelta(minutes=10)
                     await db.commit()
         except Exception:
             pass
@@ -2807,7 +2847,7 @@ async def backfill_daily_task_func(params: dict, tracker) -> None:
             try:
                 async with _SL() as db:
                     rec = await db.get(_CSR, record_id)
-                    if rec:
+                    if rec and rec.status not in ("cancelled", "cancelling"):
                         rec.status = "failed"
                         rec.errors = [f"Daily backfill failed: {e}"]
                         rec.completed_at = _dt.now(_UTC)
@@ -2828,7 +2868,7 @@ async def backfill_daily_task_func(params: dict, tracker) -> None:
                     rec.errors = result.errors or ["任务被用户取消"]
                     rec.completed_at = _dt.now(_UTC)
                     rec.progress_message = "任务已取消"
-                elif rec and rec.status not in ("cancelled", "failed"):
+                elif rec and rec.status in ("running", "pending"):
                     rec.status = "completed" if not result.errors else "failed"
                     rec.contributors_synced = 0
                     rec.commits_classified = result.commits_classified

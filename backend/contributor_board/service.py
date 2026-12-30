@@ -772,7 +772,7 @@ class ContributorBoardService:
             progress_percent=0,
             progress_message="任务已创建",
             heartbeat_at=now,
-            lease_expires_at=now + timedelta(minutes=5),
+            lease_expires_at=now + timedelta(minutes=10),
             trigger_source=trigger_source,
             started_at=now,
         )
@@ -847,7 +847,7 @@ class ContributorBoardService:
             progress_percent=0,
             progress_message="日度明细补录已创建",
             heartbeat_at=now,
-            lease_expires_at=now + timedelta(minutes=5),
+            lease_expires_at=now + timedelta(minutes=10),
             trigger_source="api",
             started_at=now,
         )
