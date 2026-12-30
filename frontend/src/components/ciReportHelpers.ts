@@ -73,36 +73,64 @@ export function truncateText(text: string, max = 28): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
 
-export function buildWorkflowBranchOptions(
-  runBranches: Array<string | null | undefined>,
+export function buildReportBranchOptions(
+  primaryBranches: Array<string | null | undefined>,
   fallbackBranches: Array<string | null | undefined> = [],
-  selectedBranch = 'all',
+  selectedBranches: Array<string | null | undefined> = [],
 ): Array<{ label: string; value: string }> {
   const unique = new Set<string>()
-  for (const br of [...runBranches, ...fallbackBranches]) {
+  for (const br of [...primaryBranches, ...fallbackBranches, ...selectedBranches]) {
     const cleaned = (br || '').trim()
-    if (cleaned) unique.add(cleaned)
-  }
-  const cleanedSelected = (selectedBranch || '').trim()
-  if (cleanedSelected && cleanedSelected !== 'all') {
-    unique.add(cleanedSelected)
+    if (cleaned && cleaned.toLowerCase() !== 'all') unique.add(cleaned)
   }
   const sorted = Array.from(unique).sort((a, b) => {
     if (a === 'main' && b !== 'main') return -1
     if (b === 'main' && a !== 'main') return 1
     return a.localeCompare(b)
   })
+  return sorted.map((br) => ({ label: br, value: br }))
+}
+
+export function serializeBranchFilter(branches: Array<string | null | undefined>): string | null {
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const raw of branches) {
+    const cleaned = (raw || '').trim()
+    if (!cleaned) continue
+    const lowered = cleaned.toLowerCase()
+    if (lowered === 'all') return null
+    if (!seen.has(lowered)) {
+      seen.add(lowered)
+      normalized.push(cleaned)
+    }
+  }
+  return normalized.length > 0 ? normalized.join(',') : null
+}
+
+export function buildWorkflowBranchOptions(
+  runBranches: Array<string | null | undefined>,
+  fallbackBranches: Array<string | null | undefined> = [],
+  selectedBranch = 'all',
+): Array<{ label: string; value: string }> {
+  const selected = selectedBranch && selectedBranch !== 'all' ? [selectedBranch] : []
   return [
     { label: '全部分支', value: 'all' },
-    ...sorted.map((br) => ({ label: br, value: br })),
+    ...buildReportBranchOptions(runBranches, fallbackBranches, selected),
   ]
 }
 
 export function filterRunsByBranch<T extends { branch?: string | null }>(
   runs: T[],
-  selectedBranch: string,
+  selectedBranch: string | string[],
 ): T[] {
-  const target = (selectedBranch || '').trim().toLowerCase()
-  if (!target || target === 'all') return runs
-  return runs.filter((run) => (run.branch || '').trim().toLowerCase() === target)
+  const rawList = Array.isArray(selectedBranch) ? selectedBranch : [selectedBranch]
+  const targets = new Set<string>()
+  for (const raw of rawList) {
+    const cleaned = (raw || '').trim().toLowerCase()
+    if (!cleaned) continue
+    if (cleaned === 'all') return runs
+    targets.add(cleaned)
+  }
+  if (targets.size === 0) return runs
+  return runs.filter((run) => targets.has((run.branch || '').trim().toLowerCase()))
 }

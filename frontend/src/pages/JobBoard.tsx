@@ -9,8 +9,15 @@ import {
 } from '@ant-design/icons'
 import { BulletTrack, RangeWhisker } from '../components/charts/primitives'
 import { useJobStats, useHiddenJobsList } from '../hooks/useJobOwners'
+import { useDailyFailureProblemCategories } from '../hooks/useCI'
 import { useFailureAnalysisList } from '../hooks/useFailureAnalysis'
-import { PROBLEM_CATEGORY_MAP } from '../services/failureAnalysis'
+import { usePermissions } from '../hooks/usePermissions'
+import type { FailureAnalysis } from '../services/failureAnalysis'
+import {
+  buildProblemCategoryMetaMap,
+  DEFAULT_PROBLEM_CATEGORY_ITEMS,
+  resolveAnalysisCategoryDisplay,
+} from './dailyFailureHelpers'
 import { formatDuration, renderConclusionTag } from '../utils/ciRenderers'
 import { formatTimezone } from '../utils/timezone'
 import type { JobStats } from '../services/jobOwners'
@@ -70,8 +77,14 @@ function JobBoard() {
     workflow_name: workflowFilter.length > 0 ? workflowFilter[0] : undefined,
   })
 
+  const can = usePermissions()
   const { data: hiddenJobsList } = useHiddenJobsList()
   const { data: analysisData } = useFailureAnalysisList({ days_back: daysFilter === 'all' ? 90 : (daysFilter as number) })
+  const { data: problemCategoriesData } = useDailyFailureProblemCategories(can('ci.failure.read'))
+  const categoryMetaMap = useMemo(
+    () => buildProblemCategoryMetaMap(problemCategoriesData?.items ?? DEFAULT_PROBLEM_CATEGORY_ITEMS),
+    [problemCategoriesData?.items],
+  )
 
   // 构建隐藏 job 的集合
   const hiddenJobs = useMemo(
@@ -79,12 +92,14 @@ function JobBoard() {
     [hiddenJobsList],
   )
 
-  const categoryMap = new Map<string, string>()
+  const analysisByKey = new Map<string, FailureAnalysis>()
   if (analysisData?.items) {
     for (const item of analysisData.items) {
-      if (item.problem_category) {
+      if (item.problem_category || item.evidence_ledger) {
         const key = `${item.workflow_name}-${item.job_name}`
-        categoryMap.set(key, item.problem_category)
+        if (!analysisByKey.has(key)) {
+          analysisByKey.set(key, item)
+        }
       }
     }
   }
@@ -324,9 +339,8 @@ function JobBoard() {
       width: 100,
       render: (_: unknown, record: JobStats) => {
         const key = `${record.workflow_name}-${record.job_name}`
-        const category = categoryMap.get(key)
-        if (!category) return '—'
-        const catInfo = PROBLEM_CATEGORY_MAP[category] || { color: 'default', label: category }
+        const catInfo = resolveAnalysisCategoryDisplay(analysisByKey.get(key), categoryMetaMap, 'default').primary
+        if (!catInfo) return '—'
         return <Tag color={catInfo.color}>{catInfo.label}</Tag>
       },
     },

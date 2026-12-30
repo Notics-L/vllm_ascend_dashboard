@@ -1,6 +1,6 @@
 import { CIReportShare } from './CIReportShare'
 import { usePermissions } from '../hooks/usePermissions'
-import React, { useEffect, useState, type ReactNode } from 'react'
+import React, { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { LoadingState } from './LoadingFeedback'
 import { QueryFailure } from './QueryFailure'
 import { useDailyRefreshFeedback } from '../pages/daily-pipeline/shared/useDailyRefreshFeedback'
@@ -30,8 +30,13 @@ import {
   type FailureAnalysis,
 } from '../services/failureAnalysis'
 import { responseErrorText } from '../utils/requestError'
+import { useDailyFailureProblemCategories } from '../hooks/useCI'
 import {
-  CATEGORY_MAP,
+  buildProblemCategoryMetaMap,
+  DEFAULT_PROBLEM_CATEGORY_ITEMS,
+  resolveAnalysisCategoryDisplay,
+} from '../pages/dailyFailureHelpers'
+import {
   CONFIDENCE_MAP,
   derivePRDetails,
   deriveStructuredConclusion,
@@ -124,13 +129,19 @@ export const CIAnalysisDrawer: React.FC<CIAnalysisDrawerProps> = ({
     && (ledger.schema_version === 'ci-dsh-v1' || ledger.schema_version === 'ci-dsh-v2')
     && ledger.classification,
   )
+  const { data: problemCategoriesData } = useDailyFailureProblemCategories(open && can('ci.failure.read'))
+  const categoryMetaMap = useMemo(
+    () => buildProblemCategoryMetaMap(problemCategoriesData?.items ?? DEFAULT_PROBLEM_CATEGORY_ITEMS),
+    [problemCategoriesData?.items],
+  )
   const classification = isStructured ? ledger?.classification : undefined
   const localization = isStructured ? ledger?.localization : undefined
-  const categoryKey = classification?.category || currentAnalysis?.problem_category || ''
-  const categoryMeta = categoryKey ? (CATEGORY_MAP[categoryKey] || { label: categoryKey, color: 'blue' }) : null
-  const secondaryCategoryMetas = (classification?.secondary_categories || [])
-    .filter((key) => key && key !== categoryKey)
-    .map((key) => ({ key, ...(CATEGORY_MAP[key] || { label: key, color: 'default' }) }))
+  const resolvedCategories = useMemo(
+    () => resolveAnalysisCategoryDisplay(currentAnalysis, categoryMetaMap, 'blue'),
+    [categoryMetaMap, currentAnalysis],
+  )
+  const categoryMeta = resolvedCategories.primary
+  const secondaryCategoryMetas = resolvedCategories.secondary
 
   const conclusion = currentAnalysis
     ? deriveStructuredConclusion(classification, localization, ledger, currentAnalysis)

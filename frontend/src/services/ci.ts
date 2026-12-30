@@ -795,6 +795,7 @@ export interface DailyFailureDeletedPageResponse {
 }
 
 export interface DailyFailureProblemCategoryItem {
+  id?: string
   name: string
   color: string
   enabled: boolean
@@ -803,6 +804,7 @@ export interface DailyFailureProblemCategoryItem {
 export interface DailyFailureProblemCategoriesResponse {
   items: DailyFailureProblemCategoryItem[]
   updated_at: string | null
+  renamed_records?: number
 }
 
 export interface DailyFailureStats {

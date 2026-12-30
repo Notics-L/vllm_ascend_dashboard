@@ -163,12 +163,50 @@ def _extract_pr_number(url: str | None) -> int | None:
     return int(match[2]) if match else None
 
 
+def parse_branch_filters(branch: str | None) -> tuple[str, ...]:
+    """Parse single or comma-separated branch filter(s).
+
+    Empty strings or any token equal to ``"all"`` (case-insensitive) mean no
+    branch restriction and return an empty tuple.
+    """
+    if not branch:
+        return ()
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in branch.split(","):
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        lowered = cleaned.lower()
+        if lowered == "all":
+            return ()
+        if lowered not in seen:
+            seen.add(lowered)
+            result.append(cleaned)
+    return tuple(result)
+
+
+def is_report_all_green(
+    failures_data: list[dict[str, Any]],
+    summary: dict[str, Any],
+    case_stats: dict[str, Any],
+) -> bool:
+    """Return True only when runs/cases passed with zero workflow or case failures."""
+    if failures_data:
+        return False
+    if int(summary.get("failed_runs") or 0) > 0:
+        return False
+    if int(case_stats.get("failed") or 0) > 0:
+        return False
+    return int(summary.get("passed_runs") or 0) > 0 or int(case_stats.get("passed") or 0) > 0
+
+
 @dataclass(frozen=True)
 class ReportRequest:
     """Resolved report request: explicit window in UTC + optional filters.
 
-    branch: 过滤来源分支（DailyFailureRecord.source_branch / CIResult.branch）。
-             传 "all" 表示不过滤。
+    branch: 过滤来源分支（DailyFailureRecord.source_branch / CIResult.branch），
+             支持逗号分隔多选（如 ``main,releases/v0.34.0``）；传空或 ``"all"`` 表示不过滤。
     hardware: 过滤硬件。
     all_time: 为 True 时不限制起止时间窗口，聚合全部已保留记录。
     """
@@ -810,8 +848,9 @@ class CIDailyReportBuilder:
         else:
             win_start_dt, win_end_dt = start, end
 
+        parsed_branches = parse_branch_filters(request.branch)
         return {
-            "all_green": not failures_data,
+            "all_green": is_report_all_green(failures_data, summary, case_stats),
             "window": {
                 "start_beijing": format_beijing(win_start_dt),
                 "end_beijing": format_beijing(win_end_dt),
@@ -819,7 +858,7 @@ class CIDailyReportBuilder:
                 "end_date": format_beijing_date(win_end_dt),
                 "all_time": request.all_time,
                 "hardware": request.hardware,
-                "branch": request.branch,
+                "branch": ", ".join(parsed_branches) if parsed_branches else None,
                 "generated_at": format_beijing(request.generated_at or _now_shanghai()),
             },
             "summary": summary,
@@ -852,19 +891,20 @@ class CIDailyReportBuilder:
         if request.hardware:
             stmt = stmt.where(func.lower(CIResult.hardware) == request.hardware.lower())
         filter_by_custom_branch = False
-        if request.branch and request.branch != "all":
+        branch_filters = parse_branch_filters(request.branch)
+        if branch_filters:
             watch_config = await get_watch_config(self.db)
             if watch_config_has_custom_tracking_branches(watch_config):
                 filter_by_custom_branch = True
             else:
-                stmt = stmt.where(CIResult.branch.like(f"{request.branch}%"))
+                stmt = stmt.where(or_(*(CIResult.branch.like(f"{br}%") for br in branch_filters)))
         stmt = stmt.order_by(CIResult.started_at.desc())
         runs = list((await self.db.execute(stmt)).scalars().all())
         if not filter_by_custom_branch or not runs:
             return runs
 
         tracked_branch_map = await self._resolve_tracked_branch_map(runs)
-        branch_prefix = (request.branch or "").lower()
+        branch_prefixes = tuple(br.lower() for br in branch_filters)
         filtered: list[CIResult] = []
         for run in runs:
             effective_branch = (
@@ -872,7 +912,8 @@ class CIDailyReportBuilder:
                 or run.branch
                 or ""
             )
-            if effective_branch.lower().startswith(branch_prefix):
+            eff_lower = effective_branch.lower()
+            if any(eff_lower.startswith(prefix) for prefix in branch_prefixes):
                 filtered.append(run)
         return filtered
 
@@ -996,9 +1037,12 @@ class CIDailyReportBuilder:
                 DailyFailureRecord.report_date >= start_date,
                 DailyFailureRecord.report_date <= end_date,
             )
-        # 分支过滤在 SQL 层做（source_branch 直接存储在 record 上）
-        if request.branch and request.branch != "all":
-            stmt = stmt.where(DailyFailureRecord.source_branch.like(f"{request.branch}%"))
+        # 分支过滤在 SQL 层做（source_branch 直接存储在 record 上；支持逗号分隔多选）
+        branch_filters = parse_branch_filters(request.branch)
+        if branch_filters:
+            stmt = stmt.where(
+                or_(*(DailyFailureRecord.source_branch.like(f"{br}%") for br in branch_filters))
+            )
         records = list((await self.db.execute(stmt)).scalars().all())
         if deleted_run_ids:
             records = [rec for rec in records if rec.run_id not in deleted_run_ids]
@@ -2499,7 +2543,9 @@ class CIDailyReportBuilder:
         deleted_job_ids: set[tuple[int, int]] | None = None,
     ) -> dict[str, Any]:
         from services.ci_agent_evaluation import summarize_ci_evaluations
+        from services.problem_categories import resolve_special_category_names
 
+        code_names, unclassified_names = await resolve_special_category_names(self.db)
         stmt = select(CIAnalysisEvaluation)
         if not request.all_time:
             stmt = stmt.where(
@@ -2508,8 +2554,11 @@ class CIDailyReportBuilder:
             )
         if request.hardware:
             stmt = stmt.where(func.lower(CIAnalysisEvaluation.hardware) == request.hardware.lower())
-        if request.branch and request.branch != "all":
-            stmt = stmt.where(CIAnalysisEvaluation.branch.like(f"{request.branch}%"))
+        branch_filters = parse_branch_filters(request.branch)
+        if branch_filters:
+            stmt = stmt.where(
+                or_(*(CIAnalysisEvaluation.branch.like(f"{br}%") for br in branch_filters))
+            )
         rows = list((await self.db.execute(stmt)).scalars().all())
         if deleted_run_ids or deleted_job_ids:
             del_runs = deleted_run_ids or set()
@@ -2519,7 +2568,11 @@ class CIDailyReportBuilder:
                 for row in rows
                 if row.run_id not in del_runs and (row.run_id, row.job_id) not in del_jids
             ]
-        return summarize_ci_evaluations(rows)
+        return summarize_ci_evaluations(
+            rows,
+            code_names=code_names,
+            unclassified_names=unclassified_names,
+        )
 
     async def _query_filter_options(self) -> dict[str, list[str]]:
         run_hws = (
@@ -2548,7 +2601,10 @@ class CIDailyReportBuilder:
         ).scalars().all()
 
         hardwares = sorted({str(h).strip() for h in [*run_hws, *rec_hws] if h and str(h).strip()})
-        branches = sorted({str(b).strip() for b in [*run_brs, *rec_brs] if b and str(b).strip()})
+        branches = sorted(
+            {str(b).strip() for b in [*run_brs, *rec_brs] if b and str(b).strip()},
+            key=lambda name: (0 if name == "main" else 1, name),
+        )
         return {
             "hardwares": hardwares,
             "branches": branches,

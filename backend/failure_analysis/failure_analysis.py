@@ -601,9 +601,15 @@ class FailureAnalysisService:
             if api_err:
                 raise RuntimeError(f"LLM API error: {api_err}")
 
+            from services.problem_categories import resolve_ai_category_label
+
             structured, structured_ok = parse_ci_dsh_output(raw_content)
             storage_payload = build_storage_payload(structured, context=ci_context)
-            category_zh = category_to_zh(structured.category)
+            category_zh = await resolve_ai_category_label(
+                db,
+                structured.category,
+                fallback=category_to_zh(structured.category),
+            )
 
             analysis.analysis_status = "completed"
             analysis.analysis_phase = "completed"
@@ -613,7 +619,7 @@ class FailureAnalysisService:
             analysis.quality_status = "ok" if structured_ok else "degraded"
             analysis.quality_issues = [] if structured_ok else ["unstructured_output"]
             analysis.report_source = "ci-dsh"
-            analysis.problem_category = self._clip_db_text(category_zh, 20)
+            analysis.problem_category = self._clip_db_text(category_zh, 64)
             analysis.root_cause_summary = self._clip_db_text(
                 structured.headline or structured.summary, 500
             )

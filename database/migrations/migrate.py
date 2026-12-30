@@ -39,6 +39,9 @@ from database.migrations.add_nightly_case_pl import (
 from database.migrations.ci_analysis_evaluations import (
     run as migrate_ci_analysis_evaluations,
 )
+from database.migrations.widen_job_failure_analysis_problem_category import (
+    run as migrate_widen_job_failure_analysis_problem_category,
+)
 from database.migrations.simplify_nightly_test_cases import run as migrate_simplify_nightly_test_cases
 from database.migrations.daily_pipeline_case_counts import run as migrate_daily_case_counts
 from database.migrations.daily_pipeline_case_recommendation import run as migrate_daily_case_recommendation
@@ -309,6 +312,7 @@ async def migrate() -> None:
     await migrate_ci_workflow_watch_config()
     await migrate_ci_soft_delete()
     await migrate_ci_analysis_evaluations()
+    await migrate_widen_job_failure_analysis_problem_category()
     notifications_result = await migrate_notifications()
     await migrate_user_oauth_accounts()
     await migrate_user_avatars()
