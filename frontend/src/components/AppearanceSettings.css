@@ -1,8 +1,10 @@
 .appearance-control .appearance-button.ant-btn {
-  width: 36px;
-  height: 36px;
+  width: var(--btn-height-md);
+  min-width: var(--btn-height-md);
+  height: var(--btn-height-md);
   padding: 0;
-  font-size: 17px;
+  border-radius: var(--btn-radius-md);
+  font-size: var(--btn-only-icon-md);
 }
 
 .appearance-control .appearance-button.ant-btn:hover {
@@ -197,11 +199,6 @@
 }
 
 .app-shell .user-menu-trigger .user-avatar { background: var(--action-blue); }
-.app-shell .glass-action { background-color: var(--accent-base); box-shadow: var(--action-shadow); }
-.app-shell .ant-btn-primary:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost):hover {
-  background: var(--action-blue);
-  filter: brightness(1.07);
-}
 
 [data-workspace-theme="realDark"] .appearance-width .ant-segmented {
   background: var(--track-surface);

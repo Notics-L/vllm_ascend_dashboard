@@ -9,12 +9,12 @@ export const loadingTheme = {
 }
 
 export const palette = [
-  { key: 'blue', title: '昇腾蓝', color: '#1668dc' },
-  { key: 'indigo', title: '科技靛', color: '#4f6bed' },
-  { key: 'violet', title: '紫罗兰', color: '#7c4dff' },
-  { key: 'rose', title: '昇腾红', color: '#e02e3d' },
-  { key: 'orange', title: '琥珀金', color: '#d97b00' },
-  { key: 'slate', title: '石墨灰', color: '#475569' },
+  { key: 'blue', title: '昇腾蓝', color: '#1668dc', actionColor: '#2574f5' },
+  { key: 'indigo', title: '科技靛', color: '#4f6bed', actionColor: '#5874f5' },
+  { key: 'violet', title: '紫罗兰', color: '#7c4dff', actionColor: '#885cff' },
+  { key: 'rose', title: '昇腾红', color: '#e02e3d', actionColor: '#e83d4c' },
+  { key: 'orange', title: '琥珀金', color: '#d97b00', actionColor: '#e5880b' },
+  { key: 'slate', title: '石墨灰', color: '#475569', actionColor: '#526278' },
 ]
 
 /** Seamless migration map for users who saved pre-v2 accent hexes in localStorage. */
@@ -81,10 +81,14 @@ export function useAppearance() {
   }, [navTheme])
 
   useLayoutEffect(() => {
-    // Only touch --accent-base when the accent color actually changed.
+    // Only touch --accent-base / --action-base when the accent color actually changed.
     const root = document.documentElement
+    const actionColor = palette.find(item => item.color === colorPrimary)?.actionColor ?? palette[0].actionColor
     if (root.style.getPropertyValue('--accent-base').trim() !== colorPrimary) {
       root.style.setProperty('--accent-base', colorPrimary)
+    }
+    if (root.style.getPropertyValue('--action-base').trim() !== actionColor) {
+      root.style.setProperty('--action-base', actionColor)
     }
   }, [colorPrimary])
 
@@ -93,6 +97,7 @@ export function useAppearance() {
       const root = document.documentElement
       delete root.dataset.workspaceTheme
       root.style.removeProperty('--accent-base')
+      root.style.removeProperty('--action-base')
     }
   }, [])
 
@@ -114,10 +119,13 @@ export function workspaceTheme({
   const dark = navTheme === 'realDark'
   const algorithm = dark ? theme.darkAlgorithm : theme.defaultAlgorithm
   const colors = theme.getDesignToken({ algorithm, token: { colorPrimary } })
+  const lightColors = dark
+    ? theme.getDesignToken({ token: { colorPrimary } })
+    : colors
   // Filled buttons need a saturated accent, but text on dark glass needs a lighter tint.
   // AntD derives a palette from this value, so it must be a concrete color, not a CSS var().
   const foreground = dark
-    ? theme.getDesignToken({ token: { colorPrimary } }).colorPrimaryBorder
+    ? lightColors.colorPrimaryBorder
     : colors.colorPrimaryText
   return {
     inherit: !dark,
@@ -167,18 +175,50 @@ export function workspaceTheme({
       Spin: loadingTheme.Spin,
       Button: {
         ...loadingTheme.Button,
-        fontWeight: 600,
-        primaryShadow: 'var(--action-shadow)',
+        controlHeight: 32,
+        controlHeightSM: 28,
+        controlHeightLG: 40,
+        paddingInline: 14,
+        paddingInlineSM: 10,
+        paddingInlineLG: 18,
+        contentFontSize: 13,
+        contentFontSizeSM: 12,
+        contentFontSizeLG: 14,
+        contentLineHeight: 1.385,
+        contentLineHeightSM: 1.333,
+        contentLineHeightLG: 1.429,
+        onlyIconSize: 15,
+        onlyIconSizeSM: 14,
+        onlyIconSizeLG: 17,
+        iconGap: 6,
+        fontWeight: 400,
         borderRadius: 8,
         borderRadiusSM: 6,
-        ...(dark && {
-          defaultBg: '#253650',
-          defaultBorderColor: '#3f5575',
-          defaultColor: '#e4edf9',
-          defaultHoverBg: '#2e4363',
-          defaultHoverBorderColor: '#58749c',
-          defaultHoverColor: '#f5f9ff',
-        }),
+        borderRadiusLG: 10,
+        primaryShadow: 'var(--action-shadow)',
+        defaultShadow: 'var(--control-shadow)',
+        dangerShadow: 'var(--action-danger-shadow)',
+        defaultBg: dark ? '#253650' : '#ffffff',
+        defaultBorderColor: dark ? 'rgba(255, 255, 255, 0.17)' : '#cfdbe9',
+        defaultColor: dark ? '#e4edf9' : '#12233f',
+        defaultHoverBg: dark ? '#2e4363' : '#f2f6fc',
+        defaultHoverBorderColor: dark ? 'rgba(255, 255, 255, 0.28)' : '#a8bdd8',
+        defaultHoverColor: dark ? '#f5f9ff' : '#12233f',
+        defaultActiveBg: dark ? '#1e2d43' : '#edf2f8',
+        defaultActiveBorderColor: dark ? 'rgba(255, 255, 255, 0.22)' : '#94aecf',
+        defaultActiveColor: dark ? '#f5f9ff' : '#12233f',
+        textTextColor: dark ? '#c1cfe5' : '#415575',
+        textTextHoverColor: dark ? '#eef4ff' : '#12233f',
+        textTextActiveColor: dark ? '#eef4ff' : '#12233f',
+        textHoverBg: dark ? 'rgba(255, 255, 255, 0.07)' : '#f2f6fc',
+        colorBgTextActive: dark ? 'rgba(255, 255, 255, 0.11)' : '#edf2f8',
+        colorLink: dark ? foreground : lightColors.colorPrimaryTextActive,
+        colorLinkHover: dark ? '#e2edff' : colorPrimary,
+        colorLinkActive: dark ? lightColors.colorPrimaryTextHover : lightColors.colorPrimaryTextActive,
+        linkHoverBg: 'transparent',
+        borderColorDisabled: dark ? 'rgba(255, 255, 255, 0.09)' : '#e2e9f2',
+        colorBgContainerDisabled: dark ? 'rgba(255, 255, 255, 0.045)' : '#edf2f8',
+        colorTextDisabled: dark ? '#667a99' : '#5f718b',
       },
       Input: {
         ...(dark && {

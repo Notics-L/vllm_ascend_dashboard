@@ -16,7 +16,6 @@
 .daily-collection-table .ant-form-item-label > label,
 .daily-collection-table .ant-select,
 .daily-collection-table .ant-input,
-.daily-collection-table .ant-btn,
 .daily-collection-detail .ant-descriptions-item-label,
 .daily-collection-detail .ant-descriptions-item-content,
 .daily-collection-detail .ant-table,
@@ -31,11 +30,12 @@
   font-weight: 400;
 }
 
-.daily-collection-link.ant-btn {
+.daily-collection-link.ant-btn,
+.daily-cases-actions .daily-collection-link.ant-btn {
   height: auto;
   padding: 0;
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--btn-fs-md);
+  font-weight: var(--btn-weight-text);
 }
 
 .daily-collection-history-link {

@@ -64,6 +64,12 @@
 .bf-page .bf-link:hover {
   text-decoration: underline;
 }
+.bf-page .bf-link:focus-visible,
+.bf-areas button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .bf-page .bf-metrics {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr 1.22fr 1fr 1.45fr;
@@ -113,8 +119,8 @@
 }
 .bf-page [data-tone] {
   color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 7%, var(--surface-raised));
-  border: 1px solid color-mix(in srgb, var(--tone) 24%, transparent);
+  background: color-mix(in oklab, var(--tone) 7%, var(--surface-raised));
+  border: 1px solid color-mix(in oklab, var(--tone) 24%, transparent);
   border-radius: 6px;
   font-size: 12px;
   font-weight: 550;
@@ -157,6 +163,10 @@
 }
 .bf-tiles button[aria-pressed='true'] {
   box-shadow: inset 0 0 0 1px currentColor;
+}
+.bf-tiles button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .bf-page .ws-section-title > span[aria-live],
 .bf-areas span {
@@ -367,8 +377,8 @@
     gap: 6px;
   }
   .bf-actions .ant-btn {
-    padding-inline: 10px;
-    gap: 5px;
+    padding-inline: var(--btn-px-sm);
+    gap: var(--btn-gap-sm);
   }
   .bf-page .ws-section-card {
     padding: 12px;
@@ -434,6 +444,6 @@
 @container ws-scope (max-width: 380px) {
   .bf-actions .ant-btn {
     padding-inline: 8px;
-    font-size: 13px;
+    font-size: var(--btn-fs-sm);
   }
 }

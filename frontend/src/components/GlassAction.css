@@ -4,26 +4,43 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  height: 36px;
-  padding-inline: 16px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  font: 600 var(--fs-body)/1 var(--font-primary);
+  gap: var(--btn-gap-md);
+  height: var(--btn-height-md);
+  padding-inline: var(--btn-px-md);
+  border: 1px solid var(--action-blue);
+  border-radius: var(--btn-radius-md);
+  font: var(--btn-weight-solid) var(--btn-fs-md)/var(--btn-lh-md) var(--font-primary);
+  font-feature-settings: "ss01" on;
   white-space: nowrap;
   background: var(--action-blue);
   color: var(--on-accent);
   box-shadow: var(--action-shadow);
   cursor: pointer;
-  transition: background-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
+}
+.glass-action .anticon {
+  font-size: var(--btn-icon-md);
 }
 .glass-action:hover:not(:disabled) {
   background: var(--action-blue-hover);
+  border-color: var(--action-blue-hover);
 }
 .glass-action:active:not(:disabled) {
   background: var(--action-blue-active);
+  border-color: var(--action-blue-active);
+  box-shadow: none;
 }
-.glass-action:disabled { cursor: wait; opacity: .72; }
+.glass-action:disabled:not([aria-busy="true"]) {
+  cursor: not-allowed;
+  color: var(--btn-disabled-color);
+  background: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
+  box-shadow: none;
+}
+.glass-action[aria-busy="true"] {
+  cursor: wait;
+  opacity: 0.88;
+}
 .glass-action:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .glass-action .sr-only {
   position: absolute;

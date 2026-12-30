@@ -20,7 +20,7 @@
 }
 
 .login-card {
-  --control-height: 46px;
+  --control-height: var(--btn-height-lg, 40px);
   --field-gap: 24px;
   position: relative;
   isolation: isolate;
@@ -131,25 +131,33 @@
   justify-content: center;
   width: 100%;
   height: var(--control-height);
-  gap: 10px;
+  padding-inline: var(--btn-px-lg, 18px);
+  gap: var(--btn-gap-lg, 8px);
   cursor: pointer;
-  border: 0;
-  border-radius: var(--radius-md);
+  border: 1px solid var(--action-blue);
+  border-radius: var(--btn-radius-lg, 10px);
   color: var(--on-accent);
   background: var(--action-blue);
   box-shadow: var(--action-shadow);
   font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  transition: background-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
+  font-size: var(--btn-fs-lg, 14px);
+  line-height: var(--btn-lh-lg, 1.429);
+  font-weight: var(--btn-weight-solid, 500);
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
+}
+.login-card .login-submit-button .anticon {
+  font-size: var(--btn-icon-lg, 16px);
 }
 .login-card .login-submit-button:hover:not(:disabled) {
   background: var(--action-blue-hover);
+  border-color: var(--action-blue-hover);
 }
 .login-card .login-submit-button:active:not(:disabled) {
   background: var(--action-blue-active);
+  border-color: var(--action-blue-active);
+  box-shadow: none;
 }
-.login-card .login-submit-button:disabled { cursor: wait; opacity: .7; }
+.login-card .login-submit-button:disabled { cursor: wait; opacity: 0.88; }
 .login-card .login-submit-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 .login-register-row {
@@ -195,28 +203,35 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: var(--control-height);
-  gap: 10px;
+  height: var(--control-height, var(--btn-height-lg, 40px));
+  padding-inline: var(--btn-px-lg, 18px);
+  gap: var(--btn-gap-lg, 8px);
   cursor: pointer;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--control-border);
+  border-radius: var(--btn-radius-lg, 10px);
+  border: 1px solid var(--btn-default-border, var(--control-border));
   background: var(--control-surface, var(--surface-raised));
-  color: var(--text-primary);
+  color: var(--btn-default-color, var(--text-primary));
   font: inherit;
-  font-size: 15px;
-  font-weight: 500;
+  font-size: var(--btn-fs-lg, 14px);
+  line-height: var(--btn-lh-lg, 1.429);
+  font-weight: var(--btn-weight-default, 400);
   text-decoration: none;
   box-shadow: var(--control-shadow, none);
   transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease, opacity var(--motion-fast) ease;
 }
+.login-secondary-button .anticon {
+  font-size: var(--btn-icon-lg, 16px);
+}
 .login-secondary-button:hover:not(:disabled) {
-  border-color: var(--control-border-hover);
+  border-color: var(--btn-default-border-hover, var(--control-border-hover));
   background: var(--control-surface-hover, var(--surface-hover));
-  color: var(--text-primary);
+  color: var(--btn-default-hover-color, var(--text-primary));
   text-decoration: none;
 }
 .login-secondary-button:active:not(:disabled) {
-  background: var(--surface-active, var(--surface-subtle));
+  border-color: var(--btn-default-border-active, var(--control-border-hover));
+  background: var(--control-surface-active, var(--surface-sunken));
+  box-shadow: none;
 }
 .login-github-button:disabled {
   cursor: wait;

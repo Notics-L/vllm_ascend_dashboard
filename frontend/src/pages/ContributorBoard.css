@@ -308,7 +308,35 @@
 
 .cb-sort-btn--active.ant-btn {
   border-color: var(--brand-500);
+  background: var(--brand-50);
   color: var(--brand-text, var(--brand-700));
+  font-weight: var(--btn-weight-solid);
+}
+
+.cb-sort-btn--active.ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
+  border-color: var(--brand-500);
+  background: var(--brand-100);
+  color: var(--brand-text, var(--brand-700));
+}
+
+.cb-sort-btn--active.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  border-color: var(--brand-500);
+  background: var(--brand-100);
+  color: var(--brand-text, var(--brand-700));
+  box-shadow: none;
+}
+
+[data-workspace-theme="realDark"] .cb-sort-btn--active.ant-btn {
+  background: var(--brand-100);
+  border-color: var(--brand-500);
+  color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .cb-sort-btn--active.ant-btn:not(:disabled):not(.ant-btn-disabled):hover,
+[data-workspace-theme="realDark"] .cb-sort-btn--active.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  background: var(--brand-200);
+  border-color: var(--brand-500);
+  color: var(--brand-700);
 }
 
 .cb-sort-rules-list {
@@ -498,12 +526,39 @@
   background: var(--info-surface, var(--brand-50));
   border-color: var(--info-border, var(--brand-200));
   color: var(--brand-text, var(--brand-700));
+  font-weight: var(--btn-weight-solid);
 }
 
-.cb-accent-soft-btn.ant-btn:hover {
+.cb-accent-soft-btn.ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
   background: var(--brand-100);
   border-color: var(--brand-500);
   color: var(--brand-text, var(--brand-700));
+}
+
+.cb-accent-soft-btn.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  background: var(--brand-100);
+  border-color: var(--brand-500);
+  color: var(--brand-text, var(--brand-700));
+  box-shadow: none;
+}
+
+[data-workspace-theme="realDark"] .cb-accent-soft-btn.ant-btn {
+  background: var(--brand-100);
+  border-color: var(--accent-hover-border);
+  color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .cb-accent-soft-btn.ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
+  background: var(--brand-200);
+  border-color: var(--brand-500);
+  color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .cb-accent-soft-btn.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  background: var(--brand-200);
+  border-color: var(--brand-500);
+  color: var(--brand-700);
+  box-shadow: none;
 }
 
 /* Version History */
@@ -554,35 +609,55 @@
   margin-inline: 8px;
 }
 
-.cb-version-actions .ant-btn {
-  transition: color var(--motion-fast, 120ms) ease,
-    background-color var(--motion-fast, 120ms) ease,
-    border-color var(--motion-fast, 120ms) ease;
-}
-
-.cb-version-actions .cb-apply-btn {
+.cb-version-actions .cb-apply-btn.ant-btn {
   color: var(--brand-text, var(--brand-700));
   background: var(--info-surface, var(--brand-50));
   border-color: var(--info-border, var(--brand-200));
-  font-weight: 500;
+  font-weight: var(--btn-weight-solid);
 }
 
-.cb-version-actions .cb-apply-btn:hover {
+.cb-version-actions .cb-apply-btn.ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
   color: var(--brand-text, var(--brand-700));
   background: var(--brand-100);
   border-color: var(--brand-500);
 }
 
-.cb-version-actions .ant-btn-link {
-  border-radius: 6px;
+.cb-version-actions .cb-apply-btn.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--brand-text, var(--brand-700));
+  background: var(--brand-100);
+  border-color: var(--brand-500);
+  box-shadow: none;
+}
+
+[data-workspace-theme="realDark"] .cb-version-actions .cb-apply-btn.ant-btn {
+  background: var(--brand-100);
+  border-color: var(--accent-hover-border);
+  color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .cb-version-actions .cb-apply-btn.ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
+  background: var(--brand-200);
+  border-color: var(--brand-500);
+  color: var(--brand-700);
+}
+
+[data-workspace-theme="realDark"] .cb-version-actions .cb-apply-btn.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  background: var(--brand-200);
+  border-color: var(--brand-500);
+  color: var(--brand-700);
+  box-shadow: none;
+}
+
+.cb-version-actions .ant-btn.ant-btn-link {
+  border-radius: var(--btn-radius-sm);
   padding-inline: 6px;
   background: transparent;
 }
 
-.cb-version-actions .ant-btn-link:hover,
-.cb-version-actions .ant-btn-link:focus-visible {
+.cb-version-actions .ant-btn.ant-btn-link:not(:disabled):not(.ant-btn-disabled):hover,
+.cb-version-actions .ant-btn.ant-btn-link:not(:disabled):not(.ant-btn-disabled):focus-visible {
   color: var(--brand-text, var(--brand-700));
-  background: color-mix(in oklab, var(--brand-500) 10%, transparent);
+  background: var(--btn-link-hover-bg);
   border-color: transparent;
 }
 
@@ -787,7 +862,7 @@
   border: 1px solid var(--control-border, var(--border-subtle));
   background: var(--control-surface, var(--surface-subtle));
   color: var(--text-secondary);
-  font-weight: 400;
+  font-weight: var(--btn-weight-default);
   cursor: pointer;
   text-align: center;
   font-size: var(--fs-table, 13px);
@@ -801,11 +876,17 @@
   border-color: var(--control-border-hover, var(--border-strong));
 }
 
+.cb-cron-preset:focus-visible,
+.cb-cron-weekday:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .cb-cron-preset--active {
   border-color: var(--brand-500);
   background: var(--info-surface, var(--brand-50));
   color: var(--brand-text, var(--brand-700));
-  font-weight: 600;
+  font-weight: var(--btn-weight-solid);
 }
 
 .cb-cron-weekdays {
@@ -828,7 +909,7 @@
   border: 1px solid var(--control-border, var(--border-subtle));
   background: var(--control-surface, var(--surface-subtle));
   color: var(--text-tertiary);
-  font-weight: 400;
+  font-weight: var(--btn-weight-default);
   transition: border-color var(--motion-fast, 120ms) ease,
     background-color var(--motion-fast, 120ms) ease,
     color var(--motion-fast, 120ms) ease;
@@ -838,7 +919,14 @@
   border-color: var(--brand-500);
   background: var(--info-surface, var(--brand-50));
   color: var(--brand-text, var(--brand-700));
-  font-weight: 600;
+  font-weight: var(--btn-weight-solid);
+}
+
+[data-workspace-theme="realDark"] .cb-cron-preset--active,
+[data-workspace-theme="realDark"] .cb-cron-weekday--active {
+  border-color: var(--brand-500);
+  background: var(--brand-100);
+  color: var(--brand-700);
 }
 
 .cb-cron-time-row {

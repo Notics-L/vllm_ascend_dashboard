@@ -150,9 +150,32 @@ html { scroll-behavior: smooth; }
 .npu-occupancy-drawer-row { min-height: 52px; color: var(--text-primary); }
 .npu-occupancy-drawer-tasks { margin: 0 0 8px 14px; padding-left: 14px; border-left: 2px solid var(--brand-100); }
 .npu-occupancy-drawer-task { display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(150px, .7fr) 70px; gap: 12px; align-items: center; padding: 8px 0; color: var(--text-secondary); font-size: 13px; }
-.npu-occupancy-range-button.ant-btn, .npu-occupancy-refresh-button.ant-btn { position: relative; height: 36px; border: 0; border-radius: var(--radius-sm); color: var(--on-accent); background: var(--action-blue); box-shadow: var(--action-shadow); font-weight: 600; }
-.npu-occupancy-range-button.ant-btn { min-width: 132px; text-align: center !important; }
-.npu-occupancy-range-button.ant-btn:hover, .npu-occupancy-refresh-button.ant-btn:hover, .npu-occupancy-range-button.ant-btn:focus, .npu-occupancy-refresh-button.ant-btn:focus { color: var(--on-accent) !important; background: var(--action-blue-hover) !important; }
+.npu-occupancy-range-button.ant-btn,
+.npu-occupancy-refresh-button.ant-btn {
+  position: relative;
+  height: var(--btn-height-md);
+  border-color: var(--action-blue);
+  border-radius: var(--btn-radius-md);
+  color: var(--on-accent);
+  background: var(--action-blue);
+  box-shadow: var(--action-shadow);
+  font-weight: var(--btn-weight-solid);
+}
+.npu-occupancy-range-button.ant-btn { min-width: 132px; text-align: center; }
+:root .npu-occupancy-range-button.ant-btn:not(:disabled):not(.ant-btn-disabled):hover,
+:root .npu-occupancy-refresh-button.ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
+  color: var(--on-accent);
+  background: var(--action-blue-hover);
+  border-color: var(--action-blue-hover);
+  box-shadow: var(--action-shadow);
+}
+:root .npu-occupancy-range-button.ant-btn:not(:disabled):not(.ant-btn-disabled):active,
+:root .npu-occupancy-refresh-button.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--on-accent);
+  background: var(--action-blue-active);
+  border-color: var(--action-blue-active);
+  box-shadow: none;
+}
 .npu-occupancy-timeline { font-size: 12px; color: var(--text-secondary); }
 .npu-occupancy-timeline-axis { display: grid; grid-template-columns: 192px minmax(40px, 1fr) minmax(80px, 2fr) minmax(80px, 2fr) minmax(40px, 1fr); color: var(--text-tertiary); border-bottom: 1px solid var(--border-subtle); padding-bottom: 8px; font-variant-numeric: tabular-nums; }
 .npu-occupancy-timeline-axis span:first-child { padding-right: 12px; }
@@ -445,22 +468,363 @@ html { scroll-behavior: smooth; }
   overscroll-behavior: contain;
 }
 
-:is(.app-shell, .ant-modal, .ant-drawer) .ant-btn-primary:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost) {
+/* ============================================================================
+   Unified Button Design System (docs/current/button-design-spec.md)
+   ============================================================================ */
+
+/* Neutralize AntD's automatic wide letter-spacing on 2-Chinese-char buttons ("重试"/"保存"/"取消"/"查询") */
+:root .ant-btn.ant-btn-two-chinese-chars::first-letter {
+  letter-spacing: normal;
+}
+
+:root .ant-btn.ant-btn-two-chinese-chars > *:not(.anticon) {
+  margin-inline-end: 0;
+  letter-spacing: normal;
+}
+
+/* Shared button typography & <a> parity */
+html .ant-btn {
+  font-family: var(--font-primary);
+  font-feature-settings: "ss01" on;
+}
+
+html a.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+/* 3-tier size scale (sm=28px / md=32px / lg=40px), exempting Input.Search attached buttons */
+html .ant-btn:where(:not(.ant-btn-sm, .ant-btn-lg, .ant-input-search-button)) {
+  height: var(--btn-height-md);
+  padding-block: 0;
+  padding-inline: var(--btn-px-md);
+  gap: var(--btn-gap-md);
+  font-size: var(--btn-fs-md);
+  line-height: var(--btn-lh-md);
+}
+
+html .ant-btn:where(:not(.ant-btn-sm, .ant-btn-lg, .ant-btn-circle, .ant-btn-round, .ant-input-search-button)) {
+  border-radius: var(--btn-radius-md);
+}
+
+html .ant-btn:where(:not(.ant-btn-sm, .ant-btn-lg, .ant-btn-icon-only, .ant-input-search-button)) > :where(.ant-btn-icon, .anticon) {
+  font-size: var(--btn-icon-md);
+}
+
+html .ant-btn-sm:where(:not(.ant-input-search-button)) {
+  height: var(--btn-height-sm);
+  padding-block: 0;
+  padding-inline: var(--btn-px-sm);
+  gap: var(--btn-gap-sm);
+  font-size: var(--btn-fs-sm);
+  line-height: var(--btn-lh-sm);
+}
+
+html .ant-btn-sm:where(:not(.ant-btn-circle, .ant-btn-round, .ant-input-search-button)) {
+  border-radius: var(--btn-radius-sm);
+}
+
+html .ant-btn-sm:where(:not(.ant-btn-icon-only, .ant-input-search-button)) > :where(.ant-btn-icon, .anticon) {
+  font-size: var(--btn-icon-sm);
+}
+
+html .ant-btn-lg:where(:not(.ant-input-search-button)) {
+  height: var(--btn-height-lg);
+  padding-block: 0;
+  padding-inline: var(--btn-px-lg);
+  gap: var(--btn-gap-lg);
+  font-size: var(--btn-fs-lg);
+  line-height: var(--btn-lh-lg);
+}
+
+html .ant-btn-lg:where(:not(.ant-btn-circle, .ant-btn-round, .ant-input-search-button)) {
+  border-radius: var(--btn-radius-lg);
+}
+
+html .ant-btn-lg:where(:not(.ant-btn-icon-only, .ant-input-search-button)) > :where(.ant-btn-icon, .anticon) {
+  font-size: var(--btn-icon-lg);
+}
+
+/* Lightweight horizontal padding for link buttons (low specificity so page inline-link rules win) */
+html .ant-btn:where(.ant-btn-variant-link, .ant-btn-link):where(:not(.ant-btn-icon-only)) {
+  padding-inline: 4px;
+}
+
+/* Square icon-only parity across all 3 tiers */
+html .ant-btn.ant-btn-icon-only:where(:not(.ant-btn-sm, .ant-btn-lg, .ant-input-search-button)) {
+  width: var(--btn-height-md);
+  min-width: var(--btn-height-md);
+  padding-inline: 0;
+}
+
+html .ant-btn.ant-btn-icon-only:where(:not(.ant-btn-sm, .ant-btn-lg, .ant-input-search-button)) .anticon {
+  font-size: var(--btn-only-icon-md);
+}
+
+html .ant-btn-sm.ant-btn-icon-only:where(:not(.ant-input-search-button)) {
+  width: var(--btn-height-sm);
+  min-width: var(--btn-height-sm);
+  padding-inline: 0;
+}
+
+html .ant-btn-sm.ant-btn-icon-only:where(:not(.ant-input-search-button)) .anticon {
+  font-size: var(--btn-only-icon-sm);
+}
+
+html .ant-btn-lg.ant-btn-icon-only:where(:not(.ant-input-search-button)) {
+  width: var(--btn-height-lg);
+  min-width: var(--btn-height-lg);
+  padding-inline: 0;
+}
+
+html .ant-btn-lg.ant-btn-icon-only:where(:not(.ant-input-search-button)) .anticon {
+  font-size: var(--btn-only-icon-lg);
+}
+
+html .ant-btn.ant-btn-round.ant-btn:where(:not(.ant-input-search-button)) {
+  border-radius: var(--radius-pill);
+}
+
+/* Space.Compact buttons paired with inputs stretch seamlessly to match adjacent input height */
+html .ant-space-compact:has(.ant-input, .ant-input-affix-wrapper, .ant-select, .ant-picker) > .ant-btn:where(:not(.ant-btn-sm, .ant-btn-lg)) {
+  height: auto;
+  min-height: var(--btn-height-md);
+  align-self: stretch;
+}
+
+html .ant-space-compact:has(.ant-input, .ant-input-affix-wrapper, .ant-select, .ant-picker) > .ant-btn.ant-btn-icon-only:where(:not(.ant-btn-sm, .ant-btn-lg)) {
+  width: auto;
+  min-width: var(--btn-height-md);
+  aspect-ratio: 1;
+}
+
+/* Active pill / toggle button weight */
+html .ant-btn:where(.is-active, [aria-pressed="true"]) {
+  font-weight: var(--btn-weight-solid);
+}
+
+/* Tier 1: Primary Solid (Option A flat bright cobalt across workspace, portals & ErrorBoundary) */
+:root .ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost) {
+  color: var(--on-accent);
   background: var(--action-blue);
-  border-color: transparent;
+  border-color: var(--action-blue);
   box-shadow: var(--action-shadow);
+  font-weight: var(--btn-weight-solid);
 }
 
-:is(.app-shell, .ant-modal, .ant-drawer) .ant-btn-primary:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost):hover,
-.app-shell.ant-pro-layout .ant-btn-primary:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost):hover {
+:root .ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost):hover {
+  color: var(--on-accent);
   background: var(--action-blue-hover);
+  border-color: var(--action-blue-hover);
+  box-shadow: var(--action-shadow);
   filter: none;
 }
 
-.app-shell .ant-btn-primary:active:not(:disabled) {
+:root .ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost):active {
+  color: var(--on-accent);
   background: var(--action-blue-active);
+  border-color: var(--action-blue-active);
+  box-shadow: none;
   filter: none;
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 18%);
+}
+
+/* Tier 2: Default / Secondary active shadow release & outside-shell fallback (e.g. top-level ErrorBoundary) */
+html .ant-btn-color-default:where(.ant-btn-variant-outlined, .ant-btn-variant-dashed):where(:not(:disabled, .ant-btn-disabled, .ant-btn-background-ghost)):active {
+  box-shadow: none;
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-default:is(.ant-btn-variant-outlined, .ant-btn-variant-dashed):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost) {
+  color: var(--btn-default-color);
+  background: var(--control-surface);
+  border-color: var(--btn-default-border);
+  box-shadow: var(--control-shadow);
+  font-weight: var(--btn-weight-default);
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-default:is(.ant-btn-variant-outlined, .ant-btn-variant-dashed):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost):hover {
+  color: var(--btn-default-hover-color);
+  background: var(--control-surface-hover);
+  border-color: var(--btn-default-border-hover);
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-default:is(.ant-btn-variant-outlined, .ant-btn-variant-dashed):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost):active {
+  color: var(--btn-default-hover-color);
+  background: var(--control-surface-active);
+  border-color: var(--btn-default-border-active);
+  box-shadow: none;
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-default.ant-btn-variant-text:not(:disabled):not(.ant-btn-disabled) {
+  color: var(--text-secondary);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-weight: var(--btn-weight-text);
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-default.ant-btn-variant-text:not(:disabled):not(.ant-btn-disabled):hover {
+  color: var(--text-primary);
+  background: var(--btn-text-hover-bg);
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-default.ant-btn-variant-text:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--text-primary);
+  background: var(--btn-text-active-bg);
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-link.ant-btn-variant-link:not(:disabled):not(.ant-btn-disabled) {
+  color: var(--brand-text);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-weight: var(--btn-weight-text);
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-link.ant-btn-variant-link:not(:disabled):not(.ant-btn-disabled):hover {
+  color: var(--brand-600);
+}
+
+:is(:root:not(:has(.app-shell)), .ws-error-boundary) .ant-btn-color-link.ant-btn-variant-link:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--brand-700);
+}
+
+:is(:root[data-workspace-theme="realDark"]:not(:has(.app-shell)), [data-workspace-theme="realDark"] .ws-error-boundary) .ant-btn-color-link.ant-btn-variant-link:not(:disabled):not(.ant-btn-disabled):hover {
+  color: #e2edff;
+}
+
+:is(:root[data-workspace-theme="realDark"]:not(:has(.app-shell)), [data-workspace-theme="realDark"] .ws-error-boundary) .ant-btn-color-link.ant-btn-variant-link:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--brand-600);
+}
+
+/* Tier 3a: Danger Solid (dedicated --action-danger for >= 4.5:1 WCAG AA in both Light & realDark) */
+:root .ant-btn-color-dangerous.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost) {
+  color: var(--on-accent);
+  background: var(--action-danger);
+  border-color: var(--action-danger);
+  box-shadow: var(--action-danger-shadow);
+  font-weight: var(--btn-weight-solid);
+}
+
+:root .ant-btn-color-dangerous.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost):hover {
+  color: var(--on-accent);
+  background: var(--action-danger-hover);
+  border-color: var(--action-danger-hover);
+  box-shadow: var(--action-danger-shadow);
+  filter: none;
+}
+
+:root .ant-btn-color-dangerous.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost):active {
+  color: var(--on-accent);
+  background: var(--action-danger-active);
+  border-color: var(--action-danger-active);
+  box-shadow: none;
+  filter: none;
+}
+
+/* Tier 3b: Danger Outlined / Dashed */
+:root .ant-btn-color-dangerous:is(.ant-btn-variant-outlined, .ant-btn-variant-dashed):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost) {
+  color: var(--danger-ink);
+  background: var(--control-surface);
+  border-color: var(--btn-danger-outlined-border);
+  box-shadow: var(--control-shadow);
+  font-weight: var(--btn-weight-solid);
+}
+
+:root .ant-btn-color-dangerous:is(.ant-btn-variant-outlined, .ant-btn-variant-dashed):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost):hover {
+  color: var(--danger-ink);
+  background: var(--danger-surface);
+  border-color: var(--danger-fill);
+}
+
+:root .ant-btn-color-dangerous:is(.ant-btn-variant-outlined, .ant-btn-variant-dashed):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost):active {
+  color: var(--danger-ink);
+  background: var(--btn-danger-outlined-active-bg);
+  border-color: var(--danger-ink);
+  box-shadow: none;
+}
+
+/* Tier 3c: Danger Text / Link */
+:root .ant-btn-color-dangerous.ant-btn-variant-text:not(:disabled):not(.ant-btn-disabled) {
+  color: var(--danger-ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-weight: var(--btn-weight-solid);
+}
+
+:root .ant-btn-color-dangerous.ant-btn-variant-text:not(:disabled):not(.ant-btn-disabled):hover {
+  color: var(--danger-ink);
+  background: var(--danger-surface);
+}
+
+:root .ant-btn-color-dangerous.ant-btn-variant-text:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--danger-ink);
+  background: var(--btn-danger-outlined-active-bg);
+}
+
+:root .ant-btn-color-dangerous.ant-btn-variant-link:not(:disabled):not(.ant-btn-disabled) {
+  color: var(--danger-ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-weight: var(--btn-weight-solid);
+}
+
+:root .ant-btn-color-dangerous.ant-btn-variant-link:not(:disabled):not(.ant-btn-disabled):hover {
+  color: var(--danger-fill);
+  background: transparent;
+}
+
+:root .ant-btn-color-dangerous.ant-btn-variant-link:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--danger-ink);
+  background: transparent;
+}
+
+/* Disabled & Loading states (covering <button disabled> and <a class="ant-btn-disabled">) */
+:root .ant-btn:is(:disabled, .ant-btn-disabled):not(.ant-btn-variant-text, .ant-btn-variant-link, .ant-btn-text, .ant-btn-link, .ant-btn-background-ghost) {
+  color: var(--btn-disabled-color);
+  background: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+:root .ant-btn:is(:disabled, .ant-btn-disabled):is(.ant-btn-variant-text, .ant-btn-variant-link, .ant-btn-text, .ant-btn-link) {
+  color: var(--btn-disabled-color);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+:root .ant-btn.ant-btn-loading:not(:disabled):not(.ant-btn-disabled) {
+  cursor: progress;
+}
+
+/* Keyboard focus ring across workspace, portals, and standalone surfaces */
+:root .ant-btn:not(:disabled):focus-visible,
+:root .ant-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Press feedback is tonal, never a scale bounce; explicit properties only. */
+.ant-btn:not(:disabled, .ant-btn-disabled) {
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
+}
+
+@media (prefers-contrast: more) {
+  :root .ant-btn-color-default:is(.ant-btn-variant-outlined, .ant-btn-variant-dashed):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost, .is-active, [aria-pressed="true"]) {
+    border-color: var(--btn-default-border);
+  }
+
+  :root .ant-btn-color-default:is(.ant-btn-variant-outlined, .ant-btn-variant-dashed):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost, .is-active, [aria-pressed="true"]):hover {
+    border-color: var(--btn-default-border-hover);
+  }
 }
 
 .app-content :is(.ant-input-outlined, .ant-input-number-outlined, .ant-picker-outlined, .ant-select-outlined .ant-select-selector):where(:not(:focus, :focus-within, :disabled, [class*="status-"], [class*="disabled"], .ant-select-disabled *)) {
@@ -497,31 +861,6 @@ html { scroll-behavior: smooth; }
 .app-content .ant-statistic-content-prefix {
   margin-inline-end: 8px;
   font-size: .8em;
-}
-
-/* Default buttons: one solid control surface in both themes; stays legible even over subtle bars. */
-:where(.app-content) .ant-btn-default:where(:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost, .is-active, [aria-pressed="true"])) {
-  background: var(--control-surface);
-  border-color: var(--control-border);
-  box-shadow: var(--control-shadow);
-}
-
-:where(.app-content) .ant-btn-default:where(:not(:disabled, .ant-btn-dangerous, .ant-btn-background-ghost, .is-active, [aria-pressed="true"])):hover {
-  border-color: var(--control-border-hover);
-  background: var(--control-surface-hover);
-  color: var(--text-primary);
-}
-
-:where(.app-content) .ant-btn:disabled:not(.ant-btn-text, .ant-btn-link) {
-  color: var(--text-tertiary);
-  background: var(--surface-sunken);
-  border-color: var(--hairline);
-  box-shadow: none;
-}
-
-/* Press feedback is tonal, never a scale bounce. */
-.ant-btn:not(:disabled) {
-  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
 }
 
 .ant-select-dropdown, .ant-dropdown .ant-dropdown-menu, .ant-picker-dropdown .ant-picker-panel-container, .ant-popover .ant-popover-inner {
@@ -609,16 +948,8 @@ html { scroll-behavior: smooth; }
 
 .ci-time-range-presets .ant-btn {
   min-width: 52px;
-  height: 36px;
-  border-radius: var(--radius-sm);
-  font-weight: 600;
-}
-
-.ci-time-range-presets .ant-btn-primary,
-.ci-time-range-panel .ant-btn-primary {
-  background: var(--action-blue);
-  border-color: transparent;
-  box-shadow: var(--action-shadow);
+  height: var(--btn-height-md);
+  border-radius: var(--btn-radius-md);
 }
 
 .ci-time-range-date-input {
@@ -644,18 +975,6 @@ html { scroll-behavior: smooth; }
 }
 
 /* Keep the Job-history comparison workspace aligned with the global brand language. */
-.job-history-workspace .ant-btn-primary {
-  background: var(--action-blue);
-  border-color: transparent;
-  box-shadow: var(--action-shadow);
-}
-
-.job-history-workspace .ant-btn-primary:hover,
-.job-history-workspace .ant-btn-primary:focus {
-  background: var(--action-blue-hover) !important;
-  border-color: transparent !important;
-}
-
 .job-history-workspace .ant-btn-link,
 .job-history-workspace a {
   color: var(--brand-600);
@@ -1095,6 +1414,36 @@ select {
     outline-offset: 2px;
   }
 
+  :root .ant-btn:not(.ant-btn-text, .ant-btn-link, .ant-btn-variant-text, .ant-btn-variant-link) {
+    border: 1px solid ButtonText;
+  }
+
+  :root .ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost),
+  :root .ant-btn-color-dangerous.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-background-ghost),
+  .glass-action:not(:disabled),
+  .login-submit-button:not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  :root .ant-btn:is(:disabled, .ant-btn-disabled),
+  .glass-action:disabled,
+  .login-submit-button:disabled,
+  .login-secondary-button:disabled {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  :root .ant-btn:not(:disabled):focus-visible,
+  :root .ant-btn:focus-visible,
+  .glass-action:focus-visible,
+  .login-submit-button:focus-visible,
+  .login-secondary-button:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
   .app-content :is(.workspace-tabs, .stripe-page-tabs, .daily-stable-tabs).ant-tabs-top > .ant-tabs-nav .ant-tabs-tab-active,
   .app-content .ant-segmented-item-selected,
   .ant-segmented .ant-segmented-item:has(> .ant-segmented-item-input:focus-visible) {
@@ -1226,21 +1575,6 @@ select {
 
 [data-workspace-theme="realDark"] .npu-occupancy-drawer-task {
   color: var(--text-secondary);
-}
-
-[data-workspace-theme="realDark"] .npu-occupancy-range-button.ant-btn,
-[data-workspace-theme="realDark"] .npu-occupancy-refresh-button.ant-btn {
-  color: var(--on-accent);
-  background: var(--action-blue);
-  box-shadow: var(--action-shadow);
-}
-
-[data-workspace-theme="realDark"] .npu-occupancy-range-button.ant-btn:hover,
-[data-workspace-theme="realDark"] .npu-occupancy-refresh-button.ant-btn:hover,
-[data-workspace-theme="realDark"] .npu-occupancy-range-button.ant-btn:focus,
-[data-workspace-theme="realDark"] .npu-occupancy-refresh-button.ant-btn:focus {
-  color: var(--on-accent) !important;
-  background: var(--action-blue-hover) !important;
 }
 
 [data-workspace-theme="realDark"] .npu-occupancy-timeline {

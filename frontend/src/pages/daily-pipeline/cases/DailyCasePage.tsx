@@ -23,7 +23,6 @@ function DailyCasePage({ title, saving = false, onBack, actions, viewport = fals
         controlHeight: 32, fontSize: 13,
       },
       components: {
-        Button: { fontWeight: 400, primaryShadow: 'none' },
         Select: { optionFontSize: 13, optionSelectedFontWeight: 400 },
       },
     }}>

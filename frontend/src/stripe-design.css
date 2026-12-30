@@ -65,55 +65,40 @@
   inherits: true;
   initial-value: rgba(18, 35, 63, 0.09);
 }
-@property --action-blue-top {
+@property --action-base {
   syntax: '<color>';
   inherits: true;
-  initial-value: #4182e0;
+  initial-value: #2574f5;
 }
-@property --action-blue-bottom {
+@property --action-blue {
   syntax: '<color>';
   inherits: true;
-  initial-value: #0f57be;
+  initial-value: #2574f5;
 }
-@property --action-blue-hover-top {
+@property --action-blue-hover {
   syntax: '<color>';
   inherits: true;
-  initial-value: #5892e4;
+  initial-value: #3e85f6;
 }
-@property --action-blue-hover-mid {
+@property --action-blue-active {
   syntax: '<color>';
   inherits: true;
-  initial-value: #2973dc;
+  initial-value: #1c64dc;
 }
-@property --action-blue-hover-bottom {
+@property --action-danger {
   syntax: '<color>';
   inherits: true;
-  initial-value: #105dcb;
+  initial-value: #e02e3d;
 }
-@property --action-blue-active-top {
+@property --action-danger-hover {
   syntax: '<color>';
   inherits: true;
-  initial-value: #3279dd;
+  initial-value: #e84e5a;
 }
-@property --action-blue-active-mid {
+@property --action-danger-active {
   syntax: '<color>';
   inherits: true;
-  initial-value: #105dcb;
-}
-@property --action-blue-active-bottom {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: #0e51b1;
-}
-@property --action-shadow-near {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: rgba(17, 99, 216, 0.24);
-}
-@property --action-shadow-far {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: rgba(17, 99, 216, 0.14);
+  initial-value: #c12432;
 }
 @property --accent-wash {
   syntax: '<color>';
@@ -197,6 +182,7 @@
   /* Controls: default buttons, header pills, search triggers. */
   --control-surface: var(--surface-raised);
   --control-surface-hover: var(--surface-hover);
+  --control-surface-active: var(--surface-sunken);
   --control-border: var(--border-subtle);
   --control-border-hover: var(--border-strong);
   --control-shadow: 0 1px 1px rgb(18 42 78 / 4%);
@@ -219,22 +205,61 @@
   --canvas-wash: radial-gradient(ellipse 60% 420px at 10% 0, var(--accent-wash), transparent 70%);
   --overlay-mask: rgb(15 23 42 / 38%);
 
-  --action-blue-top: color-mix(in oklab, var(--accent-base) 80%, #ffffff);
-  --action-blue-bottom: color-mix(in oklab, var(--accent-base) 88%, #000000);
-  --action-blue-hover-top: color-mix(in oklab, var(--accent-base) 70%, #ffffff);
-  --action-blue-hover-mid: color-mix(in oklab, var(--accent-base) 90%, #ffffff);
-  --action-blue-hover-bottom: color-mix(in oklab, var(--accent-base) 94%, #000000);
-  --action-blue-active-top: color-mix(in oklab, var(--accent-base) 86%, #ffffff);
-  --action-blue-active-mid: color-mix(in oklab, var(--accent-base) 94%, #000000);
-  --action-blue-active-bottom: color-mix(in oklab, var(--accent-base) 82%, #000000);
-  --action-blue: linear-gradient(165deg, var(--action-blue-top), var(--accent-base) 48%, var(--action-blue-bottom));
-  --action-blue-hover: linear-gradient(165deg, var(--action-blue-hover-top), var(--action-blue-hover-mid) 48%, var(--action-blue-hover-bottom));
-  --action-blue-active: linear-gradient(165deg, var(--action-blue-active-top), var(--action-blue-active-mid) 48%, var(--action-blue-active-bottom));
-  --action-shadow-near: color-mix(in oklab, var(--accent-base) 24%, transparent);
-  --action-shadow-far: color-mix(in oklab, var(--accent-base) 14%, transparent);
-  --action-shadow: inset 0 1px 1px rgb(255 255 255 / 32%),
-    0 1px 2px var(--action-shadow-near),
-    0 2px 6px var(--action-shadow-far);
+  /* Crisp bright cobalt flat primary action tokens (no glossy gradients or inner bevels) */
+  --action-base: #2574f5;
+  --action-blue: var(--action-base);
+  --action-blue-hover: color-mix(in oklab, var(--action-base) 88%, #ffffff);
+  --action-blue-active: color-mix(in oklab, var(--action-base) 88%, #000000);
+  --action-shadow: 0 1px 2px color-mix(in oklab, var(--action-base) 14%, transparent);
+
+  /* Button Design System — 3-tier scale, typography & semantic colors (docs/current/button-design-spec.md) */
+  --btn-height-sm: 28px;
+  --btn-height-md: 32px;
+  --btn-height-lg: 40px;
+  --btn-px-sm: 10px;
+  --btn-px-md: 14px;
+  --btn-px-lg: 18px;
+  --btn-radius-sm: var(--radius-xs);
+  --btn-radius-md: var(--radius-sm);
+  --btn-radius-lg: var(--radius-md);
+  --btn-fs-sm: 12px;
+  --btn-fs-md: 13px;
+  --btn-fs-lg: 14px;
+  --btn-lh-sm: 1.333;
+  --btn-lh-md: 1.385;
+  --btn-lh-lg: 1.429;
+  --btn-icon-sm: 13px;
+  --btn-icon-md: 14px;
+  --btn-icon-lg: 16px;
+  --btn-only-icon-sm: 14px;
+  --btn-only-icon-md: 15px;
+  --btn-only-icon-lg: 17px;
+  --btn-gap-sm: 5px;
+  --btn-gap-md: 6px;
+  --btn-gap-lg: 8px;
+  --btn-weight-solid: 500;
+  --btn-weight-default: 400;
+  --btn-weight-text: 400;
+
+  --btn-default-color: var(--text-primary);
+  --btn-default-hover-color: var(--text-primary);
+  --btn-default-border: #cfdbe9;
+  --btn-default-border-hover: #a8bdd8;
+  --btn-default-border-active: #94aecf;
+
+  --action-danger: #e02e3d;
+  --action-danger-hover: color-mix(in oklab, var(--action-danger) 88%, #ffffff);
+  --action-danger-active: color-mix(in oklab, var(--action-danger) 86%, #000000);
+  --action-danger-shadow: 0 1px 2px color-mix(in oklab, var(--action-danger) 16%, transparent);
+  --btn-danger-outlined-border: color-mix(in oklab, var(--danger-fill) 42%, var(--border-subtle));
+  --btn-danger-outlined-active-bg: color-mix(in oklab, var(--danger-fill) 14%, var(--surface-raised));
+
+  --btn-text-hover-bg: var(--surface-hover);
+  --btn-text-active-bg: var(--surface-sunken);
+  --btn-link-hover-bg: var(--brand-50);
+  --btn-disabled-bg: var(--surface-sunken);
+  --btn-disabled-color: var(--text-tertiary);
+  --btn-disabled-border: var(--border-subtle);
 
   /* Motion */
   --motion-fast: 120ms;
@@ -472,20 +497,10 @@
   --brand-700: color-mix(in oklab, var(--accent-base) 34%, #ffffff);
   --brand-text: var(--brand-700);
   --focus-ring: color-mix(in oklab, var(--accent-base) 53%, #ffffff);
-  --action-blue-top: color-mix(in oklab, var(--accent-base) 82%, #ffffff);
-  --action-blue-bottom: color-mix(in oklab, var(--accent-base) 86%, #000000);
-  --action-blue-hover-top: color-mix(in oklab, var(--accent-base) 72%, #ffffff);
-  --action-blue-hover-mid: color-mix(in oklab, var(--accent-base) 88%, #ffffff);
-  --action-blue-hover-bottom: color-mix(in oklab, var(--accent-base) 94%, #000000);
-  --action-blue-active-top: color-mix(in oklab, var(--accent-base) 88%, #ffffff);
-  --action-blue-active-mid: color-mix(in oklab, var(--accent-base) 94%, #000000);
-  --action-blue-active-bottom: color-mix(in oklab, var(--accent-base) 80%, #000000);
-  --action-blue: linear-gradient(165deg, var(--action-blue-top), var(--accent-base) 50%, var(--action-blue-bottom));
-  --action-blue-hover: linear-gradient(165deg, var(--action-blue-hover-top), var(--action-blue-hover-mid) 50%, var(--action-blue-hover-bottom));
-  --action-blue-active: linear-gradient(165deg, var(--action-blue-active-top), var(--action-blue-active-mid) 50%, var(--action-blue-active-bottom));
-  --action-shadow-near: color-mix(in oklab, var(--accent-base) 30%, transparent);
-  --action-shadow: inset 0 1px 1px rgb(255 255 255 / 22%), inset 0 -2px 5px rgb(0 0 0 / 22%),
-    0 2px 10px var(--action-shadow-near);
+  --action-blue: color-mix(in oklab, var(--action-base) 94%, #ffffff);
+  --action-blue-hover: color-mix(in oklab, var(--action-base) 82%, #ffffff);
+  --action-blue-active: color-mix(in oklab, var(--action-base) 90%, #000000);
+  --action-shadow: 0 1px 2px rgb(2 6 16 / 26%);
 
   --hairline: rgba(255, 255, 255, 0.08);
   --hairline-strong: rgba(255, 255, 255, 0.15);
@@ -494,9 +509,27 @@
   --sider-surface: #121b2a;
   --control-surface: #253650;
   --control-surface-hover: #2e4363;
+  --control-surface-active: #1e2d43;
   --control-border: rgb(255 255 255 / 17%);
   --control-border-hover: rgb(255 255 255 / 28%);
   --control-shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(2 6 16 / 26%);
+  --btn-default-color: #e4edf9;
+  --btn-default-hover-color: #f5f9ff;
+  --btn-default-border: rgb(255 255 255 / 17%);
+  --btn-default-border-hover: rgb(255 255 255 / 28%);
+  --btn-default-border-active: rgb(255 255 255 / 22%);
+  --action-danger: #d93040;
+  --action-danger-hover: color-mix(in oklab, var(--action-danger) 86%, #ffffff);
+  --action-danger-active: color-mix(in oklab, var(--action-danger) 88%, #000000);
+  --action-danger-shadow: 0 1px 2px rgb(2 6 16 / 28%);
+  --btn-danger-outlined-border: color-mix(in oklab, var(--danger-fill) 40%, transparent);
+  --btn-danger-outlined-active-bg: color-mix(in oklab, var(--danger-fill) 24%, var(--surface-raised));
+  --btn-text-hover-bg: rgba(255, 255, 255, 0.07);
+  --btn-text-active-bg: rgba(255, 255, 255, 0.11);
+  --btn-link-hover-bg: var(--brand-100);
+  --btn-disabled-bg: rgba(255, 255, 255, 0.045);
+  --btn-disabled-color: #667a99;
+  --btn-disabled-border: rgba(255, 255, 255, 0.09);
   --track-surface: #0f1725;
   --thumb-surface: color-mix(in oklab, var(--accent-base) 18%, #202f46);
   --thumb-border: color-mix(in oklab, var(--accent-base) 36%, transparent);
@@ -590,6 +623,9 @@
     --hairline-strong: #4e6485;
     --control-border: #6c82a3;
     --control-border-hover: #354c6e;
+    --btn-default-border: #6c82a3;
+    --btn-default-border-hover: #354c6e;
+    --btn-default-border-active: #12233f;
     --scrollbar-thumb: #2b3e5c;
     --scrollbar-thumb-hover: #12233f;
     --scrollbar-track: #e6edf6;
@@ -603,6 +639,9 @@
     --hairline-strong: rgba(255, 255, 255, 0.48);
     --control-border: rgba(255, 255, 255, 0.38);
     --control-border-hover: rgba(255, 255, 255, 0.62);
+    --btn-default-border: rgba(255, 255, 255, 0.38);
+    --btn-default-border-hover: rgba(255, 255, 255, 0.62);
+    --btn-default-border-active: rgba(255, 255, 255, 0.72);
     --scrollbar-thumb: #c4d6f0;
     --scrollbar-thumb-hover: #ffffff;
     --scrollbar-track: #0b111d;
@@ -837,29 +876,46 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-8);
-  padding: var(--space-8) var(--space-16);
+  height: var(--btn-height-md);
+  gap: var(--btn-gap-md);
+  padding: 0 var(--btn-px-md);
   background: var(--action-blue);
   color: var(--on-accent);
-  border: 1px solid transparent;
-  border-radius: var(--radius-comfortable);
+  border: 1px solid var(--action-blue);
+  border-radius: var(--btn-radius-md);
   box-shadow: var(--action-shadow);
   font-family: var(--font-primary);
-  font-size: var(--text-button);
-  font-weight: var(--weight-regular);
-  line-height: var(--lh-tight);
+  font-size: var(--btn-fs-md);
+  font-weight: var(--btn-weight-solid);
+  line-height: var(--btn-lh-md);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 150ms ease, opacity 150ms ease;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
-.stripe-btn-primary:hover {
+.stripe-btn-primary:hover:not(:disabled) {
   background: var(--action-blue-hover);
+  border-color: var(--action-blue-hover);
+}
+
+.stripe-btn-primary:active:not(:disabled) {
+  background: var(--action-blue-active);
+  border-color: var(--action-blue-active);
+  box-shadow: none;
+}
+
+.stripe-btn-primary:disabled {
+  cursor: not-allowed;
+  color: var(--btn-disabled-color);
+  background: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
+  box-shadow: none;
 }
 
 .stripe-btn-primary:focus-visible {
-  outline: 2px solid var(--brand-500);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -868,30 +924,47 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-8);
-  padding: var(--space-8) var(--space-16);
-  background-color: var(--surface-raised);
-  color: var(--brand-600);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-comfortable);
+  height: var(--btn-height-md);
+  gap: var(--btn-gap-md);
+  padding: 0 var(--btn-px-md);
+  background-color: var(--control-surface);
+  color: var(--brand-text);
+  border: 1px solid var(--btn-default-border);
+  border-radius: var(--btn-radius-md);
+  box-shadow: var(--control-shadow);
   font-family: var(--font-primary);
-  font-size: var(--text-button);
-  font-weight: var(--weight-regular);
-  line-height: var(--lh-tight);
+  font-size: var(--btn-fs-md);
+  font-weight: var(--btn-weight-default);
+  line-height: var(--btn-lh-md);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
-.stripe-btn-ghost:hover {
-  color: var(--brand-700);
+.stripe-btn-ghost:hover:not(:disabled) {
+  color: var(--brand-text);
   border-color: var(--brand-200);
   background-color: var(--brand-50);
 }
 
+.stripe-btn-ghost:active:not(:disabled) {
+  background-color: var(--brand-100);
+  border-color: var(--brand-500);
+  box-shadow: none;
+}
+
+.stripe-btn-ghost:disabled {
+  cursor: not-allowed;
+  color: var(--btn-disabled-color);
+  background-color: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
+  box-shadow: none;
+}
+
 .stripe-btn-ghost:focus-visible {
-  outline: 2px solid var(--brand-500);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -900,24 +973,43 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-8);
-  padding: var(--space-8) var(--space-16);
+  height: var(--btn-height-md);
+  gap: var(--btn-gap-md);
+  padding: 0 var(--btn-px-md);
   background-color: transparent;
-  color: var(--status-info);
+  color: var(--info-ink);
   border: 1px solid var(--info-border);
-  border-radius: var(--radius-comfortable);
+  border-radius: var(--btn-radius-md);
   font-family: var(--font-primary);
-  font-size: var(--text-button);
-  font-weight: var(--weight-regular);
-  line-height: var(--lh-tight);
+  font-size: var(--btn-fs-md);
+  font-weight: var(--btn-weight-default);
+  line-height: var(--btn-lh-md);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
-.stripe-btn-info:hover {
+.stripe-btn-info:hover:not(:disabled) {
   background-color: var(--info-surface);
+}
+
+.stripe-btn-info:active:not(:disabled) {
+  background-color: var(--info-surface);
+  border-color: var(--info-fill);
+}
+
+.stripe-btn-info:disabled {
+  cursor: not-allowed;
+  color: var(--btn-disabled-color);
+  background-color: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
+}
+
+.stripe-btn-info:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Neutral Ghost Button */
@@ -925,31 +1017,58 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-8);
-  padding: var(--space-8) var(--space-16);
-  background-color: transparent;
-  color: var(--text-secondary);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-comfortable);
+  height: var(--btn-height-md);
+  gap: var(--btn-gap-md);
+  padding: 0 var(--btn-px-md);
+  background-color: var(--control-surface);
+  color: var(--btn-default-color);
+  border: 1px solid var(--btn-default-border);
+  border-radius: var(--btn-radius-md);
+  box-shadow: var(--control-shadow);
   font-family: var(--font-primary);
-  font-size: var(--text-button);
-  font-weight: var(--weight-regular);
-  line-height: var(--lh-tight);
+  font-size: var(--btn-fs-md);
+  font-weight: var(--btn-weight-default);
+  line-height: var(--btn-lh-md);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
   font-feature-settings: "ss01" on;
   text-decoration: none;
 }
 
-.stripe-btn-neutral:hover {
-  color: var(--text-primary);
-  background-color: var(--surface-hover);
+.stripe-btn-neutral:hover:not(:disabled) {
+  color: var(--btn-default-hover-color);
+  background-color: var(--control-surface-hover);
+  border-color: var(--btn-default-border-hover);
+}
+
+.stripe-btn-neutral:active:not(:disabled) {
+  background-color: var(--control-surface-active);
+  border-color: var(--btn-default-border-active);
+  box-shadow: none;
+}
+
+.stripe-btn-neutral:disabled {
+  cursor: not-allowed;
+  color: var(--btn-disabled-color);
+  background-color: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
+  box-shadow: none;
+}
+
+.stripe-btn-neutral:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Small Button */
 .stripe-btn-sm {
-  padding: var(--space-6) var(--space-12);
-  font-size: var(--text-button-sm);
+  height: var(--btn-height-sm);
+  gap: var(--btn-gap-sm);
+  padding: 0 var(--btn-px-sm);
+  border-radius: var(--btn-radius-sm);
+  font-size: var(--btn-fs-sm);
+  line-height: var(--btn-lh-sm);
 }
 
 /* ============================================
@@ -1268,17 +1387,34 @@ body {
 
 /* If using Ant Design components, apply Stripe styling */
 .ant-btn.stripe-theme {
-  border-radius: var(--radius-standard);
+  border-radius: var(--btn-radius-md);
   font-family: var(--font-primary);
   font-feature-settings: "ss01" on;
 }
 
-.ant-btn.stripe-theme.ant-btn-primary {
-  background-color: var(--stripe-purple);
+.ant-btn.stripe-theme.ant-btn-sm {
+  border-radius: var(--btn-radius-sm);
 }
 
-.ant-btn.stripe-theme.ant-btn-primary:hover {
-  background-color: var(--stripe-purple-hover);
+.ant-btn.stripe-theme.ant-btn-lg {
+  border-radius: var(--btn-radius-lg);
+}
+
+.ant-btn.stripe-theme.ant-btn-primary:not(:disabled, .ant-btn-disabled, .ant-btn-color-dangerous, .ant-btn-background-ghost) {
+  background-color: var(--action-blue);
+  border-color: var(--action-blue);
+  font-weight: var(--btn-weight-solid);
+}
+
+.ant-btn.stripe-theme.ant-btn-primary:not(:disabled, .ant-btn-disabled, .ant-btn-color-dangerous, .ant-btn-background-ghost):hover {
+  background-color: var(--action-blue-hover);
+  border-color: var(--action-blue-hover);
+}
+
+.ant-btn.stripe-theme.ant-btn-primary:not(:disabled, .ant-btn-disabled, .ant-btn-color-dangerous, .ant-btn-background-ghost):active {
+  background-color: var(--action-blue-active);
+  border-color: var(--action-blue-active);
+  box-shadow: none;
 }
 
 .ant-card.stripe-theme {

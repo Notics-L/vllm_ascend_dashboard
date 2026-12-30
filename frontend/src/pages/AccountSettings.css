@@ -14,24 +14,24 @@
   align-items: center;
 }
 
-.acct-back-button.ant-btn {
-  height: 32px;
+.acct-topbar .acct-back-button.ant-btn {
+  height: var(--btn-height-md, 32px);
   padding-inline: 8px;
   margin-inline-start: -8px;
-  border-radius: var(--radius-sm, 8px);
+  border-radius: var(--btn-radius-md, 8px);
   color: var(--text-secondary);
-  font-size: var(--fs-table, 13px);
-  font-weight: 500;
+  font-size: var(--btn-fs-md, 13px);
+  font-weight: var(--btn-weight-text, 400);
 }
 
-.acct-back-button.ant-btn:hover {
+.acct-topbar .acct-back-button.ant-btn:not(:disabled):not(.ant-btn-disabled):hover {
   color: var(--text-primary);
-  background: var(--surface-hover);
+  background: var(--btn-text-hover-bg, var(--surface-hover));
 }
 
-.acct-back-button.ant-btn:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--brand-600));
-  outline-offset: 2px;
+.acct-topbar .acct-back-button.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  color: var(--text-primary);
+  background: var(--btn-text-active-bg, var(--surface-sunken));
 }
 
 /* Main 2-column settings shell */

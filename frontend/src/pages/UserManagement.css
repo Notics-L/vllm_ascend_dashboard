@@ -201,7 +201,7 @@
 }
 
 .um-user-link:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 2px solid var(--focus-ring, var(--brand-600));
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -318,7 +318,7 @@
 }
 
 .um-perm-trigger:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 2px solid var(--focus-ring, var(--brand-600));
   outline-offset: 2px;
 }
 
@@ -337,7 +337,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 4px;
 }
 
 /* Role radio cards (CreateUserModal & UserInspectorDrawer) */
@@ -819,11 +819,6 @@
 
 [data-workspace-theme="realDark"] .um-cap-item.is-ungranted {
   background: color-mix(in oklab, var(--surface-sunken) 52%, var(--surface-raised));
-}
-
-[data-workspace-theme="realDark"] .um-user-link:focus-visible,
-[data-workspace-theme="realDark"] .um-perm-trigger:focus-visible {
-  outline-color: color-mix(in oklab, var(--brand-500, #7cb3ff) 85%, #ffffff);
 }
 
 /* Reduced motion */

@@ -43,24 +43,6 @@
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 
-.stripe-modal .ant-modal-footer .ant-btn {
-  font-family: var(--font-primary);
-  font-weight: var(--weight-regular);
-  font-feature-settings: "ss01" on;
-  border-radius: var(--radius-comfortable);
-}
-
-.stripe-modal .ant-modal-footer .ant-btn-primary {
-  background: var(--action-blue);
-  border-color: transparent;
-  box-shadow: var(--action-shadow);
-}
-
-.stripe-modal .ant-modal-footer .ant-btn-primary:hover {
-  background: var(--action-blue);
-  filter: brightness(1.07);
-}
-
 /* Form Labels in Modal */
 .stripe-modal .ant-form-item-label > label {
   font-family: var(--font-primary);
