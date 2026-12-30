@@ -80,12 +80,14 @@ def test_code_issue_scoring_keeps_manual_reviews_and_non_code_behavior() -> None
 @pytest.mark.asyncio
 async def test_historical_evaluation_read_does_not_rewrite_or_confirm_a_lead() -> None:
     legacy = _evaluation("suspected", PR)
-    count, rows = Mock(), Mock()
+    categories, count, rows = Mock(), Mock(), Mock()
+    categories.scalar_one_or_none.return_value = None  # Use the default category names.
     count.scalar_one.return_value = 1
     rows.scalars.return_value.all.return_value = [legacy]
     db = AsyncMock(spec=AsyncSession)
-    db.execute.side_effect = [count, rows]
+    db.execute.side_effect = [categories, count, rows]
     response = await evaluations.list_ci_evaluations(db)
+    assert response["total"] == 1
     item = response["items"][0]
     assert item["outcome"] == "unlocated"
     assert item["culprit_pr_url"] is None
